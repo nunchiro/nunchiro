@@ -1,0 +1,190 @@
+// The `Link <A> to <B>` modal: one component for a new and an existing link. Two fields
+// (`Machine`, a 5-level `Access`), a read-only check block that previews the found folders before the click (owner
+// decision 3: consent is visible when it is given), and one clean click on `Link` or `Save`. No hold button.
+import { useEffect, useRef, useState } from 'react';
+import type { CoreClient, FolderProbeResult, HealthSnapshot, LinkAccess, LinkView } from '../../api';
+import { rawError, ErrorLine } from '../../errors';
+import { accessLabel, type FleetMachine } from '../../machines/fleet';
+import { basename } from '../../tree';
+import { StrokeIcon } from '../shell/NavIcon';
+import type { Alias, T } from './MachineRow';
+import { machineCall, policyCall, remoteCall } from '../../machines/wire';
+
+const LEVELS: LinkAccess[] = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
+const HELP: Record<LinkAccess, Parameters<T>[0]> = {
+  'read-only': 'machineUi.help.read-only',
+  'approval-required': 'machineUi.help.approval-required',
+  'auto-accept-edits': 'machineUi.help.auto-accept-edits',
+  auto: 'machineUi.help.auto',
+  'full-access': 'machineUi.help.full-access',
+};
+type Check = { health?: HealthSnapshot; found: Record<string, string[]>; error?: string } | null;
+
+export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, onDone, onClose, onOther, openApprovals }: {
+  core: CoreClient;
+  t: T;
+  list: FleetMachine[];
+  aliases: Alias[];
+  projects: string[];
+  allowFull: boolean;
+  /** An existing link (from an arrow, its chip or a Links row): `Machine` is fixed. */
+  edit?: { machine: FleetMachine; link?: LinkView };
+  onDone: (text: string) => void;
+  onClose: () => void;
+  /** `Other address…`: the address form (host, user, port, a share link and its Test), then this modal's access. */
+  onOther: () => void;
+  openApprovals: () => void;
+}) {
+  const known = new Set(list.map((m) => m.alias).filter(Boolean));
+  const cands = aliases.filter((a) => !known.has(a.name));
+  const [to, setTo] = useState(edit ? `m:${edit.machine.alias}` : '');
+  const remote = edit?.link?.editable === false;
+  const orig = edit ? (edit.link?.access ?? edit.machine.access ?? 'approval-required') : null;
+  const [access, setAccess] = useState<LinkAccess>(orig ?? 'approval-required');
+  const [check, setCheck] = useState<Check>(null);
+  const [waited, setWaited] = useState(false);
+  const [unlink, setUnlink] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+  const cand = to.startsWith('cand:') ? cands.find((c) => c.name === to.slice(5)) : undefined;
+  // The alias the link is made under, and how ssh reaches it.
+  const target = edit ? { alias: edit.machine.alias!, host: undefined as string | undefined, user: undefined as string | undefined, port: undefined as number | undefined } : cand ? { alias: cand.name, host: cand.host, user: undefined as string | undefined, port: undefined as number | undefined } : null;
+  const name = edit ? edit.machine.name : cand ? cand.name : '…';
+  const fullLocked = !allowFull;
+  // The check: Health and FolderProbe through the core's remote wrapper; it saves nothing.
+  useEffect(() => {
+    setCheck(null);
+    setWaited(false);
+    if (!target || remote || edit) return;
+    let live = true;
+    const wait = setTimeout(() => live && setWaited(true), 5000);
+    void (async () => {
+      const got: NonNullable<Check> = { found: {} };
+      try {
+        const h = (await remoteCall(core, target.alias!, 'health')) as { health: HealthSnapshot };
+        got.health = h.health;
+        const f = (await machineCall(core, 'project_folders')) as { origins?: Record<string, string> };
+        const origins = Object.entries(f.origins ?? {}).filter(([p]) => projects.includes(p));
+        if (origins.length) {
+          const r = (await remoteCall(core, target.alias!, 'folder_probe', { repos: [...new Set(origins.map(([, o]) => o))], hints: [] })) as { probe: FolderProbeResult };
+          for (const [p, o] of origins) if (r.probe.matches[o]?.length) got.found[p] = r.probe.matches[o]!;
+        }
+      } catch (e) {
+        got.error = rawError(e as Error);
+      }
+      if (live) setCheck(got);
+    })();
+    return () => {
+      live = false;
+      clearTimeout(wait);
+    };
+  }, [core, target?.alias, remote, edit]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => root.current?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled), select, button')?.focus(), []);
+  const ready = !!target && (edit ? access !== orig : !!check || waited);
+  const go = async () => {
+    if (!target || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const one = Object.fromEntries(Object.entries(check?.found ?? {}).filter(([, v]) => v.length === 1));
+      const action: Record<string, unknown> = { to: target.alias, ...(target.host && target.host !== target.alias ? { host: target.host } : {}), ...(target.user ? { user: target.user } : {}), ...(target.port ? { port: target.port } : {}), access };
+      if (!edit && Object.keys(one).length) action.preview_folders = one;
+      await policyCall(core, 'link', action);
+      onDone(edit ? t('machineUi.saved', { name, access: accessLabel(t, access) }) : t('machineUi.linked', { n: Object.keys(one).length }));
+    } catch (e) {
+      setError(rawError(e as Error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doUnlink = async () => {
+    setBusy(true);
+    try {
+      await policyCall(core, 'unlink', { to: edit!.machine.alias });
+      onDone(t('machineUi.unlinked'));
+    } catch (e) {
+      setError(rawError(e as Error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const lowering = edit && access === 'read-only' && orig !== 'read-only' && edit.machine.active > 0;
+  return (
+    <div className="rmscrim">
+      <div ref={root} className="mach-modal" role="dialog" aria-modal="true" aria-label={t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })} onKeyDown={(e) => e.key === 'Escape' && !e.nativeEvent.isComposing && (e.preventDefault(), onClose())}>
+        <h2>{t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })}</h2>
+        {remote && <p className="mach-note">{t('machineUi.remoteLink', { machine: edit!.link!.from })}</p>}
+        <div className="mach-frow">
+          <label htmlFor="link-machine">{t('machineUi.machine')}</label>
+          {edit ? (
+            <span className="mach-fixed">{edit.machine.name} <span className="mono">· {edit.machine.alias}</span></span>
+          ) : (
+            <select id="link-machine" className="sinp" value={to} onChange={(e) => (e.target.value === 'other' ? onOther() : setTo(e.target.value))}>
+              <option value="">{t('machineUi.chooseMachine')}</option>
+              {cands.length > 0 && <optgroup label={t('machineUi.foundSsh')}>{cands.map((c) => <option key={c.name} value={`cand:${c.name}`}>{c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}</option>)}</optgroup>}
+              <option value="other">{t('machineUi.otherAddress')}</option>
+            </select>
+          )}
+        </div>
+        <div className="mach-frow">
+          <span id="link-access">{t('machineUi.access')}</span>
+          <div className="mach-seg acc" role="radiogroup" aria-labelledby="link-access">
+            {LEVELS.map((a) => {
+              const locked = a === 'full-access' && fullLocked;
+              return (
+                <button key={a} type="button" role="radio" aria-checked={access === a} disabled={remote || locked} title={locked ? t('machineUi.fullLocked') : undefined} onClick={() => setAccess(a)}>
+                  {a === 'read-only' && <StrokeIcon name="eye" size={12} />}
+                  {locked && <StrokeIcon name="lock" size={12} />}
+                  {accessLabel(t, a)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <p className="mach-help">{t(HELP[access], { machine: name })}</p>
+        {!remote && fullLocked && <p className="mach-help"><button type="button" className="mach-link" onClick={openApprovals}>{t('machineUi.fullLocked')}</button></p>}
+        {!remote && !fullLocked && access === 'full-access' && <p className="mach-help warn">{t('machineUi.fullWarn', { from: t('machinesAccess.thisMac'), to: name })}</p>}
+        {lowering && <p className="mach-help warn">{t('machineUi.lowerRo', { n: edit!.machine.active, machine: name })}</p>}
+        {!remote && !edit && target && (
+          <div className="mach-check" aria-live="polite">
+            {!check ? (
+              <p>{t('machineUi.checking', { machine: name })}</p>
+            ) : check.error ? (
+              <p>{t('machineUi.checkFailed')}</p>
+            ) : (
+              <>
+                <p>{t('machineUi.checked', { version: check.health?.machine.nunchiro ?? '—', ram: check.health?.hw.ram_gb ?? '—', cores: check.health?.hw.cores ?? '—' })}</p>
+                <p>
+                  {t('machineUi.foldersFound')}{' '}
+                  {projects.length === 0 ? '—' : projects.map((p, i) => (
+                    <span key={p}>{i > 0 && ' · '}<b>{basename(p)}</b> {check.found[p]?.length ? <span className="mono">{check.found[p]!.join(', ')}</span> : t('machineUi.notFound')}</span>
+                  ))}
+                </p>
+                <p className="mach-help">{t('machineUi.checkHint')}</p>
+              </>
+            )}
+          </div>
+        )}
+        <ErrorLine t={t} error={error} className="" foreign />
+        <div className="mach-mf">
+          {unlink ? (
+            <>
+              <span>{t('machineUi.unlinkAsk')}</span>
+              <button type="button" className="btn" onClick={() => setUnlink(false)}>{t('machineUi.keep')}</button>
+              <button type="button" className="btn danger" disabled={busy} onClick={() => void doUnlink()}>{t('machineUi.unlink')}</button>
+            </>
+          ) : remote ? (
+            <button type="button" className="btn" onClick={onClose}>{t('machines.shareClose')}</button>
+          ) : (
+            <>
+              {edit && <button type="button" className="btn mach-unlink" onClick={() => setUnlink(true)}>{t('machineUi.unlink')}</button>}
+              <button type="button" className="btn" onClick={onClose}>{t('machines.cancel')}</button>
+              <button type="button" className="btn primary" disabled={!ready || busy} aria-busy={busy || undefined} onClick={() => void go()}>{t(edit ? 'machineUi.save' : 'machineUi.link')}</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

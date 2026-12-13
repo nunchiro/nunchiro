@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { goPage } from './settings-nav';
+import { openPairForm } from './machines-mock';
 
 const KEY = 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ';
 const LIVE = 'SHA256:ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkj';
@@ -33,7 +34,7 @@ async function machines(app: Page, replies: Record<string, unknown>) {
 }
 const form = (app: Page) => app.locator('form.machine-add');
 async function pasteLink(app: Page, text: string) {
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   await form(app).getByRole('button', { name: 'Paste link', exact: true }).click();
   await form(app).getByRole('textbox', { name: 'Share link', exact: true }).fill(text);
 }
@@ -102,7 +103,7 @@ test('machines_paste_then_choose: choosing a host suggestion drops the pasted li
     machine_trust: { type: 'machine_trust', live: LIVE, trusted: false, error: null },
     machine_probe: { type: 'machine_probe', error: null },
   });
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   const host = form(app).getByRole('combobox', { name: 'Host', exact: true });
   // The focused Host field opens its suggestions over the buttons below; close them before Paste link.
   await expect(form(app).getByRole('listbox')).toBeVisible();

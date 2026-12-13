@@ -1,0 +1,22 @@
+// The machine requests the Machines page, the link dialog and the Projects page send, in one typed place. The op
+// name is a typed argument, so a new call site picks from these unions instead of hand-typing another `op` literal
+// (ARCHITECTURE.md, arch ratchet R5).
+import type { CoreClient } from '../api';
+
+export type MachineOp = 'machine_status' | 'links' | 'machine_policy' | 'remote' | 'task' | 'project_folders';
+/** `machine_policy` actions. */
+export type PolicyOp = 'set' | 'when' | 'link' | 'unlink' | 'folder_set';
+/** Requests a linked machine answers through `remote`. */
+export type RemoteOp = 'health' | 'folder_probe';
+/** `when` rule actions. */
+export type RuleOp = 'remove' | 'reset';
+
+type Body = Record<string, unknown>;
+
+export const machineCall = (core: CoreClient, op: MachineOp, body: Body = {}) => core.request({ op, ...body });
+
+export const policyCall = (core: CoreClient, op: PolicyOp, body: Body = {}) => machineCall(core, 'machine_policy', { action: { op, ...body } });
+
+export const remoteCall = (core: CoreClient, machine: string, op: RemoteOp, body: Body = {}) => machineCall(core, 'remote', { machine, request: { op, ...body } });
+
+export const ruleAction = (op: RuleOp, index?: number) => ({ op, ...(index == null ? {} : { index }) });

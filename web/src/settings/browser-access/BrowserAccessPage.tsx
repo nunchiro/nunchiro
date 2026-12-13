@@ -10,6 +10,7 @@ import { copyText } from '../../terminal/clipboard';
 import { Reset, Row, Sec, StepBox, Switch } from '../shell/Row';
 import { PageSummary } from '../shell/PageActions';
 import { ErrorLine, rawError } from '../../errors';
+import { multiMachine, useFleet } from '../../machines/fleet';
 const DEFAULT_PORT = 7788; // http/browser.rs `DEFAULT_PORT`
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
@@ -17,6 +18,7 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 const when = (ms: number) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function BrowserAccessPage({ core, t }: { core: CoreClient; t: T }) {
+  const fleet = useFleet();
   const [s, setS] = useState<BrowserStatus | null>(null);
   const [port, setPort] = useState('');
   const [refused, setRefused] = useState(false);
@@ -186,6 +188,7 @@ export function BrowserAccessPage({ core, t }: { core: CoreClient; t: T }) {
               />
             ))
           )}
+          {multiMachine(fleet.machines) && <p className="sds">{t('machineUi.phoneReach')}</p>}
         </Sec>
       )}
       <ErrorLine t={t} error={error} className="" retry={s ? undefined : () => void run({ op: 'status' })} />

@@ -42,16 +42,20 @@ test('no_session: a known project with no session offers Start a session, which 
   await expect(app.getByRole('dialog', { name: 'New tab', exact: true }).locator('.nt-in')).toHaveAttribute('title', core.project('beta'));
 });
 
-test('no_machine: the empty Machines list offers its first machine, which opens the add form', async ({ app }) => {
+test('no_machine: one Mac shows its calm card and one Link a machine, which opens the link dialog and from it the add form', async ({ app }) => {
   await openWindow(app);
   const page = await settingsPage(app, 'SSH machines');
-  const empty = page.locator('.machines-page .scard .empty');
-  await expect(empty).toContainText('No machines listed.');
-  await expect(page.getByRole('button', { name: 'Pair a machine', exact: true })).toHaveCount(1);
+  // No linked machine: This Mac is one calm card, no empty list line (the count includes This Mac).
+  await expect(page.locator('[data-machine-card="this-mac"]')).toBeVisible();
+  await expect(page.locator('.mach-map, .mach-list')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Link a machine', exact: true })).toHaveCount(1);
   await shot(app, 'no-machine');
-  await empty.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await page.getByRole('button', { name: 'Link a machine', exact: true }).click();
+  const dialog = app.getByRole('dialog', { name: /^Link This Mac to/ });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('combobox', { name: 'Machine' }).selectOption('other');
   await expect(page.locator('form.machine-add')).toBeVisible();
-  await expect(empty).toHaveCount(0); // one way in at a time: the form replaces the line
+  await expect(dialog).toHaveCount(0); // one way in at a time: the form replaces the dialog
 });
 
 // Ticket 993: Schedules is a widget. Its empty state is two lines; the action that fills it is the "+" in its header,

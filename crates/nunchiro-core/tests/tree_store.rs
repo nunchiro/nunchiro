@@ -933,6 +933,25 @@ fn stores(core: &Core) -> Vec<Option<Vec<u8>>> {
 }
 
 #[test]
+fn project_folders_names_each_git_origin() {
+    // The Link check sends each project's origin to the other machine's folder search; a folder with no git origin
+    // has no entry, and the user part of the URL is never sent.
+    let core = Core::new();
+    let repo = core.project("demo");
+    fs::create_dir_all(Path::new(&repo).join(".git")).unwrap();
+    fs::write(
+        Path::new(&repo).join(".git/config"),
+        "[remote \"origin\"]\n\turl = git@github.com:acme/demo.git\n",
+    )
+    .unwrap();
+    let plain = core.project("plain");
+    let r = core.owner(json!({"op":"project_folders"}));
+    assert_eq!(r["Ok"]["folders"][&repo], "ok", "{r}");
+    assert_eq!(r["Ok"]["origins"][&repo], "github.com/acme/demo", "{r}");
+    assert_eq!(r["Ok"]["origins"][&plain], Value::Null, "{r}");
+}
+
+#[test]
 fn locate_moves_everything_and_a_restart_keeps_it() {
     let mut core = Core::new();
     let old = located_fixture(&core, "old-blog");

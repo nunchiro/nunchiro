@@ -459,3 +459,5 @@
 .deccard.docked .dc-btns > .dc-link {
   order: 3;
 }
+/* The interim machine sign: where the command runs, once 2 or more machines are linked. */
+.deccard .dc-on { margin: 0 0 var(--sp-6); font-size: var(--fs-12); color: var(--muted); font-family: var(--font-code); overflow-wrap: anywhere; }

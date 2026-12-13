@@ -42,9 +42,16 @@ pub fn folders(registry: &Mutex<Sessions>) -> Response {
             crate::tree::folder_state_within(Path::new(&p), crate::tree::FOLDER_CHECK_BOUND);
         (p, state)
     };
-    Ok(Reply::ProjectFolders {
-        folders: projects.into_iter().map(state).collect(),
-    })
+    let folders: std::collections::BTreeMap<_, _> = projects.into_iter().map(state).collect();
+    // Only a folder that just answered is read: a stalled disk already reads `Offline` and is skipped.
+    let origins = folders
+        .iter()
+        .filter(|(_, s)| matches!(s, crate::tree::FolderState::Ok))
+        .filter_map(|(p, _)| {
+            crate::machines::folder_probe::read_git_origin(Path::new(p)).map(|o| (p.clone(), o))
+        })
+        .collect();
+    Ok(Reply::ProjectFolders { folders, origins })
 }
 
 /// The picked folder is checked on disk off the registry lock, as an added one; the edit runs under it.

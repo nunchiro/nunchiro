@@ -22,7 +22,7 @@ import { openQuiet, seed as treeSeed } from './tree-seed';
 import { patchSnapshots } from './visual/compare';
 import { lowContrast } from './contrast-scan';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
-import { card, localProject, mockMachines, openPage, row } from './machines-mock';
+import { card, localProject, mockMachines, openPage, openPairForm, openRow as openMachineRow, row } from './machines-mock';
 import { openAdd, openRow } from './accounts-rows';
 import { leaderScene, mates, openSeat, openTeam, repo as leadRepo, tokenClaude } from './leader-990';
 import { shim as ghShim, URL as PR_URL } from './pr-shim';
@@ -1076,33 +1076,25 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   const local = localProject(core);
   await mockMachines(app, [row('macbook', 'up', { access: 'auto', projects: { [local]: '/srv/app' } }), row('studio', 'down')]);
   await openPage(app, 'SSH machines');
-  await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Auto');
-  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Manual');
+  // The map: each link's access is the text chip on its arrow.
+  const chip = (alias: string) => app.locator('.mach-lane', { has: app.locator(`[data-machine-node="${alias}"]`) }).locator('.mach-achip');
+  await expect(chip('macbook')).toContainText('Auto');
+  await expect(chip('studio')).toContainText('Manual');
   await clean(app, 'machines-list');
-  // The open row: the four access levels (the ceiling), the project folders and More.
-  const mac = card(app, 'macbook');
-  await mac.locator('.machine-row').click();
-  const level = mac.getByRole('radiogroup', { name: 'Access on macbook', exact: true });
-  await expect(level.getByRole('radio')).toHaveCount(4);
-  await expect(level.getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
-  await mac.scrollIntoViewIfNeeded();
+  // The arrow chip opens the Link dialog: the five access levels, Full access with its one amber sentence.
+  await chip('macbook').click();
+  const dialog = app.getByRole('dialog', { name: 'Link This Mac to macbook', exact: true });
+  const level = dialog.getByRole('radiogroup', { name: 'Access', exact: true });
+  await expect(level.getByRole('radio')).toHaveCount(5);
+  await expect(level.getByRole('radio', { name: 'Auto', exact: true })).toHaveAttribute('aria-checked', 'true');
   await clean(app, 'machines-access-levels');
-  await level.locator('label', { hasText: 'Full access' }).click();
-  await expect(mac.getByRole('group', { name: 'Full access', exact: true })).toContainText('Folder trust and new commands still ask you.');
+  await level.getByRole('radio', { name: 'Full access', exact: true }).click();
+  await expect(dialog).toContainText('will run every command without asking.');
   await clean(app, 'machines-full-access-ask');
-  await mac.getByRole('group', { name: 'Full access', exact: true }).getByRole('button', { name: 'Cancel', exact: true }).click();
-  const folders = mac.getByRole('group', { name: 'Project folders', exact: true });
-  await expect(folders.locator('li')).toHaveText('local → /srv/app');
-  await folders.getByRole('button', { name: 'Edit folders', exact: true }).click();
-  const field = folders.getByRole('textbox', { name: 'Folder on macbook for local', exact: true });
-  await field.fill('srv/app/');
-  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
-  await expect(folders.getByRole('alert')).toContainText('Each folder is a full path on macbook');
-  await clean(app, 'machines-folders-error');
-  await field.fill('/srv/app2');
-  await clean(app, 'machines-folders-edit');
-  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
-  await expect(folders.locator('li')).toHaveText('local → /srv/app2');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Project folders moved to Settings > Projects (the Folders table); More and Diagnostics are in the detail's Connection.
+  const mac = card(app, 'macbook');
+  await openMachineRow(app, 'macbook');
   await mac.getByRole('button', { name: 'More', exact: true }).click();
   await expect(mac.getByRole('button', { name: 'Diagnostics', exact: true })).toBeVisible();
   await clean(app, 'machines-more');
@@ -1110,7 +1102,7 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   const form = app.locator('form.machine-add');
   const step = form.locator('[aria-current="step"]');
   const press = (name: string) => form.getByRole('button', { name, exact: true }).click();
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   await expect(step).toHaveText('1. Address');
   await form.getByRole('combobox', { name: 'Host', exact: true }).fill('mini');
   await clean(app, 'machines-pair-1-address');
@@ -1134,10 +1126,10 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   await app.evaluate((project) => window.dispatchEvent(new CustomEvent('nunchiro:session.new', { detail: { project } })), local);
   const tab = app.getByRole('dialog', { name: 'New tab', exact: true });
   const runOn = tab.getByRole('combobox', { name: 'Run on', exact: true });
-  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Manual (not connected)']);
+  await expect(runOn.locator('option')).toHaveText(['★ This Mac (Home)', 'macbook · Auto', 'studio · Manual (not connected)']);
   await both(app, 'dialog-new-tab-run-on');
   await runOn.selectOption('macbook');
-  await expect(tab.locator('.nt-in')).toHaveText('in app2 on macbook');
+  await expect(tab.locator('.nt-in')).toHaveText('in app on macbook');
   await both(app, 'dialog-new-tab-run-on-machine');
 });
 

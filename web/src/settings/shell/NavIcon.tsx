@@ -31,6 +31,7 @@ const STROKE: Record<string, string[]> = {
   layout: ['M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12V4A1.5 1.5 0 0 1 3 2.5z', 'M6 2.5v11M6 8h8.5'],
   // Lead structure F1/F2 (drawn for Nunchiro): the coordinator's flag, and the Always-on rule's lock.
   flag: ['M4 14.5V2', 'M4 2.5h7.5L10 5.25 11.5 8H4'],
+  eye: ['M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z', 'M8 9.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5z'],
   lock: ['M5 7V5a3 3 0 0 1 6 0v2', 'M3.5 7h9v6.5h-9z'],
   download: ['M8 2.5v7.5', 'M4.75 7.25 8 10.5l3.25-3.25', 'M3 13h10'],
 };

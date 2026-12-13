@@ -37,6 +37,8 @@ import { FirstChat } from '../bots/FirstChat';
 import { TurnoverCard, TurnoverLine } from '../lead/Turnover';
 import { DesignFirst } from '../projectnotes/DesignFirst';
 import { ReplyAsks } from '../ask/ReplyAsk';
+import { chatPill, useFleet } from '../machines/fleet';
+import { dotOf, MachinePill } from '../machines/MachinePill';
 
 interface State {
   generation: number | null;
@@ -144,6 +146,9 @@ const PR_CHIP_DELAY = 2000;
 // v1b-12: `boot` and the session's decisions, for the diff cards' Accept/Reject.
 function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; head?: ReactNode; main?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const fleet = useFleet();
+  const pill = chatPill(session, fleet.machines);
+  const pillAt = pill ? fleet.machines.find((m) => m.alias === pill) : undefined;
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
   // V1A-50: a scroll event fires a frame after the scroll. Rows that change in between would be placed from the
@@ -410,6 +415,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       <PrChip chip={prChip} now={Date.now()} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} />
       {main && (
       <div className="cview">
+        {pill && <MachinePill name={pill} state={pillAt ? dotOf(pillAt) : undefined} label={t('machineUi.runsHere', { machine: pill })} />}
         {!banner && skipped > 0 && <span className="skipped dim">{t('chat.skipped')}</span>}
         {/* Ticket 473: a session with no transcript has nothing to view in another way, so the view switch is not shown. */}
         {built.length > 0 && (

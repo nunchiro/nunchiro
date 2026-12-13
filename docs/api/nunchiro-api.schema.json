@@ -13491,6 +13491,13 @@
               },
               "type": "object"
             },
+            "origins": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Each answering project's normalised `origin` URL (no user part), the key a machine's folder search matches.\nThe window sends it to the other machine's `FolderProbe` for the Link preview; a project without one is absent.",
+              "type": "object"
+            },
             "type": {
               "const": "project_folders",
               "type": "string"

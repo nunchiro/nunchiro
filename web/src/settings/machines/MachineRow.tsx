@@ -5,12 +5,12 @@ import type { Key } from '../../i18n';
 import { Chip } from '../accounts/providers';
 import { Icon } from '../../icons/Icon';
 import { StrokeIcon } from '../shell/NavIcon';
-import { Seg, Switch } from '../shell/Row';
+import { Switch } from '../shell/Row';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { ALERT_MACHINES, alertsOn } from '../../features/small-rows-values';
 import { ErrorDetails } from '../../errors';
 import { copyText } from '../../terminal/clipboard';
-import { MachineFolders, plainPath } from './MachineFolders';
+import { plainPath } from './MachineFolders';
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 export type Channel = { state: string; since_ms: number; remote_version?: string; remote_protocol?: number; local_protocol: number; error?: string; latency_ms?: number };
 // Only a live connection has current remote facts; after a drop the version is what was last seen.
@@ -63,10 +63,6 @@ export type RowActs = {
   offer: (name: string) => void;
   remove: (alias: string) => void;
   start: (alias: string, folder: string) => void;
-  /** `machine_set`; false when the core refused it (the page's error line says why). */
-  set: (alias: string, patch: { access?: Access; projects?: Record<string, string> }) => Promise<boolean>;
-  /** `machine_meta_set` for a paired alias; editable even while the machine is offline. */
-  setMeta: (alias: string, patch: { role_note?: string | null; max_workers?: number | null }) => Promise<boolean>;
 };
 
 export function WorkerSummary({ t, active = 0, cap }: { t: T; active?: number; cap?: number | null }) {
@@ -78,133 +74,16 @@ export function WorkerSummary({ t, active = 0, cap }: { t: T; active?: number; c
   );
 }
 
-/** Role note (<=80 chars) and max concurrent workers (1..64 or blank for unlimited) editor, shared by This Mac and paired rows. */
-export function MachineMetaEditor({
-  t,
-  idPrefix,
-  roleNote,
-  maxWorkers,
-  busy,
-  onSave,
-}: {
-  t: T;
-  idPrefix: string;
-  roleNote?: string | null;
-  maxWorkers?: number | null;
-  busy: boolean;
-  onSave: (patch: { role_note?: string | null; max_workers?: number | null }) => Promise<boolean>;
-}) {
-  const [roleDraft, setRoleDraft] = useState<string | null>(null);
-  const [roleErr, setRoleErr] = useState('');
-  const [capDraft, setCapDraft] = useState<string | null>(null);
-  const [capErr, setCapErr] = useState('');
-
-  const curRole = roleNote ?? '';
-  const curCap = maxWorkers != null ? String(maxWorkers) : '';
-
-  const commitRole = () => {
-    if (roleDraft === null) return;
-    const trimmed = roleDraft.trim();
-    if ([...trimmed].length > 80) {
-      setRoleErr(t('machines.roleNoteTooLong'));
-      return;
-    }
-    setRoleErr('');
-    setRoleDraft(null);
-    if (trimmed === curRole) return;
-    void onSave({ role_note: trimmed ? trimmed : null });
-  };
-
-  const commitCap = () => {
-    if (capDraft === null) return;
-    const trimmed = capDraft.trim();
-    if (!trimmed) {
-      setCapErr('');
-      setCapDraft(null);
-      if (maxWorkers != null) void onSave({ max_workers: null });
-      return;
-    }
-    const n = Number(trimmed);
-    if (!Number.isInteger(n) || n < 1 || n > 64) {
-      setCapErr(t('machines.maxWorkersInvalid'));
-      return;
-    }
-    setCapErr('');
-    setCapDraft(null);
-    if (n !== maxWorkers) void onSave({ max_workers: n });
-  };
-
-  return (
-    <div className="machine-meta-edit" data-machine-meta={idPrefix}>
-      <label className="machine-meta-field">
-        <span className="machine-meta-label">{t('machines.roleNote')}</span>
-        <input
-          {...PLAIN}
-          className="sinp"
-          data-role-note={idPrefix}
-          aria-label={t('machines.roleNote')}
-          aria-invalid={!!roleErr}
-          placeholder={t('machines.roleNotePlaceholder')}
-          disabled={busy}
-          value={roleDraft ?? curRole}
-          onChange={(e) => {
-            setRoleDraft(e.target.value);
-            if (roleErr && [...e.target.value.trim()].length <= 80) setRoleErr('');
-          }}
-          onBlur={commitRole}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              commitRole();
-            }
-          }}
-        />
-      </label>
-      <label className="machine-meta-field machine-meta-cap">
-        <span className="machine-meta-label">{t('machines.maxWorkers')}</span>
-        <input
-          {...PLAIN}
-          type="number"
-          min={1}
-          max={64}
-          step={1}
-          className="sinp mono"
-          data-max-workers={idPrefix}
-          aria-label={t('machines.maxWorkers')}
-          aria-invalid={!!capErr}
-          placeholder={t('machines.maxWorkersUnlimited')}
-          disabled={busy}
-          value={capDraft ?? curCap}
-          onChange={(e) => {
-            setCapDraft(e.target.value);
-            setCapErr('');
-          }}
-          onBlur={commitCap}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              commitCap();
-            }
-          }}
-        />
-      </label>
-      {(roleErr || capErr) && (
-        <span className="machine-meta-err" role="alert">
-          {roleErr || capErr}
-        </span>
-      )}
-    </div>
-  );
-}
 /** Ticket 336: one line per machine after T3 Code's EnvironmentRow (idea only); its details open under it. */
-export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, setFailed, acts }: { m: Machine; t: T; busy: boolean; isOpen: boolean; toggle: () => void; old: boolean; offer?: Alias; projects: string[]; setFailed?: { retry: () => void }; acts: RowActs }) {
+/** MACH-UI: `bare` draws only the open body, inside a machine's detail panel (Connection); access, the worker cap and
+ *  the role note moved to the panel and the Link modal, the folders to Settings > Projects. */
+export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, acts, bare }: { m: Machine; t: T; busy: boolean; isOpen: boolean; toggle: () => void; old: boolean; offer?: Alias; setFailed?: { retry: () => void }; acts: RowActs; bare?: boolean }) {
   const [shown, setShown] = useState(false); // Diagnostics
   const [more, setMore] = useState(false);
   const [tested, setTested] = useState<boolean | null>(null);
   const [starting, setStarting] = useState(false);
   const [folder, setFolder] = useState('');
   const [folderBad, setFolderBad] = useState(false);
-  const [asking, setAsking] = useState(false); // Full access asks once, in the row
   const [alertMap, setAlertMap] = useFeatureSetting(ALERT_MACHINES);
   const alertsMuted = !alertsOn(alertMap, m.machine);
   const toggleMuteAlerts = (muted: boolean) => {
@@ -227,11 +106,10 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
     if (!plainPath(f)) return setFolderBad(true);
     acts.start(m.machine, f);
   };
-  const pick = (v: Access) => (v === 'full-access' ? setAsking(true) : (setAsking(false), void acts.set(m.machine, { access: v })));
   const error = c?.error || m.error;
-  return <article data-machine={m.machine} aria-label={m.machine} onKeyDown={(e) => { if (e.key === 'Escape' && isOpen && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.querySelector<HTMLElement>('.machine-row')?.focus(); toggle(); } }}>
+  return <article data-machine={m.machine} aria-label={m.machine} onKeyDown={(e) => { if (e.key === 'Escape' && isOpen && !bare && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.querySelector<HTMLElement>('.machine-row')?.focus(); toggle(); } }}>
     {/* WebKit leaves a clicked button unfocused, and Esc only reaches this row from inside it. */}
-    <button type="button" className="prv-row prv-hd go machine-row" aria-expanded={isOpen} aria-controls={isOpen ? `machine-detail-${m.machine}` : undefined} onClick={(e) => { e.currentTarget.focus(); toggle(); }}>
+    {!bare && <button type="button" className="prv-row prv-hd go machine-row" aria-expanded={isOpen} aria-controls={isOpen ? `machine-detail-${m.machine}` : undefined} onClick={(e) => { e.currentTarget.focus(); toggle(); }}>
       {/* Ticket 378 (owner 11-09): one line, the Accounts row's columns (accounts.css .prv-row.prv-hd). */}
       <StrokeIcon name="server" />
       <span className="prv-nm"><span className="prv-name" title={m.machine}>{m.machine}</span></span>
@@ -239,10 +117,15 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
       <span className="prv-chips"><WorkerSummary t={t} active={m.active_workers} cap={m.max_workers} /><AccessPill t={t} access={access} /><span className="machine-count">{t('machinesAccess.foldersCount', { n: bound.length })}</span>{state === 'up' && c?.latency_ms !== undefined && <span className="machine-lat">{t('machines.v25.ms', { ms: c.latency_ms })}</span>}<Chip word={words} tone={old ? 'warn' : TONE[state]} /></span>
       <span />
       <span className="sctl"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={14} /></span>
-    </button>
+    </button>}
+    {/* In the detail panel's Connection part: the same connection line, plain text (the panel header has the name). */}
+    {bare && <div className="prv-row machine-row machine-conn">
+      <span className="prv-meta machine-line"><span className="machine-mono">{`ssh ${m.machine}`}</span>{target(m) !== m.machine && <span className="machine-mono">{` · ${target(m)}`}</span>}{` · ${t('machines.nunchiro')} ${remoteText(c, t, unknown)}`}</span>
+      <span className="prv-chips">{state === 'up' && c?.latency_ms !== undefined && <span className="machine-lat">{t('machines.v25.ms', { ms: c.latency_ms })}</span>}<Chip word={words} tone={old ? 'warn' : TONE[state]} /></span>
+    </div>}
     {/* Shown with the row closed too: a pair that saved no access or folders must not go unseen. */}
     {setFailed && <p className="machine-setfail" role="alert"><span>{t('machinesAccess.setFailed', { alias: m.machine })}</span> <button type="button" className="machine-btn" disabled={busy} onClick={setFailed.retry}>{t('machinesAccess.retry')}</button></p>}
-    {isOpen && <div className="machine-detail" id={`machine-detail-${m.machine}`}>
+    {(isOpen || bare) && <div className="machine-detail" id={`machine-detail-${m.machine}`}>
       <div className="machine-head">
         {state === 'up' && <button className="machine-btn primary" aria-expanded={starting} disabled={busy} onClick={() => { setStarting(!starting); setFolder(bound[0] ?? ''); setFolderBad(false); }}>{t('machinesAccess.newHere')}</button>}
         <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void acts.status(m.machine, false).then((r) => r && setTested(r.channel?.state === 'up'))}>{t('machines.test')}</button>
@@ -259,7 +142,6 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
         <button type="submit" className="machine-btn">{t('machines.newGo')}</button>
         {folderBad && <span role="alert">{t('machines.newFolderBad', { alias: m.machine })}</span>}
       </form>}
-      <MachineMetaEditor t={t} idPrefix={m.machine} roleNote={m.role_note} maxWorkers={m.max_workers} busy={busy} onSave={(patch) => acts.setMeta(m.machine, patch)} />
       <div className="machine-mute-row" data-machine-mute={m.machine}>
         <div className="machine-mute-copy">
           <span className="machine-mute-label">{t('machines.muteAlerts')}</span>
@@ -271,9 +153,6 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
           onChange={toggleMuteAlerts}
         />
       </div>
-      <div className="machine-access-row"><Seg name={`access-${m.machine}`} label={t('machinesAccess.accessOf', { alias: m.machine })} value={asking ? 'full-access' : access} onChange={pick} options={ACCESS.map((a): [Access, string] => [a, t(`machinesAccess.level.${a}`)])} /></div>
-      {asking && <div className="machine-confirm" role="group" aria-label={t('machinesAccess.level.full-access')}><p>{t('machinesAccess.fullAsk')}</p><button className="machine-btn danger" disabled={busy} onClick={() => { setAsking(false); void acts.set(m.machine, { access: 'full-access' }); }}>{t('machinesAccess.fullYes')}</button> <button className="machine-btn" onClick={() => setAsking(false)}>{t('machines.cancel')}</button></div>}
-      <MachineFolders t={t} alias={m.machine} projects={projects} value={m.projects ?? {}} busy={busy} onSave={(projects) => acts.set(m.machine, { projects })} />
       <dl className="machine-kv">
         <dt>{t('machines.ssh')}</dt><dd className="machine-mono">{`${m.user || unknown}@${m.host || unknown}:${m.port || unknown}`}</dd>
         <dt>{t('machines.keys')}</dt><dd className="machine-mono">{m.keys.length ? m.keys.map((k, i) => <span key={`${i}-${k}`}>{k}{i < m.keys.length - 1 && <br />}</span>) : unknown}</dd>

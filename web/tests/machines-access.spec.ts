@@ -1,83 +1,75 @@
-// Phase 3 PR 3: each machine's access ceiling (T3 Code's levels) as a pill on the row and a control in it; Full access
-// asks once, in the row; project folders list and edit with `machine_set`; Connect, Diagnostics, Open terminal and
-// Edit address sit under More.
+// Phase 3 PR 3, moved by the Machines map: each machine's access level is the text chip on its map arrow and is changed
+// in the Link dialog (one clean Save, an amber sentence for Full access, locked while Allow Full access is off); project
+// folders live in Settings > Projects; Connect, Diagnostics, Open terminal and Edit address sit under More in Connection.
 import { expect, test } from './fixtures';
-import { card, localProject, mockMachines, openPage, row, sets } from './machines-mock';
+import { accessChip, card, localProject, mockMachines, openPage, openRow, row, type Req } from './machines-mock';
 
-const level = (alias: string, app: Parameters<typeof card>[0]) => card(app, alias).getByRole('radiogroup', { name: `Access on ${alias}`, exact: true });
+const dialog = (app: Parameters<typeof card>[0]) => app.getByRole('dialog', { name: 'Link This Mac to macbook' });
+const links = (sent: Req[]) => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action);
 
-test('access_pill_and_control_send_machine_set', async ({ app }) => {
-  const sent = await mockMachines(app, [row('macbook', 'up', { access: 'auto' })]);
+test('access_chip_and_link_dialog_send_the_link', async ({ app }) => {
+  const sent = await mockMachines(app, [row('macbook', 'up', { access: 'auto' }), row('studio', 'down')]);
   await openPage(app, 'SSH machines');
-  const pill = card(app, 'macbook').locator('.machine-row .machine-access');
-  await expect(pill).toHaveText('Auto');
-  await card(app, 'macbook').locator('.machine-row').click();
-  await expect(level('macbook', app).getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
-  await level('macbook', app).locator('label', { hasText: 'Accept edits' }).click();
-  await expect(pill).toHaveText('Accept edits');
-  expect(sets(sent)).toEqual([{ op: 'machine_set', alias: 'macbook', access: 'auto-accept-edits' }]);
+  await expect(accessChip(app, 'macbook')).toHaveText('Auto');
+  await accessChip(app, 'macbook').click();
+  const access = dialog(app).getByRole('radiogroup', { name: 'Access' });
+  await expect(access.getByRole('radio', { name: 'Auto', exact: true })).toHaveAttribute('aria-checked', 'true');
+  // An unchanged level has nothing to save.
+  await expect(dialog(app).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await access.getByRole('radio', { name: 'Accept edits', exact: true }).click();
+  await dialog(app).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog(app)).toHaveCount(0);
+  await expect(accessChip(app, 'macbook')).toHaveText('Accept edits');
+  expect(links(sent)).toEqual([{ op: 'link', to: 'macbook', access: 'auto-accept-edits' }]);
 });
 
-test('full_access_asks_once_in_the_row', async ({ app }) => {
-  const sent = await mockMachines(app, [row('macbook', 'up', { access: 'auto' })]);
+test('full_access_says_what_it_does_before_save', async ({ app }) => {
+  const sent = await mockMachines(app, [row('macbook', 'up', { access: 'auto' }), row('studio', 'down')]);
   await openPage(app, 'SSH machines');
-  await card(app, 'macbook').locator('.machine-row').click();
-  const ask = card(app, 'macbook').getByRole('group', { name: 'Full access', exact: true });
-  await level('macbook', app).locator('label', { hasText: 'Full access' }).click();
-  await expect(ask).toContainText('Folder trust and new commands still ask you.');
-  expect(sets(sent)).toEqual([]);
-  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(ask).toHaveCount(0);
-  await expect(level('macbook', app).getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
-  expect(sets(sent)).toEqual([]);
-  await level('macbook', app).locator('label', { hasText: 'Full access' }).click();
-  await ask.getByRole('button', { name: 'Allow Full access', exact: true }).click();
-  await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Full access');
-  expect(sets(sent)).toEqual([{ op: 'machine_set', alias: 'macbook', access: 'full-access' }]);
+  await accessChip(app, 'macbook').click();
+  const access = dialog(app).getByRole('radiogroup', { name: 'Access' });
+  await access.getByRole('radio', { name: 'Full access', exact: true }).click();
+  // One amber sentence above the button replaces the old in-row confirmation; nothing is sent before Save.
+  await expect(dialog(app)).toContainText('Sessions that This Mac starts on macbook will run every command without asking.');
+  expect(links(sent)).toEqual([]);
+  await dialog(app).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(accessChip(app, 'macbook')).toHaveText('Full access');
   // Going down asks nothing.
-  await level('macbook', app).locator('label', { hasText: 'Manual' }).click();
-  await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Manual');
-  await expect(ask).toHaveCount(0);
-  expect(sets(sent).at(-1)).toEqual({ op: 'machine_set', alias: 'macbook', access: 'approval-required' });
+  await accessChip(app, 'macbook').click();
+  await access.getByRole('radio', { name: 'Manual', exact: true }).click();
+  await expect(dialog(app)).not.toContainText('without asking');
+  await dialog(app).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(accessChip(app, 'macbook')).toHaveText('Manual');
+  expect(links(sent)).toEqual([{ op: 'link', to: 'macbook', access: 'full-access' }, { op: 'link', to: 'macbook', access: 'approval-required' }]);
+});
+
+test('full_access_locked_while_allow_full_access_is_off', async ({ app }) => {
+  await mockMachines(app, [row('macbook', 'up', { access: 'auto' }), row('studio', 'down')], { allowFull: false });
+  await openPage(app, 'SSH machines');
+  await accessChip(app, 'macbook').click();
+  await expect(dialog(app).getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Full access', exact: true })).toBeDisabled();
+  await expect(dialog(app)).toContainText('Turn on Allow Full access in Permissions & Approvals.');
 });
 
 test('missing_access_reads_approval_required', async ({ app }) => {
   await mockMachines(app, [row('studio', 'down'), row('odd', 'down', { access: 'everything' })]);
   await openPage(app, 'SSH machines');
-  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Manual');
+  await expect(accessChip(app, 'studio')).toHaveText('Manual');
   // A value that is no known level fails closed, as the core reads it.
-  await expect(card(app, 'odd').locator('.machine-row .machine-access')).toHaveText('Manual');
-  await expect(card(app, 'studio').locator('.machine-row')).toContainText('Folders: 0');
-  await card(app, 'studio').locator('.machine-row').click();
-  await expect(level('studio', app).getByRole('radio', { name: 'Manual', exact: true })).toBeChecked();
-  await expect(card(app, 'studio')).toContainText('No project folders. A session there starts in a folder you type.');
+  await expect(accessChip(app, 'odd')).toHaveText('Manual');
 });
 
-test('folders_list_and_edit_send_machine_set', async ({ app, core }) => {
+test('folders_are_counted_here_and_edited_in_projects', async ({ app, core }) => {
   const local = localProject(core);
-  const sent = await mockMachines(app, [row('macbook', 'up', { projects: { [local]: '/srv/app' } })]);
+  await mockMachines(app, [row('macbook', 'up', { projects: { [local]: '/srv/app' } }), row('studio', 'down')]);
   await openPage(app, 'SSH machines');
-  await expect(card(app, 'macbook').locator('.machine-row')).toContainText('Folders: 1');
-  await card(app, 'macbook').locator('.machine-row').click();
-  const folders = card(app, 'macbook').getByRole('group', { name: 'Project folders', exact: true });
-  await expect(folders.locator('li')).toHaveText('local → /srv/app');
-  await folders.getByRole('button', { name: 'Edit folders', exact: true }).click();
-  const field = folders.getByRole('textbox', { name: 'Folder on macbook for local', exact: true });
-  await expect(field).toHaveValue('/srv/app');
-  // A folder the core would refuse is caught here and sends nothing.
-  await field.fill('srv/app/');
-  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
-  await expect(folders.getByRole('alert')).toContainText('Each folder is a full path on macbook');
-  expect(sets(sent)).toEqual([]);
-  await field.fill('/srv/app2');
-  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
-  await expect(folders.locator('li')).toHaveText('local → /srv/app2');
-  expect(sets(sent)).toEqual([{ op: 'machine_set', alias: 'macbook', projects: { [local]: '/srv/app2' } }]);
-  await folders.getByRole('button', { name: 'Edit folders', exact: true }).click();
-  await folders.getByRole('button', { name: 'Remove the folder for local', exact: true }).click();
-  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
-  await expect(card(app, 'macbook').locator('.machine-row')).toContainText('Folders: 0');
-  expect(sets(sent).at(-1)).toEqual({ op: 'machine_set', alias: 'macbook', projects: {} });
+  await app.locator('[data-machine-node="macbook"]').click();
+  const panel = app.locator('[data-machine-detail="macbook"]');
+  await panel.getByRole('button', { name: /^Connection/ }).click();
+  await expect(panel).toContainText('Projects: 1 of 1 have a folder here');
+  await panel.getByRole('button', { name: 'Open Projects', exact: true }).click();
+  await app.locator('.pj-open').first().click();
+  await expect(app.getByRole('table', { name: 'Folders' }).getByRole('row', { name: 'macbook' })).toContainText('/srv/app');
 });
 
 test('more_shows_connect_diagnostics_terminal_edit', async ({ app }) => {
@@ -85,7 +77,7 @@ test('more_shows_connect_diagnostics_terminal_edit', async ({ app }) => {
   await openPage(app, 'SSH machines');
   for (const [alias, connect] of [['macbook', 'Reconnect'], ['studio', 'Connect']] as const) {
     const c = card(app, alias);
-    await c.locator('.machine-row').click();
+    await openRow(app, alias);
     const more = c.getByRole('button', { name: 'More', exact: true });
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     for (const name of [connect, 'Diagnostics', 'Open terminal', 'Edit address']) await expect(c.getByRole('button', { name, exact: true })).toHaveCount(0);

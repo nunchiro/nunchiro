@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect, openWindow } from './fixtures';
 import { goPage } from './settings-nav';
+import { openRow } from './machines-mock';
 
 // V2.5-23 (ticket 144): state words, Diagnostics inside the opened row (ticket 336), latency.
 test.use({ locale: 'en-AU', viewport: { width: 900, height: 1500 } });
@@ -23,8 +24,9 @@ async function open(app: Page) {
       const op = msg.request?.op;
       if (op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines: data } } }));
       else if (op === 'machine_status') {
-        const m = data.find((d) => d.machine === msg.request.label)!;
-        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: m.machine, status: 'unreachable', channel: m.channel }] } } }));
+        // Unlabelled: the fleet read of the Machines page and the window (every machine).
+        const ms = msg.request.label ? data.filter((d) => d.machine === msg.request.label) : data;
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: ms.map((m) => ({ machine: m.machine, status: 'unreachable', channel: m.channel })) } } }));
       } else server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -35,26 +37,33 @@ async function open(app: Page) {
   await expect(app.locator('.machines-page')).toBeVisible();
 }
 const card = (app: Page, alias: string) => app.locator(`[data-machine="${alias}"]`);
-// Phase 3 PR 3: Connect, Reconnect and Diagnostics sit under the open row's More.
-const expand = async (app: Page, alias: string) => { await card(app, alias).locator('.machine-row').click(); await card(app, alias).getByRole('button', { name: 'More', exact: true }).click(); };
+// Phase 3 PR 3: Connect, Reconnect and Diagnostics sit under More, now in the machine's detail panel (Connection).
+const expand = async (app: Page, alias: string) => { await openRow(app, alias); await card(app, alias).getByRole('button', { name: 'More', exact: true }).click(); };
 
 test('states_words', async ({ app }) => {
   await app.emulateMedia({ colorScheme: 'light' });
   await open(app);
   const words: Record<string, string> = { macbook: 'connected since 09:12', studio: 'unreachable since 08:40', fresh: 'connecting…', flaky: 'reconnecting since 09:40', old: 'protocol versions: remote 1, this Mac 2' };
-  for (const [alias, text] of Object.entries(words)) await expect(card(app, alias).locator('.machine-row .pchip')).toHaveText(text);
-  await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 5 · Connected 1 · Unreachable 2');
-  // Reconnecting is neutral (.warn) while connecting is running (.run, --light-run dot).
-  const dot = (alias: string) => card(app, alias).locator('.machine-row .pchip').evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
-  await expect(card(app, 'flaky').locator('.machine-row .pchip')).toHaveClass(/warn/);
-  await expect(card(app, 'fresh').locator('.machine-row .pchip')).toHaveClass(/run/);
-  expect(await dot('flaky')).not.toBe(await dot('fresh'));
-  // v25f: Connect on every state that is not connected; a connected machine offers Reconnect. Test on every machine.
-  for (const m of data) await expand(app, m.machine);
-  for (const alias of ['studio', 'fresh', 'flaky', 'old']) await expect(card(app, alias).getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
-  await expect(card(app, 'macbook').getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
-  await expect(card(app, 'macbook').getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
-  for (const m of data) await expect(card(app, m.machine).getByRole('button', { name: 'Test', exact: true })).toBeVisible();
+  // The header count includes This Mac (6); Offline counts the 4 machines that are not up.
+  await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 6 · Links 5 · Offline 4');
+  const dots: Record<string, string> = {};
+  // One detail panel at a time: each machine's Connection line and actions, in turn.
+  for (const [alias, text] of Object.entries(words)) {
+    await expand(app, alias);
+    const chip = card(app, alias).locator('.machine-row .pchip');
+    await expect(chip).toHaveText(text);
+    dots[alias] = await chip.evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
+    // Reconnecting is neutral (.warn) while connecting is running (.run, --light-run dot).
+    if (alias === 'flaky') await expect(chip).toHaveClass(/warn/);
+    if (alias === 'fresh') await expect(chip).toHaveClass(/run/);
+    // v25f: Connect on every state that is not connected; a connected machine offers Reconnect. Test on every machine.
+    if (alias === 'macbook') {
+      await expect(card(app, alias).getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
+      await expect(card(app, alias).getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
+    } else await expect(card(app, alias).getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
+    await expect(card(app, alias).getByRole('button', { name: 'Test', exact: true })).toBeVisible();
+  }
+  expect(dots.flaky).not.toBe(dots.fresh);
 });
 
 test('diagnostics_one_click', async ({ app }) => {
@@ -74,9 +83,9 @@ test('diagnostics_one_click', async ({ app }) => {
 test('latency_shown', async ({ app }) => {
   await open(app);
   await expand(app, 'macbook');
-  await expand(app, 'studio');
   await card(app, 'macbook').getByRole('button', { name: 'Diagnostics', exact: true }).click();
   await expect(card(app, 'macbook').getByRole('group', { name: 'Diagnostics' })).toContainText('42 ms');
+  await expand(app, 'studio');
   await card(app, 'studio').getByRole('button', { name: 'Diagnostics', exact: true }).click();
   await expect(card(app, 'studio').getByRole('group', { name: 'Diagnostics' })).toContainText('unknown');
 });
@@ -94,6 +103,7 @@ test('hops_after_failure_not_checked', async ({ app }) => {
 
 test('last_seen_version', async ({ app }) => {
   await open(app);
+  await openRow(app, 'studio');
   await expect(card(app, 'studio')).toContainText('last seen 0.9.4');
   await expand(app, 'macbook');
   await expect(card(app, 'macbook')).toContainText('0.9.4, protocol 2 (this Mac: 2)');
@@ -161,8 +171,9 @@ test('diagnostics_a11y', async ({ app }) => {
 test('row_latency: the last latency sits beside the state chip only while the machine is up', async ({ app }) => {
   data[3].channel = { ...data[3].channel, latency_ms: 42 } as typeof data[3]['channel'];
   await open(app);
+  await openRow(app, 'macbook');
   await expect(card(app, 'macbook').locator('.machine-row .machine-lat')).toHaveText('42 ms');
-  for (const alias of ['studio', 'fresh', 'flaky', 'old']) await expect(card(app, alias).locator('.machine-lat')).toHaveCount(0);
+  for (const alias of ['studio', 'fresh', 'flaky', 'old']) { await openRow(app, alias); await expect(card(app, alias).locator('.machine-lat')).toHaveCount(0); }
   data[3].channel = { ...data[3].channel, latency_ms: undefined } as typeof data[3]['channel'];
 });
 
@@ -173,16 +184,18 @@ test('fix_command: a version mismatch and a remote without Nunchiro show the com
   data[1].channel = { ...was, error: 'machine studio: SSH exit status: 127: zsh:1: command not found: nunchiro' } as typeof data[1]['channel'];
   await app.addInitScript(() => { (window as unknown as { __copied: string[] }).__copied = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (x: string) => { (window as unknown as { __copied: string[] }).__copied.push(x); } } }); });
   await open(app);
-  for (const alias of ['old', 'studio', 'flaky']) await expand(app, alias);
+  await expand(app, 'old');
   const fix = card(app, 'old').locator('.machine-fix');
   await expect(fix).toContainText('To update, run this on old, in a Nunchiro source folder at the same version as this Mac:');
   await expect(fix.locator('code')).toHaveText(command);
   await fix.getByRole('button', { name: 'Copy command', exact: true }).click();
   await expect(fix.getByRole('button')).toHaveText('Copied');
   expect(await app.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual([command]);
+  await expand(app, 'studio');
   await expect(card(app, 'studio').locator('.machine-fix')).toContainText('Nunchiro is not installed on studio.');
   await expect(card(app, 'studio').locator('.machine-fix code')).toHaveText(command);
   // A dropped link is not a missing or old Nunchiro.
+  await expand(app, 'flaky');
   await expect(card(app, 'flaky').locator('.machine-fix')).toHaveCount(0);
   data[1].channel = was as typeof data[1]['channel'];
 });

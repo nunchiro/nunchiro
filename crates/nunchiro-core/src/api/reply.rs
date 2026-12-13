@@ -353,6 +353,10 @@ pub enum Reply {
     /// Ticket 1040
     ProjectFolders {
         folders: std::collections::BTreeMap<String, crate::tree::FolderState>,
+        /// Each answering project's normalised `origin` URL (no user part), the key a machine's folder search matches.
+        /// The window sends it to the other machine's `FolderProbe` for the Link preview; a project without one is absent.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        origins: std::collections::BTreeMap<String, String>,
     },
     /// Ticket 1040: `project` is the new folder as it is stored (canonical).
     ProjectLocated {

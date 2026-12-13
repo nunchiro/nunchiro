@@ -36,7 +36,7 @@ import { acpNewDefaults, AGENTS_OFF, agentOff, leadAgent } from './settings/agen
 import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
-import { accessOf } from './settings/machines/MachineRow';
+import { fleetFrom, machineOrder, startTargets, type StatusReply } from './machines/fleet';
 
 /** Any widget asks the window for these (AGENTS and the tree are rendered outside App's props). */
 export const NEW_EVENT = 'nunchiro:session.new';
@@ -184,6 +184,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   const [on, setOn] = useState(machine ?? '');
   const [local, setLocal] = useState(machine ? (card?.project ?? current?.project ?? projects[0] ?? soleProject ?? '') : folder);
   const [hosts, setHosts] = useState<RunOn[]>([]);
+  const [status, setStatus] = useState<StatusReply | null>(null);
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -231,7 +232,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
       () => {},
     );
     core.request({ op: 'machine_status' }).then(
-      (r) => setHosts((r as { machines: RunOn[] }).machines),
+      (r) => (setHosts((r as { machines: RunOn[] }).machines), setStatus(r as StatusReply)),
       () => setHosts([]),
     );
     return () => void (live = false);
@@ -548,17 +549,12 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
         <label className="nt-runon">
           <span>{t('machinesAccess.runOn')}</span>
           <select className="sinp" value={on} disabled={busy} onChange={(e) => runOn(e.target.value)}>
-            <option value="">{t('machinesAccess.thisMac')}</option>
+            {status && startTargets(machineOrder(fleetFrom(status, t('machinesAccess.thisMac')).machines), t).map((x) => (
+              <option key={x.value || 'home'} value={x.value} disabled={x.disabled && x.value !== on}>
+                {x.label}
+              </option>
+            ))}
             {on && !hosts.some((h) => h.machine === on) && <option value={on}>{on}</option>}
-            {hosts.map((h) => {
-              const level = t(`machinesAccess.level.${accessOf(h)}`);
-              const up = h.channel?.state === 'up';
-              return (
-                <option key={h.machine} value={h.machine} disabled={!up && h.machine !== on}>
-                  {t(up ? 'machinesAccess.option' : 'machinesAccess.optionDown', { alias: h.machine, level })}
-                </option>
-              );
-            })}
           </select>
         </label>
       )}

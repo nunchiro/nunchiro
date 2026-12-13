@@ -85,6 +85,7 @@ import { useAgentsSheet, useAppSettings } from './settings/useAppSettings'; // n
 import { useFirstSessionMark } from './settings/onboarding/state';
 import { loadOverlay, Overlay, saveOverlay, type OverlayKind } from './chrome/Overlay'; // v25f
 import { useMachineWake } from './settings/machines/wake';
+import { useFleetLoader } from './machines/fleet';
 import { fieldCommand } from './settings';
 import { CENTRE } from './board/views';
 import { useSessionStart } from './tree/useSessionStart'; // needs 183
@@ -216,6 +217,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const arrange = useArrange(store, settings, update, setMessage);
 
   useMachineWake(core, connected);
+  useFleetLoader(core, connected, t('machinesAccess.thisMac'));
   const { layoutSeen } = useCoreLink({ seen, core, store, connected, setConnected, snapped, setSessions, setFirstSnapshot, setBoardList, setOwnerList, settings, setSettings, setTabs, setActive, shown: shownRef });
 
   const runOp = useCallback(

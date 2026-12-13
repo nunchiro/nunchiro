@@ -37,6 +37,7 @@ export type Group = Sum & {
   sessions: number;
   top_model?: string;
   agent?: 'claude' | 'codex';
+  provider?: ProviderId | string;
   account?: string;
   cwd?: string;
   by_provider?: ProviderBreakdown;
@@ -174,9 +175,9 @@ function ProviderMark({ id, size = 13 }: { id: ProviderId; size?: number }) {
 }
 
 function modelProvider(g: Group): ProviderId {
-  if (g.agent === 'codex' || /^gpt-|^o[134]-|^codex/i.test(g.key)) return 'codex';
+  if (g.provider === 'claude' || g.provider === 'codex' || g.provider === 'antigravity') return g.provider;
+  if (g.agent === 'codex') return 'codex';
   if (g.agent === 'claude') return 'claude';
-  if (/^gemini-/i.test(g.key) || (!g.agent && !/^claude-/i.test(g.key))) return 'antigravity';
   return 'claude';
 }
 
@@ -517,7 +518,7 @@ export function UsageBreakdown({
               const share = Math.round((100 * (isCost ? m.cost_micro : m.tokens)) / tot);
               const dimRow = spot && spot !== prov ? 'dim-row' : undefined;
               return (
-                <tr key={m.key || '__none__'} className={dimRow}>
+                <tr key={`${prov}:${m.key || '__none__'}`} className={dimRow} data-model-provider={prov}>
                   <td>
                     <div className="u5-name-cell">
                       <span className={`u5-prov-ic ${pKey}`}>
@@ -835,7 +836,9 @@ function AgyLimitsCard({
         <div className="u5-limit-who agy">
           <AgentLogo kind="acp" name="Antigravity" size={14} />
           <span>Antigravity</span>
-          <span className="u5-chip">{t('usage.v5.agyCliChip')}</span>
+          <span className="u5-chip" title={t('usage.v5.agyCliHint')}>
+            {t('usage.v5.agyCliChip')}
+          </span>
           <span className="u5-updated" data-agy-updated>
             {t('usage.v4.updated', { time: updatedTime })}
           </span>

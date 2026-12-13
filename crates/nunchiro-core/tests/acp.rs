@@ -1913,3 +1913,95 @@ fn acp_prompt_usage_appends_to_ledger_and_aggregates_in_usage_detail() {
         "{empty}"
     );
 }
+
+#[test]
+fn acp_provider_classification_uses_antigravity_and_namespaces_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake_script = format!(
+        "{}/tests/fixtures/acp/fake_agent.py",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let wrapper_dir = std::env::temp_dir().join(format!("ns-agy-alias-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&wrapper_dir);
+    fs::create_dir_all(&wrapper_dir).unwrap();
+    let agy_wrapper = wrapper_dir.join("agy");
+    fs::write(
+        &agy_wrapper,
+        format!("#!/bin/sh\nexec python3 \"{fake_script}\" \"$@\"\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&agy_wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let toml = format!(
+        concat!(
+            "[[agent]]\nname = \"my-agy\"\ncommand = \"{agy}\"\nargs = [\"load\"]\n\n",
+            "[[agent]]\nname = \"codex\"\n{{fake}}, \"load\"]\n\n",
+            "[[agent]]\nname = \"goose\"\n{{fake}}, \"load\"]\n"
+        ),
+        agy = agy_wrapper.display()
+    );
+    let core = Core::new("acpprov", &toml);
+    for name in ["my-agy", "codex", "goose"] {
+        core.approve(name);
+    }
+
+    let run_one = |name: &str, prompt: &str| {
+        let start = core.start(name, None);
+        let id = start["Ok"]["session"]["id"].as_str().unwrap().to_string();
+        wait_until(&format!("{name} ready"), STALL, || {
+            let s = core.session(&id);
+            (s["model"].is_string().then_some(()), s.to_string())
+        });
+        core.prompt(&id, prompt);
+        wait_completion(&core, &id, 1);
+    };
+
+    // (a) Antigravity under custom name "my-agy" -> counted as "antigravity" (2500 tokens).
+    run_one("my-agy", "prompt-usage:gemini-2.5-pro:2000:500:0:0");
+    // (b) Non-Antigravity ACP agent named "codex" -> must NOT pollute Codex split.
+    run_one("codex", "prompt-usage:gpt-5:4000:1000:0:0");
+    // (c) Non-Antigravity ACP agent named "goose" -> must NOT drift total vs splits.
+    run_one("goose", "prompt-usage:goose-1:3000:500:0:0");
+
+    let ledger = fs::read_to_string(core.home.join("usage/acp.jsonl")).unwrap();
+    assert!(
+        ledger.contains(r#""provider":"antigravity""#),
+        "my-agy must record canonical antigravity provider: {ledger}"
+    );
+    assert!(
+        ledger.contains(r#""provider":"acp:codex""#),
+        "non-Antigravity codex ACP agent must be namespaced: {ledger}"
+    );
+    assert!(
+        ledger.contains(r#""provider":"acp:goose""#),
+        "non-Antigravity goose ACP agent must be namespaced: {ledger}"
+    );
+
+    let got = ws_ok(&core, json!({"op": "usage_detail", "days": 7}));
+    let detail = &got["detail"];
+    let series = detail["series"].as_array().unwrap();
+    let sum_claude: u64 = series
+        .iter()
+        .map(|b| b["claude"]["tokens"].as_u64().unwrap_or(0))
+        .sum();
+    let sum_codex: u64 = series
+        .iter()
+        .map(|b| b["codex"]["tokens"].as_u64().unwrap_or(0))
+        .sum();
+    let sum_agy: u64 = series
+        .iter()
+        .map(|b| b["antigravity"]["tokens"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(sum_claude, 0, "{got}");
+    assert_eq!(
+        sum_codex, 0,
+        "ACP codex must not pollute Codex split: {got}"
+    );
+    assert_eq!(sum_agy, 2500, "my-agy must count as antigravity: {got}");
+    assert_eq!(
+        detail["total"]["tokens"].as_u64(),
+        Some(sum_claude + sum_codex + sum_agy),
+        "total.tokens must equal sum of provider splits: {got}"
+    );
+    let _ = fs::remove_dir_all(&wrapper_dir);
+}

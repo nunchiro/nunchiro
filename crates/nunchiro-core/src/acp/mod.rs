@@ -553,6 +553,8 @@ pub(crate) struct Acp {
     /// Ticket 358: the core's home and this agent's entry name, where its model list is remembered.
     home: PathBuf,
     agent: String,
+    /// Canonical usage-ledger provider key: `"antigravity"` when `antigravity::applies`, else `"acp:<name>"`.
+    usage_provider: String,
     /// The model option the agent reports now; only its values are ever sent back.
     models: Option<ModelOption>,
     /// Ticket 994: its thinking level option (`thought_level`), likewise.
@@ -636,6 +638,7 @@ impl Acp {
         let entry_has_fixed_mode = crate::agent_permission::has_explicit_acp_mode(&entry.args);
         let resolved = found(&entry.command);
         let path = resolved.as_deref();
+        let usage_provider = antigravity::usage_provider(home, entry, path);
         let supports_skip = antigravity::supports_skip_permissions(home, entry, path);
         let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
         let daily = daily_sandbox.is_some();
@@ -675,6 +678,7 @@ impl Acp {
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),
+            usage_provider,
             models: None,
             efforts: None,
             modes: modes::ModeTracker::new(supports_skip),
@@ -917,18 +921,13 @@ impl Acp {
             &meta.cwd
         };
         let tm = crate::usage::TurnMeta {
-            provider: &self.agent,
+            provider: &self.usage_provider,
             fallback_model: meta.model.as_deref(),
             project: Some(proj.as_path()),
             session,
         };
-        crate::usage::record_turn(
-            &self.home,
-            tm,
-            &mut self.usage_tracker,
-            usage,
-            crate::queue::now_ms() as i64 / 1000,
-        );
+        let now = crate::queue::now_ms() as i64 / 1000;
+        crate::usage::record_turn(&self.home, tm, &mut self.usage_tracker, usage, now);
     }
     fn handle_config_set(
         &mut self,

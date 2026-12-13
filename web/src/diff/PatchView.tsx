@@ -6,6 +6,8 @@ import type { Span } from '../files/highlight';
 import type { T } from '../i18n';
 import type { Patch } from './Diff';
 import { formatLineNote } from './lineNote';
+import { useQuoteLines, type QuoteCell } from './quoteLines';
+import { Icon } from '../icons/Icon';
 import { mergeFullFileWithPatch } from './fullFile';
 import { collapseUnchanged, hideWhitespace, parsePatch, splitRows, type DiffLine } from './patch';
 import { ErrorDetails, plainError } from '../errors';
@@ -58,8 +60,9 @@ function useColours(parsed: DiffLine[], name: string): Colours | null {
 const lineOf = (l: DiffLine) => l.newNumber ?? l.oldNumber!;
 
 /** `open(line)` opens the file at that line (a removed line: the next line that has one). `quote` puts text in the
- *  composer; without it the note button shows disabled (the agent is not running). */
-export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quote, fullText }: { patch: Patch | null; error: string; mode: 'unified' | 'split'; ws: boolean; wrap: boolean; collapse: boolean; t: T; open?: (line?: number) => void; quote?: (text: string) => void; fullText?: string | null }) {
+ *  composer; without it the note button shows disabled (the agent is not running). `quoteLines` puts a line or a range of
+ *  the new file there as a context chip; without it no line offers one. */
+export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quote, quoteLines, fullText }: { patch: Patch | null; error: string; mode: 'unified' | 'split'; ws: boolean; wrap: boolean; collapse: boolean; t: T; open?: (line?: number) => void; quote?: (text: string) => void; quoteLines?: (from: number, to: number) => void; fullText?: string | null }) {
   const parsed = useMemo(() => (patch?.patch ? parsePatch(patch.patch) : []), [patch]);
   const fullMode = fullText !== undefined && fullText !== null;
   const sourceLines = useMemo(() => (fullMode ? mergeFullFileWithPatch(fullText, parsed) : parsed), [fullMode, fullText, parsed]);
@@ -69,6 +72,7 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
   // Folds opened with "Show N lines", by the first hidden line's old number; a new patch or whitespace choice folds again.
   const from = `${patch?.path}\u0000${patch?.patch}\u0000${ws}\u0000${fullMode}`;
   const [shown, setShown] = useState<{ from: string; open: Set<number | null> }>({ from: '', open: new Set() });
+  const q = useQuoteLines(quoteLines, from, t);
   const opened = useMemo(() => (shown.from === from ? shown.open : new Set<number | null>()), [shown, from]);
   const visible = useMemo(() => (ws ? hideWhitespace(sourceLines, t('diffopt.wsOnly')) : sourceLines), [sourceLines, ws, t]);
   const lines = useMemo(
@@ -92,7 +96,7 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
   const spansOf = (l: DiffLine | null) => (!l || !colours ? undefined : l.kind === 'del' ? colours.old.get(l.oldNumber!) : colours.new.get(l.newNumber!));
   // Q9 ko-J20-3: a noted line that hide-whitespace turns into context (it keeps both numbers) keeps its field.
   const isNoting = (l: DiffLine | null) => !!l && !!noting && (noting.side === 'old' ? l.kind !== 'add' && l.oldNumber === noting.n : l.kind !== 'del' && l.newNumber === noting.n);
-  /** The + on a changed line: in its number cell, shown on row hover or keyboard focus. */
+  /** The note button on a changed line: in its number cell, shown on row hover or keyboard focus. */
   const plus = (l: DiffLine | null) =>
     l && (l.kind === 'add' || l.kind === 'del') ? (
       <button
@@ -103,7 +107,9 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
         data-tip={quote ? undefined : t('diffview.noteOff')}
         onClick={() => quote && setNoting({ side: sideOf(l), n: lineOf(l) })}
       >
-        +
+        <span>
+          <Icon name="pencil" size={10} />
+        </span>
       </button>
     ) : null;
   // Q9 ko-J20-2: one note row at a time, keyed 'note' (not by row index), so a refresh that shifts rows keeps its input.
@@ -127,7 +133,7 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
   if (patch.too_large) return <div className="empty dstate">{t('mw.diff.tooLarge')}</div>;
   if (!lines.length) return <div className="empty dstate">{t('mw.diff.noLines')}</div>;
   return (
-    <div className="dcode">
+    <div className="dcode" ref={q.ref}>
       <table className={`dl dl-${mode}${wrap ? ' wrap' : ''}`}>
         {/* A fixed split layout takes column widths from here, not from a full-width hunk row. */}
         {mode === 'split' && (
@@ -145,26 +151,30 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
             </tr>
           )}
           {mode === 'unified'
-            ? lines.flatMap((l, i) =>
-                l.kind === 'fold' ? [foldRow(l, i)] : [
-                <tr key={i} className={l.kind} onDoubleClick={open && l.kind !== 'hunk' && l.kind !== 'note' ? () => open(lines.slice(i).find((x) => x.newNumber !== null)?.newNumber ?? undefined) : undefined}>
+            ? lines.flatMap((l, i) => {
+                const c = q.cell(l.newNumber);
+                return l.kind === 'fold' ? [foldRow(l, i)] : [
+                <tr key={i} className={c.picked ? `${l.kind} qsel` : l.kind} onDoubleClick={open && l.kind !== 'hunk' && l.kind !== 'note' ? () => open(lines.slice(i).find((x) => x.newNumber !== null)?.newNumber ?? undefined) : undefined}>
                   {l.kind === 'hunk' || l.kind === 'note' ? (
                     <td colSpan={3}>{l.text}</td>
                   ) : (
                     <>
-                      <td className="n">
+                      <td className="n" data-qline={c.at}>
                         {plus(l)}
                         {l.oldNumber ?? ''}
                       </td>
-                      <td className="n">{l.newNumber ?? ''}</td>
-                      <Code line={l} spans={spansOf(l)} t={t} />
+                      <td className="n" data-qline={c.at}>{l.newNumber ?? ''}</td>
+                      <Code line={l} spans={spansOf(l)} quote={c} t={t} />
                     </>
                   )}
                 </tr>,
                 isNoting(l) ? noteRow('note') : null,
-              ])
-            : splitRows(lines).flatMap((r, i) =>
-                r.left?.kind === 'fold' ? [foldRow(r.left, i)] : r.left && r.left === r.right && (r.left.kind === 'hunk' || r.left.kind === 'note') ? [
+              ];
+              })
+            : splitRows(lines).flatMap((r, i) => {
+                const c = q.cell(r.right?.newNumber);
+                const picked = c.picked ? ' qsel' : '';
+                return r.left?.kind === 'fold' ? [foldRow(r.left, i)] : r.left && r.left === r.right && (r.left.kind === 'hunk' || r.left.kind === 'note') ? [
                   <tr key={i} className={r.left.kind}>
                     <td colSpan={4}>{r.left.text}</td>
                   </tr>,
@@ -175,15 +185,15 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
                       {r.left?.oldNumber ?? ''}
                     </td>
                     <Code line={r.left} spans={spansOf(r.left)} side t={t} />
-                    <td className={`n ${r.right?.kind ?? 'gap'}`}>
+                    <td className={`n ${r.right?.kind ?? 'gap'}${picked}`} data-qline={c.at}>
                       {r.right !== r.left && plus(r.right)}
                       {r.right?.newNumber ?? ''}
                     </td>
-                    <Code line={r.right} spans={spansOf(r.right)} side t={t} />
+                    <Code line={r.right} spans={spansOf(r.right)} side quote={c} t={t} />
                   </tr>,
                   isNoting(r.left) || (r.right !== r.left && isNoting(r.right)) ? noteRow('note') : null,
-                ],
-              )}
+                ];
+              })}
         </tbody>
       </table>
     </div>
@@ -214,7 +224,7 @@ function NoteField({ label, hint, onAdd, onCancel }: { label: string; hint: stri
   );
 }
 
-function Code({ line, spans, side, t }: { line: DiffLine | null; spans?: Span[]; side?: boolean; t: T }) {
+function Code({ line, spans, side, quote, t }: { line: DiffLine | null; spans?: Span[]; side?: boolean; quote?: QuoteCell; t: T }) {
   if (!line) return <td className="c gap" />;
   const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
   const text = line.text;
@@ -231,11 +241,13 @@ function Code({ line, spans, side, t }: { line: DiffLine | null; spans?: Span[];
   }
   parts.push(show(text.slice(at)));
   return (
-    <td className={`c ${side ? line.kind : ''}`}>
+    <td className={`c ${side ? line.kind : ''}${side && quote?.picked ? ' qsel' : ''}`} data-qline={quote?.at}>
+      {quote?.plus}
       <span className="sign" aria-label={line.kind === 'add' ? t('mw.diff.added') : line.kind === 'del' ? t('mw.diff.removed') : undefined}>
         {sign}
       </span>
       {parts}
+      {quote?.action}
     </td>
   );
 }

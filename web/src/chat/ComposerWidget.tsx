@@ -47,6 +47,7 @@ import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { useEffect, useRef, useState } from 'react';
 import { composerOffer } from '../features/pasted-server';
 import './typed'; // the composer box's typed-only state (folder offers)
+export { useQuoteHost } from './quote';
 import { restartKeeping } from '../features/restart-keeping';
 import { restartStart } from '../PermissionNeeded';
 import { escaped, joinWords } from '../settings/agents/words';

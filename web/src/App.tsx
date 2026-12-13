@@ -102,7 +102,7 @@ import { removesStrip, useRailFold, useRails } from './layout/useRails'; // need
 import { useSplitGlue } from './split/useSplitGlue'; // needs 183
 import { useCoreLink, useTurnCue } from './chrome/useCoreLink'; // needs 183
 import { useComposerSend } from './chat/useComposerSend'; // needs 183
-import { ComposerWidget, insertQuote } from './chat/ComposerWidget'; // needs 183
+import { ComposerWidget, insertQuote, useQuoteHost } from './chat/ComposerWidget'; // needs 183
 import { CentreView, place } from './chrome/CentreView'; // needs 183
 import { StatusBar } from './chrome/StatusBar'; // needs 183
 import { buildCommands } from './chrome/commands'; // needs 183
@@ -447,7 +447,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       el.setRangeText(p, el.selectionStart, el.selectionEnd, 'end');
     }, 0);
   }, []);
-
+  useQuoteHost({ sessions, current, connected, termComposer, open, composer, setComposerHidden }); // Diff and file lines to the composer
   const { bodyRef, fold, foldKey, foldName, foldOf } = useRailFold({ layout, editing, settings, active, bars }); // v1a-60
   const { toggleBoard } = useBoardRail({ core, setOverlay }); // V2.5-54 A7; v25f: the Board modal
   // v1b-28: each kind's window view is its registry entry (layout/windows.tsx); this is what the window hands it.

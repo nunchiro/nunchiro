@@ -269,7 +269,8 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       )}
       {section(t('digest.suggestions'), t('digest.suggestionsNote'), suggestions, 'suggestions')}
       {lines.length === 0 && receipts.length === 0 && !d.brief && <p className="dg-empty">{t('digest.empty')}</p>}
-      <p className="dg-foot">{t('digest.foot')}</p>
+      {/* "Nothing here needs a press" was untrue right under a receipt with an Undo button: then the line says Undo stays. */}
+      <p className="dg-foot">{t(receipts.some((r) => r.undoable && !r.undone_at && !movedIds[r.id] && r.kind !== 'unknown') ? 'digest.footUndo' : 'digest.foot')}</p>
     </div>
   );
 }

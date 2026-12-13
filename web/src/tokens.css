@@ -316,6 +316,7 @@
      themes/derive.ts steps the ones marked "derived" for an imported theme. --run, --you and --accent keep their meaning. */
   --select-bg: var(--tint-2); /* derived: 15.1 item 1, selection is a tint step, not blue */
   --select-text: var(--text); /* derived: text on --select-bg; an imported theme steps it to 4.5:1 there (themes/derive.ts) */
+  --select-bar: inset var(--bar-calm) 0 0 var(--text); /* derived: the 2 px ink bar on a selected menu row (composer-menu.css), beside --select-bg */
   --control-bg: var(--text); /* derived: 15.1 item 1, the primary button in ink */
   --control-text: var(--panel); /* derived: the primary button's label, 4.5:1 wherever --text is */
   --control-quiet-bg: var(--tint-1); /* derived: a secondary button or field, one tint step, no outline */

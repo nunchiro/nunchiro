@@ -505,6 +505,10 @@
 .diff .ph .dbtn {
   flex: none;
 }
+/* Every text in the header keeps one line and ends in an ellipsis: Hangul breaks between any two syllables, so a long
+   Korean label or base line wrapped inside the 26 px head and was cut off mid-glyph. (.pt is display: contents, so its
+   title span is the flex item.) */
+.diff .ph .pt-t,
 .diff .ph .r {
   min-width: 0;
   overflow: hidden;

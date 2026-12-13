@@ -199,6 +199,8 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
   const loopUndo = loopRow.locator('button[type="button"][data-act="undo"]');
   await expect(loopUndo).toBeVisible();
   await expect(loopUndo).toHaveText('Undo');
+  // With an Undo on the page, the foot no longer claims that nothing here needs a press.
+  await expect(app.locator('.dgv .dg-foot')).toHaveText('Nothing here needs you. Undo stays here if you change your mind.');
 
   // Pending oversize-memory Tidy receipt exposes native <button type="button"> "Tidy now" and invokes digest-tidy.
   const tidyRow = sec.locator('[data-receipt="rcpt-tidy-notice"]');

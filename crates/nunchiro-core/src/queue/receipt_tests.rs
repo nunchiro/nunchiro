@@ -808,6 +808,96 @@ fn schedule_failed_survives_full_undoable_ring() {
         ring.get("rcpt-undo-0").is_some(),
         "active undoable rows must remain protected"
     );
+    // Pushing one more undoable row onto the full ring must evict exactly one oldest undoable row
+    // and must NEVER drop the operational ScheduleFailed notice.
+    ring.push(
+        Receipt::new(
+            "rcpt-undo-extra".into(),
+            now + MAX_RECEIPTS as u64 + 2,
+            "Added open loop L-extra".into(),
+            None,
+            None,
+            None,
+            Effect::LoopAdd {
+                loop_id: "L-extra".into(),
+                row_hash: "h-extra".into(),
+            },
+        ),
+        now + MAX_RECEIPTS as u64 + 2,
+    );
+    assert!(
+        ring.has_schedule_failed("e1"),
+        "failed-schedule notice must survive subsequent undoable pushes on a full ring"
+    );
+    assert!(
+        ring.get("rcpt-undo-0").is_none(),
+        "oldest undoable row should be evicted to make room for the incoming undoable row"
+    );
+    assert!(
+        ring.get("rcpt-undo-1").is_some(),
+        "only one undoable row should be evicted per incoming undoable push"
+    );
+    assert!(
+        ring.get("rcpt-undo-extra").is_some(),
+        "incoming undoable row must be stored"
+    );
+    assert_eq!(ring.rows().len(), MAX_RECEIPTS + 1);
+}
+
+#[test]
+fn stripped_applied_tidy_never_becomes_can_tidy_notice() {
+    let now = 40_000_000;
+    let mut ring = ReceiptRing::with_cap(MAX_RECEIPTS);
+    ring.push(
+        Receipt::new(
+            "rcpt-tidy-applied".into(),
+            now,
+            "Tidied Scout's MEMORY.md".into(),
+            None,
+            Some(PathBuf::from("/p")),
+            None,
+            Effect::Tidy {
+                teammate: "m1".into(),
+                name: "Scout".into(),
+                file: "MEMORY.md".into(),
+                place: PathBuf::from("/p"),
+                before: Some("old memory content".into()),
+                after_hash: Some("deadbeef".into()),
+            },
+        ),
+        now,
+    );
+    // Trigger expiry-driven strip_before after 24h.
+    let expired_now = now + UNDO_WINDOW_MS + 1;
+    ring.push(
+        Receipt::new(
+            "rcpt-other".into(),
+            expired_now,
+            "Other note".into(),
+            None,
+            None,
+            None,
+            Effect::Unknown,
+        ),
+        expired_now,
+    );
+    let row = ring.get("rcpt-tidy-applied").expect("history row kept");
+    assert!(
+        !row.view(expired_now).can_tidy,
+        "expired applied-tidy receipt must not become a Tidy now notice"
+    );
+    assert!(
+        !row.effect.is_notice(),
+        "expired applied-tidy receipt must not be classified as an operational notice"
+    );
+    assert!(
+        !ring.clear_tidy_notice("m1", "MEMORY.md"),
+        "clear_tidy_notice must not delete applied-tidy history rows"
+    );
+    assert!(
+        ring.take_tidy_notice("rcpt-tidy-applied").is_err(),
+        "take_tidy_notice must refuse applied-tidy history rows"
+    );
 }
 
 #[test]
@@ -978,13 +1068,18 @@ fn apply_tidy_records_undoable_receipt_and_undo_tidy_restores_or_refuses_if_move
         .cloned()
         .expect("applying a tidy that rewrites MEMORY.md must record an undoable Tidy receipt");
 
-    // Undo restores exact before bytes.
-    registry
+    // Undo restores exact before bytes and must NOT turn the applied tidy into a "Tidy now" notice.
+    let undone = registry
         .lock()
         .unwrap()
         .queue
         .undo_receipt(&rcpt.id, now + 5_000)
         .unwrap();
+    assert!(
+        !undone.view(now + 5_000).can_tidy,
+        "undone applied-tidy receipt must never show Tidy now"
+    );
+    assert!(!undone.effect.is_notice());
     assert_eq!(
         std::fs::read_to_string(team.memory(&mate.id)).unwrap(),
         before_bytes

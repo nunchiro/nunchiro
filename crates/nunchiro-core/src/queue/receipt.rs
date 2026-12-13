@@ -318,15 +318,12 @@ impl Receipt {
     }
 
     /// Drops any inline `before` snapshot payload and closes undo (fail-closed so a stripped `Roadmap` never deletes
-    /// a pre-existing file). Returns the number of payload bytes freed.
+    /// a pre-existing file). Preserves `after_hash` on applied `Effect::Tidy` rows so they stay history entries
+    /// instead of matching the pending oversize-notice shape (`before: None, after_hash: None`).
     fn strip_before(&mut self) -> usize {
         self.undo_until = None;
         match &mut self.effect {
-            Effect::Roadmap { before, .. } => before.take().map_or(0, |s| s.len()),
-            Effect::Tidy {
-                before, after_hash, ..
-            } => {
-                *after_hash = None;
+            Effect::Roadmap { before, .. } | Effect::Tidy { before, .. } => {
                 before.take().map_or(0, |s| s.len())
             }
             _ => 0,
@@ -509,34 +506,31 @@ impl ReceiptRing {
             }
             let active_undoable = self.rows.iter().filter(|r| r.is_undoable(now)).count();
             if incoming_undoable {
-                if active_undoable >= self.cap {
-                    if let Some(idx) = self.rows.iter().position(|r| r.is_undoable(now)) {
-                        self.rows.remove(idx);
-                        continue;
-                    }
-                } else if let Some(idx) = self.rows.iter().position(|r| !r.is_undoable(now)) {
+                if active_undoable >= self.cap
+                    && let Some(idx) = self.rows.iter().position(|r| r.is_undoable(now))
+                {
                     self.rows.remove(idx);
                     continue;
                 }
-            } else if incoming_notice {
-                if active_undoable < self.cap {
-                    if let Some(idx) = self.rows.iter().position(|r| !r.is_undoable(now)) {
-                        self.rows.remove(idx);
-                        continue;
-                    }
-                } else if self.rows.len() >= max_total {
-                    if let Some(idx) = self.rows.iter().position(|r| r.effect.is_notice()) {
-                        self.rows.remove(idx);
-                        continue;
-                    }
-                } else {
-                    break;
+                if self.rows.len() >= max_total
+                    && let Some(idx) = self.rows.iter().position(|r| r.effect.is_notice())
+                {
+                    self.rows.remove(idx);
+                    continue;
                 }
-            } else {
-                // Incoming row is neither undoable nor a notice, and all slots are active undoable rows or notices.
-                return;
+                break;
             }
-            break;
+            if incoming_notice {
+                if (active_undoable < self.cap || self.rows.len() >= max_total)
+                    && let Some(idx) = self.rows.iter().position(|r| r.effect.is_notice())
+                {
+                    self.rows.remove(idx);
+                    continue;
+                }
+                break;
+            }
+            // Incoming row is neither undoable nor a notice, and all slots are active undoable rows or notices.
+            return;
         }
         self.rows.push(receipt);
     }

@@ -121,11 +121,7 @@ impl Sessions {
             // V2-4a: an ACP agent's messages since the last pass; it ends exited (resumable when it declared
             // `loadSession`) or failed.
             if let Some(acp) = entry.acp.as_mut() {
-                let before = (
-                    entry.meta.agent_session_id.clone(),
-                    entry.meta.model.clone(),
-                    entry.meta.effort.clone(),
-                );
+                let before = acp_meta_key(&entry.meta);
                 let linked = entry.linked.as_deref();
                 let auto_allow =
                     acp_answers_permissions(&self.settings, &self.home, &entry.meta, linked);
@@ -134,12 +130,7 @@ impl Sessions {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
                             acp_settled.push((entry.meta.id.clone(), true));
                         }
-                        changed |= before
-                            != (
-                                entry.meta.agent_session_id.clone(),
-                                entry.meta.model.clone(),
-                                entry.meta.effort.clone(),
-                            );
+                        changed |= before != acp_meta_key(&entry.meta) || acp.take_mode_dirty();
                         continue;
                     }
                     Ok(false) => resumable(&entry.meta),
@@ -530,6 +521,23 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     }
     file.set_len(0)?;
     file.write_all(format!("seen {code}\n").as_bytes())
+}
+
+/// Fields of an ACP session's metadata whose changes trigger a snapshot save.
+fn acp_meta_key(
+    meta: &Session,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    (
+        meta.agent_session_id.clone(),
+        meta.model.clone(),
+        meta.effort.clone(),
+        meta.ran_mode.clone(),
+    )
 }
 
 /// The core auto-allows an ACP seat's permission asks: its project's switch is on, and never in Home.

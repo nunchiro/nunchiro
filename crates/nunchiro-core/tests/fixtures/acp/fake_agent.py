@@ -336,6 +336,34 @@ if "nomodels" in MODES:
 for many in [m[5:] for m in MODES if m.startswith("many:")]:
     CONFIG[0]["options"] += [{"value": "provider/long-model-name-%03d-preview" % i, "name": "Long model %d" % i}
                              for i in range(int(many))]
+SESSION_MODES = None
+for spec in [m[6:] for m in MODES if m.startswith("modes:")]:
+    ids = [x for x in spec.split(",") if x]
+    if ids:
+        SESSION_MODES = {
+            "currentModeId": ids[0],
+            "availableModes": [{"id": x, "name": x} for x in ids],
+        }
+for spec in [m[12:] for m in MODES if m.startswith("mode-config:")]:
+    ids = [x for x in spec.split(",") if x]
+    if ids:
+        CONFIG.append({
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": ids[0],
+            "options": [{"value": x, "name": x} for x in ids],
+        })
+
+
+def open_result(session_id=None):
+    res = {"configOptions": CONFIG}
+    if session_id is not None:
+        res["sessionId"] = session_id
+    if SESSION_MODES is not None:
+        res["modes"] = SESSION_MODES
+    return res
 
 for line in sys.stdin:
     with open(LOG, "a") as log:
@@ -367,18 +395,27 @@ for line in sys.stdin:
         request("fs/read_text_file", {"sessionId": "x", "path": LOG}, lambda m: None)
         request("terminal/create", {"sessionId": "x", "command": "/usr/bin/touch", "args": [LOG + ".terminal"]},
                 lambda m: None)
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fake-%d" % os.getpid(), "configOptions": CONFIG}})
+        send({"jsonrpc": "2.0", "id": rid, "result": open_result("fake-%d" % os.getpid())})
     elif method == "session/new":
         if "slow-open" in MODES:
             # An agent that takes a second to open its session, as one does on a loaded machine.
             time.sleep(1)
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fake-%d" % os.getpid(), "configOptions": CONFIG}})
+        send({"jsonrpc": "2.0", "id": rid, "result": open_result("fake-%d" % os.getpid())})
     elif method == "session/load" and os.path.exists(LOG + ".noload"):
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "session not found"}})
     elif method == "session/load":
         session = message["params"]["sessionId"]
         update(session, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "replayed"}})
-        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})
+        send({"jsonrpc": "2.0", "id": rid, "result": open_result()})
+    elif method == "session/set_mode" and "mode-set-fails" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
+    elif method == "session/set_mode":
+        mode_id = message["params"]["modeId"]
+        session = message["params"]["sessionId"]
+        if SESSION_MODES is not None:
+            SESSION_MODES["currentModeId"] = mode_id
+        update(session, {"sessionUpdate": "current_mode_update", "currentModeId": mode_id})
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_config_option" and "set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "model unavailable"}})
     elif method == "session/set_config_option":

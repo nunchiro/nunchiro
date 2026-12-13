@@ -20,6 +20,8 @@ declare module '../index' {
     "mode.walking": true;
     "mode.rowSkip": true;
     "mode.codexStart": true;
+    "mode.appliesAfterRestart": true;
+    "mode.restartNotice": true;
     "decisions.optionsLabel": true;
     "decisions.optionTerminal": true;
   }
@@ -43,6 +45,8 @@ export const en = {
   "mode.walking": "Switching to {mode}…",
   "mode.rowSkip": "Full access on",
   "mode.codexStart": "Permission at start: {mode}. Set in Settings > Providers for new sessions.",
+  "mode.appliesAfterRestart": "Applies after restart",
+  "mode.restartNotice": "{mode} · Applies after restart",
   "decisions.optionsLabel": "Options of this prompt",
   "decisions.optionTerminal": "Answer in the terminal",
 };
@@ -65,6 +69,8 @@ export const ko = {
   "mode.walking": "{mode}(으)로 바꾸는 중…",
   "mode.rowSkip": "권한 우회 켜짐",
   "mode.codexStart": "시작할 때의 권한: {mode}. 설정 > 프로바이더에서 정하며 새 세션부터 적용됩니다.",
+  "mode.appliesAfterRestart": "다시 시작한 뒤 적용",
+  "mode.restartNotice": "{mode} · 다시 시작한 뒤 적용",
   "decisions.optionsLabel": "이 요청의 선택지",
   "decisions.optionTerminal": "터미널에서 답하세요",
 };
@@ -87,6 +93,8 @@ export const ja = {
   "mode.walking": "{mode} に切り替え中…",
   "mode.rowSkip": "権限のバイパス：オン",
   "mode.codexStart": "開始時の権限：{mode}。設定 > プロバイダーで決め、新しいセッションから適用されます。",
+  "mode.appliesAfterRestart": "再起動後に適用",
+  "mode.restartNotice": "{mode} · 再起動後に適用",
   "decisions.optionsLabel": "このリクエストの選択肢",
   "decisions.optionTerminal": "ターミナルで回答",
 };
@@ -109,6 +117,8 @@ export const zhHans = {
   "mode.walking": "正在切换到 {mode}…",
   "mode.rowSkip": "“绕过权限”已开启",
   "mode.codexStart": "启动时的权限：{mode}。在“设置 > 提供方”中设定，从新会话开始生效。",
+  "mode.appliesAfterRestart": "重启后生效",
+  "mode.restartNotice": "{mode} · 重启后生效",
   "decisions.optionsLabel": "此请求的选项",
   "decisions.optionTerminal": "请在终端中回答",
 };
@@ -131,6 +141,8 @@ export const zhHant = {
   "mode.walking": "正在切換到 {mode}…",
   "mode.rowSkip": "已開啟「繞過權限」",
   "mode.codexStart": "啟動時的權限：{mode}。在「設定 > 提供者」中設定，從新的工作階段開始生效。",
+  "mode.appliesAfterRestart": "重新啟動後生效",
+  "mode.restartNotice": "{mode} · 重新啟動後生效",
   "decisions.optionsLabel": "此請求的選項",
   "decisions.optionTerminal": "請在終端中回答",
 };
@@ -153,6 +165,8 @@ export const es = {
   "mode.walking": "Cambiando a {mode}…",
   "mode.rowSkip": "Omitir permisos activado",
   "mode.codexStart": "Permiso al iniciar: {mode}. Se elige en Ajustes > Proveedores, para las sesiones nuevas.",
+  "mode.appliesAfterRestart": "Se aplica tras reiniciar",
+  "mode.restartNotice": "{mode} · Se aplica tras reiniciar",
   "decisions.optionsLabel": "Opciones de esta solicitud",
   "decisions.optionTerminal": "Responde en el terminal",
 };
@@ -175,6 +189,8 @@ export const fr = {
   "mode.walking": "Passage à {mode}…",
   "mode.rowSkip": "Contourner les autorisations : activé",
   "mode.codexStart": "Autorisation au démarrage : {mode}. Se règle dans Réglages > Fournisseurs, pour les nouvelles sessions.",
+  "mode.appliesAfterRestart": "S’applique après redémarrage",
+  "mode.restartNotice": "{mode} · S’applique après redémarrage",
   "decisions.optionsLabel": "Options de cette demande",
   "decisions.optionTerminal": "Répondre dans le terminal",
 };
@@ -197,6 +213,8 @@ export const pt = {
   "mode.walking": "Mudando para {mode}…",
   "mode.rowSkip": "Ignorar permissões ativado",
   "mode.codexStart": "Permissão ao iniciar: {mode}. Definida em Configurações > Provedores, para as novas sessões.",
+  "mode.appliesAfterRestart": "Aplica após reiniciar",
+  "mode.restartNotice": "{mode} · Aplica após reiniciar",
   "decisions.optionsLabel": "Opções deste pedido",
   "decisions.optionTerminal": "Responder no terminal",
 };

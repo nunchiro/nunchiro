@@ -138,10 +138,9 @@ pub fn from_native(kind: AgentKind, raw: &str) -> Option<CanonicalMode> {
             }
             "plan" | "read-only" | "readonly" => Some(Plan),
             "auto" | "approve-for-me" => Some(Auto),
-            "turbo" | "full-access" | "fullaccess" | "bypass" | "bypass-permissions"
-            | "bypasspermissions" | "yolo" | "danger-full-access" | "dontask" | "dont-ask" => {
-                Some(FullAccess)
-            }
+            "turbo" | "full-access" | "fullaccess" | "bypass" | "bypass permissions"
+            | "bypass-permissions" | "bypasspermissions" | "yolo" | "danger-full-access"
+            | "dontask" | "dont-ask" => Some(FullAccess),
             _ => None,
         },
         AgentKind::Shell => None,

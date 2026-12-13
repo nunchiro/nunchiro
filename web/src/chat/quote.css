@@ -1,0 +1,80 @@
+/* Quote to chat: a line's + and a picked range's button, in the Diff and the file viewer. */
+.qadd {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-4);
+  background: var(--control-bg);
+  color: var(--control-text);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.qadd:focus-visible {
+  opacity: 1;
+}
+/* The range button's anchor: no size, so it never makes a line taller or wider. It floats to the end of the range's last
+   line and sticks to the scroller's edge, so a long line or a sideways scroll never takes the button out of view. */
+.qend {
+  float: right;
+  position: sticky;
+  right: 0;
+  width: 0;
+  height: 0;
+}
+.qrange {
+  position: absolute;
+  top: 0;
+  right: var(--sp-4);
+  height: 17px;
+  padding: 0 var(--sp-6);
+  border: 0;
+  border-radius: var(--r-4);
+  background: var(--control-bg);
+  color: var(--control-text);
+  font: inherit;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+/* The + is placed against the scrolled box, so that it scrolls with its line. */
+.diff .dcode {
+  position: relative;
+}
+/* Over the sign column, between the numbers and the code. */
+.diff .dl td.c .qadd {
+  position: absolute;
+  margin: var(--sp-2) 0 0 calc(-1 * var(--sp-4));
+}
+.diff .dl tr:hover .qadd {
+  opacity: 1;
+}
+.diff .dl tr.qsel td,
+.diff .dl td.n.qsel,
+.diff .dl td.c.qsel {
+  background: var(--select-bg);
+}
+.cm-qgutter {
+  width: 18px;
+}
+.cm-qgutter .cm-gutterElement {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.cm-qgutter .qadd {
+  margin-top: var(--sp-2);
+}
+.cm-qgutter .cm-qhot .qadd {
+  opacity: 1;
+}
+.fv-code .cm-line.cm-qsel {
+  background: var(--select-bg);
+}

@@ -1,6 +1,7 @@
 // The shared machine pill and state dot: the chat header, the Machines page and
 // later the sidebar and the Inspector draw a machine with these, never a second copy.
-import type { FleetMachine } from './fleet';
+import type { T } from '../i18n';
+import { chatPill, useFleet, type FleetMachine } from './fleet';
 import './machines.css';
 
 export type DotState = 'ok' | 'standby' | 'off' | 'read';
@@ -18,4 +19,13 @@ export function MachinePill({ name, state, label }: { name: string; state?: DotS
       <span className="mach-pill-name">{name}</span>
     </span>
   );
+}
+
+/** The session header's pill: shown only for a session on another machine, and only with 2 or more machines. */
+export function SessionMachinePill({ t, session }: { t: T; session: { machine?: string } }) {
+  const fleet = useFleet();
+  const pill = chatPill(session, fleet.machines);
+  if (!pill) return null;
+  const at = fleet.machines.find((m) => m.alias === pill);
+  return <MachinePill name={pill} state={at ? dotOf(at) : undefined} label={t('machineUi.runsHere', { machine: pill })} />;
 }

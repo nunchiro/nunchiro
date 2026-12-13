@@ -9,7 +9,7 @@ import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 import { chatPill, decisionSign, machineOrder, startTargets, type FleetMachine } from '../src/machines/fleet';
 
-type Spec = { alias: string; state?: string; access?: string; projects?: Record<string, string>; folders?: Record<string, { path?: string; state: string; source?: string }>; active?: number; cores?: number };
+type Spec = { alias: string; state?: string; access?: string; projects?: Record<string, string>; folders?: Record<string, { path?: string; state: string; source?: string }>; active?: number; cores?: number; max?: number };
 type Sent = { op: string; [k: string]: unknown };
 const health = (name: string, cores = 10, active = 0) => ({
   v: 1, at_ms: Date.now(), machine: { id: name, name, form: 'laptop', os: 'macos', os_version: '15', arch: 'arm64', nunchiro: '0.1.101', protocol: 2 },
@@ -19,14 +19,15 @@ const health = (name: string, cores = 10, active = 0) => ({
   provides: ['os:macos'], accepts: { new_workers: true, reasons: [] },
 });
 
-/** The fleet on the socket. `aliases`: the SSH config candidates; `probe`: what a machine's folder search finds. */
-async function fleet(app: Page, specs: Spec[], opts: { aliases?: { name: string; host?: string }[]; origins?: Record<string, string>; probe?: Record<string, string[]> } = {}) {
+/** The fleet on the socket. `aliases`: the SSH config candidates; `probe`: what a machine's folder search finds;
+ *  `remote`: the labels of real local sessions the window is told run on `macbook`. */
+async function fleet(app: Page, specs: Spec[], opts: { aliases?: { name: string; host?: string }[]; origins?: Record<string, string>; probe?: Record<string, string[]>; localMax?: number; remote?: string[] } = {}) {
   const sent: Sent[] = [];
   const status = () => specs.map((m) => ({
     machine: m.alias, status: 'x', error: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2, latency_ms: 30 },
     access: m.access ?? 'approval-required', projects: m.projects ?? {}, active_workers: m.active ?? 0,
     health: (m.state ?? 'up') === 'up' ? health(m.alias, m.cores ?? 10, m.active ?? 0) : undefined,
-    policy: { placement: 'normal', pacing: 'automatic' }, folders: m.folders ?? {},
+    policy: { placement: 'normal', pacing: 'automatic', max_workers: m.max ?? null }, folders: m.folders ?? {},
   }));
   const writable = () => specs.filter((m) => m.access !== 'read-only');
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -37,7 +38,7 @@ async function fleet(app: Page, specs: Spec[], opts: { aliases?: { name: string;
       const msg = JSON.parse(String(raw)) as { id: number; request?: Sent };
       const r = msg.request;
       if (r && ['machine_policy', 'remote', 'task', 'links', 'machine_status', 'machine_details'].includes(r.op)) sent.push(r);
-      if (r?.op === 'machine_status' && !r.label) return ok(msg.id, { type: 'machines', machines: status(), local: { label: 'This Mac', active_workers: 5 }, health: health('This Mac', 10, 5), fleet: { runs_on: 'this' }, totals: { writable_machines: 1 + writable().length, read_only_machines: specs.length - writable().length, active_workers: 5, capacity: 24 } });
+      if (r?.op === 'machine_status' && !r.label) return ok(msg.id, { type: 'machines', machines: status(), local: { label: 'This Mac', active_workers: 5, max_workers: opts.localMax ?? null }, health: health('This Mac', 10, 5), fleet: { runs_on: 'this' }, totals: { writable_machines: 1 + writable().length, read_only_machines: specs.length - writable().length, active_workers: 5, capacity: 24 } });
       if (r?.op === 'machine_status') return ok(msg.id, { type: 'machines', machines: status().filter((m) => m.machine === r.label) });
       if (r?.op === 'machine_details') return ok(msg.id, { type: 'machine_details', machines: writable().map((m) => ({ machine: m.alias, host: m.alias, user: null, port: null, keys: [], fingerprint: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2 }, access: m.access, projects: m.projects ?? {} })), local: { label: 'This Mac', active_workers: 5 } });
       if (r?.op === 'links') return ok(msg.id, { type: 'links', machine_id: 'this', links: specs.map((m) => ({ from: 'this', to: m.alias, alias: m.alias, access: m.access ?? 'approval-required', transport: 'ssh', state: m.state === 'down' ? 'offline' : 'standby', editable: true })) });
@@ -53,9 +54,13 @@ async function fleet(app: Page, specs: Spec[], opts: { aliases?: { name: string;
     });
     // The real core's folder reply, with the projects' origins the test names (a temp project has no git remote).
     server.onMessage((raw) => {
-      if (!opts.origins || typeof raw !== 'string' || !raw.startsWith('{')) return ws.send(raw);
-      const msg = JSON.parse(raw) as { id?: number; response?: { Ok?: { origins?: Record<string, string> } } };
-      if (msg.id !== undefined && folderIds.has(msg.id) && msg.response?.Ok) {
+      if ((!opts.origins && !opts.remote) || typeof raw !== 'string' || !raw.startsWith('{')) return ws.send(raw);
+      const msg = JSON.parse(raw) as { id?: number; event?: string; sessions?: { label?: string; machine?: string }[]; response?: { Ok?: { origins?: Record<string, string> } } };
+      if (msg.event === 'snapshot' && opts.remote) {
+        for (const s of msg.sessions ?? []) if (s.label && opts.remote.includes(s.label)) s.machine = 'macbook';
+        return ws.send(JSON.stringify(msg));
+      }
+      if (opts.origins && msg.id !== undefined && folderIds.has(msg.id) && msg.response?.Ok) {
         msg.response.Ok.origins = opts.origins;
         return ws.send(JSON.stringify(msg));
       }
@@ -90,6 +95,12 @@ test('one_mac_shows_one_card_and_no_balancing_word: one calm card, Link a machin
   await expect(page(app).getByRole('group', { name: 'View' })).toHaveCount(0);
   for (const word of ['New work runs on', 'Any ready machine', 'balanc', 'Read only', 'Manual', 'Full access', 'Accept edits']) await expect(page(app)).not.toContainText(word);
   await expect(app.locator('.settings .phd')).not.toContainText(/\d+ machines/);
+  // Opening the card marks it chosen (.mach-solo.on).
+  const card = page(app).locator('[data-machine-card="this-mac"]');
+  await expect(card).not.toHaveClass(/\bon\b/);
+  await card.click();
+  await expect(card).toHaveClass(/\bon\b/);
+  await expect(card).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('max_workers_has_no_presets: a number input with a stepper, empty = Automatic, no preset buttons', async ({ app, core }) => {
@@ -112,17 +123,27 @@ test('max_workers_has_no_presets: a number input with a stepper, empty = Automat
   await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'set', target: { kind: 'this_mac' }, max_workers: 3 });
 });
 
-test('own_sessions_sentence_only_on_this_mac: This Mac says it, a linked machine does not; the interim 16 line on both', async ({ app, core }) => {
+test('own_sessions_sentence_only_on_this_mac: a capped This Mac says it, a capped linked machine does not; the interim 16 line on both', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await fleet(app, [{ alias: 'macbook', access: 'auto', max: 3 }], { localMax: 2 });
+  await openMachines(app);
+  await openNode(app, 'this-mac');
+  await expect(detail(app, 'this-mac')).toContainText('New workers above 2 are refused. Your own sessions are never refused.');
+  await expect(detail(app, 'this-mac')).toContainText('A project still stops at 16 sessions until the next update.');
+  await openNode(app, 'macbook');
+  await expect(detail(app, 'macbook')).toBeVisible();
+  await expect(detail(app, 'macbook')).toContainText('New workers above 3 are refused.');
+  await expect(detail(app, 'macbook')).not.toContainText('Your own sessions are never refused.');
+  await expect(detail(app, 'macbook')).toContainText('A project still stops at 16 sessions until the next update.');
+});
+
+test('own_sessions_sentence_only_with_a_cap: an Automatic This Mac has no such sentence (the capped help says it)', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await fleet(app, TWO);
   await openMachines(app);
   await openNode(app, 'this-mac');
-  await expect(detail(app, 'this-mac')).toContainText('Your own sessions are never refused.');
-  await expect(detail(app, 'this-mac')).toContainText('A project still stops at 16 sessions until the next update.');
-  await openNode(app, 'macbook');
-  await expect(detail(app, 'macbook')).toBeVisible();
-  await expect(detail(app, 'macbook')).not.toContainText('Your own sessions are never refused.');
-  await expect(detail(app, 'macbook')).toContainText('A project still stops at 16 sessions until the next update.');
+  await expect(detail(app, 'this-mac')).toContainText('Automatic. Nunchiro does not refuse workers by count.');
+  await expect(detail(app, 'this-mac')).not.toContainText('Your own sessions are never refused.');
 });
 
 test('machine_detail_opens_inline_below_cards_on_desktop: no drawer, the panel sits under the machines in the page', async ({ app, core }) => {
@@ -173,6 +194,39 @@ test('link_modal_previews_folders_before_link: Machine + 5-level Access, the che
   await modal.getByRole('button', { name: 'Link', exact: true }).click();
   await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'link', to: 'studio', host: 'studio.local', access: 'approval-required', preview_folders: { [project]: ['/Users/k/Projects/demo'] } });
   await expect(modal).toHaveCount(0);
+});
+
+test('link_modal_sends_every_checked_folder: 0 and 2+ matches go too, so the core saves Not found and Several notes', async ({ app, core }) => {
+  const project = localProject(core);
+  core.shell(core.project('other'), 'beta');
+  core.shell(core.project('third'), 'gamma');
+  const all = (core.cli('snapshot', '--json').sessions as { project: string }[]).map((x) => x.project);
+  const [other, third] = all.filter((p) => p !== project);
+  const origins = { [project]: 'github.com/acme/demo', [other!]: 'github.com/acme/other', [third!]: 'github.com/acme/third' };
+  const probe = { 'github.com/acme/demo': ['/srv/demo'], 'github.com/acme/third': ['/srv/a', '/srv/b'] };
+  const sent = await fleet(app, TWO, { aliases: [{ name: 'studio' }], origins, probe });
+  await openMachines(app);
+  await app.getByRole('button', { name: 'Link a machine' }).click();
+  const modal = app.getByRole('dialog', { name: /^Link This Mac to/ });
+  await modal.getByRole('combobox', { name: 'Machine' }).selectOption('cand:studio');
+  await expect(modal.locator('.mach-check')).toContainText('/srv/a, /srv/b');
+  await modal.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'link', to: 'studio', access: 'approval-required', preview_folders: { [project]: ['/srv/demo'], [other!]: [], [third!]: ['/srv/a', '/srv/b'] } });
+});
+
+test('link_modal_read_only_maps_no_folder: no auto-map hint, and the link sends no folders', async ({ app, core }) => {
+  const project = localProject(core);
+  const sent = await fleet(app, TWO, { aliases: [{ name: 'studio' }], origins: { [project]: 'github.com/acme/demo' }, probe: { 'github.com/acme/demo': ['/srv/demo'] } });
+  await openMachines(app);
+  await app.getByRole('button', { name: 'Link a machine' }).click();
+  const modal = app.getByRole('dialog', { name: /^Link This Mac to/ });
+  await modal.getByRole('combobox', { name: 'Machine' }).selectOption('cand:studio');
+  const hint = modal.getByText('This check saves nothing.', { exact: false });
+  await expect(hint).toBeVisible();
+  await modal.getByRole('radio', { name: 'Read only' }).click();
+  await expect(hint).toHaveCount(0);
+  await modal.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'link', to: 'studio', access: 'read-only' });
 });
 
 test('read_only_machine_has_no_policy_controls: Now, Links and Connection only', async ({ app, core }) => {
@@ -254,6 +308,79 @@ test('decision_card_names_machine_and_path: On <machine> · <path> on the card w
   await icon(app, 'right', 'Decisions').click();
   const card = sidebar(app, 'right').locator('.deccard');
   await expect(card.locator('.dc-on')).toHaveText(`On This Mac · ${a.cwd}`);
+});
+
+test('capacity_meter_lights_filled_cells: the 10-cell meter marks active/scale cells .on, and .on is drawn in the ok colour', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  // 12 active of a suggested 24: 5 of 10 cells.
+  await fleet(app, [{ alias: 'macbook', access: 'auto', active: 12 }]);
+  await openMachines(app);
+  const cells = page(app).locator('[data-machine-node="macbook"] .mach-cells i');
+  await expect(cells).toHaveCount(10);
+  await expect(cells.and(app.locator('.on'))).toHaveCount(5);
+  const [on, off] = await Promise.all([cells.nth(0), cells.nth(9)].map((c) => c.evaluate((el) => getComputedStyle(el).backgroundColor)));
+  const ok = await app.evaluate(() => {
+    const probe = document.createElement('i');
+    probe.style.background = 'var(--ok)';
+    document.querySelector('.machines-page')!.appendChild(probe);
+    const c = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return c;
+  });
+  expect(on).toBe(ok);
+  expect(off).not.toBe(ok);
+});
+
+test('chat_header_pill_renders_in_session_header: a session on macbook shows the pill in .shead; a This Mac session shows none', async ({ app, core }) => {
+  const project = core.project('demo');
+  const here = core.shell(project, 'here');
+  const there = core.shell(project, 'there');
+  await fleet(app, TWO, { remote: ['there'] });
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${there.id}"]`).click();
+  const pill = app.locator('.centre .shead [data-machine-pill="macbook"]');
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute('aria-label', 'Runs on macbook');
+  await expect(pill.locator('.mach-dot')).toHaveCount(1);
+  await expect(app.locator('[data-machine-pill]')).toHaveCount(1);
+  await app.locator(`.tab[data-tab="${here.id}"]`).click();
+  await expect(app.locator('.centre .shead')).toContainText('here');
+  await expect(app.locator('[data-machine-pill]')).toHaveCount(0);
+});
+
+test('one_machine_install_has_no_pill_and_no_folder_count: with This Mac alone, no header pill and no Folders column', async ({ app, core }) => {
+  const project = core.project('demo');
+  const there = core.shell(project, 'there');
+  await fleet(app, [], { remote: ['there'] });
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${there.id}"]`).click();
+  await expect(app.locator('.centre .shead')).toContainText('there');
+  await expect(app.locator('[data-machine-pill]')).toHaveCount(0);
+  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
+  await goPage(app, 'projects');
+  await expect(app.locator('.pj-row')).toHaveCount(1);
+  await expect(app.locator('[data-folders-count]')).toHaveCount(0);
+});
+
+test('all_projects_shows_folders_n_of_m: a muted Folders N of M per project, amber only when a folder blocks a machine', async ({ app, core }) => {
+  const project = localProject(core);
+  core.shell(core.project('other'), 'beta');
+  const other = (core.cli('snapshot', '--json').sessions as { project: string }[]).find((x) => x.project !== project)!.project;
+  await fleet(app, [
+    { alias: 'macbook', access: 'auto', projects: { [project]: '/srv/demo' } },
+    { alias: 'studio', access: 'auto', folders: { [other]: { state: 'several' } } },
+    { alias: 'vps', access: 'read-only' },
+  ]);
+  await openMachines(app);
+  await goPage(app, 'projects');
+  // This Mac + macbook have a folder for demo, of the 3 machines that can hold one (a Read only link holds none).
+  const demo = app.locator(`[data-folders-count="${project}"]`);
+  await expect(demo).toHaveText('Folders 2 of 3');
+  await expect(demo).not.toHaveClass(/\bwarn\b/);
+  // studio found several folders for other and waits for the owner: that blocks it, so the count turns amber.
+  const blocked = app.locator(`[data-folders-count="${other}"]`);
+  await expect(blocked).toHaveText('Folders 1 of 3');
+  await expect(blocked).toHaveClass(/\bwarn\b/);
 });
 
 test('chat_header_pill_only_off_this_mac: the pill names a linked machine; a This Mac session has none', async () => {

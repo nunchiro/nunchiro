@@ -1,7 +1,7 @@
 // Settings > Projects, the one home of a project's folders on each machine and of `Runs on`. Machines shows only a
 // read-only count. `Config.projects` stays the one store that grants a start in a folder: a found folder is never
 // mapped until the owner presses `Use this folder`.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient, FolderProbeResult } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
@@ -34,7 +34,7 @@ const TODO: FolderState[] = ['no_folder', 'several', 'different_repo', 'removed'
 
 /** The window's shared machine list (read on connect and on every machine change); this page reads it once itself only
  *  when the shared copy is not loaded yet. */
-function useFleetHere(core: CoreClient, t: T): Fleet | null {
+export function useFleetHere(core: CoreClient, t: T): Fleet | null {
   const shared = useFleet();
   const [own, setOwn] = useState<Fleet | null>(null);
   useEffect(() => {
@@ -62,6 +62,20 @@ export function AcrossFilter({ core, t, value, onChange }: { core: CoreClient; t
   );
 }
 
+/** The "All projects" list's muted `Folders N of M`: machines with a Ready folder for the project, of the machines that
+ *  can hold one (a `Read only` link holds none). It turns amber only when a machine has a folder it cannot use until
+ *  the owner chooses (`Several found`, `Different repository`); a machine with no folder is simply not used. */
+export function FoldersCount({ t, fleet, project }: { t: T; fleet: Fleet | null; project: string }) {
+  if (!fleet || !multiMachine(fleet.machines)) return null;
+  const rows = fleet.machines.filter((m) => !m.readOnly).map((m) => folderOf(m, project));
+  const blocked = rows.some((f) => f.state === 'several' || f.state === 'different_repo');
+  return (
+    <span className={`pj-folders${blocked ? ' warn' : ''}`} data-folders-count={project}>
+      {t('machineUi.folders')} {t('machineUi.countOf', { n: rows.filter((f) => f.state === 'ready').length, max: rows.length })}
+    </span>
+  );
+}
+
 export function FolderChip({ t, state }: { t: T; state: FolderState }) {
   const tone = state === 'ready' ? '' : state === 'found' ? ' acc' : TODO.includes(state) && state !== 'removed' ? ' warn' : ' mut';
   return <span className={`mach-chip${tone}`}>{t(`machineUi.folder.${state}`)}</span>;
@@ -80,31 +94,46 @@ export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; 
   const [needsOpen, setNeedsOpen] = useState(false);
   const [need, setNeed] = useState('');
   const [tick, setTick] = useState(0);
+  // Every read and every write takes a number; only the newest may set `place`. Without it a `task list` reply that
+  // was already on its way overwrites the value a newer change just saved.
+  const seq = useRef(0);
   useEffect(() => {
     let live = true;
-    void machineCall(core, 'task', { operation: 'list', project, all: true }).then((r) => live && setPlace((r as { place?: Place }).place ?? {}), () => {});
+    const n = ++seq.current;
+    void machineCall(core, 'task', { operation: 'list', project, all: true }).then((r) => live && n === seq.current && setPlace((r as { place?: Place }).place ?? {}), () => {});
     return () => void (live = false);
   }, [core, project, tick]);
   if (!fleet || !multiMachine(fleet.machines)) return null;
   const list = machineOrder(fleet.machines);
   const writable = list.filter((m) => !m.local && !m.readOnly);
-  const reread = () => (setTick((n) => n + 1), window.dispatchEvent(new CustomEvent(MACHINES_CHANGED_EVENT)));
-  const run = async (req: () => Promise<unknown>) => {
+  /** `next`: the value shown at once (put back on an error). `fleet`: the change is a folder, so every machine list
+   *  reads again; `Runs on` and `Needs` change only this project. */
+  const run = async (req: () => Promise<unknown>, opts: { next?: Place; fleet?: boolean } = {}) => {
+    const n = ++seq.current;
+    const before = place;
+    if (opts.next) setPlace(opts.next);
     setBusy(true);
     setError('');
     try {
       const r = (await req()) as { place?: Place };
-      if (r?.place) setPlace(r.place);
-      reread();
+      if (n === seq.current) {
+        if (r?.place) setPlace(r.place);
+        else setTick((k) => k + 1);
+      }
+      if (opts.fleet) window.dispatchEvent(new CustomEvent(MACHINES_CHANGED_EVENT));
       return true;
     } catch (e) {
+      if (n === seq.current && opts.next) setPlace(before);
       setError(rawError(e as Error));
       return false;
     } finally {
       setBusy(false);
     }
   };
-  const folderSet = (alias: string, remote_path: string | null) => run(() => policyCall(core, 'folder_set', { machine: alias, project, ...(remote_path ? { remote_path } : {}) }));
+  const folderSet = (alias: string, remote_path: string | null) => run(() => policyCall(core, 'folder_set', { machine: alias, project, ...(remote_path ? { remote_path } : {}) }), { fleet: true });
+  /** The place `task runs-on <v>` saves: `this`/`any` as `runs_on`, a machine as `default_machine`, `default` as neither. */
+  const runsOnPlace = (v: string): Place => ({ ...place, runs_on: v === 'this' || v === 'any' ? v : null, default_machine: v === 'this' || v === 'any' || v === 'default' ? null : v });
+  const setRunsOn = (v: string) => void run(() => machineCall(core, 'task', { operation: 'runs-on', project, text: v }), { next: runsOnPlace(v) });
   const runsOn = place.runs_on === 'this' || place.runs_on === 'any' ? place.runs_on : place.default_machine || 'default';
   const def = fleet.runsOn === 'any' ? t('machineUi.anyReady') : t('machinesAccess.thisMac');
   const pinned = writable.find((m) => m.alias === runsOn);
@@ -129,17 +158,17 @@ export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; 
   const todo = rows.some((r) => TODO.includes(r.f.state));
   const needs = place.needs ?? [];
   const provides = [...new Set(list.flatMap((m) => m.health?.provides ?? []))];
-  const saveNeeds = (next: string[]) => void run(() => machineCall(core, 'task', { operation: 'needs', project, text: next.join(',') }));
+  const saveNeeds = (next: string[]) => void run(() => machineCall(core, 'task', { operation: 'needs', project, text: next.join(',') }), { next: { ...place, needs: next } });
   return (
     <Sec id="h-pj-machines" title={t('page.machines')}>
       <Row
         setting="projects.runsOn"
         label={t('machineUi.runsOnProject')}
         desc={t('machineUi.runsOnHelp')}
-        reset={<Reset t={t} label={t('machineUi.runsOnProject')} show={runsOn !== 'default'} run={() => void run(() => machineCall(core, 'task', { operation: 'runs-on', project, text: 'default' }))} />}
+        reset={<Reset t={t} label={t('machineUi.runsOnProject')} show={runsOn !== 'default'} run={() => setRunsOn('default')} />}
         extra={pinned && !pinned.online ? <p className="mach-help bad">{t('machineUi.pinnedOffline', { machine: pinned.name })}</p> : undefined}
         control={
-          <Select label={t('machineUi.runsOnProject')} value={runsOn} disabled={busy} onChange={(v) => void run(() => machineCall(core, 'task', { operation: 'runs-on', project, text: v }))}>
+          <Select label={t('machineUi.runsOnProject')} value={runsOn} disabled={busy} onChange={setRunsOn}>
             <option value="default">{t('machineUi.useDefault', { value: def })}</option>
             <option value="this">{t('machinesAccess.thisMac')}</option>
             <option value="any">{t('machineUi.anyReady')}</option>
@@ -203,7 +232,7 @@ export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; 
         <div className="mach-cbody">
           <div className="mach-labels">
             {needs.map((n) => <span className="mach-lab" key={n}>{n}<button type="button" aria-label={t('machineUi.labelRemove', { label: n })} disabled={busy} onClick={() => saveNeeds(needs.filter((x) => x !== n))}>×</button></span>)}
-            <input {...PLAIN} className="sinp" list="mach-provides" aria-label={t('machineUi.needNew')} placeholder="os:macos" value={need} onChange={(e) => setNeed(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && need.trim()) { e.preventDefault(); saveNeeds([...needs, need.trim()]); setNeed(''); } }} />
+            <input {...PLAIN} className="sinp" list="mach-provides" aria-label={t('machineUi.needNew')} placeholder="os:macos" value={need} onChange={(e) => setNeed(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && need.trim()) { e.preventDefault(); if (!needs.includes(need.trim())) saveNeeds([...needs, need.trim()]); setNeed(''); } }} />
             <datalist id="mach-provides">{provides.map((p) => <option key={p} value={p} />)}</datalist>
           </div>
           <p className="mach-help">{t('machineUi.needsHelp')}</p>

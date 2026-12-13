@@ -605,7 +605,10 @@ fn dispatch_resolved(
         check_alias_transition(&sessions, &alias, is_mutation)?;
         let delegated = sessions.remote_authorize(caller.as_ref(), &alias, alias_cap, &request)?;
         // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
-        remember(home, &alias)?;
+        // The Link dialog's check runs before `Link`: saving the alias here would make the link skip its folder map.
+        if !matches!(request, Request::Health | Request::FolderProbe { .. }) {
+            remember(home, &alias)?;
+        }
         // V2-12m-a: a mismatched machine gets no request; one that is up gets it over its master.
         let master = channel_master(&sessions, &alias, &request)?;
         // V2-12m-a: an answer leaves once: its item must be pending in the pushed rows and is taken out as it is sent.

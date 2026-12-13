@@ -68,7 +68,7 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
         const origins = Object.entries(f.origins ?? {}).filter(([p]) => projects.includes(p));
         if (origins.length) {
           const r = (await remoteCall(core, target.alias!, 'folder_probe', { repos: [...new Set(origins.map(([, o]) => o))], hints: [] })) as { probe: FolderProbeResult };
-          for (const [p, o] of origins) if (r.probe.matches[o]?.length) got.found[p] = r.probe.matches[o]!;
+          for (const [p, o] of origins) got.found[p] = r.probe.matches[o] ?? [];
         }
       } catch (e) {
         got.error = rawError(e as Error);
@@ -87,11 +87,14 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
     setBusy(true);
     setError('');
     try {
-      const one = Object.fromEntries(Object.entries(check?.found ?? {}).filter(([, v]) => v.length === 1));
+      // Every checked project goes, also with 0 or 2+ folders found: the core saves `Not found` and `Several` notes for
+      // those and maps only a single match. A `Read only` link maps no folder, so it sends none.
+      const found = access === 'read-only' ? {} : (check?.found ?? {});
+      const mapped = Object.values(found).filter((v) => v.length === 1).length;
       const action: Record<string, unknown> = { to: target.alias, ...(target.host && target.host !== target.alias ? { host: target.host } : {}), ...(target.user ? { user: target.user } : {}), ...(target.port ? { port: target.port } : {}), access };
-      if (!edit && Object.keys(one).length) action.preview_folders = one;
+      if (!edit && Object.keys(found).length) action.preview_folders = found;
       await policyCall(core, 'link', action);
-      onDone(edit ? t('machineUi.saved', { name, access: accessLabel(t, access) }) : t('machineUi.linked', { n: Object.keys(one).length }));
+      onDone(edit || access === 'read-only' ? t('machineUi.saved', { name, access: accessLabel(t, access) }) : t('machineUi.linked', { n: mapped }));
     } catch (e) {
       setError(rawError(e as Error));
     } finally {
@@ -161,7 +164,7 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
                     <span key={p}>{i > 0 && ' · '}<b>{basename(p)}</b> {check.found[p]?.length ? <span className="mono">{check.found[p]!.join(', ')}</span> : t('machineUi.notFound')}</span>
                   ))}
                 </p>
-                <p className="mach-help">{t('machineUi.checkHint')}</p>
+                {access !== 'read-only' && <p className="mach-help">{t('machineUi.checkHint')}</p>}
               </>
             )}
           </div>

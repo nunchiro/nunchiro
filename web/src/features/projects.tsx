@@ -13,7 +13,7 @@ import { Icon } from '../icons/Icon';
 import { askAddProject } from '../NewSession';
 import { pickFolder } from '../pickFolder';
 import { PLAIN } from '../plainText';
-import { AcrossFilter, ProjectMachines } from './project-machines';
+import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './project-machines';
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
@@ -437,6 +437,7 @@ function ProjectsPage(ctx: PageContext) {
   const [asking, setAsking] = useState<{ project: string; to: string } | null>(null);
   const [error, setError] = useState('');
   const [across, setAcross] = useState<{ id: string; has: ((p: string) => boolean) | null }>({ id: '', has: null });
+  const fleet = useFleetHere(core, t);
   const state = (p: string): Folder => folders[p] ?? 'ok';
   const locate = (project: string) => {
     setError('');
@@ -506,6 +507,7 @@ function ProjectsPage(ctx: PageContext) {
                   {folder === 'offline' ? <span className="pj-path disk">{t('projectsPage.onDisk', { name: basename(p), disk: diskOf(p) })}</span> : <code className="pj-path">{tilde(p)}</code>}
                 </button>
                 <span className="pj-st">
+                  <FoldersCount t={t} fleet={fleet} project={p} />
                   <StateChip t={t} folder={folder} />
                   {folder === 'missing' && (
                     <button type="button" className="btn" onClick={() => locate(p)}>

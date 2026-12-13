@@ -135,7 +135,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, connect
           </div>
           <p className="mach-help" data-max-help="">
             {m.max == null ? t('machineUi.capAuto', { room: room ?? dash }) : t('machineUi.capSet', { n: m.max })}
-            {m.local && ` ${t('machineUi.ownNever')}`}
+            {m.local && m.max != null && ` ${t('machineUi.ownNever')}`}
             {' '}{t('machineUi.capInterim')}
           </p>
           {over && <p className="mach-help warn" role="status">{t('machineUi.capMax', { n: limit })}</p>}

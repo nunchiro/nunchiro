@@ -63,10 +63,20 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
         .or_else(|| trimmed.strip_prefix("git://"))
         .unwrap_or(trimmed);
     let has_scheme = without_scheme.len() != trimmed.len();
-    // Strip optional userinfo (`git@`, `user:pass@`) before the first `/` or `:`.
-    let after_user = match without_scheme.find('@') {
-        Some(at) if without_scheme[..at].find('/').is_none() => &without_scheme[at + 1..],
-        _ => without_scheme,
+    // Strip optional userinfo (`git@`, `user:pass@`). A password may itself hold `@`, so the user part ends at the
+    // LAST `@` of the authority. The authority ends at the first `/` (and, in SCP syntax `git@host:path`, at the first
+    // `:`), so an `@` in the path is never taken for a user.
+    let authority_end = without_scheme.find('/').unwrap_or(without_scheme.len());
+    let authority_end = if has_scheme {
+        authority_end
+    } else {
+        without_scheme[..authority_end]
+            .find(':')
+            .unwrap_or(authority_end)
+    };
+    let after_user = match without_scheme[..authority_end].rfind('@') {
+        Some(at) => &without_scheme[at + 1..],
+        None => without_scheme,
     };
     let (host_part, path_part) = if has_scheme {
         let (h, p) = after_user.split_once('/')?;

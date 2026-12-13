@@ -6,6 +6,7 @@ import type { Bindings } from './keys';
 import { DROPPED } from './themes/dropped';
 import { validColors } from './themes/ghostty';
 import { isSource } from './themes/import';
+import { STONE_LIGHT_PICK, WARM_CHARCOAL_PICK } from './themes/claude-studio';
 import { DARK_PICK, LIGHT_PICK, type ThemePick } from './themes/nunchiro';
 import { cleanBars, defaultBars, type Bars } from './layout/bars';
 import { cleanPresets, type Preset } from './layout/presets';
@@ -109,9 +110,9 @@ export const DEFAULTS: Settings = {
   tabFont: 13, // ticket 1041 (owner 15.1 item 7): the A+B+C body size, docs/design/polish-1121/index.html .tab (was 11.5)
   chatWidth: 100,
   themeMode: 'system',
-  themeLight: LIGHT_PICK,
-  themeDark: DARK_PICK,
-  themeFixed: LIGHT_PICK,
+  themeLight: STONE_LIGHT_PICK,
+  themeDark: WARM_CHARCOAL_PICK,
+  themeFixed: STONE_LIGHT_PICK,
   themesImported: [],
   themeBrowse: true,
   themesHidden: [],
@@ -365,7 +366,8 @@ export function parse(
         : pick(['system', 'fixed'].includes(v.themeMode as string), v.themeMode, DEFAULTS.themeMode),
     themeLight: rebuilt(v.themeLight, cleanPick, DEFAULTS.themeLight),
     themeDark: rebuilt(v.themeDark, cleanPick, DEFAULTS.themeDark),
-    themeFixed: v.themeFixed === undefined && v.theme === 'dark' ? DARK_PICK : rebuilt(v.themeFixed, cleanPick, DEFAULTS.themeFixed),
+    // An old `theme` of light or dark was a choice of that Nunchiro theme, so the newer default does not replace it.
+    themeFixed: v.themeFixed === undefined && (v.theme === 'light' || v.theme === 'dark') ? (v.theme === 'dark' ? DARK_PICK : LIGHT_PICK) : rebuilt(v.themeFixed, cleanPick, DEFAULTS.themeFixed),
     themesImported: rebuilt(v.themesImported, cleanImports, []),
     themeBrowse: pick(typeof v.themeBrowse === 'boolean', v.themeBrowse, DEFAULTS.themeBrowse),
     themesHidden: pick(hidden(v.themesHidden), v.themesHidden, []),

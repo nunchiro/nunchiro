@@ -1,0 +1,20 @@
+{
+  "Stone Light": {
+    "background": "#fafbf9",
+    "foreground": "#23272b",
+    "cursor": "#b4532a",
+    "cursorText": "#fafbf9",
+    "selectionBackground": "#ead9cf",
+    "selectionForeground": "#23272b",
+    "palette": ["#23272b", "#b3443b", "#4f7d5d", "#8f6212", "#3f6e96", "#8a3b6f", "#2f767c", "#c9cdd0", "#62696f", "#c4554b", "#5c8c6b", "#a5761c", "#5b8db5", "#9f4f84", "#3b8a90", "#f1f2f0"]
+  },
+  "Warm Charcoal": {
+    "background": "#1e1c1b",
+    "foreground": "#ece9e3",
+    "cursor": "#d97757",
+    "cursorText": "#1e1c1b",
+    "selectionBackground": "#4a3a31",
+    "selectionForeground": "#ece9e3",
+    "palette": ["#2b2f33", "#ee8076", "#86b293", "#d9a441", "#7fb0d6", "#d49bc4", "#7cc4c4", "#c9cdd0", "#6e757b", "#f49a90", "#a0c8ac", "#e8bc62", "#9dc4e2", "#e2b4d5", "#9ad6d6", "#f1f2f0"]
+  }
+}

@@ -1,12 +1,11 @@
 // SET-IA-01 (OD-13): Settings IA and the locked nouns. `Machines` is the one machine list, page `browser` (Phone & web access)
 // is the phone door of This Mac only, `What comes to you` lives on Notifications, and the two Claude Studio catalogue themes
-// are opt-in while the Mac default stays as it was (OD-8: it changes in UI-TP2). RAIL_MAX stays 22 (settings-rail-fit.spec.ts).
+// are the default themes (owner 2026-12-13, ending the OD-8 wait). RAIL_MAX stays 22 (settings-rail-fit.spec.ts).
 import { expect, openWindow, test } from './fixtures';
 import { mockMachines, row } from './machines-mock';
 import { goPage } from './settings-nav';
 import { card, cards, harness, openTheme, search, stored, token } from './theme-harness';
 import { BUILTIN_FIELDS } from '../src/features/builtin';
-import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
 
 const openSettings = (app: import('@playwright/test').Page) => app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
 
@@ -55,30 +54,22 @@ test('what_comes_to_you_lives_on_notifications: the 7 digest rows left Team for 
   await expect(app.getByRole('list', { name: 'Matching settings' }).getByRole('button').first()).toContainText('Notifications');
 });
 
-test('claude_studio_themes_opt_in_not_default: two catalogue themes exist, none is applied by default', async ({ app, core }) => {
+test('claude_studio_themes_are_the_defaults: they carry Nunchiro names, apply on their own and are found by search', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await app.emulateMedia({ colorScheme: 'dark' }); // the dark slot is the one a pick writes
   await harness(app, [], () => {
     throw new Error('no online theme file in this spec');
   });
   await openWindow(app);
-  // The Mac default is untouched: Nunchiro Light / Dark in the slots, no theme override on the window.
   const before = JSON.parse((await stored(app)) ?? '{}') as { themeLight?: { id: string }; themeDark?: { id: string } };
-  expect(before.themeLight?.id ?? LIGHT_PICK.id).toBe('nunchiro:light');
-  expect(before.themeDark?.id ?? DARK_PICK.id).toBe('nunchiro:dark');
+  expect(before.themeLight?.id).toBe('catalog:Stone Light');
+  expect(before.themeDark?.id).toBe('catalog:Warm Charcoal');
   await openTheme(app, false);
-  // Opt-in: off the short list, found by Show all and by search; the cards carry Nunchiro names, never the codename.
-  await expect(card(app, 'Warm Charcoal')).toHaveCount(0);
-  await expect(card(app, 'Stone Light')).toHaveCount(0);
-  await app.getByRole('button', { name: 'Show all', exact: true }).click();
+  // On the short list; the cards carry Nunchiro names, never the codename.
   await expect(card(app, 'Warm Charcoal')).toBeVisible();
   await expect(card(app, 'Stone Light')).toBeVisible();
   await expect(app.locator('.settings')).not.toContainText('Claude Studio');
   await search(app, 'charcoal');
   await expect(cards(app)).toHaveCount(1);
-  // Choosing one applies it through the same role table as any theme; choosing it never happened on its own.
   expect(await token(app, '--text')).not.toBe('');
-  await search(app, '');
-  await card(app, 'Warm Charcoal').click();
-  await expect.poll(async () => JSON.parse((await stored(app)) ?? '{}').themeDark?.id).toBe('catalog:Warm Charcoal');
 });

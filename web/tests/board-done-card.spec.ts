@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { append, rec, test, expect, type ChatCore } from './fixtures/chat/harness';
+import { pickNunchiro } from './theme-harness';
 
 const URLS = { merged: 'https://github.com/develku/nunchiro/pull/12', open: 'https://github.com/develku/nunchiro/pull/13' };
 const view = (state: 'MERGED' | 'OPEN', n: number, url: string) => ({
@@ -55,6 +56,7 @@ async function boot(page: Page, chatCore: ChatCore) {
 }
 
 test('done_card_facts_real: Done cards show the PR state, checks, lines, when and commit; Details opens the rest; cached across remounts', async ({ page, chatCore }) => {
+  await pickNunchiro(page); // the moss below is the design book's --done
   const { asked, sessions, merged, open } = await boot(page, chatCore);
   // The fact line and the quiet line.
   await expect(merged.locator('.bfact')).toContainText('Merged #12', { timeout: 20_000 });

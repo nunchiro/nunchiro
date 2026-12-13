@@ -36,7 +36,7 @@ test('picking a catalog theme recolours the window and the open terminal with no
   await openWindow(app);
   await expect(app.locator(`.term[data-session="${a.id}"] .xterm-rows`)).toContainText('REDTEXT');
   const before = await termColours(app, a.id);
-  expect(await token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
+  expect(await token(app, '--bg')).toBe('#fafbf9'); // Stone Light, the default light theme
   await app.locator(`.term[data-session="${a.id}"] .xterm`).evaluate((el) => el.setAttribute('data-mark', '1'));
   await app.evaluate(() => ((window as { __same?: number }).__same = 1));
 
@@ -98,9 +98,9 @@ test('system mode follows the OS between the light and dark picks', async ({ app
   core.shell(core.project('demo'), 'alpha');
   await app.emulateMedia({ colorScheme: 'light' });
   await openWindow(app);
-  expect(await token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
+  expect(await token(app, '--bg')).toBe('#fafbf9'); // Stone Light, the default light theme
   await app.emulateMedia({ colorScheme: 'dark' });
-  await expect.poll(() => token(app, '--bg')).toBe('#16181c'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
+  await expect.poll(() => token(app, '--bg')).toBe('#1e1c1b'); // Warm Charcoal, the default dark theme
   await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
   // Choosing while the dark appearance shows sets the dark pick; the light pick stays.
   await openTheme(app);
@@ -108,7 +108,7 @@ test('system mode follows the OS between the light and dark picks', async ({ app
   await app.getByRole('button', { name: 'Catppuccin Mocha', exact: true }).press('Enter'); // ticket 162: a click previews, Enter keeps
   expect(await token(app, '--bg')).toBe('#1e1e2e');
   await app.emulateMedia({ colorScheme: 'light' });
-  await expect.poll(() => token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
+  await expect.poll(() => token(app, '--bg')).toBe('#fafbf9'); // the light pick is still Stone Light
   await expect(app.locator('html')).toHaveAttribute('data-theme', 'light');
   await app.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(() => token(app, '--bg')).toBe('#1e1e2e');

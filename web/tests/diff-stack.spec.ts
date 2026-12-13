@@ -73,7 +73,7 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
   const [light, lightTok] = await ink();
   expect(light).toBe(await rgb(lightTok));
   await shot(page, 'light');
-  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(async () => (await ink())[1]).not.toBe(lightTok);
   const [dark, darkTok] = await ink();
   expect(dark).toBe(await rgb(darkTok));

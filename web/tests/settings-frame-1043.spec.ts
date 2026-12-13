@@ -13,7 +13,7 @@ test('frame_1043: summary line under the title, updates live on value change', a
   await openSettings(app);
   await go(app, 'appearance');
   const sum = app.locator('.settings .phd .ssum');
-  await expect(sum).toHaveText(/^Theme Nunchiro (Light|Dark) \(follows the system\) · Rows 32 px · Chat text 14\.5 px$/);
+  await expect(sum).toHaveText(/^Theme (Stone Light|Warm Charcoal) \(follows the system\) · Rows 32 px · Chat text 14\.5 px$/);
   expect(await app.locator('.settings .phd h1').evaluate((e) => getComputedStyle(e).fontSize)).toBe('22px');
   // A value change shows at once.
   await app.locator('[data-row="type.chatSize"] input').fill('16');

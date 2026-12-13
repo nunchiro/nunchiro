@@ -358,14 +358,14 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                   {p === 'all' ? t('composer.pill.all') : t(SEC_KEY[p])}
                 </button>
               ))}
-              <span className="hint" aria-hidden="true">
+              <span className="cm-hint" aria-hidden="true">
                 {t('composer.pill.tab')}
               </span>
             </div>
           ) : (
             open.kind === 'hash' && (
               <div className="pills" aria-hidden="true">
-                <span className="hint">{t('composer.openHint')}</span>
+                <span className="cm-hint">{t('composer.openHint')}</span>
               </div>
             )
           )}

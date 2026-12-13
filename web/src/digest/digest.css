@@ -88,7 +88,7 @@
 .dg-line {
   display: grid;
   grid-template-columns: 3.2em 16px 1fr auto;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-8);
   padding: var(--sp-3) var(--sp-4);
   border-radius: var(--r-6);

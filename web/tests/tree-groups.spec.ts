@@ -108,10 +108,8 @@ test('pointer_in_tree_shows_new_chip_not_row: a folded group shows "N new" while
   await expect(web).toHaveAttribute('data-urgency', 'waiting', { timeout: 5000 });
   await expect(web.locator('.ghead .chip')).toHaveText('1 new');
   await expect(web.locator('.q')).toHaveCount(0);
-  // The arrival draws its strip and changes the composer by it; no tree row, tab or other box moves.
-  const moved = unmoved(before, await boxes(app));
-  expect(moved).toContain('strip');
-  expect(moved.filter((k) => k !== 'strip' && k !== 'cbox')).toEqual([]);
+  // The Needs you tray always reserves its slot, so neither the tray, composer, tree row, nor tab moves.
+  expect(unmoved(before, await boxes(app))).toEqual([]);
   await app.mouse.move(900, 400);
   await expect(web.locator('.q')).toHaveCount(1);
   await expect(web.locator('.ghead .chip')).toHaveText('');

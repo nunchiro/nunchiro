@@ -623,7 +623,7 @@
   margin-left: auto;
 }
 /* The app's Create PR form (PrForm.tsx): under the header, solid panel ground, fields as the worktree dialog's. */
-.diff .dprform {
+:is(.diff, .insp) .dprform {
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
@@ -633,49 +633,49 @@
   background: var(--tint-1);
   font-size: var(--fs-sm);
 }
-.diff .dprform .dfld {
+:is(.diff, .insp) .dprform .dfld {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
   color: var(--muted);
 }
-.diff .dprform .dfld.inline {
+:is(.diff, .insp) .dprform .dfld.inline {
   flex-direction: row;
   align-items: center;
   gap: var(--sp-8);
 }
-.diff .dprform .dfld input,
-.diff .dprform .dfld textarea {
+:is(.diff, .insp) .dprform .dfld input,
+:is(.diff, .insp) .dprform .dfld textarea {
   color: var(--text);
   font: inherit;
   font-size: var(--fs-ui);
 }
-.diff .dprform .dfld textarea {
+:is(.diff, .insp) .dprform .dfld textarea {
   resize: vertical;
   min-height: 72px;
 }
-.diff .dprform .drow {
+:is(.diff, .insp) .dprform .drow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
 }
-.diff .dprform .dcheck {
+:is(.diff, .insp) .dprform .dcheck {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
 }
-.diff .dprform .dfact {
+:is(.diff, .insp) .dprform .dfact {
   margin: 0;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.diff .dprform .btn.p[aria-disabled='true'] {
+:is(.diff, .insp) .dprform .btn.p[aria-disabled='true'] {
   opacity: 0.5;
   cursor: default;
 }
 /* Buttons keep one line and sit side by side; the foot line wraps its words instead of clipping them. */
-.diff .dprform .drow .btn {
+:is(.diff, .insp) .dprform .drow .btn {
   flex: none;
   white-space: nowrap;
 }
@@ -687,6 +687,6 @@
   flex: 1 1 8em;
   min-width: 0;
 }
-.diff .dprform .dbtns {
+:is(.diff, .insp) .dprform .dbtns {
   flex-wrap: nowrap;
 }

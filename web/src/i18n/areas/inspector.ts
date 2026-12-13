@@ -8,6 +8,7 @@ declare module '../index' {
     'rowMark.done': true;
     'rowMark.idle': true;
     'rowMark.old': true;
+    'rowMark.needAsks': true;
     'shell.widget.inspector': true;
     'inspector.note': true;
     'inspector.cmd': true;
@@ -44,6 +45,7 @@ declare module '../index' {
     'inspector.cancel': true;
     'inspector.save': true;
     'inspector.addScript': true;
+    'inspector.scriptsFull': true;
     'inspector.checkout': true;
     'inspector.selectRef': true;
     'inspector.searchRefs': true;
@@ -75,6 +77,7 @@ export const en = {
   'rowMark.done': "Done · {time}",
   'rowMark.idle': "Idle · {time}",
   'rowMark.old': "Finished · {time}",
+  'rowMark.needAsks': "Needs you · {n} asks",
   'shell.widget.inspector': "Inspector",
   'inspector.note': "session details · lineage · context",
   'inspector.cmd': "Open Inspector",
@@ -111,6 +114,7 @@ export const en = {
   'inspector.cancel': "Cancel",
   'inspector.save': "Save",
   'inspector.addScript': "+ Add project script",
+  'inspector.scriptsFull': "{n} scripts is the limit for a project.",
   'inspector.checkout': "checkout",
   'inspector.selectRef': "Select ref",
   'inspector.searchRefs': "Search refs…",
@@ -140,6 +144,7 @@ export const ko = {
   'rowMark.done': "완료 · {time}",
   'rowMark.idle': "쉬는 중 · {time}",
   'rowMark.old': "끝남 · {time}",
+  'rowMark.needAsks': "확인 필요 · 요청 {n}건",
   'shell.widget.inspector': "인스펙터",
   'inspector.note': "세션 정보 · 계보 · 컨텍스트",
   'inspector.cmd': "인스펙터 열기",
@@ -176,6 +181,7 @@ export const ko = {
   'inspector.cancel': "취소",
   'inspector.save': "저장",
   'inspector.addScript': "+ 프로젝트 스크립트 추가",
+  'inspector.scriptsFull': "프로젝트 스크립트는 {n}개까지입니다.",
   'inspector.checkout': "체크아웃",
   'inspector.selectRef': "ref 선택",
   'inspector.searchRefs': "ref 검색…",
@@ -205,6 +211,7 @@ export const ja = {
   'rowMark.done': "完了 · {time}",
   'rowMark.idle': "待機中 · {time}",
   'rowMark.old': "終了 · {time}",
+  'rowMark.needAsks': "要対応 · 確認 {n}件",
   'shell.widget.inspector': "インスペクター",
   'inspector.note': "セッション詳細 · 系譜 · コンテキスト",
   'inspector.cmd': "インスペクターを開く",
@@ -241,6 +248,7 @@ export const ja = {
   'inspector.cancel': "キャンセル",
   'inspector.save': "保存",
   'inspector.addScript': "+ プロジェクトスクリプトを追加",
+  'inspector.scriptsFull': "プロジェクトのスクリプトは{n}個までです。",
   'inspector.checkout': "チェックアウト",
   'inspector.selectRef': "ref を選択",
   'inspector.searchRefs': "ref を検索…",
@@ -270,6 +278,7 @@ export const zhHans = {
   'rowMark.done': "已完成 · {time}",
   'rowMark.idle': "空闲 · {time}",
   'rowMark.old': "已结束 · {time}",
+  'rowMark.needAsks': "需要你 · {n} 个请求",
   'shell.widget.inspector': "检查器",
   'inspector.note': "会话详情 · 谱系 · 上下文",
   'inspector.cmd': "打开检查器",
@@ -306,6 +315,7 @@ export const zhHans = {
   'inspector.cancel': "取消",
   'inspector.save': "保存",
   'inspector.addScript': "+ 添加项目脚本",
+  'inspector.scriptsFull': "每个项目最多 {n} 个脚本。",
   'inspector.checkout': "检出",
   'inspector.selectRef': "选择 ref",
   'inspector.searchRefs': "搜索 ref…",
@@ -335,6 +345,7 @@ export const zhHant = {
   'rowMark.done': "已完成 · {time}",
   'rowMark.idle': "閒置 · {time}",
   'rowMark.old': "已結束 · {time}",
+  'rowMark.needAsks': "需要你 · {n} 個請求",
   'shell.widget.inspector': "檢查器",
   'inspector.note': "工作階段詳情 · 譜系 · 上下文",
   'inspector.cmd': "開啟檢查器",
@@ -371,6 +382,7 @@ export const zhHant = {
   'inspector.cancel': "取消",
   'inspector.save': "儲存",
   'inspector.addScript': "+ 新增專案腳本",
+  'inspector.scriptsFull': "每個專案最多 {n} 個腳本。",
   'inspector.checkout': "簽出",
   'inspector.selectRef': "選擇 ref",
   'inspector.searchRefs': "搜尋 ref…",
@@ -400,6 +412,7 @@ export const es = {
   'rowMark.done': "Hecho · {time}",
   'rowMark.idle': "Inactivo · {time}",
   'rowMark.old': "Terminado · {time}",
+  'rowMark.needAsks': "Te necesita · {n} peticiones",
   'shell.widget.inspector': "Inspector",
   'inspector.note': "detalles de la sesión · linaje · contexto",
   'inspector.cmd': "Abrir inspector",
@@ -436,6 +449,7 @@ export const es = {
   'inspector.cancel': "Cancelar",
   'inspector.save': "Guardar",
   'inspector.addScript': "+ Añadir script del proyecto",
+  'inspector.scriptsFull': "El límite es de {n} scripts por proyecto.",
   'inspector.checkout': "checkout",
   'inspector.selectRef': "Elegir ref",
   'inspector.searchRefs': "Buscar refs…",
@@ -465,6 +479,7 @@ export const fr = {
   'rowMark.done': "Terminé · {time}",
   'rowMark.idle': "Inactif · {time}",
   'rowMark.old': "Fini · {time}",
+  'rowMark.needAsks': "À traiter · {n} demandes",
   'shell.widget.inspector': "Inspecteur",
   'inspector.note': "détails de session · lignée · contexte",
   'inspector.cmd': "Ouvrir l’inspecteur",
@@ -501,6 +516,7 @@ export const fr = {
   'inspector.cancel': "Annuler",
   'inspector.save': "Enregistrer",
   'inspector.addScript': "+ Ajouter un script de projet",
+  'inspector.scriptsFull': "La limite est de {n} scripts par projet.",
   'inspector.checkout': "checkout",
   'inspector.selectRef': "Choisir la ref",
   'inspector.searchRefs': "Chercher des refs…",
@@ -530,6 +546,7 @@ export const pt = {
   'rowMark.done': "Concluído · {time}",
   'rowMark.idle': "Ocioso · {time}",
   'rowMark.old': "Encerrado · {time}",
+  'rowMark.needAsks': "Precisa de você · {n} pedidos",
   'shell.widget.inspector': "Inspetor",
   'inspector.note': "detalhes da sessão · linhagem · contexto",
   'inspector.cmd': "Abrir inspetor",
@@ -566,6 +583,7 @@ export const pt = {
   'inspector.cancel': "Cancelar",
   'inspector.save': "Salvar",
   'inspector.addScript': "+ Adicionar script do projeto",
+  'inspector.scriptsFull': "O limite é de {n} scripts por projeto.",
   'inspector.checkout': "checkout",
   'inspector.selectRef': "Escolher ref",
   'inspector.searchRefs': "Buscar refs…",

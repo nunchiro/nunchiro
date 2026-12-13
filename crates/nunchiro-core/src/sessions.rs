@@ -739,7 +739,7 @@ impl Sessions {
                 &path,
                 line,
                 &self.editor_roots(),
-                app.or_else(|| self.settings.feature::<String>("editor.app")),
+                (app, self.settings.feature("editor.app")),
             ),
             Request::EditorApps => crate::projects::editor_apps(),
             Request::ProjectIconSet { project, data_b64 } => {

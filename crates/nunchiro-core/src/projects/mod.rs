@@ -215,12 +215,18 @@ fn argv(app: Option<&str>, path: &Path, line: Option<u32>) -> Vec<String> {
     }
 }
 
-/// An app name `open -a` may take: one plain line, never an option.
+/// An app name `open -a` may take: one plain name, never an option, a path (`open -a` runs a bundle anywhere) or a name
+/// that hidden characters make read as another one.
 fn app_ok(line: &str) -> bool {
     !line.is_empty()
+        && line == line.trim()
         && line.len() <= APP_MAX
         && !line.starts_with('-')
-        && !line.chars().any(char::is_control)
+        && !line.contains(['/', '\\'])
+        && !line.contains("..")
+        && !line
+            .chars()
+            .any(|c| c.is_control() || crate::board::rights::hidden(c))
 }
 
 fn app(home: &Path) -> Option<String> {
@@ -271,16 +277,22 @@ pub fn editor_apps() -> Response {
     Ok(Reply::EditorApps { apps })
 }
 
-/// `chosen` is Settings' `editor.app` (checked as the file is); else the `editor-app` file, else the default editor.
+/// `once` is this request's own app: a bad name is refused, never replaced by another app. Without it, `stored` is
+/// Settings' `editor.app` (checked as the file is); else the `editor-app` file, else the default editor.
 pub fn open_in_editor(
     home: &Path,
     path: &Path,
     line: Option<u32>,
     known: &BTreeSet<String>,
-    chosen: Option<String>,
+    (once, stored): (Option<String>, Option<String>),
 ) -> Response {
     let path = inside(path, known)?;
-    let app = chosen.filter(|a| app_ok(a)).or_else(|| app(home));
+    if once.as_deref().is_some_and(|a| !app_ok(a)) {
+        return Err("that is not an app name".into());
+    }
+    let app = once
+        .or_else(|| stored.filter(|a| app_ok(a)))
+        .or_else(|| app(home));
     let args = argv(app.as_deref(), &path, line);
     if let Some(recorded) = crate::opener::recorded(&args) {
         return recorded.map(|()| Reply::Ack);
@@ -402,16 +414,19 @@ fn encode(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+mod open_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
+    pub(super) fn scratch(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("ns-proj-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
     }
-    fn known(p: &Path) -> BTreeSet<String> {
+    pub(super) fn known(p: &Path) -> BTreeSet<String> {
         BTreeSet::from([p.to_str().unwrap().to_string()])
     }
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0000";
@@ -453,28 +468,6 @@ mod tests {
         for good in ["프로젝트", "café-naïve", "\u{1F680}"] {
             assert!(create_in(&d, good).is_ok(), "{good:?}");
         }
-        fs::remove_dir_all(d).unwrap();
-    }
-
-    #[test]
-    fn open_in_editor_rejects_outside_root() {
-        let d = scratch("open");
-        let (root, other) = (d.join("root"), d.join("other"));
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::create_dir_all(&other).unwrap();
-        std::os::unix::fs::symlink(&other, root.join("link")).unwrap();
-        let k = known(&root);
-        for out in [
-            other.clone(),
-            root.join("src/../../other"),
-            root.join("link"),
-            root.join("missing"),
-            d.clone(),
-        ] {
-            assert!(open_in_editor(&d, &out, None, &k, None).is_err(), "{out:?}");
-        }
-        assert!(inside(&root.join("src"), &k).is_ok());
-        assert!(inside(&root, &k).is_ok());
         fs::remove_dir_all(d).unwrap();
     }
 

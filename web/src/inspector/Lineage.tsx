@@ -57,7 +57,7 @@ export function Lineage({ core, session, sessions, t }: { core: CoreClient; sess
   const parent = session.parent ? sessions.find((s) => s.id === session.parent) : undefined;
   const rows = useMemo(() => [...sessions.filter((s) => s.parent === session.id).map((s) => sessionRow(s, now)), ...kids.map((k) => kidRow(k, session, now))], [sessions, kids, session, now]);
   const { running, previous } = split(rows);
-  if (!session.parent && !rows.length) return null;
+  if (!parent && !rows.length) return null;
   const { shown, more } = fold(running, all);
   const needs = running.filter((r) => r.mark === 'need').length;
   const failed = running.filter((r) => r.mark === 'fail').length;
@@ -130,7 +130,7 @@ export function Lineage({ core, session, sessions, t }: { core: CoreClient; sess
           )}
         </>
       )}
-      {peek && <KidPeek core={core} peek={{ session: session.id, kid: peek }} kid={peek} onClose={() => setPeek(null)} onParent={() => setPeek(null)} t={t} />}
+      {peek && <KidPeek core={core} peek={{ session: session.id, kid: peek, lineage: true }} kid={peek} onClose={() => setPeek(null)} onParent={() => setPeek(null)} t={t} />}
     </Section>
   );
 }

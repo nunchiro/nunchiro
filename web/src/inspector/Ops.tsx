@@ -3,11 +3,12 @@
 // Commit, Changes). Every action goes through what the core already offers: `editor_apps` / `editor.app` /
 // `open_in_editor`, the `start` of a shell, `worktree`, `diff_list`, `git_commit` (CommitForm), the PR chip's read.
 import { Icon } from '../icons/Icon';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Boot, CoreClient } from '../api';
 import { readDiffList, useSessionPrChip } from '../chrome/SessionFacts';
 import { CommitForm } from '../diff/CommitForm';
 import { openDiff } from '../diff/Diff';
+import { plainError } from '../errors';
 import { editorApps, openInEditor } from '../files/open';
 import type { Key } from '../i18n';
 import { accessLabel, multiMachine, useFleet } from '../machines/fleet';
@@ -41,6 +42,32 @@ export function Location({ session, branch, t }: { session: Session; branch: str
   );
 }
 
+/** While a popup is open, Escape or a press outside `box` closes it. Listens on the window: WebKit gives a clicked
+ *  button no focus, so a key would not reach the popup's own element. */
+function useDismiss(open: boolean, close: () => void) {
+  const box = useRef<HTMLDivElement>(null);
+  const shut = useRef(close);
+  shut.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && shut.current();
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (box.current?.contains(document.activeElement)) box.current.querySelector<HTMLElement>('[aria-expanded]')?.focus();
+      shut.current();
+    };
+    document.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc, true);
+    };
+  }, [open]);
+  return box;
+}
+
 /** Short names for the known editors (the core's `open -a` names). */
 const SHORT: Record<string, string> = { 'Visual Studio Code': 'VS Code' };
 const appName = (a: string) => SHORT[a] ?? a;
@@ -49,33 +76,36 @@ const SYSTEM = ['Finder', 'Terminal'];
 
 /** Open in <editor> ⌄: the chosen editor is the core's `editor.app` (Settings > General shows the same value). */
 export function Editor({ core, session, t }: { core: CoreClient; session: Session; t: T }) {
-  const [app, setApp] = useCoreFeature('editor.app', '', core);
+  const [app, setApp, refused] = useCoreFeature('editor.app', '', core);
   const [apps, setApps] = useState<string[]>([]);
   const [menu, setMenu] = useState(false);
   const [custom, setCustom] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const closeMenu = () => (setMenu(false), setCustom(null));
+  const box = useDismiss(menu, closeMenu);
   useEffect(() => {
+    if (session.machine) return;
     let live = true;
     editorApps(core).then(
       (a) => live && setApps(a),
       () => {},
     );
     return () => void (live = false);
-  }, [core]);
+  }, [core, session.machine]);
   if (session.machine) return <p className="insp-note">{t('inspector.editorRemote', { machine: session.machine })}</p>;
   const open = (once?: string) => {
     setNote('');
     openInEditor(core, session.cwd, undefined, once).catch((e: unknown) => setNote(String((e as Error)?.message ?? e)));
   };
-  const pick = (a: string) => (setMenu(false), SYSTEM.includes(a) ? open(a) : void setApp(a));
+  const pick = (a: string) => (closeMenu(), SYSTEM.includes(a) ? open(a) : void setApp(a));
   const listed = app && !apps.includes(app) ? [...apps, app] : apps;
   return (
-    <div className="insp-ide">
+    <div className="insp-ide" ref={box}>
       <div className="insp-split">
         <button type="button" className="insp-line insp-grow" onClick={() => open()}>
           {app ? t('inspector.openIn', { app: appName(app) }) : t('inspector.openInDefault')}
         </button>
-        <button type="button" className="insp-icon" aria-label={t('inspector.pickEditor')} aria-expanded={menu} aria-haspopup="true" onClick={() => setMenu(!menu)}>
+        <button type="button" className="insp-icon" aria-label={t('inspector.pickEditor')} aria-expanded={menu} aria-haspopup="true" onClick={() => (menu ? closeMenu() : setMenu(true))}>
           <Icon name="chevron-down" size={12} />
         </button>
       </div>
@@ -98,12 +128,17 @@ export function Editor({ core, session, t }: { core: CoreClient; session: Sessio
               {t('inspector.customApp')}
             </button>
           ) : (
-            <form className="insp-form" onSubmit={(e) => (e.preventDefault(), custom.trim() && pick(custom.trim()), setCustom(null))}>
-              <input {...PLAIN} className="insp-in" aria-label={t('inspector.customApp')} placeholder={t('inspector.customHint')} value={custom} maxLength={200} onChange={(e) => setCustom(e.target.value)} />
+            <form className="insp-form" onSubmit={(e) => (e.preventDefault(), custom.trim() && pick(custom.trim()))}>
+              <input {...PLAIN} className="insp-in" aria-label={t('inspector.customApp')} placeholder={t('inspector.customHint')} value={custom} maxLength={64} autoFocus onChange={(e) => setCustom(e.target.value)} />
             </form>
           )}
           <p className="insp-note">{t('inspector.editorSaved')}</p>
         </div>
+      )}
+      {refused && (
+        <p className="insp-note" role="alert" title={refused}>
+          {plainError(t, refused)}
+        </p>
       )}
       {note && (
         <p className="insp-note" role="alert">
@@ -117,10 +152,11 @@ export function Editor({ core, session, t }: { core: CoreClient; session: Sessio
 /** A project's own scripts (name and command), kept with the window's settings, per project folder. */
 type Script = { name: string; command: string };
 type Scripts = Record<string, Script[]>;
+const SCRIPTS_MAX = 20;
 const SCRIPTS = defineSetting<Scripts>('inspector.scripts', {}, (v) => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   const ok = (s: unknown): s is Script => !!s && typeof (s as Script).name === 'string' && typeof (s as Script).command === 'string' && (s as Script).name.length <= 80 && (s as Script).command.length <= 2000;
-  return Object.values(v).every((l) => Array.isArray(l) && l.length <= 20 && l.every(ok)) ? (v as Scripts) : undefined;
+  return Object.values(v).every((l) => Array.isArray(l) && l.length <= SCRIPTS_MAX && l.every(ok)) ? (v as Scripts) : undefined;
 });
 
 /** Saved scripts run in a new shell in the session's folder (the pane's `+ Shell`), typed there as the owner would. */
@@ -172,10 +208,12 @@ export function ProjectScripts({ core, session, t }: { core: CoreClient; session
             </button>
           </div>
         </form>
-      ) : (
+      ) : mine.length < SCRIPTS_MAX ? (
         <button type="button" className="insp-line insp-add" onClick={() => setEdit({ at: -1, name: '', command: '' })}>
           {t('inspector.addScript')}
         </button>
+      ) : (
+        <p className="insp-note">{t('inspector.scriptsFull', { n: SCRIPTS_MAX })}</p>
       )}
       {note && (
         <p className="insp-note" role="alert">
@@ -188,8 +226,10 @@ export function ProjectScripts({ core, session, t }: { core: CoreClient; session
 
 /** The session's git facts from `diff_list`: the branch, whether the tree is dirty and the +N −M of its changes. */
 type Git = { branch: string | null; dirty: boolean; add: number; del: number; files: number };
-export function useGit(core: CoreClient, session: Session): Git | null {
+export function useGit(core: CoreClient, session: Session): [Git | null, () => void] {
   const [git, setGit] = useState<{ id: string; git: Git } | null>(null);
+  const [asked, setAsked] = useState(0);
+  const refresh = useCallback(() => setAsked((n) => n + 1), []);
   useEffect(() => {
     let live = true;
     const read = () =>
@@ -205,14 +245,14 @@ export function useGit(core: CoreClient, session: Session): Git | null {
       live = false;
       window.clearInterval(timer);
     };
-  }, [core, session.id, session.machine]);
-  return git && git.id === session.id ? git.git : null;
+  }, [core, session.id, session.machine, asked]);
+  return [git && git.id === session.id ? git.git : null, refresh];
 }
 
 const PR_WORD: Record<string, Key> = { draft: 'chat.pr.draft', open: 'chat.pr.open', checks_pass: 'chat.pr.checks_pass', checks_fail: 'chat.pr.checks_fail', approved: 'chat.pr.approved', merged: 'chat.pr.merged', closed: 'chat.pr.closed' };
 
 /** Select ref ⌄ (the project's checkout and its worktrees, searchable), the PR row, Commit and Changes. */
-export function GitBlock({ core, boot, session, git, t }: { core: CoreClient; boot: Boot; session: Session; git: Git | null; t: T }) {
+export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreClient; boot: Boot; session: Session; git: Git | null; refresh: () => void; t: T }) {
   const [refs, setRefs] = useState<ListedWorktree[] | null>(null);
   const [q, setQ] = useState('');
   const [committing, setCommitting] = useState(false);
@@ -221,6 +261,7 @@ export function GitBlock({ core, boot, session, git, t }: { core: CoreClient; bo
   const chip = useSessionPrChip(core, boot, session);
   const pr = chip && pullUrl(chip.url);
   const local = !session.machine;
+  const refBox = useDismiss(!!refs, () => setRefs(null));
   const toggleRefs = () => {
     if (refs) return setRefs(null);
     setQ('');
@@ -241,23 +282,25 @@ export function GitBlock({ core, boot, session, git, t }: { core: CoreClient; bo
   const n = pr ? /\/pull\/(\d+)$/.exec(pr)?.[1] : undefined;
   return (
     <div className="insp-git">
-      <button type="button" className="insp-line" disabled={!local} aria-expanded={!!refs} aria-label={t('inspector.selectRef')} onClick={toggleRefs}>
-        <Icon name="git-branch" size={14} />
-        <span className="insp-mono insp-cut insp-grow">{git?.branch ?? basename(session.cwd)}</span>
-        <Icon name="chevron-down" size={12} />
-      </button>
-      {choices && (
-        <div className="insp-pop" role="group" aria-label={t('inspector.selectRef')}>
-          <input {...PLAIN} className="insp-in" aria-label={t('inspector.searchRefs')} placeholder={t('inspector.searchRefs')} value={q} onChange={(e) => setQ(e.target.value)} />
-          {choices.map((r) => (
-            <button type="button" key={r.path} className="insp-item" aria-pressed={r.path === session.cwd} onClick={() => go(r.path)}>
-              <span className="insp-mono insp-cut insp-grow">{r.name}</span>
-              <span className="insp-tag">{r.tag}</span>
-            </button>
-          ))}
-          {!choices.length && <p className="insp-note">{t('inspector.noRefs')}</p>}
-        </div>
-      )}
+      <div ref={refBox}>
+        <button type="button" className="insp-line" disabled={!local} aria-expanded={!!refs} aria-label={t('inspector.selectRef')} onClick={toggleRefs}>
+          <Icon name="git-branch" size={14} />
+          <span className="insp-mono insp-cut insp-grow">{git?.branch ?? basename(session.cwd)}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {choices && (
+          <div className="insp-pop" role="group" aria-label={t('inspector.selectRef')}>
+            <input {...PLAIN} className="insp-in" aria-label={t('inspector.searchRefs')} placeholder={t('inspector.searchRefs')} value={q} autoFocus onChange={(e) => setQ(e.target.value)} />
+            {choices.map((r) => (
+              <button type="button" key={r.path} className="insp-item" aria-pressed={r.path === session.cwd} onClick={() => go(r.path)}>
+                <span className="insp-mono insp-cut insp-grow">{r.name}</span>
+                <span className="insp-tag">{r.tag}</span>
+              </button>
+            ))}
+            {!choices.length && <p className="insp-note">{t('inspector.noRefs')}</p>}
+          </div>
+        )}
+      </div>
       {chip && (
         <button type="button" className="insp-line insp-pr" data-state={chip.state} disabled={!pr} onClick={() => setPrOpen(true)}>
           <span className="insp-mono">{n ? `#${n}` : t('chat.pr.prefix')}</span>
@@ -266,9 +309,9 @@ export function GitBlock({ core, boot, session, git, t }: { core: CoreClient; bo
       )}
       {prOpen && pr && <PrView url={pr} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} onClose={() => setPrOpen(false)} />}
       {local && (committing ? (
-        <CommitForm core={core} session={session.id} t={t} onCommitted={() => setCommitting(false)} onCancel={() => setCommitting(false)} />
+        <CommitForm core={core} session={session.id} t={t} onCommitted={() => (setCommitting(false), refresh())} onCancel={() => setCommitting(false)} />
       ) : (
-        <button type="button" className="insp-line" disabled={!git?.files} onClick={() => setCommitting(true)}>
+        <button type="button" className="insp-line" disabled={!git?.dirty} onClick={() => setCommitting(true)}>
           <Icon name="check" size={14} />
           <span className="insp-grow">{t('gitActions.label.commit')}</span>
         </button>

@@ -19,7 +19,7 @@ export function Schedules({ core, session, t }: { core: CoreClient; session: Ses
   const [open, setOpen] = useState(true);
   useEffect(() => void (list === null && refreshSchedules(core)), [core, list]);
   const mine = (list ?? []).filter((s) => s.run.project === session.project);
-  if (!mine.length) return null;
+  if (session.machine || !mine.length) return null;
   const gear = (
     <button type="button" className="insp-icon" aria-label={t('inspector.openSchedules')} title={t('inspector.openSchedules')} onClick={() => openSchedules()}>
       <Icon name="gear" size={14} />
@@ -28,19 +28,19 @@ export function Schedules({ core, session, t }: { core: CoreClient; session: Ses
   return (
     <Section id="schedules" title={t('schedule.title')} open={open} onToggle={setOpen} count={String(mine.length)} aside={gear}>
       <ul className="insp-list">
-        {mine.map((s) => (
+        {mine.map((s) => ({ ...s, name: s.run.label || s.run.kind })).map(({ name, ...s }) => (
           <li className="insp-row" key={s.id} data-schedule={s.id}>
             <span className="insp-grow insp-stack">
-              <span className="insp-cut">{s.run.label || s.run.kind}</span>
+              <span className="insp-cut">{name}</span>
               <span className="insp-dim insp-small">{whenWords(t, s)}</span>
             </span>
-            <button type="button" className="insp-icon" aria-label={t('inspector.editSchedule', { name: s.run.label })} onClick={() => openSchedules(s.id)}>
+            <button type="button" className="insp-icon" aria-label={t('inspector.editSchedule', { name })} onClick={() => openSchedules(s.id)}>
               <Icon name="pencil" size={12} />
             </button>
-            <button type="button" className="insp-icon" aria-label={t('inspector.runNow', { name: s.run.label })} onClick={() => void runScheduleNow(core, s.id).catch(() => {})}>
+            <button type="button" className="insp-icon" aria-label={t('inspector.runNow', { name })} onClick={() => void runScheduleNow(core, s.id).catch(() => {})}>
               <Icon name="triangle-right" size={14} />
             </button>
-            <button type="button" className="insp-switch" role="switch" aria-checked={!s.paused} aria-label={t('inspector.scheduleOn', { name: s.run.label })} onClick={() => void pauseSchedule(core, s.id, !s.paused).catch(() => {})} />
+            <button type="button" className="insp-switch" role="switch" aria-checked={!s.paused} aria-label={t('inspector.scheduleOn', { name })} onClick={() => void pauseSchedule(core, s.id, !s.paused).catch(() => {})} />
           </li>
         ))}
       </ul>
@@ -81,19 +81,23 @@ export function ToolsSection({ core, session, t }: { core: CoreClient; session: 
   const [enabled] = useCoreFeature<string[]>(ENABLED, DEFAULT_ON, core);
   const [open, setOpen] = useState(true);
   useEffect(() => {
+    if (session.machine) return;
     let live = true;
     core.request(EXTENSIONS_LIST).then(
       (r) => live && setList(r as ExtList),
       () => {},
     );
     return () => void (live = false);
-  }, [core]);
+  }, [core, session.machine]);
   if (session.machine || !list) return null;
   const on = (i: ExtItem) => enabled.includes(i.id);
   const tag = (i: ExtItem) => (i.source === 'default' ? t('inspector.builtIn') : t('inspector.custom'));
   const skills = list.items.filter((i) => on(i) && i.kind === 'skill');
   const plugins = list.items.filter((i) => on(i) && i.kind === 'plugin');
-  const mcp = [...list.mcp.filter((m) => m.agent === session.kind), ...list.own.filter((m) => !m.changed && !m.home_only && (!m.project || m.project === session.project))];
+  // As a launch passes them (spawn.rs): a locked Home seat mounts the home-only own servers and no other own server.
+  const locked = session.kind === 'claude' && !!session.home_lock;
+  const own = list.own.filter((m) => !m.changed && (locked ? m.home_only && !m.project : !m.home_only && (!m.project || m.project === session.project)));
+  const mcp = [...list.mcp.filter((m) => m.agent === session.kind), ...own];
   return (
     <Section id="tools" title={t('inspector.tools')} open={open} onToggle={setOpen}>
       <Acc id="skills" title={t('inspector.skills')} count={t('inspector.nOn', { n: skills.length })} rows={skills.map((i) => ({ key: i.id, name: i.name, tag: tag(i) }))} />
@@ -104,6 +108,20 @@ export function ToolsSection({ core, session, t }: { core: CoreClient; session: 
 }
 
 const TOOL: Record<string, ToolUpdate['tool']> = { claude: 'claude', codex: 'codex' };
+
+/** The dotted number in an agent's `--version` line (`2.1.310 (Claude Code)`, `codex-cli 0.41.0`), as the core takes the
+ *  installed one (agent_update.rs); null for `unknown` and any line without one. */
+const versionIn = (line: string | null) =>
+  line
+    ?.split(/\s+/)
+    .map((w) => w.replace(/^v+/, ''))
+    .find((w) => /^\d{1,9}(\.\d{1,9}){1,3}$/.test(w)) ?? null;
+
+function newer(a: string, b: string) {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
 
 /** A quiet mark beside Restart when the installed agent is newer than the one this session runs. Never sends /restart:
  *  the owner's press restarts, keeping the conversation (restartKeeping). */
@@ -119,11 +137,12 @@ export function RestartHint({ core, session, t }: { core: CoreClient; session: S
     );
     return () => void (live = false);
   }, [core, tool, session.machine]);
-  const running = session.agent_version;
-  if (!installed || !running || installed === running || agentState(session) !== 'running') return null;
+  const running = versionIn(session.agent_version);
+  const next = versionIn(installed);
+  if (!next || !running || !newer(next, running) || agentState(session) !== 'running') return null;
   return (
     <div className="insp-row insp-restart">
-      <span className="insp-dim insp-grow">{t('inspector.restartToApply', { from: running, to: installed })}</span>
+      <span className="insp-dim insp-grow">{t('inspector.restartToApply', { from: running, to: next })}</span>
       <button type="button" className="btn sm" onClick={() => void restartKeeping(core, session).catch(() => {})}>
         {t('inspector.restart')}
       </button>

@@ -400,7 +400,7 @@ const MARK_WORD: Record<MarkState, Key> = { need: 'rowMark.need', fail: 'rowMark
  *  time (`2 [A2]`); `ms` absent (a time the core never sent) leaves the time empty and the label the state word. */
 export function RowSlot({ state, ms, asks = 0, t = enT }: { state: MarkState; ms?: number; asks?: number; t?: T }) {
   const time = asks >= 2 && state === 'need' ? String(asks) : ms === undefined ? '' : slotTime(ms, state);
-  const label = t(MARK_WORD[state], { time: time || '—' });
+  const label = asks >= 2 && state === 'need' ? t('rowMark.needAsks', { n: asks }) : t(MARK_WORD[state], { time: time || '—' });
   return (
     <span className="rslot" data-mark={state} role="img" aria-label={label} title={label}>
       <span className="rslot-t">{time}</span>

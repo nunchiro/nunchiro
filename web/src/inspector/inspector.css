@@ -223,7 +223,10 @@
   white-space: nowrap;
 }
 .lrow-role {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
 }
 .insp-loc-cells {
@@ -271,30 +274,40 @@
 .insp-tool-mark[data-tool='mcp'] {
   background: var(--tool-mcp);
 }
-/* A schedule's switch: a native button with role switch, drawn as the Settings switch. */
+/* A schedule's switch: a native button with role switch, drawn as the Settings switch. The button is --hit high (WCAG
+   2.5.8); the track and knob are drawn inside it. */
 .insp-switch {
   flex: none;
   position: relative;
   width: var(--switch-w);
-  height: var(--switch-h);
+  height: var(--hit);
   padding: 0;
   border: 0;
+  background: none;
+  cursor: pointer;
+}
+.insp-switch::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: calc((var(--hit) - var(--switch-h)) / 2);
+  width: var(--switch-w);
+  height: var(--switch-h);
   border-radius: var(--r-pill);
   background: var(--tint-2);
-  cursor: pointer;
 }
 .insp-switch::after {
   content: '';
   position: absolute;
-  top: var(--sp-2);
+  top: calc((var(--hit) - var(--knob-d)) / 2);
   left: var(--sp-2);
-  width: calc(var(--switch-h) - 2 * var(--sp-2));
-  height: calc(var(--switch-h) - 2 * var(--sp-2));
+  width: var(--knob-d);
+  height: var(--knob-d);
   border-radius: 50%;
   background: var(--knob);
   box-shadow: var(--shadow-knob);
 }
-.insp-switch[aria-checked='true'] {
+.insp-switch[aria-checked='true']::before {
   background: var(--light-run);
 }
 .insp-switch[aria-checked='true']::after {

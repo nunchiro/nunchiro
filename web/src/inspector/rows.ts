@@ -40,6 +40,9 @@ function finished(failed: boolean, started: number | undefined, ended: number | 
   return { mark: ended !== undefined && now - ended <= DONE_FRESH_MS ? 'done' : 'old', ms, at, live: false };
 }
 
+/** The time since `at`; the core sends 0 for a session that has had no activity yet. */
+const since = (at: number, now: number) => (at > 0 ? now - at : undefined);
+
 /** A child session as a row: live (needs you, failed, working, idle) or finished (done, old, failed). */
 export function sessionRow(s: Session, now: number): LRow {
   const base = { id: s.id, name: s.label || s.kind, role: s.teammate || s.kind, machine: s.machine || undefined, session: true, asks: 0, live: true };
@@ -48,14 +51,14 @@ export function sessionRow(s: Session, now: number): LRow {
   if (st === 'waiting') {
     const asks = asksOf(s);
     const first = asks.length ? Math.min(...asks.map((d) => d.observed_at)) : s.attention.last_activity;
-    return { ...base, mark: 'need', ms: now - first, asks: asks.length, at: first };
+    return { ...base, mark: 'need', ms: since(first, now), asks: asks.length, at: first };
   }
-  if (st === 'failed') return { ...base, mark: 'fail', ms: now - s.attention.last_activity, at: s.attention.last_activity };
+  if (st === 'failed') return { ...base, mark: 'fail', ms: since(s.attention.last_activity, now), at: s.attention.last_activity };
   if (st === 'working') {
-    const since = s.attention.working_since || s.started_at;
-    return { ...base, mark: 'work', ms: since ? now - since : undefined, at: since ?? 0 };
+    const from = s.attention.working_since || s.started_at || 0;
+    return { ...base, mark: 'work', ms: since(from, now), at: from };
   }
-  return { ...base, mark: 'idle', ms: now - s.attention.last_activity, at: s.attention.last_activity };
+  return { ...base, mark: 'idle', ms: since(s.attention.last_activity, now), at: s.attention.last_activity };
 }
 
 /** A transcript subagent as a row. `started_at` is in seconds (the core's transcript record); it has no end time. */

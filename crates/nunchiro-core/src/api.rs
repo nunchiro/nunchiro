@@ -1381,8 +1381,8 @@ pub enum Request {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
-        /// The Inspector's Finder and Terminal entries: an `open -a` app for this open only, over `editor.app`; checked
-        /// as the stored one is. Absent: the stored choice.
+        /// The Inspector's Finder and Terminal entries: an `open -a` app for this open only, over `editor.app`; a value
+        /// that is not a plain app name is refused. Absent: the stored choice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
     },

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { Boot, CoreClient } from '../api';
 import { contextFillPercent, useSessionContext } from '../chat/ContextRing';
-import { ContextWidget } from '../layout/ContextWidget';
+import { ContextWidget, count } from '../layout/ContextWidget';
 import type { T } from '../tree/state';
 import type { Session } from '../types';
 import { Lineage } from './Lineage';
@@ -15,9 +15,6 @@ import { Editor, GitBlock, Location, ProjectScripts, useGit } from './Ops';
 import { Section } from './Section';
 import { RestartHint, Schedules, ToolsSection } from './Tools';
 import './inspector.css';
-
-/** "201.5K", "1M": as the Context widget writes its counts. */
-const count = (n: number) => (n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}K` : String(n));
 
 function ContextSection({ core, session, t, open, setOpen }: { core: CoreClient; session: Session; t: T; open: boolean; setOpen: (o: boolean) => void }) {
   const value = useSessionContext(core, session, true, true);
@@ -59,7 +56,7 @@ export function Inspector({ core, boot, session, sessions, t }: { core: CoreClie
 }
 
 function Body({ core, boot, session, sessions, t, root, ctxOpen, setCtxOpen }: { core: CoreClient; boot: Boot; session: Session; sessions: Session[]; t: T; root: RefObject<HTMLDivElement | null>; ctxOpen: boolean; setCtxOpen: (o: boolean) => void }) {
-  const git = useGit(core, session);
+  const [git, refresh] = useGit(core, session);
   const agent = session.kind !== 'shell';
   return (
     <div className="insp" ref={root} aria-label={t('shell.widget.inspector')}>
@@ -69,7 +66,7 @@ function Body({ core, boot, session, sessions, t, root, ctxOpen, setCtxOpen }: {
         <ProjectScripts core={core} session={session} t={t} />
       </div>
       <div className="insp-block">
-        <GitBlock core={core} boot={boot} session={session} git={git} t={t} />
+        <GitBlock core={core} boot={boot} session={session} git={git} refresh={refresh} t={t} />
       </div>
       <RestartHint core={core} session={session} t={t} />
       {agent && <ToolsSection core={core} session={session} t={t} />}

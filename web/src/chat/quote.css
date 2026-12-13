@@ -1,0 +1,73 @@
+/* Quote to chat: a line's + and a picked range's button, in the Diff and the file viewer. */
+.qadd {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-4);
+  background: var(--control-bg);
+  color: var(--control-text);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.qadd:focus-visible {
+  opacity: 1;
+}
+.qrange {
+  height: 17px;
+  margin-inline-start: var(--sp-8);
+  padding: 0 var(--sp-6);
+  border: 0;
+  border-radius: var(--r-4);
+  background: var(--control-bg);
+  color: var(--control-text);
+  font: inherit;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+/* Out of flow, so it never makes its line taller: at the Diff's right edge, level with the range's last line. */
+.diff .dcode {
+  position: relative;
+}
+.diff .dl .qrange {
+  position: absolute;
+  right: var(--sp-4);
+}
+/* Over the sign column, between the numbers and the code. */
+.diff .dl td.c .qadd {
+  position: absolute;
+  margin: var(--sp-2) 0 0 calc(-1 * var(--sp-4));
+}
+.diff .dl tr:hover .qadd {
+  opacity: 1;
+}
+.diff .dl tr.qsel td,
+.diff .dl td.n.qsel,
+.diff .dl td.c.qsel {
+  background: var(--select-bg);
+}
+.cm-qgutter {
+  width: 18px;
+}
+.cm-qgutter .cm-gutterElement {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.cm-qgutter .qadd {
+  margin-top: var(--sp-2);
+}
+.cm-qgutter .cm-qhot .qadd {
+  opacity: 1;
+}
+.fv-code .cm-line.cm-qsel {
+  background: var(--select-bg);
+}

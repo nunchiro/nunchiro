@@ -1,6 +1,7 @@
 // Ticket 374: every changed file in one scrolling view, one PatchView per file. Only the sections near the viewport
 // are mounted (react-virtual), and a section asks the core for its patch when it mounts, so a 2000-file list stays
 // cheap. Stacking pattern after Orca's combined PR diff viewer (pattern only; that file is Monaco-based).
+import { useQuote } from '../chat/quote';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
@@ -387,6 +388,7 @@ function Section({
   quote?: (text: string) => void;
 }) {
   const path = f.path;
+  const quoteLines = useQuote(session, path);
   // The patch is read again only when this file's entry changed (Q9 pop-J25-1: `stamp` sees a second edit with the same
   // counts) or Refresh was pressed, so the list's re-read (window
   // focus, every 30 s, a finished turn) costs no patch reads and keeps scroll, folds and an open note in place.
@@ -487,6 +489,7 @@ function Section({
           t={t}
           open={gone ? undefined : (line) => openFileAt(session, path, line)}
           quote={quote}
+          quoteLines={quoteLines}
           fullText={contentMode === 'full' && full?.status === 'ok' ? full.text : undefined}
         />
       )}

@@ -120,6 +120,8 @@ declare module '../index' {
     "composer.openHint": true;
     "composer.context": true;
     "composer.removeRef": true;
+    "quote.line": true;
+    "quote.range": true;
   }
 }
 
@@ -241,6 +243,8 @@ export const en = {
   "composer.openHint": "⌘↵ opens the session",
   "composer.context": "Attached context",
   "composer.removeRef": "Remove {name}",
+  "quote.line": "Quote line {n}",
+  "quote.range": "+ Quote L{from}–L{to}",
 };
 
 export const ko = {
@@ -360,6 +364,8 @@ export const ko = {
   "composer.openHint": "⌘↵ 세션 열기",
   "composer.context": "첨부한 맥락",
   "composer.removeRef": "{name} 빼기",
+  "quote.line": "{n}번째 줄 인용",
+  "quote.range": "+ L{from}–L{to} 인용",
 };
 
 export const ja = {
@@ -479,6 +485,8 @@ export const ja = {
   "composer.openHint": "⌘↵ でセッションを開く",
   "composer.context": "添付したコンテキスト",
   "composer.removeRef": "{name} を外す",
+  "quote.line": "{n}行目を引用",
+  "quote.range": "+ L{from}–L{to} を引用",
 };
 
 export const zhHans = {
@@ -598,6 +606,8 @@ export const zhHans = {
   "composer.openHint": "⌘↵ 打开会话",
   "composer.context": "附加的上下文",
   "composer.removeRef": "移除 {name}",
+  "quote.line": "引用第 {n} 行",
+  "quote.range": "+ 引用 L{from}–L{to}",
 };
 
 export const zhHant = {
@@ -717,6 +727,8 @@ export const zhHant = {
   "composer.openHint": "⌘↵ 開啟工作階段",
   "composer.context": "附加的脈絡",
   "composer.removeRef": "移除 {name}",
+  "quote.line": "引用第 {n} 行",
+  "quote.range": "+ 引用 L{from}–L{to}",
 };
 
 export const es = {
@@ -836,6 +848,8 @@ export const es = {
   "composer.openHint": "⌘↵ abre la sesión",
   "composer.context": "Contexto adjunto",
   "composer.removeRef": "Quitar {name}",
+  "quote.line": "Citar la línea {n}",
+  "quote.range": "+ Citar L{from}–L{to}",
 };
 
 export const fr = {
@@ -955,6 +969,8 @@ export const fr = {
   "composer.openHint": "⌘↵ ouvre la session",
   "composer.context": "Contexte joint",
   "composer.removeRef": "Retirer {name}",
+  "quote.line": "Citer la ligne {n}",
+  "quote.range": "+ Citer L{from}–L{to}",
 };
 
 export const pt = {
@@ -1074,6 +1090,8 @@ export const pt = {
   "composer.openHint": "⌘↵ abre a sessão",
   "composer.context": "Contexto anexado",
   "composer.removeRef": "Remover {name}",
+  "quote.line": "Citar a linha {n}",
+  "quote.range": "+ Citar L{from}–L{to}",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

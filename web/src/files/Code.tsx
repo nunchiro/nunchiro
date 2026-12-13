@@ -7,6 +7,7 @@ import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Range
 import { Decoration, EditorView, keymap, lineNumbers, type DecorationSet, type Panel, type ViewUpdate } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
 import { makeT, type Lang } from '../i18n';
+import { useQuoteGutter } from './quoteGutter';
 
 const setSpans = StateEffect.define<DecorationSet>();
 const spans = StateField.define<DecorationSet>({
@@ -245,7 +246,7 @@ export function goToLine(view: EditorView, line: number) {
 }
 
 /** `jump.at` changes on every open-at-line request, so asking twice for the same line scrolls again. */
-export function Code({ text, name, jump, label, onFind, edit, wrap = false }: { text: string; name: string; jump?: { line: number; at: number }; label: string; onFind?: (open: (() => void) | null) => void; edit?: Edit; wrap?: boolean }) {
+export function Code({ text, name, jump, label, onFind, edit, wrap = false, quote }: { text: string; name: string; jump?: { line: number; at: number }; label: string; onFind?: (open: (() => void) | null) => void; edit?: Edit; wrap?: boolean; quote?: (from: number, to: number) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
 
@@ -311,6 +312,9 @@ export function Code({ text, name, jump, label, onFind, edit, wrap = false }: { 
       view.current = null;
     };
   }, [name, editable]); // eslint-disable-line react-hooks/exhaustive-deps -- label goes through `named` below
+
+  // Not while editing: the text's line numbers may differ from the file's on disk.
+  useQuoteGutter(view, editable ? undefined : quote, [name, editable]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: named.reconfigure(nameAttrs(label, editable)) });

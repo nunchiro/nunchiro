@@ -167,6 +167,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A quoted line or range: the badge stays whole when a long name is cut; no gap, so it reads `a.ts:42`. */
+.cchip-n {
+  flex: none;
+  margin-inline-start: calc(-1 * var(--sp-4));
+  color: var(--muted);
+}
 .cchip-x {
   color: var(--muted);
   padding: 0 var(--sp-2);

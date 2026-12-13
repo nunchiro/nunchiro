@@ -1,12 +1,14 @@
-// Removable context chips (design "Variant D"): files and sessions attached to one session's next message. The send
-// appends them as text the agent reads (`@path`, `#name (Nunchiro session <id>)`), so nothing new crosses the wire.
+// Removable context chips (design "Variant D"): files (whole, or lines of one) and sessions attached to one session's
+// next message. The send appends them as text the agent reads (`@path`, `@path:42-61`, `#name (Nunchiro session <id>)`), so nothing new crosses the wire.
 // Window memory only: a reload drops the chips, as it drops image chips.
 import { useSyncExternalStore } from 'react';
 
-export type Ref = { kind: 'file'; path: string } | { kind: 'session'; id: string; name: string };
+export type Ref = { kind: 'file'; path: string; lines?: [number, number] } | { kind: 'session'; id: string; name: string };
 
-export const refKey = (r: Ref) => (r.kind === 'file' ? `file:${r.path}` : `session:${r.id}`);
-export const refName = (r: Ref) => (r.kind === 'file' ? r.path.split('/').pop() || r.path : r.name);
+/** `:42` or `:42-61` after a quoted file; empty for a whole file or a session. */
+export const refLines = (r: Ref) => (r.kind !== 'file' || !r.lines ? '' : r.lines[0] === r.lines[1] ? `:${r.lines[0]}` : `:${r.lines[0]}-${r.lines[1]}`);
+export const refKey = (r: Ref) => (r.kind === 'file' ? `file:${r.path}${refLines(r)}` : `session:${r.id}`);
+export const refName = (r: Ref) => (r.kind === 'file' ? (r.path.split('/').pop() || r.path) + refLines(r) : r.name);
 
 const refs = new Map<string, Ref[]>();
 const subs = new Set<() => void>();
@@ -42,7 +44,7 @@ export function putRefs(sid: string, list: Ref[]) {
 
 /** The words the agent gets after the typed text: a slash command stays first, so the chips never go in front of it. */
 export function withRefs(typed: string, list: Ref[]) {
-  const words = list.map((r) => (r.kind === 'file' ? `@${r.path}` : `#${r.name} (Nunchiro session ${r.id})`)).join(' ');
+  const words = list.map((r) => (r.kind === 'file' ? `@${r.path}${refLines(r)}` : `#${r.name} (Nunchiro session ${r.id})`)).join(' ');
   return [typed.replace(/\s+$/, ''), words].filter(Boolean).join(' ');
 }
 

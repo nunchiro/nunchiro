@@ -11,6 +11,7 @@ import { docT, ErrorDetails, plainError, rawError } from '../errors';
 import { Md } from '../chat/Rows';
 import { LinkSpace } from '../features/link-routing'; // ticket 256: a link in a file opens in its session's space when set
 import { ArtifactFrame, type ArtifactSource } from '../sandbox/ArtifactFrame';
+import { useQuote } from '../chat/quote';
 import { formatSize, isGone, MAX_EDIT, readFile, sameContent, viewOf, writeFile, type FileContent } from './api';
 import type { Edit } from './Code';
 import { artifactFor, artifactSrc, baseName, fileTabId, reveal, unsavedTabs, type FileRef } from './open';
@@ -267,12 +268,13 @@ export function FileView({ core, file, cwd, machine, visible, jump, readOnly }: 
 
 function Body({ file, c, view, name, cwd, source, jump, onFind, edit, wrap }: { file: FileRef; c: FileContent; view: NonNullable<ReturnType<typeof viewOf>>; name: string; cwd?: string; source: boolean; jump?: Props['jump']; onFind: ComponentProps<typeof LazyCode>['onFind']; edit?: Edit; wrap: boolean }) {
   const label = words(edit ? 'rest.pf.fv.editLabel' : 'rest.pf.fv.readOnlyLabel', { path: file.path });
+  const quote = useQuote(file.root, file.path);
   switch (view) {
     case 'text':
-      return <Code text={c.text!} name={name} jump={jump} label={label} onFind={onFind} edit={edit} wrap={wrap} />;
+      return <Code text={c.text!} name={name} jump={jump} label={label} onFind={onFind} edit={edit} wrap={wrap} quote={quote} />;
     case 'markdown':
       return source || edit ? (
-        <Code text={c.text!} name={name} jump={jump} label={label} onFind={onFind} edit={edit} wrap={wrap} />
+        <Code text={c.text!} name={name} jump={jump} label={label} onFind={onFind} edit={edit} wrap={wrap} quote={quote} />
       ) : (
         <div className="fv-scroll fv-md">
           <LinkSpace.Provider value={file.root}>

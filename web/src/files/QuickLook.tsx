@@ -8,6 +8,7 @@ import { outsideRoot } from '../artifacts/host';
 import { Icon } from '../icons/Icon';
 import { Tr } from '../i18n';
 import { FileView } from './FileView';
+import { QUOTED_EVENT } from '../chat/quote';
 import './quicklook.css';
 import { clampPx, EDGES, grow, MIN_H, MIN_W, presetOf, PRESETS, ratioOf, readPref, sizePx, writePref, type Edge, type Preset, type QlPref } from './quickLookSize';
 
@@ -57,6 +58,13 @@ export function QuickLook({ core, root, path, cwd, machine, n, total, onClose, o
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('keydown', esc);
     return () => (document.removeEventListener('pointerdown', down, true), document.removeEventListener('keydown', esc));
+  }, []);
+
+  // A quote sends the words to the composer, which the card covers.
+  useEffect(() => {
+    const done = () => closeRef.current(false);
+    window.addEventListener(QUOTED_EVENT, done);
+    return () => window.removeEventListener(QUOTED_EVENT, done);
   }, []);
 
   const save = (next: QlPref) => (setPref(next), writePref(next));

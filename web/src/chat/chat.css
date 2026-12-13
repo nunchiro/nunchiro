@@ -449,6 +449,14 @@
 .vbanner span {
   flex: 1;
 }
+.remote-pty-fallback {
+  flex: none;
+  padding: 6px 12px;
+  background: var(--tint-1);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
 .prchip {
   flex: none;
   padding: 4px 12px;

@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import type { ContextBreakdown, CoreClient } from '../api';
 import { contextFillPercent, forgetContext, useSessionContext } from '../chat/ContextRing';
+import { useOlderRemoteChat } from '../chat/remoteFallback';
 import { lineError } from '../errors';
 import type { T } from '../i18n';
 import { status, type Session } from '../types';
@@ -19,11 +20,12 @@ const tone = (pct: number) => (pct >= 90 ? ' bad' : pct >= 80 ? ' warn' : '');
 export function ContextWidget({ core, session, t }: { core: CoreClient; session: Session | null; t: T }) {
   // shortcut: the window's connection state is not in WindowCtx; a read while disconnected fails and shows "no number yet".
   const value = useSessionContext(core, session, true, true);
+  const olderRemote = useOlderRemoteChat(session?.id);
   const why = !session
     ? t('shell.context.none')
     : session.kind !== 'claude' && session.kind !== 'codex'
       ? t('shell.context.agent')
-      : session.machine
+      : olderRemote
         ? t('shell.context.remote')
         : value?.type === 'session_model'
           ? t('shell.context.noWindow', { model: value.model })

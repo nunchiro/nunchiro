@@ -3,19 +3,18 @@
 // permission modes (MIT, orca-src/orca/src/shared/agent-chat-permission-mode.ts `AGENT_CHAT_PERMISSION_MODES`).
 import type { CanonicalMode, Session } from '../types';
 
-/** Claude sessions of this Mac that run. A remote session's keys reach its core as a forwarded caller, never the user,
- *  so the core there refuses Shift+Tab: no chip rather than one that always fails. */
-export const chipShown = (s: Session | null): s is Session => !!s && s.kind === 'claude' && s.state === 'running' && !s.machine;
+/** Running Claude sessions (local or remote over the owner's SSH relay). */
+export const chipShown = (s: Session | null): s is Session => !!s && s.kind === 'claude' && s.state === 'running';
 
 /** Ticket 991 (B6 chip): Codex's modes by the core's names (`permission_mode` of a Codex session: the stored choice its
  *  start applied), each under the words Settings > Providers lists it with. */
 export const CODEX_MODES = { own: 'agents.new.permOwn', ask: 'agents.new.permAsk', auto: 'mode.auto', 'full-access': 'agents.new.permYolo' } as const;
 export type CodexMode = keyof typeof CODEX_MODES;
 
-/** The mode a running Codex session of this Mac was started in, or none: an older row, a start whose own arguments
+/** The mode a running Codex session (local or remote) was started in, or none: an older row, a start whose own arguments
  *  stated the permission, or one the owner did not make. Shown read-only: Nunchiro cannot change it in a running session. */
 export const codexMode = (s: Session | null): CodexMode | null =>
-  s && s.kind === 'codex' && s.state === 'running' && !s.machine && s.permission_mode && Object.hasOwn(CODEX_MODES, s.permission_mode) ? (s.permission_mode as CodexMode) : null;
+  s && s.kind === 'codex' && s.state === 'running' && s.permission_mode && Object.hasOwn(CODEX_MODES, s.permission_mode) ? (s.permission_mode as CodexMode) : null;
 
 /** A press needs the composer: not while the agent works, a decision waits, or the last press is in flight. */
 export const chipDisabled = (s: Session, connected: boolean, busy: boolean) => !connected || busy || s.attention.working || s.pending.length > 0;

@@ -187,20 +187,6 @@ const OWNER_LOCAL_WATCH_OFFLOCK: AccessRow = row(
     false,
     true,
 );
-const OWNER_LOCAL_WATCH_QUIET_IDLE: AccessRow = row(
-    Ow::Any,
-    Ag::Deny,
-    Tk::Never,
-    Hl::Deny,
-    Br::Watch,
-    Pr::LocalOnly,
-    Rt::LocalOnly,
-    Lk::OffLock,
-    Nc::None,
-    Rf::None,
-    true,
-    false,
-);
 const OWNER_LOCAL_IDLE: AccessRow = row(
     Ow::Any,
     Ag::Deny,
@@ -342,6 +328,36 @@ const OWNER_FWD_PRELOCK_QUIET: AccessRow = row(
     Rf::None,
     false,
     false,
+);
+
+// Owner-only, forwardable on read-only peer links (pure session reads: chat feed and context)
+const OWNER_RO_WATCH_QUIET_IDLE: AccessRow = row(
+    Ow::Any,
+    Ag::Deny,
+    Tk::Never,
+    Hl::Deny,
+    Br::Watch,
+    Pr::ReadOnly,
+    Rt::Forwardable,
+    Lk::OffLock,
+    Nc::None,
+    Rf::None,
+    true,
+    false,
+);
+const OWNER_RO_WATCH_OFFLOCK: AccessRow = row(
+    Ow::Any,
+    Ag::Deny,
+    Tk::Never,
+    Hl::Deny,
+    Br::Watch,
+    Pr::ReadOnly,
+    Rt::Forwardable,
+    Lk::OffLock,
+    Nc::None,
+    Rf::None,
+    false,
+    true,
 );
 
 // Ask-owner rows (intercepted by `ask_owner` for session callers; refused to tokens)
@@ -1285,7 +1301,7 @@ fn row_session_context(refresh: bool) -> AccessRow {
     if refresh {
         OWNER_LOCAL_WINDOW_OFFLOCK
     } else {
-        OWNER_LOCAL_WINDOW_WATCH
+        OWNER_RO_WATCH_OFFLOCK
     }
 }
 
@@ -1347,7 +1363,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         BotFaceSet { .. } => OWNER_LOCAL_OFFLOCK, BotFaceUpload { .. } => OWNER_LOCAL_OFFLOCK, BotMemory { .. } => SEAT_LOCAL_LOCKED_HOMELOCK,
         BotOffer { .. } => SEAT_LOCAL_LOCKED_HOMELOCK, BotTemplateInstall { item, confirmed, review_all, .. } => row_bot_template_install(item.as_deref(), *confirmed, *review_all), BotTemplates => SEAT_LOCAL_OFFLOCK_HOMELOCK,
         Browser { .. } => SEAT_BROWSER, BrowserDone { .. } => DENY_TX_LOCAL_PRELOCK, BrowserNext => DENY_TX_LOCAL_PRELOCK,
-        BrowserTaken { .. } => OWNER_LOCAL_PRELOCK, CancelSend { .. } => AGENT_SEND_SUP, ChatPage { .. } => OWNER_LOCAL_WATCH_QUIET_IDLE,
+        BrowserTaken { .. } => OWNER_LOCAL_PRELOCK, CancelSend { .. } => AGENT_SEND_SUP, ChatPage { .. } => OWNER_RO_WATCH_QUIET_IDLE,
         Close { .. } => AGENT_CLOSE_SUP, CloseIdle { .. } => OWNER_LOCAL_LOCKED, CloseUndo { .. } => OWNER_LOCAL_LOCKED,
         CodexResetLog => OWNER_LOCAL_OFFLOCK, CodexResetRead { .. } => OWNER_LOCAL_OFFLOCK, CodexResetUse { account, .. } => row_codex_reset_use(account.as_deref()),
         CommitDraft { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, DiffFile { .. } => OWNER_FWD_WATCH_OFFLOCK, DiffList { .. } => OWNER_FWD_WATCH_OFFLOCK_IDLE,
@@ -1360,7 +1376,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         FilesList { root, .. } => row_file_read_op(root), FilesSearch { root, .. } => row_file_read_op(root), FirstRun => OWNER_LOCAL_OFFLOCK,
         FolderOffer { .. } => DENY_TX_FWD_WINDOW, FolderProbe { .. } => PRELOCK_RO_FULL, FolderRemove { .. } => DENY_TX_FWD_WINDOW,
         ForgetMachine { .. } => OWNER_LOCAL_OFFLOCK, Forwarded { request, .. } => row_forwarded(request), GitCommit { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
-        GitProviders { .. } => OWNER_LOCAL_OFFLOCK, GitPush { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, HandoffPreview { .. } => OWNER_LOCAL_OFFLOCK,
+        GitProviders { .. } => OWNER_LOCAL_OFFLOCK, GitPush { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, HandoffPreview { .. } => OWNER_FWD_OFFLOCK,
         HandoffSend { .. } => OWNER_LOCAL_OFFLOCK, Health => PRELOCK_RO_FULL, Hook { .. } => HOOK_ROW,
         ImagePut { .. } => OWNER_LOCAL_OFFLOCK, Label { .. } => AGENT_FULL_FWD_LOCKED, Layout { .. } => AGENT_LAYOUT,
         LibsEntry { .. } => DENY_TX_LOCAL_PRELOCK, LibsResolve { .. } => DENY_TX_LOCAL_PRELOCK, LimitResume { .. } => OWNER_LOCAL_LOCKED,
@@ -1374,7 +1390,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         OutboxStage { .. } => SEAT_LOCAL_LOCKED_HOMELOCK, PageAsk { .. } => OWNER_LOCAL_OFFLOCK, PageGet { .. } => SEAT_PAGE_BOT,
         PageList => SEAT_PAGE_BOT, PagePut { .. } => SEAT_LOCAL_OFFLOCK_HOMELOCK, PermissionAnswers { on, .. } => row_permission_answers(*on),
         PlaceExplain { .. } => PRELOCK_PLACE_EXPLAIN, PlaceStart { .. } => ENV_PLACE_START, Plugin { .. } => OWNER_LOCAL_OFFLOCK,
-        PrBranch { .. } => OWNER_LOCAL_WINDOW_IDLE, PrChip { .. } => OWNER_LOCAL_WINDOW_WATCH, PrCreate { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
+        PrBranch { .. } => OWNER_LOCAL_WINDOW_IDLE, PrChip { .. } => OWNER_FWD_WATCH_OFFLOCK, PrCreate { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrDraft { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrFront { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrList { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrLive { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrLiveSet { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrMerge { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrView { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrWatch { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrWrite { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,

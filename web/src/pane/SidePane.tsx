@@ -4,6 +4,7 @@ import { agentName } from '../chat/conversation';
 import { docT, errorNote, notePlain, rawError, type Note } from '../errors';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
+import { on as onMachine } from '../files/api';
 import { Preview } from '../artifacts/Preview';
 import type { T } from '../i18n';
 import { BrowserSpaces } from './browser/view/BrowserView';
@@ -32,7 +33,10 @@ export async function startShell(core: CoreClient, session: Session, then?: (she
   try {
     const label = `shell ${shellsOf(session.id).length + 1}`;
     // In a worktree: the project with the worktree as `folder`, so the tree keeps the shell under the agent's project.
-    const start = (inFolder: boolean) => core.request({ op: 'start', session: { kind: 'shell', project: inFolder ? session.project : session.cwd, label, resume: null }, ...(inFolder ? { folder: session.cwd } : {}) });
+    const start = (inFolder: boolean) => {
+      const req = { op: 'start', session: { kind: 'shell', project: inFolder ? session.project : session.cwd, label, resume: null }, ...(inFolder ? { folder: session.cwd } : {}) };
+      return core.request(onMachine(session.machine, req));
+    };
     // A folder that is no managed worktree of the project (a resumed session's old folder) starts as a folder of its own.
     const reply = (await (session.cwd === session.project ? start(false) : start(true).catch((e) => (/not a managed worktree/.test(rawError(e)) ? start(false) : Promise.reject(e))))) as { session?: Session };
     // `picked` and `open`: the pane's tab and whether it was open when the shell started (a choice made meanwhile is kept).

@@ -333,6 +333,21 @@ impl Sessions {
         }
         Ok(session)
     }
+    fn record_machine_access(&mut self, id: &str, launch: &Launch) {
+        let Some(entry) = self.entries.get_mut(id) else {
+            return;
+        };
+        let next = match (entry.meta.machine_access, launch.capped()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if next != entry.meta.machine_access {
+            entry.meta.machine_access = next;
+            if let Err(e) = self.save() {
+                eprintln!("start {id}: machine access not saved: {e}");
+            }
+        }
+    }
     fn entry_meta(&self, id: &str) -> Option<&Session> {
         self.entries.get(id).map(|e| &e.meta).or_else(|| {
             self.closing
@@ -741,6 +756,10 @@ impl Sessions {
         browser_epoch: Option<u64>,
         strict_mcp: bool,
     ) {
+        session.machine_access = self
+            .entries
+            .get(&session.id)
+            .and_then(|e| e.meta.machine_access);
         let Some(reach) = reach else { return };
         session.reach = Some(reach);
         session.browser_epoch = browser_epoch;
@@ -780,8 +799,18 @@ impl Sessions {
         if launch.keep_open {
             self.grants.keep_open.insert(id.to_string());
         }
+        self.record_machine_access(id, launch);
         ro
     }
+}
+pub(super) fn prior_machine_access(
+    entries: &BTreeMap<String, Entry>,
+    prior_ids: &[String],
+) -> Option<crate::machines::MachineAccess> {
+    prior_ids
+        .iter()
+        .filter_map(|id| entries[id].meta.machine_access)
+        .min()
 }
 // v1a-33: how long a new session's folder probe may take before the session reads as blocked. macOS file access
 // (Removable Volumes, Desktop, Documents, Downloads) refuses with EPERM or, for an app-started core, never answers.

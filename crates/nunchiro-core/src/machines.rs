@@ -4,6 +4,7 @@ pub mod admission; // SET-2
 mod admission_tests;
 pub(crate) mod aliases; // v25f
 mod channel; // V2-12m-a
+pub(crate) mod chat_relay; // REMOTE-CHAT-01
 pub mod discovery;
 pub mod folder_probe;
 pub mod health;
@@ -409,46 +410,10 @@ fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>)
     send_raw(home, alias, request, master).map_err(|err| match err {
         SendError::Local(e) => e,
         SendError::Remote(e) => {
-            if RefusalCode::parse(&e).is_some() {
-                return e;
-            }
-            let lower = e.to_ascii_lowercase();
-            let unknown_wrap = lower.contains("unknown variant `admit`")
-                || lower.contains("unknown variant `machine_start`")
-                || (wrapped && lower.contains("malformed request"));
-            if wrapped && unknown_wrap {
-                RefusalCode::UnsupportedVersion.format(&format!(
-                    "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
-                ))
-            } else if window_answer && lower.contains("unknown variant `window_answer`") {
-                format!("update Nunchiro on {alias} to approve folder trust from here")
-            } else if window_answer && e == crate::server::TRUST_WINDOW_ONLY {
-                format!(
-                    "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
-                )
-            } else {
-                e
-            }
+            chat_relay::map_remote_send_error(alias, wrapped, window_answer, false, e)
         }
         SendError::Transport(e) => {
-            if RefusalCode::parse(&e).is_some() {
-                return e;
-            }
-            let lower = e.to_ascii_lowercase();
-            let unknown_wrap = lower.contains("unknown variant `admit`")
-                || lower.contains("unknown variant `machine_start`")
-                || (wrapped && lower.contains("malformed request"));
-            if wrapped && unknown_wrap {
-                RefusalCode::UnsupportedVersion.format(&format!(
-                    "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
-                ))
-            } else if window_answer && lower.contains("unknown variant `window_answer`") {
-                format!("update Nunchiro on {alias} to approve folder trust from here")
-            } else if wrapped {
-                crate::api::refusal::classify_remote_start_error(alias, &e)
-            } else {
-                e
-            }
+            chat_relay::map_remote_send_error(alias, wrapped, window_answer, true, e)
         }
     })
 }
@@ -460,13 +425,20 @@ fn channel_master(
     match sessions.remote.channels.get(alias) {
         Some(c) if c.state == ChannelState::VersionMismatch => {
             let msg = c.error.clone().unwrap_or_else(|| "version mismatch".into());
-            if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
+            if chat_relay::is_version_mismatch_typed(request) {
                 Err(RefusalCode::UnsupportedVersion.format(&msg))
             } else {
                 Err(msg)
             }
         }
-        Some(c) if c.state == ChannelState::Up => Ok(Some(c.slot)),
+        Some(c) if c.state == ChannelState::Up => {
+            if chat_relay::requires_remote_chat(request) && !c.remote_chat {
+                return Err(RefusalCode::UnsupportedVersion.format(&format!(
+                    "{alias} runs an older Nunchiro without remote chat support"
+                )));
+            }
+            Ok(Some(c.slot))
+        }
         _ => Ok(None),
     }
 }
@@ -1206,7 +1178,7 @@ pub(crate) fn check_route_mismatch(
     machine: &str,
     request: &Request,
 ) -> Result<(), String> {
-    if let Some(id) = crate::grants::request_target(request) {
+    if let Some(id) = chat_relay::route_session_target(request) {
         if let Some(routed) = holder(s, id)
             && routed != machine
         {
@@ -1216,7 +1188,7 @@ pub(crate) fn check_route_mismatch(
             return Err(format!("session {id} is on local"));
         }
     }
-    if let Request::Answer { item, .. } = request {
+    if let Request::Answer { item, .. } | Request::WindowAnswer { item, .. } = request {
         if let Ok(d) = s.queue.decision(item) {
             return Err(format!("session {} is on local", d.session_id));
         }
@@ -1229,16 +1201,9 @@ pub(crate) fn check_route_mismatch(
     Ok(())
 }
 
-/// Resolve durable sticky route for follow-up commands without an explicit `--machine`.
-/// Never routes to an unlisted alias left stranded by a crash between narrowing writes (Fable S1).
-pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<String> {
-    let target = if let Some(id) = crate::grants::request_target(request) {
-        holder(s, id)
-    } else if let Request::Answer { item, .. } = request {
-        item_holder(s, item)
-    } else {
-        None
-    }?;
+/// Carbon S2 / Fable S1: guard any auto-resolved remote alias against unlisted ghost aliases before dispatching.
+fn listed_target(s: &Sessions, target: Option<String>) -> Option<String> {
+    let target = target?;
     let home = s.remote_home();
     let v2 = policy::load_v2_or_default(&home);
     if v2.is_read_only(&target) {
@@ -1249,6 +1214,19 @@ pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<Str
         .iter()
         .any(|a| a.eq_ignore_ascii_case(&target))
         .then_some(target)
+}
+
+/// Resolve durable sticky route for follow-up commands without an explicit `--machine`.
+/// Never routes to an unlisted alias left stranded by a crash between narrowing writes (Fable S1).
+pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<String> {
+    let target = if let Some(id) = crate::grants::request_target(request) {
+        holder(s, id)
+    } else if let Request::Answer { item, .. } = request {
+        item_holder(s, item)
+    } else {
+        None
+    };
+    listed_target(s, target)
 }
 
 pub(crate) enum PreLockRoute {
@@ -1696,21 +1674,25 @@ pub(crate) fn home_project_for(
     })
 }
 
-/// Q10: the machine whose pushed rows or durable routes hold session `id`: never for an id of this core, and the
-/// first machine in name order when two push the same id.
+/// Q10: the machine whose durable routes or pushed rows hold session `id`: never for an id of this core,
+/// with active durable route ownership taking precedence over cache order (Carbon S1.1).
 pub(crate) fn holder(sessions: &Sessions, id: &str) -> Option<String> {
     if sessions.is_local(id) {
         return None;
     }
-    if let Some((alias, _)) = sessions
+    if let Some(alias) = sessions.remote.routes.machine_for(id) {
+        return Some(alias.to_string());
+    }
+    sessions
         .remote
         .cache
         .iter()
         .find(|(_, rows)| rows.iter().any(|r| r.id == id))
-    {
-        return Some(alias.clone());
-    }
-    sessions.remote.routes.machine_for(id).map(str::to_string)
+        .map(|(alias, _)| alias.clone())
+}
+/// Listed-alias-guarded session holder lookup for owner-window dispatch (`remote_tab`, `remote_route`, Carbon S2).
+pub(crate) fn listed_holder(sessions: &Sessions, id: &str) -> Option<String> {
+    listed_target(sessions, holder(sessions, id))
 }
 /// Q10: likewise for a pushed decision: an item this core's queue holds is always answered here.
 pub(crate) fn item_holder(sessions: &Sessions, item: &str) -> Option<String> {
@@ -1765,6 +1747,33 @@ pub(crate) fn read_output(
             Ok((data, start, end, truncated))
         }
         _ => Err(format!("machine {alias}: invalid remote output")),
+    }
+}
+
+/// Owner-window request routing for a pushed remote session (guarded against unlisted aliases, Carbon S2).
+pub(crate) fn route_owner_request(sessions: &Sessions, request: &Request) -> Option<String> {
+    let raw = match chat_relay::owner_route_target(request) {
+        chat_relay::OwnerRouteTarget::Session(id) => holder(sessions, id),
+        chat_relay::OwnerRouteTarget::Item(item) => item_holder(sessions, item),
+        chat_relay::OwnerRouteTarget::None => None,
+    };
+    listed_target(sessions, raw)
+}
+
+/// Live ControlMaster slot for remote chat polling; refuses older peers without `"remote_chat"` capability.
+pub(crate) fn up_slot(sessions: &Sessions, alias: &str) -> Result<usize, String> {
+    match sessions.remote.channels.get(alias) {
+        Some(c) if c.state == ChannelState::VersionMismatch => {
+            let msg = c.error.clone().unwrap_or_else(|| "version mismatch".into());
+            Err(RefusalCode::UnsupportedVersion.format(&msg))
+        }
+        Some(c) if c.state == ChannelState::Up && !c.remote_chat => {
+            Err(RefusalCode::UnsupportedVersion.format(&format!(
+                "{alias} runs an older Nunchiro without remote chat support"
+            )))
+        }
+        Some(c) if c.state == ChannelState::Up => Ok(c.slot),
+        _ => Err(format!("machine {alias}: not connected")),
     }
 }
 

@@ -7,6 +7,7 @@ import { PLAIN } from '../plainText';
 import { errorNote, notePlain, rawError, type Note } from '../errors';
 import { CoreClient } from '../api';
 import { hasTranscript } from './ChatView';
+import { useOlderRemoteChat } from './remoteFallback';
 import { download } from '../terminal/save';
 import { chordOf, composerKey, label, merge } from '../keys';
 import { Icon } from '../icons/Icon';
@@ -115,13 +116,18 @@ const dockHeight = (el: HTMLDivElement | null) => {
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
 const boxOf = (from: HTMLElement) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
 
-export function ComposerWidget({ first, pin, composerHidden, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner }: Props) {
-  if (composerHidden) return null;
-  const target = pin ? pinned(pin) : current;
+export function ComposerWidget(props: Props) {
+  const target = props.pin ? props.pinned(props.pin) : props.current;
+  const olderRemote = useOlderRemoteChat(target?.id);
+  if (props.composerHidden) return null;
   // A closed shell keeps its composer: Save to file and the temporary $EDITOR copy of its scrollback live in it. A composer the owner pinned stays.
   // A running shell shows its terminal, which takes the keys itself. Seventh look (A S3-2): any ended one (it exited, or its
   // run ended with the core, not only a closed one) shows the read-only line with Restart, as an ended agent's tab does.
-  if (!pin && target && !hasTranscript(target) && agentState(target) === 'running' && !termComposer[target.id]) return null;
+  if (!props.pin && target && (!hasTranscript(target) || olderRemote) && agentState(target) === 'running' && !props.termComposer[target.id]) return null;
+  return <ComposerBody {...props} target={target} />;
+}
+
+function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
   // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Cancel and Esc put the words back in the box.
   const held = useHeld(target?.id);

@@ -1,0 +1,3 @@
+{
+  "invalid remote chat page": "guard: malformed, invalid-schema, oversized, or non-advancing remote ChatPage payload rejected before forwarding to the window"
+}

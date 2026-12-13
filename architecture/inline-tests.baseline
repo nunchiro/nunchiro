@@ -57,7 +57,6 @@
 158 crates/nunchiro-core/src/http/deadline.rs
 373 crates/nunchiro-core/src/http/layout.rs
 174 crates/nunchiro-core/src/http/pair.rs
-64 crates/nunchiro-core/src/http/remote_tab.rs
 380 crates/nunchiro-core/src/judge.rs
 92 crates/nunchiro-core/src/keep_awake.rs
 196 crates/nunchiro-core/src/ledger/goal.rs

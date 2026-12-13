@@ -290,6 +290,10 @@ pub struct Session {
     /// W35 picker: a Claude session's fast mode and ultracode as far as Nunchiro knows them (`sessions/claude_modes.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Modes>,
+    /// Carbon M1 / Fable S2: persisted remote `MachineStart` access ceiling on Destination so `set_mode` and
+    /// `claude_mode_capped` stay bounded even when Destination's own `allow_full_access` is ON or after a core restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_access: Option<crate::machines::MachineAccess>,
 }
 
 impl Session {

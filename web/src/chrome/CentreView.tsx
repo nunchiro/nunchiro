@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type Dispatch
 import { CoreClient, type Boot } from '../api';
 import { SideChat, sideChatShown } from '../chat/SideChat';
 import { ChatPanes, hasTranscript } from '../chat/ChatView';
+import { useOlderRemoteChats } from '../chat/remoteFallback';
 import { TeamOpen } from '../chat/Rows';
 import { SplitHost } from '../split/SplitHost';
 import { add as addSplit, ptyInSplit, remove as removeSplit, replace as replaceSplit, sessionOf, splitsOf } from '../split/store';
@@ -198,9 +199,11 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   // Ticket 1145 (after T3 Code ChatView.tsx, focus on thread show and on window focus): a chat session that shows (tree,
   // tab, start, a new conversation) takes its composer, and so does the window coming back with one in front. Arrow travel
   // in the strip keeps the strip; a shell keeps its terminal; nothing moves while an IME composition runs.
+  const olderRemote = useOlderRemoteChats();
+  const showsChat = (s: Session | null | undefined) => hasTranscript(s) && !(s && olderRemote.has(s.id));
   const composing = useRef(false);
   const stay = useRef<string | null>(null);
-  const chatShown = !pin && hasTranscript(current) ? current!.id : null;
+  const chatShown = !pin && showsChat(current) ? current!.id : null;
   useEffect(() => {
     const on = (e: Event) => void (composing.current = e.type === 'compositionstart');
     document.addEventListener('compositionstart', on, true);
@@ -816,9 +819,14 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
       >
       <div className="sview" ref={sviewEl}>
       <div className="pane" role="tabpanel" ref={paneEl}>
-        {/* AGENTVIEW: an agent's terminal lives in the side pane (PTY tab); only shells keep theirs here (SPLITS: or in a split). */}
+        {current && current.machine && olderRemote.has(current.id) && (
+          <div className="remote-pty-fallback" role="status">
+            {t('chat.remote.olderProtocol', { machine: current.machine })}
+          </div>
+        )}
+        {/* AGENTVIEW: an agent's terminal lives in the side pane (PTY tab); only shells and older-protocol remote fallbacks keep theirs here (SPLITS: or in a split). */}
         {tabs
-          .filter((id) => everShown(id) && byId.get(id)?.state === 'running' && !hasTranscript(byId.get(id)) && !ptyInSplit(id, splitState))
+          .filter((id) => everShown(id) && byId.get(id)?.state === 'running' && !showsChat(byId.get(id)) && !ptyInSplit(id, splitState))
           .map((id) => paneTerm(id, active === id))}
         {current && <PermissionNeeded core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
         {current && <HolderLine core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
@@ -833,7 +841,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           <ChatPanes boot={boot} sessions={tabs.filter(everShown).map((id) => byId.get(id))} active={active} all={sessions} t={t} />
         </TeamOpen.Provider>
         {/* v1a-59: an ended shell shows its last scrollback, input off; v1a-68: a closed shell's is kept in memory. */}
-        {current && current.state !== 'running' && !hasTranscript(current) &&
+        {current && current.state !== 'running' && !showsChat(current) &&
           (current.state === 'closed' && current.kind !== 'shell' ? (
             <div className="empty">{t('rest.st.closedGone')}</div>
           ) : (

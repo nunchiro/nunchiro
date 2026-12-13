@@ -1904,13 +1904,14 @@ fn stopping_core_reaps_inflight_snapshot_transport() {
     );
 }
 
-// Merge invariant: the newly merged window APIs must not acquire an SSH/delegated route.
+// Merge invariant: data-root files and approvals stay local owner-only, and chat_page stays refused for session tokens
+// and forwarded agent calls.
 #[test]
 fn merged_chat_files_and_approvals_remain_local_owner_only() {
     let p = Pair::new();
     let token = p.coordinator();
+    let chat_page = json!({"op":"chat_page","id":"session-1"});
     for request in [
-        json!({"op":"chat_page","id":"session-1"}),
         json!({"op":"files_list","root":"data","path":""}),
         json!({"op":"file_read","root":"data","path":"images/example.png"}),
         json!({"op":"files_search","root":"data","query":"example"}),
@@ -1933,6 +1934,22 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
             })).unwrap_err();
             assert!(error.contains("operation not granted"), "{error}");
         }
+    }
+    let error = p.call(Some(&token), chat_page.clone()).unwrap_err();
+    assert!(error.contains("operation not granted"), "{error}");
+    for caller_token in [None, Some(token.as_str())] {
+        let error = p
+            .local
+            .call(
+                caller_token,
+                json!({
+                    "op":"forwarded",
+                    "caller":{"id":"merge-caller","project":p.project,"permission_answers":false},
+                    "request":chat_page
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("operation not granted"), "{error}");
     }
     assert!(
         !p.local.home.join("machines.json").exists(),

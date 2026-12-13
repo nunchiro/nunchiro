@@ -184,6 +184,10 @@ export class ChatFeed {
       this.listeners.delete(session);
       // The last tab closed: the socket goes, and with it every watch the core held for it.
       if (!this.listeners.size) this.drop();
+      else if (this.conn?.ws.readyState === WebSocket.OPEN) {
+        this.conn.watched.delete(session);
+        this.conn.ws.send(JSON.stringify({ id: this.next++, unwatch_chat: session }));
+      }
     };
   }
 

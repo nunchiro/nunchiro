@@ -548,11 +548,11 @@ mod tests {
                 latency_ms: None,
                 error: Some("version mismatch".into()),
                 slot: 0,
+                remote_chat: false,
             },
         );
         let reg = Mutex::new(s);
         let stopping = AtomicBool::new(false);
-
         // Non-owner refused immediately
         let err = dispatch(
             &reg,

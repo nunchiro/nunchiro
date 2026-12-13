@@ -495,6 +495,26 @@ fn dispatch_user_commands(
     jobs.spawn(id, move || read(kind))
 }
 
+/// Drain queued replies and binary frames from `RemoteTab` onto the window WebSocket.
+fn drain_remote_tab(
+    ws: &mut tungstenite::WebSocket<Deadline>,
+    remote: &Option<remote_tab::RemoteTab>,
+    remote_chat_watches: &mut std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    while let Some(out) = remote.as_ref().and_then(remote_tab::RemoteTab::ready) {
+        ws.send(match out {
+            remote_tab::Out::Text(text) => Message::Text(text.into()),
+            remote_tab::Out::Binary(bytes) => Message::Binary(bytes.into()),
+            remote_tab::Out::ChatEnded(id, text) => {
+                remote_chat_watches.remove(&id);
+                Message::Text(text.into())
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// CHAT-USAGE: the read runs on a job, including registry resolution and account-folder checks.
 fn dispatch_session_context(
     jobs: &mut Jobs,
@@ -634,6 +654,12 @@ fn spawn_machine_frame(
             })
         }),
         Some(Request::Remote { machine, request }) => jobs.spawn(frame.id, move || {
+            {
+                let guard = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable".to_string())?;
+                crate::machines::check_route_mismatch(&guard, &machine, &request)?;
+            }
             crate::server::remote_from_owner(&registry, &home, "", machine, *request, &stopping)
         }),
         _ => unreachable!(),
@@ -686,8 +712,16 @@ fn serve(
     // v1a-47: Browse online replies, sent by the loop when a fetch finishes.
     // Q10: a tab on a session of an SSH machine (remote_tab.rs), started at the first such frame of this window.
     let remote_lease = lease.clone();
+    let remote_env = remote_tab::TabEnv {
+        owner: role.is_none(),
+        registry,
+        home,
+        stopping,
+        lease: &remote_lease,
+    };
     let mut remote: Option<remote_tab::RemoteTab> = None;
     let mut remote_watches: std::collections::BTreeSet<String> = Default::default();
+    let mut remote_chat_watches: std::collections::BTreeSet<String> = Default::default();
     let kid_lease = lease.clone();
     let mut kid_reads: Option<KidReads> = None; // Q9 psn-J12-5
     let mut probes = Jobs::with_cap(lease.clone(), MAX_PROBE_JOBS); // ticket 459
@@ -807,30 +841,18 @@ fn serve(
                     }
                     continue;
                 }
-                // v1b-02
-                if let Ok(frame) = serde_json::from_str::<ChatFrame>(&text) {
-                    let response: Response = (|| {
-                        if frame.before.is_none()
-                            && !chat_watches.contains_key(&frame.chat)
-                            && chat_watches.len() >= MAX_WATCHES
-                        {
-                            return Err("too many watched chat sessions".into());
-                        }
-                        let reply = read_chat(registry, &frame.chat, frame.before, None, None)?;
-                        if frame.before.is_none()
-                            && let Reply::ChatPage { page, .. } = &reply
-                        {
-                            chat_watches
-                                .insert(frame.chat, (page.end, page.skipped, page.generation));
-                        }
-                        Ok(reply)
-                    })();
-                    ws.send(Message::Text(
-                        serde_json::json!({"id":frame.id,"response":response})
-                            .to_string()
-                            .into(),
-                    ))
-                    .map_err(|e| e.to_string())?;
+                // v1b-02 / REMOTE-CHAT-01
+                if let Some(reply) = remote_tab::try_chat_text_frame(
+                    &text,
+                    &remote_env,
+                    &mut remote,
+                    &mut chat_watches,
+                    &mut remote_chat_watches,
+                ) {
+                    if let Some(out) = reply {
+                        ws.send(Message::Text(out.to_string().into()))
+                            .map_err(|e| e.to_string())?;
+                    }
                     continue;
                 }
                 // v1a-47: a fetch can take 15 s, so it runs off this loop and its reply follows when done.
@@ -1065,10 +1087,18 @@ fn serve(
                         let Some(Request::SessionContext { id, refresh }) = frame.request else {
                             unreachable!()
                         };
-                        let registry = registry.clone();
-                        let home = home.to_path_buf();
-                        dispatch_session_context(&mut jobs, frame.id, move || {
-                            crate::session_context::reply(&home, &registry, &id, refresh)
+                        remote_tab::try_session_context(
+                            &remote_env,
+                            &mut remote,
+                            frame.id,
+                            &id,
+                            refresh,
+                        )
+                        .unwrap_or_else(|| {
+                            let (registry, home) = (registry.clone(), home.to_path_buf());
+                            dispatch_session_context(&mut jobs, frame.id, move || {
+                                crate::session_context::reply(&home, &registry, &id, refresh)
+                            })
                         })
                     }
                     Ok(frame) if matches!(frame.request, Some(Request::ForgetMachine { .. })) => {
@@ -1414,13 +1444,7 @@ fn serve(
             ws.send(Message::Text(reply.to_string().into()))
                 .map_err(|e| e.to_string())?;
         }
-        while let Some(out) = remote.as_ref().and_then(remote_tab::RemoteTab::ready) {
-            ws.send(match out {
-                remote_tab::Out::Text(text) => Message::Text(text.into()),
-                remote_tab::Out::Binary(bytes) => Message::Binary(bytes.into()),
-            })
-            .map_err(|e| e.to_string())?;
-        }
+        drain_remote_tab(&mut ws, &remote, &mut remote_chat_watches)?;
         echo::flush_pass(
             &mut ws,
             registry,
@@ -1674,22 +1698,13 @@ fn remote_route(
         return None;
     }
     let sessions = registry.lock().ok()?;
-    let holder = |id: &str| crate::machines::holder(&sessions, id);
     if let Some(id) = &frame.watch {
-        return holder(id);
+        return crate::machines::listed_holder(&sessions, id);
     }
     if let Some(id) = &frame.unwatch {
         return remote_watches.contains(id).then(String::new);
     }
-    match frame.request.as_ref()? {
-        Request::Read { id, .. }
-        | Request::SendText { id, .. }
-        | Request::SendKeys { id, .. }
-        | Request::Resize { id, .. }
-        | Request::Close { id } => holder(id),
-        Request::Answer { item, .. } => crate::machines::item_holder(&sessions, item),
-        _ => None,
-    }
+    crate::machines::route_owner_request(&sessions, frame.request.as_ref()?)
 }
 
 /// DF-02: only the owner's Mac window (`role.is_none()`) wraps a remote folder-trust Yes as `Request::WindowAnswer`.
@@ -1790,7 +1805,7 @@ pub(crate) fn read_handoff(
 // v2-8b: reads the newest chat pages (at most 20) up to the first that yields a chip. Transcript text only.
 // Ticket 419: then up to `PAST_CHIP` older pages until the chip's PR create shows, so a PR an agent made on an older
 // page keeps Merge.
-fn read_pr_chip(registry: &Mutex<Sessions>, id: &str) -> Response {
+pub(crate) fn read_pr_chip(registry: &Mutex<Sessions>, id: &str) -> Response {
     const PAGES: usize = 20;
     // shortcut: a create more than 4 pages (8 MiB) before the chip's page is not seen, so that PR gets no Merge; pr_chip
     // runs per card, row and chat view, and a chip with no create here would read all 20 pages each time. Cache the
@@ -1933,6 +1948,9 @@ fn launch_cursor(registry: &Mutex<Sessions>, id: &str, kid: &str) -> Option<u64>
 
 #[cfg(test)]
 mod flow_tests; // v1a-53
+
+#[cfg(test)]
+mod remote_tab_tests; // REMOTE-CHAT-01
 
 #[cfg(test)]
 pub(crate) mod tests;

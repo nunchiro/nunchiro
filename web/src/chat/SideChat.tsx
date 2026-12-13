@@ -2,7 +2,7 @@ import type { T } from '../i18n';
 import type { Session } from '../types';
 import './side-chat.css';
 
-export const sideChatShown = (s: Session | null): s is Session => !!s && !s.machine && s.state === 'running' && (s.kind === 'claude' || s.kind === 'codex');
+export const sideChatShown = (s: Session | null): s is Session => !!s && s.state === 'running' && (s.kind === 'claude' || s.kind === 'codex');
 export const SIDE_CHAT_KEY = 'nunchiro.side-chat.v1';
 export function readSideChats(): string[] {
   try {

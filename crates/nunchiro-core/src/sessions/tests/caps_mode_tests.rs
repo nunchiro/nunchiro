@@ -124,3 +124,93 @@ fn shift_tab_escape_via_send_text_and_read_only_agent_keys_are_refused() {
     f.core.entries.get_mut(&f.id).unwrap().meta.no_mcp = false;
     assert!(!by_caps(send(&mut f.core, &f.id, "\x1b[Z")));
 }
+
+// Carbon M1 + Fable S2: Destination persists MachineAccess ceiling and enforces it in set_mode + claude_mode_capped
+// even when Destination's own allow_full_access is ON and across core reload.
+#[test]
+fn destination_enforces_persisted_machine_access_ceiling_in_set_mode_and_shift_tab() {
+    use crate::machines::MachineAccess;
+
+    let mut f = footer_session("caps-dest-machine", "\u{23f8} manual mode");
+    let send = |core: &mut Sessions, id: &str, text: &str| {
+        core.handle(Request::SendText {
+            id: id.into(),
+            text: text.into(),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        })
+    };
+
+    // Destination's own Allow Full access is ON by default; a MachineAccess::AutoAcceptEdits ceiling still caps it!
+    f.core.entries.get_mut(&f.id).unwrap().meta.machine_access =
+        Some(MachineAccess::AutoAcceptEdits);
+    assert!(
+        f.core.claude_mode_capped(&f.id),
+        "persisted MachineAccess::AutoAcceptEdits must mark session claude_mode_capped"
+    );
+    for mode in ["auto", "bypass permissions"] {
+        assert!(
+            by_caps(f.core.set_mode("user", &f.id, mode)),
+            "AutoAcceptEdits ceiling must refuse SetMode({mode})"
+        );
+    }
+    assert!(
+        !by_caps(f.core.set_mode("user", &f.id, "accept edits")),
+        "AutoAcceptEdits ceiling allows accept edits"
+    );
+    f.core.entries.get_mut(&f.id).unwrap().walk = None;
+    assert!(
+        by_caps(
+            f.core
+                .agent_keys("user", &f.id, vec!["shift+tab".into()], true)
+        ),
+        "AutoAcceptEdits ceiling must block raw SendKeys shift+tab"
+    );
+    assert!(
+        by_caps(send(&mut f.core, &f.id, "\x1b[Z")),
+        "AutoAcceptEdits ceiling must block raw SendText Shift+Tab"
+    );
+
+    // ApprovalRequired refuses accept edits as well, allowing only manual/plan.
+    f.core.entries.get_mut(&f.id).unwrap().meta.machine_access =
+        Some(MachineAccess::ApprovalRequired);
+    assert!(by_caps(f.core.set_mode("user", &f.id, "accept edits")));
+    assert!(!by_caps(f.core.set_mode("user", &f.id, "plan")));
+    f.core.entries.get_mut(&f.id).unwrap().walk = None;
+
+    // Persisted through save/reload (`loaded_entry`)!
+    f.core.save().unwrap();
+    let reloaded = Sessions::open(&f.core.home).unwrap();
+    assert_eq!(
+        reloaded.entries[&f.id].meta.machine_access,
+        Some(MachineAccess::ApprovalRequired)
+    );
+    assert!(reloaded.claude_mode_capped(&f.id));
+
+    // Also verify `start` persists `launch.on_machine(Some(AutoAcceptEdits))` onto `Session.machine_access`.
+    let project = f.core.home.join("proj-dest");
+    fs::create_dir_all(&project).unwrap();
+    let launch = f
+        .core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Shell,
+            project: project.clone(),
+            worktree: false,
+            label: "remote-capped".into(),
+            args: vec!["/bin/sh".into(), "-c".into(), "sleep 2".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .on_machine(Some(MachineAccess::AutoAcceptEdits))
+        .prepare()
+        .unwrap();
+    let started = f.core.start(&launch).unwrap();
+    assert_eq!(started.machine_access, Some(MachineAccess::AutoAcceptEdits));
+    assert_eq!(
+        f.core.entries[&started.id].meta.machine_access,
+        Some(MachineAccess::AutoAcceptEdits)
+    );
+}

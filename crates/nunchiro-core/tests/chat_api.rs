@@ -98,6 +98,7 @@ mod no_transcript {
             folder_gone: false,
             ended_ask: None,
             modes: None,
+            machine_access: None,
         }
     }
     fn home(tag: &str) -> PathBuf {

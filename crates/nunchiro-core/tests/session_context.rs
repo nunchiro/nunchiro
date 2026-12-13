@@ -374,7 +374,28 @@ fn transcript_in_another_project_is_unknown_after_cache_warm() {
 #[test]
 fn remote_session_context_refused_locally() {
     let c = Core::new("claude", Some(UUID), None);
+    // `refresh: true` types `/context` into the PTY and MUST remain strictly local owner-window only.
     let result = call(
+        &c.serve.home,
+        Request::Remote {
+            machine: "fixture".into(),
+            request: Box::new(Request::SessionContext {
+                id: "abcd1234".into(),
+                refresh: true,
+            }),
+        },
+    );
+    let marker = c.data.join("own-home/ssh-called");
+    assert!(
+        !marker.exists(),
+        "Remote(SessionContext refresh=true) invoked SSH: {result:?}"
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        "operation is local owner-only; remote forwarding is not permitted"
+    );
+    // Carbon S1.2: forwarding a local session id to a remote peer is refused by check_route_mismatch.
+    let local_mismatch = call(
         &c.serve.home,
         Request::Remote {
             machine: "fixture".into(),
@@ -383,22 +404,22 @@ fn remote_session_context_refused_locally() {
                 refresh: false,
             }),
         },
-    );
-    let marker = c.data.join("own-home/ssh-called");
+    )
+    .unwrap_err();
+    assert_eq!(local_mismatch, "session abcd1234 is on local");
     assert!(
         !marker.exists(),
-        "Remote(SessionContext) invoked SSH: {result:?}"
+        "local session mismatch must not invoke SSH"
     );
-    assert_eq!(
-        result.unwrap_err(),
-        "operation is local owner-only; remote forwarding is not permitted"
-    );
-    // Positive control: the same installed stub is reached by an allowed remote request.
+    // Positive control (REMOTE-CHAT-01): read-only `SessionContext { refresh: false }` for a remote id forwards over SSH.
     let result = call(
         &c.serve.home,
         Request::Remote {
             machine: "fixture".into(),
-            request: Box::new(Request::Snapshot),
+            request: Box::new(Request::SessionContext {
+                id: "remote-1".into(),
+                refresh: false,
+            }),
         },
     )
     .unwrap();

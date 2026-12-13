@@ -22894,6 +22894,17 @@
             "null"
           ]
         },
+        "machine_access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Carbon M1 / Fable S2: persisted remote `MachineStart` access ceiling on Destination so `set_mode` and\n`claude_mode_capped` stay bounded even when Destination's own `allow_full_access` is ON or after a core restart."
+        },
         "mode_state": {
           "anyOf": [
             {

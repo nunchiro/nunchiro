@@ -1,12 +1,11 @@
-// Q10 (real SSH look 11-17): the tab of a session on an SSH machine. An agent there has no chat on this Mac (a chat page
-// is local-only), so its tab shows its real terminal: the bytes the core reads from the machine (here stood in for on the
-// window's socket), and typing goes back as the plain `send_text` the core forwards to the machine. Its pushed decision
-// shows and is answered as a local one is.
+// Q10 / REMOTE-CHAT-01: when a remote host runs an older protocol without structured chat, the tab falls back
+// cleanly to its raw terminal: bytes read from the machine, typing goes back as plain `send_text`, and its
+// pushed decision shows and is answered as a local one is.
 import { expect, openWindow, test } from './fixtures';
 
 const ASK = { id: 'q10-item', session_id: 'remote-1', scope: '/srv/app', kind: 'permission', text: 'Allow the fixture tool?', choices: [], sources: ['fixture'], observed_at: 1, actionable: true, reconciled: true, hook_event_id: null, risky: false };
 
-test('remote_tab_q10: a remote agent tab shows its terminal, not a chat, and typing goes to that session', async ({ app, core }) => {
+test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to its terminal, and typing goes to that session', async ({ app, core }) => {
   core.shell(core.project('local'), 'alpha');
   const frames: Record<string, unknown>[] = [];
   let asking = false;
@@ -17,7 +16,7 @@ test('remote_tab_q10: a remote agent tab shows its terminal, not a chat, and typ
       const r = msg.request as { op: string; id?: string; item?: string } | undefined;
       if (msg.watch === 'remote-1' || msg.chat === 'remote-1' || r?.id === 'remote-1' || r?.item === ASK.id) {
         frames.push(msg);
-        if (msg.chat) return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'operation is local owner-only; remote forwarding is not permitted' } }));
+        if (msg.chat) return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'unsupported_version: macbook runs an older Nunchiro without remote chat support' } }));
         ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'ack' } } }));
         if (msg.watch) {
           const head = Buffer.from(JSON.stringify({ session: 'remote-1', start: 0, end: 14, truncated: false, replay: true }));
@@ -46,8 +45,8 @@ test('remote_tab_q10: a remote agent tab shows its terminal, not a chat, and typ
   await machine.getByRole('button', { name: /^remote agent,/ }).click();
   const term = app.locator('.xterm-rows');
   await expect(term.filter({ hasText: 'remote$ hello' })).toHaveCount(1);
-  // No chat page is asked for: the tab is the terminal.
-  expect(frames.filter((f) => f.chat)).toEqual([]);
+  // Older-protocol remote asked once for chat, then fell back cleanly to PTY without retrying.
+  expect(frames.filter((f) => f.chat)).toHaveLength(1);
   await app.getByRole('textbox', { name: 'Terminal: remote agent (claude)' }).focus();
   await app.keyboard.type('x');
   await expect.poll(() => frames.some((f) => (f.request as { op?: string; text?: string } | undefined)?.op === 'send_text' && (f.request as { text?: string }).text === 'x')).toBe(true);

@@ -1,0 +1,226 @@
+//! REMOTE-CHAT-01: pure remote-chat request classification, older-protocol compatibility
+//! mapping, and live chat-page transport over an alias' ControlMaster.
+use super::{control_path, send_start};
+use crate::api::{RefusalCode, Reply, Request};
+use std::path::Path;
+
+/// Target classification for owner-window remote session routing (keeps `Request::` matching out of `http/`).
+pub(crate) enum OwnerRouteTarget<'a> {
+    Session(&'a str),
+    Item(&'a str),
+    None,
+}
+
+pub(crate) fn owner_route_target(request: &Request) -> OwnerRouteTarget<'_> {
+    match request {
+        Request::Read { id, .. }
+        | Request::SendText { id, .. }
+        | Request::SendKeys { id, .. }
+        | Request::Resize { id, .. }
+        | Request::Close { id }
+        | Request::ChatPage { id, .. }
+        | Request::SessionContext { id, refresh: false }
+        | Request::SetMode { id, .. }
+        | Request::HandoffPreview { id, .. }
+        | Request::PrChip { id } => OwnerRouteTarget::Session(id),
+        Request::DiffList { session, .. } | Request::DiffFile { session, .. } => {
+            OwnerRouteTarget::Session(session)
+        }
+        Request::FilesList { root, .. }
+        | Request::FileRead { root, .. }
+        | Request::FilesSearch { root, .. }
+            if root != "data" =>
+        {
+            OwnerRouteTarget::Session(root)
+        }
+        Request::Answer { item, .. } => OwnerRouteTarget::Item(item),
+        _ => OwnerRouteTarget::None,
+    }
+}
+
+/// Session id targeted by any session-scoped forwardable request (for `check_route_mismatch`, Carbon S1.2).
+pub(crate) fn route_session_target(request: &Request) -> Option<&str> {
+    if let Some(id) = crate::grants::request_target(request) {
+        return Some(id);
+    }
+    match request {
+        Request::ChatPage { id, .. }
+        | Request::SessionContext { id, refresh: false }
+        | Request::PrChip { id }
+        | Request::SetMode { id, .. }
+        | Request::HandoffPreview { id, .. }
+        | Request::SwitchModel { id, .. } => Some(id),
+        Request::DiffList { session, .. } | Request::DiffFile { session, .. } => Some(session),
+        Request::FilesList { root, .. }
+        | Request::FileRead { root, .. }
+        | Request::FilesSearch { root, .. }
+        | Request::FileWrite { root, .. }
+            if root != "data" =>
+        {
+            Some(root)
+        }
+        _ => None,
+    }
+}
+
+/// Off-lock owner chat/context/PR-badge reads on `core.sock` (`SessionContext { refresh: true }` stays local window-only).
+pub(crate) enum OwnerChatRead<'a> {
+    ChatPage {
+        id: &'a str,
+        before: Option<u64>,
+        after: Option<u64>,
+    },
+    SessionContext {
+        id: &'a str,
+    },
+    PrChip {
+        id: &'a str,
+    },
+}
+
+pub(crate) fn classify_owner_chat_read(request: &Request) -> Option<OwnerChatRead<'_>> {
+    match request {
+        Request::ChatPage { id, before, after } => Some(OwnerChatRead::ChatPage {
+            id,
+            before: *before,
+            after: *after,
+        }),
+        Request::SessionContext { id, refresh: false } => {
+            Some(OwnerChatRead::SessionContext { id })
+        }
+        Request::PrChip { id } => Some(OwnerChatRead::PrChip { id }),
+        _ => None,
+    }
+}
+
+/// Accurate byte weight of a forwarded `Request` for `RemoteTab`'s `INBOX_BYTES` cap (Fable S6).
+/// Kept in `machines/` so `http/` avoids `Request::` payload matching.
+pub(crate) fn request_weight(request: &Request) -> usize {
+    match request {
+        Request::SendText { id, text, seen, .. } => {
+            id.len() + text.len() + seen.iter().map(String::len).sum::<usize>()
+        }
+        Request::SendKeys { id, keys, seen, .. } => {
+            id.len()
+                + keys.iter().map(String::len).sum::<usize>()
+                + seen.iter().map(String::len).sum::<usize>()
+        }
+        Request::FilesSearch {
+            root, query, path, ..
+        } => root.len() + query.len() + path.len(),
+        Request::DiffFile { session, path, .. } => session.len() + path.len(),
+        Request::DiffList { session, .. } => session.len(),
+        Request::FilesList { root, path } | Request::FileRead { root, path } => {
+            root.len() + path.len()
+        }
+        Request::FileWrite {
+            root,
+            path,
+            text,
+            hash,
+        } => root.len() + path.len() + text.len() + hash.len(),
+        Request::HandoffPreview { id, through, .. } => {
+            id.len() + through.as_deref().map_or(0, str::len)
+        }
+        Request::SetMode { id, mode } => id.len() + mode.len(),
+        Request::SessionContext { id, .. }
+        | Request::PrChip { id }
+        | Request::Close { id }
+        | Request::Read { id, .. }
+        | Request::Resize { id, .. }
+        | Request::ChatPage { id, .. } => id.len(),
+        other => serde_json::to_vec(other).map_or(4096, |v| v.len()),
+    }
+}
+
+pub(crate) const MAX_CHAT_PAGE_BYTES: usize = 2 << 20;
+
+pub(crate) fn is_version_mismatch_typed(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Start { .. }
+            | Request::StartAnyway { .. }
+            | Request::ChatPage { .. }
+            | Request::SessionContext { .. }
+            | Request::PrChip { .. }
+    )
+}
+
+pub(crate) fn requires_remote_chat(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ChatPage { .. } | Request::SessionContext { .. } | Request::PrChip { .. }
+    )
+}
+
+/// Untrusted remote `ChatPage` validation: schema version 1 and bounded serialized size (<= 2 MiB).
+/// Errors intentionally omit `"machine {alias}: "` so invalid payloads terminate the watch cleanly.
+pub(crate) fn validate_chat_page(page: &crate::chat::Page) -> Result<usize, String> {
+    if page.schema_version != 1 {
+        return Err("invalid remote chat page".into());
+    }
+    if page.events.iter().any(|e| e.schema_version != 1) {
+        return Err("invalid remote chat page".into());
+    }
+    let bytes = serde_json::to_vec(page)
+        .map_err(|_| "invalid remote chat page".to_string())?
+        .len();
+    if bytes > MAX_CHAT_PAGE_BYTES {
+        return Err("invalid remote chat page".into());
+    }
+    Ok(bytes)
+}
+
+/// Read a remote session's structured chat page over an already-connected ControlMaster `slot`.
+pub(crate) fn read_chat_live_slot(
+    home: &Path,
+    alias: &str,
+    slot: usize,
+    id: &str,
+    after: Option<u64>,
+) -> Result<crate::chat::Page, String> {
+    let master = control_path(home, slot)?;
+    let request = Request::ChatPage {
+        id: id.into(),
+        before: None,
+        after,
+    };
+    match send_start(home, alias, request, Some(&master))? {
+        Reply::ChatPage { page, .. } => {
+            validate_chat_page(&page)?;
+            Ok(page)
+        }
+        _ => Err("invalid remote chat page".into()),
+    }
+}
+
+pub(crate) fn map_remote_send_error(
+    alias: &str,
+    wrapped: bool,
+    window_answer: bool,
+    is_transport: bool,
+    e: String,
+) -> String {
+    if RefusalCode::parse(&e).is_some() {
+        return e;
+    }
+    let lower = e.to_ascii_lowercase();
+    let unknown_wrap = lower.contains("unknown variant `admit`")
+        || lower.contains("unknown variant `machine_start`")
+        || (wrapped && lower.contains("malformed request"));
+    if wrapped && unknown_wrap {
+        RefusalCode::UnsupportedVersion.format(&format!(
+            "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
+        ))
+    } else if window_answer && lower.contains("unknown variant `window_answer`") {
+        format!("update Nunchiro on {alias} to approve folder trust from here")
+    } else if !is_transport && window_answer && e == crate::server::TRUST_WINDOW_ONLY {
+        format!(
+            "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
+        )
+    } else if is_transport && wrapped {
+        crate::api::refusal::classify_remote_start_error(alias, &e)
+    } else {
+        e
+    }
+}

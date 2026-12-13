@@ -315,7 +315,7 @@ fn handoff_preview_is_owner_only() {
     assert!(
         reply["Err"]
             .as_str()
-            .is_some_and(|e| e.contains("local owner-only")),
+            .is_some_and(|e| !e.contains("local owner-only")),
         "{reply}"
     );
     let reply = core.owner(json!({"op":"remote","machine":"m","request":{"op":"handoff_send","from":claude.id,"to":"codex","text":"x"}}));

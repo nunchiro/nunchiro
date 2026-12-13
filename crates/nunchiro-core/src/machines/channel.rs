@@ -117,11 +117,15 @@ pub struct Channel {
     // The control socket's name in `mux/`.
     #[serde(skip)]
     pub slot: usize,
+    /// Fable S1: typed hello capability (`"remote_chat"`) advertised by peers that support remote chat/context relay.
+    #[serde(skip)]
+    pub(crate) remote_chat: bool,
 }
 impl Channel {
     fn new(slot: usize) -> Self {
         Self {
             slot,
+            remote_chat: false,
             state: ChannelState::Connecting,
             since_ms: crate::queue::now_ms(),
             error: None,
@@ -575,25 +579,21 @@ fn stream(
                         continue;
                     }
                     match greet(&text) {
-                        Ok((protocol, version)) if accepts(protocol) => {
+                        Ok((protocol, version, remote_chat)) if accepts(protocol) => {
                             hello = true;
                             *was_up = true;
                             let Ok(mut s) = registry.lock() else {
                                 return End::Stopped;
                             };
-                            set(&mut s, alias, ChannelState::Up, None);
-                            if let Some(channel) = s.remote.channels.get_mut(alias) {
-                                channel.remote_protocol = Some(protocol);
-                                channel.remote_version = Some(version);
-                                channel.latency_ms = Some(started.elapsed().as_millis() as u64);
-                            }
+                            record_hello(&mut s, alias, protocol, version, remote_chat, started);
                         }
-                        Ok((protocol, version)) => {
+                        Ok((protocol, version, _)) => {
                             if let Ok(mut s) = registry.lock()
                                 && let Some(channel) = s.remote.channels.get_mut(alias)
                             {
                                 channel.remote_protocol = Some(protocol);
                                 channel.remote_version = Some(version.clone());
+                                channel.remote_chat = false;
                             }
                             return End::Mismatch(format!(
                                 "version mismatch: remote protocol {protocol} (nunchiro {version}), local protocol \
@@ -648,6 +648,8 @@ enum Line {
     Hello {
         protocol: u32,
         version: String,
+        #[serde(default)]
+        capabilities: Vec<String>,
     },
     Sessions {
         sessions: Vec<Session>,
@@ -656,16 +658,36 @@ enum Line {
         ssh_login: bool,
     },
 }
-fn greet(line: &[u8]) -> Result<(u32, String), String> {
+fn record_hello(
+    s: &mut Sessions,
+    alias: &str,
+    protocol: u32,
+    version: String,
+    remote_chat: bool,
+    started: Instant,
+) {
+    set(s, alias, ChannelState::Up, None);
+    if let Some(channel) = s.remote.channels.get_mut(alias) {
+        channel.remote_protocol = Some(protocol);
+        channel.remote_version = Some(version);
+        channel.remote_chat = remote_chat;
+        channel.latency_ms = Some(started.elapsed().as_millis() as u64);
+    }
+}
+fn greet(line: &[u8]) -> Result<(u32, String, bool), String> {
     match serde_json::from_slice(line) {
-        Ok(Line::Hello { protocol, version })
-            if !version.is_empty()
-                && version.len() <= 64
-                && version
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-+.".contains(&b)) =>
+        Ok(Line::Hello {
+            protocol,
+            version,
+            capabilities,
+        }) if !version.is_empty()
+            && version.len() <= 64
+            && version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-+.".contains(&b)) =>
         {
-            Ok((protocol, version))
+            let remote_chat = capabilities.iter().take(64).any(|c| c == "remote_chat");
+            Ok((protocol, version, remote_chat))
         }
         _ => Err("the relay did not start with a valid hello".into()),
     }
@@ -719,6 +741,18 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
             row.pending.retain(|d| !answered.contains_key(&d.id));
         }
         let now_ms = crate::queue::now_ms();
+        // Carbon S1.1: drop any pushed row whose id is already actively owned by another peer.
+        rows.retain(|row| {
+            !s.remote
+                .routes
+                .machine_for(&row.id)
+                .is_some_and(|owner| owner != alias)
+                && !s
+                    .remote
+                    .cache
+                    .iter()
+                    .any(|(other, list)| other != alias && list.iter().any(|r| r.id == row.id))
+        });
         let mut routes_changed = false;
         for row in &rows {
             if !s.is_local(&row.id)

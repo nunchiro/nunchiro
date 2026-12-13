@@ -590,6 +590,8 @@ fn confined_codex_seat_context_reads_its_own_codex_home() {
         codex_home: Some(seat.clone()),
         cwd: home.join("proj"),
         transcript: None,
+        model: None,
+        effort: None,
     };
     assert_eq!(context_folder(&home, &target), Some(seat));
 }

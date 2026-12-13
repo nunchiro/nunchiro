@@ -41,16 +41,20 @@ test('accounts-usage: the account filter narrows Usage, no % and no switch sugge
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   await goPage(nav.page(), 'Usage');
   const usage = app.locator('#s-usage');
-  const tiles = usage.getByRole('group', { name: 'Summary' });
-  await expect(tiles).toContainText('1.2M'); // every account
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await expect(usage.locator('.u5-headline-val')).toContainText('1.2M'); // every account
   const account = usage.getByRole('combobox', { name: 'Account' });
   await account.selectOption({ label: 'Claude · Work' });
-  await expect(tiles).toContainText('Claude 42 · Codex 0');
+  await expect(usage.locator('[data-spot="claude"]')).toContainText('42');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   await expect(usage.locator('[data-limit]')).toHaveCount(1);
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
   await account.selectOption({ label: 'Claude · Default' });
-  await expect(tiles).toContainText('Claude 3.5k · Codex 0');
+  await expect(usage.locator('[data-spot="claude"]')).toContainText('3.5k');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
   await account.selectOption({ label: 'All accounts' });
-  await expect(tiles).toContainText('1.2M');
+  await expect(usage.locator('.u5-headline-val')).toContainText('1.2M');
   await goPage(nav.page(), 'Providers');
   await openRow(app, 'Claude');
   await expect(app.locator('#s-accounts').locator('.acct-card[data-agent-name="Claude"]')).toHaveCount(2);
@@ -82,12 +86,11 @@ test('usage_page_windows_are_rolling: 24 hours and 7 days count back from now, n
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Usage');
   const usage = app.locator('#s-usage');
-  const tiles = usage.getByRole('group', { name: 'Summary' });
-  const range = usage.getByRole('radiogroup', { name: 'Range' });
-  await range.getByRole('radio', { name: '24 hours' }).click();
-  await expect(tiles).toContainText('2.2k');
-  await range.getByRole('radio', { name: '7 days' }).click();
-  await expect(tiles).toContainText('4.2k');
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await usage.locator('[data-days="1"]').click();
+  await expect(usage.locator('.u5-headline-val')).toContainText('2.2k');
+  await usage.locator('[data-days="7"]').click();
+  await expect(usage.locator('.u5-headline-val')).toContainText('4.2k');
 });
 
 test('usage_page_follows_the_tick: a new limit reading shows on Usage at the next 60 s read', async ({ app, core }) => {
@@ -104,11 +107,12 @@ test('usage_page_follows_the_tick: a new limit reading shows on Usage at the nex
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Usage');
+  await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const limit = app.locator('#s-usage [data-limit="codex:own"]');
-  await expect(limit).toContainText('25% used');
+  await expect(limit).toContainText('25%');
   fs.appendFileSync(file, JSON.stringify(reading(30)) + '\n');
   await app.clock.fastForward(60_000);
-  await expect(limit).toContainText('30% used');
+  await expect(limit).toContainText('30%');
 });
 
 // D2 (mockup usage.html): two pages inside the Settings modal; "View usage" and search reach them.
@@ -127,7 +131,6 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
   await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
   await expect(app.locator('#s-usage')).toHaveCount(0);
   await openRow(app, 'Codex');
-  await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible(); // ticket 391: inside the Codex card
   const codex = app.locator('#s-accounts .acct-card[data-agent-name="Codex"]').first();
   await expect(codex).toContainText('Session (5 hours) · 25% used'); // ticket 1031: "used", not "left"
   await expect(codex).toContainText('Weekly · 60% used');
@@ -139,13 +142,12 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
   await expect(app.locator('#s-usage').getByRole('combobox', { name: 'Account' })).toHaveValue('codex:own');
   await expect(app.locator('#s-usage [data-limit]')).toHaveCount(1);
   await expect(app.locator('#s-accounts')).toHaveCount(0);
-  await expect(app.locator('#s-codex-resets')).toHaveCount(0);
+  await expect(app.locator('#s-usage details.u5-quiet-prefs #s-codex-resets')).toHaveCount(1);
 
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('resets');
-  await expect(nav.locator('button[data-page="providers"]')).toBeVisible();
-  await expect(nav.locator('button[data-page="usage"]')).toHaveCount(0);
-  // Ticket 391: the reset blocks sit in the closed Codex card; the match opens it (accounts-providers.spec.ts).
+  await expect(nav.locator('button[data-page="usage"]')).toBeVisible();
+  await expect(nav.locator('button[data-page="providers"]')).toHaveCount(0);
   await expect(app.getByRole('list', { name: 'Matching settings' })).toContainText('Show Codex resets');
   await search.fill('tokens');
   await expect(nav.locator('button[data-page="usage"]')).toBeVisible();

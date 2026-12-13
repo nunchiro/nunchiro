@@ -20,7 +20,6 @@ import { readCodexModels } from '../../picker/catalog';
 import { openExternal } from '../../sandbox/link';
 import { copyText } from '../../terminal/clipboard';
 import type { Session } from '../../types';
-import { CodexResetSettings } from '../../usage/CodexResets';
 import { RefreshIcon } from '../git/logos';
 import { DOCS, INSTALL } from '../onboarding/state';
 import { StrokeIcon } from '../shell/NavIcon';
@@ -631,15 +630,6 @@ export function ProviderSplit(p: SplitProps) {
           </div>
 
           {renderVersionSection(agent, version, found?.path)}
-
-          {agent === 'codex' && (
-            <div className="psplit-sec" data-detail-section="limit-resets">
-              <div className="psplit-sec-hd">
-                <h3>{t('providersPage.limitResets')}</h3>
-              </div>
-              <CodexResetSettings t={t} core={core} />
-            </div>
-          )}
 
           {found && (
             <div className="psplit-sec" data-detail-section="command">

@@ -94,7 +94,7 @@ export { usageAsk };
 const loginEnded = new Set<string>();
 const accountKey = (a: Account) => `${a.agent}:${a.id}`;
 /** Which agent detail a search hit or palette jump selects, by field key (FIELDS). */
-const CARD_OF: Record<string, string> = { 'usage.codex_resets': 'codex', 'usage.codex_reset_agent': 'codex' };
+const CARD_OF: Record<string, string> = {};
 const jumped: { last: object | null } = { last: null };
 const dirOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/';
 

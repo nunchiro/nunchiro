@@ -115,7 +115,7 @@ for (const [stored, shown] of [['terminal', 'Plain shell'], ['acp:gone', 'acp:go
   });
 }
 
-test('providers: searching "Codex resets" and pressing Enter selects Codex and focuses the reset switch', async ({ app, core }) => {
+test('usage: searching "Codex resets" and pressing Enter opens Usage Limits and focuses the reset switch', async ({ app, core }) => {
   setup(core);
   core.shell(core.project('alpha'), 'main');
   await openWindow(app);
@@ -123,7 +123,7 @@ test('providers: searching "Codex resets" and pressing Enter selects Codex and f
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('Codex resets');
   await search.press('Enter');
-  await expect(app.locator('#s-accounts [role="option"][data-agent="codex"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]')).toHaveAttribute('aria-selected', 'true');
   await expect(app.getByRole('switch', { name: 'Show Codex resets' })).toBeFocused();
 });
 

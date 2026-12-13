@@ -1,30 +1,43 @@
-// Settings · Usage (V2.5-10, needs 135): tokens and estimated cost per provider and account over the chosen range,
-// and each account's session and weekly remaining share where the agent's own files record one. One local request
-// (`account_usage`, transcripts on this Mac); no billing API and no outbound call (needs 82).
+// Settings · Usage: 3-tab Cost | Tokens | Limits, clickable provider spotlight, unified Trend | Bars chart,
+// range-synced Breakdown, and Limits with hidden absent Claude 5h windows, duration-classified Codex 5h/7d,
+// collapsible Codex reset preferences, and honest Antigravity local card (ADR 0001: zero billing API calls).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Key } from '../i18n';
-import { accountName, type Account, type AccountUsage as CoreUsage, type CoreClient } from '../api';
+import { accountName, type Account, type CoreClient } from '../api';
 import { usageAsk } from '../settings/accounts/AccountsPage';
-import { Seg, Select } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import type { Session } from '../types';
 import '../settings/accounts/accounts.css';
-import { ResetLineView, ResetLog, useResets, useResetsOn } from './CodexResets';
-import { AGENTS, Daily, type Detail, dollars, Hours, Meter, Mix, Providers, type Tab, Tabs, Tiles } from './UsageDetail';
+import { useResets, useResetsOn } from './CodexResets';
+import { UsageChart, fmtTok } from './UsageChart';
+import {
+  AGENTS,
+  type AccountUsage,
+  type ChartKind,
+  type Days,
+  type Detail,
+  type Dim,
+  type Gran30,
+  type Mode,
+  type ProviderId,
+  ProviderSpotlight,
+  TokenMix,
+  UsageBreakdown,
+  UsageLimits,
+  buildSeries,
+  dollars,
+  formatCost,
+  pct,
+} from './UsageDetail';
 import './usage-v4.css';
 import { ErrorDetails, ErrorLine, plainError, rawError } from '../errors';
 
 export { dollars };
-type Days = '1' | '7' | '30' | '90';
 const RANGE_KEY = 'nunchiro.usage.range.v1';
 type Scope = 'mac' | 'nunchiro';
-
 type T = (key: Key, args?: Record<string, string | number>) => string;
-/** Ticket 211: the core's row also says where a linked default folder points and which models it could not price. */
-type AccountUsage = CoreUsage & { link?: { target: string; status: 'followed' | 'capped' | 'outside' | 'unsafe' }; unpriced_models?: string[] };
 const REFRESH_MS = 60_000;
-/** Look 1117 v5 (C S2-1): the core's first read of the records takes seconds. The last numbers this window had (rows, and
- *  each range's sums with when they were read) show at once on the next open, also after a relaunch, and refresh in place. */
+
 const LAST_KEY = 'nunchiro.usage.last.v1';
 type Kept = { rows?: AccountUsage[]; details?: [string, { detail: Detail; updated: number }][] };
 let kept: Kept | null = null;
@@ -53,14 +66,13 @@ function LinkNote({ t, link, onAllow }: { t: T; link: NonNullable<AccountUsage['
   const [busy, setBusy] = useState(false);
   return (
     <>
-      {/* A path reference: right-click offers Copy path / Reveal (system.md Basic interactions). */}
       <div className={link.status === 'outside' || link.status === 'unsafe' ? 'dim' : 'dim mono'} data-menu="path" data-menu-arg={link.target} title={link.target}>
         {t(key[link.status], { target: link.target })}
       </div>
       {link.status === 'outside' && (
         <button
           type="button"
-          className="btn"
+          className="btn sm"
           disabled={busy}
           aria-busy={busy}
           title={link.target}
@@ -76,9 +88,7 @@ function LinkNote({ t, link, onAllow }: { t: T; link: NonNullable<AccountUsage['
   );
 }
 
-/** Sixth look (C, S2): the first open in a new home showed only "Reading the records…" for 7 s (the core reads every
- *  transcript). A window that has kept no numbers yet reads the rows and the default range once in the background, so
- *  the page's first open shows them at once and refreshes in place. One request at a time: the window runs 4 at most. */
+/** Background warm-up on first launch so opening Settings > Usage renders cached numbers immediately. */
 export async function warmUsage(core: CoreClient) {
   if (lastKept().rows) return;
   try {
@@ -91,15 +101,68 @@ export async function warmUsage(core: CoreClient) {
   }
 }
 
-export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
+const jumped: { last: object | null } = { last: null };
+
+function focusIntent(focus?: { key: string; n: number; at?: string } | null): { limits: boolean; prefs: boolean } {
+  if (!focus) return { limits: false, prefs: false };
+  const k = focus.key;
+  const at = focus.at ?? '';
+  if (k === 'usage.codex_resets' || k === 'usage.codex_reset_agent' || at.includes('usage.codex_reset')) {
+    return { limits: true, prefs: true };
+  }
+  if (k.startsWith('[data-limit=') || at.startsWith('[data-limit=')) {
+    return { limits: true, prefs: false };
+  }
+  return { limits: false, prefs: false };
+}
+
+export function UsagePage({
+  t,
+  core,
+  focus,
+}: {
+  t: T;
+  core: CoreClient;
+  focus?: { key: string; n: number; at?: string } | null;
+}) {
   const [rows, setRows] = useState<AccountUsage[] | null>(() => lastKept().rows ?? null);
-  // This page's own first read is back (kept rows from before do not count: the sums wait for it, see `first`).
   const [read, setRead] = useState(false);
   const [labels, setLabels] = useState<Account[]>([]);
   const [error, setError] = useState(false);
   const busy = useRef(false);
-  // A read asked for while another runs (after the owner allowed a folder) runs once the first ends.
   const again = useRef(false);
+
+  const [mode, setMode] = useState<Mode>(() => (focusIntent(focus).limits ? 'limits' : 'cost'));
+  const [chart, setChart] = useState<ChartKind>('trend');
+  const [spot, setSpot] = useState<ProviderId | null>(null);
+  const [dim, setDim] = useState<Dim>('period');
+  const [gran30, setGran30] = useState<Gran30>('week');
+  const [worktreeRollup, setWorktreeRollup] = useState(true);
+  const [prefsOpen, setPrefsOpen] = useState(() => focusIntent(focus).prefs);
+
+  // Switch to Limits tab (and expand reset preferences when jumping to a reset field) on palette/search/deep link.
+  useEffect(() => {
+    if (!focus || focus === jumped.last) return;
+    jumped.last = focus;
+    const intent = focusIntent(focus);
+    if (intent.limits) setMode('limits');
+    if (intent.prefs) setPrefsOpen(true);
+  }, [focus]);
+
+  // Esc clears active provider spotlight without closing Settings.
+  useEffect(() => {
+    if (!spot) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSpot(null);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [spot]);
+
   const load = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
@@ -119,22 +182,11 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
       }
     }
   }, [core]);
+
   const [allowError, setAllowError] = useState('');
-  // Ticket 211: the owner names the folder a link points to; the core stores it (settings.json) and the next read follows it.
-  const allow = async (target: string) => {
-    setAllowError('');
-    try {
-      await core.request({ op: 'quit_settings', patch: { usage_allow_link: target } });
-      if (busy.current) again.current = true; // only a read that began before the folder was allowed needs a repeat
-      void load();
-      void loadDetail(query);
-    } catch (e) {
-      setAllowError(rawError(e));
-    }
-  };
+
   useEffect(() => {
     void load();
-    // Names only; the usage cells never wait for the sign-in probes behind this list.
     core.accounts().then(
       (r) => setLabels(r.accounts),
       () => {},
@@ -147,8 +199,7 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
       window.removeEventListener('focus', tick);
     };
   }, [core, load]);
-  // The v4 page (usage.html v4): the range's sums, read on open, on a range change and on Refresh (never on the timer).
-  // Look 1117 v4f (C S3-2): the chosen range is kept after a relaunch, in this window's storage.
+
   const [days, setDaysState] = useState<Days>(() => {
     try {
       const v = localStorage.getItem(RANGE_KEY);
@@ -165,7 +216,7 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
       // memory only
     }
   };
-  // Ticket 324 (usage.html toolbar): what the range's sums count; "" is every account.
+
   const [scope, setScope] = useState<Scope>('mac');
   const [account, setAccount] = useState(() => usageAsk.account || '');
   useEffect(() => {
@@ -173,22 +224,21 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
     setAccount(usageAsk.account);
     usageAsk.account = '';
   }, []);
-  // The filtered account is gone: back to all accounts, not a page of zeros under a filter the list no longer shows.
   useEffect(() => {
     if (rows && account && !rows.some((r) => `${r.agent}:${r.id}` === account)) setAccount('');
   }, [rows, account]);
+
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [tab, setTab] = useState<Tab>('project');
   const [now, setNow] = useState(() => Date.now());
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
+
   const query = JSON.stringify({
     days: Number(days),
     account: account || undefined,
     sessions: scope === 'nunchiro' ? sessions.flatMap((s) => (s.agent_session_id ? [s.agent_session_id] : [])) : undefined,
   });
-  // U-17: tag detail state with its exact queryKey so a cache miss never leaves the previous filter's
-  // numbers or Updated timestamp on screen, and any out-of-order reply for an older queryKey is discarded.
+
   type DetailRecord = {
     queryKey: string;
     state: 'idle' | 'loading' | 'ready' | 'error';
@@ -205,6 +255,7 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
   const [detailState, setDetailState] = useState<DetailRecord>(() => initialRecord(query));
   const activeQuery = useRef(query);
   const reqSeq = useRef(0);
+
   const loadDetail = useCallback(
     async (q: string) => {
       activeQuery.current = q;
@@ -223,8 +274,12 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
         if (activeQuery.current !== q || reqSeq.current !== seq) return;
         const at = Date.now();
         setDetailState({ queryKey: q, state: 'ready', data: reply.detail, updatedAt: at, error: '' });
-        // The newest few ranges and filters only.
-        keep({ details: [[q, { detail: reply.detail, updated: at }] as [string, { detail: Detail; updated: number }], ...(lastKept().details ?? []).filter(([k]) => k !== q)].slice(0, 4) });
+        keep({
+          details: [
+            [q, { detail: reply.detail, updated: at }] as [string, { detail: Detail; updated: number }],
+            ...(lastKept().details ?? []).filter(([k]) => k !== q),
+          ].slice(0, 4),
+        });
       } catch (e) {
         if (activeQuery.current !== q || reqSeq.current !== seq) return;
         const msg = rawError(e);
@@ -239,11 +294,20 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
     },
     [core],
   );
-  // After the first usage read: the window runs at most 4 jobs at once, and opening the page already takes 2 (usage, and
-  // the account list with its sign-in probes); a click must still find one. W10 core 14: not after the account list too,
-  // whose probes take seconds per account; the names fill in when it comes.
+
+  const allow = async (target: string) => {
+    setAllowError('');
+    try {
+      await core.request({ op: 'quit_settings', patch: { usage_allow_link: target } });
+      if (busy.current) again.current = true;
+      void load();
+      void loadDetail(query);
+    } catch (e) {
+      setAllowError(rawError(e));
+    }
+  };
+
   const first = read || error;
-  // Sync queryKey immediately before paint: cache hit shows cached sums without flash; cache miss clears stale filter data.
   useLayoutEffect(() => {
     activeQuery.current = query;
     setDetailState((cur) => (cur.queryKey === query ? cur : initialRecord(query)));
@@ -251,14 +315,22 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
   useEffect(() => {
     if (first) void loadDetail(query);
   }, [first, query, loadDetail]);
+
   const activeDetail: DetailRecord = detailState.queryKey === query ? detailState : initialRecord(query);
   const detail = activeDetail.data;
   const detailError = activeDetail.error;
   const updated = activeDetail.updatedAt;
-  const loadSessions = useCallback(() => core.request({ op: 'snapshot' }).then((r) => setSessions((r as { sessions: Session[] }).sessions), () => {}), [core]);
+
+  const loadSessions = useCallback(
+    () =>
+      core.request({ op: 'snapshot' }).then(
+        (r) => setSessions((r as { sessions: Session[] }).sessions),
+        () => {},
+      ),
+    [core],
+  );
   useEffect(() => void loadSessions(), [loadSessions]);
-  // Refresh: usage, the session list (a new session changes `query`, which reads the sums again), the range's sums and,
-  // only while "Show Codex resets" is on, one codex read per Codex account.
+
   const refresh = () => {
     setNow(Date.now());
     void load();
@@ -266,54 +338,186 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
     void loadDetail(query);
     if (resetsOn) void resets.refresh((rows ?? []).filter((r) => r.agent === 'codex').map((r) => r.id));
   };
+
   const ownName = (agent: string) => accountName(t, labels.find((a) => a.agent === agent && a.default) ?? { default: true, label: 'Default' });
   const name = (r: AccountUsage) => (r.id === 'own' ? ownName(r.agent) : labels.find((a) => a.agent === r.agent && a.id === r.id)?.label ?? r.id.slice(0, 8));
 
   const accounts = AGENTS.flatMap(([agent, title]) => (rows ?? []).filter((r) => r.agent === agent).map((r) => ({ r, agent, title, key: `${agent}:${r.id}` })));
   const visibleAccounts = accounts.filter((a) => !account || a.key === account);
-  const counts = Object.fromEntries(AGENTS.map(([agent]) => [agent, accounts.filter((a) => a.agent === agent).length]));
-  const ranges: [Days, string][] = [
-    ['1', t('usage.col.day')],
-    ['7', t('usage.col.week')],
-    ['30', t('usage.v4.d30')],
-    ['90', t('usage.v4.d90')],
+
+  const ranges: { id: Days; short: string; full: string }[] = [
+    { id: '1', short: t('usage.v5.range1d'), full: t('usage.col.day') },
+    { id: '7', short: t('usage.v5.range7d'), full: t('usage.col.week') },
+    { id: '30', short: t('usage.v5.range30d'), full: t('usage.v4.d30') },
+    { id: '90', short: t('usage.v5.range90d'), full: t('usage.v4.d90') },
+  ];
+  const rangeName = ranges.find((r) => r.id === days)!.full;
+
+  const isCost = mode === 'cost';
+  const showMetrics = mode === 'cost' || mode === 'tokens';
+  const series = buildSeries(detail, days, isCost, t);
+
+  const provGroup = (id: 'claude' | 'codex') => detail?.agents.find((g) => g.key === id);
+  const cGroup = provGroup('claude');
+  const xGroup = provGroup('codex');
+
+  const provValues: Record<ProviderId, number> = {
+    claude: isCost ? (cGroup?.cost_micro ?? 0) / 1e6 : (cGroup?.tokens ?? 0),
+    codex: isCost ? (xGroup?.cost_micro ?? 0) / 1e6 : (xGroup?.tokens ?? 0),
+    antigravity: 0,
+  };
+
+  const activeSum =
+    spot === 'claude'
+      ? cGroup ?? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 }
+      : spot === 'codex'
+        ? xGroup ?? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 }
+        : spot === 'antigravity'
+          ? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 }
+          : detail?.total ?? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 };
+
+  const activeSessions =
+    spot === 'claude'
+      ? cGroup?.sessions ?? 0
+      : spot === 'codex'
+        ? xGroup?.sessions ?? 0
+        : spot === 'antigravity'
+          ? 0
+          : (detail?.agents ?? []).reduce((s, g) => s + g.sessions, 0);
+
+  const spotNames: Record<ProviderId, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+  const kicker = spot
+    ? t(isCost ? 'usage.v5.kickerCostSpot' : 'usage.v5.kickerTokensSpot', { range: rangeName, provider: spotNames[spot] })
+    : t(isCost ? 'usage.v5.kickerCost' : 'usage.v5.kickerTokens', { range: rangeName });
+
+  const costFmt = formatCost(activeSum, t);
+  const headlineVal = !detail || activeSum.tokens === 0
+    ? '—'
+    : isCost
+      ? costFmt.text
+      : fmtTok(activeSum.tokens);
+
+  const cacheHitPct = pct(activeSum.parts[3], activeSum.parts[0] + activeSum.parts[3]);
+  const savedMicro = activeSum.cache_saved_micro ?? 0;
+  const cachePill =
+    activeSum.tokens > 0
+      ? isCost
+        ? savedMicro > 0
+          ? t('usage.v5.cacheSaved', { amount: dollars(savedMicro), pct: cacheHitPct })
+          : t('usage.v5.cachePctOnly', { pct: cacheHitPct })
+        : t('usage.v5.cacheHit', { tokens: fmtTok(activeSum.parts[3]), pct: cacheHitPct })
+      : '';
+
+  const activeDaysText =
+    days === '1'
+      ? t('usage.v5.activeToday')
+      : t('usage.v5.activeDays', { n: detail?.active_days ?? 0, days: Number(days) });
+
+  const heroSub = !detail
+    ? activeDetail.state === 'loading'
+      ? t('usage.v4.loading')
+      : ''
+    : detail.total.tokens === 0
+      ? t('usage.v4.noRange')
+      : isCost
+        ? t('usage.v5.heroSubCost', { tokens: fmtTok(activeSum.tokens), active: activeDaysText, sessions: activeSessions })
+        : t('usage.v5.heroSubTokens', { cost: costFmt.text, active: activeDaysText, sessions: activeSessions });
+
+  const toggleSpot = (p: ProviderId) => setSpot((cur) => (cur === p ? null : p));
+
+  const legendProviders: { id: ProviderId; name: string; key: string }[] = [
+    { id: 'claude', name: 'Claude', key: 'claude' },
+    { id: 'codex', name: 'Codex', key: 'codex' },
+    { id: 'antigravity', name: 'Antigravity', key: 'agy' },
   ];
 
-  const rangeName = ranges.find(([d]) => d === days)![1];
-
-  // Needs 225 and D2: the page follows the mockup's rows; its title and description are the page header's.
   return (
     <section id="s-usage" aria-label={t('usage.title')} className="accounts ssec usage4">
       <PageSummary parts={[[t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]]} />
-      <div className="u4-toolbar u4-bar">
-        <Seg<Days> name="u4-range" label={t('usage.v4.range')} value={days} options={ranges} onChange={setDays} />
-        <Seg<Scope>
-          name="u4-scope"
-          label={t('usage.v4.scope')}
-          value={scope}
-          options={[
-            ['mac', t('usage.v4.scopeMac')],
-            ['nunchiro', t('usage.v4.scopeNunchiro')],
-          ]}
-          onChange={setScope}
-        />
-        <Select label={t('usage.v4.account')} value={account} onChange={setAccount}>
-          <option value="">{t('usage.v4.allAccounts')}</option>
-          {accounts.map((a) => (
-            <option key={a.key} value={a.key}>
-              {a.title} · {name(a.r)}
-            </option>
+
+      <div className="u5-mode-bar">
+        <div className="u5-seg" role="tablist" aria-label={t('usage.v5.viewAria')} data-usage-modes>
+          {(['cost', 'tokens', 'limits'] as Mode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              data-mode={m}
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+            >
+              {t(m === 'cost' ? 'usage.v5.tabCost' : m === 'tokens' ? 'usage.v5.tabTokens' : 'usage.v5.tabLimits')}
+            </button>
           ))}
-        </Select>
-        <div className="u4-refresh">
-          {updated && <span className="dim">{t('usage.v4.updated', { time: new Date(updated).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' }) })}</span>}
-          <button type="button" className="btn" aria-label={t('usage.v4.refreshAria')} disabled={resets.busy} aria-busy={resets.busy || undefined} onClick={refresh}>
-            {t('usage.v4.refresh')}
-          </button>
+        </div>
+
+        <div className="u5-mode-right">
+          {showMetrics && (
+            <>
+              <div className="u5-seg sm" role="group" aria-label={t('usage.v4.range')}>
+                {ranges.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    data-days={r.id}
+                    aria-pressed={days === r.id}
+                    title={r.full}
+                    onClick={() => setDays(r.id)}
+                  >
+                    {r.short}
+                  </button>
+                ))}
+              </div>
+              <select
+                className="u5-sel"
+                aria-label={t('usage.v4.scope')}
+                value={scope}
+                onChange={(e) => setScope(e.target.value as Scope)}
+              >
+                <option value="mac">{t('usage.v5.scopeMacShort')}</option>
+                <option value="nunchiro">{t('usage.v5.scopeNunchiroShort')}</option>
+              </select>
+            </>
+          )}
+          {(accounts.length > 2 || account !== '') && (
+            <select
+              className="u5-sel"
+              aria-label={t('usage.v4.account')}
+              value={account}
+              onChange={(e) => setAccount(e.target.value)}
+            >
+              <option value="">{t('usage.v4.allAccounts')}</option>
+              {accounts.map((a) => (
+                <option key={a.key} value={a.key}>
+                  {a.title} · {name(a.r)}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="u5-refresh">
+            {updated && (
+              <span className="u5-updated">
+                {t('usage.v4.updated', {
+                  time: new Date(updated).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' }),
+                })}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn sm"
+              aria-label={t('usage.v4.refreshAria')}
+              disabled={resets.busy}
+              aria-busy={resets.busy || undefined}
+              onClick={refresh}
+            >
+              {t('usage.v4.refresh')}
+            </button>
+          </div>
         </div>
       </div>
+
       {rows === null && !error && (
-        <p className="dim" role="status">
+        <p className="dim u5-status" role="status">
           {t('usage.loading')}
         </p>
       )}
@@ -329,61 +533,133 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
           <ErrorDetails t={t} details={allowError} />
         </div>
       )}
-      {detail?.partial && <p className="dim">{t('usage.v4.partial')}</p>}
-      <div className="u4-r1">
-        <div className="u4-col">
-          <div className="u4-group">
-            <h3>{t('usage.v4.summary')}</h3>
-            <Tiles t={t} d={detail} loading={activeDetail.state === 'loading'} />
-          </div>
-          {detail && <Mix t={t} d={detail.total} range={rangeName} />}
-          {resetsOn && <ResetLog t={t} log={resets.log} problem={resets.logProblem} />}
-        </div>
-        <div className="u4-col">
-          <div className="u4-group">
-            <h3>{t('usage.v4.limits')}</h3>
-            <div className="scard u4-lims" role="group" aria-label={t('usage.v4.limits')}>
-              {visibleAccounts.map(({ r, agent, title, key }) => (
-                <div key={key} className="lim" data-limit={key} tabIndex={-1}>
-                  <div className="who">
-                    {title} · {name(r)}
-                    <small>{t(r.session || r.weekly ? 'usage.v4.fromRecords' : 'usage.v4.noRecords')}</small>
-                    {r.link && <LinkNote t={t} link={r.link} onAllow={allow} />}
+      {detail?.partial && <p className="dim u5-status">{t('usage.v4.partial')}</p>}
+
+      {showMetrics && (
+        <div className="u5-metrics">
+          <div className="u5-card">
+            <div className="u5-hero-top">
+              <div className="u5-hero-left">
+                <div className="u5-kicker">{kicker}</div>
+                <div className="u5-headline-row">
+                  <div className="u5-headline-val" title={isCost ? costFmt.title : undefined}>
+                    {headlineVal}
                   </div>
-                  <Meter t={t} label={t('usage.v4.session')} limit={r.session} span={5 * 3600} now={now} seen={r.limits_at} />
-                  <Meter t={t} label={t('usage.v4.weekly')} limit={r.weekly} span={7 * 86_400} now={now} seen={r.limits_at} />
-                  {agent === 'codex' && resetsOn && (
-                    <ResetLineView
-                      t={t}
-                      line={resets.lines[r.id] ?? {}}
-                      onAsk={() => resets.confirm(r.id, true)}
-                      onUse={() => void resets.use(r.id)}
-                      onCancel={() => resets.confirm(r.id, false)}
-                    />
-                  )}
+                  {cachePill && <span className="u5-cache-pill">{cachePill}</span>}
                 </div>
-              ))}
-              <p className={`dim u4-note${visibleAccounts.length > 0 ? ' has-rows' : ''}`}>{t('usage.v4.paceNote')}</p>
+                {heroSub && (
+                  <div className="u5-headline-sub" role={!detail || detail.total.tokens === 0 ? 'status' : undefined}>
+                    {heroSub}
+                  </div>
+                )}
+              </div>
+
+              <ProviderSpotlight
+                t={t}
+                values={provValues}
+                isCost={isCost}
+                spot={spot}
+                onToggle={toggleSpot}
+                onClear={() => setSpot(null)}
+              />
             </div>
+
+            <div className="u5-chart-wrap">
+              <div className="u5-chart-toolbar">
+                <div className="u5-chart-legend">
+                  {legendProviders.map((p) => {
+                    const cls = spot ? (spot === p.id ? 'spotted' : 'dimmed') : '';
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`u5-leg-btn${cls ? ` ${cls}` : ''}`}
+                        data-leg-spot={p.id}
+                        aria-pressed={spot === p.id}
+                        onClick={() => toggleSpot(p.id)}
+                      >
+                        <i className={`u5-leg-dot ${p.key}${spot === p.id ? ' bright' : ''}`} />
+                        {p.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="u5-seg xs" role="tablist" aria-label={t('usage.v5.chartType')} data-chart-modes>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-chart="trend"
+                    aria-selected={chart === 'trend'}
+                    onClick={() => setChart('trend')}
+                  >
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M2 12.5 5.5 8.5 8.8 10 14 4" />
+                      <path d="M2 12.5h12" opacity=".35" />
+                    </svg>
+                    <span>{t('usage.v5.chartTrend')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-chart="bars"
+                    aria-selected={chart === 'bars'}
+                    onClick={() => setChart('bars')}
+                  >
+                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                      <rect x="2" y="8" width="2.6" height="5.5" rx=".7" opacity=".6" />
+                      <rect x="6.7" y="4" width="2.6" height="9.5" rx=".7" />
+                      <rect x="11.4" y="6.2" width="2.6" height="7.3" rx=".7" opacity=".8" />
+                    </svg>
+                    <span>{t('usage.v5.chartBars')}</span>
+                  </button>
+                </div>
+              </div>
+
+              <UsageChart t={t} series={series} days={days} isCost={isCost} chart={chart} spot={spot} />
+            </div>
+
+            <TokenMix t={t} sum={activeSum} />
           </div>
-        </div>
-      </div>
-      {detail && (
-        <div className="u4-r3">
-          <Daily t={t} d={detail} />
-          <Hours t={t} d={detail} range={rangeName} />
+
+          <UsageBreakdown
+            t={t}
+            detail={detail}
+            loading={activeDetail.state === 'loading'}
+            days={days}
+            isCost={isCost}
+            spot={spot}
+            series={series}
+            sessions={sessions}
+            dim={dim}
+            onDim={setDim}
+            gran30={gran30}
+            onGran30={setGran30}
+            worktreeRollup={worktreeRollup}
+            onWorktreeRollup={setWorktreeRollup}
+          />
         </div>
       )}
-      <Tabs t={t} tab={tab} onTab={setTab} d={detail} sessions={sessions} ownName={ownName} agentPanel={detail && <Providers t={t} d={detail} sessions={sessions} counts={counts} only={account} filtered={days !== '90' || scope !== 'mac' || !!account} />} />
-      <div className="retain">
-        <span className="ic" aria-hidden>
-          i
-        </span>
-        <div>
-          <p>{t('usage.v4.retain')}</p>
-          <p>{t('usage.v4.retain2')}</p>
-        </div>
-      </div>
+
+      {mode === 'limits' && (
+        <UsageLimits
+          t={t}
+          core={core}
+          accounts={visibleAccounts}
+          filteredByAccount={account !== ''}
+          nameOf={name}
+          now={now}
+          resetsOn={resetsOn}
+          resets={resets}
+          prefsOpen={prefsOpen}
+          onTogglePrefs={setPrefsOpen}
+          linkNote={(r) => (r.link ? <LinkNote t={t} link={r.link} onAllow={allow} /> : null)}
+          onSpotlightAgy={() => {
+            setMode('tokens');
+            setSpot('antigravity');
+          }}
+        />
+      )}
     </section>
   );
 }

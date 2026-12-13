@@ -52,6 +52,70 @@ pub struct Limit {
     pub left_pct: u8,
     pub resets_at: i64,
 }
+/// Additional model- or tier-specific rate-limit window reported by the agent (e.g. `seven_day_opus`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ExtraLimit {
+    pub key: String,
+    pub limit: Limit,
+    /// Window duration in minutes when known (e.g. `10080` for `seven_day_*`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_mins: Option<u64>,
+}
+/// Per-provider totals (tokens and list-price micro-dollars) inside one bucket or folder row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ProviderSplit {
+    pub tokens: u64,
+    pub cost_micro: u64,
+}
+impl ProviderSplit {
+    fn add(&mut self, tokens: u64, cost_micro: u64) {
+        self.tokens += tokens;
+        self.cost_micro += cost_micro;
+    }
+}
+/// Three-provider split carried by time-series buckets and project folder groups.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ProviderBreakdown {
+    pub claude: ProviderSplit,
+    pub codex: ProviderSplit,
+    pub antigravity: ProviderSplit,
+}
+impl ProviderBreakdown {
+    fn add(&mut self, agent: Agent, tokens: u64, cost_micro: u64) {
+        match agent {
+            Agent::Claude => self.claude.add(tokens, cost_micro),
+            Agent::Codex => self.codex.add(tokens, cost_micro),
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.claude.tokens == 0 && self.codex.tokens == 0 && self.antigravity.tokens == 0
+    }
+}
+/// One range-matched time bucket for Trend/Bars charts and Timeline Breakdown (`1d` hourly, `7d`/`30d` daily, `90d` weekly).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Bucket {
+    /// Bucket start Unix epoch seconds.
+    pub start: i64,
+    /// Bucket duration in seconds (`3600` for 1h, `86400` for 1d, `6*86400`/`7*86400` for 1w).
+    pub span_secs: u64,
+    /// Local hour (`0..23`) for `1d` hourly buckets; omitted for daily/weekly buckets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour: Option<u8>,
+    /// Local day number (days since 1970-01-01 in local time) of bucket start.
+    pub day: i64,
+    /// Number of local days covered (`1` for hourly/daily, `6` or `7` for weekly).
+    pub span_days: u8,
+    pub claude: ProviderSplit,
+    pub codex: ProviderSplit,
+    pub antigravity: ProviderSplit,
+}
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(rename = "UsageRow"))]
@@ -74,6 +138,9 @@ pub struct Row {
     pub session: Option<Limit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<Limit>,
+    /// Additional model- or tier-specific windows (e.g. `seven_day_opus`) still ahead of `now`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_limits: Vec<ExtraLimit>,
     /// Ticket 1036: when Claude Code last handed this account's limits to its status line (Unix seconds); the
     /// `session` and `weekly` of a Claude row come from that record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,6 +479,10 @@ fn rows_with(
                 .then(|| claude_limits(home).remove(&id))
                 .flatten();
             let ahead = |l: Option<Limit>| l.filter(|l| l.resets_at > now);
+            let extra_limits = told
+                .as_ref()
+                .map(|t| extra_ahead(&t.extra, now))
+                .unwrap_or_default();
             rows.push(Row {
                 agent,
                 id,
@@ -427,12 +498,13 @@ fn rows_with(
                 session: found
                     .session
                     .map(|l| l.1)
-                    .or(ahead(told.and_then(|t| t.session))),
+                    .or(ahead(told.as_ref().and_then(|t| t.session))),
                 weekly: found
                     .weekly
                     .map(|l| l.1)
-                    .or(ahead(told.and_then(|t| t.weekly))),
-                limits_at: told.map(|t| t.at),
+                    .or(ahead(told.as_ref().and_then(|t| t.weekly))),
+                extra_limits,
+                limits_at: told.as_ref().map(|t| t.at),
                 link,
                 unpriced_models: found.unpriced_models.into_iter().collect(),
             });
@@ -453,25 +525,35 @@ pub struct Sum {
     /// New input, output, cache write, cache read.
     pub parts: [u64; 4],
     pub cost_micro: u64,
+    /// Estimated list-price savings from cache reads vs uncached input, in micro-dollars.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub cache_saved_micro: u64,
     /// Tokens of models `PRICES` does not list (in `tokens`, not in `cost_micro`).
     pub unpriced: u64,
     pub turns: u64,
 }
 impl Sum {
+    fn event_cost_micro(e: &Event) -> Option<(u64, u64)> {
+        let p = e.model.as_deref().and_then(price_of)?;
+        let cost = e
+            .parts
+            .iter()
+            .zip(p)
+            .map(|(n, r)| n * r / 1000)
+            .sum::<u64>();
+        let saved = e.parts[3] * p[0].saturating_sub(p[3]) / 1000;
+        Some((cost, saved))
+    }
     fn add(&mut self, e: &Event) {
         self.tokens += e.tokens;
         self.turns += 1;
         for (s, n) in self.parts.iter_mut().zip(e.parts) {
             *s += n;
         }
-        match e.model.as_deref().and_then(price_of) {
-            Some(p) => {
-                self.cost_micro += e
-                    .parts
-                    .iter()
-                    .zip(p)
-                    .map(|(n, p)| n * p / 1000)
-                    .sum::<u64>()
+        match Self::event_cost_micro(e) {
+            Some((cost, saved)) => {
+                self.cost_micro += cost;
+                self.cache_saved_micro += saved;
             }
             None => self.unpriced += e.tokens,
         }
@@ -495,6 +577,9 @@ pub struct Group {
     pub account: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Per-provider token & cost breakdown within this group (used by Project stacked mini-bars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_provider: Option<ProviderBreakdown>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -508,6 +593,9 @@ pub struct Detail {
     pub daily: Vec<u64>,
     /// Tokens by local weekday and hour, Monday 00:00 first (7 x 24), over the range.
     pub hours: Vec<u64>,
+    /// Range-matched per-provider series: 24 hourly buckets (`1d`), 7/30 daily buckets (`7d`/`30d`), or 13 weekly buckets (`90d`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<Bucket>,
     pub agents: Vec<Group>,
     pub models: Vec<Group>,
     pub folders: Vec<Group>,
@@ -543,6 +631,7 @@ struct Acc {
     agent: Option<Agent>,
     account: Option<Arc<str>>,
     cwds: BTreeMap<Arc<str>, u64>,
+    by_provider: ProviderBreakdown,
 }
 /// Ticket 324: which records the Usage page counts. The default counts all of them.
 #[derive(Default)]
@@ -573,11 +662,14 @@ struct Detailer<'a> {
     days: u32,
     since: i64,
     first_day: i64,
+    /// Local hour index of `series[0]` when `days == 1`; local day of `series[0]` otherwise.
+    series_start: i64,
     offset: &'a dyn Fn(i64) -> i64,
     total: Sum,
     active: std::collections::BTreeSet<i64>,
     daily: Vec<u64>,
     hours: Vec<u64>,
+    series: Vec<Bucket>,
     tabs: [BTreeMap<Arc<str>, Acc>; 4],
     /// Each kept string once, shared by every group that names it.
     names: HashSet<Arc<str>>,
@@ -586,22 +678,102 @@ struct Detailer<'a> {
     /// A cap was hit: nothing more is read.
     full: bool,
 }
+fn init_series(now: i64, days: u32, offset: &dyn Fn(i64) -> i64) -> (i64, Vec<Bucket>) {
+    let local_now = now + offset(now);
+    let today = local_now.div_euclid(DAY);
+    if days == 1 {
+        let now_hour = local_now.div_euclid(3600);
+        let first_hour = now_hour - 23;
+        let buckets = (0..24)
+            .map(|i| {
+                let h_abs = first_hour + i;
+                let local_start = h_abs * 3600;
+                Bucket {
+                    start: local_start - offset(local_start),
+                    span_secs: 3600,
+                    hour: Some(h_abs.rem_euclid(24) as u8),
+                    day: local_start.div_euclid(DAY),
+                    span_days: 1,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        return (first_hour, buckets);
+    }
+    if days == 90 {
+        let first = today - 89;
+        let buckets = (0..13)
+            .map(|w| {
+                let day = first + w * 7;
+                let span_days: u8 = if w < 12 { 7 } else { 6 };
+                let local_start = day * DAY;
+                Bucket {
+                    start: local_start - offset(local_start),
+                    span_secs: u64::from(span_days) * DAY as u64,
+                    hour: None,
+                    day,
+                    span_days,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        return (first, buckets);
+    }
+    let count = i64::from(days);
+    let first = today - (count - 1);
+    let buckets = (0..count)
+        .map(|i| {
+            let day = first + i;
+            let local_start = day * DAY;
+            Bucket {
+                start: local_start - offset(local_start),
+                span_secs: DAY as u64,
+                hour: None,
+                day,
+                span_days: 1,
+                ..Default::default()
+            }
+        })
+        .collect();
+    (first, buckets)
+}
 impl<'a> Detailer<'a> {
     fn new(now: i64, days: u32, offset: &'a dyn Fn(i64) -> i64) -> Self {
         let today = (now + offset(now)).div_euclid(DAY);
+        let (series_start, series) = init_series(now, days, offset);
         Self {
             days,
             since: now - i64::from(days) * DAY,
             first_day: today - (GRID_DAYS - 1),
+            series_start,
             offset,
             total: Sum::default(),
             active: Default::default(),
             daily: vec![0; GRID_DAYS as usize],
             hours: vec![0; 7 * 24],
+            series,
             tabs: Default::default(),
             names: HashSet::new(),
             entries: 0,
             full: false,
+        }
+    }
+    fn add_series(&mut self, agent: Agent, local: i64, day: i64, tokens: u64, cost_micro: u64) {
+        if self.series.is_empty() {
+            return;
+        }
+        let max_i = (self.series.len() - 1) as i64;
+        let idx = if self.days == 1 {
+            (local.div_euclid(3600) - self.series_start).clamp(0, max_i) as usize
+        } else if self.days == 90 {
+            ((day - self.series_start).clamp(0, 89) / 7).clamp(0, max_i) as usize
+        } else {
+            (day - self.series_start).clamp(0, max_i) as usize
+        };
+        let b = &mut self.series[idx];
+        match agent {
+            Agent::Claude => b.claude.add(tokens, cost_micro),
+            Agent::Codex => b.codex.add(tokens, cost_micro),
         }
     }
     fn name(names: &mut HashSet<Arc<str>>, s: &str) -> Arc<str> {
@@ -644,6 +816,8 @@ impl<'a> Detailer<'a> {
             return true;
         }
         self.total.add(e);
+        let cost_micro = Sum::event_cost_micro(e).map_or(0, |(c, _)| c);
+        self.add_series(agent, local, day, e.tokens, cost_micro);
         self.active.insert(day);
         // 1970-01-01 was a Thursday: Monday is 0.
         let weekday = (day + 3).rem_euclid(7) as usize;
@@ -652,13 +826,16 @@ impl<'a> Detailer<'a> {
         let session = session.as_deref().map(|s| Self::name(names, s));
         let model = e.model.as_deref().map(|m| Self::name(names, m));
         let cwd = e.cwd.as_deref().map(|c| Self::name(names, c));
-        for (tab, key) in self.tabs.iter_mut().zip(keys) {
+        for (tab_i, (tab, key)) in self.tabs.iter_mut().zip(keys).enumerate() {
             let Some(key) = key else { continue };
             if !tab.contains_key(key) {
                 tab.insert(Self::name(names, key), Acc::default());
             }
             let g = tab.get_mut(key).expect("inserted above");
             g.sum.add(e);
+            if tab_i == 2 {
+                g.by_provider.add(agent, e.tokens, cost_micro);
+            }
             if let Some(s) = &session {
                 self.entries += usize::from(g.sessions.insert(s.clone()));
             }
@@ -709,6 +886,7 @@ impl<'a> Detailer<'a> {
                         .into_iter()
                         .max_by_key(|(_, n)| *n)
                         .map(|(c, _)| c.to_string()),
+                    by_provider: (!a.by_provider.is_empty()).then_some(a.by_provider),
                     sum: a.sum,
                 })
                 .collect()
@@ -720,6 +898,7 @@ impl<'a> Detailer<'a> {
             first_day: self.first_day,
             daily: self.daily,
             hours: self.hours,
+            series: self.series,
             agents,
             models,
             folders,
@@ -1314,9 +1493,12 @@ fn codex_limits(line: &str, now: i64) -> Option<(i64, Option<Limit>, Option<Limi
             left_pct: (100.0 - used).clamp(0.0, 100.0).round() as u8,
             resets_at,
         };
-        if w["window_minutes"].as_u64().is_some_and(|m| m <= 720) {
+        let Some(mins) = w["window_minutes"].as_u64() else {
+            continue;
+        };
+        if (1..=720).contains(&mins) {
             session = Some(limit);
-        } else {
+        } else if mins >= 7 * 24 * 60 {
             weekly = Some(limit);
         }
     }
@@ -1475,19 +1657,66 @@ fn codex(
 /// command; Nunchiro's per-session settings name `nunchiro hook statusline` as the command, which passes only
 /// `rate_limits` on as a `StatusLine` hook. Percentages and reset times only, no token: kept in memory and in
 /// `claude-limits.json` (0600) in the core's home, so the bar has the last numbers after a restart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Limit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<Limit>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Limit>,
 }
 const CLAUDE_LIMITS: &str = "claude-limits.json";
+const MAX_EXTRA_LIMITS: usize = 8;
 /// One writer at a time; a record within this many seconds of the kept one with the same numbers is not written again
 /// (a status line runs after every message).
 static TOLD: Mutex<()> = Mutex::new(());
 const TOLD_QUIET: i64 = 60;
+
+fn extra_window_mins(key: &str) -> Option<u64> {
+    if key.starts_with("seven_day") {
+        Some(7 * 24 * 60)
+    } else if key.starts_with("five_hour") {
+        Some(5 * 60)
+    } else {
+        None
+    }
+}
+fn extra_ahead(extra: &BTreeMap<String, Limit>, now: i64) -> Vec<ExtraLimit> {
+    extra
+        .iter()
+        .filter(|(_, l)| l.resets_at > now)
+        .map(|(k, l)| ExtraLimit {
+            key: k.clone(),
+            limit: *l,
+            window_mins: extra_window_mins(k),
+        })
+        .collect()
+}
+fn parse_extra_windows(limits: &Value) -> BTreeMap<String, Limit> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = limits.as_object() else {
+        return out;
+    };
+    for (k, v) in obj {
+        if out.len() >= MAX_EXTRA_LIMITS || matches!(k.as_str(), "five_hour" | "seven_day") {
+            continue;
+        }
+        if k.is_empty()
+            || k.len() > 64
+            || !k
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        {
+            continue;
+        }
+        if let Some(lim) = told_window(v) {
+            out.insert(k.clone(), lim);
+        }
+    }
+    out
+}
 
 /// Every account's record on `home`, by account id; an unreadable file is none.
 pub(crate) fn claude_limits(home: &Path) -> BTreeMap<String, Told> {
@@ -1513,11 +1742,12 @@ pub(crate) fn observe_status(
             None => return false,
         },
     };
-    let (session, weekly) = (
+    let (session, weekly, mut extra) = (
         told_window(&limits["five_hour"]),
         told_window(&limits["seven_day"]),
+        parse_extra_windows(limits),
     );
-    if session.is_none() && weekly.is_none() {
+    if session.is_none() && weekly.is_none() && extra.is_empty() {
         return false;
     }
     let Ok(_one) = TOLD.lock() else {
@@ -1526,29 +1756,40 @@ pub(crate) fn observe_status(
     let mut all = claude_limits(home);
     // A push may carry one window only; the other one stays while its reset is still ahead.
     let kept = |new: Option<Limit>, old: Option<Limit>| new.or(old.filter(|l| l.resets_at > now));
-    let before = all.get(&id).copied();
+    let before = all.get(&id).cloned();
+    if let Some(prev) = &before {
+        for (k, l) in &prev.extra {
+            if l.resets_at > now && !extra.contains_key(k) && extra.len() < MAX_EXTRA_LIMITS {
+                extra.insert(k.clone(), *l);
+            }
+        }
+    }
     let (session, weekly) = (
-        kept(session, before.and_then(|t| t.session)),
-        kept(weekly, before.and_then(|t| t.weekly)),
+        kept(session, before.as_ref().and_then(|t| t.session)),
+        kept(weekly, before.as_ref().and_then(|t| t.weekly)),
     );
     let told = Told {
         at: now,
         session,
         weekly,
+        extra,
     };
-    if all
-        .get(&id)
-        .is_some_and(|t| (t.session, t.weekly) == (session, weekly) && now - t.at < TOLD_QUIET)
-    {
+    if all.get(&id).is_some_and(|t| {
+        t.session == told.session
+            && t.weekly == told.weekly
+            && t.extra == told.extra
+            && now - t.at < TOLD_QUIET
+    }) {
         return false;
     }
+    let changed = before.as_ref().and_then(|t| t.weekly) != told.weekly;
     all.insert(id, told);
     let path = home.join(CLAUDE_LIMITS);
     if crate::store::atomic_write(&path, &serde_json::to_vec(&all).unwrap_or_default()).is_ok() {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
-    before.and_then(|t| t.weekly) != weekly
+    changed
 }
 /// `{"used_percentage": 37.5, "resets_at": 1763740800}` (epoch seconds; an ISO time is read too) as a `Limit`.
 fn told_window(w: &Value) -> Option<Limit> {

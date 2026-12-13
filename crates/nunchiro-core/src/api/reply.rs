@@ -111,6 +111,10 @@ pub enum Reply {
         account: String,
         available: u64,
         next_expires_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<crate::usage::Limit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weekly: Option<crate::usage::Limit>,
     },
     // Needs 225: a use's outcome word, and the owner's read again after it.
     CodexResetUsed {

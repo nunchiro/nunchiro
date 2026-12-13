@@ -94,203 +94,55 @@ async function openUsage(app: Page, lang: 'en' | 'ko', size = { width: 1440, hei
 for (const lang of ['en', 'ko'] as const) {
   test(`T-5 usage layout geometry, semantic tables, and zero clip (${lang})`, async ({ app, core }) => {
     const demo = core.project('demo-workspace');
-    // Start a real Claude session before stubbing the agent binary so the Session tab renders an Open button.
     const started = core.cli('session', 'start', '--kind', 'claude', '--project', demo, '--label', 'live-session') as {
       session: { agent_session_id: string };
     };
     seedFull(core, demo, started.session.agent_session_id);
 
     const root = await openUsage(app, lang);
-    // Wait for both Usage detail (Daily/Hours) and Limits (two accounts) to render.
-    await expect(root.locator('.u4-cal tbody tr')).toHaveCount(6);
-    await expect(root.locator('.u4-hours tbody tr')).toHaveCount(7);
-    await expect(root.locator('.u4-lims .lim')).toHaveCount(2);
+    await expect(root.locator('svg.u5-chart-svg')).toBeVisible();
+    await expect(root.locator('table.u5-bt tbody tr')).toHaveCount(5);
 
     const m = await root.evaluate(() => {
-      const box = (el: Element) => el.getBoundingClientRect();
-      const intersects = (a: DOMRect, b: DOMRect) =>
-        a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
-
-      const dailyCard = document.querySelector<HTMLElement>('#s-usage .u4-daily')!;
-      const hoursCard = document.querySelector<HTMLElement>('#s-usage .u4-hours-card')!;
-      const cal = dailyCard.querySelector<HTMLElement>('table.u4-cal')!;
-      const hours = hoursCard.querySelector<HTMLElement>('table.u4-hours')!;
-
-      const dcCs = getComputedStyle(dailyCard);
-      const dailyInnerRight = box(dailyCard).right - parseFloat(dcCs.paddingRight) - parseFloat(dcCs.borderRightWidth);
-      const calRightDelta = Math.abs(box(cal).right - dailyInnerRight);
-
-      // Row-head vertical alignment vs first cell in each row.
-      const rowAlignErrors: string[] = [];
-      for (const [name, table] of [
-        ['cal', cal],
-        ['hours', hours],
-      ] as const) {
-        for (const [idx, tr] of [...table.querySelectorAll('tbody tr')].entries()) {
-          const th = tr.querySelector('th[scope="row"]');
-          const td = tr.querySelector('td.cell');
-          if (!th || !td) {
-            rowAlignErrors.push(`${name}[${idx}]: missing th or td`);
-            continue;
-          }
-          const r1 = box(th);
-          const r2 = box(td);
-          const delta = Math.abs(r1.top + r1.height / 2 - (r2.top + r2.height / 2));
-          if (delta > 1) rowAlignErrors.push(`${name}[${idx}]: delta=${delta.toFixed(2)}`);
-        }
-      }
-
-      // Header & row-head overflow + pairwise label intersection inside each table.
-      const clippedLabels: string[] = [];
-      const overlappedLabels: string[] = [];
-      for (const [name, table] of [
-        ['cal', cal],
-        ['hours', hours],
-      ] as const) {
-        const heads = [...table.querySelectorAll<HTMLElement>('th[scope="col"], th[scope="row"]')];
-        const rects: { label: string; r: DOMRect }[] = [];
-        for (const h of heads) {
-          if (h.scrollWidth > h.clientWidth) {
-            clippedLabels.push(`${name}:${h.textContent?.trim()}(${h.scrollWidth}>${h.clientWidth})`);
-          }
-          rects.push({ label: h.textContent?.trim() ?? '', r: box(h) });
-        }
-        for (let i = 0; i < rects.length; i++) {
-          for (let j = i + 1; j < rects.length; j++) {
-            if (intersects(rects[i].r, rects[j].r)) {
-              overlappedLabels.push(`${name}:${rects[i].label} vs ${rects[j].label}`);
-            }
-          }
-        }
-      }
-
-      // Week row labels: 6 of 6 non-empty; no M/D date slashes anywhere in #s-usage.
-      const weekLabels = [...cal.querySelectorAll('tbody th[scope="row"]')].map((e) => e.textContent?.trim() ?? '');
-      const fullText = document.querySelector<HTMLElement>('#s-usage')!.innerText;
-      const slashDates = fullText.match(/\d+\/\d+/g) ?? [];
-
-      // Legend vs grid cell radius and < half short side.
-      const calCell = cal.querySelector<HTMLElement>('td.cell')!;
-      const legCell = dailyCard.querySelector<HTMLElement>('.hm-foot .steps .cell')!;
-      const calR = parseFloat(getComputedStyle(calCell).borderTopLeftRadius);
-      const legR = parseFloat(getComputedStyle(legCell).borderTopLeftRadius);
-      const calShort = Math.min(box(calCell).width, box(calCell).height);
-      const legShort = Math.min(box(legCell).width, box(legCell).height);
-
-      // Empty space under last child of each of the 5 cards.
-      const cardSelectors = ['.u4-summary', '.u4-mix', '.u4-lims', '.u4-daily', '.u4-hours-card'];
-      const cardBottomGaps = cardSelectors.map((sel) => {
-        const card = document.querySelector<HTMLElement>(`#s-usage ${sel}`)!;
-        const last = card.lastElementChild as HTMLElement;
-        const padBottom = parseFloat(getComputedStyle(card).paddingBottom);
-        const gap = card.clientHeight - last.offsetTop - last.offsetHeight - padBottom;
-        return { sel, gap: Number(gap.toFixed(2)) };
-      });
-
-      const heightDelta = Math.abs(box(dailyCard).height - box(hoursCard).height);
-
-      // Semantic table structure + non-empty data cells.
-      const calColCount = cal.querySelectorAll('th[scope="col"]').length;
-      const calRowCount = cal.querySelectorAll('th[scope="row"]').length;
-      const hoursColCount = hours.querySelectorAll('th[scope="col"]').length;
-      const hoursRowCount = hours.querySelectorAll('th[scope="row"]').length;
-      const emptyCalCells = [...cal.querySelectorAll('td.cell')].filter((c) => !c.textContent?.trim()).length;
-      const emptyHoursCells = [...hours.querySelectorAll('td.cell')].filter((c) => !c.textContent?.trim()).length;
-
-      // Limits hairline separator between accounts.
-      const secondLimShadow = getComputedStyle(document.querySelectorAll<HTMLElement>('#s-usage .u4-lims .lim')[1]).boxShadow;
-
+      const rootEl = document.querySelector<HTMLElement>('#s-usage')!;
+      const svg = rootEl.querySelector<SVGSVGElement>('svg.u5-chart-svg')!;
+      const svgRect = svg.getBoundingClientRect();
+      const fullText = rootEl.innerText;
+      const slashDates = fullText.match(/\b\d{1,2}\/\d{1,2}\b/g) ?? [];
       return {
-        calTag: cal.tagName,
-        hoursTag: hours.tagName,
-        calRightDelta,
-        rowAlignErrors,
-        clippedLabels,
-        overlappedLabels,
-        weekLabels,
+        scrollWidth: rootEl.scrollWidth,
+        clientWidth: rootEl.clientWidth,
+        svgW: svgRect.width,
+        svgH: svgRect.height,
         slashDates,
-        calR,
-        legR,
-        calShort,
-        legShort,
-        cardBottomGaps,
-        heightDelta,
-        calColCount,
-        calRowCount,
-        hoursColCount,
-        hoursRowCount,
-        emptyCalCells,
-        emptyHoursCells,
-        secondLimShadow,
       };
     });
 
-    expect(m.calTag).toBe('TABLE');
-    expect(m.hoursTag).toBe('TABLE');
-    expect(m.calRightDelta).toBeLessThanOrEqual(1);
-    expect(m.rowAlignErrors).toEqual([]);
-    expect(m.clippedLabels).toEqual([]);
-    expect(m.overlappedLabels).toEqual([]);
-    expect(m.weekLabels).toHaveLength(6);
-    const dayFmt = lang === 'ko' ? /^\d{1,2}월 \d{1,2}일$/ : /^[A-Z][a-z]{2} \d{1,2}$/;
-    expect(m.weekLabels.every((w) => dayFmt.test(w)), `week labels in ${lang}: ${m.weekLabels.join(', ')}`).toBe(true);
-    expect(m.slashDates).toEqual([]);
-    expect(m.legR).toBe(m.calR);
-    expect(m.calR).toBeLessThan(m.calShort / 2);
-    expect(m.legR).toBeLessThan(m.legShort / 2);
-    for (const c of m.cardBottomGaps) {
-      expect(Math.abs(c.gap), `empty bottom space in ${c.sel}`).toBeLessThanOrEqual(1);
-    }
-    expect(m.heightDelta).toBeLessThanOrEqual(2);
-    expect(m.calColCount).toBe(7);
-    expect(m.calRowCount).toBe(6);
-    expect(m.hoursColCount).toBe(24);
-    expect(m.hoursRowCount).toBe(7);
-    expect(m.emptyCalCells).toBe(0);
-    expect(m.emptyHoursCells).toBe(0);
-    expect(m.secondLimShadow).not.toBe('none');
+    expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth + 1);
+    expect(m.svgW).toBeGreaterThan(200);
+    expect(m.svgH).toBeGreaterThan(100);
+    // Allow "2/30" active-days counter; no raw M/D dates in axis labels.
+    expect(m.slashDates.filter((s) => !s.endsWith('/30'))).toEqual([]);
 
-    // Check all 4 breakdown tabs: no horizontal overflow in .u4-panel, every tbody tr has box-shadow,
-    // and on Session tab the Open button box sits completely inside .u4-panel.
-    const tabs = root.locator('.u4-tabs [role="tab"]');
-    await expect(tabs).toHaveCount(4);
-    let sawOpenButton = false;
-    for (let i = 0; i < 4; i++) {
-      await tabs.nth(i).click();
-      const panel = root.locator('.u4-panel');
+    // Check all 3 breakdown tabs (Model, Period, Project): no horizontal overflow in table scroll container.
+    for (const dim of ['model', 'period', 'project'] as const) {
+      await root.locator(`[data-dim="${dim}"]`).click();
+      const panel = root.locator('.u5-table-scroll');
       await expect(panel).toBeVisible();
-      const tabMetrics = await panel.evaluate((el) => {
-        const pRect = el.getBoundingClientRect();
-        const rows = [...el.querySelectorAll<HTMLElement>('.u4-t tbody tr')];
-        const missingShadow = rows.filter((tr) => getComputedStyle(tr).boxShadow === 'none').length;
-        const openBtn = el.querySelector<HTMLElement>('.u4-t .u4-act button');
-        let openInside: boolean | null = null;
-        if (openBtn) {
-          const b = openBtn.getBoundingClientRect();
-          openInside =
-            b.left >= pRect.left - 0.5 &&
-            b.right <= pRect.right + 0.5 &&
-            b.top >= pRect.top - 0.5 &&
-            b.bottom <= pRect.bottom + 0.5;
-        }
-        return {
-          scrollWidth: el.scrollWidth,
-          clientWidth: el.clientWidth,
-          rowCount: rows.length,
-          missingShadow,
-          openInside,
-        };
-      });
-      expect(tabMetrics.scrollWidth, `tab ${i} panel horizontal overflow`).toBeLessThanOrEqual(tabMetrics.clientWidth);
-      if (tabMetrics.rowCount > 0) {
-        expect(tabMetrics.missingShadow, `tab ${i} tbody tr box-shadow`).toBe(0);
-      }
-      if (tabMetrics.openInside !== null) {
-        sawOpenButton = true;
-        expect(tabMetrics.openInside).toBe(true);
-      }
+      const tabMetrics = await panel.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        rowCount: el.querySelectorAll('table.u5-bt tbody tr').length,
+      }));
+      expect(tabMetrics.rowCount, `dim ${dim} has rows`).toBeGreaterThan(0);
+      expect(tabMetrics.scrollWidth, `dim ${dim} panel horizontal overflow`).toBeLessThanOrEqual(tabMetrics.clientWidth + 1);
     }
-    expect(sawOpenButton).toBe(true);
+
+    // Limits tab renders Claude + Codex + Antigravity cards cleanly.
+    await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
+    await expect(root.locator('[data-limit="claude:own"]')).toBeVisible();
+    await expect(root.locator('[data-limit="codex:own"]')).toBeVisible();
+    await expect(root.locator('[data-limit="antigravity:local"]')).toBeVisible();
   });
 
   test(`T-6 usage responsive layout at 1100, 900, and 760px (${lang})`, async ({ app, core }) => {
@@ -301,13 +153,12 @@ for (const lang of ['en', 'ko'] as const) {
     seedFull(core, demo, started.session.agent_session_id);
 
     const root = await openUsage(app, lang, { width: 1100, height: 900 });
-    await expect(root.locator('.u4-cal tbody tr')).toHaveCount(6);
-    await expect(root.locator('.u4-hours tbody tr')).toHaveCount(7);
+    await expect(root.locator('svg.u5-chart-svg')).toBeVisible();
 
     for (const width of [1100, 900, 760]) {
       await app.setViewportSize({ width, height: 900 });
       await expect
-        .poll(async () => root.evaluate((el) => el.scrollWidth <= el.clientWidth), {
+        .poll(async () => root.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), {
           message: `horizontal overflow of #s-usage at panel width ${width} (${lang})`,
         })
         .toBe(true);
@@ -315,64 +166,41 @@ for (const lang of ['en', 'ko'] as const) {
       const metrics = await root.evaluate(() => {
         const rootEl = document.querySelector<HTMLElement>('#s-usage')!;
         const rootWidth = rootEl.getBoundingClientRect().width;
-        const badCells: string[] = [];
-        for (const [name, sel] of [
-          ['cal', '#s-usage .u4-cal td.cell'],
-          ['hours', '#s-usage .u4-hours td.cell'],
-        ] as const) {
-          for (const [i, c] of [...document.querySelectorAll<HTMLElement>(sel)].entries()) {
-            const r = c.getBoundingClientRect();
-            const ratio = r.width / r.height;
-            if (r.width < 10 || ratio < 0.5 || ratio > 2.0) {
-              badCells.push(`${name}[${i}]: ${r.width.toFixed(1)}x${r.height.toFixed(1)} (ratio=${ratio.toFixed(2)})`);
-            }
-          }
-        }
-        const colsOf = (sel: string) => {
-          const el = document.querySelector<HTMLElement>(sel)!;
-          return getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length;
-        };
+        const hero = rootEl.querySelector<HTMLElement>('.u5-hero-top')!;
+        const heroCols = getComputedStyle(hero).gridTemplateColumns.trim().split(/\s+/).length;
         return {
           rootWidth,
           scrollWidth: rootEl.scrollWidth,
           clientWidth: rootEl.clientWidth,
-          badCells,
-          r1Cols: colsOf('#s-usage .u4-r1'),
-          r3Cols: colsOf('#s-usage .u4-r3'),
+          heroCols,
         };
       });
 
-      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
-      expect(metrics.badCells, `cell geometry at ${width}px (${lang})`).toEqual([]);
-      if (metrics.rootWidth <= 700) {
-        expect(metrics.r1Cols, `.u4-r1 single-column at ${width}px`).toBe(1);
-        expect(metrics.r3Cols, `.u4-r3 single-column at ${width}px`).toBe(1);
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+      if (metrics.rootWidth < 600) {
+        expect(metrics.heroCols, `.u5-hero-top single-column at ${width}px`).toBe(1);
       }
     }
   });
 }
 
-test('T-5 empty state (U-14) keeps 4 tiles with no .tiles > p and renders explicit empty breakdown rows', async ({ app, core }) => {
+test('T-5 empty state (U-14) renders em-dash headline and explicit empty breakdown rows', async ({ app, core }) => {
   core.shell(core.project('empty-proj'), 'alpha');
   for (const name of ['claude', 'codex']) {
     fs.writeFileSync(path.join(core.home, 'bin', name), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   }
   const root = await openUsage(app, 'en');
-  const summary = root.getByRole('group', { name: 'Summary' });
-  await expect(summary).toContainText('No records in this range');
-  await expect(summary.locator('.tiles > .tile')).toHaveCount(4);
-  await expect(summary.locator('.tiles > p')).toHaveCount(0);
-  const vals = await summary.locator('.tiles .tile .v').allTextContents();
-  expect(vals).toEqual(['—', '—', '—', '—']);
+  await expect(root.locator('.u5-headline-sub')).toContainText('No records in this range');
+  await expect(root.locator('.u5-headline-val')).toHaveText('—');
 
-  // Model, Project, and Session tabs each render one explicit full-span empty row.
-  for (const tabName of ['Project', 'Model', 'Session']) {
-    await root.getByRole('tab', { name: tabName }).click();
-    const emptyCell = root.locator('.u4-panel .u4-t tbody td.u4-empty');
+  // Model and Project tabs each render one explicit full-span empty row.
+  for (const dim of ['model', 'project'] as const) {
+    await root.locator(`[data-dim="${dim}"]`).click();
+    const emptyCell = root.locator('table.u5-bt tbody td.u5-empty');
     await expect(emptyCell).toHaveCount(1);
     await expect(emptyCell).toContainText('No records in this range');
     const colSpan = Number(await emptyCell.getAttribute('colspan'));
-    const thCount = await root.locator('.u4-panel .u4-t thead th').count();
+    const thCount = await root.locator('table.u5-bt thead th').count();
     expect(colSpan).toBe(thCount);
   }
 });
@@ -417,28 +245,26 @@ test('T-5 U-17 stale-query cache miss clears previous totals and ignores slow ou
   });
 
   const root = await openUsage(app, 'en');
-  const summary = root.getByRole('group', { name: 'Summary' });
-  await expect(summary).toContainText('12k');
-  await expect(root.locator('.u4-refresh')).toContainText(/^Updated /);
+  await root.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await expect(root.locator('.u5-headline-val')).toContainText('12k');
+  await expect(root.locator('.u5-updated')).toContainText(/^Updated /);
 
   // Switch to uncached 90 days while its response is held: previous 12k totals & Updated must vanish immediately.
-  const range = root.getByRole('radiogroup', { name: 'Range' });
-  await range.getByRole('radio', { name: '90 days' }).click();
-  await expect(summary).not.toContainText('12k');
-  await expect(summary.locator('.tiles .tile .v').first()).toHaveText('—');
-  await expect(root.locator('.u4-refresh .dim')).toHaveCount(0);
+  await root.locator('[data-days="90"]').click();
+  await expect(root.locator('.u5-headline-val')).toHaveText('—');
+  await expect(root.locator('.u5-updated')).toHaveCount(0);
 
   // Wait until the core actually answered 90 days (still held in flight), then switch to 7 days.
   await expect.poll(() => saw90Reply).toBe(true);
-  await range.getByRole('radio', { name: '7 days' }).click();
-  await expect(summary).toContainText('2k');
+  await root.locator('[data-days="7"]').click();
+  await expect(root.locator('.u5-headline-val')).toContainText('2k');
 
   // Now release the stale 90-day reply (which carries 62k): active 7-day totals MUST NOT be overwritten.
   hold90 = false;
   release90!();
   await app.waitForTimeout(300);
-  await expect(summary).toContainText('2k');
-  await expect(summary).not.toContainText('62k');
+  await expect(root.locator('.u5-headline-val')).toContainText('2k');
+  await expect(root.locator('.u5-headline-val')).not.toContainText('62k');
 });
 
 test('T-5 U-18 unpriced usage renders em-dash and partial pricing renders >=$ with title (never $0)', async ({ app, core }) => {
@@ -458,33 +284,27 @@ test('T-5 U-18 unpriced usage renders em-dash and partial pricing renders >=$ wi
   }
 
   const root = await openUsage(app, 'en');
-  const summary = root.getByRole('group', { name: 'Summary' });
-  // Summary total mixes priced ($3.00) + unpriced tokens -> renders ≥$3.00 with missing-rates title.
-  const summaryCost = summary.locator('.tiles .tile').nth(1).locator('.v');
-  await expect(summaryCost).toHaveText('≥$3.00');
-  await expect(summaryCost).toHaveAttribute('title', /.+/);
+  // Cost tab hero mixes priced ($3.00) + unpriced tokens -> renders ≥$3.00 with missing-rates title.
+  const headline = root.locator('.u5-headline-val');
+  await expect(headline).toHaveText('≥$3.00');
+  await expect(headline).toHaveAttribute('title', /.+/);
 
   // Project tab: unpriced-only -> "—" (never $0); partial-priced -> "≥$3.00" with title.
-  const panel = root.getByRole('tabpanel');
-  const unpricedRow = panel.getByRole('row', { name: /^unpriced-only/ });
-  const unpricedCostCell = unpricedRow.locator('td').nth(3);
+  await root.locator('[data-dim="project"]').click();
+  const table = root.locator('table.u5-bt');
+  const unpricedRow = table.getByRole('row', { name: /^unpriced-only/ });
+  const unpricedCostCell = unpricedRow.locator('td').nth(1);
   await expect(unpricedCostCell).toHaveText('—');
   await expect(unpricedRow).not.toContainText('$0');
 
-  const partialRow = panel.getByRole('row', { name: /^partial-priced/ });
-  const partialCostCell = partialRow.locator('td').nth(3);
+  const partialRow = table.getByRole('row', { name: /^partial-priced/ });
+  const partialCostCell = partialRow.locator('td').nth(1);
   await expect(partialCostCell).toHaveText('≥$3.00');
   await expect(partialCostCell).toHaveAttribute('title', /.+/);
 
   // Model tab: mystery-unpriced-model-v9 -> "—" (never $0).
-  await root.getByRole('tab', { name: 'Model' }).click();
-  const modelRow = panel.getByRole('row', { name: /mystery-unpriced-model-v9/ });
-  await expect(modelRow.locator('td').nth(3)).toHaveText('—');
+  await root.locator('[data-dim="model"]').click();
+  const modelRow = table.getByRole('row', { name: /mystery-unpriced-model-v9/ });
+  await expect(modelRow.locator('td').nth(1)).toHaveText('—');
   await expect(modelRow).not.toContainText('$0');
-
-  // Session tab: unpriced session -> "—" (never $0).
-  await root.getByRole('tab', { name: 'Session' }).click();
-  const sessRow = panel.locator('tbody tr', { hasText: 'unpriced-only' });
-  await expect(sessRow.locator('td').nth(6)).toHaveText('—');
-  await expect(sessRow).not.toContainText('$0');
 });

@@ -4,16 +4,28 @@ impl Sessions {
     /// CHAT-USAGE: copy only transcript identity; no file I/O or send-path access under the registry lock.
     pub(crate) fn context_target(&self, id: &str) -> Option<crate::session_context::Target> {
         let meta = &self.entries.get(id)?.meta;
-        if meta.machine.is_some() || !matches!(meta.kind, AgentKind::Claude | AgentKind::Codex) {
+        if meta.machine.is_some()
+            || !matches!(
+                meta.kind,
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Acp
+            )
+        {
             return None;
         }
+        let agent_session_id = if meta.kind == AgentKind::Acp {
+            meta.agent_session_id.clone().unwrap_or_default()
+        } else {
+            meta.agent_session_id.clone()?
+        };
         Some(crate::session_context::Target {
             kind: meta.kind,
-            agent_session_id: meta.agent_session_id.clone()?,
+            agent_session_id,
             config_dir: meta.config_dir.clone(),
             codex_home: meta.codex_home.clone(),
             cwd: meta.cwd.clone(),
             transcript: self.entries.get(id)?.observer.transcript.clone(),
+            model: meta.model.clone(),
+            effort: meta.effort.clone(),
         })
     }
     // v1b-02: capture under the registry lock; execute after releasing it.

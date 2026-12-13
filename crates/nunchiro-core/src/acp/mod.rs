@@ -1100,6 +1100,9 @@ impl Acp {
             "config_option_update" if u["truncated"] != true => {
                 self.config(meta, &u["configOptions"]);
             }
+            "usage_update" if u["truncated"] != true => {
+                crate::session_context::observe_acp_usage(&meta.id, u);
+            }
             _ => {}
         }
     }

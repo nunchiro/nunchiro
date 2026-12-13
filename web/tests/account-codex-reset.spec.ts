@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test, codexFake } from './fixtures';
 import { icon, sidebar } from './d5b';
-import { openRow } from './accounts-rows';
 import { goPage } from './settings-nav';
 
 const DAY = 86_400;
@@ -41,24 +40,28 @@ function seed(core: Core, available = 2) {
   };
 }
 
+async function openLimitsPrefs(app: Page) {
+  await goPage(app, 'Usage');
+  await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
+  const prefs = app.locator('#s-usage details.u5-quiet-prefs');
+  await expect(prefs).toBeVisible();
+  if ((await prefs.getAttribute('open')) === null) {
+    await prefs.locator('summary').click();
+  }
+  await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
+  return app.getByRole('region', { name: 'Settings' });
+}
 async function page(app: Page) {
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
-  await goPage(app, 'Providers'); // click 2
-  await openRow(app, 'Codex'); // ticket 391: the reset blocks end the Codex card's 계정 block
-  await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
-  return app.getByRole('region', { name: 'Settings' });
+  return openLimitsPrefs(app);
 }
 // v25f: a reload keeps the Settings modal; only the page is chosen again.
 async function reopened(app: Page) {
-  await goPage(app, 'Providers');
-  await openRow(app, 'Codex');
-  await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
-  return app.getByRole('region', { name: 'Settings' });
+  return openLimitsPrefs(app);
 }
-async function toPage(app: Page, name: 'Providers' | 'Usage') {
-  await goPage(app, name);
-  if (name === 'Providers') await openRow(app, 'Codex');
+async function toPage(app: Page, _name: 'Providers' | 'Usage') {
+  await openLimitsPrefs(app);
 }
 const refreshOf = (sec: ReturnType<Page['locator']>) => sec.locator('#s-usage').getByRole('button', { name: 'Refresh usage' });
 const codexRow = (sec: ReturnType<Page['locator']>) => sec.locator('#s-usage [data-limit="codex:own"]');
@@ -159,7 +162,7 @@ test('codex_reset_agent_ask_is_a_decisions_card_allow_spends_one', async ({ app,
   await sec.getByRole('switch', { name: 'Show Codex resets' }).click();
   await expect(sec.getByRole('switch', { name: 'Show Codex resets' })).toBeChecked();
   // An agent in a Codex session asks through the Nunchiro CLI (its own session token).
-  const bin = path.join(REPO, 'target/debug/nunchiro');
+  const bin = path.join(process.env.CARGO_TARGET_DIR || path.join(REPO, 'target'), 'debug/nunchiro');
   const asks = () => `[ "$last" = app-server ] || { [ -n "$NUNCHIRO_SESSION" ] || exit 1; "${bin}" account codex-reset --reason "tests need more runs"; exec cat; }`;
   fs.writeFileSync(path.join(core.home, 'bin/codex'), codexFake(FAKE.replace('[ "$last" = app-server ] || exit 1', asks)), { mode: 0o700 });
   core.cli('session', 'start', '--kind', 'codex', '--project', core.project('demo'), '--label', 'add tests');

@@ -1665,3 +1665,86 @@ fn acp_agent_read_reply_capped_at_max_bytes() {
     // The newest are the ones kept.
     assert_eq!(rows[..], events[events.len() - rows.len()..]);
 }
+
+fn ws_ok(core: &Core, req_body: Value) -> Value {
+    use tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+    let info = core.ok(json!({"op": "window_auth"}));
+    let port = info["port"].as_u64().unwrap() as u16;
+    let token = info["token"].as_str().unwrap();
+    let mut req = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("Origin", HeaderValue::from_static("tauri://localhost"));
+    req.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        HeaderValue::from_str(&format!("nunchiro.v1, nunchiro.token.{token}")).unwrap(),
+    );
+    let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut ws = tungstenite::client(req, stream).unwrap().0;
+    ws.send(Message::Text(
+        json!({"id": 7, "request": req_body}).to_string().into(),
+    ))
+    .unwrap();
+    loop {
+        if let Message::Text(t) = ws.read().unwrap() {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if v["id"] == 7 {
+                return v["response"]["Ok"].clone();
+            }
+        }
+    }
+}
+
+#[test]
+fn acp_usage_update_sets_context_use() {
+    let core = Core::new("acpu1", FAKE);
+    let id = started(&core);
+    // Graceful fallback before any usage_update is emitted: no guessed context %.
+    let before = ws_ok(&core, json!({"op": "session_context", "id": id}));
+    assert_eq!(
+        before["type"], "unknown",
+        "expected unknown before usage_update: {before}"
+    );
+
+    core.prompt(&id, "usage:45000:200000");
+    wait_completion(&core, &id, 1);
+
+    let got = ws_ok(&core, json!({"op": "session_context", "id": id}));
+    assert_eq!(got["type"], "session_context", "{got}");
+    assert_eq!(got["used"], 45000, "{got}");
+    assert_eq!(got["window"], 200000, "{got}");
+}
+
+#[test]
+fn context_drop_on_compaction_adds_no_tokens() {
+    let core = Core::new("acpu2", FAKE);
+    let id = started(&core);
+
+    core.prompt(&id, "usage-cost:160000:200000:1.25");
+    wait_completion(&core, &id, 1);
+    let high = ws_ok(&core, json!({"op": "session_context", "id": id}));
+    assert_eq!(high["type"], "session_context", "{high}");
+    assert_eq!(high["used"], 160000, "{high}");
+
+    // Compaction drops context occupancy: ContextUse updates downward, never summed into 90d ledger.
+    core.prompt(&id, "usage:32000:200000");
+    wait_completion(&core, &id, 2);
+    let low = ws_ok(&core, json!({"op": "session_context", "id": id}));
+    assert_eq!(low["type"], "session_context", "{low}");
+    assert_eq!(low["used"], 32000, "{low}");
+    assert_eq!(low["window"], 200000, "{low}");
+
+    let detail = ws_ok(&core, json!({"op": "usage_detail", "days": 90}));
+    assert_eq!(
+        detail["detail"]["total"]["tokens"], 0,
+        "ACP usage_update must never sum into 90d ledger: {detail}"
+    );
+    assert_eq!(
+        detail["detail"]["total"]["cost_micro"], 0,
+        "ACP usage_update cost must never sum into 90d ledger: {detail}"
+    );
+}

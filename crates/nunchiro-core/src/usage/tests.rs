@@ -564,7 +564,8 @@ fn status_push_with_one_window_keeps_the_other_while_ahead() {
     let week = json!({"seven_day": {"used_percentage": 30, "resets_at": 5000}});
     observe_status(&dir, None, &both, 100);
     observe_status(&dir, None, &week, 200);
-    let t = claude_limits(&dir)["own"];
+    let map = claude_limits(&dir);
+    let t = &map["own"];
     assert_eq!(t.session.map(|l| l.left_pct), Some(90));
     assert_eq!(t.weekly.map(|l| l.left_pct), Some(70));
     // Once its reset has passed, the old window is dropped.
@@ -593,4 +594,147 @@ fn status_push_of_an_added_account_reaches_its_row() {
     let row = rows.iter().find(|r| r.id == "abcd1234").unwrap();
     assert_eq!(row.weekly.map(|l| l.left_pct), Some(70));
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn codex_weekly_window_in_primary_is_classified_by_duration_in_rollout() {
+    let r_5h = NOW + 3600;
+    let r_7d = NOW + 3 * DAY;
+    let line = format!(
+        r#"{{"timestamp":"2026-10-28T11:59:00Z","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"primary":{{"used_percent":74.0,"window_minutes":10080,"resets_at":{r_7d}}},"secondary":{{"used_percent":34.0,"window_minutes":300,"resets_at":{r_5h}}}}}}}}}"#
+    );
+    let (_, session, weekly) = codex_limits(&line, NOW).unwrap();
+    assert_eq!(
+        session,
+        Some(Limit {
+            left_pct: 66,
+            resets_at: r_5h
+        })
+    );
+    assert_eq!(
+        weekly,
+        Some(Limit {
+            left_pct: 26,
+            resets_at: r_7d
+        })
+    );
+    // Missing window_minutes must never fall back to weekly by position.
+    let no_dur = format!(
+        r#"{{"timestamp":"2026-10-28T11:59:00Z","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"secondary":{{"used_percent":50.0,"resets_at":{r_7d}}}}}}}}}"#
+    );
+    let (_, s2, w2) = codex_limits(&no_dur, NOW).unwrap();
+    assert_eq!((s2, w2), (None, None));
+}
+
+#[test]
+fn claude_extra_statusline_windows_and_omitted_5h() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("ns-told-extra-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let payload = json!({
+        "seven_day": {"used_percentage": 62, "resets_at": 5000},
+        "seven_day_opus": {"used_percentage": 28, "resets_at": 5000}
+    });
+    assert!(observe_status(&dir, None, &payload, 100));
+    let own = |a: Agent| Some(dir.join(format!("{a:?}")));
+    let rows = rows(&dir, &own, 200, &|_| 0, &mut Budget::request()).unwrap();
+    let claude = rows
+        .iter()
+        .find(|r| r.agent == Agent::Claude && r.id == "own")
+        .unwrap();
+    assert_eq!(claude.session, None, "absent 5h window must stay None");
+    assert_eq!(
+        claude.weekly,
+        Some(Limit {
+            left_pct: 38,
+            resets_at: 5000
+        })
+    );
+    assert_eq!(
+        claude.extra_limits,
+        vec![ExtraLimit {
+            key: "seven_day_opus".into(),
+            limit: Limit {
+                left_pct: 72,
+                resets_at: 5000
+            },
+            window_mins: Some(10080),
+        }]
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn detail_1d_aggregates_hourly_buckets_per_provider() {
+    let h = home("hourly1d");
+    let claude_dir = h.join("claude");
+    let codex_dir = h.join("codex");
+    fs::create_dir_all(claude_dir.join("projects/p")).unwrap();
+    fs::create_dir_all(codex_dir.join("sessions/2026")).unwrap();
+    // NOW is 2026-10-28T12:00:00Z (21:00 Seoul UTC+9). Put events at 10:15Z (19:15 local) and 11:30Z (20:30 local).
+    fs::write(
+        claude_dir.join("projects/p/a.jsonl"),
+        concat!(
+            r#"{"type":"assistant","timestamp":"2026-10-28T10:15:00Z","cwd":"/proj/app","sessionId":"s1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":500,"cache_read_input_tokens":5000}}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-10-28T11:30:00Z","cwd":"/proj/app","sessionId":"s1","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":2000,"output_tokens":0}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        codex_dir.join("sessions/2026/r.jsonl"),
+        concat!(
+            r#"{"timestamp":"2026-10-28T11:20:00Z","type":"session_meta","payload":{"id":"cx1","cwd":"/proj/app"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:20:00Z","type":"turn_context","payload":{"model":"gpt-5"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:25:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":4000},"last_token_usage":{"input_tokens":3000,"cached_input_tokens":1000,"output_tokens":1000}}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let own = |a: Agent| {
+        Some(if a == Agent::Claude {
+            claude_dir.clone()
+        } else {
+            codex_dir.clone()
+        })
+    };
+    let d = detail(
+        &h,
+        &own,
+        NOW,
+        &seoul,
+        1,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    assert_eq!(
+        d.series.len(),
+        24,
+        "1d detail must return 24 hourly buckets"
+    );
+    let sum_claude: u64 = d.series.iter().map(|b| b.claude.tokens).sum();
+    let sum_codex: u64 = d.series.iter().map(|b| b.codex.tokens).sum();
+    assert_eq!(sum_claude, 8500);
+    assert_eq!(sum_codex, 4000);
+    assert_eq!(sum_claude + sum_codex, d.total.tokens);
+    let h19 = d.series.iter().find(|b| b.hour == Some(19)).unwrap();
+    let h20 = d.series.iter().find(|b| b.hour == Some(20)).unwrap();
+    assert_eq!(h19.claude.tokens, 6500);
+    assert_eq!(h19.codex.tokens, 0);
+    assert_eq!(h20.claude.tokens, 2000);
+    assert_eq!(h20.codex.tokens, 4000);
+    assert!(
+        d.total.cache_saved_micro > 0,
+        "cache savings should be computed"
+    );
+    let folder = d.folders.iter().find(|f| f.key == "/proj/app").unwrap();
+    let bp = folder.by_provider.as_ref().expect("folder by_provider");
+    assert_eq!(bp.claude.tokens, 8500);
+    assert_eq!(bp.codex.tokens, 4000);
+    let _ = fs::remove_dir_all(&h);
 }

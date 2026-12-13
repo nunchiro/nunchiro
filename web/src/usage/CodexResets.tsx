@@ -6,7 +6,7 @@
 // the core's `codex-resets.json` (who, when, why, rule, outcome). Confirm copy lifted from Orca (MIT License, Copyright
 // (c) 2026 Lovecast Inc.; CodexSwitcherMenu.tsx "Reset Codex limits?").
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { accountName, type CoreClient } from '../api';
+import { accountName, type CoreClient, type UsageLimit } from '../api';
 import type { Key } from '../i18n';
 import { RadioCards, Reset, Row, Sec, Switch } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
@@ -15,7 +15,7 @@ import './codex-resets.css';
 import { ErrorLine, rawError } from '../errors';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
-export type ResetRead = { available: number; next_expires_at: number | null };
+export type ResetRead = { available: number; next_expires_at: number | null; session?: UsageLimit; weekly?: UsageLimit };
 /** One account's line: the last read, a use in flight or confirming, its outcome or refusal. */
 export type ResetLine = { read?: ResetRead; busy?: boolean; confirm?: boolean; outcome?: string; error?: string };
 export type ResetEntry = { at: number; account: string; own?: boolean; how: 'owner' | 'approved' | 'auto' | 'asked' | 'denied' | 'refused'; session?: string; title?: string; rule?: string; why?: string; outcome?: string };

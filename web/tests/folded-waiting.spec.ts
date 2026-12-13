@@ -94,7 +94,7 @@ for (const head of ['project', 'group'] as const) {
     // (ticket 1032) is no project head.
     if (head === 'group') await expect(app.locator('.grp[data-project] .head')).toHaveCount(0);
     for (const h of head === 'group' ? ['.pgrp .ghead'] : ['.grp[data-project] .head', '.pgrp .ghead']) {
-      await expect(app.locator(`${h} .cstrip > .sg[data-tone="o"]`)).toHaveAttribute('data-n', '1');
+      await expect(app.locator(`${h} .hbars > .hb[data-tone="need"]`)).toHaveAttribute('data-n', '1');
       await expect(app.locator(`${h} .r`)).toHaveAttribute('title', /working/);
     }
     const out = path.join(REPO, '.scratch/cf2-shots');

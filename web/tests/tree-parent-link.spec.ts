@@ -1,5 +1,6 @@
-// V2.5-30 (ticket 160, needs 145): workers fold under the session that started them, to any depth, through the row's
-// existing `↳ N` control. The links come from a real core: each child is started with its parent session's own token.
+// V2.5-30 (ticket 160, needs 145), then two levels (docs/design/tree-and-permissions.md): workers, to any depth, belong to
+// the top-level session that started them. That Lead carries a `· N` pill; the View menu's "Show running subagents in
+// sidebar" lists them under it. The links come from a real core: each child is started with its parent session's token.
 import fs from 'node:fs';
 import path from 'node:path';
 import { Core, expect, nunchiro, test } from './fixtures';
@@ -17,35 +18,38 @@ async function start(core: Core, project: string, label: string, token?: string)
   return { id, token: own };
 }
 
-const count = (app: Page, id: string) => app.locator(`.kidcount[data-kids~="${id}"]`);
-const kidRows = (app: Page, id: string) => app.locator(`.kids[data-session="${id}"] .row.kid`);
+/** A Lead row's count pill (its running children). */
+const count = (app: Page, id: string) => app.locator(`.tree button.row.wt2[data-menu-session="${id}"] .cpill`);
+const kidRows = (app: Page, id: string) => app.locator(`.tree .l2[data-owner="${id}"] button.row.wt2`);
+const rowOf = (app: Page, id: string) => app.locator(`.tree button.row.wt2[data-menu-session="${id}"]`);
+async function showKids(app: Page, on: boolean) {
+  await app.getByRole('button', { name: 'View options' }).click();
+  const item = app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' });
+  if ((await item.getAttribute('aria-checked')) !== String(on)) await item.click();
+  else await app.keyboard.press('Escape');
+}
 
-test('tree_nests_workers_under_coordinator: three levels open under the coordinator row from its fold', async ({ app, core }) => {
-  // Each in its own folder, as workers in their own worktrees are: one row per session.
+test('tree_nests_workers_under_coordinator: two levels; the coordinator counts both, the toggle lists both under it', async ({ app, core }) => {
+  // Each in its own folder, as workers in their own worktrees are.
   openQuiet(core);
   const coordinator = await start(core, core.project('orch'), 'coordinator');
   const worker = await start(core, core.project('w1'), 'worker', coordinator.token);
   const sub = await start(core, core.project('w2'), 'sub-worker', worker.token);
   await app.goto('/');
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  // Click 1 of at most 2: the coordinator row's visible, labelled fold.
-  const control = count(app, coordinator.id);
-  await expect(control).toHaveText('↳ 1');
-  await expect(control).toHaveAttribute('aria-label', /.+/);
-  await expect(kidRows(app, coordinator.id)).toHaveCount(0); // folded: nothing extra
-  await control.click();
+  // By default the children have no rows; the coordinator is a Lead whose pill counts every running descendant.
+  await expect(rowOf(app, coordinator.id)).toHaveAttribute('data-lead', '');
+  await expect(count(app, coordinator.id)).toHaveText('· 2');
+  for (const id of [worker.id, sub.id]) await expect(rowOf(app, id)).toHaveCount(0);
+  await showKids(app, true);
   const rows = kidRows(app, coordinator.id);
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toHaveAttribute('data-kid', worker.id);
-  await expect(rows.nth(0)).toHaveAttribute('data-depth', '0');
-  await expect(rows.nth(1)).toHaveAttribute('data-kid', sub.id);
-  await expect(rows.nth(1)).toHaveAttribute('data-depth', '1');
-  await expect(rows.nth(1)).toContainText('sub-worker');
-  // Each level sits further in than the one above it.
-  const [w, s] = [(await rows.nth(0).boundingBox())!, (await rows.nth(1).boundingBox())!];
-  expect(s.x).toBeGreaterThan(w.x);
-  // Folding again closes the whole subtree.
-  await control.click();
+  expect(await rows.evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.menuSession).sort())).toEqual([worker.id, sub.id].sort());
+  // Level 2 is one step in, for any depth: never a third level.
+  const [lead, w, s2] = [(await rowOf(app, coordinator.id).boundingBox())!, (await rows.nth(0).boundingBox())!, (await rows.nth(1).boundingBox())!];
+  expect(w.x).toBeGreaterThan(lead.x);
+  expect(s2.x).toBe(w.x);
+  await showKids(app, false);
   await expect(kidRows(app, coordinator.id)).toHaveCount(0);
 });
 
@@ -58,7 +62,7 @@ test('closed coordinator: its workers keep their own rows and nest under nothing
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.locator('.grp[data-project="w1"]')).toBeVisible();
   await expect(count(app, coordinator.id)).toHaveCount(0);
-  await expect(app.locator(`.row.kid[data-kid="${worker.id}"]`)).toHaveCount(0);
+  await expect(rowOf(app, worker.id)).toBeVisible(); // its own Level 1 row
 });
 
 // A fake Claude that fails once `<folder>/end` exists.
@@ -70,9 +74,10 @@ while [ ! -f end ]; do sleep 0.05; done
 exit 3
 `;
 
-// Ticket 286 r5: a worker whose agent ended reads done under its coordinator. Only a failed worker keeps its shell
-// (a clean end closes it: agent_exit_shell.rs), so the fake agent fails.
-test('ended_worker_reads_done: an ended worker with its shell kept reads done, not working, under its coordinator', async ({ app, core }) => {
+// Ticket 286 r5, then two levels: a worker whose agent ended leaves the running children (its Lead's pill and Level 2);
+// it is in Lineage's previous agents, and never comes back as a Level 1 row. Only a failed worker keeps its shell (a clean
+// end closes it: agent_exit_shell.rs), so the fake agent fails.
+test('ended_worker_reads_done: an ended worker leaves its Lead\'s pill and Level 2, and gets no row of its own', async ({ app, core }) => {
   openQuiet(core);
   fs.writeFileSync(path.join(core.home, 'bin/claude'), ENDING, { mode: 0o700 });
   const coordinator = await start(core, core.project('orch'), 'coordinator');
@@ -80,12 +85,13 @@ test('ended_worker_reads_done: an ended worker with its shell kept reads done, n
   const worker = (JSON.parse(nunchiro({ ...core.env, NUNCHIRO_TOKEN: coordinator.token }, ['session', 'start', '--kind', 'claude', '--project', folder, '--label', 'worker'])).session as { id: string }).id;
   await app.goto('/');
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  await count(app, coordinator.id).click();
-  const row = app.locator(`.row.kid[data-kid="${worker}"]`);
-  await expect(row).toBeVisible();
-  await expect(row).not.toHaveAttribute('data-state', 'done');
+  await showKids(app, true);
+  await expect(kidRows(app, coordinator.id)).toHaveCount(1);
+  await expect(count(app, coordinator.id)).toHaveText('· 1');
   fs.writeFileSync(path.join(folder, 'end'), '');
-  await expect(row).toHaveAttribute('data-state', 'done', { timeout: 15_000 });
+  await expect(kidRows(app, coordinator.id)).toHaveCount(0, { timeout: 15_000 });
+  await expect(count(app, coordinator.id)).toHaveCount(0);
+  await expect(rowOf(app, worker)).toHaveCount(0);
   const now = (core.cli('snapshot', '--json').sessions as { id: string; state: string; agent_ended?: boolean }[]).find((x) => x.id === worker);
   expect(now).toMatchObject({ state: 'running', agent_ended: true });
 });

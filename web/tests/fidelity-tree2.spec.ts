@@ -7,24 +7,17 @@ import { mockup } from './visual/mockups';
 import { seed } from './tree-seed';
 import { repo, show, trading, worktree } from './visual/compare';
 
-/** Ticket 388: a head's colour strip as "tone+count" per colour (one bar per session; red, orange, yellow, blue, grey). */
-const strip = (head: import('@playwright/test').Locator) => head.locator(':scope > .cstrip > .sg').evaluateAll((es) => es.map((e) => `${(e as HTMLElement).dataset.tone}${(e as HTMLElement).dataset.n}`).join(' '));
+/** A head's bars as "tone+count" per tone (working, needs you, failed, done; idle has no bar). */
+const strip = (head: import('@playwright/test').Locator) => head.locator(':scope > .hbars > .hb').evaluateAll((es) => es.map((e) => `${(e as HTMLElement).dataset.tone}${(e as HTMLElement).dataset.n}`).join(' '));
 
 test('cleanup_row_one_line', async ({ app, core }) => {
   await mockupTree(app, core, 'light', true, true);
   await show(app, 'light');
   const project = app.locator('.grp[data-project="nunchiro"]');
-  const summary = project.locator('.cleanup > summary');
-  await expect(summary).toContainText('Ready to clean up (2)');
-  await expect(summary.getByRole('button', { name: 'Clean up…' })).toBeVisible();
-  const metrics = await summary.evaluate((e) => {
-    const r = e.getBoundingClientRect();
-    return { height: r.height, scroll: e.scrollWidth, width: e.clientWidth };
-  });
-  expect(metrics.height).toBeLessThanOrEqual(30);
-  expect(metrics.scroll).toBeLessThanOrEqual(metrics.width + 1);
-  await expect(project.locator('.wtmerged')).toHaveCount(0);
-  await expect(project.locator('.cleanup ~ .row.wt2')).toHaveCount(0);
+  // Merged worktrees have no rows: they count in the head's green bar, whose popover offers the one clean-up.
+  await expect(project.locator('.wtmerged, .cleanup')).toHaveCount(0);
+  await project.locator('> .row.head .hbars > .hb[data-tone="done"]').click();
+  await expect(app.locator('.hpop[data-tone="done"]').getByRole('button', { name: 'Clean 2 merged' })).toBeVisible();
 });
 
 test('folded_group_shows_waiting_only', async ({ app, core }) => {
@@ -37,7 +30,7 @@ test('folded_group_shows_waiting_only', async ({ app, core }) => {
   await expect(group.locator('.more')).toHaveText('+2 waiting');
   await expect(group.locator('> .ghead .d')).toHaveText('3 projects');
   // lumen rehfix, tide sealed-read and review wait; lumen broke failed; tests and post work; four idle.
-  await expect.poll(() => strip(group.locator('> .ghead'))).toBe('r1 o3 b2 g4');
+  await expect.poll(() => strip(group.locator('> .ghead'))).toBe('work2 need3 fail1');
   await expect(group.locator('.row.wt2 .n').first()).toHaveText('lumen · broke');
   await expect(group.locator('.row.wt2 .n').nth(1)).toHaveText('lumen · rehfix');
   await expect(group.locator('.qib.al, .qib.no')).toHaveCount(0);
@@ -88,8 +81,8 @@ test('folded_group_keeps_broken_and_waiting', async ({ app, core }) => {
   await expect(group.locator('.row.wt2').nth(1)).toHaveAttribute('data-kind', 'ask');
   await expect(group.locator('.more')).toHaveText('+1 waiting');
   await expect(group.locator('.head')).toHaveCount(0);
-  await expect(group.locator('> .ghead .cstrip > .sg[data-tone="o"]')).toHaveAttribute('data-n', '2');
-  await expect(group.locator('> .ghead .cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
+  await expect(group.locator('> .ghead .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '2');
+  await expect(group.locator('> .ghead .hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
 });
 
 test('folded_group_main_broken_and_worktree_waiting', async ({ app, core }) => {
@@ -115,7 +108,7 @@ test('waiting_count_excludes_background', async ({ app, core }) => {
   const group = app.locator('.pgrp[data-group="Trading"]');
   await expect(group.locator('.row.wt2 .n')).toHaveText(['alpha · question']);
   await expect(group.locator('.more')).toHaveCount(0);
-  await expect(group.locator('> .ghead .cstrip > .sg[data-tone="o"]')).toHaveAttribute('data-n', '1');
+  await expect(group.locator('> .ghead .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '1');
 });
 
 test('background_only_has_no_waiting_rows', async ({ app, core }) => {
@@ -126,8 +119,8 @@ test('background_only_has_no_waiting_rows', async ({ app, core }) => {
   await show(app, 'light');
   await app.getByRole('button', { name: 'Collapse group Trading' }).click();
   const group = app.locator('.pgrp[data-group="Trading"]');
-  await expect(group.locator('.row.wt2, .q, .more, .cstrip > .sg[data-tone="o"]')).toHaveCount(0);
-  await expect(group.locator('.cstrip [data-tone="o"]')).toHaveCount(0);
+  await expect(group.locator('.row.wt2, .q, .more, .hbars > .hb[data-tone="need"]')).toHaveCount(0);
+  await expect(group.locator('.hbars [data-tone="need"]')).toHaveCount(0);
 });
 
 test('background_does_not_hide_failed_state', async ({ app, core }) => {
@@ -139,8 +132,8 @@ test('background_does_not_hide_failed_state', async ({ app, core }) => {
   await app.getByRole('button', { name: 'Collapse group Trading' }).click();
   const group = app.locator('.pgrp[data-group="Trading"]');
   await expect(group.locator('.row.wt2 .n')).toHaveText('alpha · broken');
-  await expect(group.locator('.cstrip > .sg[data-tone="o"]')).toHaveCount(0);
-  await expect(group.locator('.cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
+  await expect(group.locator('.hbars > .hb[data-tone="need"]')).toHaveCount(0);
+  await expect(group.locator('.hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
 });
 
 test('broken_overflow_is_not_counted_as_waiting', async ({ app, core }) => {
@@ -153,8 +146,8 @@ test('broken_overflow_is_not_counted_as_waiting', async ({ app, core }) => {
   const group = app.locator('.pgrp[data-group="Trading"]');
   await expect(group.locator('.row.wt2 .n')).toHaveText(['alpha · a', 'alpha · b']);
   await expect(group.locator('.more')).toHaveText('+1');
-  await expect(group.locator('.cstrip > .sg[data-tone="o"]')).toHaveCount(0);
-  await expect(group.locator('.cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '3');
+  await expect(group.locator('.hbars > .hb[data-tone="need"]')).toHaveCount(0);
+  await expect(group.locator('.hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '3');
 });
 
 test('cleanup_opens_tidy', async ({ app, core, browserName }) => {
@@ -162,9 +155,8 @@ test('cleanup_opens_tidy', async ({ app, core, browserName }) => {
   worktree(core, project, 'merged');
   const requests = await treeObservations(app, { merged: { pr: { number: 53, state: 'merged' } } });
   await show(app, 'light');
-  const cleanup = app.getByRole('button', { name: 'Clean up…', exact: true });
-  await expect(cleanup).toBeVisible();
-  await cleanup.click();
+  await app.locator('.grp[data-project="nunchiro"] > .row.head .hbars > .hb[data-tone="done"]').click();
+  await app.getByRole('button', { name: 'Clean 1 merged', exact: true }).click();
   await expect(app.getByRole('dialog', { name: /^Tidy ·/ })).toBeVisible();
   expect(requests.filter((r) => r.op === 'worktree' && r.operation === 'remove')).toEqual([]);
   expect(core.cli('worktree', 'list').worktrees).toHaveLength(1);
@@ -197,8 +189,8 @@ test('expanded_project_pills_and_pr', async ({ app, core }) => {
   });
   await show(app, 'light');
   const group = app.locator('.grp[data-project="nunchiro"]');
-  await expect(group.locator('> .head .cstrip > .sg[data-tone="o"]')).toHaveAttribute('data-n', '2');
-  await expect(group.locator('> .head .cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
+  await expect(group.locator('> .head .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '2');
+  await expect(group.locator('> .head .hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
   await expect(group.locator('> .head .d')).toHaveText('main');
   for (const [name, pr] of [['v2-palette', 53], ['v2-spaces', 54], ['v2-theme', 55]] as const) {
     await expect(group.locator('.row.wt2', { hasText: name }).locator('.prn')).toHaveText(`#${pr}`);
@@ -243,23 +235,23 @@ for (const section of [1, 2, 3, 5]) test(`same_data_side_by_side  section ${sect
     const width = (await target.boundingBox())!.width;
     await app.locator('.sbar.l').evaluate((e, delta) => { (e as HTMLElement).style.width = `${e.getBoundingClientRect().width + delta}px`; }, 300 - width);
     if (section === 1) {
-      await expect(target.locator('.cleanup')).toBeVisible();
+      await expect(target.locator('> .row.head .hbars > .hb[data-tone="done"]')).toBeVisible(); // the merged folders' clean-up
       await expect(target.locator('.wtmerged')).toHaveCount(0);
       await expect(target.locator('.row.wt2 .prn')).toHaveText('#53');
     }
     if (section === 2) {
-      await expect.poll(() => strip(target.locator('> .head'))).toBe('o1 b1 g3'); // one bar per session: the merged folder's session is idle
+      await expect.poll(() => strip(target.locator('> .head'))).toBe('work1 need1'); // idle sessions draw no bar
     }
     if (section === 3) {
       await expect(target.locator('.head')).toHaveCount(0);
       await expect(target.locator('.more')).toHaveText('+2 waiting');
-      await expect.poll(() => strip(target.locator('> .ghead'))).toBe('r1 o3 b2 g4');
+      await expect.poll(() => strip(target.locator('> .ghead'))).toBe('work2 need3 fail1');
     }
     if (section === 5) {
       // Same transient badge-style fixture as fidelity-tree's popped-out project test; no arrival behavior is claimed.
       await target.locator('> .head .chip').evaluate((e) => { e.textContent = '1 new'; });
       await expect(target.locator('> .head .chip')).toHaveText('1 new');
-      await expect.poll(() => strip(target.locator('> .head'))).toBe('b1 g1');
+      await expect.poll(() => strip(target.locator('> .head'))).toBe('work1');
     }
     await target.screenshot({ path: path.join(evidence, `s${section}-${scheme}-app.png`), animations: 'disabled' });
     const pane = golden.locator(scheme === 'dark' ? '.pane.dk' : '.pane.lt');
@@ -267,7 +259,7 @@ for (const section of [1, 2, 3, 5]) test(`same_data_side_by_side  section ${sect
     const pairs: [string, string, string[]][] = section === 1
       ? [['.row.run .n', '.row.run .nm', ['fontSize', 'fontWeight']]]
       : section === 2 || section === 3
-        ? [['.bar .s', '.cstrip i', ['width', 'borderRadius']], ...(section === 3 ? [['.more', '.more', ['fontSize', 'fontWeight']] as [string, string, string[]]] : [])]
+        ? section === 3 ? [['.more', '.more', ['fontSize', 'fontWeight']]] : [] // the head bars replaced the mockup's strip
         : [['.new', '.chip', ['fontSize', 'fontWeight']]]; // ticket 1041 (N118): "new N" is a quiet word, no pill (no radius, no padding)
     const measurements = [];
     for (const [mockSelector, appSelector, props] of pairs) {
@@ -279,8 +271,6 @@ for (const section of [1, 2, 3, 5]) test(`same_data_side_by_side  section ${sect
       if (appSelector === '.more' || appSelector === '.chip') expected.fontSize = '11px';
       // Ticket 1041 (mockup polish-1121 .row .n, coordinator round 2): row names are regular weight.
       if (appSelector === '.row.run .nm') expected.fontWeight = '400';
-      // Design book (tree rows): the strip's bars are the rows' 8 px state dots now.
-      if (appSelector === '.cstrip i') Object.assign(expected, { width: '8px', borderRadius: '50%' });
       const actual = await target.locator(appSelector).first().evaluate(read, props);
       measurements.push({ mockSelector, appSelector, expected, actual });
       expect(actual).toEqual(expected);

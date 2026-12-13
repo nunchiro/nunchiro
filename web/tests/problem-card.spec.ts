@@ -37,7 +37,7 @@ test('an unknown exit shows the generic card above the pane, a red dot, and a ke
   expect(b.y + b.height).toBeLessThanOrEqual(pane.y + 0.5);
   // Red in the tree (a broken row, never the orange of "your turn").
   await expect(app.locator(`button.row.wt2[data-menu-session="${old.id}"]`)).toHaveAttribute('data-kind', 'fail');
-  await expect(app.locator('.tree .cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
+  await expect(app.locator('.tree .hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
   // The keyboard reaches the fix from the session header; Enter restarts in the same folder.
   await app.locator('.shead b').click();
   const fix = band.getByRole('button', { name: 'Restart' });

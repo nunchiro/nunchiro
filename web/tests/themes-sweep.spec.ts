@@ -1343,10 +1343,10 @@ test('done popover: the sessions finished today', { tag: '@shots' }, async ({ ap
   core.shell(dir, 'keep');
   await doneEnded(core, dir, 'today-1', 'today-2');
   await openWindow(app);
-  const bars = app.locator('.grp[data-project="demo"] > .row.head button.dbar');
-  await expect(bars).toHaveAttribute('data-done-bars', '2');
+  const bars = app.locator('.grp[data-project="demo"] > .row.head .hbars > .hb[data-tone="done"]');
+  await expect(bars).toHaveAttribute('data-n', '2');
   await bars.click();
-  await expect(app.getByRole('dialog', { name: 'demo · 2 finished' }).locator('[data-done-item]')).toHaveCount(2);
+  await expect(app.getByRole('dialog', { name: 'demo · Done: 2' }).locator('.hpop-row')).toHaveCount(2);
   await both(app, 'done-popover');
 });
 

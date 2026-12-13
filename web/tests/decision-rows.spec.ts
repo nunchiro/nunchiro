@@ -334,7 +334,7 @@ test('several_pending_show_count_no_allow_all: three from one session show "3", 
   await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
   // The fake shows one prompt at a time; the proxy adds two more of the same session.
   px.patch((d) => (d.kind === 'permission' ? [d, { ...d, id: `${d.id}-2`, observed_at: (d.observed_at as number) + 1 }, { ...d, id: `${d.id}-3`, observed_at: (d.observed_at as number) + 2 }] : undefined));
-  await expect(rowOf(app, wt.a).locator('.two')).toHaveText('3');
+  await expect(rowOf(app, wt.a).locator('.rslot-t')).toHaveText('3'); // the slot shows the count of asks in place of the time
   const q = line(app, wt.a);
   await expect(q.locator('[data-act]')).toHaveCount(2); // details and peek
   await expect(q.locator('[data-act="details"]')).toBeVisible();
@@ -372,7 +372,7 @@ test('answered_elsewhere_clears_row_badge_and_strip: an answer typed in the agen
   stripOnTop(core, { below: true }); // needs 107 (ticket 180): the strip is not drawn above the composer
   const { wt } = await setup(app, core, ['a']);
   await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
-  const pill = app.locator('.grp[data-project="repo"] .row.head .cstrip > .sg[data-tone="o"]'); // ticket 388: the orange strip colour, `data-n` its count
+  const pill = app.locator('.grp[data-project="repo"] .row.head .hbars > .hb[data-tone="need"]'); // the orange head bar, `data-n` its count
   await expect(pill).toHaveAttribute('data-n', '1');
   await expect(app.locator('#waiting-strip .qcard[data-item]')).toHaveCount(1);
   // The terminal fixture: the user answers in the agent's own prompt.
@@ -388,7 +388,7 @@ test('rows_do_not_move_under_pointer_or_focus: a new decision and a reorder wait
   await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
   await app.locator('.grp[data-project="repo"] .row.head .n').hover();
   const before = await boxes(app);
-  const pill = app.locator('.grp[data-project="repo"] .row.head .cstrip > .sg[data-tone="o"]'); // ticket 388: the orange strip colour, `data-n` its count
+  const pill = app.locator('.grp[data-project="repo"] .row.head .hbars > .hb[data-tone="need"]'); // the orange head bar, `data-n` its count
   show(wt.c.cwd, 'go-c', PERMISSION('touch out-c'));
   // TREEHEAD-FREEZE (tree4 r3, owner 2026-11-02): the live count is 2 at once (the head's label), the pill the head draws waits with the head.
   await expect(app.locator('.grp[data-project="repo"] .row.head .r')).toHaveAttribute('aria-label', /2 waiting/, { timeout: 8000 });

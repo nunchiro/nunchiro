@@ -1,5 +1,6 @@
-// Ticket 388 (mock final/388.html, approved 11-10): one colour bar per session on project and group heads, no count pills,
-// a colour opens its longest-waiting session, "]" / "[" walk the urgent queue.
+// Ticket 388, then the head bars (HeadBars.tsx): project and group heads count their sessions in four bars (working, needs
+// you, failed, done; 1 is a bare bar, 2 or more add the number), no count pills; one item opens at once, two or more open a
+// list, longest waiting first; "]" / "[" walk the urgent queue.
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { seed } from './tree-seed';
@@ -36,33 +37,33 @@ async function patchSnapshots(app: Page) {
   };
 }
 
-/** Each colour of a strip: its tone, how many bars it draws and the number beside them. */
+/** Each bar of a head: its tone and the number beside it ('' for a bare bar). */
 const strip = (head: Locator) =>
-  head.locator('.cstrip .sg').evaluateAll((els) => els.map((e) => ({ tone: (e as HTMLElement).dataset.tone, bars: e.querySelectorAll('i').length, n: e.querySelector('.num')?.textContent ?? '' })));
+  head.locator(':scope > .hbars > .hb').evaluateAll((els) => els.map((e) => ({ tone: (e as HTMLElement).dataset.tone, n: e.querySelector('.hbn')?.textContent ?? '' })));
 const shells = (core: Core, project: string, ...labels: string[]) => Object.fromEntries(labels.map((l) => [l, core.shell(project, l).id as string]));
 const ago = (ms: number) => Date.now() - ms;
 
-test('strip_one_bar_per_session: three idle sessions on main are one grey bar and 3; two failed are two red bars', async ({ app, core }) => {
+test('strip_bar_rule: idle sessions draw no bar; one failed is a bare red bar, two are a red bar and 2', async ({ app, core }) => {
   const p = core.project('quiet');
   shells(core, p, 'a', 'b', 'c');
   const q = core.project('broke');
   shells(core, q, 'x', 'y');
+  const r = core.project('one');
+  shells(core, r, 'z');
   const patch = await patchSnapshots(app);
   await openWindow(app);
   patch.set('x', { failed: true });
   patch.set('y', { failed: true });
-  const quiet = app.locator('.grp[data-project="quiet"] > .row.head');
-  await expect.poll(() => strip(quiet)).toEqual([{ tone: 'g', bars: 1, n: '3' }]);
+  patch.set('z', { failed: true });
   const broke = app.locator('.grp[data-project="broke"] > .row.head');
-  await expect.poll(() => strip(broke)).toEqual([{ tone: 'r', bars: 2, n: '' }]);
-  // The hover summary names each colour with its count, and the "]" line the first urgent session.
-  await expect(broke.locator('.stip')).toContainText('2 failed');
-  await expect(broke.locator('.stip .key')).toContainText('Most urgent x');
+  await expect.poll(() => strip(broke)).toEqual([{ tone: 'fail', n: '2' }]);
+  expect(await strip(app.locator('.grp[data-project="one"] > .row.head'))).toEqual([{ tone: 'fail', n: '' }]);
+  expect(await strip(app.locator('.grp[data-project="quiet"] > .row.head'))).toEqual([]);
   // No round count badge anywhere in the tree (rule 1).
   await expect(app.locator('.tree .pill')).toHaveCount(0);
 });
 
-test('strip_group_head_counts_sessions: a group head draws every session of its projects, same colours together in order', async ({ app, core }) => {
+test('strip_group_head_counts_sessions: a group head counts every session of its projects, in the order blue, orange, red, green', async ({ app, core }) => {
   const p = core.project('one');
   const o = core.project('two');
   shells(core, p, 'w1', 'f1', 'i1');
@@ -75,14 +76,13 @@ test('strip_group_head_counts_sessions: a group head draws every session of its 
   patch.set('f1', { failed: true });
   const head = app.locator('.pgrp[data-group="Web"] > .row.ghead');
   await expect.poll(() => strip(head)).toEqual([
-    { tone: 'r', bars: 1, n: '' },
-    { tone: 'o', bars: 2, n: '' },
-    { tone: 'g', bars: 1, n: '3' },
+    { tone: 'need', n: '2' },
+    { tone: 'fail', n: '' },
   ]);
   await expect(head.locator('.pill')).toHaveCount(0);
 });
 
-test('strip_click_opens_longest_waiting: the orange chunk opens the your-turn session that waited longest, then the next', async ({ app, core }) => {
+test('strip_click_opens_longest_waiting: the orange bar lists the waiting sessions, the one that waited longest first', async ({ app, core }) => {
   const p = core.project('repo');
   const ids = shells(core, p, 'newer', 'older', 'idle');
   const patch = await patchSnapshots(app);
@@ -90,22 +90,29 @@ test('strip_click_opens_longest_waiting: the orange chunk opens the your-turn se
   patch.set('newer', { waiting: true, at: ago(60_000) });
   patch.set('older', { waiting: true, at: ago(900_000) });
   const head = app.locator('.grp[data-project="repo"] > .row.head');
-  const orange = head.locator('.sg[data-tone="o"]');
-  await expect(orange.locator('i')).toHaveCount(2);
+  const orange = head.locator('.hb[data-tone="need"]');
+  await expect(orange).toHaveAttribute('data-n', '2');
+  const list = app.getByRole('dialog', { name: /needs you/i }).locator('.hpop-row');
   await orange.click();
+  await expect(list).toHaveCount(2);
+  await expect(list.first()).toHaveAttribute('data-row', ids.older);
+  await list.first().click();
   await expect(app.locator(`.tab[data-tab="${ids.older}"]`)).toHaveAttribute('aria-selected', 'true');
   await orange.click();
+  await list.nth(1).click();
   await expect(app.locator(`.tab[data-tab="${ids.newer}"]`)).toHaveAttribute('aria-selected', 'true');
 });
 
-test('strip_click_unfolds_only_the_path: a grey colour on a folded group opens its group and project, and they fold back after', async ({ app, core }) => {
+test('strip_click_unfolds_only_the_path: a lone bar on a folded group opens its group and project, and they fold back after', async ({ app, core }) => {
   const p = core.project('inner');
   const ids = shells(core, p, 'i1');
   seed(core, { op: 'group_create', name: 'G', project: p }, { op: 'fold', key: 'group:G', folded: true });
+  const patch = await patchSnapshots(app);
   await openWindow(app);
+  patch.set('i1', { failed: true });
   const group = app.locator('.pgrp[data-group="G"]');
   await expect(group.getByRole('button', { name: 'Expand group G' })).toBeVisible();
-  await group.locator('.row.ghead .sg[data-tone="g"]').click();
+  await group.locator('.row.ghead .hb[data-tone="fail"]').click();
   await expect(group.getByRole('button', { name: 'Collapse group G' })).toBeVisible();
   await expect(app.locator(`.tab[data-tab="${ids.i1}"]`)).toHaveAttribute('aria-selected', 'true');
   // A click on the chevron the app opened folds it back; the stored fold never changed.
@@ -122,7 +129,7 @@ test('strip_bracket_walks_queue: "]" walks your turn (longest first) then failed
   patch.set('ask-old', { waiting: true, at: ago(900_000) });
   patch.set('broke', { failed: true });
   const head = app.locator('.grp[data-project="repo"] > .row.head');
-  await expect(head.locator('.sg[data-tone="r"] i')).toHaveCount(1);
+  await expect(head.locator('.hb[data-tone="fail"]')).toHaveCount(1);
   await head.locator('button.n').focus();
   const focused = () => app.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.menuSession ?? '');
   await app.keyboard.press(']');
@@ -142,7 +149,7 @@ test('strip_bracket_walks_queue: "]" walks your turn (longest first) then failed
   expect(await app.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true);
 });
 
-test('strip_limited_tone: a usage-limited session is one yellow-clock bar after orange and before stale, and not in the "]" queue', async ({ app, core }) => {
+test('strip_limited_tone: a usage-limited session counts in the orange bar (it needs you), and is not in the "]" queue', async ({ app, core }) => {
   const p = core.project('repo');
   const ids = shells(core, p, 'ask', 'lim', 'old', 'calm');
   const patch = await patchSnapshots(app);
@@ -151,66 +158,14 @@ test('strip_limited_tone: a usage-limited session is one yellow-clock bar after 
   patch.set('lim', { limited: true });
   patch.set('old', { stale: true });
   const head = app.locator('.grp[data-project="repo"] > .row.head');
-  await expect.poll(() => strip(head)).toEqual([{ tone: 'o', bars: 1, n: '' }, { tone: 'w', bars: 1, n: '' }, { tone: 'y', bars: 1, n: '' }, { tone: 'g', bars: 1, n: '' }]);
-  await expect(head.locator('.sg[data-tone="w"]')).toHaveAccessibleName('1 limited · open the longest waiting');
-  // The colour buttons carry the "]" hint as their description (the tip itself is aria-hidden).
-  await expect(head.locator('.sg[data-tone="w"]')).toHaveAccessibleDescription('] Most urgent ask');
+  await expect.poll(() => strip(head)).toEqual([{ tone: 'need', n: '2' }]);
+  await expect(head.locator('.hb[data-tone="need"]')).toHaveAccessibleName('Needs you: 2');
   await head.locator('button.n').focus();
   const focused = () => app.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.menuSession ?? '');
   await app.keyboard.press(']');
   await expect.poll(focused).toBe(ids.ask);
   await app.keyboard.press(']'); // the queue is only "ask": the limited session is never a step
   await expect.poll(focused).toBe(ids.ask);
-});
-
-// The mock's data shape (final/388.html section 1, This Mac only: a second machine needs a remote core). SHOTS_DIR=<dir> saves
-// each scene for the side-by-side with the mock's render; without it the test still checks every strip against its sessions.
-test('strip_mock_shape: every strip counts its sessions per colour, as the mock draws them', { tag: '@chromium' }, async ({ app, core }) => {
-  const add = (name: string, ...labels: string[]) => shells(core, core.project(name), ...labels);
-  add('mini-01', 'claude 3a964f', 'shell 747cf3', 'st-1', 'st-2', 'more-1', 'done-1', 'done-2');
-  add('nunchiro', 'claude a5b463', 'acp 452d64', 'done-3', 'done-4', 'done-5');
-  add('lumen', 'rehfix', 'feed-retry', 'bt-sweep', 'notes');
-  add('tide', 'sealed-read', 'w-1', 'w-2');
-  add('blog', 'b-1', 'b-2', 'b-3');
-  const at = (n: string) => core.project(n);
-  seed(core, { op: 'group_create', name: 'Trading', project: at('lumen') }, { op: 'project_move', project: at('tide'), group: 'Trading' }, { op: 'project_move', project: at('blog'), group: 'Trading' }, { op: 'fold', key: 'group:Trading', folded: true });
-  const patch = await patchSnapshots(app);
-  for (const scheme of ['dark', 'light'] as const) {
-    await app.setViewportSize({ width: 1440, height: 900 });
-    await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-    await openWindow(app);
-    for (const l of ['claude 3a964f', 'feed-retry']) patch.set(l, { failed: true });
-    for (const l of ['st-1', 'st-2']) patch.set(l, { stale: true });
-    for (const l of ['bt-sweep', 'w-1', 'w-2']) patch.set(l, { working: true });
-    for (const l of ['done-1', 'done-2', 'done-3', 'done-4', 'done-5']) patch.set(l, { state: 'closed' });
-    patch.set('rehfix', { waiting: true, at: ago(1_200_000) });
-    patch.set('sealed-read', { waiting: true, at: ago(300_000) });
-    const head = (n: string) => app.locator(`.grp[data-project="${n}"] > .row.head`);
-    const trading = app.locator('.pgrp[data-group="Trading"] > .row.ghead');
-    await expect.poll(() => strip(head('mini-01'))).toEqual([{ tone: 'r', bars: 1, n: '' }, { tone: 'y', bars: 2, n: '' }, { tone: 'g', bars: 2, n: '' }]);
-    expect(await strip(head('nunchiro'))).toEqual([{ tone: 'g', bars: 2, n: '' }]);
-    expect(await strip(trading)).toEqual([{ tone: 'r', bars: 1, n: '' }, { tone: 'o', bars: 2, n: '' }, { tone: 'b', bars: 1, n: '3' }, { tone: 'g', bars: 1, n: '4' }]);
-    await expect(app.locator('.tree .pill, .mach .cstrip')).toHaveCount(0);
-    const dir = process.env.SHOTS_DIR;
-    if (!dir) continue;
-    const side = app.locator('aside.dock.l');
-    await app.mouse.move(900, 600);
-    await side.screenshot({ path: `${dir}/1-${scheme}.png` });
-    await trading.locator('.sg[data-tone="o"]').hover();
-    await app.waitForTimeout(600);
-    await side.screenshot({ path: `${dir}/2a-hover-${scheme}.png` });
-    await trading.locator('.sg[data-tone="o"]').click();
-    await expect(head('lumen')).toBeVisible();
-    await app.waitForTimeout(200);
-    await side.screenshot({ path: `${dir}/2b-click-${scheme}.png` });
-    // A short sidebar: Trading's failed and your-turn sessions sit below the edge and gather there.
-    await app.mouse.move(900, 600);
-    await trading.locator('.chev').click();
-    await app.setViewportSize({ width: 1440, height: 360 });
-    await app.mouse.move(900, 300);
-    await expect(app.locator('.gat.bottom .gbox')).toBeVisible();
-    await side.screenshot({ path: `${dir}/3-gather-${scheme}.png` });
-  }
 });
 
 test('strip_failed_row_outside_done: a failed main-folder session keeps its own row while the finished ones leave, and its red bar reveals and marks it', async ({ app, core }) => {
@@ -230,7 +185,7 @@ test('strip_failed_row_outside_done: a failed main-folder session keeps its own 
   // Folded, the red bar opens the path to the row and marks it.
   await grp.locator('> .row.head .chev').click();
   await expect(row).toBeHidden();
-  await grp.locator('> .row.head .sg[data-tone="r"]').click();
+  await grp.locator('> .row.head .hb[data-tone="fail"]').click();
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute('data-pulse', 'r');
   await expect(app.locator(`.tab[data-tab="${ids.gh}"]`)).toHaveAttribute('aria-selected', 'true');

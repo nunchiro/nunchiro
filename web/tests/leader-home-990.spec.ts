@@ -63,8 +63,8 @@ test('home_group (990 d8): Home teammates sit in a Home group above the projects
   await expect.poll(() => sessions(core).find((s) => s.teammate === 'mate-inbox' && s.state === 'running')?.id ?? '').not.toBe('');
   const seat = sessions(core).find((s) => s.teammate === 'mate-inbox')!;
   await expect(app.locator(`.tab[data-tab="${seat.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  // Since #67 the design book gives an idle row its word and age ("idle · <1m"), where "not running" stood.
-  await expect(group.locator('.home-mate[data-mate="mate-inbox"] .tm')).toHaveText(/^idle · /);
+  // The row grammar: an idle row's slot is its age and the idle mark, where "not running" stood.
+  await expect(group.locator('.home-mate[data-mate="mate-inbox"] .rslot')).toHaveAttribute('data-mark', 'idle');
   await expect(group.locator('.home-mate[data-mate="mate-inbox"] .row.wt2')).toHaveAttribute('data-kind', 'idle');
   await expect(app.locator('.shead .dim').first()).toContainText('Assistants · claude');
   await expect(app.locator('.shead .dim').first()).not.toContainText('main');

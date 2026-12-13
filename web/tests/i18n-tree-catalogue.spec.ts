@@ -3,8 +3,6 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { type Key } from '../src/i18n';
 import { EN, makeT } from './i18n-tables';
 
@@ -346,15 +344,6 @@ test('fallback_per_string: a ko table with one new key shows it in Korean; any o
   expect(t('dialog.discard.action')).toBe('Discard and remove');
 });
 
-test('fallback_per_string (surface): CleanupLine renders the Korean key and keeps the English one', async () => {
-  const { CleanupLine } = await import('../src/tree/RowIcon');
-  const t = makeT('ko', 'en-US', { en: EN, ko: { 'tree.cleanup.summary': '정리할 항목 ({n})' } });
-  const items = [{ key: 'a', name: 'v1a-62', state: { kind: 'gone' as const, tone: 'idle' as const, tip: ['Folder gone'] as [string] } }];
-  const html = renderToStaticMarkup(createElement(CleanupLine, { items, open: false, onToggle: () => {}, onCleanUp: () => {}, t }));
-  expect(html).toContain('정리할 항목 (1)');
-  expect(html).toContain('Clean up…');
-});
-
 test('plural_pairs: every .one key has its .other, and both take {n}', () => {
   const keys = Object.keys(EN).filter(mine);
   for (const k of keys.filter((x) => x.endsWith('.one'))) {
@@ -379,7 +368,14 @@ test('no_catalogue_collision: new keys start with tree., dialog. or projects.new
 
 // The per-row "Merged - remove" button went with the TREEROWS fold (needs 92); ticket 167's no_key_dropped baseline keeps its two keys.
 // Ticket 388 took the head count pills out; their two keys stay for the same baseline.
-const RETIRED = ['tree.mergedRemove', 'tree.mergedRemoveLabel', 'tree.pillWaiting', 'tree.pillFailed'];
+// The two-level tree (docs/design/tree-and-permissions.md) took out the colour strip and its edge pills, the `↳ N` fold, the
+// clean-up line, the lead's "N need you" pill and the crew rows; their keys stay for the same baseline.
+const RETIRED = [
+  'tree.mergedRemove', 'tree.mergedRemoveLabel', 'tree.pillWaiting', 'tree.pillFailed',
+  'tree.strip.open', 'tree.strip.next', 'tree.strip.above', 'tree.strip.below', 'tree.strip.scrollUp', 'tree.strip.scrollDown',
+  'tree.subagents.count', 'tree.subagents.expand', 'tree.subagents.collapse', 'tree.subagents.open',
+  'tree.cleanup.summary', 'tree.cleanup.action', 'tree.needYou', 'tree.workers.badge', 'tree.workers.more', 'tree.workers.moreIdle',
+];
 
 test('every_new_key_is_used: each key appears in an Own file, directly or as a plural base', () => {
   const used = [...OWN, 'tree/strip.tsx', 'tree.ts', 'chrome/commands.ts'].map(read).join('\n'); // tree.ts: ticket 701 moved the age and tip keys there; commands.ts: 1063's Clear finished

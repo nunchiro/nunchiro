@@ -78,7 +78,7 @@ test('coordinator_nudge_and_time: with no coordinator the tree offers one; with 
   await app.locator('.tree').evaluate((el) => ((el as HTMLElement).style.width = '190px'));
   const row = app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`);
   await expect(row.locator('.coord-flag')).toBeVisible();
-  const tm = row.locator('.tm').first();
+  const tm = row.locator('.rslot').first(); // the row's `[time] [mark]` slot
   expect(await tm.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });
 

@@ -1,0 +1,149 @@
+// A project head's four status bars (docs/design/tree-and-permissions.md): working, needs you, failed, done, in that
+// order. Each counts every seat of the project, the children the sidebar hides included, so a child that waits or fails
+// always reaches its head. 0 draws nothing, 1 a bare bar, 2 or more the bar and its number. One working, waiting or
+// failed item jumps to its session; more, and any done item, open a popover in the shared row grammar.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { sessionName } from '../sessionNames';
+import type { Session } from '../types';
+import { BAR_TONES, barOrder, barTone, sessionSlot, type BarTone } from './marks';
+import { RowSlot } from './RowIcon';
+import type { T } from './state';
+
+const WORD: Record<BarTone, 'treeView.bar.work' | 'treeView.bar.need' | 'treeView.bar.fail' | 'treeView.bar.done'> = { work: 'treeView.bar.work', need: 'treeView.bar.need', fail: 'treeView.bar.fail', done: 'treeView.bar.done' };
+
+export interface HeadBarsProps {
+  /** Every seat of the block, hidden children included. */
+  sessions: Session[];
+  /** Finished sessions of today (Level 1 only; a finished child is in Lineage's history). */
+  done: Session[];
+  /** Merged or gone worktrees waiting for a clean; they count as done and `Clean N merged` takes them. */
+  merged: number;
+  /** Child → its owning Lead's id: a popover row of a child sits under its Lead. */
+  owners: ReadonlyMap<string, string>;
+  /** Live children of a Level 1 session, for the Lead's `· N` in the working popover. */
+  kidsOf: (id: string) => number;
+  /** Expanded: the bars dim so the rows below lead. */
+  dim: boolean;
+  name: string;
+  onJump: (s: Session, tone: BarTone) => void;
+  onClean?: () => void;
+  onHistory?: () => void;
+  t: T;
+}
+
+export function HeadBars(p: HeadBarsProps) {
+  const [pop, setPop] = useState<{ tone: BarTone; anchor: HTMLButtonElement } | null>(null);
+  const lists = new Map<BarTone, Session[]>(BAR_TONES.map((tone) => [tone, tone === 'done' ? p.done : p.sessions.filter((s) => barTone(s) === tone)]));
+  const count = (tone: BarTone) => lists.get(tone)!.length + (tone === 'done' ? p.merged : 0);
+  return (
+    <span className="hbars" data-hint-quiet data-dim={p.dim || undefined}>
+      {BAR_TONES.filter((tone) => count(tone) > 0).map((tone) => {
+        const n = count(tone);
+        const list = lists.get(tone)!;
+        const popover = tone === 'done' || n > 1;
+        return (
+          <button
+            key={tone}
+            type="button"
+            className="hb"
+            data-tone={tone}
+            data-n={n}
+            data-ids={list.map((s) => s.id).join(' ')}
+            aria-label={p.t(WORD[tone], { n })}
+            title={p.t(WORD[tone], { n })}
+            aria-haspopup={popover ? 'dialog' : undefined}
+            aria-expanded={popover ? pop?.tone === tone : undefined}
+            onPointerDown={(e) => e.stopPropagation()} // not a project drag
+            onClick={(e) => (e.stopPropagation(), popover ? setPop(pop?.tone === tone ? null : { tone, anchor: e.currentTarget }) : p.onJump(list[0], tone))}
+          >
+            <i aria-hidden />
+            {n > 1 && <span className="hbn">{n}</span>}
+          </button>
+        );
+      })}
+      {pop && <BarPop {...p} tone={pop.tone} anchor={pop.anchor} list={lists.get(pop.tone)!} onClose={(back) => (setPop(null), back && pop.anchor.focus())} />}
+    </span>
+  );
+}
+
+type Row = { s: Session; child: boolean; lead?: true };
+
+/** Children under their Lead: a Lead that is not in the list itself heads its children as a quiet row. */
+function grouped(list: Session[], owners: ReadonlyMap<string, string>, all: Session[]): Row[] {
+  const rows: Row[] = [];
+  const placed = new Set<string>();
+  for (const s of list) {
+    if (placed.has(s.id)) continue;
+    const owner = owners.get(s.id);
+    if (!owner) {
+      rows.push({ s, child: false });
+      placed.add(s.id);
+    } else if (!placed.has(owner)) {
+      const lead = all.find((x) => x.id === owner);
+      if (lead) rows.push(list.includes(lead) ? { s: lead, child: false } : { s: lead, child: false, lead: true });
+      placed.add(owner);
+    }
+    if (owner) {
+      for (const k of list.filter((x) => owners.get(x.id) === owner && !placed.has(x.id))) (rows.push({ s: k, child: true }), placed.add(k.id));
+    }
+  }
+  return rows;
+}
+
+function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: BarTone; anchor: HTMLElement; list: Session[]; onClose: (back: boolean) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: 0, top: 0 });
+  useLayoutEffect(() => {
+    const r = anchor.getBoundingClientRect();
+    const w = box.current?.offsetWidth ?? 0;
+    setAt({ left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)), top: r.bottom + 4 });
+    box.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [anchor]);
+  useEffect(() => {
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node) && onClose(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), onClose(true));
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', esc, true);
+    return () => (document.removeEventListener('pointerdown', away, true), document.removeEventListener('keydown', esc, true));
+  }, [anchor, onClose]);
+  const now = Date.now();
+  // Working and done list Level 1 rows only: a Lead carries its count pill, its finished children are in Lineage.
+  const level1 = tone === 'work' || tone === 'done';
+  const shown = tone === 'done' ? [...list].sort((a, b) => (b.ended_at ?? b.closed_at ?? 0) - (a.ended_at ?? a.closed_at ?? 0)) : barOrder(tone, list);
+  const rows: Row[] = level1 ? [...new Map(shown.map((s) => [p.owners.get(s.id) ?? s.id, s])).keys()].map((id) => ({ s: p.sessions.find((x) => x.id === id) ?? shown.find((x) => x.id === id)!, child: false })) : grouped(shown, p.owners, p.sessions);
+  const head = p.t('treeView.pop.head', { name: p.name, what: p.t(WORD[tone], { n: list.length + (tone === 'done' ? p.merged : 0) }) });
+  return createPortal(
+    <div ref={box} className="hpop glass" role="dialog" aria-label={head} style={{ left: at.left, top: at.top }} data-tone={tone}>
+      <div className="hpop-h">{head}</div>
+      {rows.map(({ s, child, lead }) => {
+        const slot = sessionSlot(s, now);
+        const kids = tone === 'work' && !child ? p.kidsOf(s.id) : 0;
+        return (
+          <button key={s.id} type="button" className="hpop-row" data-row={s.id} data-menu="treerow" data-menu-session={s.id} data-menu-title={sessionName(s)} data-child={child || undefined} data-lead-group={lead || undefined} data-mark={lead ? undefined : slot.mark} onClick={() => (onClose(false), p.onJump(s, tone))}>
+            <span className="hpop-n">
+              <span className="hpop-nm">{sessionName(s)}</span>
+              {kids > 0 && <span className="cpill">· {kids}</span>}
+            </span>
+            {!lead && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} t={p.t} />}
+          </button>
+        );
+      })}
+      {tone === 'done' && (
+        <div className="hpop-ft">
+          {p.merged > 0 && p.onClean && (
+            <button type="button" className="btn sm hpop-clean" onClick={() => (onClose(false), p.onClean!())}>
+              {p.t('treeView.clean', { n: p.merged })}
+            </button>
+          )}
+          {p.onHistory && (
+            <button type="button" className="hpop-more" onClick={() => (onClose(false), p.onHistory!())}>
+              {p.t('history.viewAll')} →
+            </button>
+          )}
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
+}

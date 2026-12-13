@@ -41,11 +41,11 @@ test('limit_band_resume_and_row_state: a live limited session shows its band and
   const resume = band.getByRole('button', { name: /^Resume at / });
   await expect(resume).toBeVisible();
   await expect(band.getByRole('button', { name: 'Switch agent' })).toBeVisible();
-  // The tree row: the yellow clock with "Limit", its reset in the tip; the tab dot and the session header say limited.
+  // The tree row: the needs-you mark (a limit waits on you), its reset in the label; the tab dot and the session header say limited.
   const row = app.locator('.row.wt2[data-kind="limit"]');
   await expect(row).toHaveCount(1);
   await expect(row).toHaveClass(/\bwarn\b/);
-  await expect(row).toContainText('Limit');
+  await expect(row).toHaveAttribute('data-mark', 'need');
   await expect(row).toHaveAttribute('aria-label', new RegExp(`Usage limit · resets ${resets}`));
   await expect(app.locator(`.tab[data-tab="${session.id}"] .tdot`)).toHaveAttribute('data-s', 'limited');
   await expect(app.locator('.shead .dim').first()).toContainText('claude · limited');

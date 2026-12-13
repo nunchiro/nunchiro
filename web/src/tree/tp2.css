@@ -1,0 +1,482 @@
+/* The sidebar's shared row grammar (docs/design/tree-and-permissions.md, design book v0.5): a left status bar by state
+   (urgent 3.5, working 2.5 with a static bottom streamline, calm 2), or a Lead's face with a 1.5 px ring; the provider
+   mark; the name with its count and machine pills; the tabular slot (rowmark.css). Four header bars, the bars' popover,
+   the View menu and the machine filter. Static: nothing here animates. Marks take the light tokens, words the text
+   tokens (never --faint on text). */
+@import './rowmark.css';
+
+.tree .row.wt2:not(.sub) {
+  padding-left: var(--sp-8);
+  gap: var(--sp-6);
+  overflow: hidden;
+}
+.tree .row.wt2 > .rslot {
+  margin-left: auto;
+  font-size: var(--fs-11);
+}
+.tree .row.wt2::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--sp-4);
+  bottom: var(--sp-4);
+  width: 0;
+  border-radius: 0 var(--r-2) var(--r-2) 0;
+}
+.tree .row.wt2[data-mark='need']::before {
+  width: var(--bar-urgent);
+  background: var(--light-you);
+}
+.tree .row.wt2[data-mark='fail']::before {
+  width: var(--bar-urgent);
+  background: var(--light-bad);
+}
+.tree .row.wt2[data-mark='fail'] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--light-bad) 11%, transparent), transparent 55%);
+}
+.tree .row.wt2[data-mark='work']::before {
+  width: var(--bar-work);
+  background: var(--light-run);
+}
+/* The working row's bottom streamline: a static line, not a progress bar. */
+.tree .row.wt2[data-mark='work']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 32%;
+  bottom: 0;
+  height: var(--streamline-h);
+  background: linear-gradient(90deg, var(--light-run), transparent);
+  opacity: 0.85;
+}
+.tree .row.wt2[data-mark='done']::before {
+  width: var(--bar-calm);
+  background: var(--light-done);
+}
+.tree .row.wt2:is([data-mark='idle'], [data-mark='old'])::before {
+  width: var(--bar-calm);
+  background: var(--line);
+}
+.tree .row.wt2[data-mark='old'] .nm {
+  color: var(--muted);
+}
+/* The provider mark, before the name; muted, the state is the bar's. */
+.tree .row.wt2 > .pm {
+  flex: none;
+  display: inline-flex;
+  width: var(--status-mark);
+  justify-content: center;
+  color: var(--muted);
+}
+.tree .row.wt2 > .pm .agent-logo.claude {
+  color: var(--tool-skill);
+}
+/* A Lead: its face in place of the bar; its ring carries the state, bubbled from its children. */
+.tree .row.wt2[data-lead] .nm {
+  font-weight: 650;
+}
+.lface {
+  flex: none;
+  display: inline-flex;
+  border-radius: var(--r-pill);
+}
+.lface .face {
+  --s: calc(var(--sp-12) + var(--sp-6));
+}
+.lface .face .f-pip {
+  display: none;
+}
+.lface[data-ring='need'] {
+  outline: var(--streamline-h) solid var(--light-you);
+}
+.lface[data-ring='fail'] {
+  outline: var(--streamline-h) solid var(--light-bad);
+}
+.lface[data-ring='work'] {
+  outline: var(--streamline-h) solid var(--light-run);
+}
+.lface[data-ring='done'] {
+  outline: var(--streamline-h) solid var(--light-done);
+}
+.tree .row.wt2[data-pinned] .nm {
+  color: var(--muted);
+}
+.pinm {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+/* The count pill: part of the name cluster, never the right column. Orange text keeps the card fill under it. */
+.cpill {
+  flex: none;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--fs-10);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.cpill[data-tone='need'] {
+  border-color: var(--light-you);
+  color: var(--you-text);
+}
+.cpill[data-tone='fail'] {
+  border-color: var(--light-bad);
+  color: var(--bad-text);
+}
+/* The pill's press: a transparent button laid over the drawn pill (a button cannot hold a button). */
+.cpill-hit {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  cursor: pointer;
+}
+.cpill-hit:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.tree .row.wt2 .mach-pill {
+  flex: none;
+  padding: 0 var(--sp-4);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--fs-10);
+}
+/* Level 2 (the View menu's toggle on): running children under their Lead, one step in, with a guide line. */
+.tree .l2 {
+  margin: var(--sp-2) 0 var(--sp-2) var(--sp-12);
+  padding-left: var(--sp-8);
+  border-left: 1px solid var(--line);
+}
+
+/* The head's four bars: working, needs you, failed, done. Dim while the project is open, full when folded. */
+.hbars {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-left: auto;
+  flex: none;
+}
+.hbars[data-dim] {
+  opacity: 0.4;
+}
+.hb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: var(--sp-12);
+  height: calc(var(--sp-12) + var(--sp-6));
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  font-family: var(--font-code);
+  font-size: var(--fs-11);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.hb:hover,
+.hb[aria-expanded='true'] {
+  background: var(--tint-2);
+}
+/* Each bar answers the pointer over at least 24 x 24 (WCAG 2.5.8) while its glyph stays small; where two bars' areas meet,
+   the glyphs sit above the areas, so a bar's own glyph always opens that bar. */
+.hb {
+  position: relative;
+}
+.hb::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, var(--hit));
+  height: var(--hit);
+  transform: translate(-50%, -50%);
+}
+.hb > * {
+  position: relative;
+  z-index: 1;
+}
+.hb > i {
+  width: var(--bar-work);
+  height: var(--sp-12);
+  border-radius: var(--r-2);
+}
+.hb[data-tone='work'] {
+  color: var(--text);
+}
+.hb[data-tone='work'] > i {
+  background: var(--light-run);
+}
+.hb[data-tone='need'] {
+  color: var(--you-text);
+}
+.hb[data-tone='need'] > i {
+  background: var(--light-you);
+}
+.hb[data-tone='fail'] {
+  color: var(--bad-text);
+}
+.hb[data-tone='fail'] > i {
+  background: var(--light-bad);
+}
+.hb[data-tone='done'] {
+  color: var(--ok-text);
+}
+.hb[data-tone='done'] > i {
+  background: var(--light-done);
+}
+/* A folded head with a waiting or failed seat inside: a quiet wash from the left. */
+.tree .row.head[data-wash='need'] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--light-you) 13%, transparent), transparent 72%);
+}
+.tree .row.head[data-wash='fail'] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--light-bad) 11%, transparent), transparent 72%);
+}
+
+/* The bars' popover: rows in the shared grammar, children one step in under their Lead. */
+.hpop {
+  position: fixed;
+  z-index: 60;
+  min-width: 240px;
+  max-width: 320px;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+.hpop-h {
+  padding: var(--sp-4) var(--sp-6);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--muted);
+}
+.hpop-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  min-height: calc(var(--sp-12) * 2 + var(--sp-4));
+  padding: 0 var(--sp-6) 0 var(--sp-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+}
+.hpop-row:is(:hover, :focus-visible) {
+  background: var(--tint-1);
+}
+.hpop-row[data-child] {
+  margin-left: var(--sp-12);
+  width: calc(100% - var(--sp-12));
+}
+.hpop-row[data-lead-group] .hpop-nm {
+  color: var(--muted);
+}
+.hpop-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--sp-4);
+  bottom: var(--sp-4);
+  width: 0;
+}
+.hpop-row[data-mark='need']::before {
+  width: var(--bar-urgent);
+  background: var(--light-you);
+}
+.hpop-row[data-mark='fail']::before {
+  width: var(--bar-urgent);
+  background: var(--light-bad);
+}
+.hpop-row[data-mark='work']::before {
+  width: var(--bar-work);
+  background: var(--light-run);
+}
+.hpop-row[data-mark='done']::before {
+  width: var(--bar-calm);
+  background: var(--light-done);
+}
+.hpop-n {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  flex: 1;
+}
+.hpop-nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hpop-row > .rslot {
+  font-size: var(--fs-11);
+}
+.hpop-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  margin-top: var(--sp-4);
+  padding: var(--sp-4) var(--sp-6) var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+.hpop-more {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+
+/* The top row's view controls. */
+.tvmenu {
+  position: relative;
+  display: inline-flex;
+}
+.tvbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--sp-12) * 2);
+  height: calc(var(--sp-12) * 2);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+.tvbtn:hover {
+  color: var(--text);
+  background: var(--tint-2);
+}
+.mfilter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mfdot {
+  width: var(--sp-6);
+  height: var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--light-you);
+}
+.tvpop {
+  position: absolute;
+  top: calc(100% + var(--sp-4));
+  right: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+.tvmenu:has(> .mfilter) > .tvpop {
+  left: 0;
+  right: auto;
+}
+.tvitem {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-4) var(--sp-6);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tvitem:is(:hover, :focus-visible) {
+  background: var(--tint-1);
+}
+.tvcheck {
+  width: var(--sp-12);
+  flex: none;
+  color: var(--accent);
+}
+.tvcap {
+  padding: var(--sp-6) var(--sp-6) var(--sp-2);
+  font-size: var(--fs-10);
+  font-weight: 650;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.tvname {
+  font-family: var(--font-code);
+}
+.tvtag {
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  font-size: var(--fs-10);
+  color: var(--muted);
+}
+.tvload {
+  margin-left: auto;
+  padding-left: var(--sp-12);
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+/* The note when a filter hides projects, and the machine band of `Group by: Machine` (a band, not an indent). */
+.mnote {
+  margin: var(--sp-4) var(--sp-8);
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.mnote .btn {
+  margin-left: var(--sp-4);
+}
+.tree .mach {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+/* TREEHEAD (c): while the head's tools show, they sit left of the bars, as they did left of the old strip. */
+.tree .row.head:is(:hover, :focus-within) > .hbars {
+  order: 3;
+}
+/* With the machine filter the top row's controls can be wider than the sidebar (ko "모두 펼치기" was cut): they wrap
+   to a second line, right-aligned, instead of running past the edge. */
+.dock.l > .ph .r {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: var(--sp-2);
+  max-width: 100%;
+}

@@ -126,7 +126,7 @@ async function failShell(app: Page, label: string) {
   });
 }
 
-test('strip_colours_open_longest_waiting: the orange colour opens the longest-waiting session, the red one the failed one; neither folds the head', async ({ app, core }) => {
+test('strip_colours_open_longest_waiting: the orange bar lists the waiting sessions longest first, the red one opens the failed one; neither folds the head', async ({ app, core }) => {
   const p = core.project('nunchiro');
   const ask = ['a', 'b'].map((t) => core.agent(p, `agent-${t}`, `go-${t}`).id);
   const broken = core.shell(p, 'broken').id;
@@ -137,15 +137,17 @@ test('strip_colours_open_longest_waiting: the orange colour opens the longest-wa
   await expect(grp.locator('.q')).toHaveCount(1, { timeout: 10_000 });
   await new Promise((r) => setTimeout(r, 400));
   arrive(p, 'go-b');
-  const you = grp.locator('.head .cstrip > .sg[data-tone="o"]');
-  const bad = grp.locator('.head .cstrip > .sg[data-tone="r"]');
+  const you = grp.locator('.head .hbars > .hb[data-tone="need"]');
+  const bad = grp.locator('.head .hbars > .hb[data-tone="fail"]');
+  const first = app.getByRole('dialog', { name: /needs you/i }).locator('.hpop-row').first();
   await expect(you).toHaveAttribute('data-n', '2');
-  await expect(you).toHaveAccessibleName('2 needs you · open the longest waiting');
-  await expect(bad).toHaveAccessibleName('1 failed · open the longest waiting');
+  await expect(you).toHaveAccessibleName('Needs you: 2');
+  await expect(bad).toHaveAccessibleName('Failed: 1');
   const chev = grp.getByRole('button', { name: 'Collapse nunchiro', exact: true });
   await expect(chev).toHaveAttribute('aria-expanded', 'true');
 
   await you.click();
+  await first.click();
   await expect(app.locator(`.tab[data-tab="${ask[0]}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(chev).toHaveAttribute('aria-expanded', 'true');
 
@@ -153,8 +155,10 @@ test('strip_colours_open_longest_waiting: the orange colour opens the longest-wa
   await expect(app.locator(`.tab[data-tab="${broken}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(chev).toHaveAttribute('aria-expanded', 'true');
 
-  // Keyboard: Enter on a colour does the same as a click (a new colour starts from its longest waiting again).
+  // Keyboard: Enter on a bar does the same as a click; the list takes focus, longest waiting first.
   await you.focus();
+  await app.keyboard.press('Enter');
+  await expect(first).toBeFocused();
   await app.keyboard.press('Enter');
   await expect(app.locator(`.tab[data-tab="${ask[0]}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(grp.locator('.head .r')).toHaveAttribute('role', 'group');
@@ -165,7 +169,7 @@ test('strip_colours_open_longest_waiting: the orange colour opens the longest-wa
   expect(await grp.locator('.head button button').count()).toBe(0);
 });
 
-test('strip_colour_answers_nothing: opening a session from the strip sends no answer', async ({ app, core }) => {
+test('strip_colour_answers_nothing: opening a session from a head bar sends no answer', async ({ app, core }) => {
   const p = core.project('nunchiro');
   core.agent(p, 'agent-a', 'go-a');
   const sent: string[] = [];
@@ -174,7 +178,7 @@ test('strip_colour_answers_nothing: opening a session from the strip sends no an
   arrive(p, 'go-a');
   const grp = grpOf(app, 'nunchiro');
   await expect(grp.locator('.q')).toHaveCount(1, { timeout: 10_000 });
-  await grp.locator('.head .cstrip > .sg[data-tone="o"]').click();
+  await grp.locator('.head .hbars > .hb[data-tone="need"]').click(); // one waiting: it opens at once
   await new Promise((r) => setTimeout(r, 300));
   expect(sent).toEqual([]);
 });

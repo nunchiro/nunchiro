@@ -11,9 +11,9 @@ test('walk10_korean_window_names: split shell, About version, tab dot and tree g
   await app.goto('/'); // not openWindow: its Connected check is English
   const tab = app.locator(`.tab[data-tab="${agent.id}"]`);
   await tab.click();
-  // D4: screen-reader names of the tab's status dot and the tree's machine and project groups.
+  // D4: screen-reader names of the tab's status dot and the tree's project groups (one Mac draws no machine group).
   await expect(tab.locator('.tdot')).toHaveAttribute('aria-label', /^[^a-z]+$/);
-  await expect(app.getByRole('group', { name: '이 Mac' })).toBeVisible();
+  await expect(app.getByRole('group', { name: '이 Mac' })).toHaveCount(0);
   await expect(app.locator('.grp[data-project][role="group"]').first()).toHaveAttribute('aria-label', /^demo: [^a-z]+$/);
   // D2: a shell opened by a split is the catalogue's untitled terminal, not "split shell 1".
   await app.keyboard.press('Meta+KeyK');

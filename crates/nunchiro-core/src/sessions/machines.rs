@@ -621,9 +621,13 @@ impl Sessions {
         if let crate::machines::meta::MetaTarget::Alias { alias } = &target {
             crate::machines::valid_alias(alias)?;
             let aliases = self.remote_aliases(crate::machines::known(&self.home)?);
+            let v2 = crate::machines::policy::load_v2(&self.home)?;
             let known_ro = role_note.is_none()
                 && max_workers.is_none()
-                && crate::machines::policy::is_read_only(&self.home, alias)?;
+                && v2
+                    .machines
+                    .get(alias)
+                    .is_some_and(|e| e.read_only.is_some());
             if !known_ro && !aliases.iter().any(|a| a == alias) {
                 return Err(format!("unknown machine {alias}"));
             }

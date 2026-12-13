@@ -1190,12 +1190,12 @@ fn build_status(
         channel,
         access,
         projects,
-        role_note: entry.and_then(|e| e.policy.role_note.clone()).or(m.role_note),
-        max_workers: if is_ro {
-            None
-        } else {
-            entry.and_then(|e| e.policy.max_workers).or(m.max_workers)
-        },
+        role_note: entry
+            .and_then(|e| e.policy.role_note.clone())
+            .or(m.role_note),
+        max_workers: (!is_ro)
+            .then(|| entry.and_then(|e| e.policy.max_workers).or(m.max_workers))
+            .flatten(),
         active_workers,
         health,
         policy,

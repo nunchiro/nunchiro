@@ -1289,35 +1289,33 @@ fn display_name_set_clear_persists_across_reopen_and_rejects_bad_input() {
 
     let v2 = load_v2(h.path()).unwrap();
     assert_eq!(
-        v2.machines.get("studio").and_then(|e| e.display_name.as_deref()),
+        v2.machines
+            .get("studio")
+            .and_then(|e| e.display_name.as_deref()),
         Some("Build Mac")
     );
     assert_eq!(
-        v2.machines.get("robox").and_then(|e| e.display_name.as_deref()),
+        v2.machines
+            .get("robox")
+            .and_then(|e| e.display_name.as_deref()),
         Some("Watcher")
     );
 
     // 2. Reopen core and verify MachineList exposes display_name on local + peers.
     let reopened = Sessions::open(h.path()).unwrap();
     let Reply::Machines {
-        machines,
-        local,
-        ..
+        machines, local, ..
     } = machines::list_cached(&reopened, None).unwrap()
     else {
         panic!("expected Reply::Machines");
     };
     let local_json = serde_json::to_value(local.unwrap()).unwrap();
     assert_eq!(local_json["display_name"], "Home Studio");
-    let studio_json = serde_json::to_value(
-        machines.iter().find(|m| m.machine == "studio").unwrap(),
-    )
-    .unwrap();
+    let studio_json =
+        serde_json::to_value(machines.iter().find(|m| m.machine == "studio").unwrap()).unwrap();
     assert_eq!(studio_json["policy"]["display_name"], "Build Mac");
-    let robox_json = serde_json::to_value(
-        machines.iter().find(|m| m.machine == "robox").unwrap(),
-    )
-    .unwrap();
+    let robox_json =
+        serde_json::to_value(machines.iter().find(|m| m.machine == "robox").unwrap()).unwrap();
     assert_eq!(robox_json["policy"]["display_name"], "Watcher");
 
     // 3. Clearing with empty string, whitespace, and null removes display_name cleanly.
@@ -1386,10 +1384,8 @@ fn display_name_set_clear_persists_across_reopen_and_rejects_bad_input() {
     };
     let l2_json = serde_json::to_value(l2.unwrap()).unwrap();
     assert!(l2_json.get("display_name").is_none());
-    let st2_json = serde_json::to_value(
-        m2.iter().find(|m| m.machine == "studio").unwrap(),
-    )
-    .unwrap();
+    let st2_json =
+        serde_json::to_value(m2.iter().find(|m| m.machine == "studio").unwrap()).unwrap();
     assert!(st2_json["policy"].get("display_name").is_none());
     drop(s2_guard);
 
@@ -1449,4 +1445,32 @@ fn display_name_set_clear_persists_across_reopen_and_rejects_bad_input() {
     .unwrap_err();
     assert!(err.contains("invalid machine metadata"), "{err}");
     fs::write(&v2_path, saved_bytes).unwrap();
+}
+
+#[test]
+fn peer_display_name_reads_entry_only_and_rejects_peer_policy_display_name() {
+    let mut v2 = MetaFileV2::new();
+    v2.machines.insert(
+        "studio".into(),
+        MachineEntry {
+            display_name: None,
+            policy: MachinePolicy {
+                display_name: Some("Stale Policy Name".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+
+    let (dn, pol) = v2.status_display_and_policy("studio");
+    assert_eq!(dn, None);
+    assert_eq!(pol.unwrap().display_name, None);
+
+    v2.machines.get_mut("studio").unwrap().display_name = Some("Canonical".into());
+    let (dn2, pol2) = v2.status_display_and_policy("studio");
+    assert_eq!(dn2.as_deref(), Some("Canonical"));
+    assert_eq!(pol2.unwrap().display_name.as_deref(), Some("Canonical"));
+
+    let h = TempHome::new("pol-peer-dn");
+    assert!(save_v2(h.path(), &v2).is_err());
 }

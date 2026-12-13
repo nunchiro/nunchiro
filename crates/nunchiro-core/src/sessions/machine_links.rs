@@ -654,8 +654,11 @@ fn ensure_known_target(s: &Sessions, home: &Path, target: &meta::MetaTarget) -> 
     if let meta::MetaTarget::Alias { alias } = target {
         valid_alias(alias)?;
         let v2 = policy::load_v2(home)?;
-        let listed =
-            v2.is_read_only(alias) || s.remote_aliases(known(home)?).iter().any(|a| a == alias);
+        let listed = v2
+            .machines
+            .get(alias)
+            .is_some_and(|e| e.read_only.is_some())
+            || s.remote_aliases(known(home)?).iter().any(|a| a == alias);
         if !listed {
             return Err(format!("unknown machine {alias}"));
         }

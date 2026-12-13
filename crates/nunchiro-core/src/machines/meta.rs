@@ -243,6 +243,9 @@ pub fn set_fields(
         }
         MetaTarget::Alias { alias } => {
             super::valid_alias(alias)?;
+            if !file.machines.contains_key(alias) && file.is_read_only(alias) {
+                return Err(format!("unknown machine {alias}"));
+            }
             let entry = file.machines.entry(alias.clone()).or_default();
             entry.policy.display_name = None;
             (

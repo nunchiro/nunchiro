@@ -1,0 +1,1 @@
+- Upgraded the Settings > Machines Map view with a dot-grid interactive canvas, drag-pan and Ctrl/Meta+wheel zoom, floating `−` / `+` / `Fit` controls, a bottom-left status legend, curved SVG bezier link edges with transport cues, per-node link-out counts and `+` quick-link buttons, and a shared `Find a machine` search input across Map and List views.

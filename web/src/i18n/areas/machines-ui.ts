@@ -185,6 +185,18 @@ declare module '../index' {
     'machineUi.onAt': true;
     'machineUi.runsHere': true;
     'machineUi.phoneReach': true;
+    'machineUi.findMachine': true;
+    'machineUi.mapZoom': true;
+    'machineUi.zoomOut': true;
+    'machineUi.zoomIn': true;
+    'machineUi.zoomFit': true;
+    'machineUi.zoomFitHint': true;
+    'machineUi.legend': true;
+    'machineUi.legend.link': true;
+    'machineUi.linksOut.none': true;
+    'machineUi.linksOut.one': true;
+    'machineUi.linksOut.many': true;
+    'machineUi.quickLink': true;
   }
 }
 
@@ -372,6 +384,18 @@ export const en = {
   'machineUi.onAt': 'On {machine} · {path}',
   'machineUi.runsHere': 'Runs on {machine}',
   'machineUi.phoneReach': 'A phone reaches your other machines through this Mac. A Read only machine stays Read only on the phone.',
+  'machineUi.findMachine': 'Find a machine',
+  'machineUi.mapZoom': 'Map zoom',
+  'machineUi.zoomOut': 'Zoom out',
+  'machineUi.zoomIn': 'Zoom in',
+  'machineUi.zoomFit': 'Fit',
+  'machineUi.zoomFitHint': 'Reset zoom to 100% and center',
+  'machineUi.legend': 'Map legend',
+  'machineUi.legend.link': 'Link',
+  'machineUi.linksOut.none': 'No links out',
+  'machineUi.linksOut.one': '1 link out',
+  'machineUi.linksOut.many': '{n} links out',
+  'machineUi.quickLink': 'Link {name}',
 };
 
 export const ko = {
@@ -558,6 +582,18 @@ export const ko = {
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine}에서 실행',
   'machineUi.phoneReach': '휴대폰은 이 Mac을 통해 다른 머신에 접근합니다. 읽기 전용 머신은 휴대폰에서도 읽기 전용입니다.',
+  'machineUi.findMachine': '머신 찾기',
+  'machineUi.mapZoom': '지도 확대/축소',
+  'machineUi.zoomOut': '축소',
+  'machineUi.zoomIn': '확대',
+  'machineUi.zoomFit': '맞춤',
+  'machineUi.zoomFitHint': '100%로 재설정하고 가운데로 맞추기',
+  'machineUi.legend': '지도 범례',
+  'machineUi.legend.link': '연결',
+  'machineUi.linksOut.none': '나가는 연결 없음',
+  'machineUi.linksOut.one': '나가는 연결 1개',
+  'machineUi.linksOut.many': '나가는 연결 {n}개',
+  'machineUi.quickLink': '{name} 연결',
 };
 
 export const ja = {
@@ -744,6 +780,18 @@ export const ja = {
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine} で実行',
   'machineUi.phoneReach': 'スマートフォンはこの Mac を通じて他のマシンに届きます。読み取り専用のマシンはスマートフォンでも読み取り専用のままです。',
+  'machineUi.findMachine': 'マシンを探す',
+  'machineUi.mapZoom': 'マップのズーム',
+  'machineUi.zoomOut': '縮小',
+  'machineUi.zoomIn': '拡大',
+  'machineUi.zoomFit': '全体表示',
+  'machineUi.zoomFitHint': '100%に戻して中央に配置',
+  'machineUi.legend': 'マップの凡例',
+  'machineUi.legend.link': 'リンク',
+  'machineUi.linksOut.none': '送信リンクなし',
+  'machineUi.linksOut.one': '送信リンク 1 件',
+  'machineUi.linksOut.many': '送信リンク {n} 件',
+  'machineUi.quickLink': '{name}をリンク',
 };
 
 export const zhHans = {
@@ -930,6 +978,18 @@ export const zhHans = {
   'machineUi.onAt': '位于 {machine} · {path}',
   'machineUi.runsHere': '运行在 {machine}',
   'machineUi.phoneReach': '手机通过这台 Mac 访问你的其他机器。只读机器在手机上仍为只读。',
+  'machineUi.findMachine': '查找机器',
+  'machineUi.mapZoom': '地图缩放',
+  'machineUi.zoomOut': '缩小',
+  'machineUi.zoomIn': '放大',
+  'machineUi.zoomFit': '适应',
+  'machineUi.zoomFitHint': '重置缩放为 100% 并居中',
+  'machineUi.legend': '地图图例',
+  'machineUi.legend.link': '连接',
+  'machineUi.linksOut.none': '无向外连接',
+  'machineUi.linksOut.one': '1 个向外连接',
+  'machineUi.linksOut.many': '{n} 个向外连接',
+  'machineUi.quickLink': '连接 {name}',
 };
 
 export const zhHant = {
@@ -1116,6 +1176,18 @@ export const zhHant = {
   'machineUi.onAt': '位於 {machine} · {path}',
   'machineUi.runsHere': '執行於 {machine}',
   'machineUi.phoneReach': '手機透過這台 Mac 存取你的其他機器。唯讀機器在手機上仍為唯讀。',
+  'machineUi.findMachine': '尋找機器',
+  'machineUi.mapZoom': '地圖縮放',
+  'machineUi.zoomOut': '縮小',
+  'machineUi.zoomIn': '放大',
+  'machineUi.zoomFit': '符合',
+  'machineUi.zoomFitHint': '重置縮放為 100% 並置中',
+  'machineUi.legend': '地圖圖例',
+  'machineUi.legend.link': '連結',
+  'machineUi.linksOut.none': '無向外連結',
+  'machineUi.linksOut.one': '1 個向外連結',
+  'machineUi.linksOut.many': '{n} 個向外連結',
+  'machineUi.quickLink': '連結 {name}',
 };
 
 export const es = {
@@ -1302,6 +1374,18 @@ export const es = {
   'machineUi.onAt': 'En {machine} · {path}',
   'machineUi.runsHere': 'Se ejecuta en {machine}',
   'machineUi.phoneReach': 'Un teléfono llega a tus otras máquinas a través de este Mac. Una máquina de solo lectura sigue siendo de solo lectura en el teléfono.',
+  'machineUi.findMachine': 'Buscar una máquina',
+  'machineUi.mapZoom': 'Zoom del mapa',
+  'machineUi.zoomOut': 'Alejar',
+  'machineUi.zoomIn': 'Acercar',
+  'machineUi.zoomFit': 'Ajustar',
+  'machineUi.zoomFitHint': 'Restablecer el zoom al 100% y centrar',
+  'machineUi.legend': 'Leyenda del mapa',
+  'machineUi.legend.link': 'Enlace',
+  'machineUi.linksOut.none': 'Sin enlaces salientes',
+  'machineUi.linksOut.one': '1 enlace saliente',
+  'machineUi.linksOut.many': '{n} enlaces salientes',
+  'machineUi.quickLink': 'Vincular {name}',
 };
 
 export const fr = {
@@ -1488,6 +1572,18 @@ export const fr = {
   'machineUi.onAt': 'Sur {machine} · {path}',
   'machineUi.runsHere': 'S’exécute sur {machine}',
   'machineUi.phoneReach': 'Un téléphone atteint vos autres machines via ce Mac. Une machine en lecture seule reste en lecture seule sur le téléphone.',
+  'machineUi.findMachine': 'Rechercher une machine',
+  'machineUi.mapZoom': 'Zoom de la carte',
+  'machineUi.zoomOut': 'Zoom arrière',
+  'machineUi.zoomIn': 'Zoom avant',
+  'machineUi.zoomFit': 'Adapter',
+  'machineUi.zoomFitHint': 'Réinitialiser le zoom à 100 % et centrer',
+  'machineUi.legend': 'Légende de la carte',
+  'machineUi.legend.link': 'Lien',
+  'machineUi.linksOut.none': 'Aucun lien sortant',
+  'machineUi.linksOut.one': '1 lien sortant',
+  'machineUi.linksOut.many': '{n} liens sortants',
+  'machineUi.quickLink': 'Lier {name}',
 };
 
 export const pt = {
@@ -1674,4 +1770,16 @@ export const pt = {
   'machineUi.onAt': 'Em {machine} · {path}',
   'machineUi.runsHere': 'Roda em {machine}',
   'machineUi.phoneReach': 'Um telefone alcança suas outras máquinas por meio deste Mac. Uma máquina somente leitura continua somente leitura no telefone.',
+  'machineUi.findMachine': 'Encontrar uma máquina',
+  'machineUi.mapZoom': 'Zoom do mapa',
+  'machineUi.zoomOut': 'Diminuir zoom',
+  'machineUi.zoomIn': 'Aumentar zoom',
+  'machineUi.zoomFit': 'Enquadrar',
+  'machineUi.zoomFitHint': 'Redefinir o zoom para 100% e centralizar',
+  'machineUi.legend': 'Legenda do mapa',
+  'machineUi.legend.link': 'Link',
+  'machineUi.linksOut.none': 'Nenhum link de saída',
+  'machineUi.linksOut.one': '1 link de saída',
+  'machineUi.linksOut.many': '{n} links de saída',
+  'machineUi.quickLink': 'Vincular {name}',
 };

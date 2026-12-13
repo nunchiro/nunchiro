@@ -41,6 +41,8 @@ type Device = 'laptop' | 'desktop' | 'server';
  *  reports, then its OS (a Mac with no other sign draws as a desktop, anything else as a server). */
 export function deviceOf(m: FleetMachine): Device {
   const name = `${m.name} ${m.alias ?? ''}`.toLowerCase();
+  // The desktop Macs go first: `Mac Pro` would otherwise match the laptop's `pro`.
+  if (/\bmac[\s_-]*(mini|studio|pro)\b|imac/.test(name)) return 'desktop';
   if (/macbook|\bair\b|\bpro\b|laptop/.test(name)) return 'laptop';
   if (/\bmini\b|studio|imac|desktop/.test(name)) return 'desktop';
   const form = m.health?.machine.form;
@@ -121,6 +123,29 @@ const isTailscaleHost = (host?: string | null): boolean => {
 const transportCue = (link?: LinkView, host?: string | null) =>
   link?.transport?.toLowerCase() === 'tailscale' || isTailscaleHost(host) ? 'Tailscale' : 'SSH';
 
+/** The link line's state: the connection only, never the machine's work. A `connecting` or `reconnecting` channel is not
+ *  `online` yet, so it is read before `online`. */
+const connOf = (m: FleetMachine): 'connected' | 'reconnecting' | 'offline' =>
+  m.updating || m.channel?.state === 'connecting' || m.channel?.state === 'reconnecting' ? 'reconnecting' : m.online ? 'connected' : 'offline';
+const SLOW_MS = 250;
+
+/** The capsule on the line: transport and latency while connected, else the state. It never prints `m.error`, which can
+ *  hold an address or a path. */
+function Transport({ t, m, cue }: { t: T; m: FleetMachine; cue: string }) {
+  const conn = connOf(m);
+  const ms = m.channel?.latency_ms;
+  return (
+    <span className="mach-edge-transport">
+      {conn === 'offline' ? t('machineUi.state.offline') : conn === 'reconnecting' ? t(m.updating ? 'machineUi.edge.updating' : 'machineUi.edge.reconnecting') : (
+        <>
+          {cue}
+          {ms != null && Number.isFinite(ms) && ms >= 0 && <> · <span className={`mach-edge-lat${ms >= SLOW_MS ? ' slow' : ''}`}>{Math.round(ms)}ms</span></>}
+        </>
+      )}
+    </span>
+  );
+}
+
 type EdgeGeom = { w: number; h: number; sx: number; sy: number; ex: number; ey: number; c1x: number; c2x: number };
 const makeGeom = (w: number, h: number, sx: number, sy: number, ex: number, ey: number): EdgeGeom => {
   const dx = ex - sx;
@@ -194,8 +219,9 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
   );
 }
 
-/** Curved SVG bezier link from This Mac to a peer: liveness by stroke style, transport cue + clickable access chip,
- *  hollow arrowhead and eye glyph for `Read only`, amber outline for `Full access`, and `Updating access` while in flight. */
+/** Curved SVG bezier link from This Mac to a peer: connection health by stroke style, transport capsule + clickable access
+ *  chip, hollow arrowhead and eye glyph for `Read only`, amber outline for `Full access`, and `Updating access` while in
+ *  flight. */
 function Edge({ t, m, link, host, geom, onEdit, setRef }: {
   t: T;
   m: FleetMachine;
@@ -206,19 +232,18 @@ function Edge({ t, m, link, host, geom, onEdit, setRef }: {
   setRef: (el: HTMLSpanElement | null) => void;
 }) {
   const access = link?.access ?? m.access;
-  const live = !m.online ? 'offline' : m.active > 0 ? 'inuse' : 'standby';
   const word = m.updating ? t('machineUi.updatingAccess') : accessLabel(t, access);
   const cue = transportCue(link, host);
   const pathD = `M ${geom.sx} ${geom.sy} C ${geom.c1x} ${geom.sy}, ${geom.c2x} ${geom.ey}, ${geom.ex} ${geom.ey}`;
   const arrowD = `M ${geom.ex - 1} ${geom.ey - 4.5} L ${geom.ex + 7} ${geom.ey} L ${geom.ex - 1} ${geom.ey + 4.5} Z`;
   return (
-    <span ref={setRef} className={`mach-edge ${live}${access === 'read-only' ? ' read' : ''}${access === 'full-access' ? ' full' : ''}${m.updating ? ' upd' : ''}`} data-edge={m.id}>
+    <span ref={setRef} className={`mach-edge ${connOf(m)}${m.error ? ' error' : ''}${access === 'read-only' ? ' read' : ''}${access === 'full-access' ? ' full' : ''}${m.updating ? ' upd' : ''}`} data-edge={m.id}>
       <svg className="mach-edge-svg" width={geom.w} height={geom.h} viewBox={`0 0 ${geom.w} ${geom.h}`} aria-hidden="true" focusable="false">
         <path className="mach-edge-path" d={pathD} />
         <path className="mach-edge-arrow" d={arrowD} />
       </svg>
       <span className="mach-edge-mid">
-        <span className="mach-edge-transport">{cue}</span>
+        <Transport t={t} m={m} cue={cue} />
         <button type="button" className="mach-achip" aria-label={t('machineUi.edgeLabel', { from: t('machinesAccess.thisMac'), to: m.name, access: word })} onClick={onEdit}>
           {!m.updating && <StrokeIcon name={access === 'read-only' ? 'eye' : 'usage'} size={12} />}
           {word}
@@ -437,12 +462,12 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
       <div className="mach-map-bar">
         <div className="mach-legend" role="list" aria-label={t('machineUi.legend')}>
           <span className="mach-leg-item" role="listitem">
-            <svg className="mach-leg-sw mach-leg-sw-inuse" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
-            {t('machineUi.state.inUse')}
+            <svg className="mach-leg-sw mach-leg-sw-connected" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+            {t('machineUi.legend.connected')}
           </span>
           <span className="mach-leg-item" role="listitem">
-            <svg className="mach-leg-sw mach-leg-sw-standby" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
-            {t('machineUi.state.standby')}
+            <svg className="mach-leg-sw mach-leg-sw-reconnecting" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+            {t('machineUi.legend.reconnecting')}
           </span>
           <span className="mach-leg-item" role="listitem">
             <svg className="mach-leg-sw mach-leg-sw-offline" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>

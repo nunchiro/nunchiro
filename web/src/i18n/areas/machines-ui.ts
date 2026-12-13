@@ -192,6 +192,10 @@ declare module '../index' {
     'machineUi.zoomFitHint': true;
     'machineUi.legend': true;
     'machineUi.legend.link': true;
+    'machineUi.legend.connected': true;
+    'machineUi.legend.reconnecting': true;
+    'machineUi.edge.reconnecting': true;
+    'machineUi.edge.updating': true;
     'machineUi.linksOut.none': true;
     'machineUi.linksOut.one': true;
     'machineUi.linksOut.many': true;
@@ -392,6 +396,10 @@ export const en = {
   'machineUi.zoomFitHint': 'Fit all machines in view',
   'machineUi.legend': 'Map legend',
   'machineUi.legend.link': 'Link',
+  'machineUi.legend.connected': 'Connected',
+  'machineUi.legend.reconnecting': 'Reconnecting',
+  'machineUi.edge.reconnecting': 'Reconnecting…',
+  'machineUi.edge.updating': 'Updating…',
   'machineUi.linksOut.none': 'No links out',
   'machineUi.linksOut.one': '1 link out',
   'machineUi.linksOut.many': '{n} links out',
@@ -591,6 +599,10 @@ export const ko = {
   'machineUi.zoomFitHint': '모든 머신을 화면에 맞추기',
   'machineUi.legend': '지도 범례',
   'machineUi.legend.link': '연결',
+  'machineUi.legend.connected': '연결됨',
+  'machineUi.legend.reconnecting': '다시 연결 중',
+  'machineUi.edge.reconnecting': '다시 연결 중…',
+  'machineUi.edge.updating': '변경 중…',
   'machineUi.linksOut.none': '나가는 연결 없음',
   'machineUi.linksOut.one': '나가는 연결 1개',
   'machineUi.linksOut.many': '나가는 연결 {n}개',
@@ -790,6 +802,10 @@ export const ja = {
   'machineUi.zoomFitHint': 'すべてのマシンを画面に合わせる',
   'machineUi.legend': 'マップの凡例',
   'machineUi.legend.link': 'リンク',
+  'machineUi.legend.connected': '接続済み',
+  'machineUi.legend.reconnecting': '再接続中',
+  'machineUi.edge.reconnecting': '再接続中…',
+  'machineUi.edge.updating': '更新中…',
   'machineUi.linksOut.none': '送信リンクなし',
   'machineUi.linksOut.one': '送信リンク 1 件',
   'machineUi.linksOut.many': '送信リンク {n} 件',
@@ -989,6 +1005,10 @@ export const zhHans = {
   'machineUi.zoomFitHint': '使所有机器适应视图',
   'machineUi.legend': '地图图例',
   'machineUi.legend.link': '连接',
+  'machineUi.legend.connected': '已连接',
+  'machineUi.legend.reconnecting': '正在重新连接',
+  'machineUi.edge.reconnecting': '正在重新连接…',
+  'machineUi.edge.updating': '正在更新…',
   'machineUi.linksOut.none': '无向外连接',
   'machineUi.linksOut.one': '1 个向外连接',
   'machineUi.linksOut.many': '{n} 个向外连接',
@@ -1188,6 +1208,10 @@ export const zhHant = {
   'machineUi.zoomFitHint': '使所有機器適合畫面',
   'machineUi.legend': '地圖圖例',
   'machineUi.legend.link': '連結',
+  'machineUi.legend.connected': '已連線',
+  'machineUi.legend.reconnecting': '正在重新連線',
+  'machineUi.edge.reconnecting': '正在重新連線…',
+  'machineUi.edge.updating': '正在更新…',
   'machineUi.linksOut.none': '無向外連結',
   'machineUi.linksOut.one': '1 個向外連結',
   'machineUi.linksOut.many': '{n} 個向外連結',
@@ -1387,6 +1411,10 @@ export const es = {
   'machineUi.zoomFitHint': 'Ajustar todas las máquinas a la vista',
   'machineUi.legend': 'Leyenda del mapa',
   'machineUi.legend.link': 'Enlace',
+  'machineUi.legend.connected': 'Conectado',
+  'machineUi.legend.reconnecting': 'Reconectando',
+  'machineUi.edge.reconnecting': 'Reconectando…',
+  'machineUi.edge.updating': 'Actualizando…',
   'machineUi.linksOut.none': 'Sin enlaces salientes',
   'machineUi.linksOut.one': '1 enlace saliente',
   'machineUi.linksOut.many': '{n} enlaces salientes',
@@ -1586,6 +1614,10 @@ export const fr = {
   'machineUi.zoomFitHint': 'Adapter toutes les machines à la vue',
   'machineUi.legend': 'Légende de la carte',
   'machineUi.legend.link': 'Lien',
+  'machineUi.legend.connected': 'Connecté',
+  'machineUi.legend.reconnecting': 'Reconnexion',
+  'machineUi.edge.reconnecting': 'Reconnexion…',
+  'machineUi.edge.updating': 'Mise à jour…',
   'machineUi.linksOut.none': 'Aucun lien sortant',
   'machineUi.linksOut.one': '1 lien sortant',
   'machineUi.linksOut.many': '{n} liens sortants',
@@ -1785,6 +1817,10 @@ export const pt = {
   'machineUi.zoomFitHint': 'Enquadrar todas as máquinas na visualização',
   'machineUi.legend': 'Legenda do mapa',
   'machineUi.legend.link': 'Link',
+  'machineUi.legend.connected': 'Conectado',
+  'machineUi.legend.reconnecting': 'Reconectando',
+  'machineUi.edge.reconnecting': 'Reconectando…',
+  'machineUi.edge.updating': 'Atualizando…',
   'machineUi.linksOut.none': 'Nenhum link de saída',
   'machineUi.linksOut.one': '1 link de saída',
   'machineUi.linksOut.many': '{n} links de saída',

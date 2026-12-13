@@ -846,6 +846,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 target: crate::machines::meta::MetaTarget::ThisMac,
                 role_note: None,
                 max_workers: None,
+                display_name: None,
             },
         ),
         (

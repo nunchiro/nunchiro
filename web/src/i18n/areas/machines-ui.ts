@@ -185,6 +185,10 @@ declare module '../index' {
     'machineUi.onAt': true;
     'machineUi.runsHere': true;
     'machineUi.phoneReach': true;
+    'machineUi.displayName': true;
+    'machineUi.rename': true;
+    'machineUi.resetName': true;
+    'machineUi.renameFailed': true;
   }
 }
 
@@ -372,6 +376,10 @@ export const en = {
   'machineUi.onAt': 'On {machine} · {path}',
   'machineUi.runsHere': 'Runs on {machine}',
   'machineUi.phoneReach': 'A phone reaches your other machines through this Mac. A Read only machine stays Read only on the phone.',
+  'machineUi.displayName': 'Display name',
+  'machineUi.rename': 'Rename',
+  'machineUi.resetName': 'Reset to default',
+  'machineUi.renameFailed': 'Could not save display name.',
 };
 
 export const ko = {
@@ -558,6 +566,10 @@ export const ko = {
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine}에서 실행',
   'machineUi.phoneReach': '휴대폰은 이 Mac을 통해 다른 머신에 접근합니다. 읽기 전용 머신은 휴대폰에서도 읽기 전용입니다.',
+  'machineUi.displayName': '표시 이름',
+  'machineUi.rename': '이름 변경',
+  'machineUi.resetName': '기본값으로 재설정',
+  'machineUi.renameFailed': '표시 이름을 저장하지 못했습니다.',
 };
 
 export const ja = {
@@ -744,6 +756,10 @@ export const ja = {
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine} で実行',
   'machineUi.phoneReach': 'スマートフォンはこの Mac を通じて他のマシンに届きます。読み取り専用のマシンはスマートフォンでも読み取り専用のままです。',
+  'machineUi.displayName': '表示名',
+  'machineUi.rename': '名前を変更',
+  'machineUi.resetName': '既定に戻す',
+  'machineUi.renameFailed': '表示名を保存できませんでした。',
 };
 
 export const zhHans = {
@@ -930,6 +946,10 @@ export const zhHans = {
   'machineUi.onAt': '位于 {machine} · {path}',
   'machineUi.runsHere': '运行在 {machine}',
   'machineUi.phoneReach': '手机通过这台 Mac 访问你的其他机器。只读机器在手机上仍为只读。',
+  'machineUi.displayName': '显示名称',
+  'machineUi.rename': '重命名',
+  'machineUi.resetName': '恢复默认',
+  'machineUi.renameFailed': '无法保存显示名称。',
 };
 
 export const zhHant = {
@@ -1116,6 +1136,10 @@ export const zhHant = {
   'machineUi.onAt': '位於 {machine} · {path}',
   'machineUi.runsHere': '執行於 {machine}',
   'machineUi.phoneReach': '手機透過這台 Mac 存取你的其他機器。唯讀機器在手機上仍為唯讀。',
+  'machineUi.displayName': '顯示名稱',
+  'machineUi.rename': '重新命名',
+  'machineUi.resetName': '恢復預設',
+  'machineUi.renameFailed': '無法儲存顯示名稱。',
 };
 
 export const es = {
@@ -1302,6 +1326,10 @@ export const es = {
   'machineUi.onAt': 'En {machine} · {path}',
   'machineUi.runsHere': 'Se ejecuta en {machine}',
   'machineUi.phoneReach': 'Un teléfono llega a tus otras máquinas a través de este Mac. Una máquina de solo lectura sigue siendo de solo lectura en el teléfono.',
+  'machineUi.displayName': 'Nombre para mostrar',
+  'machineUi.rename': 'Renombrar',
+  'machineUi.resetName': 'Restablecer predeterminado',
+  'machineUi.renameFailed': 'No se pudo guardar el nombre para mostrar.',
 };
 
 export const fr = {
@@ -1488,6 +1516,10 @@ export const fr = {
   'machineUi.onAt': 'Sur {machine} · {path}',
   'machineUi.runsHere': 'S’exécute sur {machine}',
   'machineUi.phoneReach': 'Un téléphone atteint vos autres machines via ce Mac. Une machine en lecture seule reste en lecture seule sur le téléphone.',
+  'machineUi.displayName': 'Nom affiché',
+  'machineUi.rename': 'Renommer',
+  'machineUi.resetName': 'Rétablir par défaut',
+  'machineUi.renameFailed': 'Impossible d’enregistrer le nom affiché.',
 };
 
 export const pt = {
@@ -1674,4 +1706,8 @@ export const pt = {
   'machineUi.onAt': 'Em {machine} · {path}',
   'machineUi.runsHere': 'Roda em {machine}',
   'machineUi.phoneReach': 'Um telefone alcança suas outras máquinas por meio deste Mac. Uma máquina somente leitura continua somente leitura no telefone.',
+  'machineUi.displayName': 'Nome de exibição',
+  'machineUi.rename': 'Renomear',
+  'machineUi.resetName': 'Redefinir padrão',
+  'machineUi.renameFailed': 'Não foi possível salvar o nome de exibição.',
 };

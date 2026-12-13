@@ -200,6 +200,7 @@ impl Sessions {
     ) -> crate::machines::meta::LocalMachine {
         crate::machines::meta::LocalMachine {
             label: crate::machines::meta::local_label(),
+            display_name: None,
             role_note: meta_file.this_mac.role_note.clone(),
             max_workers: meta_file.this_mac.max_workers,
             active_workers: self.local_active_workers(),
@@ -410,7 +411,8 @@ impl Sessions {
                 target,
                 role_note,
                 max_workers,
-            } => self.machine_meta_set(target, role_note, max_workers),
+                display_name,
+            } => self.machine_meta_set(target, role_note, max_workers, display_name),
             Request::Links => {
                 let (machine_id, links) = super::machine_links::link_views(self, &self.home)?;
                 Ok(Reply::Links { machine_id, links })
@@ -608,21 +610,31 @@ impl Sessions {
         crate::machines::meta::remove_machine(&self.home, alias, cleared, crate::queue::now_ms())?;
         Ok(Reply::Ack)
     }
-    /// SET-2: owner-only update of `machine-meta.v1.json` for This Mac or a configured/known paired alias.
+    /// SET-2: owner-only update of `machine-meta.v2.json` for This Mac or a configured/known paired alias.
     fn machine_meta_set(
         &self,
         target: crate::machines::meta::MetaTarget,
         role_note: Option<Option<String>>,
         max_workers: Option<Option<u32>>,
+        display_name: Option<Option<String>>,
     ) -> Response {
         if let crate::machines::meta::MetaTarget::Alias { alias } = &target {
             crate::machines::valid_alias(alias)?;
             let aliases = self.remote_aliases(crate::machines::known(&self.home)?);
-            if !aliases.iter().any(|a| a == alias) {
+            let known_ro = role_note.is_none()
+                && max_workers.is_none()
+                && crate::machines::policy::is_read_only(&self.home, alias)?;
+            if !known_ro && !aliases.iter().any(|a| a == alias) {
                 return Err(format!("unknown machine {alias}"));
             }
         }
-        crate::machines::meta::set(&self.home, &target, role_note, max_workers)?;
+        crate::machines::meta::set_fields(
+            &self.home,
+            &target,
+            role_note,
+            max_workers,
+            display_name,
+        )?;
         Ok(Reply::Ack)
     }
     // v1a-06

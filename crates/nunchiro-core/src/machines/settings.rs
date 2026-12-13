@@ -434,7 +434,7 @@ mod tests {
             Request::MachineMetaSet {
                 target: crate::machines::meta::MetaTarget::ThisMac,
                 role_note: None,
-                max_workers: None,
+                max_workers: None, display_name: None,
             },
             Request::Remote {
                 machine: "mbp".into(),

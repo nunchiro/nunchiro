@@ -93,6 +93,8 @@ pub struct Saved {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Details {
     pub machine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub host: Option<String>,
     pub user: Option<String>,
     pub port: Option<u32>,
@@ -126,32 +128,36 @@ pub(super) fn read(program: &str, args: &[&str]) -> Result<String, String> {
 pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Response {
     let unfiltered = alias.is_none();
     // Validate against the registry's listed aliases before spawning anything, then release its lock.
-    let (meta_file, inputs, local, active_counts) = {
+    let (v2, meta_file, inputs, local, active_counts) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let home = s.remote_home();
+        let v2 = super::policy::load_v2_or_default(&home);
         let meta_file = super::meta::load_or_default(&home);
         let inputs = s.machine_details(alias)?;
-        let local = unfiltered.then(|| s.local_machine(&meta_file));
+        let mut local = unfiltered.then(|| s.local_machine(&meta_file));
+        v2.apply_local(&mut local);
         let active_counts: BTreeMap<String, Option<u32>> = inputs
             .iter()
             .map(|(a, _, _)| (a.clone(), s.remote_active_workers(a)))
             .collect();
-        (meta_file, inputs, local, active_counts)
+        (v2, meta_file, inputs, local, active_counts)
     };
     let machines = inputs
         .into_iter()
         .map(|(alias, c, channel)| {
             let m = meta_file.for_alias(&alias);
+            let display_name = v2.status_display_and_policy(&alias).0;
             let active = active_counts.get(&alias).copied().flatten();
-            probe_details(alias, c, channel, m, active)
+            probe_details(alias, display_name, c, channel, m, active)
         })
         .collect();
     Ok(Reply::MachineDetails { machines, local })
 }
 fn probe_details(
     alias: String,
+    display_name: Option<String>,
     c: super::Config,
     channel: Option<Channel>,
     m: super::meta::Meta,
@@ -164,6 +170,7 @@ fn probe_details(
             port: c.port,
         },
         machine: alias.clone(),
+        display_name,
         access: c.access,
         projects: c.projects,
         role_note: m.role_note,

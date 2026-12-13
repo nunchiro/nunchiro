@@ -1222,3 +1222,231 @@ fn s2_s4_s1_narrow_widen_preserves_folders_caps_over_64_and_legacy_forget_read_o
     crate::sessions::forget_machine(&sessions, "robox").unwrap();
     assert!(!is_read_only(h.path(), "robox").unwrap());
 }
+
+#[test]
+fn display_name_set_clear_persists_across_reopen_and_rejects_bad_input() {
+    use crate::api::{Reply, Request};
+    use crate::sessions::machine_links::dispatch_policy;
+
+    let h = TempHome::new("pol-display-name");
+    let proj = h.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+
+    let sessions = std::sync::Mutex::new(Sessions::open(h.path()).unwrap());
+    let lock = || sessions.lock().map_err(|_| "lock".to_string());
+    {
+        let mut s = lock().unwrap();
+        s.handle_heard(Request::AddMachine {
+            alias: "studio".into(),
+            host: "studio.local".into(),
+            user: None,
+            port: None,
+            replace: false,
+        })
+        .unwrap();
+    }
+    seed_read_only(h.path(), "robox");
+
+    let parse_policy = |val: serde_json::Value| -> Action { serde_json::from_value(val).unwrap() };
+
+    // 1. Set trimmed display_name for This Mac, writable peer, and read-only peer.
+    dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "this_mac" },
+            "display_name": "  Home Studio  "
+        })),
+        lock,
+    )
+    .unwrap();
+    dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "alias", "alias": "studio" },
+            "display_name": "  Build Mac  "
+        })),
+        lock,
+    )
+    .unwrap();
+    dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "alias", "alias": "robox" },
+            "display_name": "Watcher"
+        })),
+        lock,
+    )
+    .unwrap();
+
+    let v2 = load_v2(h.path()).unwrap();
+    assert_eq!(
+        v2.machines.get("studio").and_then(|e| e.display_name.as_deref()),
+        Some("Build Mac")
+    );
+    assert_eq!(
+        v2.machines.get("robox").and_then(|e| e.display_name.as_deref()),
+        Some("Watcher")
+    );
+
+    // 2. Reopen core and verify MachineList exposes display_name on local + peers.
+    let reopened = Sessions::open(h.path()).unwrap();
+    let Reply::Machines {
+        machines,
+        local,
+        ..
+    } = machines::list_cached(&reopened, None).unwrap()
+    else {
+        panic!("expected Reply::Machines");
+    };
+    let local_json = serde_json::to_value(local.unwrap()).unwrap();
+    assert_eq!(local_json["display_name"], "Home Studio");
+    let studio_json = serde_json::to_value(
+        machines.iter().find(|m| m.machine == "studio").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(studio_json["policy"]["display_name"], "Build Mac");
+    let robox_json = serde_json::to_value(
+        machines.iter().find(|m| m.machine == "robox").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(robox_json["policy"]["display_name"], "Watcher");
+
+    // 3. Clearing with empty string, whitespace, and null removes display_name cleanly.
+    let sessions2 = std::sync::Mutex::new(reopened);
+    let lock2 = || sessions2.lock().map_err(|_| "lock".to_string());
+    dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "this_mac" },
+            "display_name": ""
+        })),
+        lock2,
+    )
+    .unwrap();
+    dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "alias", "alias": "studio" },
+            "display_name": "   "
+        })),
+        lock2,
+    )
+    .unwrap();
+    dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "alias", "alias": "robox" },
+            "display_name": null
+        })),
+        lock2,
+    )
+    .unwrap();
+
+    let v2_cleared = load_v2(h.path()).unwrap();
+    assert_eq!(
+        v2_cleared
+            .machines
+            .get("studio")
+            .and_then(|e| e.display_name.as_deref()),
+        None
+    );
+    assert_eq!(
+        v2_cleared
+            .machines
+            .get("robox")
+            .and_then(|e| e.display_name.as_deref()),
+        None
+    );
+    let s2_guard = sessions2.lock().unwrap();
+    let Reply::Machines {
+        machines: m2,
+        local: l2,
+        ..
+    } = machines::list_cached(&s2_guard, None).unwrap()
+    else {
+        panic!("expected Reply::Machines");
+    };
+    let l2_json = serde_json::to_value(l2.unwrap()).unwrap();
+    assert!(l2_json.get("display_name").is_none());
+    let st2_json = serde_json::to_value(
+        m2.iter().find(|m| m.machine == "studio").unwrap(),
+    )
+    .unwrap();
+    assert!(st2_json["policy"].get("display_name").is_none());
+    drop(s2_guard);
+
+    // 4. Rejects invisible tag, BiDi, zero-width, control, and oversize (>80 chars) names.
+    for bad in [
+        "bad\u{E0041}name".to_string(),
+        "bad\u{202E}name".to_string(),
+        "bad\u{200B}name".to_string(),
+        "bad\nname".to_string(),
+        "x".repeat(DISPLAY_NAME_MAX + 1),
+    ] {
+        let err = dispatch_policy(
+            h.path(),
+            true,
+            "",
+            parse_policy(serde_json::json!({
+                "op": "set",
+                "target": { "kind": "alias", "alias": "studio" },
+                "display_name": bad
+            })),
+            lock2,
+        )
+        .unwrap_err();
+        assert!(!err.is_empty(), "expected validation refusal");
+    }
+
+    // 5. Non-owner/session caller is refused for both Set and Propose.
+    let err = dispatch_policy(
+        h.path(),
+        false,
+        "session-tok",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "this_mac" },
+            "display_name": "Hijacked"
+        })),
+        lock2,
+    )
+    .unwrap_err();
+    assert!(err.contains("not granted"), "{err}");
+
+    // 6. Fail closed when machine-meta.v2.json is corrupt.
+    let v2_path = path_v2(h.path());
+    let saved_bytes = fs::read(&v2_path).unwrap();
+    fs::write(&v2_path, b"{not json").unwrap();
+    let err = dispatch_policy(
+        h.path(),
+        true,
+        "",
+        parse_policy(serde_json::json!({
+            "op": "set",
+            "target": { "kind": "this_mac" },
+            "display_name": "Valid"
+        })),
+        lock2,
+    )
+    .unwrap_err();
+    assert!(err.contains("invalid machine metadata"), "{err}");
+    fs::write(&v2_path, saved_bytes).unwrap();
+}

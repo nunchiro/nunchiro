@@ -81,6 +81,7 @@ export interface FleetTotals {
 }
 
 export interface MachinePolicyView {
+  display_name?: string | null;
   role_note?: string | null;
   labels?: string[];
   max_workers?: number | null;
@@ -108,6 +109,7 @@ export function parseRefusalCode(message: string): RefusalCode | null {
 
 export interface LocalMachineInfo {
   label: string;
+  display_name?: string | null;
   role_note?: string | null;
   max_workers?: number | null;
   active_workers?: number;

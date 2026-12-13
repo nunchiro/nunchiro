@@ -84,6 +84,8 @@ pub enum MetaTarget {
 pub struct LocalMachine {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_workers: Option<u32>,
@@ -221,23 +223,50 @@ pub fn set(
     role_note: Option<Option<String>>,
     max_workers: Option<Option<u32>>,
 ) -> Result<MetaFile, String> {
+    set_fields(home, target, role_note, max_workers, None)
+}
+
+/// Updates `role_note`, `max_workers`, and/or `display_name` for This Mac or a named alias in
+/// `machine-meta.v2.json` and refreshes the `machine-meta.v1.json` downgrade shadow.
+pub fn set_fields(
+    home: &Path,
+    target: &MetaTarget,
+    role_note: Option<Option<String>>,
+    max_workers: Option<Option<u32>>,
+    display_name: Option<Option<String>>,
+) -> Result<MetaFile, String> {
     let mut file = super::policy::load_v2(home)?;
-    let entry = match target {
-        MetaTarget::ThisMac => &mut file.this_machine,
+    let (slot_role, slot_cap, slot_name) = match target {
+        MetaTarget::ThisMac => {
+            let p = &mut file.this_machine;
+            (&mut p.role_note, &mut p.max_workers, &mut p.display_name)
+        }
         MetaTarget::Alias { alias } => {
             super::valid_alias(alias)?;
-            &mut file.machines.entry(alias.clone()).or_default().policy
+            let entry = file.machines.entry(alias.clone()).or_default();
+            entry.policy.display_name = None;
+            (
+                &mut entry.policy.role_note,
+                &mut entry.policy.max_workers,
+                &mut entry.display_name,
+            )
         }
     };
     if let Some(note_opt) = role_note {
-        entry.role_note = match note_opt {
+        *slot_role = match note_opt {
             Some(raw) => validate_role_note(&raw)?,
             None => None,
         };
     }
     if let Some(cap_opt) = max_workers {
-        entry.max_workers = match cap_opt {
+        *slot_cap = match cap_opt {
             Some(cap) => Some(validate_max_workers(cap)?),
+            None => None,
+        };
+    }
+    if let Some(name_opt) = display_name {
+        *slot_name = match name_opt {
+            Some(raw) => super::policy::validate_display_name(&raw)?,
             None => None,
         };
     }

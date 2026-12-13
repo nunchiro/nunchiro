@@ -124,6 +124,8 @@ pub(crate) fn caller_lead_id(forwarded_id: &str) -> Option<&str> {
 #[cfg_attr(test, schemars(rename = "MachinesStatus"))]
 pub struct Status {
     pub machine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub status: String,
     pub error: Option<String>,
     // V2-12m-a: the alias' persistent channel, once an owner snapshot started it. Omitted otherwise.
@@ -1043,9 +1045,7 @@ pub(crate) fn status(
             set.into_iter().collect()
         };
         let mut local = unfiltered.then(|| s.local_machine(&meta_file));
-        if let Some(l) = &mut local {
-            l.max_workers = v2.this_machine.max_workers;
-        }
+        v2.apply_local(&mut local);
         let counts = (
             s.local_active_workers(),
             s.worker_slots.live_count_now(Instant::now()) as u32,
@@ -1120,28 +1120,77 @@ fn status_for_alias(
         (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
         _ => "unreachable",
     };
+    Ok(build_status(
+        meta_file,
+        v2,
+        machine,
+        status,
+        error,
+        channel,
+        config,
+        active_workers,
+        health,
+        updating_access,
+        None,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_status(
+    meta_file: &meta::MetaFile,
+    v2: &policy::MetaFileV2,
+    machine: String,
+    status: &str,
+    error: Option<String>,
+    channel: Option<Channel>,
+    config: Config,
+    active_workers: Option<u32>,
+    health: Option<health::Snapshot>,
+    updating_access: bool,
+    canon_caller: Option<&Path>,
+) -> Status {
     let m = meta_file.for_alias(&machine);
     let entry = v2.machines.get(&machine);
+    let (display_name, policy) = v2.status_display_and_policy(&machine);
     let is_ro = entry.is_some_and(|e| e.read_only.is_some());
     let access = if is_ro {
         LinkAccess::ReadOnly
     } else {
         LinkAccess::from(config.access)
     };
-    Ok(Status {
+    let projects = if is_ro {
+        BTreeMap::new()
+    } else if let Some(project) = canon_caller {
+        config
+            .projects
+            .into_iter()
+            .filter(|(d, _)| fs::canonicalize(d).unwrap_or_else(|_| d.clone()) == project)
+            .collect()
+    } else {
+        config.projects
+    };
+    let folders = if let Some(project) = canon_caller {
+        entry
+            .map(|e| {
+                e.folders
+                    .iter()
+                    .filter(|(d, _)| policy::canonical_local_path(d) == project)
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        entry.map(|e| e.folders.clone()).unwrap_or_default()
+    };
+    Status {
         machine,
+        display_name,
         status: status.into(),
         error,
         channel,
         access,
-        projects: if is_ro {
-            BTreeMap::new()
-        } else {
-            config.projects
-        },
-        role_note: entry
-            .and_then(|e| e.policy.role_note.clone())
-            .or(m.role_note),
+        projects,
+        role_note: entry.and_then(|e| e.policy.role_note.clone()).or(m.role_note),
         max_workers: if is_ro {
             None
         } else {
@@ -1149,10 +1198,10 @@ fn status_for_alias(
         },
         active_workers,
         health,
-        policy: entry.map(|e| e.policy.clone()),
-        folders: entry.map(|e| e.folders.clone()).unwrap_or_default(),
+        policy,
+        folders,
         updating_access,
-    })
+    }
 }
 
 pub(crate) fn folder_probe(repos: Vec<String>, hints: Vec<String>) -> Response {
@@ -1423,9 +1472,7 @@ pub(crate) fn list_cached_snapshot(
     let home = sessions.remote_home();
     let v2 = policy::load_v2_or_default(&home);
     let mut local = Some(sessions.local_machine(meta_file));
-    if let Some(l) = &mut local {
-        l.max_workers = v2.this_machine.max_workers;
-    }
+    v2.apply_local(&mut local);
     let mut aliases: BTreeSet<String> =
         sessions.remote_aliases(known(&home)?).into_iter().collect();
     for ro in v2.read_only_aliases() {
@@ -1449,65 +1496,19 @@ pub(crate) fn list_cached_snapshot(
                 ),
                 None => ("unknown", None),
             };
-            let entry = v2.machines.get(&machine);
-            let is_ro = entry.is_some_and(|e| e.read_only.is_some());
-            let config = sessions.machine_config(&machine);
-            let projects = if is_ro {
-                BTreeMap::new()
-            } else {
-                match &canon_caller {
-                    Some(project) => config
-                        .projects
-                        .into_iter()
-                        .filter(|(local_dir, _)| {
-                            fs::canonicalize(local_dir).unwrap_or_else(|_| local_dir.clone())
-                                == *project
-                        })
-                        .collect(),
-                    None => config.projects,
-                }
-            };
-            let m = meta_file.for_alias(&machine);
-            let pol = entry.map(|e| e.policy.clone());
-            Status {
-                machine: machine.clone(),
-                status: status.into(),
+            build_status(
+                meta_file,
+                &v2,
+                machine.clone(),
+                status,
                 error,
                 channel,
-                access: if is_ro {
-                    LinkAccess::ReadOnly
-                } else {
-                    LinkAccess::from(config.access)
-                },
-                projects,
-                role_note: pol
-                    .as_ref()
-                    .and_then(|p| p.role_note.clone())
-                    .or(m.role_note),
-                max_workers: if is_ro {
-                    None
-                } else {
-                    pol.as_ref().and_then(|p| p.max_workers).or(m.max_workers)
-                },
-                active_workers: sessions.remote_active_workers(&machine),
-                health: sessions.remote.health.get(&machine).cloned(),
-                policy: pol,
-                folders: match &canon_caller {
-                    Some(project) => entry
-                        .map(|e| {
-                            e.folders
-                                .iter()
-                                .filter(|(local_dir, _)| {
-                                    policy::canonical_local_path(local_dir) == *project
-                                })
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    None => entry.map(|e| e.folders.clone()).unwrap_or_default(),
-                },
-                updating_access: sessions.remote.updating_access.contains(&machine),
-            }
+                sessions.machine_config(&machine),
+                sessions.remote_active_workers(&machine),
+                sessions.remote.health.get(&machine).cloned(),
+                sessions.remote.updating_access.contains(&machine),
+                canon_caller.as_deref(),
+            )
         })
         .collect();
     Ok(CachedMachineList {

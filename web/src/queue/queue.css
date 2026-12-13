@@ -21,7 +21,7 @@
   order: -1;
   flex: 1;
   min-width: 0;
-  padding: 1px 0 1px 12px;
+  padding: 0 0 0 12px;
 }
 .strip .qquiet {
   order: -1;
@@ -74,7 +74,7 @@ button.qnew-btn:hover {
   min-height: 0;
 }
 .qcard {
-  height: 24px;
+  height: 26px;
   flex: none;
   display: flex;
   align-items: center;

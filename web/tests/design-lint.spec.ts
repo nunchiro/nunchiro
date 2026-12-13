@@ -108,12 +108,18 @@ test('needs_you_tray_qcard_btn_fits_without_vertical_clip_and_zero_layout_shift'
   expect(Math.round(populatedTray.height), 'tray height must not shift on arrival').toBe(Math.round(emptyTray.height));
 
   const cardBox = (await card.boundingBox())!;
+  const cardBorders = await card.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { top: parseFloat(cs.borderTopWidth) || 0, bottom: parseFloat(cs.borderBottomWidth) || 0 };
+  });
+  const innerTop = cardBox.y + cardBorders.top;
+  const innerBottom = cardBox.y + cardBox.height - cardBorders.bottom;
   const openBtn = card.locator('.btn.qopen');
   await expect(openBtn).toBeVisible();
   const btnBox = (await openBtn.boundingBox())!;
 
-  expect(btnBox.y, 'Open button top clipped by .qcard').toBeGreaterThanOrEqual(cardBox.y - 0.5);
-  expect(btnBox.y + btnBox.height, 'Open button bottom clipped by .qcard').toBeLessThanOrEqual(cardBox.y + cardBox.height + 0.5);
+  expect(btnBox.y, 'Open button top clipped by .qcard inner box').toBeGreaterThanOrEqual(innerTop - 0.25);
+  expect(btnBox.y + btnBox.height, 'Open button bottom clipped by .qcard inner box').toBeLessThanOrEqual(innerBottom + 0.25);
 });
 
 test('needs_you_tray_long_korean_who_truncates_preserving_what_and_open_btn', async ({ app, core }) => {

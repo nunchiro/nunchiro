@@ -404,7 +404,7 @@ test('start_picker_lists_read_only_disabled_with_reason: shared rows, Home marke
   await expect(runOn.locator('option[value="macbook"]')).toHaveJSProperty('disabled', false);
 });
 
-test('machine_detail_header_actions_and_rename: header shows rename, New session here, Test, and overflow menu without opening Connection', async ({ app, core }) => {
+test('machine_detail_header_actions: header shows New session here, Test, and overflow menu without opening Connection', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await app.setViewportSize({ width: 1440, height: 900 });
   await fleet(app, [{ alias: 'macbook', access: 'auto', active: 3 }]);
@@ -413,7 +413,6 @@ test('machine_detail_header_actions_and_rename: header shows rename, New session
   const panel = detail(app, 'macbook');
   const header = panel.locator('.mach-dh');
   await expect(panel.getByRole('button', { name: /^Connection/ })).toHaveAttribute('aria-expanded', 'false');
-  await expect(header.getByRole('button', { name: 'Edit display name', exact: true })).toBeVisible();
   await expect(header.getByRole('button', { name: 'New session here', exact: true })).toBeVisible();
   await expect(header.getByRole('button', { name: 'Test', exact: true })).toBeVisible();
   const more = header.getByRole('button', { name: 'More', exact: true });
@@ -428,16 +427,14 @@ test('machine_detail_header_actions_and_rename: header shows rename, New session
   }
   await app.keyboard.press('Escape');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toBeFocused();
   await expect(panel).toBeVisible();
 
-  // Inline rename from the header updates both header and map card.
-  await header.getByRole('button', { name: 'Edit display name', exact: true }).click();
-  const renameIn = header.getByRole('textbox', { name: 'Display name', exact: true });
-  await expect(renameIn).toBeVisible();
-  await renameIn.fill('Work MacBook');
-  await renameIn.press('Enter');
-  await expect(header.locator('h3')).toHaveText('Work MacBook');
-  await expect(page(app).locator('[data-machine-node="macbook"] .mach-node-name')).toHaveText('Work MacBook');
+  // Menu action closes the menu and restores focus to More.
+  await more.click();
+  await panel.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toBeFocused();
 
   // No horizontal overflow at desktop or narrow widths.
   for (const width of [1440, 728]) {
@@ -446,23 +443,23 @@ test('machine_detail_header_actions_and_rename: header shows rename, New session
     expect(overflow, `header overflow at ${width}px`).toBeLessThanOrEqual(1);
   }
 
-  // This Mac shows rename and New session here, but no Test.
+  // This Mac shows New session here, but no Test or overflow menu.
   await app.setViewportSize({ width: 1440, height: 900 });
   await openNode(app, 'this-mac');
   const localHeader = detail(app, 'this-mac').locator('.mach-dh');
-  await expect(localHeader.getByRole('button', { name: 'Edit display name', exact: true })).toBeVisible();
   await expect(localHeader.getByRole('button', { name: 'New session here', exact: true })).toBeVisible();
   await expect(localHeader.getByRole('button', { name: 'Test', exact: true })).toHaveCount(0);
+  await expect(localHeader.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
 });
 
-test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits placeholder, list meter has gap, light empty cells stay visible on hover', async ({ app, core }) => {
+test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits placeholder, list meter has gap, empty decorative cells separate from hovered light card', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await app.emulateMedia({ colorScheme: 'light' });
   await app.setViewportSize({ width: 1440, height: 900 });
   await fleet(app, [{ alias: 'macbook', access: 'auto', active: 3 }, { alias: 'studio', access: 'approval-required', active: 1, max: 4 }]);
   await openMachines(app);
 
-  // 1. Light theme empty meter cell contrasts with hovered/selected card background.
+  // 1. Empty decorative (aria-hidden) meter cells stay visually distinct from the hovered light card (RGB delta >= 20).
   const node = page(app).locator('[data-machine-node="macbook"]');
   await node.click();
   await node.hover();

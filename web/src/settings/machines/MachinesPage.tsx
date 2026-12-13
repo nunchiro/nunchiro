@@ -14,9 +14,8 @@ import { readPermissions } from '../agents/newDefaults';
 import { aliasFor, MachineRow, sshPlain, SshError, target, type Alias, type Channel, type Machine, type RowActs, type T } from './MachineRow';
 import { PairMachine, type MachineSet } from './PairMachine';
 import { anyWritable, FleetRow, MachineList, MachineMap, SoloCard, type Placement } from './Overview';
-import { MACHINE_NAMES, MachineDetail, type DetailActs, type PolicyPatch } from './MachineDetail';
+import { MachineDetail, type DetailActs, type PolicyPatch } from './MachineDetail';
 import { LinkModal } from './LinkModal';
-import { useFeatureSetting } from '../useFeatureSetting';
 import { machineCall, policyCall, type PolicyOp } from '../../machines/wire';
 
 const metaTarget = (m: FleetMachine) => (m.local ? { kind: 'this_mac' as const } : { kind: 'alias' as const, alias: m.alias! });
@@ -24,7 +23,6 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
   const [rows, setRows] = useState<Machine[] | null>(null);
   const [fleet, setLocalFleet] = useState<Fleet | null>(null);
   const [links, setLinks] = useState<LinkView[]>([]);
-  const [names, setNames] = useFeatureSetting(MACHINE_NAMES);
   const notifyScope = () => window.dispatchEvent(new CustomEvent(MACHINES_CHANGED_EVENT));
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -133,14 +131,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     when: (m, action) => policy('when', { target: metaTarget(m), action }),
     editLink: (m, link) => setLinking({ edit: { machine: m, link } }),
     openProjects: () => reveal?.('projects', '#h-projects'),
-    rename: (m, name) => {
-      const fallback = m.local ? t('machinesAccess.thisMac') : (m.alias ?? m.id);
-      const next = { ...names };
-      if (!name || name === fallback) delete next[m.id];
-      else next[m.id] = name;
-      setNames(next);
-    },
-    startLocal: () => { flushSync(() => closeSettings?.()); askNew(projects[0]); },
+    startLocal: () => { flushSync(() => closeSettings?.()); askNew(); },
   };
   const acts: RowActs = {
     status,
@@ -158,10 +149,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     // Ticket 980: a session on the machine: the folder is picked or typed in the row, the agent in the New session list that opens.
     start: (alias, folder) => { flushSync(() => closeSettings?.()); askNew(folder, undefined, alias); },
   };
-  const list = (fleet?.machines ?? []).map((m) => {
-    const custom = names[m.id]?.trim();
-    return custom ? { ...m, name: custom } : m;
-  });
+  const list = fleet?.machines ?? [];
   const peers = list.filter((m) => !m.local);
   const n = list.length;
   const big = n > 8;

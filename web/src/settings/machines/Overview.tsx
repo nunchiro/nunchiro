@@ -46,7 +46,7 @@ export function SoloCard({ t, m, open, onOpen }: { t: T; m: FleetMachine; open: 
       <button type="button" className={`mach-solo${open ? ' on' : ''}`} data-machine-card="this-mac" data-machine-node="this-mac" aria-expanded={open} onClick={(e) => (e.currentTarget.focus(), onOpen())}>
         <StrokeIcon name="server" />
         <span className="mach-solo-body">
-          <span className="mach-solo-name">{m.name}</span>
+          <span className="mach-solo-name">{t('machinesAccess.thisMac')}</span>
           <span className="mach-solo-line">{room != null ? t('machineUi.soloLine', { n: m.active, room }) : t('machineUi.workers', { n: m.active })}</span>
           <span className="mach-solo-line">{[t(memTight(m) ? 'machineUi.memory.tight' : 'machineUi.memory.normal'), free && t('machineUi.free', { size: free })].filter(Boolean).join(' · ')}</span>
         </span>

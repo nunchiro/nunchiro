@@ -85,8 +85,6 @@ declare module '../index' {
     'machineUi.map': true;
     'machineUi.list': true;
     'machineUi.detailOf': true;
-    'machineUi.rename': true;
-    'machineUi.displayName': true;
     'machineUi.now': true;
     'machineUi.cell.workers': true;
     'machineUi.cell.memory': true;
@@ -274,8 +272,6 @@ export const en = {
   'machineUi.map': 'Map',
   'machineUi.list': 'List',
   'machineUi.detailOf': '{name} details',
-  'machineUi.rename': 'Edit display name',
-  'machineUi.displayName': 'Display name',
   'machineUi.now': 'Now',
   'machineUi.cell.workers': 'Workers',
   'machineUi.cell.memory': 'Memory',
@@ -462,8 +458,6 @@ export const ko = {
   'machineUi.map': '지도',
   'machineUi.list': '목록',
   'machineUi.detailOf': '{name} 상세',
-  'machineUi.rename': '표시 이름 편집',
-  'machineUi.displayName': '표시 이름',
   'machineUi.now': '현재',
   'machineUi.cell.workers': '워커',
   'machineUi.cell.memory': '메모리',
@@ -650,8 +644,6 @@ export const ja = {
   'machineUi.map': 'マップ',
   'machineUi.list': 'リスト',
   'machineUi.detailOf': '{name} の詳細',
-  'machineUi.rename': '表示名を編集',
-  'machineUi.displayName': '表示名',
   'machineUi.now': '現在',
   'machineUi.cell.workers': 'ワーカー',
   'machineUi.cell.memory': 'メモリ',
@@ -838,8 +830,6 @@ export const zhHans = {
   'machineUi.map': '图',
   'machineUi.list': '列表',
   'machineUi.detailOf': '{name} 详情',
-  'machineUi.rename': '编辑显示名称',
-  'machineUi.displayName': '显示名称',
   'machineUi.now': '当前',
   'machineUi.cell.workers': 'Worker',
   'machineUi.cell.memory': '内存',
@@ -1026,8 +1016,6 @@ export const zhHant = {
   'machineUi.map': '圖',
   'machineUi.list': '列表',
   'machineUi.detailOf': '{name} 詳細',
-  'machineUi.rename': '編輯顯示名稱',
-  'machineUi.displayName': '顯示名稱',
   'machineUi.now': '目前',
   'machineUi.cell.workers': 'Worker',
   'machineUi.cell.memory': '記憶體',
@@ -1214,8 +1202,6 @@ export const es = {
   'machineUi.map': 'Mapa',
   'machineUi.list': 'Lista',
   'machineUi.detailOf': 'Detalles de {name}',
-  'machineUi.rename': 'Editar nombre para mostrar',
-  'machineUi.displayName': 'Nombre para mostrar',
   'machineUi.now': 'Ahora',
   'machineUi.cell.workers': 'Workers',
   'machineUi.cell.memory': 'Memoria',
@@ -1402,8 +1388,6 @@ export const fr = {
   'machineUi.map': 'Carte',
   'machineUi.list': 'Liste',
   'machineUi.detailOf': 'Détails de {name}',
-  'machineUi.rename': 'Modifier le nom d’affichage',
-  'machineUi.displayName': 'Nom d’affichage',
   'machineUi.now': 'Maintenant',
   'machineUi.cell.workers': 'Exécutants',
   'machineUi.cell.memory': 'Mémoire',
@@ -1590,8 +1574,6 @@ export const pt = {
   'machineUi.map': 'Mapa',
   'machineUi.list': 'Lista',
   'machineUi.detailOf': 'Detalhes de {name}',
-  'machineUi.rename': 'Editar nome de exibição',
-  'machineUi.displayName': 'Nome de exibição',
   'machineUi.now': 'Agora',
   'machineUi.cell.workers': 'Executores',
   'machineUi.cell.memory': 'Memória',

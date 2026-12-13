@@ -93,10 +93,6 @@
 .mach-dh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
 .mach-dh h3 { margin: 0; font-size: var(--fs-15); }
 .mach-dh-acts { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); max-width: 100%; }
-.mach-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-6); background: none; color: var(--muted); cursor: pointer; }
-.mach-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.mach-icon-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.mach-rename-in { max-width: 220px; font-size: var(--fs-14); font-weight: 600; }
 .mach-menu-wrap { position: relative; display: inline-flex; }
 .machines-page .mach-more-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
 .mach-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 164px; padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--raised); display: flex; flex-direction: column; gap: 1px;
@@ -137,7 +133,7 @@
 .mach-modal h2 { margin: 0 0 var(--sp-12); font-size: var(--fs-16); }
 .mach-frow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: var(--sp-8) 0 0; }
 .mach-frow > label, .mach-frow > span:first-child { min-width: 72px; font-size: var(--fs-13); color: var(--muted); }
-.mach-frow > .sinp, .settings[role='region'] .mach-frow > input.sinp { flex: 1; min-width: 0; max-width: 420px; }
+.mach-frow > input.sinp, .settings[role='region'] .mach-frow > input.sinp { flex: 1; min-width: 0; max-width: 420px; }
 .mach-fixed { font-size: var(--fs-13); }
 .mach-check { margin: var(--sp-12) 0 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-8); background: var(--page); font-size: var(--fs-12); }
 .mach-check p { margin: var(--sp-2) 0; }

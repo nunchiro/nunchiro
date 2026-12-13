@@ -8,15 +8,9 @@ import { accessLabel, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
 import { PLAIN } from '../../plainText';
 import { StrokeIcon } from '../shell/NavIcon';
-import { defineSetting } from '../useFeatureSetting';
 import { diskFree, diskLow, memTight, PLACEMENTS, stateWord, countText, type Placement } from './Overview';
 import { Diagnostics, NewSessionForm, type Machine, type RowActs, type T } from './MachineRow';
 import { ruleAction } from '../../machines/wire';
-
-/** Custom display names set via the header rename trigger, keyed by machine id (`this-mac` or SSH alias). */
-export const MACHINE_NAMES = defineSetting<Record<string, string>>('machines.display_names', {}, (v) =>
-  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((s) => typeof s === 'string') ? (v as Record<string, string>) : undefined,
-);
 
 /** The core's worker cap range (`meta::validate_max_workers`). */
 const CAP_MAX = 64;
@@ -26,7 +20,6 @@ export type DetailActs = {
   when: (m: FleetMachine, action: ReturnType<typeof ruleAction>) => Promise<boolean>;
   editLink: (m: FleetMachine, link?: LinkView) => void;
   openProjects: () => void;
-  rename: (m: FleetMachine, name: string) => void;
   startLocal: () => void;
 };
 const WHEN: Record<string, string> = { on_battery: 'machineUi.when.on_battery', low_power: 'machineUi.when.low_power', disk_low: 'machineUi.when.disk_low', memory_tight: 'machineUi.when.memory_tight', busy: 'machineUi.when.busy' };
@@ -99,13 +92,16 @@ function Labels({ t, m, busy, acts }: { t: T; m: FleetMachine; busy: boolean; ac
 export function MachineDetail({ t, m, list, links, busy, acts, projects, row, rowActs, renderConnection, connectionOpen }: { t: T; m: FleetMachine; list: FleetMachine[]; links: LinkView[]; busy: boolean; acts: DetailActs; projects: string[]; row?: Machine; rowActs?: RowActs; renderConnection?: (hideError: boolean) => ReactNode; connectionOpen?: boolean }) {
   const [over, setOver] = useState(false);
   const [role, setRole] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [tested, setTested] = useState<boolean | null>(null);
   const [more, setMore] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const closeMenu = (refocus = false) => {
+    setMore(false);
+    if (refocus) moreBtnRef.current?.focus();
+  };
   useEffect(() => {
     if (!more) return;
     const onDown = (e: PointerEvent) => {
@@ -115,8 +111,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
       if (e.key === 'Escape' && !e.isComposing) {
         e.preventDefault();
         e.stopPropagation();
-        setMore(false);
-        moreBtnRef.current?.focus();
+        closeMenu(true);
       }
     };
     document.addEventListener('pointerdown', onDown);
@@ -126,12 +121,6 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
       document.removeEventListener('keydown', onKey, true);
     };
   }, [more]);
-  const commitRename = () => {
-    if (renaming === null) return;
-    const next = renaming.trim();
-    setRenaming(null);
-    acts.rename(m, next);
-  };
   const wl = list.some((x) => !x.local && !x.readOnly);
   const h = m.health;
   const off = !m.online;
@@ -153,35 +142,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
     <article className="mach-detail" data-machine-detail={m.id} data-machine={!m.local ? (m.alias ?? undefined) : undefined} aria-label={t('machineUi.detailOf', { name: m.name })}>
       <header className="mach-dh">
         <StrokeIcon name="server" />
-        {renaming !== null ? (
-          <input
-            {...PLAIN}
-            className="sinp mach-rename-in"
-            autoFocus
-            maxLength={64}
-            aria-label={t('machineUi.displayName')}
-            value={renaming}
-            onChange={(e) => setRenaming(e.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
-              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRenaming(null); }
-            }}
-          />
-        ) : (
-          <h3>{m.name}</h3>
-        )}
-        <button
-          type="button"
-          className="mach-icon-btn"
-          aria-label={t('machineUi.rename')}
-          title={t('machineUi.rename')}
-          disabled={busy}
-          onClick={() => setRenaming(renaming !== null ? null : m.name)}
-        >
-          <Icon name="pencil" size={12} />
-        </button>
+        <h3>{m.name}</h3>
         <span className={m.local ? 'mach-quiet' : 'mach-quiet mono'}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span>
         <span className="mach-quiet"><StateDot state={dotOf(m)} /> {stateWord(t, m)}</span>
         {!m.local && m.online && m.channel?.latency_ms != null && <span className={`mach-quiet mono${m.channel.latency_ms > 500 ? ' warn' : ''}`}>{t('machines.v25.ms', { ms: m.channel.latency_ms })}</span>}
@@ -213,7 +174,13 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
             </button>
           )}
           {!m.local && m.alias && (
-            <div className="mach-menu-wrap" ref={menuRef}>
+            <div
+              className="mach-menu-wrap"
+              ref={menuRef}
+              onBlur={(e) => {
+                if (more && !menuRef.current?.contains(e.relatedTarget as Node | null)) setMore(false);
+              }}
+            >
               <button
                 ref={moreBtnRef}
                 type="button"
@@ -227,7 +194,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
               </button>
               {more && (
                 <div className="mach-menu">
-                  <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { setMore(false); void rowActs?.status(m.alias!, true); }}>
+                  <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); void rowActs?.status(m.alias!, true); }}>
                     {t(connState === 'up' ? 'machines.reconnect' : 'machines.connect')}
                   </button>
                   {row && (
@@ -248,17 +215,17 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
                     </button>
                   )}
                   {row && (
-                    <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { setMore(false); rowActs?.terminal(row); }}>
+                    <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.terminal(row); }}>
                       {t('machines.terminal')}
                     </button>
                   )}
                   {row && (
-                    <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { setMore(false); rowActs?.edit(row.machine, false); }}>
+                    <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.edit(row.machine, false); }}>
                       {t('machinesAccess.editAddress')}
                     </button>
                   )}
                   <hr className="mach-menu-sep" />
-                  <button type="button" className="mach-menu-item danger" disabled={busy} aria-busy={busy || undefined} onClick={() => { setMore(false); rowActs?.remove(m.alias!); }}>
+                  <button type="button" className="mach-menu-item danger" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.remove(m.alias!); }}>
                     {t('machines.remove')}
                   </button>
                 </div>

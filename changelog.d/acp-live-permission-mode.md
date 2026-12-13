@@ -1,0 +1,1 @@
+- Added live mid-session permission mode switching (`session/set_mode`) and a composer permission-mode chip for ACP sessions, distinguishing live-switchable modes from launch-only modes (`Applies after restart`) while enforcing `Allow Full access` and Home seat limits in core.

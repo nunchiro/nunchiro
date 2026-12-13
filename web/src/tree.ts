@@ -319,7 +319,7 @@ export function questionText(text: string): string {
 export function rowState(w: Worktree, sessions: Session[], fact?: WorktreeFact, now = Date.now(), unread?: string, t: T = tEn): RowState {
   const base = baseRowState(w, sessions, fact, now, t);
   // Ticket 991: a Codex session started in full access (`permission_mode` full-access, perm-chip.ts) wears the mark too, under its own words.
-  const skip = sessions.find((s) => s.state === 'running' && (s.permission_mode === 'bypass permissions' || (s.kind === 'codex' && s.permission_mode === 'full-access')));
+  const skip = sessions.find((s) => s.state === 'running' && (s.permission_mode === 'bypass permissions' || s.canonical_mode === 'full-access' || (s.kind === 'codex' && s.permission_mode === 'full-access')));
   const r: RowState = skip ? { ...base, skip: t(skip.kind === 'codex' ? 'agents.new.permYolo' : 'mode.rowSkip') } : base;
   return unread && !r.tip[1] && ['idle', 'stale', 'pr'].includes(r.kind) ? { ...r, tip: [r.tip[0], unread] } : r;
 }

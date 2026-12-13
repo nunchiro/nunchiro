@@ -160,6 +160,11 @@
   color: var(--error);
   font-size: var(--fs-11);
 }
+.perm-note {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
 /* The footer's two fixed-size controls never give their width to a squeezed row (needs 121): the chips above shrink instead. */
 /* Look v18 A-O1: the mode chip, ring and Send are one unit (.tail), so a narrow row never wraps Send alone. B8: on a wrapped
    line (no spacer there) the unit still sits at the right end; on one line the spacer takes the room first. */

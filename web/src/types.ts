@@ -309,10 +309,20 @@ export interface CanonicalModeInfo {
  * `disabled`: Claude's own settings turn it off; `needs_setting`: the stored choice is Manual, so a new session would not list it;
  * `locked`: synced core `Allow Full access` master unlock is off. */
 export type SkipPermissions = 'unavailable' | 'available' | 'disabled' | 'needs_setting' | 'locked';
+export interface AcpModeOption {
+  canonical: CanonicalMode;
+  native?: string;
+  live: boolean;
+  applies_after_restart?: boolean;
+}
 export interface ModeState {
   skip: SkipPermissions;
   /** A walk to a picked mode: `error` is absent while it runs and the reason once it stopped short. */
   walk?: { target: string; error?: string };
+  /** ACP canonical modes advertised by the session (live-switchable vs launch-only). Absent for Claude/Codex/Shell. */
+  available?: AcpModeOption[];
+  /** Stored startup mode updated mid-session for a launch-only ACP choice (`Applies after restart`). */
+  pending_restart_mode?: CanonicalMode;
 }
 
 /** V2-CF4: crates/nunchiro-core/src/chat/kids.rs. A child whose launch was seen but whose end was not is `unknown`;

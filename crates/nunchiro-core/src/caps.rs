@@ -286,7 +286,7 @@ pub fn ceiling(seats: &str) -> PermissionChoice {
 }
 
 /// The narrower of two choices. An unresolved one counts as `Ask` (fail closed).
-fn meet(a: PermissionChoice, b: PermissionChoice) -> PermissionChoice {
+pub(crate) fn meet(a: PermissionChoice, b: PermissionChoice) -> PermissionChoice {
     let [a, b] = [a, b].map(|p| resolve(p, None));
     if rank(a) <= rank(b) { a } else { b }
 }

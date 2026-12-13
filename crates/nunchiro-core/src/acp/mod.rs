@@ -7,6 +7,8 @@ mod antigravity;
 pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
+pub(crate) mod modes;
+use modes::{ModelOption, config_options, select_option};
 mod outside;
 pub mod probe;
 pub(crate) use outside::runs_of;
@@ -611,6 +613,8 @@ pub(crate) struct Acp {
     models: Option<ModelOption>,
     /// Ticket 994: its thinking level option (`thought_level`), likewise.
     efforts: Option<ModelOption>,
+    /// Live ACP session modes (`availableModes` / `configOptions` category `mode`) and switch state.
+    modes: modes::ModeTracker,
     /// The `session/set_config_option` in flight: whether it sets the thinking level (else the model), and the value.
     setting: Option<(bool, String)>,
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
@@ -677,6 +681,7 @@ impl Acp {
         let mut args = entry.args.clone();
         let resolved = found(&entry.command);
         let path = resolved.as_deref();
+        let supports_skip = antigravity::supports_skip_permissions(home, entry, path);
         let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
         let daily = daily_sandbox.is_some();
         crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily)?;
@@ -715,6 +720,7 @@ impl Acp {
             agent: entry.name.clone(),
             models: None,
             efforts: None,
+            modes: modes::ModeTracker::new(supports_skip),
             setting: None,
             want: None,
             session: None,
@@ -846,6 +852,7 @@ impl Acp {
                     session,
                     load,
                     config,
+                    modes,
                 } => {
                     // Kept only when the agent can load it again: what makes the session resumable after a restart.
                     meta.agent_session_id =
@@ -853,7 +860,9 @@ impl Acp {
                     self.session = Some(session);
                     // No config options at all is an agent reporting none.
                     let none = Value::Array(vec![]);
-                    self.config(meta, if config.is_null() { &none } else { &config });
+                    let cfg = if config.is_null() { &none } else { &config };
+                    self.config(meta, cfg);
+                    self.modes.apply_ready(&modes, cfg);
                     self.flush(); // what `session/load` replayed
                     self.apply_want(meta);
                 }
@@ -889,6 +898,7 @@ impl Acp {
                     }
                     self.apply_want(meta);
                 }
+                Event::ModeSet(answer) => self.handle_mode_set(meta, answer),
                 Event::TurnEnd(end) => {
                     self.flush();
                     self.prompting = false;
@@ -1103,7 +1113,9 @@ impl Acp {
             "usage_update" if u["truncated"] != true => {
                 crate::session_context::observe_acp_usage(&meta.id, u);
             }
-            _ => {}
+            _ => {
+                self.modes.apply_update(u);
+            }
         }
     }
 
@@ -1134,6 +1146,7 @@ impl Acp {
         config_options(meta, options);
         if options.is_array() {
             (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
+            self.modes.apply_config(options);
         }
     }
 
@@ -1165,7 +1178,11 @@ impl Acp {
         effort: Option<String>,
     ) -> Result<(), String> {
         self.session.as_ref().ok_or("agent is starting")?;
-        if self.prompting || !self.asks.is_empty() || self.setting.is_some() || self.want.is_some()
+        if self.prompting
+            || !self.asks.is_empty()
+            || self.setting.is_some()
+            || self.want.is_some()
+            || self.modes.in_flight()
         {
             return Err("switch when the agent is idle".into());
         }
@@ -1567,65 +1584,6 @@ fn refusal(permission: bool) -> Value {
         json!({"outcome":{"outcome":"cancelled"}})
     } else {
         json!({"action":"cancel"})
-    }
-}
-
-/// Ticket 358: an agent's model option and its choices.
-struct ModelOption {
-    id: String,
-    models: Vec<AcpModel>,
-}
-/// The first select option of `category` (`model`, or ticket 994's `thought_level`) and its choices, flat or in groups;
-/// `None` when it offers none. After t3code runtimeModel.ts `findModelConfigOption` and
-/// `collectSessionConfigOptionValues` (behaviour only).
-fn select_option(options: &Value, category: &str) -> Option<ModelOption> {
-    let option = options.as_array()?.iter().find(|o| {
-        o["category"] == category
-            && o["type"] == "select"
-            && o["id"]
-                .as_str()
-                .is_some_and(|id| !id.trim().is_empty() && id.len() <= 256)
-    })?;
-    let mut models: Vec<AcpModel> = Vec::new();
-    for entry in option["options"]
-        .as_array()?
-        .iter()
-        .flat_map(|e| match e["options"].as_array() {
-            Some(group) => group.iter().collect::<Vec<_>>(),
-            None => vec![e],
-        })
-    {
-        let Some(value) = entry["value"]
-            .as_str()
-            .filter(|v| !v.is_empty() && v.chars().count() <= MODEL_TEXT_MAX)
-        else {
-            continue;
-        };
-        if models.len() < MODELS_MAX && !models.iter().any(|m| m.value == value) {
-            let name = entry["name"].as_str().filter(|n| !n.trim().is_empty());
-            models.push(AcpModel {
-                value: value.into(),
-                label: name.unwrap_or(value).chars().take(MODEL_TEXT_MAX).collect(),
-            });
-        }
-    }
-    (!models.is_empty()).then(|| ModelOption {
-        id: option["id"].as_str().unwrap_or_default().into(),
-        models,
-    })
-}
-
-/// Model and effort from the Session Config Options (categories `model` and `thought_level`).
-fn config_options(meta: &mut Session, options: &Value) {
-    for o in options.as_array().into_iter().flatten() {
-        let value = o["currentValue"]
-            .as_str()
-            .map(|v| v.chars().take(100).collect::<String>());
-        match o["category"].as_str() {
-            Some("model") => meta.model = value,
-            Some("thought_level") => meta.effort = value,
-            _ => {}
-        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! Session launch, mode, limit, breakdown, and draft-home wire types.
-use nunchiro_vocab::{AgentKind, BlockedReason, SkipPermissions};
+use nunchiro_vocab::{AgentKind, BlockedReason, CanonicalMode, SkipPermissions};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -85,6 +85,19 @@ pub struct SessionLimit {
     pub armed: bool,
 }
 
+/// One canonical mode entry for a live ACP session: live-switchable (`availableModes`) vs
+/// launch-only (`applies_after_restart`, updating stored startup permission only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AcpModeOption {
+    pub canonical: CanonicalMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<String>,
+    pub live: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub applies_after_restart: bool,
+}
+
 /// CHAT-MODELIST: the mode list's per-session facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -93,6 +106,12 @@ pub struct ModeState {
     /// A walk to a picked mode: `error` is `None` while it runs and the reason once it stopped short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub walk: Option<ModeWalk>,
+    /// ACP canonical modes supported by this session (live-switchable vs launch-only). Omitted for non-ACP.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available: Vec<AcpModeOption>,
+    /// Stored startup mode updated mid-session for a launch-only ACP choice (`Applies after restart`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_restart_mode: Option<CanonicalMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -440,13 +440,13 @@ impl Sessions {
         if self.left {
             return Err("core is stopping".into());
         }
-        let has_live_claude = self.entries.values().any(|e| {
-            e.meta.kind == AgentKind::Claude
+        let has_live_mode_session = self.entries.values().any(|e| {
+            matches!(e.meta.kind, AgentKind::Claude | AgentKind::Acp)
                 && e.meta.state == SessionState::Running
                 && !(e.agent_ended && e.card_due.is_none())
         });
-        let allow_full =
-            has_live_claude.then(|| super::settings::allow_full_access(&self.settings, &self.home));
+        let allow_full = has_live_mode_session
+            .then(|| super::settings::allow_full_access(&self.settings, &self.home));
         let sessions: Vec<Session> = self
             .started_order()
             .map(|e| self.snapshot_session_with(&e.meta, allow_full))
@@ -536,20 +536,60 @@ impl Sessions {
                 meta.ran_mode
                     .clone()
                     .filter(|_| live && meta.kind == AgentKind::Codex)
+            })
+            // Live ACP session mode: reported `currentModeId` / `configOptions`, falling back to startup `ran_mode`.
+            .or_else(|| {
+                (live && meta.kind == AgentKind::Acp)
+                    .then(|| {
+                        self.entries
+                            .get(&meta.id)
+                            .and_then(|e| e.acp.as_ref())
+                            .and_then(|acp| acp.current_mode().map(String::from))
+                            .or_else(|| meta.ran_mode.clone())
+                    })
+                    .flatten()
             });
         meta.canonical_mode = canonical_mode_of(meta, live);
         meta.modes = self.shown_modes(meta, live); // W35
-        meta.mode_state = snapshot_mode_state(
-            self.entries.get(&meta.id),
-            meta,
-            live,
-            self.claude_asks(),
-            || {
-                allow_full.unwrap_or_else(|| {
-                    super::settings::allow_full_access(&self.settings, &self.home)
-                })
-            },
-        ); // CHAT-MODELIST
+        meta.mode_state = self.snapshot_mode_state(meta, live, || {
+            allow_full
+                .unwrap_or_else(|| super::settings::allow_full_access(&self.settings, &self.home))
+        }); // CHAT-MODELIST
+    }
+    fn snapshot_mode_state(
+        &self,
+        meta: &Session,
+        live: bool,
+        allow_full: impl FnOnce() -> bool,
+    ) -> Option<ModeState> {
+        let e = self.entries.get(&meta.id).filter(|_| live)?;
+        match meta.kind {
+            AgentKind::Claude => Some(ModeState {
+                skip: skip_state(
+                    e,
+                    meta.permission_mode.as_deref(),
+                    self.claude_asks(),
+                    allow_full(),
+                ),
+                walk: e
+                    .walk
+                    .as_ref()
+                    .map(|w| ModeWalk {
+                        target: w.target.clone(),
+                        error: None,
+                    })
+                    .or_else(|| e.walk_error.clone()),
+                available: vec![],
+                pending_restart_mode: None,
+            }),
+            AgentKind::Acp => {
+                let acp = e.acp.as_ref()?;
+                let allow = allow_full();
+                let ceiling = super::model_mode::acp_mode_ceiling(self, &meta.id, meta, allow);
+                Some(acp.mode_state(ceiling, allow))
+            }
+            _ => None,
+        }
     }
     pub(super) fn snapshot_session(&self, meta: &Session) -> Session {
         self.snapshot_session_with(meta, None)
@@ -775,27 +815,6 @@ pub(crate) struct DigestFacts {
     pub seats_failed: std::collections::BTreeSet<String>,
     pub seats_live: std::collections::BTreeSet<String>,
 }
-fn snapshot_mode_state(
-    entry: Option<&Entry>,
-    meta: &Session,
-    live: bool,
-    asks: bool,
-    allow_full: impl FnOnce() -> bool,
-) -> Option<ModeState> {
-    let e = entry.filter(|_| live && meta.kind == AgentKind::Claude)?;
-    Some(ModeState {
-        skip: skip_state(e, meta.permission_mode.as_deref(), asks, allow_full()),
-        walk: e
-            .walk
-            .as_ref()
-            .map(|w| ModeWalk {
-                target: w.target.clone(),
-                error: None,
-            })
-            .or_else(|| e.walk_error.clone()),
-    })
-}
-
 fn canonical_mode_of(meta: &Session, live: bool) -> Option<crate::api::CanonicalMode> {
     let raw = meta.permission_mode.as_deref().or_else(|| {
         (live && meta.kind == AgentKind::Acp)

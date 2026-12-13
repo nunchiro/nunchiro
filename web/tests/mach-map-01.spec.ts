@@ -475,3 +475,54 @@ test('find_a_machine_filters_and_highlights_across_map_and_list', async ({ app, 
   await expect(page(app).locator('.mach-map-empty')).toContainText('No machine matches.');
   await expect(page(app).locator('[data-machine-node="this-mac"]')).toBeVisible();
 });
+
+test('calm_cards_device_icons_pills_and_fleet_summary', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await fleet(app, [
+    { alias: 'macbook-air', access: 'auto', active: 2 },
+    { alias: 'studio', access: 'full-access', active: 0 },
+    { alias: 'build-box', state: 'down', access: 'read-only', active: 0 },
+  ]);
+  await openMachines(app);
+  const map = page(app).locator('.mach-map');
+
+  // Calm cards: no cell meter; one status line with its dot; no repeated Offline chip on an offline card.
+  await expect(map.locator('.mach-cells')).toHaveCount(0);
+  await expect(map.locator('[data-machine-node="macbook-air"] .mach-node-meta')).toHaveText('In use · 2');
+  await expect(map.locator('[data-machine-node="studio"] .mach-node-meta')).toHaveText('Standby');
+  await expect(map.locator('[data-machine-node="build-box"] .mach-node-meta')).toHaveText('Offline');
+  await expect(map.locator('[data-machine-node="build-box"] .mach-chip')).toHaveCount(0);
+  await expect(map.locator('[data-machine-node="this-mac"] .mach-node-meta')).toHaveText('3 links out');
+
+  // Device icons: the owner's name first (Air = laptop, Studio = desktop), then the reported form (the fixture says laptop).
+  const icon = (id: string) => map.locator(`[data-machine-node="${id}"] .mach-node-ico path`).first().getAttribute('d');
+  expect(await icon('macbook-air')).toBe(await icon('this-mac'));
+  expect(await icon('studio')).not.toBe(await icon('macbook-air'));
+
+  // The access pill always carries one glyph (bars, or the eye for Read only) and sits on a filled surface.
+  for (const id of ['macbook-air', 'studio', 'build-box']) await expect(map.locator(`[data-edge="${id}"] .mach-achip svg`)).toHaveCount(1);
+  const pillBg = await map.locator('[data-edge="studio"] .mach-achip').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(pillBg).not.toBe('rgba(0, 0, 0, 0)');
+
+  // This Mac's + is an accent circle on the card's right border.
+  const add = page(app).locator('[data-quick-link="this-mac"]');
+  const run = await app.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--run)';
+    document.querySelector('.machines-page')!.appendChild(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  await expect(add).toHaveCSS('background-color', run);
+  const [addBox, homeBox] = [(await add.boundingBox())!, (await map.locator('[data-machine-node="this-mac"]').boundingBox())!];
+  expect(Math.abs(addBox.x + addBox.width / 2 - (homeBox.x + homeBox.width))).toBeLessThanOrEqual(2);
+
+  // Fit is an icon button with its name and hint; the fleet summary sits right under the map.
+  const fit = map.getByRole('group', { name: 'Map zoom' }).getByRole('button', { name: 'Fit' });
+  await expect(fit.locator('svg')).toHaveCount(1);
+  await expect(fit).toHaveAttribute('title', 'Fit all machines in view');
+  const sum = page(app).locator('.mach-map + .mach-map-sum');
+  await expect(sum).toHaveText('4 machines, 3 links');
+});

@@ -195,6 +195,8 @@ declare module '../index' {
     'machineUi.linksOut.none': true;
     'machineUi.linksOut.one': true;
     'machineUi.linksOut.many': true;
+    'machineUi.mapSum.one': true;
+    'machineUi.mapSum.many': true;
     'machineUi.quickLink': true;
   }
 }
@@ -393,6 +395,8 @@ export const en = {
   'machineUi.linksOut.none': 'No links out',
   'machineUi.linksOut.one': '1 link out',
   'machineUi.linksOut.many': '{n} links out',
+  'machineUi.mapSum.one': '{n} machines, 1 link',
+  'machineUi.mapSum.many': '{n} machines, {m} links',
   'machineUi.quickLink': 'Add link from {name}',
 };
 
@@ -590,6 +594,8 @@ export const ko = {
   'machineUi.linksOut.none': '나가는 연결 없음',
   'machineUi.linksOut.one': '나가는 연결 1개',
   'machineUi.linksOut.many': '나가는 연결 {n}개',
+  'machineUi.mapSum.one': '머신 {n}대, 연결 1개',
+  'machineUi.mapSum.many': '머신 {n}대, 연결 {m}개',
   'machineUi.quickLink': '{name}에서 연결 추가',
 };
 
@@ -787,6 +793,8 @@ export const ja = {
   'machineUi.linksOut.none': '送信リンクなし',
   'machineUi.linksOut.one': '送信リンク 1 件',
   'machineUi.linksOut.many': '送信リンク {n} 件',
+  'machineUi.mapSum.one': 'マシン {n} 台、リンク 1 件',
+  'machineUi.mapSum.many': 'マシン {n} 台、リンク {m} 件',
   'machineUi.quickLink': '{name} からリンクを追加',
 };
 
@@ -984,6 +992,8 @@ export const zhHans = {
   'machineUi.linksOut.none': '无向外连接',
   'machineUi.linksOut.one': '1 个向外连接',
   'machineUi.linksOut.many': '{n} 个向外连接',
+  'machineUi.mapSum.one': '{n} 台机器，1 个连接',
+  'machineUi.mapSum.many': '{n} 台机器，{m} 个连接',
   'machineUi.quickLink': '从 {name} 添加连接',
 };
 
@@ -1181,6 +1191,8 @@ export const zhHant = {
   'machineUi.linksOut.none': '無向外連結',
   'machineUi.linksOut.one': '1 個向外連結',
   'machineUi.linksOut.many': '{n} 個向外連結',
+  'machineUi.mapSum.one': '{n} 台機器，1 個連結',
+  'machineUi.mapSum.many': '{n} 台機器，{m} 個連結',
   'machineUi.quickLink': '從 {name} 新增連結',
 };
 
@@ -1378,6 +1390,8 @@ export const es = {
   'machineUi.linksOut.none': 'Sin enlaces salientes',
   'machineUi.linksOut.one': '1 enlace saliente',
   'machineUi.linksOut.many': '{n} enlaces salientes',
+  'machineUi.mapSum.one': '{n} máquinas, 1 enlace',
+  'machineUi.mapSum.many': '{n} máquinas, {m} enlaces',
   'machineUi.quickLink': 'Añadir enlace desde {name}',
 };
 
@@ -1575,6 +1589,8 @@ export const fr = {
   'machineUi.linksOut.none': 'Aucun lien sortant',
   'machineUi.linksOut.one': '1 lien sortant',
   'machineUi.linksOut.many': '{n} liens sortants',
+  'machineUi.mapSum.one': '{n} machines, 1 lien',
+  'machineUi.mapSum.many': '{n} machines, {m} liens',
   'machineUi.quickLink': 'Ajouter un lien depuis {name}',
 };
 
@@ -1772,5 +1788,7 @@ export const pt = {
   'machineUi.linksOut.none': 'Nenhum link de saída',
   'machineUi.linksOut.one': '1 link de saída',
   'machineUi.linksOut.many': '{n} links de saída',
+  'machineUi.mapSum.one': '{n} máquinas, 1 link',
+  'machineUi.mapSum.many': '{n} máquinas, {m} links',
   'machineUi.quickLink': 'Adicionar link de {name}',
 };

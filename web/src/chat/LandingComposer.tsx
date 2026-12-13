@@ -23,7 +23,7 @@ export type Landing = {
   selected: string | null;
   ordered: Session[];
   open: (s: Session) => void;
-  close: (id: string) => void;
+  close: (ids: string[]) => void;
 };
 
 type Props = { first: boolean; landing: Landing; core: CoreClient; t: T; connected: boolean; composer: RefObject<HTMLTextAreaElement | null>; grow: (el: HTMLTextAreaElement) => void; setPaneNote: (note: Note) => void };

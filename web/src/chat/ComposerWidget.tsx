@@ -68,7 +68,7 @@ export const insertQuote = (composer: RefObject<HTMLTextAreaElement | null>) => 
   el.focus();
 };
 
-type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'givenBack' | 'setGivenBack' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent'> &
+type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'givenBack' | 'setGivenBack' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent' | 'rowsToDraft'> &
   Pick<ReturnType<typeof useSideChats>, 'handoff' | 'setHandoff' | 'sideChats'> & {
     composerHidden: boolean;
     pinned: (pin: string) => Session | null;
@@ -126,7 +126,7 @@ const boxOf = (from: HTMLElement) => from.closest('.composer')?.querySelector<HT
 export function ComposerWidget(props: Props) {
   const target = props.pin ? props.pinned(props.pin) : props.current;
   const olderRemote = useOlderRemoteChat(target?.id);
-  useLandingReturn(props.sessions, props.landing.ready, props.landing.active, props.landing.close, props.setPaneNote, props.t);
+  useLandingReturn(props.sessions, !props.pin && props.first && props.landing.ready, props.landing.close, props.rowsToDraft, props.setPaneNote, props.t);
   if (props.composerHidden) return null;
   // No tab in front: the box starts a session.
   if (!props.pin && !props.landing.active) return <LandingComposer {...props} />;

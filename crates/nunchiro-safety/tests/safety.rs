@@ -736,6 +736,35 @@ fn consume_rust_ident(src: &str, mut i: usize) -> usize {
     i
 }
 
+/// Consumes any ASCII identifier suffix immediately following a string, raw string, or char literal
+/// (`"foo"r`, `'a'r`, `r#"foo"#r`), matching `rustc_lexer::eat_literal_suffix`.
+/// Non-ASCII bytes are left intact so the strict ASCII code validator rejects them.
+fn consume_ascii_literal_suffix(b: &[u8], mut i: usize, out: &mut Vec<u8>) -> usize {
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+        out.push(b' ');
+        i += 1;
+    }
+    i
+}
+
+fn strip_and_validate_ascii_code(text: &str, label: &str) -> Result<String, String> {
+    if text.starts_with('\u{feff}') {
+        return Err(format!("forbidden UTF-8 BOM at start of {label}"));
+    }
+    if text.starts_with("#!") && !text.starts_with("#![") {
+        return Err(format!("forbidden shebang line at start of {label}"));
+    }
+    let code = strip_comments_and_strings(text);
+    if let Some(&bad) = code.as_bytes().iter().find(|&&byte| {
+        !byte.is_ascii() || byte == 0x7f || (byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r'))
+    }) {
+        return Err(format!(
+            "forbidden non-ASCII or control byte 0x{bad:02x} outside comments/strings in {label}"
+        ));
+    }
+    Ok(code)
+}
+
 fn strip_comments_and_strings(src: &str) -> String {
     let b = src.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -788,7 +817,7 @@ fn strip_comments_and_strings(src: &str) -> String {
             for &c in &b[i..end] {
                 out.push(if c == b'\n' { b'\n' } else { b' ' });
             }
-            i = end;
+            i = consume_ascii_literal_suffix(b, end, &mut out);
         } else if b[i] == b'"' || ((b[i] == b'b' || b[i] == b'c') && b.get(i + 1) == Some(&b'"')) {
             let start = if b[i] == b'"' { i + 1 } else { i + 2 };
             out.resize(out.len() + (start - i), b' ');
@@ -807,6 +836,7 @@ fn strip_comments_and_strings(src: &str) -> String {
             if i < b.len() {
                 out.push(b' ');
                 i += 1;
+                i = consume_ascii_literal_suffix(b, i, &mut out);
             }
         } else if b[i] == b'r'
             && b.get(i + 1) == Some(&b'#')
@@ -825,7 +855,7 @@ fn strip_comments_and_strings(src: &str) -> String {
                 .position(|&q| q == b'\'')
                 .map_or(b.len(), |p| from + p + 1);
             out.resize(out.len() + (end - i), b' ');
-            i = end;
+            i = consume_ascii_literal_suffix(b, end, &mut out);
         } else if b[i] == b'\'' {
             if b[i + 1..].starts_with(b"r#")
                 && src[i + 3..].chars().next().is_some_and(is_rust_ident_start)
@@ -1213,7 +1243,10 @@ fn validate_dep_inline_table(
             "{crate_name} Cargo.toml has empty inline table for `{dep_key}`"
         ));
     }
-    let mut saw_vocab_path = false;
+    let is_safety_vocab_dep = crate_name == "nunchiro-safety"
+        && section == "[dependencies]"
+        && dep_key == "nunchiro-vocab";
+    let mut vocab_path_count = 0usize;
     for entry in split_top_level_commas(inner) {
         let entry = entry.trim();
         let Some((k, v)) = split_top_level_once(entry, b'=') else {
@@ -1228,20 +1261,29 @@ fn validate_dep_inline_table(
                 "{crate_name} Cargo.toml has non-bare dependency key `{k}` for `{dep_key}`"
             ));
         }
+        if is_safety_vocab_dep {
+            if k == "path" && v == "\"../nunchiro-vocab\"" {
+                vocab_path_count += 1;
+                if vocab_path_count > 1 {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml has duplicate `path` key for `{dep_key}`"
+                    ));
+                }
+                continue;
+            }
+            return Err(format!(
+                "{crate_name} Cargo.toml allows only `path = \"../nunchiro-vocab\"` for `{dep_key}`; got `{k} = {v}`"
+            ));
+        }
         match k {
-            "version" | "package"
-                if !(crate_name == "nunchiro-safety" && section == "[dependencies]")
-                    && is_toml_string_literal(v) => {}
+            "version" | "package" if is_toml_string_literal(v) => {}
             "optional" | "workspace" | "default-features" if matches!(v, "true" | "false") => {}
             "features" if is_toml_string_array(v) => {}
             "path"
                 if section == "[dependencies]"
                     && crate_name != "nunchiro-vocab"
                     && dep_key == "nunchiro-vocab"
-                    && v == "\"../nunchiro-vocab\"" =>
-            {
-                saw_vocab_path = true;
-            }
+                    && v == "\"../nunchiro-vocab\"" => {}
             _ => {
                 return Err(format!(
                     "{crate_name} Cargo.toml has disallowed dependency setting `{k} = {v}` for `{dep_key}`"
@@ -1249,11 +1291,7 @@ fn validate_dep_inline_table(
             }
         }
     }
-    if crate_name == "nunchiro-safety"
-        && section == "[dependencies]"
-        && dep_key == "nunchiro-vocab"
-        && !saw_vocab_path
-    {
+    if is_safety_vocab_dep && vocab_path_count != 1 {
         return Err(format!(
             "{crate_name} Cargo.toml must specify `path = \"../nunchiro-vocab\"` for `{dep_key}`"
         ));
@@ -1430,7 +1468,7 @@ fn audit_source_file_purity(
         "pub mod outward;",
     ];
 
-    let code = strip_comments_and_strings(text);
+    let code = strip_and_validate_ascii_code(text, label)?;
     let toks = tokenize_rust(&code);
 
     // 1. Forbid `#[allow(`, `#![allow(`, `#[path`, `#![path`, and nested `allow(` / `path =`
@@ -1637,7 +1675,7 @@ fn audit_source_file_purity(
 }
 
 fn audit_vocab_source_purity(text: &str, label: &str) -> Result<(), String> {
-    let code = strip_comments_and_strings(text);
+    let code = strip_and_validate_ascii_code(text, label)?;
     let toks = tokenize_rust(&code);
 
     for w in 0..toks.len() {
@@ -1900,7 +1938,8 @@ fn dependency_closure_allows_only_vocab() {
 fn purity_proof_bans_unsafe_and_io() {
     let root = crate_root();
     let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).expect("read src/lib.rs");
-    let lib_code = strip_comments_and_strings(&lib_rs);
+    let lib_code = strip_and_validate_ascii_code(&lib_rs, "src/lib.rs")
+        .expect("nunchiro-safety/src/lib.rs ASCII purity");
     let lib_toks = tokenize_rust(&lib_code);
     assert!(
         has_inner_no_std_attr(&lib_toks),
@@ -2286,6 +2325,19 @@ fn manifest_purity_rejects_toml_escapes_multiline_and_unlisted_sections() {
         check_manifest_no_custom_build_or_lib_path(vocab_empty_default, "nunchiro-vocab").is_ok(),
         "nunchiro-vocab empty default feature list should pass"
     );
+
+    let safety_workspace_plus_path = "[package]\nname = \"nunchiro-safety\"\n\n[dependencies]\nnunchiro-vocab = { workspace = true, path = \"../nunchiro-vocab\" }\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(safety_workspace_plus_path, "nunchiro-safety")
+            .is_err(),
+        "nunchiro-safety must allow ONLY path = \"../nunchiro-vocab\" for nunchiro-vocab"
+    );
+
+    let safety_dup_path = "[package]\nname = \"nunchiro-safety\"\n\n[dependencies]\nnunchiro-vocab = { path = \"../nunchiro-vocab\", path = \"../nunchiro-vocab\" }\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(safety_dup_path, "nunchiro-safety").is_err(),
+        "nunchiro-safety must reject duplicate path keys in nunchiro-vocab inline table"
+    );
 }
 
 #[test]
@@ -2345,5 +2397,75 @@ fn purity_audit_rejects_vocab_macros_and_path_escapes() {
     assert!(
         audit_vocab_source_purity(benign_vocab, "vocab_benign.rs").is_ok(),
         "comments mentioning macro_export/macro_rules in vocab must not false-positive"
+    );
+}
+
+#[test]
+fn purity_audit_rejects_non_ascii_code_shebang_vtab_and_literal_suffix_desyncs() {
+    let probes = [
+        // N1: Unicode XID_Continue identifier chars outside comments/strings.
+        "const _D: &str = core::stringify!('a\u{0301}r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!('a\u{00B7}r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!('a\u{203F}r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(0a\u{0301}r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(r#a\u{0301}r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        // N2: Shebang line (and UTF-8 BOM + shebang).
+        "#! \"\n#[path = \"../extra/evil.rs\"] pub mod evil; // \"\n",
+        "\u{FEFF}#! \"\n#[path = \"../extra/evil.rs\"] pub mod evil; // \"\n",
+        // N3: Unicode whitespace and vertical tab between `#` and `[`.
+        "#\u{2028}[path = \"../extra/evil.rs\"]\npub mod caps;\n",
+        "#\u{0085}[path = \"../extra/evil.rs\"]\npub mod caps;\n",
+        "#\u{200E}[path = \"../extra/evil.rs\"]\npub mod caps;\n",
+        "#\x0b[path = \"../extra/evil.rs\"]\npub mod caps;\n",
+        // Literal-suffix raw-string desyncs (`eat_literal_suffix`).
+        "const _D: &str = core::stringify!(\"foo\"r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!('a'r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(r\"foo\"r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(r#\"foo\"#r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(b\"foo\"r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(c\"foo\"r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(cr#\"a\"#r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!(\"a\\\n\"r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+    ];
+    for probe in probes {
+        assert!(
+            audit_source_file_purity(probe, false, "probe.rs", &[]).is_err(),
+            "safety audit must reject probe: {probe:?}"
+        );
+        assert!(
+            audit_vocab_source_purity(probe, "vocab_probe.rs").is_err(),
+            "vocab audit must reject probe: {probe:?}"
+        );
+    }
+
+    // N2 & N3 placed in lib.rs ahead of allowed `pub mod caps;` must also fail.
+    let lib_n3 =
+        "#![no_std]\nextern crate alloc;\n#\u{2028}[path = \"../extra/evil.rs\"]\npub mod caps;\n";
+    assert!(
+        audit_source_file_purity(lib_n3, true, "lib.rs", &[]).is_err(),
+        "lib.rs audit must reject Unicode whitespace attribute before allowed pub mod"
+    );
+    let lib_vtab =
+        "#![no_std]\nextern crate alloc;\n#\x0b[path = \"../extra/evil.rs\"]\npub mod caps;\n";
+    assert!(
+        audit_source_file_purity(lib_vtab, true, "lib.rs", &[]).is_err(),
+        "lib.rs audit must reject vertical-tab attribute before allowed pub mod"
+    );
+    let lib_shebang = "#! \"\n#![no_std]\nextern crate alloc;\n#[path = \"../extra/evil.rs\"] pub mod evil; // \"\n";
+    assert!(
+        audit_source_file_purity(lib_shebang, true, "lib.rs", &[]).is_err(),
+        "lib.rs audit must reject shebang line"
+    );
+
+    // Unicode inside comments, strings, and char literals must still pass.
+    let benign_unicode =
+        "// 한글 설명 — em-dash\npub const S: &str = \"한글\";\npub const C: char = '한';\n";
+    assert!(
+        audit_source_file_purity(benign_unicode, false, "benign.rs", &[]).is_ok(),
+        "Unicode inside comments/strings/char literals must not false-positive in safety"
+    );
+    assert!(
+        audit_vocab_source_purity(benign_unicode, "vocab_benign.rs").is_ok(),
+        "Unicode inside comments/strings/char literals must not false-positive in vocab"
     );
 }

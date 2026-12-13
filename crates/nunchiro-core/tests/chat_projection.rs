@@ -861,3 +861,167 @@ fn bash_stderr_projects_as_shell_not_user_message() {
         vec![json!({"kind":"shell","output":"permission denied"})]
     );
 }
+
+/// CMD-CHAT-01: today's Claude writes a slash command and its local answer as system `local_command` records; the
+/// chat draws each as a `command` row, with the answer's escape sequences stripped, and a `/clear` as a boundary.
+#[test]
+fn chat_claude_local_command_rows() {
+    let local = |text: &str| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"local_command","content":text}),
+        )
+    };
+    assert_eq!(
+        local(
+            "<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>high</command-args>"
+        ),
+        vec![json!({"kind":"command","name":"/effort","args":"high"})]
+    );
+    assert_eq!(
+        local(
+            "<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>"
+        ),
+        vec![json!({"kind":"command","name":"/context"})],
+        "an empty args tag draws no args"
+    );
+    // Colour, bold and an OSC link are gone: no raw ESC reaches the window.
+    assert_eq!(
+        local(
+            "<local-command-stdout>\u{1b}[1mEffort\u{1b}[22m: \u{1b}[32mhigh\u{1b}[39m \u{1b}]8;;https://x.test\u{7}docs\u{1b}]8;;\u{7}\n</local-command-stdout>"
+        ),
+        vec![json!({"kind":"command","output":"Effort: high docs","error":false})]
+    );
+    assert_eq!(
+        local(
+            "<local-command-stderr>\u{1b}[31mError during compaction: x\u{1b}[0m</local-command-stderr>"
+        ),
+        vec![json!({"kind":"command","output":"Error during compaction: x","error":true})]
+    );
+    // /clear answers with nothing: no row for the answer, and the command itself is a boundary.
+    assert!(local("<local-command-stdout></local-command-stdout>").is_empty());
+    assert_eq!(
+        local(
+            "<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"
+        ),
+        vec![json!({"kind":"boundary","reason":"cleared"})]
+    );
+    // Claude's own caveat note before a command is no row.
+    assert!(local("<local-command-caveat>Caveat: x</local-command-caveat>").is_empty());
+}
+
+/// CMD-CHAT-01: a compaction's boundary is a `boundary` row with the token counts Claude gives; the summary stays hidden.
+#[test]
+fn chat_claude_compact_boundary_row() {
+    let boundary = |meta: serde_json::Value| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"compact_boundary","content":"Conversation compacted","compactMetadata":meta}),
+        )
+    };
+    assert_eq!(
+        boundary(json!({"trigger":"auto","preTokens":204518,"postTokens":31200})),
+        vec![json!({"kind":"boundary","reason":"compacted","before":204518,"after":31200})]
+    );
+    assert_eq!(
+        boundary(json!({"trigger":"manual","preTokens":9})),
+        vec![json!({"kind":"boundary","reason":"compacted","before":9})]
+    );
+    assert_eq!(
+        boundary(json!({"preTokens":"many","postTokens":-1})),
+        vec![json!({"kind":"boundary","reason":"compacted"})],
+        "a count that is no number is left out, the row stays"
+    );
+    assert_eq!(
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"compact_boundary"})
+        ),
+        vec![json!({"kind":"boundary","reason":"compacted"})]
+    );
+    assert!(
+        project(
+            AgentKind::Claude,
+            &json!({"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}})
+        )
+        .is_empty()
+    );
+}
+
+/// CMD-CHAT-01: a command record whose tags cannot be read is counted as skipped, never drawn half; an unknown local
+/// tag is no command.
+#[test]
+fn chat_claude_malformed_command_tags_skip() {
+    let local = |text: &str| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"local_command","content":text}),
+        )
+    };
+    let skipped = vec![json!({"kind":"skipped","count":1})];
+    assert_eq!(local("<command-name>/effort"), skipped);
+    assert_eq!(local("<command-name>  </command-name>"), skipped);
+    assert_eq!(local("<local-command-stdout>never closed"), skipped);
+    assert!(local("<local-command-surprise>x</local-command-surprise>").is_empty());
+    assert!(local("plain text with <command-name> inside").is_empty());
+    // A command or answer in a user record (Claude 2.1.329) stays as before: the bubble, no answer.
+    assert_eq!(
+        project(
+            AgentKind::Claude,
+            &json!({"type":"user","message":{"role":"user","content":"<local-command-stdout>x</local-command-stdout>"}})
+        ),
+        Vec::<serde_json::Value>::new()
+    );
+}
+
+/// CMD-CHAT-01 review: charset designations (`ESC ( B`), DCS/SOS/PM/APC strings and OSC ended by ST leave nothing behind in a
+/// command's answer, and an escape the line breaks off in the middle never panics or leaks its tail.
+#[test]
+fn chat_claude_command_output_strip_ansi_every_escape_family() {
+    let answer = |body: &str| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"local_command","content":format!("<local-command-stdout>{body}</local-command-stdout>")}),
+        )
+    };
+    let says = |body: &str, out: &str| {
+        assert_eq!(
+            answer(body),
+            vec![json!({"kind":"command","output":out,"error":false})],
+            "{body:?}"
+        );
+    };
+    says("\u{1b}(B\u{1b}[mdone", "done"); // tput sgr0: charset designation, then reset
+    says("a\u{1b}(0b\u{1b})Bc", "abc");
+    says("a\u{1b}#8b", "ab"); // DEC alignment test: ESC # 8
+    says("a\u{1b}]0;title\u{1b}\\b", "ab"); // OSC ended by ST
+    says("a\u{1b}]0;title\u{7}b", "ab"); // OSC ended by BEL
+    says("a\u{1b}Pq#0;2;0;0;0\u{1b}\\b", "ab"); // DCS
+    says("a\u{1b}Xsos\u{1b}\\b", "ab");
+    says("a\u{1b}^pm\u{1b}\\b", "ab");
+    says("a\u{1b}_apc\u{1b}\\b", "ab");
+    says("a\u{1b}Munfinished", "aunfinished"); // a lone two-byte escape
+    // Broken off in the middle: nothing leaks, nothing panics.
+    says("a\u{1b}", "a");
+    says("a\u{1b}(", "a");
+    says("a\u{1b}[31", "a");
+    says("a\u{1b}]0;never ended", "a");
+    says("a\u{1b}Pnever ended", "a");
+    says("a\u{1b}Pq\u{1b}", "a");
+    says("é\u{1b}(Bü", "éü"); // multi-byte text beside the sequence
+}
+
+/// CMD-CHAT-01 review: a `<command-args>` that is never closed is one skipped row, not a command drawn without its args.
+#[test]
+fn chat_claude_unclosed_command_args_skips() {
+    let local = |text: &str| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"local_command","content":text}),
+        )
+    };
+    assert_eq!(
+        local("<command-name>/effort</command-name>\n<command-args>high"),
+        vec![json!({"kind":"skipped","count":1})]
+    );
+}

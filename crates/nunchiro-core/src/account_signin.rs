@@ -950,7 +950,9 @@ pub(crate) fn codex_link(output: &str) -> Option<String> {
     )
 }
 
-/// Drops CSI (`ESC [ ... final`) and OSC (`ESC ] ... BEL|ST`) sequences and any other lone ESC pair.
+/// Drops CSI (`ESC [ ... final`), the string sequences (OSC `]`, DCS `P`, SOS `X`, PM `^`, APC `_`, each up to BEL or
+/// ST `ESC \`), nF sequences such as a charset designation (`ESC ( B`) and any other lone ESC pair. A sequence the
+/// input ends inside of is dropped to its end.
 pub(crate) fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -967,9 +969,16 @@ pub(crate) fn strip_ansi(s: &str) -> String {
                     }
                 }
             }
-            Some(']') => {
+            Some(']' | 'P' | 'X' | '^' | '_') => {
                 while let Some(c) = chars.next() {
                     if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            Some(c) if (' '..='/').contains(&c) => {
+                for c in chars.by_ref() {
+                    if ('0'..='~').contains(&c) {
                         break;
                     }
                 }

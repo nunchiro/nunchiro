@@ -309,6 +309,11 @@ const BEFORE: Record<string, string> = {
   'composer.mcp.listed': 'Listed in Settings > Skills & hooks, where you can remove it.',
   'composer.folder.given': '{folder} · read and write for this conversation',
   'composer.folder.remove': 'Remove',
+  // The start screen's composer (areas/composer.ts), all eight languages.
+  'composer.landing.label': 'Message a new session',
+  'composer.landing.placeholder': 'Ask anything to start a session in {project}',
+  'composer.landing.noProject': 'Add a project to start a session',
+  'composer.landing.lost': 'The session ended before it got your message: your text is back on the start screen',
   'chat.remote.olderProtocol': 'Older Nunchiro on {machine} does not support chat yet. Showing raw terminal.',
 };
 

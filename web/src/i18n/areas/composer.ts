@@ -122,6 +122,10 @@ declare module '../index' {
     "composer.removeRef": true;
     "quote.line": true;
     "quote.range": true;
+    "composer.landing.label": true;
+    "composer.landing.placeholder": true;
+    "composer.landing.noProject": true;
+    "composer.landing.lost": true;
   }
 }
 
@@ -245,6 +249,10 @@ export const en = {
   "composer.removeRef": "Remove {name}",
   "quote.line": "Quote line {n}",
   "quote.range": "+ Quote L{from}–L{to}",
+  "composer.landing.label": "Message a new session",
+  "composer.landing.placeholder": "Ask anything to start a session in {project}",
+  "composer.landing.noProject": "Add a project to start a session",
+  "composer.landing.lost": "The session ended before it got your message: your text is back on the start screen",
 };
 
 export const ko = {
@@ -366,6 +374,10 @@ export const ko = {
   "composer.removeRef": "{name} 빼기",
   "quote.line": "{n}번째 줄 인용",
   "quote.range": "+ L{from}–L{to} 인용",
+  "composer.landing.label": "새 세션에 메시지 보내기",
+  "composer.landing.placeholder": "무엇이든 물어보세요. {project}에서 세션이 시작됩니다",
+  "composer.landing.noProject": "프로젝트를 추가하면 세션을 시작할 수 있습니다",
+  "composer.landing.lost": "메시지를 받기 전에 세션이 끝났습니다. 입력한 글은 시작 화면에 다시 넣었습니다",
 };
 
 export const ja = {
@@ -487,6 +499,10 @@ export const ja = {
   "composer.removeRef": "{name} を外す",
   "quote.line": "{n}行目を引用",
   "quote.range": "+ L{from}–L{to} を引用",
+  "composer.landing.label": "新しいセッションにメッセージ",
+  "composer.landing.placeholder": "何でも聞いてください。{project} でセッションを開始します",
+  "composer.landing.noProject": "プロジェクトを追加するとセッションを開始できます",
+  "composer.landing.lost": "メッセージを受け取る前にセッションが終了しました。入力した文は開始画面に戻しました",
 };
 
 export const zhHans = {
@@ -608,6 +624,10 @@ export const zhHans = {
   "composer.removeRef": "移除 {name}",
   "quote.line": "引用第 {n} 行",
   "quote.range": "+ 引用 L{from}–L{to}",
+  "composer.landing.label": "给新会话发消息",
+  "composer.landing.placeholder": "随便问，在 {project} 中开始会话",
+  "composer.landing.noProject": "添加项目后即可开始会话",
+  "composer.landing.lost": "会话在收到消息前已结束，你输入的内容已放回开始界面",
 };
 
 export const zhHant = {
@@ -729,6 +749,10 @@ export const zhHant = {
   "composer.removeRef": "移除 {name}",
   "quote.line": "引用第 {n} 行",
   "quote.range": "+ 引用 L{from}–L{to}",
+  "composer.landing.label": "傳送訊息給新工作階段",
+  "composer.landing.placeholder": "隨便問，在 {project} 中開始工作階段",
+  "composer.landing.noProject": "新增專案後即可開始工作階段",
+  "composer.landing.lost": "工作階段在收到訊息前已結束，你輸入的內容已放回開始畫面",
 };
 
 export const es = {
@@ -850,6 +874,10 @@ export const es = {
   "composer.removeRef": "Quitar {name}",
   "quote.line": "Citar la línea {n}",
   "quote.range": "+ Citar L{from}–L{to}",
+  "composer.landing.label": "Mensaje a una sesión nueva",
+  "composer.landing.placeholder": "Pregunta lo que quieras para iniciar una sesión en {project}",
+  "composer.landing.noProject": "Añade un proyecto para iniciar una sesión",
+  "composer.landing.lost": "La sesión terminó antes de recibir tu mensaje: el texto está de nuevo en la pantalla de inicio",
 };
 
 export const fr = {
@@ -971,6 +999,10 @@ export const fr = {
   "composer.removeRef": "Retirer {name}",
   "quote.line": "Citer la ligne {n}",
   "quote.range": "+ Citer L{from}–L{to}",
+  "composer.landing.label": "Message à une nouvelle session",
+  "composer.landing.placeholder": "Demandez ce que vous voulez pour démarrer une session dans {project}",
+  "composer.landing.noProject": "Ajoutez un projet pour démarrer une session",
+  "composer.landing.lost": "La session s’est terminée avant de recevoir votre message : le texte est revenu sur l’écran de départ",
 };
 
 export const pt = {
@@ -1092,6 +1124,10 @@ export const pt = {
   "composer.removeRef": "Remover {name}",
   "quote.line": "Citar a linha {n}",
   "quote.range": "+ Citar L{from}–L{to}",
+  "composer.landing.label": "Mensagem para uma nova sessão",
+  "composer.landing.placeholder": "Pergunte o que quiser para iniciar uma sessão em {project}",
+  "composer.landing.noProject": "Adicione um projeto para iniciar uma sessão",
+  "composer.landing.lost": "A sessão terminou antes de receber sua mensagem: o texto voltou para a tela inicial",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

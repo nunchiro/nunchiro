@@ -44,7 +44,7 @@ type Deps = {
 };
 
 /** sessions.rs `current` and `key_gate`: refusals before any byte is written that pass once the screen settles. */
-const GATE = /^(screen not current, try again|a request you have not seen is pending: )/;
+export const GATE = /^(screen not current, try again|a request you have not seen is pending: )/;
 
 /** Ticket 1056: how long a sent row may go unseen in the transcript after the agent took it and went idle. */
 const SENT_MS = 15_000;
@@ -546,7 +546,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!reply.session) throw new Error('the core started nothing');
       started = reply.session;
       addTab(started.id); // in the tree, the view stays
-      await core.request({ op: 'agent_prompt', id: started.id, text });
+      await core.agentPrompt(started.id, text);
       setPaneNote(t('composer.backgroundSent', { name: sessionName(started) }));
     } catch (e) {
       // The session is up but its text is not: the text is not put back in the box, where a second Cmd+Enter would

@@ -952,6 +952,10 @@ export class CoreClient {
     };
   }
 
+  /** The owner's words as one prompt; the core keeps them while the agent waits at a start question. */
+  agentPrompt(id: string, text: string) {
+    return this.request({ op: 'agent_prompt', id, text });
+  }
   /** `unheard`: a fork send (a handoff preview before the user's words), which the project notes do not count as the user's. */
   sendText(id: string, text: string, seen: string[] = [], composer = false, unheard = false) {
     return this.request({ op: 'send_text', id, text, ...(composer ? { composer, seen } : {}), ...(unheard ? { unheard } : {}) });

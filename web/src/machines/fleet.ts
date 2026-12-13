@@ -1,0 +1,173 @@
+// The shared machine module: one machine list read from the
+// core's `machine_status` snapshot, one order, the start-picker rows with their disabled reasons, and the Desktop signs
+// (the decision card's `On <machine> · <path>` line, the chat header pill). Settings, the New tab picker, the decision
+// card and the chat read it from here; later surfaces (Mobile S3, the Inspector, the sidebar tree) reuse it and draw
+// no second copy.
+import { useEffect, useSyncExternalStore } from 'react';
+import type { CoreClient, FolderNoteView, HealthSnapshot, LinkAccess, MachinePolicyView } from '../api';
+import type { Key } from '../i18n';
+import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
+import { machineCall } from './wire';
+
+type T = (key: Key, args?: Record<string, string | number>) => string;
+
+/** One machine of the fleet. This Mac is `id: 'this-mac'` with no alias; every other machine is keyed by its alias. */
+export interface FleetMachine {
+  id: string;
+  alias: string | null;
+  local: boolean;
+  name: string;
+  online: boolean;
+  readOnly: boolean;
+  access?: LinkAccess;
+  updating: boolean;
+  folders: Record<string, FolderNoteView>;
+  /** `Config.projects`: Home path → path there. The one store that grants a start in a folder. */
+  projects: Record<string, string>;
+  active: number;
+  max?: number | null;
+  health?: HealthSnapshot | null;
+  policy?: MachinePolicyView | null;
+  channel?: { state: string; since_ms?: number; latency_ms?: number; remote_version?: string } | null;
+  error?: string | null;
+}
+
+export const THIS_MAC = 'this-mac';
+
+type StatusRow = {
+  machine: string;
+  channel?: FleetMachine['channel'];
+  error?: string | null;
+  access?: LinkAccess;
+  projects?: Record<string, string>;
+  active_workers?: number;
+  max_workers?: number | null;
+  health?: HealthSnapshot | null;
+  policy?: MachinePolicyView | null;
+  folders?: Record<string, FolderNoteView>;
+  updating_access?: boolean;
+};
+export type StatusReply = {
+  machines: StatusRow[];
+  local?: { label: string; role_note?: string | null; max_workers?: number | null; active_workers?: number } | null;
+  health?: HealthSnapshot | null;
+  fleet?: { runs_on?: 'this' | 'any' } | null;
+};
+
+export interface Fleet {
+  machines: FleetMachine[];
+  runsOn: 'this' | 'any';
+  loaded: boolean;
+}
+
+/** The snapshot as the window reads it: This Mac first, then each machine the core lists. */
+const LEVELS: readonly string[] = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
+/** A missing or unknown access value reads as `Manual`: it fails closed, as the core reads it. */
+const knownAccess = (a: string | null | undefined): LinkAccess => (a && LEVELS.includes(a) ? (a as LinkAccess) : 'approval-required');
+
+export function fleetFrom(r: StatusReply, thisMac = 'This Mac'): Fleet {
+  const local: FleetMachine = {
+    id: THIS_MAC,
+    alias: null,
+    local: true,
+    name: thisMac,
+    online: true,
+    readOnly: false,
+    updating: false,
+    folders: {},
+    projects: {},
+    active: r.local?.active_workers ?? r.health?.capacity.active ?? 0,
+    max: r.local?.max_workers ?? null,
+    health: r.health ?? null,
+    policy: r.local ? { role_note: r.local.role_note ?? null, max_workers: r.local.max_workers ?? null } : null,
+  };
+  const others = r.machines.map((m): FleetMachine => ({
+    id: m.machine,
+    alias: m.machine,
+    local: false,
+    name: m.machine,
+    online: m.channel?.state === 'up',
+    readOnly: m.access === 'read-only',
+    access: knownAccess(m.access),
+    updating: !!m.updating_access,
+    folders: m.folders ?? {},
+    projects: m.projects ?? {},
+    active: m.active_workers ?? m.health?.capacity.active ?? 0,
+    max: m.policy?.max_workers ?? m.max_workers ?? null,
+    health: m.health ?? null,
+    policy: m.policy ?? null,
+    channel: m.channel ?? null,
+    error: m.error ?? null,
+  }));
+  return { machines: machineOrder([local, ...others]), runsOn: r.fleet?.runs_on ?? 'this', loaded: true };
+}
+
+/** The one machine order: This Mac, online machines, `Read only` machines, offline machines; then by alias. */
+export function machineOrder(list: FleetMachine[]): FleetMachine[] {
+  const rank = (m: FleetMachine) => (m.local ? 0 : !m.online ? 3 : m.readOnly ? 2 : 1);
+  return [...list].sort((a, b) => rank(a) - rank(b) || (a.alias ?? '').localeCompare(b.alias ?? ''));
+}
+
+/** At least one machine besides This Mac: the Desktop signs and the machine sections appear only then. */
+export const multiMachine = (list: FleetMachine[]) => list.some((m) => !m.local);
+/** A machine new work may start on: linked with more than `Read only`. */
+export const writableLinks = (list: FleetMachine[]) => list.filter((m) => !m.local && !m.readOnly);
+
+export const accessLabel = (t: T, access: LinkAccess | undefined): string =>
+  access === 'read-only' ? t('machineUi.access.read-only') : t(`machinesAccess.level.${access ?? 'approval-required'}` as Key);
+
+export type StartTarget = { value: string; label: string; disabled: boolean; reason?: string };
+/** A start picker's rows, in the order given: This Mac as the Home marker, then each machine. A `Read only` machine is a
+ *  disabled row with its reason (an absent row would give no reason); a machine that is not connected is disabled too. */
+export function startTargets(list: FleetMachine[], t: T): StartTarget[] {
+  // This Mac is always a target, also before the first status reply names it.
+  const all = list.some((m) => m.local) ? list : [{ local: true } as FleetMachine, ...list];
+  return all.map((m) => {
+    if (m.local) return { value: '', label: t('machineUi.home'), disabled: false };
+    const alias = m.alias!;
+    if (m.readOnly) {
+      const reason = t('machineUi.readOnlyReason');
+      return { value: alias, label: t('machinesAccess.option', { alias, level: reason }), disabled: true, reason };
+    }
+    const level = accessLabel(t, m.access);
+    if (!m.online) return { value: alias, label: t('machinesAccess.optionDown', { alias, level }), disabled: true };
+    return { value: alias, label: t('machinesAccess.option', { alias, level }), disabled: false };
+  });
+}
+
+type Where = { cwd: string; project: string; machine?: string };
+/** The decision card's interim sign: where the command runs, once 2 or more machines are linked. */
+export function decisionSign(s: Where, list: FleetMachine[], thisMac = 'This Mac'): { machine: string; path: string } | null {
+  if (!multiMachine(list)) return null;
+  return { machine: s.machine || thisMac, path: s.cwd || s.project };
+}
+/** The chat header pill: only for a session that is not on This Mac, and only once 2 or more machines are linked. */
+export const chatPill = (s: { machine?: string }, list: FleetMachine[]): string | null => (s.machine && multiMachine(list) ? s.machine : null);
+
+// The window's one copy of the snapshot, read by App on connect, on a machine change and every 30 s while in front.
+let current: Fleet = { machines: [], runsOn: 'this', loaded: false };
+const subs = new Set<() => void>();
+export function setFleet(next: Fleet) {
+  current = next;
+  subs.forEach((f) => f());
+}
+const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
+export const useFleet = () => useSyncExternalStore(subscribe, () => current);
+
+export const readFleet = (core: CoreClient, thisMac?: string) => machineCall(core, 'machine_status').then((r) => fleetFrom(r as StatusReply, thisMac));
+
+export function useFleetLoader(core: CoreClient, connected: boolean, thisMac: string) {
+  useEffect(() => {
+    if (!connected) return;
+    let live = true;
+    const read = () => void readFleet(core, thisMac).then((f) => live && setFleet(f), () => {});
+    read();
+    const every = setInterval(() => document.visibilityState === 'visible' && read(), 30_000);
+    window.addEventListener(MACHINES_CHANGED_EVENT, read);
+    return () => {
+      live = false;
+      clearInterval(every);
+      window.removeEventListener(MACHINES_CHANGED_EVENT, read);
+    };
+  }, [core, connected, thisMac]);
+}

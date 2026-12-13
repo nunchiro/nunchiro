@@ -1,7 +1,6 @@
 // Phase 3 PR 3: a machine's project folders (settings.json `machines.<alias>.projects`, until now written by hand): each
 // local project of the window's list mapped to a full folder on that machine. A session's own start there must name it.
 import { PLAIN } from '../../plainText';
-import { useState } from 'react';
 import { basename } from '../../tree';
 import type { T } from './MachineRow';
 
@@ -23,26 +22,5 @@ export function FolderRows({ t, alias, projects, rows, onChange }: { t: T; alias
       <button type="button" className="machine-btn" aria-label={t('machinesAccess.folderRemove', { project: basename(local) })} onClick={() => onChange(rows.filter((_, j) => j !== i))}>×</button>
     </div>)}
     {free.length > 0 && <button type="button" className="machine-btn link" onClick={() => onChange([...rows, [free[0]!, '']])}>{t('machinesAccess.folderAdd')}</button>}
-  </div>;
-}
-
-/** The open row's Project folders: the list, and Edit folders, which saves the whole map with `machine_set`. */
-export function MachineFolders({ t, alias, projects, value, busy, onSave }: { t: T; alias: string; projects: string[]; value: Record<string, string>; busy: boolean; onSave: (projects: Record<string, string>) => Promise<boolean> }) {
-  const [rows, setRows] = useState<Pairs | null>(null);
-  const [bad, setBad] = useState(false);
-  const list = Object.entries(value);
-  const save = () => {
-    if (!rows!.every(([, r]) => plainPath(r.trim()))) return setBad(true);
-    void onSave(folderMap(rows!)).then((ok) => ok && setRows(null));
-  };
-  return <div className="machine-folders-sec" role="group" aria-label={t('machinesAccess.folders')}>
-    <b>{t('machinesAccess.folders')}</b>
-    {!rows && (list.length ? <ul className="machine-folder-list">{list.map(([l, r]) => <li key={l}><span>{basename(l)}</span> <span aria-hidden="true">→</span> <span className="machine-mono">{r}</span></li>)}</ul> : <p className="machine-hint">{t('machinesAccess.foldersNone')}</p>)}
-    {!rows && <button type="button" className="machine-btn" disabled={busy} onClick={() => (setRows(list), setBad(false))}>{t('machinesAccess.editFolders')}</button>}
-    {rows && <>
-      <FolderRows t={t} alias={alias} projects={projects} rows={rows} onChange={(r) => (setRows(r), setBad(false))} />
-      {bad && <p role="alert" className="machine-probe bad">{t('machinesAccess.foldersBad', { alias })}</p>}
-      <p><button type="button" className="machine-btn" disabled={busy} onClick={save}>{t('machinesAccess.foldersSave')}</button> <button type="button" className="machine-btn" onClick={() => setRows(null)}>{t('machines.cancel')}</button></p>
-    </>}
   </div>;
 }

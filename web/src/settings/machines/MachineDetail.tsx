@@ -1,0 +1,221 @@
+// One machine's detail panel: it opens inline, directly below
+// the machines inside the Settings body, never as a right-side drawer over the page. Sections that do not apply are
+// absent, not disabled: a `Read only` machine shows Now, Links and Connection only.
+import { useState, type ReactNode } from 'react';
+import type { LinkView, MachinePolicyView } from '../../api';
+import { accessLabel, type FleetMachine } from '../../machines/fleet';
+import { dotOf, StateDot } from '../../machines/MachinePill';
+import { PLAIN } from '../../plainText';
+import { StrokeIcon } from '../shell/NavIcon';
+import { diskFree, diskLow, memTight, PLACEMENTS, stateWord, countText, type Placement } from './Overview';
+import type { T } from './MachineRow';
+import { ruleAction } from '../../machines/wire';
+
+/** The core's worker cap range (`meta::validate_max_workers`). */
+const CAP_MAX = 64;
+export type PolicyPatch = { max_workers?: number | null; heavy_jobs?: number | null; placement?: Placement; pacing?: 'automatic' | 'off'; disk_low_gb?: number | null; role_note?: string | null; labels_add?: string[]; labels_remove?: string[] };
+export type DetailActs = {
+  set: (m: FleetMachine, patch: PolicyPatch) => Promise<boolean>;
+  when: (m: FleetMachine, action: ReturnType<typeof ruleAction>) => Promise<boolean>;
+  editLink: (m: FleetMachine, link?: LinkView) => void;
+  openProjects: () => void;
+};
+const WHEN: Record<string, string> = { on_battery: 'machineUi.when.on_battery', low_power: 'machineUi.when.low_power', disk_low: 'machineUi.when.disk_low', memory_tight: 'machineUi.when.memory_tight', busy: 'machineUi.when.busy' };
+const DEFAULT_WHEN: NonNullable<MachinePolicyView['when']> = [{ if: 'on_battery', set: { placement: 'avoid' } }, { if: 'disk_low', set: { placement: 'avoid' } }];
+
+function Coll({ label, count, children, open: start = false }: { label: string; count?: string; children: ReactNode; open?: boolean }) {
+  const [open, setOpen] = useState(start);
+  return (
+    <>
+      <button type="button" className="mach-coll" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        {label}
+        {count && <em>{count}</em>}
+      </button>
+      {open && <div className="mach-cbody">{children}</div>}
+    </>
+  );
+}
+
+/** A number field with a `−` / `+` stepper; empty is the automatic value, shown as the placeholder. No presets. */
+function NumberStep({ id, label, value, placeholder, min, max, busy, lower, raise, onSave, onOver }: { id: string; label: string; value: number | null | undefined; placeholder: string; min: number; max: number; busy: boolean; lower: string; raise: string; onSave: (v: number | null) => void; onOver?: (over: boolean) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? (value == null ? '' : String(value));
+  const commit = (raw: string) => {
+    setDraft(null);
+    const s = raw.trim();
+    if (!s) return value != null && onSave(null);
+    const n = Math.round(Number(s));
+    if (!Number.isFinite(n) || n < min) return value != null && onSave(null);
+    onOver?.(n > max); // a value above the range is corrected to the most, with the reason shown
+    const v = Math.min(n, max);
+    if (v !== value) onSave(v);
+  };
+  const step = (d: number) => {
+    const base = draft !== null && draft.trim() ? Number(draft) : (value ?? 0);
+    const next = base + d;
+    commit(next < min ? '' : String(next));
+  };
+  return (
+    <div className="mach-step">
+      <button type="button" aria-label={lower} disabled={busy || value == null} onClick={() => step(-1)}>−</button>
+      <input {...PLAIN} id={id} type="number" inputMode="numeric" min={min} max={max} aria-label={label} placeholder={placeholder} disabled={busy} value={shown} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft !== null && commit(draft)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), commit(shown))} />
+      <button type="button" aria-label={raise} disabled={busy} onClick={() => step(1)}>+</button>
+    </div>
+  );
+}
+
+function Labels({ t, m, busy, acts }: { t: T; m: FleetMachine; busy: boolean; acts: DetailActs }) {
+  const [adding, setAdding] = useState<string | null>(null);
+  const labels = m.policy?.labels ?? [];
+  const add = () => {
+    const v = (adding ?? '').trim();
+    setAdding(null);
+    if (v && !labels.includes(v)) void acts.set(m, { labels_add: [v] });
+  };
+  return (
+    <div className="mach-labels">
+      {labels.map((l) => (
+        <span className="mach-lab" key={l}>{l}<button type="button" aria-label={t('machineUi.labelRemove', { label: l })} disabled={busy} onClick={() => void acts.set(m, { labels_remove: [l] })}>×</button></span>
+      ))}
+      {adding === null ? (
+        <button type="button" className="machine-btn" aria-label={t('machineUi.labelAdd')} disabled={busy} onClick={() => setAdding('')}>+</button>
+      ) : (
+        <input {...PLAIN} className="sinp" autoFocus maxLength={32} aria-label={t('machineUi.labelNew')} placeholder={t('machineUi.labelExample')} value={adding} onChange={(e) => setAdding(e.target.value)} onBlur={add} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), add())} />
+      )}
+    </div>
+  );
+}
+
+export function MachineDetail({ t, m, list, links, busy, acts, projects, connection, connectionOpen }: { t: T; m: FleetMachine; list: FleetMachine[]; links: LinkView[]; busy: boolean; acts: DetailActs; projects: string[]; connection?: ReactNode; connectionOpen?: boolean }) {
+  const [over, setOver] = useState(false);
+  const [role, setRole] = useState<string | null>(null);
+  const wl = list.some((x) => !x.local && !x.readOnly);
+  const h = m.health;
+  const off = !m.online;
+  const dash = '—';
+  const limit = Math.min(CAP_MAX, h?.capacity.limit ?? CAP_MAX);
+  const room = h?.capacity.suggested;
+  const disk = diskFree(m);
+  const pct = h?.health.power?.source === 'battery' ? h.health.power.pct : null;
+  const cores = h?.hw.cores ?? 0;
+  const heavyAuto = Math.max(1, Math.floor(cores / 5));
+  const mine = m.local ? links : links.filter((l) => l.to === m.alias || l.from === m.alias);
+  const rules = m.policy?.when ?? DEFAULT_WHEN;
+  const inFolders = projects.filter((p) => m.projects[p]).length;
+  const cell = (label: string, value: ReactNode, tone = '') => <div><dt>{label}</dt><dd className={tone}>{value}</dd></div>;
+  return (
+    <section className="mach-detail" data-machine-detail={m.id} aria-label={t('machineUi.detailOf', { name: m.name })}>
+      <header className="mach-dh">
+        <StrokeIcon name="server" />
+        <h3>{m.name}</h3>
+        <span className={m.local ? 'mach-quiet' : 'mach-quiet mono'}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span>
+        <span className="mach-quiet"><StateDot state={dotOf(m)} /> {stateWord(t, m)}</span>
+        {!m.local && m.online && m.channel?.latency_ms != null && <span className={`mach-quiet mono${m.channel.latency_ms > 500 ? ' warn' : ''}`}>{t('machines.v25.ms', { ms: m.channel.latency_ms })}</span>}
+        {m.updating && <span className="mach-chip acc">{t('machineUi.updatingAccess')}</span>}
+      </header>
+      <section className="mach-ds" aria-label={t('machineUi.now')}>
+        <h4>{t('machineUi.now')}</h4>
+        <dl className="mach-now">
+          {cell(t('machineUi.cell.workers'), off ? dash : countText(t, m))}
+          {cell(t('machineUi.cell.memory'), off || !h ? dash : `${t(memTight(m) ? 'machineUi.tight' : 'machineUi.normal')}${h.health.memory.free_pct != null ? ` · ${t('machineUi.pctFree', { n: h.health.memory.free_pct })}` : ''}`, memTight(m) ? 'warn' : '')}
+          {cell(t('machineUi.cell.heavy'), off || !h ? dash : t('machineUi.heavyNow', { running: h.heavy.running, waiting: h.heavy.waiting }))}
+          {cell(t('machineUi.cell.disk'), off || !disk ? dash : t('machineUi.free', { size: disk }), diskLow(m) ? 'warn' : '')}
+          {cell(t('machineUi.cell.power'), off || !h?.health.power ? dash : pct != null ? t('machineUi.battery', { pct }) : t('machineUi.adapter'))}
+          {cell(t('machineUi.cell.other'), off || !h || h.health.cpu.idle_cores == null ? dash : t('machineUi.coresBusy', { n: Math.max(0, Math.round(cores - h.health.cpu.idle_cores)), of: cores }))}
+        </dl>
+      </section>
+      {m.readOnly && <p className="mach-note"><StrokeIcon name="eye" size={12} /> {t('machineUi.readOnlyLine', { name: m.name })}</p>}
+      {!m.readOnly && (
+        <section className="mach-ds" aria-label={t('machineUi.capacity')}>
+          <h4>{t('machineUi.capacity')}</h4>
+          <div className="mach-frow">
+            <label htmlFor={`mw-${m.id}`}>{t('machines.maxWorkers')}</label>
+            <NumberStep id={`mw-${m.id}`} label={t('machines.maxWorkers')} value={m.max} placeholder={t('machineUi.automatic')} min={1} max={limit} busy={busy} lower={t('machineUi.lowerMax')} raise={t('machineUi.raiseMax')} onOver={setOver} onSave={(v) => void acts.set(m, { max_workers: v })} />
+          </div>
+          <p className="mach-help" data-max-help="">
+            {m.max == null ? t('machineUi.capAuto', { room: room ?? dash }) : t('machineUi.capSet', { n: m.max })}
+            {m.local && ` ${t('machineUi.ownNever')}`}
+            {' '}{t('machineUi.capInterim')}
+          </p>
+          {over && <p className="mach-help warn" role="status">{t('machineUi.capMax', { n: limit })}</p>}
+          {m.max != null && <button type="button" className="mach-link" disabled={busy} onClick={() => void acts.set(m, { max_workers: null })}>{t('machineUi.capReset')}</button>}
+        </section>
+      )}
+      {!m.readOnly && wl && (
+        <section className="mach-ds" aria-label={t('machineUi.useForNew')}>
+          <h4>{t('machineUi.useForNew')}</h4>
+          <div className="mach-seg" role="radiogroup" aria-label={t('machineUi.useForNew')}>
+            {PLACEMENTS.map((p) => <button key={p} type="button" role="radio" aria-checked={(m.policy?.placement ?? 'normal') === p} disabled={busy} onClick={() => void acts.set(m, { placement: p })}>{t(`machines.placement.${p}`)}</button>)}
+          </div>
+          <p className="mach-help">{t(`machineUi.placeHelp.${m.policy?.placement ?? 'normal'}`)}</p>
+          <div className="mach-frow"><span>{t('machineUi.labels')}</span><Labels t={t} m={m} busy={busy} acts={acts} /></div>
+          <div className="mach-frow">
+            <label htmlFor={`role-${m.id}`}>{t('machines.roleNote')}</label>
+            <input {...PLAIN} id={`role-${m.id}`} className="sinp" maxLength={80} placeholder={t('machineUi.rolePlaceholder')} disabled={busy} value={role ?? m.policy?.role_note ?? ''} onChange={(e) => setRole(e.target.value)} onBlur={() => { if (role !== null && role.trim() !== (m.policy?.role_note ?? '')) void acts.set(m, { role_note: role.trim() || null }); setRole(null); }} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()} />
+          </div>
+          <p className="mach-help">{t('machineUi.leadReads')}</p>
+        </section>
+      )}
+      {!m.readOnly && (wl || !m.local) && (
+        <Coll label={t('machineUi.adjust')} count={t('machineUi.rules', { n: rules.length })}>
+          {rules.map((r, i) => (
+            <div className="mach-rule" key={`${r.if}-${i}`}>
+              <span>{WHEN[r.if] ? t(WHEN[r.if] as Parameters<T>[0]) : r.if}</span>
+              <span aria-hidden="true">→</span>
+              <span>{r.set.placement ? t('machineUi.thenPlace', { place: t(`machines.placement.${r.set.placement as Placement}`) }) : r.set.heavy_jobs != null ? t('machineUi.thenHeavy', { n: r.set.heavy_jobs }) : r.set.max_workers != null ? t('machineUi.thenMax', { n: r.set.max_workers }) : ''}</span>
+              <button type="button" className="machine-btn" aria-label={t('machineUi.ruleDelete', { rule: WHEN[r.if] ? t(WHEN[r.if] as Parameters<T>[0]) : r.if })} disabled={busy} onClick={() => void acts.when(m, ruleAction('remove', i))}>×</button>
+            </div>
+          ))}
+          <button type="button" className="mach-link" disabled={busy} onClick={() => void acts.when(m, ruleAction('reset'))}>{t('machineUi.rulesReset')}</button>
+          <p className="mach-help">{t('machineUi.rulesOnlyReduce')}</p>
+        </Coll>
+      )}
+      {!m.readOnly && (
+        <Coll label={t('machineUi.advanced')}>
+          <div className="mach-frow">
+            <label htmlFor={`hj-${m.id}`}>{t('machineUi.heavy')}</label>
+            <NumberStep id={`hj-${m.id}`} label={t('machineUi.heavy')} value={m.policy?.heavy_jobs} placeholder={t('machineUi.automaticNow', { n: heavyAuto })} min={1} max={64} busy={busy} lower={t('machineUi.lowerHeavy')} raise={t('machineUi.raiseHeavy')} onSave={(v) => void acts.set(m, { heavy_jobs: v })} />
+          </div>
+          <p className="mach-help">{t('machineUi.heavyHelp')}</p>
+          <div className="mach-frow">
+            <span>{t('machineUi.pacing')}</span>
+            <div className="mach-seg" role="radiogroup" aria-label={t('machineUi.pacing')}>
+              {(['automatic', 'off'] as const).map((p) => <button key={p} type="button" role="radio" aria-checked={(m.policy?.pacing ?? 'automatic') === p} disabled={busy} onClick={() => void acts.set(m, { pacing: p })}>{t(p === 'off' ? 'machineUi.off' : 'machineUi.automatic')}</button>)}
+            </div>
+          </div>
+          <p className="mach-help">{t('machineUi.pacingHelp')}</p>
+          <div className="mach-frow">
+            <label htmlFor={`dm-${m.id}`}>{t('machineUi.diskMark')}</label>
+            <NumberStep id={`dm-${m.id}`} label={t('machineUi.diskMark')} value={m.policy?.disk_low_gb} placeholder={t('machineUi.diskMarkAuto')} min={1} max={10000} busy={busy} lower={t('machineUi.lowerDisk')} raise={t('machineUi.raiseDisk')} onSave={(v) => void acts.set(m, { disk_low_gb: v })} />
+          </div>
+        </Coll>
+      )}
+      {mine.length > 0 && (
+        <Coll label={t('machineUi.links')} count={t('machineUi.linksCount', { out: mine.filter((l) => l.editable !== false).length, in: mine.filter((l) => l.editable === false).length })}>
+          <ul className="mach-links">
+            {mine.map((l) => (
+              <li key={`${l.from}>${l.to}`}>
+                <button type="button" className="mach-link" onClick={() => acts.editLink(list.find((x) => x.alias === l.to) ?? m, l)}>
+                  {l.editable === false ? l.from : t('machinesAccess.thisMac')} → {l.to} · {accessLabel(t, l.access)}
+                  {l.editable === false && ` · ${t('machineUi.setOn', { machine: l.from })}`}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Coll>
+      )}
+      {m.local && <p className="mach-help">{t('machineUi.localAccess')}</p>}
+      {!m.local && (
+        <Coll label={t('machineUi.connection')} count={m.alias ?? undefined} open={connectionOpen}>
+          <p className="mach-help">
+            {t('machineUi.projectsHere', { n: inFolders, of: projects.length })}{' '}
+            <button type="button" className="mach-link" onClick={acts.openProjects}>{t('machineUi.openProjects')}</button>
+          </p>
+          {m.readOnly ? <p className="mach-help mono">{`ssh ${m.alias}`}</p> : connection}
+        </Coll>
+      )}
+    </section>
+  );
+}
+

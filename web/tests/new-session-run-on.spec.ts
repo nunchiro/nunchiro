@@ -40,7 +40,7 @@ test('run_on_lists_this_mac_and_machines_with_down_ones_disabled', async ({ app,
   core.shell(core.project('local'), 'alpha');
   const { list, runOn } = await wire(app, core, PAIRED);
   await expect(runOn).toHaveValue('');
-  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Manual (not connected)']);
+  await expect(runOn.locator('option')).toHaveText(['★ This Mac (Home)', 'macbook · Auto', 'studio · Manual (not connected)']);
   await expect(runOn.locator('option[value="studio"]')).toHaveJSProperty('disabled', true);
   await expect(runOn.locator('option[value="macbook"]')).toHaveJSProperty('disabled', false);
   await expect(list.locator('.nt-in')).toHaveText('in local');

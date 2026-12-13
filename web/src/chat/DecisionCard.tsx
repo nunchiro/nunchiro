@@ -18,6 +18,7 @@ import { ErrorLine } from '../errors';
 import { questionRest, readable, toolOf } from '../decisions/readable';
 import { AfterReading } from '../decisions/StepCard';
 import { keyText } from '../keys';
+import { decisionSign, useFleet } from '../machines/fleet';
 
 interface Props {
   session: Session;
@@ -103,7 +104,9 @@ export function DecisionCard({ session, from = null, onAnswer, onBack, hosted, f
     const t = setTimeout(() => (focusFirst(), hosted && onFocused?.()), 0);
     return () => clearTimeout(t);
   }, [session.id, focusAsk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fleet = useFleet();
   if (!items.length) return null;
+  const on = decisionSign(session, fleet.machines, t('machinesAccess.thisMac'));
   const name = hosted?.place ? `${whoOf(session)} · ${hosted.place}` : whoOf(session); // look 1117 v10 Home S3-2: "Lead" of which project
   return (
     <div
@@ -142,6 +145,7 @@ export function DecisionCard({ session, from = null, onAnswer, onBack, hosted, f
           {name} · {items.length === 1 ? kindTitle(items[0], t) : t('decisions.waiting', { count: items.length })}
         </h4>
       )}
+      {on && <p className="dc-on">{t('machineUi.onAt', on)}</p>}
       {items.map((d) => (
         <CardItem key={d.id} d={d} session={session} onAnswer={onAnswer} onDone={docked ? () => {} : hosted ? (onAnswered ?? (() => {})) : onBack} t={t} docked={docked} notes={notes.current} err={errs[keyOf(d, t)]} onErr={(k, e) => setErrs((m) => ({ ...m, [k]: e }))} />
       ))}

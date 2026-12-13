@@ -1,8 +1,10 @@
 // Needs 171, 172 (ticket 206): the Machines add form closes with Escape and a Cancel button, drops the typed alias, sends
-// nothing to the core and returns focus to the "Pair a machine" button; both are ignored while the add is in flight.
+// nothing to the core and returns focus to the "Link a machine" button (the form opens from its Other address…); both are
+// ignored while the add is in flight.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { goPage } from './settings-nav';
+import { openPairForm, openRow } from './machines-mock';
 
 type Frame = { id: number; request?: { op: string; alias?: string } };
 /** The window's requests, and a held `add_machine` the test answers by hand (the real core would try ssh). */
@@ -14,7 +16,8 @@ async function machines(app: Page, rows: unknown[] = []) {
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw)) as Frame;
       if (msg.request) sent.push(msg.request.op);
-      if (rows.length && msg.request?.op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines: rows } } }));
+      if (rows.length && msg.request?.op === 'machine_status' && !(msg.request as { label?: string }).label) ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: (rows as { machine: string; channel: unknown }[]).map((r) => ({ machine: r.machine, status: 'x', channel: r.channel })) } } }));
+      else if (rows.length && msg.request?.op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines: rows } } }));
       else if (msg.request?.op === 'add_machine') held.answer = (response) => ws.send(JSON.stringify({ id: msg.id, response }));
       else server.send(raw);
     });
@@ -26,32 +29,31 @@ async function machines(app: Page, rows: unknown[] = []) {
   await expect(app.locator('.machines-page')).toBeVisible();
   return { sent, held };
 }
-const addButton = (app: Page) => app.getByRole('button', { name: 'Pair a machine', exact: true });
+const addButton = (app: Page) => app.getByRole('button', { name: 'Link a machine', exact: true });
 const form = (app: Page) => app.locator('form.machine-add');
 const alias = (app: Page) => app.getByRole('combobox', { name: 'Host', exact: true });
 
 test('machines_add_esc_closes: Escape closes the form, drops the alias, returns focus, sends nothing', async ({ app }) => {
   const { sent } = await machines(app);
-  await addButton(app).click();
+  await openPairForm(app);
   await expect(alias(app)).toBeFocused();
   await alias(app).fill('studio');
   await app.keyboard.press('Escape');
   await expect(form(app)).toHaveCount(0);
   await expect(addButton(app)).toBeFocused();
-  await expect(addButton(app)).toHaveAttribute('aria-expanded', 'false');
   expect(sent).not.toContain('add_machine');
 });
 
 test('machines_add_cancel_button: Cancel closes it the same way; both are ignored while the add is in flight; a reopened form is empty', async ({ app }) => {
   const { sent, held } = await machines(app);
-  await addButton(app).click();
+  await openPairForm(app);
   await alias(app).fill('studio');
   await form(app).getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(form(app)).toHaveCount(0);
   await expect(addButton(app)).toBeFocused();
   expect(sent).not.toContain('add_machine');
   // A second open starts empty.
-  await addButton(app).click();
+  await openPairForm(app);
   await expect(alias(app)).toHaveValue('');
   // In flight: the add is sent and not yet answered.
   await alias(app).fill('studio');
@@ -77,7 +79,7 @@ const composingEscape = (target: ReturnType<Page['locator']>) => target.dispatch
 
 test('machines_esc_ignores_ime_add: Esc that cancels a composition keeps the add form and its alias; a plain Esc still closes it', async ({ app }) => {
   const { sent } = await machines(app);
-  await addButton(app).click();
+  await openPairForm(app);
   await alias(app).fill('스튜디오');
   await composingEscape(alias(app));
   await expect(form(app)).toBeVisible();
@@ -91,7 +93,7 @@ test('machines_esc_ignores_ime_add: Esc that cancels a composition keeps the add
 test('machines_esc_ignores_ime_remove: Esc that cancels a composition keeps the remove confirmation; a plain Esc still closes it', async ({ app }) => {
   const row = { machine: 'macbook', host: 'macbook.local', user: 'me', port: 22, keys: [], fingerprint: null, channel: null };
   const { sent } = await machines(app, [row]);
-  await app.locator('[data-machine="macbook"] .machine-row').click();
+  await openRow(app, 'macbook');
   await app.locator('[data-machine="macbook"]').getByRole('button', { name: 'Remove', exact: true }).click();
   const confirm = app.getByRole('group', { name: 'Remove macbook', exact: true });
   await expect(confirm).toBeVisible();

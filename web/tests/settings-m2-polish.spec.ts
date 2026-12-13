@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
 import { owner } from './leader-990';
+import { openRow } from './machines-mock';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 import { seed } from './tree-seed';
@@ -109,6 +110,11 @@ test('O-267: per-host mute alerts switch in Environments syncs with alertMachine
         ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', local: { label: 'This Mac', active_workers: 0 }, machines } } }));
         return;
       }
+      // The Machines page draws its map from the fleet status (no label); the row's channel stands in for the link.
+      if (msg.request?.op === 'machine_status' && !msg.request.label) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: machines.map((m) => ({ machine: m.machine, status: 'up', channel: m.channel, access: 'approval-required', projects: {} })) } } }));
+        return;
+      }
       server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -118,9 +124,9 @@ test('O-267: per-host mute alerts switch in Environments syncs with alertMachine
   await openSettings(app);
   await goPage(app, 'machines');
 
+  // The switch is in the machine's inline detail panel, under Connection.
   const row = app.locator('article[data-machine="macbook"]');
-  await expect(row).toBeVisible();
-  await row.locator('.machine-row').click();
+  await openRow(app, 'macbook');
 
   const muteSwitch = row.getByRole('switch', { name: 'Mute alerts from macbook' });
   await expect(muteSwitch).toBeVisible();
@@ -137,7 +143,7 @@ test('O-267: per-host mute alerts switch in Environments syncs with alertMachine
 
   // Unmute from Environments row and confirm Notifications re-enables.
   await goPage(app, 'machines');
-  await row.locator('.machine-row').click();
+  await openRow(app, 'macbook');
   await row.getByRole('switch', { name: 'Mute alerts from macbook' }).click();
   await expect(row.getByRole('switch', { name: 'Mute alerts from macbook' })).not.toBeChecked();
 

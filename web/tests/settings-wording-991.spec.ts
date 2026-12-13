@@ -23,7 +23,7 @@ test('libraries_title_once_C19: the page head names Artifact Libraries; no secon
   expect(await app.locator('#h-libs').evaluate((e) => e.getBoundingClientRect().width)).toBeLessThan(3);
 });
 
-// Ticket 991 C15: one control style. Pair a machine and Add teammate are the same button kind (outlined, with the plus);
+// Ticket 991 C15: one control style. Link a machine and Add teammate are the same button kind (outlined, with the plus);
 // the scrollback count is in the window's font with no native spin arrows, as the kit's steppers. Ticket 993: Add
 // schedule left Settings with its page (the Schedules widget's "+" is its header's icon button).
 test('one_add_button_kind_C15: the Add buttons look alike; the scrollback box is a kit number box', async ({ app }) => {
@@ -33,10 +33,15 @@ test('one_add_button_kind_C15: the Add buttons look alike; the scrollback box is
   const look = async (page: string, name: string) => {
     await goPage(nav.page(), page);
     const b = app.getByRole('button', { name, exact: true });
-    return b.evaluate((e) => [e.className, !!e.querySelector('svg'), getComputedStyle(e).backgroundColor]);
+    // A button read while its page re-renders is detached and has no computed style, so keep the first full read.
+    let got: (string | boolean)[] = [];
+    await expect.poll(async () => (got = await b.evaluate((e) => [e.className, !!e.querySelector('svg'), getComputedStyle(e).backgroundColor]))[2]).not.toBe('');
+    return got;
   };
-  const looks = [await look('team', 'Add teammate'), await look('machines', 'Pair a machine')];
-  expect(looks[1]).toEqual(looks[0]);
+  const add = await look('team', 'Add teammate');
+  await goPage(nav.page(), 'machines');
+  // Polled: the button's background can still be settling just after the page draws.
+  await expect.poll(() => app.getByRole('button', { name: 'Link a machine', exact: true }).evaluate((e) => [e.className, !!e.querySelector('svg'), getComputedStyle(e).backgroundColor])).toEqual(add);
   await goPage(nav, 'terminal');
   const box = app.locator('[data-setting="scrollback"]');
   const [font, bodyFont, look2] = await box.evaluate((e) => [getComputedStyle(e).fontFamily, getComputedStyle(document.body).fontFamily, getComputedStyle(e).appearance]);

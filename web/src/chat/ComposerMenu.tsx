@@ -189,15 +189,17 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   }, [open, files, project, user, kind, session, sessions]);
   const secs = open ? SECS[open.kind].filter((x) => all.some((i) => i.sec === x)) : [];
   const pills = secs.length > 1 ? (['all', ...secs] as const) : null;
-  const items = useMemo(() => (filter === 'all' ? all : all.filter((i) => i.sec === filter)), [all, filter]);
+  // A query that leaves the chosen pill's section empty shows every match, never "No match" under hidden pills.
+  const active = filter === 'all' || secs.includes(filter) ? filter : 'all';
+  const items = useMemo(() => (active === 'all' ? all : all.filter((i) => i.sec === active)), [all, active]);
   useEffect(() => setSel(0), [items]);
 
   const box = () => root.current?.closest('.cbox');
   const area = () => box()?.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)') ?? null;
 
   /** Latest values for the textarea listeners, which are attached once per session. */
-  const live2 = useRef({ open, items, sel, pills });
-  live2.current = { open, items, sel, pills };
+  const live2 = useRef({ open, items, sel, pills, active });
+  live2.current = { open, items, sel, pills, active };
 
   /** Puts `text` where the trigger was, so the composer's own grow and draft handling (and our refresh) run. */
   const write = (el: HTMLTextAreaElement, o: Open, text: string) => {
@@ -260,14 +262,14 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
       recalling = false;
     };
     const key = (e: KeyboardEvent) => {
-      const { open: o, items: list, sel: at, pills: tabs } = live2.current;
+      const { open: o, items: list, sel: at, pills: tabs, active: now } = live2.current;
       // Hangul and other IME input: Enter, Tab and arrows belong to the composition, never to the menu or recall.
       if (composing.current || e.isComposing || e.keyCode === 229) return;
       if (o) {
         const stop = () => (e.preventDefault(), e.stopPropagation());
         if (e.key === 'Escape') return (stop(), setOpen(null));
         // Tab moves through the filter pills when there are any (design "Variant B"); with one section it picks.
-        if (e.key === 'Tab' && tabs && !e.shiftKey) return (stop(), setFilter((f) => tabs[(tabs.indexOf(f as never) + 1) % tabs.length]));
+        if (e.key === 'Tab' && tabs && !e.shiftKey) return (stop(), setFilter(tabs[(tabs.indexOf(now as never) + 1) % tabs.length]));
         if (list.length) {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') return (stop(), setSel((at + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length));
           if (e.key === 'Enter' && e.metaKey && o.kind === 'hash') return (stop(), jump(list[at]));
@@ -316,6 +318,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     const el = area();
     if (!el) return;
     el.focus();
+    if (box()?.hasAttribute('data-shell')) return; // bash mode: a "/" or "@" there is part of the shell command
     if (k === 'slash') {
       if (el.value.startsWith('/')) return el.setSelectionRange(el.value.search(/\s|$/), el.value.search(/\s|$/));
       if (!el.value) {
@@ -351,7 +354,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
           {pills ? (
             <div className="pills" role="tablist" aria-label={label}>
               {pills.map((p) => (
-                <button key={p} type="button" role="tab" tabIndex={-1} aria-selected={filter === p} className="pill" onClick={() => setFilter(p)}>
+                <button key={p} type="button" role="tab" tabIndex={-1} aria-selected={active === p} className="pill" onClick={() => setFilter(p)}>
                   {p === 'all' ? t('composer.pill.all') : t(SEC_KEY[p])}
                 </button>
               ))}

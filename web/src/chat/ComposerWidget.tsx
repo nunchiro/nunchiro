@@ -27,7 +27,8 @@ import { openAgents } from '../settings/agents/open';
 import { composerDrop, useImages } from '../images/attach';
 import { ImageChips } from '../images/Chips';
 import { useSideChats } from './useSideChats';
-import { useComposerSend } from './useComposerSend';
+import { boxText, useComposerSend } from './useComposerSend';
+import { useRefs } from './contextRefs';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
 import { busyRow, takeRow, useQueue } from './queued';
@@ -146,6 +147,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   /** Set a judge only: the words go with the core's direction step. Enter and the send button send what was typed. */
   const goalStep = (box: HTMLTextAreaElement) => goalOn && box.value.trim() && !box.value.includes(DIRECTION_STEP.trim()) && (box.value += DIRECTION_STEP);
   const homed = useHomed(target?.id); // words that came home from the terminal (draftHome.ts)
+  const refs = useRefs(target?.id); // context chips: a box with only chips still sends
   // Bash mode is the box's `data-shell` (useComposerSend grow sets it from a leading "!"); the placeholder follows it.
   const cbox = useRef<HTMLDivElement>(null);
   const [bash, setBash] = useState(false);
@@ -193,11 +195,13 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const toBox = (box: HTMLTextAreaElement, text: string) => {
     if (!target) return;
     const before = box.value;
-    box.value = box.value ? `${text}\n${box.value}` : text;
+    // A bash-mode box's "!" is not in its text: it goes back in, so the words below keep it once the mode is read again.
+    const kept = boxText(box);
+    box.value = kept ? `${text}\n${kept}` : text;
     noteWrite(target.id, { before, after: box.value }); // ⌘Z: words given back by a canceled send
     grow(box);
     setDrafts((d) => ({ ...d, [target.id]: true }));
-    setDraft(target.id, box.value);
+    setDraft(target.id, boxText(box));
     box.focus();
   };
   const giveBackHeld = (box: HTMLTextAreaElement) => {
@@ -516,7 +520,10 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             typingPing(core, target); // the gap rule: another sender's message waits while the owner types
             if (target) clearHomed(target.id); // his own edit: the line about the words from the terminal goes
             if (undone) setUndone(null);
-            grow(el, true);
+            // Bash mode opens on a "!" typed at the start, or on a write of our own (a menu pick, Apply, recall: no inputType).
+            // A paste, or typing after a pasted "!important", leaves its "!" as text.
+            const ie = e.nativeEvent as InputEvent;
+            grow(el, true, !ie.inputType || (ie.inputType === 'insertText' && !!ie.data?.startsWith('!') && el.selectionStart === ie.data.length));
             if (offer && offer.sid === target?.id && !el.value.includes(offer.line)) setOffer(null); // the pasted line was edited away
             if (!target) return;
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
@@ -527,7 +534,12 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           }}
           onKeyDown={(e) => {
             // Backspace in an empty bash-mode box leaves bash mode (Claude Code's own key).
-            if (e.key === 'Backspace' && !e.currentTarget.value && bash && !e.nativeEvent.isComposing) return (e.preventDefault(), e.currentTarget.closest('.cbox')?.removeAttribute('data-shell'));
+            if (e.key === 'Backspace' && !e.currentTarget.value && bash && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              e.currentTarget.closest('.cbox')?.removeAttribute('data-shell');
+              if (target) setDraft(target.id, ''); // the saved draft held "!" for the mode: a reload must not bring it back
+              return;
+            }
             // ⌘Z takes out what Nunchiro put in (nunchiroWrites.ts); otherwise it is the box's own undo.
             if (e.code === 'KeyZ' && e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.nativeEvent.isComposing && undoWrite(e.currentTarget)) return e.preventDefault();
             // Ticket 1030: Shift+Tab goes to the card above (its first safe action), where 1 and 3 answer.
@@ -561,7 +573,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             const background = composerKey(bindings, chord) === 'backgroundSend';
             if (!steerKey && !background && e.shiftKey) return;
             // On swap the chord falls to send, which queues. An empty box must not steer the top queued row.
-            const steer = swap && target ? !steerKey && !background && plain && !!e.currentTarget.value.trim() : steerKey;
+            const steer = swap && target ? !steerKey && !background && plain && (!!e.currentTarget.value.trim() || (refs.length > 0 && !bash)) : steerKey;
             e.preventDefault();
             if (target && agentState(target) !== 'running') return; // still starting after Continue: the words stay in the box
             if (steer) return void steerNow(e.currentTarget, target);
@@ -646,7 +658,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
               <button className="send" aria-label={t('composer.send')} onClick={(e) => {
                 const box = e.currentTarget.closest('.cbox')!.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)')!;
                 if (!answerCard(box)) void send(box, target);
-              }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || pendingEnter[target.id] || (handoff?.fork?.id ?? handoff?.from) === target.id)}>
+              }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || (refs.length && !bash) || pendingEnter[target.id] || (handoff?.fork?.id ?? handoff?.from) === target.id)}>
                 <ChromeIcon name="arrow-up" size={16} />
               </button>
             )}

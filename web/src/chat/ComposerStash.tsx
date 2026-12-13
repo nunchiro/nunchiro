@@ -5,6 +5,7 @@ import { MAX_IMAGES, type Images } from '../images/attach';
 import type { T } from '../i18n';
 import type { Session } from '../types';
 import { drop, stash, useStash } from './stash';
+import { boxText } from './useComposerSend';
 import './composer-menu.css';
 
 const CONTROL = 'input, textarea, select, button, a[href], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
@@ -56,9 +57,11 @@ export function ComposerStash({ session, name, images, t }: { session: Session |
   const put = () => {
     const el = area();
     if (!el || (!el.value && !chips.length)) return;
-    stash({ text: el.value, files: chips.map((c) => c.blob as File), from: name });
+    // A bash-mode box keeps its "!" in the stash (Apply turns the mode on again); the emptied box leaves bash mode.
+    stash({ text: boxText(el), files: chips.map((c) => c.blob as File), from: name });
     chips.forEach((c) => images.remove(session.id, c.id));
     el.value = '';
+    el.closest('.cbox')?.removeAttribute('data-shell');
     el.dispatchEvent(new Event('input', { bubbles: true })); // the composer's own grow and draft handling
   };
 

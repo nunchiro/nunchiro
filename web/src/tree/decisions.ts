@@ -30,6 +30,9 @@ export function rowPlan(items: Item[], session: Session | undefined, t: Paramete
   if (p.note || !p.acts.length) return { choose: [], note: p.note };
   // A question's Cancel is its deny (the card shows it; the row offers "choose" and details only, as in the mockup).
   if (d.kind === 'question') return { choose: p.acts.filter((a) => a.answer.type === 'choose'), deny: p.acts.find((a) => a.answer.type === 'deny') };
+  // The core refuses any answer to it (no live hook, no screen proof): only the terminal can, so a row, its peek and keys
+  // offer neither Allow nor Deny. The panel card shows its own "answer in the terminal" action.
+  if (d.terminal_only && d.kind === 'permission') return { choose: [] };
   return {
     allow: p.acts.find((a) => a.answer.type === 'allow_once'), // plan() gives none on a risky item
     deny: p.acts.find((a) => a.answer.type === 'deny'),

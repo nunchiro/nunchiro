@@ -18,7 +18,7 @@ import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held
 import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
-import { putRefs, refsOf, takeRefs, withRefs } from './contextRefs';
+import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
 import { panelCommand } from './panelCommands';
 import type { T } from '../i18n';
 
@@ -51,7 +51,7 @@ const SENT_MS = 15_000;
 const LOOK_MS = 1_000;
 const seqOf = (s: Session) => (s as Session & { completion_seq?: number }).completion_seq ?? 0;
 /** The box's message: in bash mode (data-shell) the leading "!" that grow took out of the text goes back in front. */
-const boxText = (el: HTMLTextAreaElement) => (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value;
+export const boxText = (el: HTMLTextAreaElement) => (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value;
 /** The core's row of a send (the snapshot's send_log carries the queue too). */
 /** The composer's send path: Enter (`send`, a handoff or a fork), Ctrl+Enter (`steerNow`), Cmd+Enter (`backgroundSend`)
  *  and Stop (`stopAgent`), with the per-session send state the composer shows (drafts, given-back text) and the queued rows' release (queued.ts),
@@ -73,13 +73,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   /** The composer was emptied by a send or a stash: its saved draft goes too (A8), before any box mounts again. */
   const noDraft = (id: string) => (setDraft(id, ''), setDrafts((d) => ({ ...d, [id]: false })));
   /** The composer grows with its text up to a cap (claude-feel-2 .cmp textarea max-height 220). `typed`: the change is the
-   *  user's own typing (onInput), which keeps bash mode; any other write sets the mode from its own leading "!". */
-  const grow = (el: HTMLTextAreaElement, typed = false) => {
+   *  user's own typing (onInput), which keeps bash mode; any other write sets the mode from its own leading "!". `opens`:
+   *  whether this typing may turn bash mode on (a "!" typed at the start; a pasted "!important" is text). */
+  const grow = (el: HTMLTextAreaElement, typed = false, opens = true) => {
     // Ticket 1044: every path that puts text in the box calls grow. Ticket 1087: "!" opens Claude's bash mode and Codex
     // 0.161's shell mode; an ACP agent gets the text as a prompt and a shell box is a shell already, so neither shows it.
     // As in Claude Code, the "!" leaves the text and the box shows the mode (boxText puts it back for the send).
     const cbox = el.closest('.cbox');
-    const bang = (el.dataset.kind === 'claude' || el.dataset.kind === 'codex') && el.value.startsWith('!');
+    const bang = (el.dataset.kind === 'claude' || el.dataset.kind === 'codex') && el.value.startsWith('!') && opens;
     if (bang && !cbox?.hasAttribute('data-shell')) {
       const at = Math.max(0, el.selectionStart - 1);
       el.value = el.value.slice(1);
@@ -314,7 +315,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const ho = !row && (handoff?.fork?.id ?? handoff?.from) === target?.id ? handoff : null; // v2-3b
     if (ho && !ho.preview) return;
     // Ticket 533: to an agent a box with only spaces is an empty box; a shell or a TUI prompt may want the spaces.
-    if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length)) || chips.some((c) => c.saving)) return;
+    if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;
     // Look 1117 v13 N13-S2-3: while a permission waits, Send no longer denies it (Q7 point 3's redirect rejected the
     // Write by itself): the core holds the text until the card is answered, as behind a question.
     // One message waits at a time; a second stays in the box and the composer says why.
@@ -397,7 +398,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     clearRefs();
     // A command that opens a panel in the agent's own terminal (its model picker, settings, rewind…): the side slot shows
     // that terminal, where its choices are made.
-    if (!ho && panelCommand(target.kind, typed)) paneShow(target.id, 'pty', true);
+    if (!ho && panelCommand(target.kind, text)) paneShow(target.id, 'pty', true);
     const body = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
     const seen = target.pending.map((d) => d.id); // ticket 123: before the text, so a dialog drawn in the gap is unseen
     let acknowledged = false;
@@ -465,7 +466,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   const steerNow = async (el: HTMLTextAreaElement, target: Session | null) => {
     if (!target) return;
     const chips = images.of(target.id);
-    if (!el.value.trim() && !chips.length) {
+    // Chips count as words, except in bash mode, where they never go.
+    if (!el.value.trim() && !chips.length && (!refsOf(target.id).length || boxText(el).startsWith('!'))) {
       const top = queueOf(target.id)?.rows.find((r) => !r.sent); // ticket 1056: a sent row is the agent's already
       return top ? pressRow(target, top.id) : undefined;
     }
@@ -479,11 +481,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         return; // the chips stay and say why
       }
     const typed = boxText(el);
-    const text = [typed, ...saved.paths].filter(Boolean).join('\n');
+    // Context chips go after the words, as Enter's send does; a bash command carries none.
+    const refs = typed.startsWith('!') ? [] : refsOf(target.id);
+    const text = [withRefs(typed, refs), ...saved.paths].filter(Boolean).join('\n');
     el.value = '';
     el.style.height = '';
     el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
     noDraft(target.id);
+    if (refs.length) takeRefs(target.id);
     try {
       await core.request({ op: 'steer_now', id: target.id, text, seen: target.pending.map((d) => d.id) });
       saved.done();
@@ -495,12 +500,13 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         el.value = typed;
         setDrafts((d) => ({ ...d, [target.id]: true }));
         grow(el);
+        putRefs(target.id, refs);
         return setPaneNote(t('composer.steerNoInterrupt'));
       }
       // A write that failed after its bytes may have reached the agent says `uncertain:` and is never given back. Any other
       // failure is: a before-writing refusal sent nothing; a lost reply (socket drop, timeout; Q9 tt-J22-1) proves neither
       // way, so its text comes back marked as maybe sent.
-      if (!why.startsWith(UNCERTAIN)) giveBack(el, target, typed);
+      if (!why.startsWith(UNCERTAIN)) giveBack(el, target, typed), putRefs(target.id, refs);
       else saved.done(); // maybe sent: its images are not offered again
       if (why.startsWith(UNCERTAIN) || !(e instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
       setPaneNote(errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
@@ -508,22 +514,26 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   };
   // v25-sendkeys: Cmd+Enter starts a session with this text in the agent and folder the New Session dialog would
   // prefill (the same `start` request and its checks) and stays on the current view; the tree shows it working.
-  /** `held`: the held start's Start anyway, which sends the text that was held, past the hold. The box is cleared only
-   *  while it still holds that text (it was given back there); words typed since stay. */
-  const backgroundSend = async (el: HTMLTextAreaElement, box: Session | null, held?: string) => {
+  /** `held`: the held start's Start anyway, which sends the words and chips that were held, past the hold. The box is cleared
+   *  only while it still holds those words (they were given back there); words typed since stay. */
+  const backgroundSend = async (el: HTMLTextAreaElement, box: Session | null, held?: { typed: string; refs: Ref[] }) => {
     const anyway = held !== undefined;
-    const text = held ?? boxText(el).trim();
+    const typed = held?.typed ?? boxText(el).trim();
+    // The box's context chips go with the words (a bash command carries none), so none is left behind on this session.
+    const refs = held?.refs ?? (box && !typed.startsWith('!') ? refsOf(box.id) : []);
+    const text = withRefs(typed, refs);
     if (!text) return;
     const project = current?.project ?? ordered.find((s) => s.kind !== 'shell')?.project;
     if (!project) return setPaneNote(t('composer.backgroundFailed', { error: 'no project to start in' }));
     // New Session's own prefill: the agent last used in this folder, else Claude.
     const kind = [...ordered].reverse().find((s) => s.project === project && s.kind !== 'shell')?.kind ?? 'claude';
-    const mine = boxText(el).trim() === text;
+    const mine = boxText(el).trim() === typed;
     if (mine) {
       el.value = '';
       el.style.height = '';
       el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
       if (box) noDraft(box.id); // Q9 tt-J22-2: a reload must not bring the sent text back
+      if (box) for (const r of refs) dropRef(box.id, refKey(r));
     }
     let started: Session | null = null;
     try {
@@ -543,11 +553,11 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!started) {
         if (!mine) {
           // The box holds newer words: they stay, and Start anyway still carries the held text.
-        } else if (box) giveBack(el, box, text);
+        } else if (box) giveBack(el, box, typed), putRefs(box.id, refs);
         else (el.value = text), grow(el);
       } else setDraft(started.id, text); // the new session's box holds the text its prompt did not take
       // Held for low memory: the text is back in the box, and Start anyway sends that same text past the hold.
-      setPaneNote((!started && heldNote(t, e, agentName(kind), () => void backgroundSend(el, box, text))) || errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
+      setPaneNote((!started && heldNote(t, e, agentName(kind), () => void backgroundSend(el, box, { typed, refs }))) || errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
     }
   };
   return { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, givenBack, setGivenBack, grow, stopAgent, send, steerNow, backgroundSend };

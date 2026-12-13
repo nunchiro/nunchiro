@@ -934,6 +934,18 @@ fn annotate_terminal_only_when_no_hook_hold_and_no_screen() {
     );
     let wire = serde_json::to_value(&item).unwrap();
     assert_eq!(wire["terminal_only"], true);
+    // An item still waiting on reconciliation, or one no answer may reach, is not "answer in the terminal": the answer
+    // path refuses it for another reason, and the card shows its own state.
+    for (actionable, reconciled) in [(false, false), (true, true)] {
+        let mut item = hooked(&q);
+        item.actionable = actionable;
+        item.reconciled = reconciled;
+        q.annotate(&mut item, &home, false, None);
+        assert!(
+            !item.terminal_only,
+            "actionable {actionable}, reconciled {reconciled}: not terminal only"
+        );
+    }
 
     q.register("c", AgentKind::Codex, 1).unwrap();
     let text = "  Would you like to run the following command?\n\n  $ ls -la\n\n\u{203a} 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n".to_string();

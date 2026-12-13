@@ -185,6 +185,23 @@ declare module '../index' {
     'machineUi.onAt': true;
     'machineUi.runsHere': true;
     'machineUi.phoneReach': true;
+    'machineUi.mapZoom': true;
+    'machineUi.zoomOut': true;
+    'machineUi.zoomIn': true;
+    'machineUi.zoomFit': true;
+    'machineUi.zoomFitHint': true;
+    'machineUi.legend': true;
+    'machineUi.legend.link': true;
+    'machineUi.legend.connected': true;
+    'machineUi.legend.reconnecting': true;
+    'machineUi.edge.reconnecting': true;
+    'machineUi.edge.updating': true;
+    'machineUi.linksOut.none': true;
+    'machineUi.linksOut.one': true;
+    'machineUi.linksOut.many': true;
+    'machineUi.mapSum.one': true;
+    'machineUi.mapSum.many': true;
+    'machineUi.quickLink': true;
   }
 }
 
@@ -256,7 +273,7 @@ export const en = {
   'machineUi.filter.attention': 'Needs attention',
   'machineUi.filter.offline': 'Offline',
   'machineUi.filter.read': 'Read only',
-  'machineUi.search': 'Search machines',
+  'machineUi.search': 'Find a machine',
   'machineUi.col.machine': 'Machine',
   'machineUi.col.workers': 'Workers',
   'machineUi.col.health': 'Health',
@@ -372,6 +389,23 @@ export const en = {
   'machineUi.onAt': 'On {machine} · {path}',
   'machineUi.runsHere': 'Runs on {machine}',
   'machineUi.phoneReach': 'A phone reaches your other machines through this Mac. A Read only machine stays Read only on the phone.',
+  'machineUi.mapZoom': 'Map zoom',
+  'machineUi.zoomOut': 'Zoom out',
+  'machineUi.zoomIn': 'Zoom in',
+  'machineUi.zoomFit': 'Fit',
+  'machineUi.zoomFitHint': 'Fit all machines in view',
+  'machineUi.legend': 'Map legend',
+  'machineUi.legend.link': 'Link',
+  'machineUi.legend.connected': 'Connected',
+  'machineUi.legend.reconnecting': 'Reconnecting',
+  'machineUi.edge.reconnecting': 'Reconnecting…',
+  'machineUi.edge.updating': 'Updating…',
+  'machineUi.linksOut.none': 'No links out',
+  'machineUi.linksOut.one': '1 link out',
+  'machineUi.linksOut.many': '{n} links out',
+  'machineUi.mapSum.one': '{n} machines, 1 link',
+  'machineUi.mapSum.many': '{n} machines, {m} links',
+  'machineUi.quickLink': 'Add link from {name}',
 };
 
 export const ko = {
@@ -442,7 +476,7 @@ export const ko = {
   'machineUi.filter.attention': '확인 필요',
   'machineUi.filter.offline': '오프라인',
   'machineUi.filter.read': '읽기 전용',
-  'machineUi.search': '머신 검색',
+  'machineUi.search': '머신 찾기',
   'machineUi.col.machine': '머신',
   'machineUi.col.workers': '워커',
   'machineUi.col.health': '상태',
@@ -558,6 +592,23 @@ export const ko = {
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine}에서 실행',
   'machineUi.phoneReach': '휴대폰은 이 Mac을 통해 다른 머신에 접근합니다. 읽기 전용 머신은 휴대폰에서도 읽기 전용입니다.',
+  'machineUi.mapZoom': '지도 확대/축소',
+  'machineUi.zoomOut': '축소',
+  'machineUi.zoomIn': '확대',
+  'machineUi.zoomFit': '맞춤',
+  'machineUi.zoomFitHint': '모든 머신을 화면에 맞추기',
+  'machineUi.legend': '지도 범례',
+  'machineUi.legend.link': '연결',
+  'machineUi.legend.connected': '연결됨',
+  'machineUi.legend.reconnecting': '다시 연결 중',
+  'machineUi.edge.reconnecting': '다시 연결 중…',
+  'machineUi.edge.updating': '변경 중…',
+  'machineUi.linksOut.none': '나가는 연결 없음',
+  'machineUi.linksOut.one': '나가는 연결 1개',
+  'machineUi.linksOut.many': '나가는 연결 {n}개',
+  'machineUi.mapSum.one': '머신 {n}대, 연결 1개',
+  'machineUi.mapSum.many': '머신 {n}대, 연결 {m}개',
+  'machineUi.quickLink': '{name}에서 연결 추가',
 };
 
 export const ja = {
@@ -628,7 +679,7 @@ export const ja = {
   'machineUi.filter.attention': '要確認',
   'machineUi.filter.offline': 'オフライン',
   'machineUi.filter.read': '読み取り専用',
-  'machineUi.search': 'マシンを検索',
+  'machineUi.search': 'マシンを探す',
   'machineUi.col.machine': 'マシン',
   'machineUi.col.workers': 'ワーカー',
   'machineUi.col.health': '状態',
@@ -744,6 +795,23 @@ export const ja = {
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine} で実行',
   'machineUi.phoneReach': 'スマートフォンはこの Mac を通じて他のマシンに届きます。読み取り専用のマシンはスマートフォンでも読み取り専用のままです。',
+  'machineUi.mapZoom': 'マップのズーム',
+  'machineUi.zoomOut': '縮小',
+  'machineUi.zoomIn': '拡大',
+  'machineUi.zoomFit': '全体表示',
+  'machineUi.zoomFitHint': 'すべてのマシンを画面に合わせる',
+  'machineUi.legend': 'マップの凡例',
+  'machineUi.legend.link': 'リンク',
+  'machineUi.legend.connected': '接続済み',
+  'machineUi.legend.reconnecting': '再接続中',
+  'machineUi.edge.reconnecting': '再接続中…',
+  'machineUi.edge.updating': '更新中…',
+  'machineUi.linksOut.none': '送信リンクなし',
+  'machineUi.linksOut.one': '送信リンク 1 件',
+  'machineUi.linksOut.many': '送信リンク {n} 件',
+  'machineUi.mapSum.one': 'マシン {n} 台、リンク 1 件',
+  'machineUi.mapSum.many': 'マシン {n} 台、リンク {m} 件',
+  'machineUi.quickLink': '{name} からリンクを追加',
 };
 
 export const zhHans = {
@@ -814,7 +882,7 @@ export const zhHans = {
   'machineUi.filter.attention': '需要注意',
   'machineUi.filter.offline': '离线',
   'machineUi.filter.read': '只读',
-  'machineUi.search': '搜索机器',
+  'machineUi.search': '查找机器',
   'machineUi.col.machine': '机器',
   'machineUi.col.workers': 'Worker',
   'machineUi.col.health': '状态',
@@ -930,6 +998,23 @@ export const zhHans = {
   'machineUi.onAt': '位于 {machine} · {path}',
   'machineUi.runsHere': '运行在 {machine}',
   'machineUi.phoneReach': '手机通过这台 Mac 访问你的其他机器。只读机器在手机上仍为只读。',
+  'machineUi.mapZoom': '地图缩放',
+  'machineUi.zoomOut': '缩小',
+  'machineUi.zoomIn': '放大',
+  'machineUi.zoomFit': '适应',
+  'machineUi.zoomFitHint': '使所有机器适应视图',
+  'machineUi.legend': '地图图例',
+  'machineUi.legend.link': '连接',
+  'machineUi.legend.connected': '已连接',
+  'machineUi.legend.reconnecting': '正在重新连接',
+  'machineUi.edge.reconnecting': '正在重新连接…',
+  'machineUi.edge.updating': '正在更新…',
+  'machineUi.linksOut.none': '无向外连接',
+  'machineUi.linksOut.one': '1 个向外连接',
+  'machineUi.linksOut.many': '{n} 个向外连接',
+  'machineUi.mapSum.one': '{n} 台机器，1 个连接',
+  'machineUi.mapSum.many': '{n} 台机器，{m} 个连接',
+  'machineUi.quickLink': '从 {name} 添加连接',
 };
 
 export const zhHant = {
@@ -1000,7 +1085,7 @@ export const zhHant = {
   'machineUi.filter.attention': '需要注意',
   'machineUi.filter.offline': '離線',
   'machineUi.filter.read': '唯讀',
-  'machineUi.search': '搜尋機器',
+  'machineUi.search': '尋找機器',
   'machineUi.col.machine': '機器',
   'machineUi.col.workers': 'Worker',
   'machineUi.col.health': '狀態',
@@ -1116,6 +1201,23 @@ export const zhHant = {
   'machineUi.onAt': '位於 {machine} · {path}',
   'machineUi.runsHere': '執行於 {machine}',
   'machineUi.phoneReach': '手機透過這台 Mac 存取你的其他機器。唯讀機器在手機上仍為唯讀。',
+  'machineUi.mapZoom': '地圖縮放',
+  'machineUi.zoomOut': '縮小',
+  'machineUi.zoomIn': '放大',
+  'machineUi.zoomFit': '適合畫面',
+  'machineUi.zoomFitHint': '使所有機器適合畫面',
+  'machineUi.legend': '地圖圖例',
+  'machineUi.legend.link': '連結',
+  'machineUi.legend.connected': '已連線',
+  'machineUi.legend.reconnecting': '正在重新連線',
+  'machineUi.edge.reconnecting': '正在重新連線…',
+  'machineUi.edge.updating': '正在更新…',
+  'machineUi.linksOut.none': '無向外連結',
+  'machineUi.linksOut.one': '1 個向外連結',
+  'machineUi.linksOut.many': '{n} 個向外連結',
+  'machineUi.mapSum.one': '{n} 台機器，1 個連結',
+  'machineUi.mapSum.many': '{n} 台機器，{m} 個連結',
+  'machineUi.quickLink': '從 {name} 新增連結',
 };
 
 export const es = {
@@ -1186,7 +1288,7 @@ export const es = {
   'machineUi.filter.attention': 'Requiere atención',
   'machineUi.filter.offline': 'Sin conexión',
   'machineUi.filter.read': 'Solo lectura',
-  'machineUi.search': 'Buscar máquinas',
+  'machineUi.search': 'Buscar una máquina',
   'machineUi.col.machine': 'Máquina',
   'machineUi.col.workers': 'Workers',
   'machineUi.col.health': 'Estado',
@@ -1302,6 +1404,23 @@ export const es = {
   'machineUi.onAt': 'En {machine} · {path}',
   'machineUi.runsHere': 'Se ejecuta en {machine}',
   'machineUi.phoneReach': 'Un teléfono llega a tus otras máquinas a través de este Mac. Una máquina de solo lectura sigue siendo de solo lectura en el teléfono.',
+  'machineUi.mapZoom': 'Zoom del mapa',
+  'machineUi.zoomOut': 'Alejar',
+  'machineUi.zoomIn': 'Acercar',
+  'machineUi.zoomFit': 'Ajustar',
+  'machineUi.zoomFitHint': 'Ajustar todas las máquinas a la vista',
+  'machineUi.legend': 'Leyenda del mapa',
+  'machineUi.legend.link': 'Enlace',
+  'machineUi.legend.connected': 'Conectado',
+  'machineUi.legend.reconnecting': 'Reconectando',
+  'machineUi.edge.reconnecting': 'Reconectando…',
+  'machineUi.edge.updating': 'Actualizando…',
+  'machineUi.linksOut.none': 'Sin enlaces salientes',
+  'machineUi.linksOut.one': '1 enlace saliente',
+  'machineUi.linksOut.many': '{n} enlaces salientes',
+  'machineUi.mapSum.one': '{n} máquinas, 1 enlace',
+  'machineUi.mapSum.many': '{n} máquinas, {m} enlaces',
+  'machineUi.quickLink': 'Añadir enlace desde {name}',
 };
 
 export const fr = {
@@ -1372,7 +1491,7 @@ export const fr = {
   'machineUi.filter.attention': 'À vérifier',
   'machineUi.filter.offline': 'Hors ligne',
   'machineUi.filter.read': 'Lecture seule',
-  'machineUi.search': 'Rechercher des machines',
+  'machineUi.search': 'Rechercher une machine',
   'machineUi.col.machine': 'Machine',
   'machineUi.col.workers': 'Exécutants',
   'machineUi.col.health': 'État',
@@ -1488,6 +1607,23 @@ export const fr = {
   'machineUi.onAt': 'Sur {machine} · {path}',
   'machineUi.runsHere': 'S’exécute sur {machine}',
   'machineUi.phoneReach': 'Un téléphone atteint vos autres machines via ce Mac. Une machine en lecture seule reste en lecture seule sur le téléphone.',
+  'machineUi.mapZoom': 'Zoom de la carte',
+  'machineUi.zoomOut': 'Zoom arrière',
+  'machineUi.zoomIn': 'Zoom avant',
+  'machineUi.zoomFit': 'Adapter',
+  'machineUi.zoomFitHint': 'Adapter toutes les machines à la vue',
+  'machineUi.legend': 'Légende de la carte',
+  'machineUi.legend.link': 'Lien',
+  'machineUi.legend.connected': 'Connecté',
+  'machineUi.legend.reconnecting': 'Reconnexion',
+  'machineUi.edge.reconnecting': 'Reconnexion…',
+  'machineUi.edge.updating': 'Mise à jour…',
+  'machineUi.linksOut.none': 'Aucun lien sortant',
+  'machineUi.linksOut.one': '1 lien sortant',
+  'machineUi.linksOut.many': '{n} liens sortants',
+  'machineUi.mapSum.one': '{n} machines, 1 lien',
+  'machineUi.mapSum.many': '{n} machines, {m} liens',
+  'machineUi.quickLink': 'Ajouter un lien depuis {name}',
 };
 
 export const pt = {
@@ -1558,7 +1694,7 @@ export const pt = {
   'machineUi.filter.attention': 'Requer atenção',
   'machineUi.filter.offline': 'Offline',
   'machineUi.filter.read': 'Somente leitura',
-  'machineUi.search': 'Pesquisar máquinas',
+  'machineUi.search': 'Encontrar uma máquina',
   'machineUi.col.machine': 'Máquina',
   'machineUi.col.workers': 'Executores',
   'machineUi.col.health': 'Estado',
@@ -1674,4 +1810,21 @@ export const pt = {
   'machineUi.onAt': 'Em {machine} · {path}',
   'machineUi.runsHere': 'Roda em {machine}',
   'machineUi.phoneReach': 'Um telefone alcança suas outras máquinas por meio deste Mac. Uma máquina somente leitura continua somente leitura no telefone.',
+  'machineUi.mapZoom': 'Zoom do mapa',
+  'machineUi.zoomOut': 'Diminuir zoom',
+  'machineUi.zoomIn': 'Aumentar zoom',
+  'machineUi.zoomFit': 'Enquadrar',
+  'machineUi.zoomFitHint': 'Enquadrar todas as máquinas na visualização',
+  'machineUi.legend': 'Legenda do mapa',
+  'machineUi.legend.link': 'Link',
+  'machineUi.legend.connected': 'Conectado',
+  'machineUi.legend.reconnecting': 'Reconectando',
+  'machineUi.edge.reconnecting': 'Reconectando…',
+  'machineUi.edge.updating': 'Atualizando…',
+  'machineUi.linksOut.none': 'Nenhum link de saída',
+  'machineUi.linksOut.one': '1 link de saída',
+  'machineUi.linksOut.many': '{n} links de saída',
+  'machineUi.mapSum.one': '{n} máquinas, 1 link',
+  'machineUi.mapSum.many': '{n} máquinas, {m} links',
+  'machineUi.quickLink': 'Adicionar link de {name}',
 };

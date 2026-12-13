@@ -435,7 +435,7 @@ fn a_playbook_with_a_hidden_character_is_not_offered_for_apply() {
         assert!(
             no["Err"]
                 .as_str()
-                .is_some_and(|e| e.contains("on its card in Decisions")),
+                .is_some_and(|e| e.contains("on its card")),
             "{no}"
         );
         assert_eq!(place(), before, "an unconfirmed yes sets no rule");

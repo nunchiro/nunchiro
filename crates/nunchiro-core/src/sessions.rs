@@ -1165,6 +1165,7 @@ impl Sessions {
             Request::SkillPropose { .. } | Request::SkillUndo { .. } => {
                 crate::team::skills::handle_owner(self, request)
             }
+            Request::ReceiptUndo { id } => self.queue.undo_receipt(&id, queue::now_ms()).map(|_| Reply::Ack),
             Request::BotOffer { .. } => Err("a bot is offered from a bot's session; the user makes one in the Bots view".into()),
             Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } => Err("bot portrait operations run off the registry lock".into()),
             Request::BotFacePropose { .. } => Err("a bot portrait is proposed from a bot's session; the owner sets one in the Bots view".into()),
@@ -1285,15 +1286,13 @@ impl Sessions {
                 view: crate::approval::command_reset(&self.home, agent, draft_only)?,
             }),
             // v1a-10
-            Request::SwitchModel { id, ultracode: Some(on), .. } => self.ultracode_toggle(&id, on),
-            Request::SwitchModel { id, fast: Some(on), .. } => self.fast_restart(&id, on),
-            Request::SwitchModel { id, model, effort, .. } => {
-                let result = self.switch_model(&id, model.clone(), effort.clone());
-                if let Err(error) = &result {
-                    switch_log(&id, None, &model, &effort, &format!("refused: {error}"));
-                }
-                result
-            }
+            Request::SwitchModel {
+                id,
+                model,
+                effort,
+                ultracode,
+                fast,
+            } => digest::handle_switch_model(self, &id, model, effort, ultracode, fast),
         }
     }
     pub(crate) fn tick(&mut self) -> Result<(), String> {

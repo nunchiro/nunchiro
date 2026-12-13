@@ -1,0 +1,4 @@
+- Open loops, roadmap updates, oversize memory notices, stalled task notices, and failed schedule runs now leave the interactive Decisions card list and record as Receipts in Digest.
+- Reversible receipts (such as open loop adds, open loop closes, and roadmap updates) expose an Undo button in Digest for 24 hours while core can safely restore the prior state. If the target data changed afterwards, Undo refuses cleanly with "Changed after this. Not undone." (localized across all eight languages).
+- Active undoable receipts survive ring-buffer eviction ahead of expired or non-reversible receipts, and unrecognized receipt effects fail closed without offering Undo.
+- Removed the retired "Answer it on its card in Decisions" bounce wording across the web UI and core refusals.

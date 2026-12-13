@@ -150,3 +150,9 @@
 .dg-task-wrong {
   color: var(--bad-text);
 }
+.dg-receipt[data-undone="true"] .dg-t {
+  color: var(--muted);
+}
+.dg-undo-refused {
+  color: var(--muted);
+}

@@ -1137,11 +1137,28 @@ fn an_oversize_memory_raises_one_tidy_card() {
         .into_iter()
         .filter(|i| matches!(i.owner, Some(crate::queue::OwnerAsk::Tidy { .. })))
         .collect();
-    assert_eq!(cards.len(), 1, "one card, not one per start");
     assert!(
-        cards[0].text.contains("Scout's USER.md"),
+        cards.is_empty(),
+        "tidy leaves the interactive Decisions card list"
+    );
+    let receipts: Vec<_> = reg
+        .lock()
+        .unwrap()
+        .queue
+        .receipts()
+        .iter()
+        .filter(|r| matches!(r.effect, crate::queue::receipt::Effect::Tidy { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(receipts.len(), 1, "one receipt, not one per start");
+    assert!(
+        receipts[0].text.contains("Scout's USER.md"),
         "{}",
-        cards[0].text
+        receipts[0].text
+    );
+    assert!(
+        !receipts[0].is_undoable(crate::queue::now_ms()),
+        "oversize memory notice without backup offers no Undo"
     );
     let lines: Vec<_> = crate::room::Log::open(&home, &team.home())
         .read()
@@ -1151,20 +1168,6 @@ fn an_oversize_memory_raises_one_tidy_card() {
         .collect();
     assert_eq!(lines.len(), 1, "one line for the one secret masked");
     assert!(lines[0].body.contains("1 secret") && !lines[0].body.contains(key.as_str()));
-    reg.lock()
-        .unwrap()
-        .handle(crate::api::Request::Answer {
-            item: cards[0].id.clone(),
-            answer: crate::queue::Answer::AllowOnce,
-            confirmed: true,
-        })
-        .unwrap();
-    let mut sessions = reg.lock().unwrap();
-    assert!(sessions.queue.owner_items().is_empty());
-    let wakes = std::mem::take(&mut sessions.goal_wakes);
-    assert_eq!(wakes.len(), 1);
-    assert!(wakes[0].0 == mate.id && wakes[0].1.contains("tidy USER.md"));
-    drop(sessions);
     drop(reg);
     fs::remove_dir_all(home).unwrap();
 }

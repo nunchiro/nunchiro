@@ -1709,11 +1709,18 @@ fn a_failed_runs_card_names_a_streak_and_survives_a_skip() {
         core.schedules_changed();
     };
     let reasons = |core: &Sessions| -> Vec<String> {
+        assert!(
+            core.queue
+                .owner_items()
+                .iter()
+                .all(|d| !matches!(&d.owner, Some(queue::OwnerAsk::Schedule { change, .. }) if change == "failed")),
+            "failed schedules leave interactive Decisions cards"
+        );
         core.queue
-            .owner_items()
-            .into_iter()
-            .filter_map(|d| match d.owner {
-                Some(queue::OwnerAsk::Schedule { reason, .. }) => reason,
+            .receipts()
+            .iter()
+            .filter_map(|r| match &r.effect {
+                queue::receipt::Effect::ScheduleFailed { .. } => r.detail.clone(),
                 _ => None,
             })
             .collect()

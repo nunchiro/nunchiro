@@ -5,15 +5,15 @@
 import { useState } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
-import { ErrorLine } from '../errors';
+import { ErrorLine, rawError } from '../errors';
 import type { Key, T } from '../i18n';
 import { Icon, type IconName } from '../icons/Icon';
 import { Seg } from '../settings/shell/Row';
 import { showTeamTab } from '../lead/team';
 import { answerOnce } from '../queue/answer';
-import { scheduleOp } from '../schedule/schedules';
-import { basename } from '../tree';
-import { markRead, readAt, useDaily, type Line } from './digest';
+import { pauseSchedule, runScheduleNow } from '../schedule/schedules';
+import { age, basename } from '../tree';
+import { fetchDaily, markRead, readAt, undoReceipt, useDaily, type Line, type Receipt } from './digest';
 import './digest.css';
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -32,9 +32,11 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
   const { d, err, set } = useDaily(core, since === 'today' ? dayStart : left || dayStart);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
+  const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
   if (!d) return <div className="dgv">{err ? <ErrorLine t={t} error={err} className="dc-hint err" /> : null}</div>;
   // A group the user set to Card shows in Decisions instead.
   const lines = d.lines.filter((l) => d.modes[l.group] !== 'card');
+  const receipts = d.receipts ?? [];
   const answer = (l: Line, yes: boolean) => {
     if (!l.item) return;
     setBusy(l.item);
@@ -47,8 +49,47 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
   const pause = (l: Line) => {
     setBusy(l.item ?? null);
     setFailed(null);
-    void scheduleOp(core, { op: 'schedule_pause', id: l.entry!, paused: true })
+    void pauseSchedule(core, l.entry!, true)
       .then(() => set({ ...d, lines: d.lines.filter((x) => x.item !== l.item) }), setFailed)
+      .finally(() => setBusy(null));
+  };
+  const pauseReceipt = (r: Receipt) => {
+    if (!r.entry) return;
+    setBusy(r.id);
+    setFailed(null);
+    void pauseSchedule(core, r.entry, true)
+      .then(() => set({ ...d, receipts: receipts.filter((x) => x.id !== r.id) }), setFailed)
+      .finally(() => setBusy(null));
+  };
+  const rerunReceipt = (r: Receipt) => {
+    if (!r.entry) return;
+    setBusy(r.id);
+    setFailed(null);
+    void runScheduleNow(core, r.entry)
+      .then(() => fetchDaily(core, since === 'today' ? dayStart : left || dayStart).then(set, () => {}), setFailed)
+      .finally(() => setBusy(null));
+  };
+  const undo = (r: Receipt) => {
+    setBusy(r.id);
+    setFailed(null);
+    void undoReceipt(core, r.id)
+      .then(
+        () => {
+          const at = Date.now();
+          set({
+            ...d,
+            receipts: receipts.map((x) => (x.id === r.id ? { ...x, undoable: false, undone_at: at } : x)),
+          });
+          void fetchDaily(core, since === 'today' ? dayStart : left || dayStart).then(set, () => {});
+        },
+        (e: unknown) => {
+          if (rawError(e).includes('Changed after this. Not undone.')) {
+            setMovedIds((m) => ({ ...m, [r.id]: true }));
+          } else {
+            setFailed(e);
+          }
+        },
+      )
       .finally(() => setBusy(null));
   };
   const row = (l: Line) => (
@@ -85,6 +126,64 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </span>
     </div>
   );
+  const receiptRow = (r: Receipt) => {
+    const moved = !!movedIds[r.id];
+    const canUndo = !!r.undoable && !r.undone_at && !moved && r.kind !== 'unknown';
+    return (
+      <div
+        key={r.id}
+        className="dg-line dg-receipt"
+        data-receipt={r.id}
+        data-group={r.group}
+        data-kind={r.kind}
+        data-undoable={canUndo ? 'true' : undefined}
+        data-undone={r.undone_at ? 'true' : undefined}
+        data-wrong={r.wrong || undefined}
+      >
+        <span className="dg-at" title={age(t, Math.max(0, Date.now() - r.at))}>
+          {time(r.at)}
+        </span>
+        <span className="dg-ic" aria-hidden data-bad={r.wrong || undefined}>
+          <Icon name={r.wrong ? 'info' : ICON[r.group] ?? 'pencil'} size={13} />
+        </span>
+        <span className="dg-t">
+          {plain(r.text)}
+          {r.detail && <small> · {plain(r.detail)}</small>}
+          {r.taint && <small className="dg-taint"> · {t('digest.receipt.afterReading', { source: r.taint })}</small>}
+          <small className="dg-age"> · {age(t, Math.max(0, Date.now() - r.at))}</small>
+          {r.undone_at && <small className="dg-undone"> · {t('digest.receipt.undone')}</small>}
+          {moved && (
+            <small className="dg-undo-refused" role="status" data-undo-refused="moved">
+              {' · '}
+              {t('digest.receipt.changedAfter')}
+            </small>
+          )}
+        </span>
+        <span className="dg-acts">
+          {r.place && r.task && (
+            <button type="button" className="dg-a" onClick={() => showTeamTab(r.place!)}>
+              {t('digest.act.open')}
+            </button>
+          )}
+          {r.kind === 'schedule_failed' && r.entry && (
+            <>
+              <button type="button" className="dg-a" data-act="run-again" disabled={busy === r.id} onClick={() => rerunReceipt(r)}>
+                {t('digest.act.runAgain')}
+              </button>
+              <button type="button" className="dg-a" data-act="pause" disabled={busy === r.id} onClick={() => pauseReceipt(r)}>
+                {t('digest.act.pause')}
+              </button>
+            </>
+          )}
+          {canUndo && (
+            <button type="button" className="dg-a" data-act="undo" disabled={busy === r.id} onClick={() => undo(r)}>
+              {t('digest.act.undo')}
+            </button>
+          )}
+        </span>
+      </div>
+    );
+  };
   const wrong = lines.filter((l) => l.wrong);
   const suggestions = lines.filter((l) => !l.wrong && l.group === 'suggestions');
   const rest = lines.filter((l) => !l.wrong && l.group !== 'suggestions');
@@ -135,6 +234,14 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </div>
       <ErrorLine t={t} error={failed} className="dc-hint err" />
       {section(t('digest.wrong'), t('digest.wrongNote'), wrong, 'wrong')}
+      {receipts.length > 0 && (
+        <section className="dg-sec" key="receipts" aria-label={t('digest.receipts')} data-receipts-section>
+          <h3>
+            <span className="dg-cap">{t('digest.receipts')}</span> <small>{t('digest.receiptsNote')}</small>
+          </h3>
+          {receipts.map(receiptRow)}
+        </section>
+      )}
       {places.map((p) => {
         const mine = rest.filter((l) => (l.place ?? home ?? '') === p);
         return section(p === home || !p ? t('digest.home') : basename(p), t(mine.length === 1 ? 'digest.lines.one' : 'digest.lines', { n: mine.length }), mine, p);
@@ -148,7 +255,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
         </section>
       )}
       {section(t('digest.suggestions'), t('digest.suggestionsNote'), suggestions, 'suggestions')}
-      {lines.length === 0 && !d.brief && <p className="dg-empty">{t('digest.empty')}</p>}
+      {lines.length === 0 && receipts.length === 0 && !d.brief && <p className="dg-empty">{t('digest.empty')}</p>}
       <p className="dg-foot">{t('digest.foot')}</p>
     </div>
   );

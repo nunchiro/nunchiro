@@ -320,7 +320,13 @@ fn owner_shape(
             (Shape::Reply, acts, vec![], Some(question.clone()))
         }
         OwnerAsk::GoalEnd { goal, .. } => (Shape::Reply, vec![Yes, No], vec![], Some(goal.clone())),
-        OwnerAsk::Stall { .. } => (Shape::Receipt, vec![Done], vec![], None),
+        OwnerAsk::Stall { .. }
+        | OwnerAsk::Loop { .. }
+        | OwnerAsk::Tidy { .. }
+        | OwnerAsk::Roadmap { .. } => (Shape::Receipt, vec![Done], vec![], None),
+        OwnerAsk::Schedule { change, .. } if change == "failed" => {
+            (Shape::Receipt, vec![Done], vec![], None)
+        }
         OwnerAsk::Approval { .. } | OwnerAsk::Setup { .. } => {
             (Shape::Confirm, vec![No], vec![], None)
         }
@@ -375,12 +381,9 @@ fn owner_shape(
         | OwnerAsk::Merge { .. }
         | OwnerAsk::Goal { .. }
         | OwnerAsk::Schedule { .. }
-        | OwnerAsk::Loop { .. }
-        | OwnerAsk::Tidy { .. }
         | OwnerAsk::NightTidy { .. }
         | OwnerAsk::SessionClose { .. }
         | OwnerAsk::Trigger { .. }
-        | OwnerAsk::Roadmap { .. }
         | OwnerAsk::Bot { .. }
         | OwnerAsk::SealAgentBrowser => confirm(),
         OwnerAsk::Step { .. }

@@ -91,21 +91,21 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
   // typed into a terminal.
   if (d.kind === 'owner') {
     const dismiss: Act = { label: t('own.ans.dismiss'), answer: { type: 'deny' }, code: 'KeyN' };
-    if (d.owner?.type === 'approval' || d.owner?.type === 'setup' || d.owner?.type === 'stall') return { acts: [dismiss], terminal: [] }; // ticket 259: setup too; ticket 1004: a stalled task's card
-    // Ticket 990 slice h: the yes keeps the chosen lessons first, so it is given only on the card in Decisions.
-    if (d.owner?.type === 'merge') return { acts: [{ ...dismiss, label: t('notes.merge.notYet') }], terminal: [], note: t('notes.merge.onCard') };
-    // Ticket 993: the yes changes the schedules, so it is given only on the card, with the whole task to read first.
-    if (d.owner?.type === 'schedule') return { acts: [d.owner.change === 'failed' ? dismiss : { ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('schedule.card.onCard') };
-    // Ticket 1113: the yes closes another session, so it is given only on the card, with the reason to read first.
-    if (d.owner?.type === 'session_close') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('sessionClose.onCard') };
+    // Approval/setup go through the permission sheet; Receipt kinds (stall, loop, roadmap, tidy, failed schedule)
+    // live in Digest, never as interactive Decisions cards.
+    if (
+      d.owner?.type === 'approval' ||
+      d.owner?.type === 'setup' ||
+      d.owner?.type === 'stall' ||
+      d.owner?.type === 'loop' ||
+      d.owner?.type === 'roadmap' ||
+      d.owner?.type === 'tidy' ||
+      (d.owner?.type === 'schedule' && d.owner.change === 'failed')
+    )
+      return { acts: [dismiss], terminal: [] };
     // A reply the core projected (option chips and own words) is answered in its conversation, never by a yes here; and
     // no Not now: nothing here closes it, so it stays open until it is answered.
     if (v && takesWords(v)) return { acts: [], terminal: [], note: t('decisions.alsoInChat') };
-    if (d.owner?.type === 'goal_end') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('goal.end.onCard') };
-    // Ticket 1003: an open loop's yes keeps or closes a row, so it is given only on the card, with the row to read first.
-    if (d.owner?.type === 'loop') return { acts: [{ ...dismiss, label: t(d.owner.change === 'overdue' ? 'loops.act.open' : 'lead.roleCard.notNow') }], terminal: [], note: t('loops.onCard') };
-    // Ticket 1005: a yes asks the teammate to tidy its memory file; Not now dismisses the card.
-    if (d.owner?.type === 'tidy') return { acts: [{ label: t('tidy.yes'), answer: { type: 'allow_once' }, code: 'KeyY' }, { ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [] };
     // Needs 225: Allow spends one Codex reset ticket through the owner's codex; Deny spends nothing.
     if (d.owner?.type === 'codex_reset')
       return { acts: [{ label: t('own.ans.allow'), answer: { type: 'allow_once' }, code: 'KeyY' }, { ...dismiss, label: t('own.ans.deny') }], terminal: [] };
@@ -116,12 +116,15 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
     // yes names the project folder the core resolved). Their yes stays here; after outside content it is a click, no Y key.
     if (d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts')
       return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: d.after_reading ? '' : 'KeyY' }, dismiss], terminal: [] };
-    // Every other kind, and a kind added later: the yes is given only on its card in Decisions, which shows all of what
-    // the yes applies. The strip, a tree row and the chat card show one cut line, so they get the kind's own no and no
-    // yes or Y key (a playbook's judge, a new bot's job and an Outbox send were one key away from that line). A kind
-    // keeps a yes here only by a line of its own above that says why; the core refuses such a yes too (`confirmed`).
-    const no: Record<string, Key> = { playbook: 'lead.rules.cardKeep', outward: 'outbox.card.discard', night_tidy: 'tidy.night.discard' };
-    return { acts: [{ ...dismiss, label: t(no[d.owner?.type ?? ''] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('schedule.card.onCard') };
+    // Every other interactive card kind, and any kind added later: the strip/tree row shows one cut line, so it offers
+    // only the kind's own no (never an unconfirmed Y key) and prompts opening the card directly (no bounce to Decisions).
+    const no: Record<string, Key> = {
+      merge: 'notes.merge.notYet',
+      playbook: 'lead.rules.cardKeep',
+      outward: 'outbox.card.discard',
+      night_tidy: 'tidy.night.discard',
+    };
+    return { acts: [{ ...dismiss, label: t(no[d.owner?.type ?? ''] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('decisions.openCard') };
   }
   // v1b-18: a board item is only ever marked resolved in Nunchiro; nothing reaches a terminal or the integration.
   if (d.kind === 'board') return { acts: [{ label: t('own.ans.resolved'), answer: { type: 'resolved' }, code: 'KeyR' }], terminal: [] };

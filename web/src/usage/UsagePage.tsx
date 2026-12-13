@@ -441,8 +441,8 @@ export function UsagePage({
     : detail.total.tokens === 0
       ? t('usage.v4.noRange')
       : isCost
-        ? t('usage.v5.heroSubCost', { tokens: fmtTok(activeSum.tokens), active: activeDaysText, sessions: activeSessions })
-        : t('usage.v5.heroSubTokens', { cost: costFmt.text, active: activeDaysText, sessions: activeSessions });
+        ? t('usage.v5.heroSubCost', { tokens: fmtTok(activeSum.tokens), days: activeDaysText, sessions: activeSessions })
+        : t('usage.v5.heroSubTokens', { cost: costFmt.text, days: activeDaysText, sessions: activeSessions });
 
   const toggleSpot = (p: ProviderId) => setSpot((cur) => (cur === p ? null : p));
 

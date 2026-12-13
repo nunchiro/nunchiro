@@ -476,7 +476,7 @@ export function UsageChart({
                 height={plotH}
                 fill="transparent"
                 onMouseEnter={() => setHovered(i)}
-                onClick={() => setHovered(i)}
+                onPointerDown={() => setHovered(i)}
               />
             );
           })}

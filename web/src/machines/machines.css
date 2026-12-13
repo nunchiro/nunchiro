@@ -83,6 +83,7 @@
 .mach-lr:hover, .mach-lr.on { background: var(--hover); }
 .mach-lh { cursor: default; font-size: var(--fs-12); color: var(--muted); background: var(--page); }
 .mach-l-name { display: flex; align-items: center; gap: var(--sp-6); min-width: 0; }
+.mach-l-btn { display: inline-flex; align-items: center; gap: var(--sp-6); min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mach-foot { margin: var(--sp-8) 0 0; font-size: var(--fs-12); color: var(--muted); }
 .mach-foot b { color: var(--text); font-weight: 600; }
 

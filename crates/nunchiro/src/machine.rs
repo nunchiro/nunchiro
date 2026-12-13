@@ -218,6 +218,7 @@ fn meta_cmd(home: &Path, args: &[String]) -> Result<(), String> {
             target: target.clone(),
             role_note,
             max_workers,
+            display_name: None,
         },
     )?;
     let file = machines::meta::load(home)?;

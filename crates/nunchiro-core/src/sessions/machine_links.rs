@@ -675,8 +675,22 @@ fn apply_set(s: &Sessions, home: &Path, target: meta::MetaTarget, patch: PolicyP
             policy::apply_policy_patch(&mut v2.this_machine, &mut fleet, &patch)?;
         }
         meta::MetaTarget::Alias { alias } => {
+            let mut rest = patch.clone();
+            let dn_patch = rest.display_name.take();
             let entry = v2.machines.entry(alias.clone()).or_default();
-            policy::apply_policy_patch(&mut entry.policy, &mut fleet, &patch)?;
+            if let Some(name_opt) = dn_patch {
+                entry.display_name = match name_opt {
+                    Some(raw) => policy::validate_display_name(&raw)?,
+                    None => None,
+                };
+                entry.policy.display_name = None;
+            }
+            if !rest.is_empty() {
+                policy::apply_policy_patch(&mut entry.policy, &mut fleet, &rest)?;
+            }
+            if entry.is_empty() {
+                v2.machines.remove(alias);
+            }
         }
     }
     v2.fleet = fleet;
@@ -858,6 +872,12 @@ fn apply_propose(
     if patch.fleet_runs_on.is_some() {
         return Err(
             "fleet-wide runs_on cannot be proposed from a machine proposal; ask the owner to change it directly"
+                .into(),
+        );
+    }
+    if patch.display_name.is_some() {
+        return Err(
+            "machine display name cannot be proposed from a machine proposal; ask the owner to change it directly"
                 .into(),
         );
     }

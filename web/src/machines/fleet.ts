@@ -36,6 +36,7 @@ export const THIS_MAC = 'this-mac';
 
 type StatusRow = {
   machine: string;
+  display_name?: string | null;
   channel?: FleetMachine['channel'];
   error?: string | null;
   access?: LinkAccess;
@@ -49,7 +50,7 @@ type StatusRow = {
 };
 export type StatusReply = {
   machines: StatusRow[];
-  local?: { label: string; role_note?: string | null; max_workers?: number | null; active_workers?: number } | null;
+  local?: { label: string; display_name?: string | null; role_note?: string | null; max_workers?: number | null; active_workers?: number } | null;
   health?: HealthSnapshot | null;
   fleet?: { runs_on?: 'this' | 'any' } | null;
 };
@@ -66,11 +67,12 @@ const LEVELS: readonly string[] = ['read-only', 'approval-required', 'auto-accep
 const knownAccess = (a: string | null | undefined): LinkAccess => (a && LEVELS.includes(a) ? (a as LinkAccess) : 'approval-required');
 
 export function fleetFrom(r: StatusReply, thisMac = 'This Mac'): Fleet {
+  const localDisplayName = r.local?.display_name?.trim() || null;
   const local: FleetMachine = {
     id: THIS_MAC,
     alias: null,
     local: true,
-    name: thisMac,
+    name: localDisplayName || thisMac,
     online: true,
     readOnly: false,
     updating: false,
@@ -79,26 +81,32 @@ export function fleetFrom(r: StatusReply, thisMac = 'This Mac'): Fleet {
     active: r.local?.active_workers ?? r.health?.capacity.active ?? 0,
     max: r.local?.max_workers ?? null,
     health: r.health ?? null,
-    policy: r.local ? { role_note: r.local.role_note ?? null, max_workers: r.local.max_workers ?? null } : null,
+    policy: r.local
+      ? { display_name: localDisplayName, role_note: r.local.role_note ?? null, max_workers: r.local.max_workers ?? null }
+      : null,
   };
-  const others = r.machines.map((m): FleetMachine => ({
-    id: m.machine,
-    alias: m.machine,
-    local: false,
-    name: m.machine,
-    online: m.channel?.state === 'up',
-    readOnly: m.access === 'read-only',
-    access: knownAccess(m.access),
-    updating: !!m.updating_access,
-    folders: m.folders ?? {},
-    projects: m.projects ?? {},
-    active: m.active_workers ?? m.health?.capacity.active ?? 0,
-    max: m.policy?.max_workers ?? m.max_workers ?? null,
-    health: m.health ?? null,
-    policy: m.policy ?? null,
-    channel: m.channel ?? null,
-    error: m.error ?? null,
-  }));
+  const others = r.machines.map((m): FleetMachine => {
+    const displayName = m.policy?.display_name?.trim() || m.display_name?.trim() || null;
+    const policy = m.policy ? { ...m.policy, display_name: displayName } : displayName ? { display_name: displayName } : null;
+    return {
+      id: m.machine,
+      alias: m.machine,
+      local: false,
+      name: displayName || m.machine,
+      online: m.channel?.state === 'up',
+      readOnly: m.access === 'read-only',
+      access: knownAccess(m.access),
+      updating: !!m.updating_access,
+      folders: m.folders ?? {},
+      projects: m.projects ?? {},
+      active: m.active_workers ?? m.health?.capacity.active ?? 0,
+      max: m.policy?.max_workers ?? m.max_workers ?? null,
+      health: m.health ?? null,
+      policy,
+      channel: m.channel ?? null,
+      error: m.error ?? null,
+    };
+  });
   return { machines: machineOrder([local, ...others]), runsOn: r.fleet?.runs_on ?? 'this', loaded: true };
 }
 

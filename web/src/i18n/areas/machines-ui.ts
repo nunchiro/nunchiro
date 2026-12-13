@@ -202,6 +202,10 @@ declare module '../index' {
     'machineUi.mapSum.one': true;
     'machineUi.mapSum.many': true;
     'machineUi.quickLink': true;
+    'machineUi.displayName': true;
+    'machineUi.rename': true;
+    'machineUi.resetName': true;
+    'machineUi.renameFailed': true;
   }
 }
 
@@ -406,6 +410,10 @@ export const en = {
   'machineUi.mapSum.one': '{n} machines, 1 link',
   'machineUi.mapSum.many': '{n} machines, {m} links',
   'machineUi.quickLink': 'Add link from {name}',
+  'machineUi.displayName': 'Display name',
+  'machineUi.rename': 'Rename',
+  'machineUi.resetName': 'Reset to default',
+  'machineUi.renameFailed': 'Could not save display name.',
 };
 
 export const ko = {
@@ -609,6 +617,10 @@ export const ko = {
   'machineUi.mapSum.one': '머신 {n}대, 연결 1개',
   'machineUi.mapSum.many': '머신 {n}대, 연결 {m}개',
   'machineUi.quickLink': '{name}에서 연결 추가',
+  'machineUi.displayName': '표시 이름',
+  'machineUi.rename': '이름 변경',
+  'machineUi.resetName': '기본값으로 재설정',
+  'machineUi.renameFailed': '표시 이름을 저장하지 못했습니다.',
 };
 
 export const ja = {
@@ -812,6 +824,10 @@ export const ja = {
   'machineUi.mapSum.one': 'マシン {n} 台、リンク 1 件',
   'machineUi.mapSum.many': 'マシン {n} 台、リンク {m} 件',
   'machineUi.quickLink': '{name} からリンクを追加',
+  'machineUi.displayName': '表示名',
+  'machineUi.rename': '名前を変更',
+  'machineUi.resetName': '既定に戻す',
+  'machineUi.renameFailed': '表示名を保存できませんでした。',
 };
 
 export const zhHans = {
@@ -1015,6 +1031,10 @@ export const zhHans = {
   'machineUi.mapSum.one': '{n} 台机器，1 个连接',
   'machineUi.mapSum.many': '{n} 台机器，{m} 个连接',
   'machineUi.quickLink': '从 {name} 添加连接',
+  'machineUi.displayName': '显示名称',
+  'machineUi.rename': '重命名',
+  'machineUi.resetName': '恢复默认',
+  'machineUi.renameFailed': '无法保存显示名称。',
 };
 
 export const zhHant = {
@@ -1218,6 +1238,10 @@ export const zhHant = {
   'machineUi.mapSum.one': '{n} 台機器，1 個連結',
   'machineUi.mapSum.many': '{n} 台機器，{m} 個連結',
   'machineUi.quickLink': '從 {name} 新增連結',
+  'machineUi.displayName': '顯示名稱',
+  'machineUi.rename': '重新命名',
+  'machineUi.resetName': '恢復預設',
+  'machineUi.renameFailed': '無法儲存顯示名稱。',
 };
 
 export const es = {
@@ -1421,6 +1445,10 @@ export const es = {
   'machineUi.mapSum.one': '{n} máquinas, 1 enlace',
   'machineUi.mapSum.many': '{n} máquinas, {m} enlaces',
   'machineUi.quickLink': 'Añadir enlace desde {name}',
+  'machineUi.displayName': 'Nombre para mostrar',
+  'machineUi.rename': 'Renombrar',
+  'machineUi.resetName': 'Restablecer predeterminado',
+  'machineUi.renameFailed': 'No se pudo guardar el nombre para mostrar.',
 };
 
 export const fr = {
@@ -1624,6 +1652,10 @@ export const fr = {
   'machineUi.mapSum.one': '{n} machines, 1 lien',
   'machineUi.mapSum.many': '{n} machines, {m} liens',
   'machineUi.quickLink': 'Ajouter un lien depuis {name}',
+  'machineUi.displayName': 'Nom affiché',
+  'machineUi.rename': 'Renommer',
+  'machineUi.resetName': 'Rétablir par défaut',
+  'machineUi.renameFailed': 'Impossible d’enregistrer le nom affiché.',
 };
 
 export const pt = {
@@ -1827,4 +1859,8 @@ export const pt = {
   'machineUi.mapSum.one': '{n} máquinas, 1 link',
   'machineUi.mapSum.many': '{n} máquinas, {m} links',
   'machineUi.quickLink': 'Adicionar link de {name}',
+  'machineUi.displayName': 'Nome de exibição',
+  'machineUi.rename': 'Renomear',
+  'machineUi.resetName': 'Redefinir padrão',
+  'machineUi.renameFailed': 'Não foi possível salvar o nome de exibição.',
 };

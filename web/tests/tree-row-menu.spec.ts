@@ -315,10 +315,6 @@ test('tree_rows_not_text_selectable', async ({ app, core }) => {
   expect(await sel(block(app, 'lumen').locator('.row.head b'))).toBe('none');
   await main.locator('.nm').dblclick();
   expect(await app.evaluate(() => window.getSelection()?.toString())).toBe('');
-  // The decision line under a row stays selectable.
-  const line = block(app, 'lumen').locator('.q .qt').first();
-  await expect(line).toBeVisible();
-  expect(await sel(line)).not.toBe('none');
 });
 
 // Look 1117 (S3, F2): a finished worktree row's menu offered "Stop this session" (greyed): nothing runs to stop there.

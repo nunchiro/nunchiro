@@ -50,8 +50,8 @@ test('strip_tells_colliding_sessions_apart: two unlabeled Claude sessions in one
   await expect(app.locator('#waiting-strip .qmore')).toHaveText('+1', { timeout: 10_000 });
   await app.locator('#waiting-strip').screenshot({ path: shot('strip') });
   await expect(app.locator('#waiting-strip .qcard .who')).toHaveText(/^New Claude session( 2)?$/);
-  // 485: both askers read apart, not just the front card: each tree line is brought into the strip in turn.
-  const items = await app.locator('.tree .q[data-item]').evaluateAll((qs) => qs.map((q) => q.getAttribute('data-item')!));
+  // 485: both askers read apart, not just the front card: each item is brought into the strip in turn.
+  const items = (core.cli('snapshot', '--json').sessions as { pending: { id: string }[] }[]).flatMap((s) => s.pending.map((d) => d.id));
   expect(items).toHaveLength(2);
   const whos = new Set<string>();
   for (const id of items) {

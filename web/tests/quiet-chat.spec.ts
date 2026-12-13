@@ -3,6 +3,7 @@
 // asks its startup questions waits for the answer instead of going into the dialog.
 import type { Page } from '@playwright/test';
 import { append, chat, expect, openChat, rec, test } from './fixtures/chat/harness';
+import { asking } from './decision-rows-seed';
 
 const sessionOf = (core: { cli: (...a: string[]) => any }, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id);
 
@@ -79,7 +80,7 @@ test('chat_shows_no_decision_line: a waiting session shows neither the decision 
   await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
   await openChat(page, s.id);
   const view = chat(page, s.id);
-  await expect(page.locator(`.tree [data-item="d-${s.id}"]`)).toBeVisible(); // the decision exists: the tree shows it
+  await expect(asking(page, s.id)).toBeVisible(); // the decision exists: the tree shows it
   await expect(view.locator('.dline')).toHaveCount(0);
   await expect(view.getByText('Waiting for you')).toHaveCount(0);
   await expect(view.getByRole('button', { name: 'Answer in Decisions' })).toHaveCount(0);
@@ -95,7 +96,7 @@ test('decision_still_reaches_widget_and_tree_mark: the pending decision stays in
   append(s.file, rec.user('go'), rec.assistant('Let me ask.'));
   await proxy(page, s.id, 'permission', 'Bash: pnpm install');
   await openChat(page, s.id);
-  await expect(page.locator(`.tree [data-item="d-${s.id}"]`)).toBeVisible();
+  await expect(asking(page, s.id)).toBeVisible();
   await expect(page.locator('.shead .st')).toHaveAttribute('data-s', /wait|ask|need|attention/i);
   await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
   const widget = page.locator('.wg[data-widget="decisions"], .sbar[data-widget="decisions"]').first();
@@ -103,7 +104,7 @@ test('decision_still_reaches_widget_and_tree_mark: the pending decision stays in
   await expect(widget).toContainText('Nothing waiting');
   await page.locator(`.tab[data-tab="${other.id}"]`).click(); // in the background: in Decisions, the tree mark stays
   await expect(widget).toContainText('pnpm install');
-  await expect(page.locator(`.tree [data-item="d-${s.id}"]`)).toBeVisible();
+  await expect(asking(page, s.id)).toBeVisible();
 });
 
 test('decisions_widget_within_two_clicks: from a waiting session, one tab click and one Decisions click reach the widget', async ({ page, chatCore }) => {
@@ -333,17 +334,15 @@ test('held_esc_ime_and_repeat_unchanged: an IME composing Esc gives nothing back
 });
 
 // A9 (ticket 991, look 1117): while the agent asks its startup question in the terminal, the composer says a send waits for
-// that answer, and the tree row offers no bare red X: for Claude's folder trust its one answer is "No, exit".
-test('startup_prompt_composer_says_send_waits_and_row_has_no_bare_deny (A9)', async ({ page, chatCore }) => {
+// that answer, and the tree offers no answer of its own.
+test('startup_prompt_composer_says_send_waits_and_the_tree_offers_no_answer (A9)', async ({ page, chatCore }) => {
   const s = chatCore.chat('first', false);
   await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
   await openChat(page, s.id);
   // Ticket 1030: the question is on the card above the composer, and the placeholder says how to reach it.
   await expect(page.locator('.composer textarea')).toHaveAttribute('placeholder', 'Answer its question first. A message you send now waits until you answer. Shift+Tab: to the card.');
-  const line = page.locator(`.tree [data-item="d-${s.id}"]`);
-  await expect(line).toBeVisible();
-  await expect(line.locator('[data-act="details"]')).toBeVisible();
-  await expect(line.locator('[data-act="deny"]')).toHaveCount(0);
+  await expect(asking(page, s.id)).toBeVisible();
+  await expect(page.locator('.tree [data-act]')).toHaveCount(0);
 });
 
 // Look 11-17 v3 P1 (S1): between Claude's startup questions nothing is pending for a moment, and text typed then (before

@@ -127,3 +127,7 @@ export async function noFront(app: Page) {
     await expect(tabs).toHaveCount(n - 1);
   }
 }
+
+/** The window shows the ask: its session's tree row wears the needs-you mark. The tree draws no line under a row, so this
+ *  is the sidebar's own sign that the ask arrived; its words and answers are on the decision card. */
+export const asking = (app: Page, id: string) => app.locator(`.tree button.row.wt2[data-menu-session="${id}"][data-mark="need"]`);

@@ -54,7 +54,7 @@ const ctx = (): WindowCtx => ({
 
 const SURFACES: Record<string, () => ReactElement> = {
   // App's `windowCtx().tree()` mounts Tree with the window's `t`; this is that mount with the table injected.
-  tree: () => <Tree t={xx} sessions={[]} order={[]} current={null} collapsed={[]} onToggle={noop} onOpen={noop} onAction={noop} projects={projects} />,
+  tree: () => <Tree t={xx} sessions={[]} order={[]} current={null} collapsed={[]} onToggle={noop} onOpen={noop} projects={projects} />,
   // The registry path App renders for the board tab: renderWidget with the window's context.
   board: () => <>{renderWidget('board', true, ctx())}</>,
   // The window context itself carries `t`: Board placed anywhere reads it from here.

@@ -6,10 +6,11 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
 
-type St = 'need' | 'fail' | 'work' | 'idle' | 'ended';
+type St = 'need' | 'fail' | 'work' | 'idle' | 'ended' | 'dead' | 'shut';
 /** A patch by label: `parent` names another label; `age` in minutes; `asks` pending permission asks. */
-type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number };
-type Opts = { machines?: string[]; gone?: { project: string; name: string }[] };
+type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number };
+type Machine = string | { machine: string; access: string };
+type Opts = { machines?: Machine[]; gone?: { project: string; name: string }[] };
 
 const MIN = 60_000;
 
@@ -30,6 +31,11 @@ async function harness(app: Page, opts: Opts = {}) {
       if (p.kind) s.kind = p.kind;
       if (p.parent) s.parent = id(p.parent);
       if (p.machine) s.machine = p.machine;
+      // `dead`: the core's own failed state, the agent gone (not a live session with a failure flag).
+      if (st === 'dead') Object.assign(s, { state: 'failed', ended_at: at });
+      // `shut`: closed by hand earlier today; it is a done item at once, with no 10 minutes as a row.
+      if (st === 'shut') Object.assign(s, { state: 'closed', ended_at: at, closed_at: at });
+      if (p.children !== undefined) s.children = { total: p.children };
       if (st === 'ended') Object.assign(s, { state: 'exited', ended_at: at, started_at: at - 4 * MIN });
       const n = p.asks ?? (st === 'need' ? 1 : 0);
       s.pending = Array.from({ length: n }, (_, i) => ({ id: `d-${s.label}-${i}`, session_id: s.id, scope: s.project, kind: 'permission', text: `Run step ${i}`, choices: [], observed_at: at, actionable: false }));
@@ -43,7 +49,7 @@ async function harness(app: Page, opts: Opts = {}) {
       const frame = typeof m === 'string' ? (JSON.parse(m) as { id: number; request?: { op: string; operation?: string; label?: string } }) : null;
       const r = frame?.request;
       const ok = (body: unknown) => ws.send(JSON.stringify({ id: frame!.id, response: { Ok: body } }));
-      if (r?.op === 'machine_status' && !r.label) return ok({ type: 'machines', machines: (opts.machines ?? []).map((machine) => ({ machine, status: 'x', channel: { state: 'up' }, access: 'full' })) });
+      if (r?.op === 'machine_status' && !r.label) return ok({ type: 'machines', machines: (opts.machines ?? []).map((m) => ({ status: 'x', channel: { state: 'up' }, ...(typeof m === 'string' ? { machine: m, access: 'full' } : m) })) });
       if (r?.op === 'worktree' && r.operation === 'list' && opts.gone)
         return ok({ type: 'worktree', worktrees: opts.gone.map((g) => ({ project: g.project, path: `${g.project}/.wt/${g.name}`, branch: `feat/${g.name}`, label: g.name, missing: true })) });
       server.send(m);
@@ -234,13 +240,11 @@ test('machines: none of it with one Mac; with two, a filter that hides rows but 
   await menu.getByRole('menuitemradio', { name: 'Machine' }).click();
   await expect(app.locator('.tree .mach')).toHaveCount(2);
   expect(await inTree()).toBe(x);
-  // A remote session's ask is drawn in its own machine's band only, never under This Mac's head.
-  const askLine = (band: import('@playwright/test').Locator) => band.locator('.q[data-item="d-remote-ask-0"]');
-  // The tree holds still under the pointer or focus; away from both, it draws the waiting asks.
-  await app.mouse.move(1200, 700);
-  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await expect(askLine(app.getByRole('group', { name: 'macbook', exact: true }))).toHaveCount(1);
-  await expect(askLine(app.getByRole('group', { name: 'This Mac', exact: true }))).toHaveCount(0);
+  // A remote session's waiting row is drawn in its own machine's band only, never under This Mac's head.
+  // The tree holds still under the pointer or focus; away from both, it takes the latest state.
+  await letGo(app);
+  await expect(app.getByRole('group', { name: 'macbook', exact: true }).locator(`[data-menu-session="${ids['remote-ask']}"]`)).toHaveAttribute('data-mark', 'need');
+  await expect(app.getByRole('group', { name: 'This Mac', exact: true }).locator(`[data-menu-session="${ids['remote-ask']}"]`)).toHaveCount(0);
 });
 
 test('no_floating_pill_over_the_last_row: with urgent rows below the fold, nothing floats over the last visible row', async ({ app, core }) => {
@@ -266,4 +270,168 @@ test('no_floating_pill_over_the_last_row: with urgent rows below the fold, nothi
   expect(seen.below).toBeGreaterThan(0); // urgent rows are out of view below
   expect(seen).toMatchObject({ centre: true, right: true });
   await expect(app.locator('.tree .gat')).toHaveCount(0);
+});
+
+/** The sidebar's holds still under the pointer or focus: away from both, pending changes apply. */
+async function letGo(app: Page) {
+  await app.mouse.move(1200, 700);
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+}
+const link = (app: Page) => app.evaluate(() => window.dispatchEvent(new Event('nunchiro:machines-changed')));
+async function byMachine(app: Page) {
+  await (await viewMenu(app)).getByRole('menuitemradio', { name: 'Machine' }).click();
+}
+async function filterTo(app: Page, name: RegExp) {
+  await app.locator('.mfilter').click();
+  await app.getByRole('menuitemradio', { name }).click();
+}
+const band = (app: Page, name: string) => app.locator('.tree').getByRole('group', { name, exact: true });
+
+test('empty_machines_fold_into_one_note: a machine with no session draws no band; one note counts them', async ({ app, core }) => {
+  const { patch } = nunchiro(core);
+  const machines = ['macbook', 'mini', 'studio'];
+  const set = await harness(app, { machines });
+  await openWindow(app, {}, core);
+  set({ ...patch, build: { st: 'work', machine: 'macbook', age: 2 } });
+  await link(app);
+  await byMachine(app);
+  await expect(app.locator('.tree .mach')).toHaveCount(2);
+  await expect(app.locator('.tree .mnote')).toHaveText(['Machines with no sessions: 2.']);
+});
+
+test('failed_child_bubbles: a child in the failed state turns its Lead red, counts on the pill and keeps its Level 2 row', async ({ app, core }) => {
+  const { ids, patch } = nunchiro(core);
+  const set = await harness(app);
+  await openWindow(app, {}, core);
+  set({ ...patch, 'perf-probe': { st: 'dead', parent: 'Lead SP2d', age: 9 } });
+  const lead = row(app, ids['Lead SP2d']);
+  await expect(lead.locator('.lface')).toHaveAttribute('data-ring', 'fail');
+  await expect(lead.locator('.cpill')).toHaveText('· 2');
+  await expect(lead.locator('.cpill')).toHaveAttribute('data-tone', 'fail');
+  await (await viewMenu(app)).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
+  await expect(app.locator(`.tree .l2[data-owner="${ids['Lead SP2d']}"]`).locator(`[data-menu-session="${ids['perf-probe']}"]`)).toHaveAttribute('data-mark', 'fail');
+});
+
+test('filter_never_changes_done_counts: finished sessions and merged worktrees of other machines stay in the green bar', async ({ app, core }) => {
+  const { p, ids, patch } = nunchiro(core);
+  core.shell(p, 'far');
+  core.shell(p, 'finished');
+  const set = await harness(app, { machines: ['macbook'], gone: [{ project: p, name: 'merged-a' }] });
+  await openWindow(app, {}, core);
+  set({ ...patch, far: { st: 'work', machine: 'macbook', age: 2 }, finished: { st: 'shut', age: 1 } });
+  await link(app);
+  const done = bars(app, 'nunchiro').locator('.hb[data-tone="done"]');
+  await expect(done).toHaveText('2');
+  await filterTo(app, /macbook/);
+  await letGo(app);
+  await expect(row(app, ids.notes)).toHaveCount(0);
+  await expect(done).toHaveText('2');
+});
+
+test('machine_band_has_tag_and_bars: each band names its standing and counts every seat on it', async ({ app, core }) => {
+  const { p, patch } = nunchiro(core);
+  core.shell(p, 'far');
+  const set = await harness(app, { machines: [{ machine: 'macbook', access: 'read-only' }] });
+  await openWindow(app, {}, core);
+  set({ ...patch, far: { st: 'need', machine: 'macbook', age: 2 } });
+  await link(app);
+  await byMachine(app);
+  const here = band(app, 'This Mac').locator('.mach');
+  const there = band(app, 'macbook').locator('.mach');
+  await expect(here.locator('.mtag')).toHaveText('Home');
+  await expect(there.locator('.mtag')).toHaveText('Read only');
+  // This Mac: the Lead, split-fix and build work; perf-probe (a hidden child) waits.
+  await expect(here.locator('.hb[data-tone="work"]')).toHaveText('3');
+  await expect(here.locator('.hb[data-tone="need"]')).toHaveCount(1);
+  await expect(there.locator('.hb')).toHaveCount(1);
+  await expect(there.locator('.hb[data-tone="need"]')).toHaveCount(1);
+});
+
+test('lead_row_first: a waiting standalone row never rises above the Lead, under every filter and grouping', async ({ app, core }) => {
+  const { ids, patch } = nunchiro(core);
+  const set = await harness(app, { machines: ['macbook'] });
+  await openWindow(app, {}, core);
+  set({ ...patch, notes: { st: 'need', age: 50 }, 'split-fix': { ...patch['split-fix'], machine: 'macbook' } });
+  await link(app);
+  await letGo(app);
+  const first = () => app.locator('.tree .grp[data-project="nunchiro"] button.row.wt2').first();
+  await expect(row(app, ids.notes)).toHaveAttribute('data-mark', 'need');
+  await expect(first()).toHaveAttribute('data-menu-session', ids['Lead SP2d']);
+  await filterTo(app, /This Mac/);
+  await expect(first()).toHaveAttribute('data-menu-session', ids['Lead SP2d']);
+  await filterTo(app, /All machines/);
+  await byMachine(app);
+  await expect(band(app, 'This Mac').locator('.grp[data-project="nunchiro"] button.row.wt2').first()).toHaveAttribute('data-menu-session', ids['Lead SP2d']);
+});
+
+test('no_decision_sub_rows: a waiting row says it with its bar and slot; no command line or answer buttons in the tree', async ({ app, core }) => {
+  const { ids, patch } = nunchiro(core);
+  const set = await harness(app);
+  await openWindow(app, {}, core);
+  set({ ...patch, notes: { st: 'need', age: 12 } });
+  await letGo(app);
+  await expect(row(app, ids.notes).locator('.rslot')).toHaveText('12m');
+  await expect(app.locator('.tree .q')).toHaveCount(0);
+  await expect(app.locator('.tree')).not.toContainText('Run step 0', { useInnerText: true }); // a row's hover tip may still say it
+});
+
+test('level_2_follows_the_machine: each band lists only its own children of a Lead', async ({ app, core }) => {
+  const { ids, patch } = nunchiro(core);
+  const set = await harness(app, { machines: ['macbook'] });
+  await openWindow(app, {}, core);
+  set({ ...patch, 'split-fix': { ...patch['split-fix'], machine: 'macbook' } });
+  await link(app);
+  await (await viewMenu(app)).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
+  await byMachine(app);
+  await letGo(app);
+  const under = (name: string) => band(app, name).locator(`.l2[data-owner="${ids['Lead SP2d']}"] button.row.wt2`);
+  await expect(under('This Mac')).toHaveCount(1);
+  await expect(under('This Mac')).toHaveAttribute('data-menu-session', ids['perf-probe']);
+  await expect(under('macbook')).toHaveCount(1);
+  await expect(under('macbook')).toHaveAttribute('data-menu-session', ids['split-fix']);
+});
+
+test('core_children_count: a snapshot count makes a Lead and its pill while Level 2 is off', async ({ app, core }) => {
+  const { ids, patch } = nunchiro(core);
+  const set = await harness(app);
+  await openWindow(app, {}, core);
+  set({ ...patch, notes: { st: 'idle', kind: 'claude', age: 42, children: 3 } });
+  await expect(row(app, ids.notes)).toHaveAttribute('data-lead', '');
+  await expect(row(app, ids.notes).locator('.cpill')).toHaveText('· 3');
+});
+
+test('popover_lead_pill_opens_lineage: the failed popover names the Lead with its face, and its count opens the Inspector', async ({ app, core }) => {
+  const { p, ids, patch } = nunchiro(core);
+  core.shell(p, 'crash');
+  const set = await harness(app);
+  await openWindow(app, {}, core);
+  set({ ...patch, 'perf-probe': { st: 'dead', parent: 'Lead SP2d', age: 9 }, crash: { st: 'fail', age: 27 } });
+  await bars(app, 'nunchiro').locator('.hb[data-tone="fail"]').click();
+  const pop = app.getByRole('dialog', { name: /failed/i });
+  const lead = pop.locator(`.hpop-row[data-row="${ids['Lead SP2d']}"]`);
+  await expect(lead.locator('.face')).toHaveCount(1);
+  await lead.getByRole('button', { name: /Lineage/ }).click();
+  await expect(pop).toHaveCount(0);
+  await expect(app.locator('[data-sec="lineage"]').first()).toBeVisible();
+});
+
+test('machine_polish: search above 8 machines, the hidden note in bands, one machine pill on a remote-only head', async ({ app, core }) => {
+  openQuiet(core);
+  const here = core.shell(core.project('local'), 'mine').id;
+  core.shell(core.project('remote'), 'theirs');
+  const machines = ['macbook', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'];
+  const set = await harness(app, { machines });
+  await openWindow(app, {}, core);
+  set({ theirs: { st: 'work', machine: 'macbook', age: 2 } });
+  await link(app);
+  await byMachine(app);
+  await filterTo(app, /macbook/);
+  await letGo(app);
+  await expect(row(app, here)).toHaveCount(0);
+  await expect(app.locator('.tree .mnote')).toContainText('1 projects hidden by this filter');
+  await expect(app.locator('.tree .row.head .mach-pill')).toHaveCount(0);
+  await app.locator('.mfilter').click();
+  const search = app.getByRole('searchbox', { name: 'Search machines' });
+  await search.fill('m7');
+  await expect(app.getByRole('menuitemradio', { name: /^m\d/ })).toHaveCount(1);
 });

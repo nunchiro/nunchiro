@@ -171,17 +171,18 @@ test('layout_b05_subviews_below_sessions', async ({ app, core }) => {
   await drag(app, await lc(app, 'inspector'), head(app, 'lumen'));
   fs.writeFileSync(path.join(p, 'go'), ''); // the agent asks: a your-turn row
   const g = grp(app, 'lumen');
-  await expect(g.locator('.q')).toHaveCount(1, { timeout: 15_000 });
+  const yours = g.locator('button.row.wt2[data-mark="need"]');
+  await expect(yours).toHaveCount(1, { timeout: 15_000 });
   const rows = await g.locator('.row.wt2').last().boundingBox();
-  const ask = await g.locator('.q').first().boundingBox();
+  const ask = await yours.boundingBox();
   const v = await view(app, 'lumen', 'inspector').boundingBox();
   expect(v!.y).toBeGreaterThanOrEqual(rows!.y + rows!.height - 1);
   expect(ask!.y + ask!.height).toBeLessThanOrEqual(v!.y + 1); // the your-turn row stays above the sub-views
-  // Collapsing the project hides its sub-views; the your-turn row stays.
+  // Collapsing the project hides its rows and sub-views.
   await app.mouse.move(900, 400);
   await g.getByRole('button', { name: 'Collapse lumen' }).click();
   await expect(view(app, 'lumen', 'inspector')).toHaveCount(0);
-  await expect(g.locator('.q')).toHaveCount(1);
+  await expect(yours).toHaveCount(0);
   expect(await nestOf(app)).toEqual({ [p]: ['inspector'] }); // hidden, not removed
   await g.getByRole('button', { name: 'Expand lumen' }).click();
   await expect(view(app, 'lumen', 'inspector')).toBeVisible();

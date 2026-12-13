@@ -12,7 +12,7 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { openSettings } from './settings-modal';
 import { icon } from './d5b';
 import { cardOf, seed } from './fixtures/board/coord';
-import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
+import { fakes, gitRepo, PERMISSION, show, asking } from './decision-rows-seed';
 import { goPage } from './settings-nav';
 
 const SCHEMES = ['dark', 'light'] as const;
@@ -233,12 +233,8 @@ for (const scheme of SCHEMES)
     await app.keyboard.press('Escape');
 
     show(agent.cwd, 'go-a', PERMISSION('touch out-a'));
-    const line = app.locator(`.q[data-line="${agent.id}"]`);
-    await expect(line).toBeVisible({ timeout: 8000 });
-    await line.locator('[data-act="deny"]').click();
-    await expect(app.locator('.dn input')).toBeVisible();
-    found.push(...(await offenders(app, 'deny instruction', want)));
-    await line.locator('[data-act="details"]').click();
+    await expect(asking(app, agent.id)).toBeVisible({ timeout: 8000 });
+    await icon(app, 'right', 'Decisions').click();
     await expect(app.locator('.deccard .dc-note')).toBeVisible();
     found.push(...(await offenders(app, 'decision card note', want)));
 

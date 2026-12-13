@@ -6,7 +6,8 @@ The sidebar lists projects, then the sessions you work with directly. Child agen
 ## Levels
 
 - **Level 0:** the project head.
-- **Level 1:** Leads, standalone sessions and standalone worktrees.
+- **Level 1:** Leads, standalone sessions and standalone worktrees. A Lead is always the first row of its project,
+  under every filter and grouping.
 - **Level 2 (off by default):** the View menu (`⊞`) item **Show running subagents in sidebar** lists a Lead's
   running children one step in, under that Lead. Level 2 is one step in for any depth; there is never a third level.
 - A child is a session that another session started (its `parent`), a seat a Lead staffed, or a provider subagent
@@ -23,6 +24,9 @@ Every row (Level 1, Level 2, the head-bar popovers and Lineage) has the same par
   or failed; it opens Lineage);
 - a tabular right column `[time] [14 px mark]`: `12m` and the needs-you mark, `2` asks in place of the time, the
   elapsed `H:MM` of working rows, the run length and a check for finished rows.
+
+A waiting row has no line under it: the command and **Allow** / **Deny** are on the decision card above the composer
+and in Decisions.
 
 Nothing in a row animates. A finished row stays 10 minutes with a green bar, then counts in the head's green bar.
 
@@ -43,7 +47,8 @@ Everything below appears only when two or more machines are linked. With one Mac
 
 - **Filter** (`All machines (N)` or one machine): hides rows on other machines and says how many projects it hid and
   how many of those need you. The filter never changes the bar counts.
-- **Group by:** Project (default) or Machine (one band per machine, each with its state dot).
+- **Group by:** Project (default) or Machine (one band per machine, each with its state dot, a `Home`, `Read only` or `Offline`
+  tag and its own four bars). Machines with no session share one line.
 - **Machine pill:** on a row whose machine differs from the context machine (This Mac, the filtered machine, or the
   band's machine). A Lead never takes a pill.
 - **Lead pin:** a Lead on another machine whose children run on the filtered machine stays visible, marked as a pin.

@@ -62,8 +62,10 @@ export function childOwners(sessions: Session[], workers: ReadonlySet<string>, l
   return out;
 }
 
-/** The live children of one owner (running agents; a finished child is in Lineage's history only). */
-export const liveKids = (owner: string, sessions: Session[], owners: ReadonlyMap<string, string>) => sessions.filter((s) => owners.get(s.id) === owner && agentState(s) === 'running');
+/** A child the sidebar still shows for: a running agent, or a failed one while it counts on the red bar (not closed). */
+export const liveKid = (s: Session) => agentState(s) === 'running' || (s.state !== 'closed' && barTone(s) === 'fail');
+/** The live and failed children of one owner (a finished child is in Lineage's history only). */
+export const liveKids = (owner: string, sessions: Session[], owners: ReadonlyMap<string, string>) => sessions.filter((s) => owners.get(s.id) === owner && liveKid(s));
 
 export type Ring = 'need' | 'fail' | 'work' | 'done' | undefined;
 /** A Lead's ring: orange (own or a child's ask) > red (own or a child's failure) > blue (own work) > green (own recent end) > none. */

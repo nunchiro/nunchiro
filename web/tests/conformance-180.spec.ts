@@ -2,7 +2,7 @@
 // needs 102 page colour, needs 92 working row and head counts, needs 107 no bar above the composer, needs 109 one Diff.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, showComposer, test, type Core } from './fixtures';
-import { fakes, gitRepo, PERMISSION, proxy, show } from './decision-rows-seed';
+import { fakes, gitRepo, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 const DIFF_OPEN = 'nunchiro:diff.open'; // diff/Diff.tsx (it imports CSS, which the runner cannot load)
 
 // ---- the core cannot hold a session "working" or broken on demand, so the window's socket is proxied and each
@@ -120,9 +120,8 @@ test('tree_working_row_arc: a working main-folder session has a row with the blu
   await expect(alone).toHaveAttribute('data-mark', 'work');
   // Working + waiting in one project: both rows, the waiting one first.
   patch.set('asks', { waiting: true });
-  // RC gap 3 (needs 92, needs 95): the waiting main-folder session has its own hand row inside its line's block.
+  // RC gap 3 (needs 92, needs 95): the waiting main-folder session has its own hand row.
   await expect.poll(() => drawn(app, 'demo')).toEqual([
-    ['line', expect.stringContaining('asks')],
     ['hand', expect.stringContaining('asks')],
     ['work', expect.stringContaining('busy')],
   ]);
@@ -168,12 +167,12 @@ test('tree_head_counts_orange_red: orange your-turn and red broken counts on the
   await expect(strip.locator('.hb[data-tone="need"]')).toHaveAttribute('data-n', '2');
 });
 
-test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 px above the composer with zero shift on arrival; the decision is answerable from its tree row', async ({ app, core }) => {
+test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 px above the composer with zero shift on arrival; the tree row marks it and the card above the composer answers it', async ({ app, core }) => {
   fakes(core);
   const p = gitRepo(core, 'demo');
   const a = core.agent(p, 'asks', 'go');
   // A screen-only fake's item is risky in the core (no hook data): the proxy marks it safe as a hooked command would be,
-  // so the row offers Allow (decision-rows-seed.ts).
+  // so the card offers Allow (decision-rows-seed.ts).
   const px = await proxy(app);
   await openWindow(app);
   await app.locator(`.tab[data-tab="${a.id}"]`).click();
@@ -198,17 +197,17 @@ test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 
   expect(before.legacyStrips).toBe(0);
   await expect(app.getByRole('region', { name: 'Needs you' })).toHaveCount(1);
   show(a.cwd, 'go', PERMISSION('touch out-a'));
-  // The decision is on its tree row...
-  const line = block(app, 'demo').locator('.sess');
-  await expect(line).toContainText('asks', { timeout: 15_000 });
+  // The ask is on its tree row, with no line under it...
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 15_000 });
+  await expect(app.locator('.tree .q')).toHaveCount(0);
   // ...and the tray kept its exact reserved height without shifting geometry.
   expect(await trayGeo()).toEqual(before);
   await expect(app.getByRole('region', { name: 'Answer strip' })).toHaveCount(0);
-  // Answered from the row's visible, labelled control.
-  await line.getByRole('button', { name: /^Allow/ }).click();
+  // Answered on the card above the composer.
+  await app.locator('.composer .deccard.docked [data-act="allow"]').click();
   await expect.poll(() => core.read(a.id), { timeout: 15_000 }).toContain('answered 1');
   expect(px.sent.map((x) => x.answer.type)).toEqual(['allow_once']);
-  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  await expect(asking(app, a.id)).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('diff_one_control: one Diff control on the screen (the bar icon); diff.open still opens the Diff widget', async ({ app, core }) => {

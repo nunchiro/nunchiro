@@ -358,7 +358,7 @@ test('tree_in_zone_rows_unchanged', async ({ app, core }) => {
   await openWindow(app);
   const grp = app.locator('.grp[data-project="repo"]');
   await expect(grp.locator('.row.wt2')).toHaveCount(2);
-  await expect(grp.locator('.q')).toHaveCount(1); // the waiting row's decision line
+  await expect(grp.locator('.q')).toHaveCount(0); // a waiting row draws no line under it
   await app.waitForTimeout(400); // waiting rows slide in over 150 ms
   const open = await rowLook(app);
   await grp.getByRole('button', { name: 'Collapse repo' }).click();
@@ -374,10 +374,6 @@ test('tree_in_zone_rows_unchanged', async ({ app, core }) => {
   await z.getByRole('button', { name: 'Collapse repo' }).click();
   expect(await rowLook(app)).toEqual(folded);
   await z.getByRole('button', { name: /Expand repo/ }).click();
-  // The waiting row's peek opens in the zone as on the bar.
-  await z.locator('.q [data-act="peek"]').first().click();
-  await expect(app.locator('.peek')).toBeVisible();
-  await app.keyboard.press('Escape');
   // A library card dropped on a project row in the zone nests under it.
   await startEdit(app);
   const head = z.locator('.row.head[data-project-path]').filter({ hasText: 'other' });

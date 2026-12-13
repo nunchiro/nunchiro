@@ -9,9 +9,9 @@ import { ko } from '../src/i18n/areas/shell';
 import { ko as koExit } from '../src/i18n/areas/exit-widgets';
 import { ko as koLayout } from '../src/i18n/areas/rest-layout';
 import { EN } from './i18n-tables';
-import { sidebar } from './d5b';
 import { stripOnTop, expect, openWindow, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
+import { asking } from './decision-rows-seed';
 
 const gitRepo = (core: Core, name: string) => {
   const p = core.project(name);
@@ -70,38 +70,28 @@ test('tree_row_state: a session that is not running reads done in the tree row; 
   patch.set('ended', (s) => (staleFlag(s), (s.state = 'exited'), (s.pending = [staleItem(s)])));
   patch.set('silent', staleFlag);
   await expect(rowOf(app, ended.id)).toHaveClass(/\bjust\b/); // a finished session is a "just finished" row
-  await expect(app.locator(`.q[data-line="${ended.id}"]`)).toHaveCount(0); // no stale line under a row that reads done
+  await expect(asking(app, ended.id)).toHaveCount(0); // no stale line under a row that reads done
   await expect(rowOf(app, silent.id)).toHaveAttribute('data-kind', 'stale');
   await expect(rowOf(app, silent.id).locator('.tip b')).toContainText('stale · no output for');
 });
 
-test('stale_only_row_does_not_open_decisions: a row whose only item is a stale flag opens its session; a row with a real ask still jumps to Decisions', async ({ app, core }) => {
+test('stale_only_row_does_not_open_decisions: a row whose only item is a stale flag opens its session, not Decisions', async ({ app, core }) => {
   const p = gitRepo(core, 'repo');
   const quiet = wtSession(core, p, 'quiet');
-  const asks = wtSession(core, p, 'asks');
   const other = wtSession(core, p, 'other');
   openQuiet(core);
   const patch = await patchSnapshots(app);
   await openWindow(app);
   patch.set('quiet', (s) => (staleFlag(s), (s.pending = [staleItem(s)])));
-  patch.set('asks', (s) =>
-    Object.assign(s.attention, { waiting: true, last_activity: ago(1000) }) && (s.pending = [{ id: 'd-asks', session_id: s.id, scope: s.project, kind: 'permission', text: 'Run asks?', choices: [], observed_at: ago(60_000), actionable: true }]),
-  );
-  const decisions = sidebar(app, 'right');
   const tab = (id: string) => app.locator(`.tab[data-tab="${id}"]`);
   await app.locator(`.tab[data-tab="${other.id}"]`).click();
   await expect(tab(other.id)).toHaveAttribute('aria-selected', 'true');
-  await expect(app.locator(`.q[data-line="${quiet.id}"]`)).toBeVisible();
-  // Enter, the row's way to the card since a click opens any row's session: a stale flag has no card to jump to.
+  await expect(rowOf(app, quiet.id)).toHaveAttribute('data-kind', 'stale');
+  // Enter on a row opens its session, as a click does: a stale flag has no card to show.
   await rowOf(app, quiet.id).focus();
   await app.keyboard.press('Enter');
   await expect(tab(quiet.id)).toHaveAttribute('aria-selected', 'true');
   await expect(app.locator('aside.sbar[data-widget="decisions"]')).toHaveCount(0);
-  // A real ask still jumps to the widget, by Enter on its row (look 1117 v3 item 10, ffa0a3172: a click on any row opens
-  // its session; the line's details, Enter and 2 jump to the card).
-  await rowOf(app, asks.id).focus();
-  await app.keyboard.press('Enter');
-  await expect(decisions).toHaveAttribute('data-widget', 'decisions');
 });
 
 test('notice_toast_times_out: the copy-on-select toast leaves after 10 s, waits while hovered or focused, and Undo inside the window restores the old value', async ({ app }) => {

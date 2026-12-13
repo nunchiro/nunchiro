@@ -1,6 +1,7 @@
 // The shared machine pill and state dot: the chat header, the Machines page and
 // later the sidebar and the Inspector draw a machine with these, never a second copy.
 import type { T } from '../i18n';
+import { Icon } from '../icons/Icon';
 import { chatPill, useFleet, type FleetMachine } from './fleet';
 import './machines.css';
 
@@ -12,11 +13,12 @@ export function StateDot({ state }: { state: DotState }) {
   return <i className={`mach-dot ${state}`} aria-hidden="true" />;
 }
 
-export function MachinePill({ name, state, label }: { name: string; state?: DotState; label?: string }) {
+export function MachinePill({ name, state, label, readOnly }: { name: string; state?: DotState; label?: string; readOnly?: boolean }) {
   return (
     <span className="mach-pill" data-machine-pill={name} aria-label={label}>
       {state && <StateDot state={state} />}
       <span className="mach-pill-name">{name}</span>
+      {readOnly && <Icon name="eye" size={11} />}
     </span>
   );
 }

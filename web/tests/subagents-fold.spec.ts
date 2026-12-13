@@ -147,8 +147,10 @@ test('subagent_permission_once_on_parent: a child permission stays exactly one d
   await app.goto('/');
   await ready(app);
   const decisions = () => chatCore.cli('snapshot', '--json').sessions.flatMap((s: { pending: unknown[] }) => s.pending).length;
-  // The waiting row is the parent's own: one decision line under it, and the head counts one waiting.
-  const waiting = app.locator(`.grp[data-project="alpha"] .q[data-line="${a.id}"]`);
+  // The waiting row is the parent's own, and the head counts one waiting.
+  // Its bar says it waits; with its children shown the parent is a Lead, whose face ring says it instead.
+  const row = `.tree button.row.wt2[data-menu-session="${a.id}"]`;
+  const waiting = app.locator(`${row}[data-mark="need"], ${row}:has(.lface[data-ring="need"])`);
   await expect(waiting).toHaveCount(1);
   await expect(app.locator('.grp[data-project="alpha"] .row.head .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '1');
   await showKids(app);

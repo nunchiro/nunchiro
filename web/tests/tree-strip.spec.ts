@@ -142,11 +142,6 @@ test('strip_bracket_walks_queue: "]" walks your turn (longest first) then failed
   await expect.poll(focused).toBe(ids['ask-old']);
   await app.keyboard.press('[');
   await expect.poll(focused).toBe(ids.broke);
-  // The keys are not the tree's inside a menu or dialog drawn in the tree (a row's "choose" menu: its keydown bubbles to the tree).
-  await app.locator(`.q[data-line="${ids['ask-new']}"] [data-act="choose"]`).click();
-  await app.getByRole('menuitem').first().focus();
-  await app.keyboard.press(']');
-  expect(await app.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true);
 });
 
 test('strip_limited_tone: a usage-limited session counts in the orange bar (it needs you), and is not in the "]" queue', async ({ app, core }) => {

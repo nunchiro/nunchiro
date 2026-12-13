@@ -4,7 +4,7 @@
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
-import { fakes, gitRepo, pending, PERMISSION, proxy, show } from './decision-rows-seed';
+import { fakes, gitRepo, pending, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 
 type Agent = { id: string; cwd: string };
@@ -16,7 +16,7 @@ async function setup(app: Page, core: Core) {
   await openWindow(app);
   return { wt, px };
 }
-const line = (app: Page, a: Agent) => app.locator(`.q[data-line="${a.id}"]`);
+const line = (app: Page, a: Agent) => asking(app, a.id);
 const ask = async (app: Page, a: Agent, t: string, screen: string) => {
   show(a.cwd, `go-${t}`, screen);
   await expect(line(app, a)).toBeVisible({ timeout: 8000 });

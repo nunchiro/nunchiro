@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { goPage } from './settings-nav';
-import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
+import { fakes, gitRepo, PERMISSION, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 import { chatPill, decisionSign, machineOrder, startTargets, type FleetMachine } from '../src/machines/fleet';
 
@@ -311,7 +311,7 @@ test('decision_card_names_machine_and_path: On <machine> · <path> on the card w
   await fleet(app, TWO);
   await openWindow(app);
   show(a.cwd, 'go-a', PERMISSION('touch out-a'));
-  await expect(app.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 8000 });
   await icon(app, 'right', 'Decisions').click();
   const card = sidebar(app, 'right').locator('.deccard');
   await expect(card.locator('.dc-on')).toHaveText(`On This Mac · ${a.cwd}`);

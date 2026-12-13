@@ -88,6 +88,8 @@
 }
 .lface[data-ring='need'] {
   outline: var(--streamline-h) solid var(--light-you);
+  /* the warm glow of a waiting Lead */
+  box-shadow: var(--glow-you);
 }
 .lface[data-ring='fail'] {
   outline: var(--streamline-h) solid var(--light-bad);
@@ -253,6 +255,8 @@
   border-radius: var(--r-8);
   background: var(--panel);
   box-shadow: var(--shadow-pop);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 .hpop-h {
   padding: var(--sp-4) var(--sp-6);
@@ -275,10 +279,31 @@
   font: inherit;
   font-size: var(--fs-12);
   text-align: left;
+}
+.hpop-row:is(:hover, :focus-within) {
+  background: var(--tint-1);
+}
+/* The row's press lies under its words; only the Lead's count takes its own. */
+.hpop-go {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
   cursor: pointer;
 }
-.hpop-row:is(:hover, :focus-visible) {
-  background: var(--tint-1);
+.hpop-row > :not(.hpop-go) {
+  position: relative;
+  pointer-events: none;
+}
+.hpop-row .hpop-kids {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.hpop-row > .pm {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
 }
 .hpop-row[data-child] {
   margin-left: var(--sp-12);
@@ -323,7 +348,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hpop-row > .rslot {
+.hpop-slot > .rslot {
   font-size: var(--fs-11);
 }
 .hpop-ft {
@@ -466,6 +491,41 @@
   display: flex;
   align-items: center;
   gap: var(--sp-6);
+}
+.tvsearch {
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4) var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+}
+/* A narrow sidebar: the title cluster loses the pin glyph first, then the machine pill, then the role words; the count
+   pill and the slot never leave. A Level 2 row is one step in, so it loses its pill sooner. */
+.tree {
+  container: tree / inline-size;
+}
+@container tree (max-width: 251px) {
+  .l2 .mach-pill {
+    display: none;
+  }
+}
+@container tree (max-width: 235px) {
+  .row.wt2 .pinm {
+    display: none;
+  }
+}
+@container tree (max-width: 223px) {
+  .row.wt2 .mach-pill {
+    display: none !important;
+  }
+}
+@container tree (max-width: 211px) {
+  .row.wt2 .lead-tag {
+    display: none;
+  }
 }
 
 /* TREEHEAD (c): while the head's tools show, they sit left of the bars, as they did left of the old strip. */

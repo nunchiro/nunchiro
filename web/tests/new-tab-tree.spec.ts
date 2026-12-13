@@ -109,7 +109,7 @@ test('new_tab_basic_interactions_card_and_done_row: Esc and focus return on the 
   await expect(bars).toHaveAttribute('aria-expanded', 'true');
   const pop = app.getByRole('dialog', { name: /^alpha · Done: 1/ });
   await expect(pop.locator('.hpop-row')).toHaveCount(1);
-  await expect(pop.locator('.hpop-row').first()).toBeFocused();
+  await expect(pop.locator('.hpop-row .hpop-go').first()).toBeFocused();
   await app.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
   await expect(bars).toBeFocused();

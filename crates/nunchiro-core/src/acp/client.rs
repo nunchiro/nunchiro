@@ -62,8 +62,8 @@ pub enum Event {
     ConfigSet(Result<Value, String>),
     /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
     ModeSet(Result<Option<String>, String>),
-    /// A prompt's response: its stop reason, or the error.
-    TurnEnd(Result<String, String>),
+    /// A prompt's response: `(stop_reason, optional_usage)`, or the error.
+    TurnEnd(Result<(String, Option<crate::usage::PromptUsage>), String>),
     /// The agent's stdout closed.
     Closed,
 }
@@ -499,10 +499,11 @@ impl Reader {
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.prompting, id) => {
                 let end = error.map_or_else(
                     || {
-                        Ok(m["result"]["stopReason"]
+                        let reason = m["result"]["stopReason"]
                             .as_str()
                             .unwrap_or("end_turn")
-                            .to_string())
+                            .to_string();
+                        Ok((reason, crate::usage::extract_prompt_usage(&m["result"])))
                     },
                     Err,
                 );

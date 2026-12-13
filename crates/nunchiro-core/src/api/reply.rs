@@ -105,6 +105,9 @@ pub enum Reply {
     // v2-2c
     AccountUsage {
         rows: Vec<crate::usage::Row>,
+        /// Optional Antigravity quota groups from `agy --print /usage --output-format json` (absent when unavailable).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agy_limits: Option<crate::usage::AgyLimits>,
     },
     // Needs 225: a read's count and earliest expiry (Unix seconds), held for this reply only.
     CodexResets {

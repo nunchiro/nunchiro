@@ -286,6 +286,21 @@ export interface UsageLimit {
   /** Epoch seconds. */
   resets_at: number;
 }
+export interface AgyLimitBucket {
+  id: string;
+  window: '5h' | 'weekly';
+  left_pct: number;
+  resets_at?: number;
+  disabled?: boolean;
+}
+export interface AgyLimitGroup {
+  name: string;
+  buckets: AgyLimitBucket[];
+}
+export interface AgyLimits {
+  updated_at: number;
+  groups: AgyLimitGroup[];
+}
 /** Ticket 178 finding 20: one browser sign-in attempt (account_signin.rs `State`). */
 /** Ticket 370: `projects::clone::State`. `detail` is only for `other`, with any credentials removed by the core. */
 export interface CloneState {
@@ -1011,8 +1026,12 @@ export class CoreClient {
   /** V2-2c: tokens per account counted from the agents' local transcripts (window only). */
   /** Ticket 1031: `limits` reads only the records that carry limits (Codex), not days of Claude transcripts: the status
    *  bar's usage block reads on a timer, so it must be cheap. The rows keep their shape; Claude's token counts are 0. */
-  accountUsage(limits = false) {
-    return this.request({ op: 'account_usage', ...(limits ? { limits } : {}) }) as Promise<{ rows: AccountUsage[] }>;
+  accountUsage(limits = false, refresh = false) {
+    return this.request({
+      op: 'account_usage',
+      ...(limits ? { limits } : {}),
+      ...(refresh ? { refresh } : {}),
+    }) as Promise<{ rows: AccountUsage[]; agy_limits?: AgyLimits }>;
   }
   /** Ticket 98: the user's own commands, skills (Claude) or prompts (Codex), read only from their config folders. */
   userCommands(kind: 'claude' | 'codex') {

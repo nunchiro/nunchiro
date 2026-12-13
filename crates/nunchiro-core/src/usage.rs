@@ -18,6 +18,12 @@ use crate::{
     accounts::{Agent, agent_of, real_folder, registered, variable},
     api::{AgentKind, Reply, Response},
 };
+mod acp_ledger;
+pub mod agy_limits;
+pub(crate) use acp_ledger::{
+    CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,
+};
+pub use agy_limits::{AgyBucket, AgyGroup, AgyLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -88,10 +94,12 @@ pub struct ProviderBreakdown {
     pub antigravity: ProviderSplit,
 }
 impl ProviderBreakdown {
-    fn add(&mut self, agent: Agent, tokens: u64, cost_micro: u64, unpriced: u64) {
-        match agent {
-            Agent::Claude => self.claude.add(tokens, cost_micro, unpriced),
-            Agent::Codex => self.codex.add(tokens, cost_micro, unpriced),
+    fn add_provider(&mut self, provider: &str, tokens: u64, cost_micro: u64, unpriced: u64) {
+        match provider {
+            "claude" => self.claude.add(tokens, cost_micro, unpriced),
+            "codex" => self.codex.add(tokens, cost_micro, unpriced),
+            "antigravity" => self.antigravity.add(tokens, cost_micro, unpriced),
+            _ => {}
         }
     }
     fn is_empty(&self) -> bool {
@@ -204,6 +212,11 @@ const PRICES: &[(&str, [u64; 4])] = &[
     ("claude-haiku-5-5", [100, 500, 125, 10]),
     ("claude-haiku-4-5", [1000, 5000, 1250, 100]),
     ("gpt-5", [1250, 10000, 0, 125]),
+    // Google Gemini API standard list prices (<= 200k prompt tier), https://ai.google.dev/gemini-api/docs/pricing
+    ("gemini-2.5-pro", [1250, 10000, 0, 125]),
+    ("gemini-2.5-flash-lite", [100, 400, 0, 10]),
+    ("gemini-2.5-flash", [300, 2500, 0, 30]),
+    ("gemini-2.0-flash", [100, 400, 0, 25]),
 ];
 /// The price row of `model`, by the first matching prefix that does not end inside a number, so a dated
 /// `claude-fable-5-20261001` stays Fable 5 and is not read as Fable 5.2.
@@ -384,7 +397,7 @@ fn now_secs() -> Result<i64, String> {
         .map_err(|e| e.to_string())?
         .as_secs() as i64)
 }
-pub fn reply(home: &Path, limits: bool) -> Response {
+pub fn reply(home: &Path, limits: bool, refresh: bool) -> Response {
     let now = now_secs()?;
     let own = own_folder;
     // Canonical, as the accounts requests do, so `real_folder` opens the same path.
@@ -392,7 +405,9 @@ pub fn reply(home: &Path, limits: bool) -> Response {
     let mut budget = Budget::request();
     budget.link_roots = link_roots(&home);
     budget.limits_only = limits;
-    rows(&home, &own, now, &local_offset, &mut budget).map(|rows| Reply::AccountUsage { rows })
+    let rows = rows(&home, &own, now, &local_offset, &mut budget)?;
+    let agy_limits = agy_limits::read(&home, now, refresh);
+    Ok(Reply::AccountUsage { rows, agy_limits })
 }
 
 /// `own` names an agent's own config folder; an account's is reached through `accounts::real_folder`. A registry
@@ -661,6 +676,17 @@ impl Filter {
             .is_none_or(|ids| e.session.as_ref().is_some_and(|s| ids.contains(s)));
         of_account && of_session
     }
+    fn keeps_acp(&self, provider: &str, e: &Event) -> bool {
+        let of_account = self.account.as_deref().is_none_or(|a| {
+            a.split_once(':')
+                .is_some_and(|(p, id)| p == provider && matches!(id, "local" | "own"))
+        });
+        let of_session = self
+            .sessions
+            .as_ref()
+            .is_none_or(|ids| e.session.as_ref().is_some_and(|s| ids.contains(s)));
+        of_account && of_session
+    }
 }
 struct Detailer<'a> {
     days: u32,
@@ -764,7 +790,7 @@ impl<'a> Detailer<'a> {
     }
     fn add_series(
         &mut self,
-        agent: Agent,
+        provider: &str,
         local: i64,
         day: i64,
         tokens: u64,
@@ -788,9 +814,11 @@ impl<'a> Detailer<'a> {
         let Some(b) = self.series.get_mut(idx) else {
             return;
         };
-        match agent {
-            Agent::Claude => b.claude.add(tokens, cost_micro, unpriced),
-            Agent::Codex => b.codex.add(tokens, cost_micro, unpriced),
+        match provider {
+            "claude" => b.claude.add(tokens, cost_micro, unpriced),
+            "codex" => b.codex.add(tokens, cost_micro, unpriced),
+            "antigravity" => b.antigravity.add(tokens, cost_micro, unpriced),
+            _ => {}
         }
     }
     fn name(names: &mut HashSet<Arc<str>>, s: &str) -> Arc<str> {
@@ -803,12 +831,18 @@ impl<'a> Detailer<'a> {
     }
     /// False once a cap is hit (the record is not kept): the reader stops.
     fn add(&mut self, agent: Agent, account: &str, e: &Event) -> bool {
-        let session = e
-            .session
-            .as_ref()
-            .map(|s| format!("{}:{s}", crate::accounts::agent_name(agent)));
+        self.add_record(crate::accounts::agent_name(agent), Some(agent), account, e)
+    }
+    fn add_record(
+        &mut self,
+        provider: &str,
+        agent: Option<Agent>,
+        account: &str,
+        e: &Event,
+    ) -> bool {
+        let session = e.session.as_ref().map(|s| format!("{provider}:{s}"));
         let keys = [
-            Some(crate::accounts::agent_name(agent)),
+            Some(provider),
             Some(e.model.as_deref().unwrap_or_default()),
             Some(e.cwd.as_deref().unwrap_or_default()),
             session.as_deref(),
@@ -843,7 +877,7 @@ impl<'a> Detailer<'a> {
             Some((c, _)) => (c, 0),
             None => (0, e.tokens),
         };
-        self.add_series(agent, local, day, e.tokens, cost_micro, unpriced);
+        self.add_series(provider, local, day, e.tokens, cost_micro, unpriced);
         self.active.insert(day);
         // 1970-01-01 was a Thursday: Monday is 0.
         let weekday = (day + 3).rem_euclid(7) as usize;
@@ -860,7 +894,8 @@ impl<'a> Detailer<'a> {
             let g = tab.get_mut(key).expect("inserted above");
             g.sum.add(e);
             if tab_i == 2 {
-                g.by_provider.add(agent, e.tokens, cost_micro, unpriced);
+                g.by_provider
+                    .add_provider(provider, e.tokens, cost_micro, unpriced);
             }
             if let Some(s) = &session {
                 self.entries += usize::from(g.sessions.insert(s.clone()));
@@ -872,7 +907,9 @@ impl<'a> Detailer<'a> {
                 });
                 *n += e.tokens;
             }
-            g.agent.get_or_insert(agent);
+            if let Some(a) = agent {
+                g.agent.get_or_insert(a);
+            }
             if g.account.is_none() {
                 g.account = Some(Self::name(names, account));
             }
@@ -957,6 +994,9 @@ pub fn detail(
         horizon,
         &mut |agent, id, e| !filter.keeps(agent, id, e) || d.add(agent, id, e),
     )?;
+    acp_ledger::scan_ledger(home, now, horizon, budget, &mut |provider, e| {
+        !filter.keeps_acp(provider, e) || d.add_record(provider, None, "local", e)
+    });
     Ok(d.finish(budget.partial))
 }
 /// The window's `usage_detail` request (owner and window only, like `account_usage`).

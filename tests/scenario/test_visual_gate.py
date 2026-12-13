@@ -1045,6 +1045,51 @@ console.log(JSON.stringify(res.overflow.violations.map((v) => v.selector)));
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), ["aside.sbar2"])
 
+    def _hit_violations(self, ctrl_style, pseudo_style, width=18, height=18):
+        js = self.MOCK_DOM + """
+const ctrl = el('button', 'x', { position: 'relative', ...%s }, { top: 0, left: 0, bottom: %d, right: %d },
+  { pseudo: { '::after': { position: 'absolute', content: '""', width: '24px', height: '24px', ...%s } } });
+console.log(JSON.stringify(run([ctrl]).hitTargets.violations.map((v) => v.selector)));
+""" % (json.dumps(ctrl_style), height, width, json.dumps(pseudo_style))
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_hit_target_ignores_a_pseudo_box_with_pointer_events_none(self):
+        self.assertEqual(self._hit_violations({}, {"pointerEvents": "none"}), ["button.x"])
+
+    def test_hit_target_ignores_a_pseudo_box_that_is_not_rendered(self):
+        self.assertEqual(self._hit_violations({}, {"display": "none"}), ["button.x"])
+        self.assertEqual(self._hit_violations({}, {"visibility": "hidden"}), ["button.x"])
+
+    def test_hit_target_clamps_a_pseudo_box_to_a_control_that_clips_it(self):
+        for value in ("hidden", "clip"):
+            self.assertEqual(self._hit_violations({"overflowX": value, "overflowY": value}, {}), ["button.x"])
+
+    def test_hit_target_does_not_mix_axes_of_control_and_pseudo_box(self):
+        self.assertEqual(self._hit_violations({}, {"height": "2px"}, width=16, height=24), ["button.x"])
+
+    def test_clipping_keeps_a_scroller_that_overflows_a_clipping_ancestor(self):
+        js = self.MOCK_DOM + """
+const btn = el('button', 'cut', {}, { top: 20, left: 0, bottom: 38, right: 100 });
+const scroller = el('div', 'scroll', { overflowX: 'auto', overflowY: 'auto' }, { top: 0, left: 0, bottom: 40, right: 200 }, { kids: [btn] });
+const box = el('div', 'box', { overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden' }, { top: 0, left: 0, bottom: 26, right: 200 }, { kids: [scroller] });
+console.log(JSON.stringify(run([box]).clipping.violations.map((v) => v.child)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["button.cut"])
+
+    def test_overflow_keeps_content_that_passes_the_separator_handle(self):
+        js = self.MOCK_DOM + """
+const handle = el('div', 'sdiv', { position: 'absolute' }, { top: 0, left: 298, bottom: 900, right: 306 }, { role: 'separator' });
+const side = el('aside', 'sbar', {}, { top: 0, left: 49, bottom: 900, right: 298 }, { kids: [handle], clientWidth: 249, scrollWidth: 370 });
+console.log(JSON.stringify(run([side], [side]).overflow.violations.map((v) => v.selector)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["aside.sbar"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -177,6 +177,13 @@ test('link_modal_previews_folders_before_link: Machine + 5-level Access, the che
   await app.getByRole('button', { name: 'Link a machine' }).click();
   const modal = app.getByRole('dialog', { name: /^Link This Mac to/ });
   await expect(modal).toBeVisible();
+  const vp = app.viewportSize()!;
+  const scrim = (await modal.locator('..').boundingBox())!;
+  const mb = (await modal.boundingBox())!;
+  expect(Math.abs((mb.x + mb.width / 2) - (scrim.x + scrim.width / 2)), 'Link modal horizontally centered in scrim').toBeLessThanOrEqual(2);
+  expect(Math.abs((mb.y + mb.height / 2) - (scrim.y + scrim.height / 2)), 'Link modal vertically centered in scrim').toBeLessThanOrEqual(2);
+  expect(Math.abs((mb.x + mb.width / 2) - vp.width / 2), 'Link modal horizontally centered in viewport').toBeLessThanOrEqual(10);
+  expect(Math.abs((mb.y + mb.height / 2) - vp.height / 2), 'Link modal vertically centered in viewport').toBeLessThanOrEqual(10);
   const access = modal.getByRole('radiogroup', { name: 'Access' });
   await expect(access.getByRole('radio')).toHaveText(['Read only', 'Manual', 'Accept edits', 'Auto', 'Full access']);
   await expect(access.getByRole('radio', { name: 'Manual' })).toHaveAttribute('aria-checked', 'true');

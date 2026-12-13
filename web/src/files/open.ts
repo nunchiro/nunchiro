@@ -53,7 +53,9 @@ export async function reveal(cwd: string, path: string) {
 
 /** Ticket 375: the core opens the absolute `path` in the editor chosen in Settings, at `line` when that editor can jump.
  *  The core confines the path to the projects, session folders and managed worktrees; it opens on this Mac only. */
-export const openInEditor = (core: CoreClient, path: string, line?: number) => core.request({ op: 'open_in_editor', path, ...(line ? { line } : {}) });
+export const openInEditor = (core: CoreClient, path: string, line?: number, app?: string) => core.request({ op: 'open_in_editor', path, ...(line ? { line } : {}), ...(app ? { app } : {}) });
+/** The editors installed on this Mac that Settings and the Inspector offer (`editor_apps`). */
+export const editorApps = (core: CoreClient): Promise<string[]> => core.request({ op: 'editor_apps' }).then((r) => (r as { apps?: string[] }).apps ?? []);
 
 /** Registers the file with the app's artifact scheme, which reads it again through the core when the frame loads. */
 export async function artifactFor(root: string, path: string, text: string): Promise<ArtifactSource> {

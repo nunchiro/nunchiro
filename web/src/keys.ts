@@ -295,7 +295,7 @@ export const AREA: Record<string, Area> = {
   'decisions.open': VIEWS,
   'schedules.open': VIEWS,
   'schedules.new': VIEWS,
-  'context.open': VIEWS,
+  'inspector.open': VIEWS,
   'notify.session': SESSIONS, // stem: notify.session.all | waiting | off
   'font.bigger': FONT,
   'font.smaller': FONT,

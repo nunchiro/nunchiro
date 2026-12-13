@@ -63,3 +63,21 @@ widgets = ["composer"]
     let reparsed = layout::parse(&serialized).expect("migrated layout must re-parse cleanly");
     assert_eq!(toml::to_string(&reparsed).unwrap(), serialized);
 }
+
+// The Session Inspector replaced the Context widget: a saved file that still names `context` (pinned or not) loads as
+// `inspector` and is written back that way; the zone keeps its id.
+#[test]
+fn saved_layout_context_migrates_to_inspector() {
+    let legacy = r#"version = 1
+
+[root]
+id = "context"
+widgets = ["context", "context@리뷰-03"]
+"#;
+    let text = toml::to_string(&layout::parse(legacy).unwrap()).unwrap();
+    assert!(
+        text.contains(r#"widgets = ["inspector", "inspector@리뷰-03"]"#),
+        "{text}"
+    );
+    assert!(text.contains(r#"id = "context""#), "{text}");
+}

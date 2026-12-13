@@ -113,8 +113,16 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   return supported && active && result && result.id === id ? result.value : null;
 }
 
-export function ContextRing({ value, t }: { value: SessionContext | null; t: T }) {
+/** `onOpen`: the ring is a button that shows the Inspector's Context section (the composer's ring). */
+export function ContextRing({ value, t, onOpen }: { value: SessionContext | null; t: T; onOpen?: () => void }) {
   if (value?.type !== 'session_context' || value.window <= 0 || value.used < 0 || value.used > value.window) return null;
   const label = t('chat.context', { used: rounded(value.used), window: rounded(value.window) });
-  return <span className="context-ring" role="img" title={label} aria-label={label} style={{ '--context-fill': `${contextFillPercent(value)}%` } as CSSProperties} />;
+  const ring = <span className="context-ring" role="img" title={label} aria-label={label} style={{ '--context-fill': `${contextFillPercent(value)}%` } as CSSProperties} />;
+  return onOpen ? (
+    <button type="button" className="context-ring-btn" aria-label={t('inspector.contextOpen', { context: label })} onClick={onOpen}>
+      {ring}
+    </button>
+  ) : (
+    ring
+  );
 }

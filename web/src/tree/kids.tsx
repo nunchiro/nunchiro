@@ -10,6 +10,13 @@ import { agentState, status, type Kid, type Session } from '../types';
 /** A working child can change without the snapshot moving, so the count is re-read at this pace while the window is connected. */
 export const REFRESH_MS = 5000;
 
+/** One `subagents` read of a session's children; a reply that is not a list says "none" (the board card's read does the same). */
+export const readKids = (core: CoreClient, id: string): Promise<Kid[]> =>
+  core.request({ op: 'subagents', id }).then((r) => {
+    const got = (r as { kids?: unknown }).kids;
+    return Array.isArray(got) ? (got as Kid[]) : [];
+  });
+
 /** V2.5-30: a child session carries its own children, so a worker's workers nest under it to any depth. `session`:
  *  the row comes from a `parent` link, so it is a session of its own (it opens as one), not a transcript child. */
 export type Nest = Kid & { kids?: Nest[]; session?: true };
@@ -56,11 +63,8 @@ export function useKids(core: CoreClient, connected: boolean, sessions: Session[
       const asked = link.current;
       void Promise.all(
         ids.map((id) =>
-          core.request({ op: 'subagents', id }).then(
-            (r): readonly [string, Kid[]] => {
-              const got = (r as { kids?: unknown }).kids;
-              return [id, Array.isArray(got) ? (got as Kid[]) : []]; // a reply that is not a list says "none" (the board card's read does the same)
-            },
+          readKids(core, id).then(
+            (list): readonly [string, Kid[]] => [id, list],
             (): readonly [string, Kid[]] => [id, []],
           ),
         ),

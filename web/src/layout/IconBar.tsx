@@ -16,7 +16,7 @@ export { Icon };
 
 /** The command an icon runs: its tooltip shows that command's key, and Hints tags the icon with it. Ticket 1099: every
  *  bar icon has one, so each can be bound on Settings > Keyboard and found in the palette. */
-const HINT: Record<string, string> = { tree: 'sidebar.left.toggle', files: 'files.show', search: 'search.open', diff: 'diff.open', preview: 'preview.toggle', terminal: 'pane.toggle', board: 'board.toggle', artifacts: 'artifacts.toggle', settings: 'settings.open', layout: 'layout.edit', history: 'history.open', decisions: 'decisions.open', schedules: 'schedules.open', team: 'room.open', context: 'context.open', pr: 'pr.list' };
+const HINT: Record<string, string> = { tree: 'sidebar.left.toggle', files: 'files.show', search: 'search.open', diff: 'diff.open', preview: 'preview.toggle', terminal: 'pane.toggle', board: 'board.toggle', artifacts: 'artifacts.toggle', settings: 'settings.open', layout: 'layout.edit', history: 'history.open', decisions: 'decisions.open', schedules: 'schedules.open', team: 'room.open', inspector: 'inspector.open', pr: 'pr.list' };
 
 const MOVE = 6; // ticket 1076: 4 px (the tab drag's) let a hand wobble on the Settings gear start a drag that ate the click
 /** Ticket 1041: a slot's height with its gap, the mockup's 32 px button and 4 px gap (rails.css `.ib .slot`). */

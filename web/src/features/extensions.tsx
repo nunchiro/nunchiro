@@ -73,6 +73,8 @@ export interface ExtList {
   /** Ticket 455: Nunchiro's own hooks, exactly as a launch passes them. */
   hooks?: HookLine[];
 }
+/** The read of this Mac's extensions (Settings and the Inspector's Skills, Plugins and MCP). */
+export const EXTENSIONS_LIST = { op: 'extensions_list' } as const;
 
 const ENABLED = 'extensions.enabled';
 /** The shipped skill is on until switched off; a custom folder is off until switched on (threat: same-user drop). */
@@ -351,13 +353,13 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
       setBusy(false);
     }
   };
-  useEffect(() => void act({ op: 'extensions_list' }), [core]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void act(EXTENSIONS_LIST), [core]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle = (i: ExtItem, on: boolean) => (on ? setAsking(i) : void setEnabled(enabled.filter((x) => x !== i.id)));
   // The core takes the new id only with `extensions_confirmed` naming it (sessions.rs quit_settings).
   const confirmOn = (id: string) => void setEnabled([...new Set([...enabled, id])], { extensions_confirmed: [id] }).then((ok) => ok && setAsking(null));
   const custom = (list?.items ?? []).filter((i) => i.source === 'custom');
-  const reload = () => void act({ op: 'extensions_list' });
+  const reload = () => void act(EXTENSIONS_LIST);
   // Off first, so a later item of the same name does not start on; then the folder moves aside (the core keeps the files).
   const remove = async (id: string) => {
     if (enabled.includes(id) && !(await setEnabled(enabled.filter((x) => x !== id)))) return;

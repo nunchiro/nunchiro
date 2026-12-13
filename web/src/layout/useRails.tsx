@@ -33,6 +33,7 @@ import { openBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; 
 import { SchedulesView } from '../schedule/SchedulesView';
 import { onOpenHistory, showHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { HistoryView } from '../history/HistoryView';
+import { INSPECTOR_OPEN } from '../inspector/open';
 
 const TIP_KEY: Record<string, Key> = Object.fromEntries(['tree', 'diff', 'terminal', 'artifacts'].map((k) => [k, `shell.tip.${k}` as Key]));
 
@@ -382,6 +383,14 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     showWidget(w, toggleIt);
   };
   showDecisions.current = openCmd('decisions');
+  // The composer's context ring asks for the Inspector (inspector/open.ts); the widget then opens its Context section.
+  const openInspectorRef = useRef(openCmd('inspector'));
+  openInspectorRef.current = openCmd('inspector');
+  useEffect(() => {
+    const on = () => openInspectorRef.current();
+    window.addEventListener(INSPECTOR_OPEN, on);
+    return () => window.removeEventListener(INSPECTOR_OPEN, on);
+  }, []);
   const barTip = (w: string) => (TIP_KEY[w] ? t(TIP_KEY[w]) : WIDGET_LABEL(w));
   // LAYOUT D5b: arrangement changes. Every one is a step of the trail (undo toast, ⌘Z); the rules (the tree
   // stays, terminal / composer / answer strip stay in the main area) refuse with a reason.

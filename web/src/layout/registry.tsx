@@ -46,8 +46,9 @@ export const ENTRIES = [
   { kind: 'decisions', title: 'Decisions', min: { w: 240, h: 120 }, note: 'pending answers · risky allow', preview: ({ waiting }) => <span className="txt">{waiting ? `${waiting} waiting` : 'Nothing waiting'}</span> }, // V2-8e
   // Ticket 990: the room of the focused session's place; never in the default layout or rail (a lead's place shows it in the Team view).
   { kind: 'room', title: 'Room', min: { w: 280, h: 160 }, note: 'leader and team', preview: () => <span className="txt">Room</span> },
-  // Ticket 1048: the context fill of the session in view (its window view is ContextWidget.tsx).
-  { kind: 'context', title: 'Context', min: { w: 200, h: 80 }, note: 'context window of the session', preview: () => <span className="txt">36% used</span> },
+  // The Session Inspector of the session in view (inspector/Inspector.tsx); it replaced the Context widget of ticket 1048,
+  // and a saved `context` loads as `inspector` (model.ts LEGACY_KINDS, the core's layout.rs).
+  { kind: 'inspector', title: 'Inspector', min: { w: 200, h: 80 }, note: 'session details · lineage · context', preview: () => <span className="txt">Lineage · Context</span> },
 ] as const satisfies readonly Entry[];
 
 export type Kind = (typeof ENTRIES)[number]['kind'];

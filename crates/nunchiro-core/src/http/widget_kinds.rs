@@ -15,6 +15,6 @@ pub const WIDGET_KINDS: &[&str] = &[
     "preview",
     "artifacts",
     "decisions",
-    "room",    // ticket 990
-    "context", // ticket 1048
+    "room",      // ticket 990
+    "inspector", // the Session Inspector; it replaced the Context widget (ticket 1048), which layout.rs migrates
 ];

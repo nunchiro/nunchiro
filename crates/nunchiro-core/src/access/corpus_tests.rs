@@ -924,6 +924,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             Request::OpenInEditor {
                 path: proj.clone(),
                 line: None,
+                app: None,
             },
         ),
         (

@@ -734,12 +734,12 @@ impl Sessions {
             request @ (Request::ProjectClone { .. }
             | Request::ProjectCloneState { .. }
             | Request::ProjectCloneCancel { .. }) => crate::projects::clone::handle(request),
-            Request::OpenInEditor { path, line } => crate::projects::open_in_editor(
+            Request::OpenInEditor { path, line, app } => crate::projects::open_in_editor(
                 &self.home,
                 &path,
                 line,
                 &self.editor_roots(),
-                self.settings.feature::<String>("editor.app"),
+                app.or_else(|| self.settings.feature::<String>("editor.app")),
             ),
             Request::EditorApps => crate::projects::editor_apps(),
             Request::ProjectIconSet { project, data_b64 } => {

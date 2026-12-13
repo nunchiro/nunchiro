@@ -6,9 +6,9 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { isKind, MIN, TITLE, WIDGETS } from '../src/layout/model';
 import { parse, tokenize } from '../src/layout/command';
 
-const KINDS = ['tree', 'needs_you', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'room', 'context'];
+const KINDS = ['tree', 'needs_you', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'room', 'inspector'];
 const USER = 'widget:demo';
-const LIST = 'tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context';
+const LIST = 'tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector';
 
 // Pre-refactor snapshot: kind -> [title, min w, min h].
 const PINNED: Record<string, [string, number, number]> = {
@@ -24,7 +24,7 @@ const PINNED: Record<string, [string, number, number]> = {
   artifacts: ['Artifacts', 220, 160],
   decisions: ['Decisions', 240, 120],
   room: ['Room', 280, 160], // ticket 990
-  context: ['Context', 200, 80], // ticket 1048
+  inspector: ['Inspector', 200, 80], // replaced the Context widget (ticket 1048)
   [USER]: ['demo', 200, 80],
 };
 
@@ -42,7 +42,7 @@ const CARDS: [string, string, string][] = [
   ['artifacts', 'Artifacts widget: attachments · artifacts', '<span class="txt">◧ this session</span>'],
   ['decisions', 'Decisions widget: pending answers · risky allow', '<span class="txt">Nothing waiting</span>'],
   ['room', 'Room widget: the leader and its team', '<span class="txt">Room</span>'], // ticket 990
-  ['context', 'Context widget: context window of the session', '<span class="txt">36% used</span>'], // ticket 1048
+  ['inspector', 'Inspector widget: session details · lineage · context', '<span class="txt">Lineage · Context</span>'], // replaced the Context widget (ticket 1048)
 ];
 
 // The window's first rendered element per kind: tag.class.
@@ -59,7 +59,7 @@ const RENDERED: Record<string, string> = {
   artifacts: 'aside.dock zone aw',
   decisions: 'div.dw',
   room: 'div.roompane',
-  context: 'section.ctxw',
+  inspector: 'div.insp',
   [USER]: 'div.uw',
 };
 

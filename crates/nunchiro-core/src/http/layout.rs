@@ -200,8 +200,13 @@ fn check_widget(
 ) -> Result<String, String> {
     let (raw_kind, pin) = w.get_ref().split_once('@').unwrap_or((w.get_ref(), ""));
     let pinned = w.get_ref().contains('@');
-    let migrated = raw_kind == "waiting";
-    let kind = if migrated { "needs_you" } else { raw_kind };
+    // Renamed kinds: an older file loads under the new name and is written back with it.
+    let renamed = match raw_kind {
+        "waiting" => Some("needs_you"),
+        "context" => Some("inspector"),
+        _ => None,
+    };
+    let kind = renamed.unwrap_or(raw_kind);
     // v1b-19: `widget:<name>` names a user widget by syntax only, so a missing one still loads.
     let user = kind
         .strip_prefix("widget:")
@@ -222,14 +227,10 @@ fn check_widget(
             "pin must name a session (1 to 128 bytes)",
         ));
     }
-    Ok(if migrated {
-        if pinned {
-            format!("needs_you@{pin}")
-        } else {
-            "needs_you".to_string()
-        }
-    } else {
-        w.into_inner()
+    Ok(match renamed {
+        Some(kind) if pinned => format!("{kind}@{pin}"),
+        Some(kind) => kind.to_string(),
+        None => w.into_inner(),
     })
 }
 
@@ -564,12 +565,12 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"ask\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context"
+            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector"
         );
         assert_eq!(
             header(),
             "# Nunchiro layout: written by the window and `nunchiro layout`, editable by hand.\n\
-# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context; \"kind@session\" pins one to a session.\n\
+# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector; \"kind@session\" pins one to a session.\n\
 # size = pixels along the parent split (absent: share the rest). The window rewrites this file on each change.\n\n"
         );
     }
@@ -595,7 +596,7 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"chat\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context"
+            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector"
         );
         let syntax = DEFAULT.replace("size = 190", "size = ");
         assert!(

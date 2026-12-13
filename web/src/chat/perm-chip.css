@@ -176,6 +176,7 @@
   margin-left: auto;
 }
 .composer .tail > .send,
-.composer .tail > .context-ring {
+.composer .tail > .context-ring,
+.composer .tail > .context-ring-btn {
   flex: none;
 }

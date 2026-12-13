@@ -1,0 +1,3 @@
+- The Context widget is now the Session Inspector. It shows where the session runs, an Open in editor button with a choice of app, your project scripts, the branch with its pull request, commit and changes, the project's schedules, the agents this session started, and the context, skills, plugins and MCP servers in use. Saved layouts that had the Context widget open the Inspector in its place.
+- Click the context ring in the composer to open the Inspector at its Context section.
+- The Inspector says when a newer agent version is installed and the session needs a restart to use it.

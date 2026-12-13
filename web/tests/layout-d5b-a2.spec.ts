@@ -371,12 +371,12 @@ test('layout_a36_seam_no_project_targets', async ({ app, core }) => {
   const row = app.locator('.sbar .tree .row.head[data-project-path]').first();
   await expect(row).toBeVisible();
   const before = JSON.stringify(await stored(app));
-  await drag(app, card(app, 'context'), row, { release: false });
+  await drag(app, card(app, 'inspector'), row, { release: false });
   await expect(app.locator('.dropprev')).toHaveCount(1);
   await expect(app.locator('.tree [data-hot]')).toHaveCount(1);
   await app.mouse.up();
   expect(JSON.stringify(await stored(app))).not.toBe(before);
-  expect((await stored(app)).bars.nest).toEqual({ [p]: ['context'] });
+  expect((await stored(app)).bars.nest).toEqual({ [p]: ['inspector'] });
   expect(await zones(app)).toEqual(['terminal', 'composer']);
 });
 

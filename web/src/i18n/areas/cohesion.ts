@@ -8,7 +8,6 @@ declare module '../index' {
     'coh.cmd.decisions': true;
     'coh.cmd.schedules': true;
     'coh.cmd.scheduleNew': true;
-    'coh.cmd.context': true;
     'coh.cmd.alerts.all': true;
     'coh.cmd.alerts.waiting': true;
     'coh.cmd.alerts.off': true;
@@ -35,7 +34,6 @@ export const en = {
   'coh.cmd.decisions': 'Open Decisions',
   'coh.cmd.schedules': 'Open Schedules',
   'coh.cmd.scheduleNew': 'New schedule…',
-  'coh.cmd.context': 'Open Context',
   'coh.cmd.alerts.all': 'Alerts for this session: all',
   'coh.cmd.alerts.waiting': 'Alerts for this session: only when it waits for you',
   'coh.cmd.alerts.off': 'Alerts for this session: off',
@@ -63,7 +61,6 @@ export const ko = {
   'coh.cmd.decisions': '결정 열기',
   'coh.cmd.schedules': '예약 열기',
   'coh.cmd.scheduleNew': '새 예약…',
-  'coh.cmd.context': '컨텍스트 열기',
   'coh.cmd.alerts.all': '이 세션의 알림: 모두',
   'coh.cmd.alerts.waiting': '이 세션의 알림: 내 답 대기일 때만',
   'coh.cmd.alerts.off': '이 세션의 알림: 꺼짐',
@@ -88,7 +85,6 @@ export const ja = {
   'coh.cmd.decisions': '判断を開く',
   'coh.cmd.schedules': 'スケジュールを開く',
   'coh.cmd.scheduleNew': '新しいスケジュール…',
-  'coh.cmd.context': 'コンテキストを開く',
   'coh.cmd.alerts.all': 'このセッションの通知：すべて',
   'coh.cmd.alerts.waiting': 'このセッションの通知：あなたの対応待ちのときだけ',
   'coh.cmd.alerts.off': 'このセッションの通知：オフ',
@@ -113,7 +109,6 @@ export const zhHans = {
   'coh.cmd.decisions': '打开决策',
   'coh.cmd.schedules': '打开定时任务',
   'coh.cmd.scheduleNew': '新建定时任务…',
-  'coh.cmd.context': '打开上下文',
   'coh.cmd.alerts.all': '此会话的提醒：全部',
   'coh.cmd.alerts.waiting': '此会话的提醒：仅在等你时',
   'coh.cmd.alerts.off': '此会话的提醒：关闭',
@@ -138,7 +133,6 @@ export const zhHant = {
   'coh.cmd.decisions': '開啟決策',
   'coh.cmd.schedules': '開啟排程',
   'coh.cmd.scheduleNew': '新增排程…',
-  'coh.cmd.context': '開啟上下文',
   'coh.cmd.alerts.all': '此工作階段的通知：全部',
   'coh.cmd.alerts.waiting': '此工作階段的通知：僅在等你處理時',
   'coh.cmd.alerts.off': '此工作階段的通知：關閉',
@@ -163,7 +157,6 @@ export const es = {
   'coh.cmd.decisions': 'Abrir Decisiones',
   'coh.cmd.schedules': 'Abrir Programaciones',
   'coh.cmd.scheduleNew': 'Nueva programación…',
-  'coh.cmd.context': 'Abrir Contexto',
   'coh.cmd.alerts.all': 'Alertas de esta sesión: todas',
   'coh.cmd.alerts.waiting': 'Alertas de esta sesión: solo cuando te espera',
   'coh.cmd.alerts.off': 'Alertas de esta sesión: desactivadas',
@@ -188,7 +181,6 @@ export const fr = {
   'coh.cmd.decisions': 'Ouvrir Décisions',
   'coh.cmd.schedules': 'Ouvrir Planifications',
   'coh.cmd.scheduleNew': 'Nouvelle planification…',
-  'coh.cmd.context': 'Ouvrir Contexte',
   'coh.cmd.alerts.all': 'Alertes pour cette session : toutes',
   'coh.cmd.alerts.waiting': 'Alertes pour cette session : seulement quand elle vous attend',
   'coh.cmd.alerts.off': 'Alertes pour cette session : désactivées',
@@ -213,7 +205,6 @@ export const pt = {
   'coh.cmd.decisions': 'Abrir Decisões',
   'coh.cmd.schedules': 'Abrir Agendamentos',
   'coh.cmd.scheduleNew': 'Novo agendamento…',
-  'coh.cmd.context': 'Abrir Contexto',
   'coh.cmd.alerts.all': 'Alertas desta sessão: todos',
   'coh.cmd.alerts.waiting': 'Alertas desta sessão: só quando ela espera por você',
   'coh.cmd.alerts.off': 'Alertas desta sessão: desligados',

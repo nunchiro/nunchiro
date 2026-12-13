@@ -241,10 +241,11 @@ fn app(home: &Path) -> Option<String> {
 }
 
 /// Ticket 375: the editors Settings offers, as `open -a` names them.
-const EDITORS: [&str; 10] = [
+const EDITORS: [&str; 11] = [
     "Visual Studio Code",
     "Cursor",
     "Windsurf",
+    "Antigravity",
     "Zed",
     "Sublime Text",
     "Nova",

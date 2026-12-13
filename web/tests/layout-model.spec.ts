@@ -11,7 +11,7 @@ const legacy = (): Layout => ({
     id: 'main',
     split: 'row',
     children: [
-      { id: 'left', size: 256, split: 'column', children: [{ id: 'tree', widgets: ['tree'] }, { id: 'context', size: 190, widgets: ['context'] }] },
+      { id: 'left', size: 256, split: 'column', children: [{ id: 'tree', widgets: ['tree'] }, { id: 'context', size: 190, widgets: ['inspector'] }] },
       { id: 'centre', split: 'column', children: [{ id: 'terminal', widgets: ['terminal'] }, { id: 'needs-you', widgets: ['needs_you'] }, { id: 'composer', widgets: ['composer'] }] },
     ],
   },
@@ -24,7 +24,7 @@ test('default layout is the D5b centre column: terminal and composer (A22: no st
   expect(l).toMatchObject({ version: 1 });
   expect('locked' in l).toBe(false); // ticket 1031: the Lock switch and its state are gone
   expect(ids(l)).toEqual(['terminal:terminal', 'composer:composer']);
-  expect(ids(legacy())).toEqual(['tree:tree', 'context:context', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
+  expect(ids(legacy())).toEqual(['tree:tree', 'context:inspector', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
 });
 
 test('split right inserts a sibling in a row, split down wraps a column; ids stay unique', () => {
@@ -42,8 +42,8 @@ test('split right inserts a sibling in a row, split down wraps a column; ids sta
 });
 
 test('stack adds a tab and makes it active; edge adds a zone at the window edge with a fixed size', () => {
-  let l = run(legacy(), 'stack context --zone terminal');
-  expect((find(l.root, 'terminal') as Leaf).widgets).toEqual(['terminal', 'context']);
+  let l = run(legacy(), 'stack inspector --zone terminal');
+  expect((find(l.root, 'terminal') as Leaf).widgets).toEqual(['terminal', 'inspector']);
   expect((find(l.root, 'terminal') as Leaf).active).toBe(1);
   l = run(l, 'edge right needs_you');
   expect(l.root).toMatchObject({ split: 'row' });
@@ -52,7 +52,7 @@ test('stack adds a tab and makes it active; edge adds a zone at the window edge 
 });
 
 test('remove collapses empty zones and single-child splits; the last zone signal may go: the Tree always shows waiting', () => {
-  let l = run(legacy(), 'remove context');
+  let l = run(legacy(), 'remove inspector');
   expect(ids(l)).toEqual(['tree:tree', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
   // The left column had one child left, so it collapsed into that child (which keeps the column's width).
   expect(find(l.root, 'tree')).toMatchObject({ size: 256 });
@@ -89,18 +89,18 @@ test('resize and reset; lock is no command any more (ticket 1031); unknown widge
 });
 
 test('parse and format round-trip: the drag echo is the typed command', () => {
-  for (const line of ['split right terminal --pin v1a-03 --zone terminal', 'stack context --zone terminal', 'edge left needs_you', 'add needs_you', 'move terminal split down --zone tree', 'remove --zone context --tab 1', 'pin "my session" --zone terminal', 'resize left 300', 'reset', 'undo'])
+  for (const line of ['split right terminal --pin v1a-03 --zone terminal', 'stack inspector --zone terminal', 'edge left needs_you', 'add needs_you', 'move terminal split down --zone tree', 'remove --zone context --tab 1', 'pin "my session" --zone terminal', 'resize left 300', 'reset', 'undo'])
     expect(format(parse(tokenize(line)))).toBe(line);
   // Legacy `waiting` alias resolves cleanly to `needs_you`.
   expect(format(parse(tokenize('add waiting')))).toBe('add needs_you');
   expect(format(parse(tokenize('remove waiting')))).toBe('remove needs_you');
   // The default zone is the selected one.
-  expect(format(parse(tokenize('split right context'), 'tree'))).toBe('split right context --zone tree');
+  expect(format(parse(tokenize('split right inspector'), 'tree'))).toBe('split right inspector --zone tree');
 });
 
 test('add needs_you puts the tray directly above the composer', () => {
   const l = run(run(legacy(), 'remove needs_you'), 'add needs_you');
-  expect(ids(l)).toEqual(['tree:tree', 'context:context', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
+  expect(ids(l)).toEqual(['tree:tree', 'context:inspector', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
 });
 
 test('completion offers commands, then their arguments', () => {
@@ -112,18 +112,18 @@ test('completion offers commands, then their arguments', () => {
 });
 
 test('removing a tab before the active one keeps the same tab active', () => {
-  let l = run(legacy(), 'stack context --zone terminal');
+  let l = run(legacy(), 'stack inspector --zone terminal');
   l = run(l, 'stack files --zone terminal'); // needs 157: the legacy layout has its one Tree already
   l = apply(l, { op: 'pin', session: 'x', zone: 'terminal', tab: 2 });
-  // Tabs: terminal, context@x, files; make context@x active, then remove the first tab.
+  // Tabs: terminal, inspector@x, files; make inspector@x active, then remove the first tab.
   l = { ...l, root: JSON.parse(JSON.stringify(l.root).replace('"active":2', '"active":1')) };
   expect((find(l.root, 'terminal') as Leaf).active).toBe(1);
   l = run(l, 'remove --zone terminal --tab 1');
   const z = find(l.root, 'terminal') as Leaf;
-  expect(z.widgets).toEqual(['context@x', 'files']);
+  expect(z.widgets).toEqual(['inspector@x', 'files']);
   expect(z.active ?? 0).toBe(0);
   // Removing the active last tab falls back to the one before it.
-  const m = run(run(legacy(), 'stack context --zone terminal'), 'remove --zone terminal --tab 2');
+  const m = run(run(legacy(), 'stack inspector --zone terminal'), 'remove --zone terminal --tab 2');
   expect((find(m.root, 'terminal') as Leaf).active ?? 0).toBe(0);
 });
 
@@ -140,11 +140,11 @@ test('zoom: one visible zone, unzoom shows all, and the serialised layout never 
 });
 
 test('swap exchanges two zones\' widgets and active tab, sibling or not, and keeps ids and sizes', () => {
-  let l = run(legacy(), 'stack context --zone terminal');
+  let l = run(legacy(), 'stack inspector --zone terminal');
   l = apply(l, { op: 'pin', session: 'x', zone: 'terminal', tab: 1 });
   const before = ids(l);
   const s = apply(l, { op: 'swap', a: 'terminal', b: 'tree' });
-  expect(ids(s)).toEqual(['tree:terminal@x+context', 'context:context', 'terminal:tree', 'needs-you:needs_you', 'composer:composer']);
+  expect(ids(s)).toEqual(['tree:terminal@x+inspector', 'context:inspector', 'terminal:tree', 'needs-you:needs_you', 'composer:composer']);
   expect((find(s.root, 'tree') as Leaf).active).toBe(1);
   expect((find(s.root, 'terminal') as Leaf).active ?? 0).toBe(0);
   expect(find(s.root, 'tree')).toMatchObject({ id: 'tree' });
@@ -185,7 +185,7 @@ test('resize step: grows toward a neighbour, shrinks at the window edge, climbs 
   expect(resizeStep(l, 'context', 'up', 16, size(256, 190))).toEqual({ op: 'resize', zone: 'context', size: 206 });
   expect(resizeStep(l, 'context', 'down', 16, size(256, 190))).toEqual({ op: 'resize', zone: 'context', size: 174 });
   // At the minimum nothing changes: no op.
-  const min = 80; // context' minimum height (registry)
+  const min = 80; // the inspector's minimum height (registry), in the zone named context
   expect(resizeStep(l, 'context', 'down', 16, size(256, min))).toBeNull();
   // A shrink never goes below the minimum, it clamps to it.
   expect(resizeStep(l, 'context', 'down', 16, size(256, min + 5))).toEqual({ op: 'resize', zone: 'context', size: min });

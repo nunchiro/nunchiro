@@ -34,14 +34,29 @@ fn an_in_process_core_records_open() {
         Request::OpenInEditor {
             path: project.clone(),
             line: None,
+            app: None,
         },
     );
-    server::call(&home, Request::Stop).unwrap();
-    task.join().unwrap().unwrap();
     assert!(matches!(opened, Ok(Reply::Ack)), "{opened:?}");
     assert_eq!(
         fs::read_to_string(home.join("opened.argv")).unwrap(),
         format!("open\n-t\n{project_text}\n")
+    );
+    // The Inspector's Finder and Terminal entries: a one-shot app for this open only, never stored as the editor.
+    let once = server::call(
+        &home,
+        Request::OpenInEditor {
+            path: project.clone(),
+            line: None,
+            app: Some("Finder".into()),
+        },
+    );
+    server::call(&home, Request::Stop).unwrap();
+    task.join().unwrap().unwrap();
+    assert!(matches!(once, Ok(Reply::Ack)), "{once:?}");
+    assert_eq!(
+        fs::read_to_string(home.join("opened.argv")).unwrap(),
+        format!("open\n-t\n{project_text}\nopen\n-a\nFinder\n{project_text}\n")
     );
     let _ = fs::remove_dir_all(&home);
 }

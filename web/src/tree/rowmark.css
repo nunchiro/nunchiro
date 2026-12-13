@@ -1,0 +1,88 @@
+/* Shared row marks and slot (tree-and-permissions spec §1.5): the left status bar by state and the tabular right column
+   `[time] [14px mark]`. The Inspector's Lineage draws its rows with these; the sidebar rows switch to them later. Static:
+   no animation anywhere here. Marks take the light tokens; words take the text tokens (never --faint on text). */
+.lrow {
+  position: relative;
+}
+.lrow::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--sp-2);
+  bottom: var(--sp-2);
+  width: 0;
+  border-radius: var(--r-2);
+}
+.lrow[data-mark='need']::before {
+  width: var(--bar-urgent);
+  background: var(--light-you);
+}
+.lrow[data-mark='fail']::before {
+  width: var(--bar-urgent);
+  background: var(--light-bad);
+}
+.lrow[data-mark='work']::before {
+  width: var(--bar-work);
+  background: var(--light-run);
+}
+/* The working row's bottom streamline: a static line, not a progress bar. */
+.lrow[data-mark='work']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--streamline-h);
+  background: var(--light-run);
+  opacity: 0.35;
+}
+.lrow[data-mark='done']::before {
+  width: var(--bar-calm);
+  background: var(--light-done);
+}
+.lrow[data-mark='idle']::before,
+.lrow[data-mark='old']::before {
+  width: var(--bar-calm);
+  background: var(--line);
+}
+.rslot {
+  display: inline-grid;
+  grid-template-columns: auto var(--status-mark);
+  gap: var(--sp-6);
+  align-items: center;
+  justify-items: end;
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rslot-t {
+  text-align: right;
+}
+.smark {
+  display: block;
+  width: var(--status-mark);
+  height: var(--status-mark);
+}
+.rslot[data-mark='need'] .rslot-t {
+  color: var(--you-text);
+  font-weight: 600;
+}
+.rslot[data-mark='need'] .smark {
+  color: var(--light-you);
+}
+.rslot[data-mark='fail'] .rslot-t {
+  color: var(--bad-text);
+  font-weight: 600;
+}
+.rslot[data-mark='fail'] .smark {
+  color: var(--light-bad);
+}
+.rslot[data-mark='work'] .smark {
+  color: var(--light-run);
+}
+.rslot[data-mark='done'] .smark {
+  color: var(--light-done);
+}
+.rslot[data-mark='idle'] .smark {
+  color: var(--muted);
+}

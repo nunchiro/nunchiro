@@ -25,9 +25,9 @@ id = "tree"
 widgets = ["tree"]
 
 [[root.children.children]]
-id = "context"
+id = "inspector"
 size = 190
-widgets = ["context"]
+widgets = ["inspector"]
 
 [[root.children]]
 id = "centre"
@@ -187,12 +187,12 @@ test('layout_a06_tree_zone_kept', async ({ app, core }) => {
   await openWindow(app);
   // needs 157 (2) replaces A06 "the tree is a sidebar widget, not a zone": the Tree is a widget, so a file with a tree
   // zone loads with it kept (no one-time removal, no notice); legacy waiting migrates to needs_you and hosts with composer in .sview.
-  expect(await zones(app)).toEqual(['tree', 'context', 'terminal']);
+  expect(await zones(app)).toEqual(['tree', 'inspector', 'terminal']);
   await expect(zone(app, 'tree').locator('.tree')).toHaveCount(1);
   await expect.poll(() => names(app, 'left')).toEqual(['Files', 'Search', 'Settings']);
   await expect(app.locator('.lnote')).toHaveCount(0);
   expect(readLayout(core)).toContain('widgets = ["tree"]');
-  expect(readLayout(core)).toContain('widgets = ["context"]');
+  expect(readLayout(core)).toContain('widgets = ["inspector"]');
   expect(errors).toEqual([]);
 });
 
@@ -389,10 +389,10 @@ test('layout_a17_library_search', async ({ app }) => {
 test('layout_a18_card_to_bar', async ({ app }) => {
   await openWindow(app);
   await startEdit(app);
-  await drag(app, card(app, 'context'), await barBefore(app, 'right', 0));
+  await drag(app, card(app, 'inspector'), await barBefore(app, 'right', 0));
   // The card dropped on an occupied slot takes it; the displaced Board goes to the first free slot.
-  expect(await names(app, 'right')).toEqual(['Context', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Board', 'Layout']);
-  await expect(sidebar(app, 'right').locator('.sbh b')).toHaveText('Context');
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Board', 'Layout']);
+  await expect(sidebar(app, 'right').locator('.sbh b')).toHaveText('Inspector');
   await drag(app, card(app, 'files'), await barEnd(app, 'right'));
   expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Settings']);
   expect(await names(app, 'right')).toContain('Files');

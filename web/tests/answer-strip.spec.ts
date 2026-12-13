@@ -252,16 +252,16 @@ test('answer-strip-oldest-again: when focus leaves an item brought into the line
   await expect(line).toHaveCount(1);
 });
 
-test('answer-strip-zoned: with the terminal zone split beside a Context zone, the strip sits over both and the terminal keeps its rows in view', async ({ app, core }) => {
+test('answer-strip-zoned: with the terminal zone split beside an Inspector zone, the strip sits over both and the terminal keeps its rows in view', async ({ app, core }) => {
   const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
   await asTerminal(app, [a.id]);
   await openWindow(app);
-  core.cli('layout', 'split', 'right', 'context', '--zone', 'terminal');
-  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['waiting', 'terminal', 'context']);
+  core.cli('layout', 'split', 'right', 'inspector', '--zone', 'terminal');
+  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['waiting', 'terminal', 'inspector']);
   await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
   await show(app, a);
   await focusTerm(app, a);
-  const beside = () => app.locator('[data-zone-id="context"]').evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  const beside = () => app.locator('[data-zone-id="inspector"]').evaluate((e) => Math.round(e.getBoundingClientRect().top));
   const before = await geo(app);
   arrive(a);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1, { timeout: 15_000 });

@@ -1,0 +1,290 @@
+// The Inspector's top block (session-inspector-final.html, owner amendments 2026-12-12): where the session runs (only with
+// 2 or more machines), Open in <editor> with a switchable editor, the project's own scripts, and the git block (ref, PR,
+// Commit, Changes). Every action goes through what the core already offers: `editor_apps` / `editor.app` /
+// `open_in_editor`, the `start` of a shell, `worktree`, `diff_list`, `git_commit` (CommitForm), the PR chip's read.
+import { Icon } from '../icons/Icon';
+import { useEffect, useState } from 'react';
+import type { Boot, CoreClient } from '../api';
+import { readDiffList, useSessionPrChip } from '../chrome/SessionFacts';
+import { CommitForm } from '../diff/CommitForm';
+import { openDiff } from '../diff/Diff';
+import { editorApps, openInEditor } from '../files/open';
+import type { Key } from '../i18n';
+import { accessLabel, multiMachine, useFleet } from '../machines/fleet';
+import { startShell } from '../pane/SidePane';
+import { PLAIN } from '../plainText';
+import { PrView } from '../pr/PrView';
+import { pullUrl } from '../chat/PrChip';
+import { defineSetting, useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
+import { listedName, openSession, type ListedWorktree } from '../tree';
+import type { T } from '../tree/state';
+import type { Session } from '../types';
+
+const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
+
+/** Machine · Branch · Access and the full path: drawn only when 2 or more machines are linked (spec §1.8). */
+export function Location({ session, branch, t }: { session: Session; branch: string | null; t: T }) {
+  const fleet = useFleet();
+  if (!multiMachine(fleet.machines)) return null;
+  const at = session.machine ? fleet.machines.find((m) => m.alias === session.machine) : fleet.machines.find((m) => m.local);
+  return (
+    <div className="insp-loc" aria-label={t('inspector.where')}>
+      <div className="insp-loc-cells">
+        <strong>{session.machine || at?.name || t('inspector.thisMac')}</strong>
+        {branch && <span className="insp-mono insp-cut">{branch}</span>}
+        {session.machine && <span>{accessLabel(t, at?.access)}</span>}
+      </div>
+      <div className="insp-mono insp-path" title={session.cwd}>
+        {session.cwd}
+      </div>
+    </div>
+  );
+}
+
+/** Short names for the known editors (the core's `open -a` names). */
+const SHORT: Record<string, string> = { 'Visual Studio Code': 'VS Code' };
+const appName = (a: string) => SHORT[a] ?? a;
+/** Opened once with these, never stored as the editor (a file opened later must not go to Finder). */
+const SYSTEM = ['Finder', 'Terminal'];
+
+/** Open in <editor> ⌄: the chosen editor is the core's `editor.app` (Settings > General shows the same value). */
+export function Editor({ core, session, t }: { core: CoreClient; session: Session; t: T }) {
+  const [app, setApp] = useCoreFeature('editor.app', '', core);
+  const [apps, setApps] = useState<string[]>([]);
+  const [menu, setMenu] = useState(false);
+  const [custom, setCustom] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    let live = true;
+    editorApps(core).then(
+      (a) => live && setApps(a),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [core]);
+  if (session.machine) return <p className="insp-note">{t('inspector.editorRemote', { machine: session.machine })}</p>;
+  const open = (once?: string) => {
+    setNote('');
+    openInEditor(core, session.cwd, undefined, once).catch((e: unknown) => setNote(String((e as Error)?.message ?? e)));
+  };
+  const pick = (a: string) => (setMenu(false), SYSTEM.includes(a) ? open(a) : void setApp(a));
+  const listed = app && !apps.includes(app) ? [...apps, app] : apps;
+  return (
+    <div className="insp-ide">
+      <div className="insp-split">
+        <button type="button" className="insp-line insp-grow" onClick={() => open()}>
+          {app ? t('inspector.openIn', { app: appName(app) }) : t('inspector.openInDefault')}
+        </button>
+        <button type="button" className="insp-icon" aria-label={t('inspector.pickEditor')} aria-expanded={menu} aria-haspopup="true" onClick={() => setMenu(!menu)}>
+          <Icon name="chevron-down" size={12} />
+        </button>
+      </div>
+      {menu && (
+        <div className="insp-pop" role="group" aria-label={t('inspector.pickEditor')}>
+          {listed.map((a) => (
+            <button type="button" key={a} className="insp-item" aria-pressed={a === app} onClick={() => pick(a)}>
+              <span className="insp-grow">{appName(a)}</span>
+              <span className="insp-tag">{apps.includes(a) ? t('inspector.installed') : t('inspector.custom')}</span>
+            </button>
+          ))}
+          {SYSTEM.map((a) => (
+            <button type="button" key={a} className="insp-item" onClick={() => pick(a)}>
+              <span className="insp-grow">{a}</span>
+              <span className="insp-tag">{t('inspector.system')}</span>
+            </button>
+          ))}
+          {custom === null ? (
+            <button type="button" className="insp-item" onClick={() => setCustom('')}>
+              {t('inspector.customApp')}
+            </button>
+          ) : (
+            <form className="insp-form" onSubmit={(e) => (e.preventDefault(), custom.trim() && pick(custom.trim()), setCustom(null))}>
+              <input {...PLAIN} className="insp-in" aria-label={t('inspector.customApp')} placeholder={t('inspector.customHint')} value={custom} maxLength={200} onChange={(e) => setCustom(e.target.value)} />
+            </form>
+          )}
+          <p className="insp-note">{t('inspector.editorSaved')}</p>
+        </div>
+      )}
+      {note && (
+        <p className="insp-note" role="alert">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A project's own scripts (name and command), kept with the window's settings, per project folder. */
+type Script = { name: string; command: string };
+type Scripts = Record<string, Script[]>;
+const SCRIPTS = defineSetting<Scripts>('inspector.scripts', {}, (v) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const ok = (s: unknown): s is Script => !!s && typeof (s as Script).name === 'string' && typeof (s as Script).command === 'string' && (s as Script).name.length <= 80 && (s as Script).command.length <= 2000;
+  return Object.values(v).every((l) => Array.isArray(l) && l.length <= 20 && l.every(ok)) ? (v as Scripts) : undefined;
+});
+
+/** Saved scripts run in a new shell in the session's folder (the pane's `+ Shell`), typed there as the owner would. */
+export function ProjectScripts({ core, session, t }: { core: CoreClient; session: Session; t: T }) {
+  const [all, setAll] = useFeatureSetting(SCRIPTS);
+  const [edit, setEdit] = useState<{ at: number; name: string; command: string } | null>(null);
+  const [note, setNote] = useState('');
+  const mine = all[session.project] ?? [];
+  const save = (list: Script[]) => setAll({ ...all, [session.project]: list });
+  const run = (s: Script) => {
+    setNote('');
+    void startShell(core, session, (shell) => void core.sendText(shell, `${s.command}\r`).catch(() => setNote(t('inspector.scriptFailed', { name: s.name })))).then((n) => n && setNote(typeof n === 'string' ? n : n.text));
+  };
+  const commit = () => {
+    if (!edit || !edit.name.trim() || !edit.command.trim()) return;
+    const next = { name: edit.name.trim(), command: edit.command.trim() };
+    save(edit.at < 0 ? [...mine, next] : mine.map((s, i) => (i === edit.at ? next : s)));
+    setEdit(null);
+  };
+  const remote = !!session.machine;
+  return (
+    <div className="insp-scripts">
+      {mine.map((s, i) => (
+        <div className="insp-row" key={i} data-script={s.name}>
+          <button type="button" className="insp-line insp-grow" disabled={remote} title={s.command} aria-label={t('inspector.runScript', { name: s.name })} onClick={() => run(s)}>
+            <Icon name="triangle-right" size={14} />
+            <span className="insp-mono insp-cut">{s.name}</span>
+          </button>
+          <button type="button" className="insp-icon" aria-label={t('inspector.editScript', { name: s.name })} onClick={() => setEdit({ at: i, ...s })}>
+            <Icon name="pencil" size={12} />
+          </button>
+        </div>
+      ))}
+      {edit ? (
+        <form className="insp-form" aria-label={t('inspector.scriptForm')} onSubmit={(e) => (e.preventDefault(), commit())}>
+          <input {...PLAIN} className="insp-in" aria-label={t('inspector.scriptName')} placeholder={t('inspector.scriptNameHint')} value={edit.name} maxLength={80} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+          <input {...PLAIN} className="insp-in insp-mono" aria-label={t('inspector.scriptCommand')} placeholder={t('inspector.scriptCommandHint')} value={edit.command} maxLength={2000} onChange={(e) => setEdit({ ...edit, command: e.target.value })} />
+          <div className="insp-btns">
+            {edit.at >= 0 && (
+              <button type="button" className="btn sm" onClick={() => (save(mine.filter((_, i) => i !== edit.at)), setEdit(null))}>
+                {t('inspector.remove')}
+              </button>
+            )}
+            <button type="button" className="btn sm" onClick={() => setEdit(null)}>
+              {t('inspector.cancel')}
+            </button>
+            <button type="submit" className="btn p sm">
+              {t('inspector.save')}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="insp-line insp-add" onClick={() => setEdit({ at: -1, name: '', command: '' })}>
+          {t('inspector.addScript')}
+        </button>
+      )}
+      {note && (
+        <p className="insp-note" role="alert">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The session's git facts from `diff_list`: the branch, whether the tree is dirty and the +N −M of its changes. */
+type Git = { branch: string | null; dirty: boolean; add: number; del: number; files: number };
+export function useGit(core: CoreClient, session: Session): Git | null {
+  const [git, setGit] = useState<{ id: string; git: Git } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      readDiffList(core, session.id, session.machine).then(
+        (d) => {
+          if (live) setGit({ id: session.id, git: { branch: d.git?.branch ?? null, dirty: !!d.git?.dirty, add: d.files.reduce((n, f) => n + (f.additions ?? 0), 0), del: d.files.reduce((n, f) => n + (f.deletions ?? 0), 0), files: d.files.length } });
+        },
+        () => {},
+      );
+    void read();
+    const timer = window.setInterval(read, 30_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [core, session.id, session.machine]);
+  return git && git.id === session.id ? git.git : null;
+}
+
+const PR_WORD: Record<string, Key> = { draft: 'chat.pr.draft', open: 'chat.pr.open', checks_pass: 'chat.pr.checks_pass', checks_fail: 'chat.pr.checks_fail', approved: 'chat.pr.approved', merged: 'chat.pr.merged', closed: 'chat.pr.closed' };
+
+/** Select ref ⌄ (the project's checkout and its worktrees, searchable), the PR row, Commit and Changes. */
+export function GitBlock({ core, boot, session, git, t }: { core: CoreClient; boot: Boot; session: Session; git: Git | null; t: T }) {
+  const [refs, setRefs] = useState<ListedWorktree[] | null>(null);
+  const [q, setQ] = useState('');
+  const [committing, setCommitting] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const chip = useSessionPrChip(core, boot, session);
+  const pr = chip && pullUrl(chip.url);
+  const local = !session.machine;
+  const toggleRefs = () => {
+    if (refs) return setRefs(null);
+    setQ('');
+    core.worktree({ operation: 'list' }).then(
+      (r) => setRefs((r.worktrees ?? []).filter((w) => w.project === session.project && !w.missing)),
+      () => setRefs([]),
+    );
+  };
+  const choices = refs && [{ path: session.project, name: basename(session.project), tag: t('inspector.checkout') }, ...refs.map((w) => ({ path: w.path, name: listedName(w) || w.branch, tag: w.branch }))].filter((r) => !q || `${r.name} ${r.tag}`.toLowerCase().includes(q.toLowerCase()));
+  const go = (path: string) => {
+    setRefs(null);
+    if (path === session.cwd) return;
+    core.worktree({ operation: 'open', path }).then(
+      (r) => r.session && openSession(r.session.id),
+      (e: unknown) => setNote(String((e as Error)?.message ?? e)),
+    );
+  };
+  const n = pr ? /\/pull\/(\d+)$/.exec(pr)?.[1] : undefined;
+  return (
+    <div className="insp-git">
+      <button type="button" className="insp-line" disabled={!local} aria-expanded={!!refs} aria-label={t('inspector.selectRef')} onClick={toggleRefs}>
+        <Icon name="git-branch" size={14} />
+        <span className="insp-mono insp-cut insp-grow">{git?.branch ?? basename(session.cwd)}</span>
+        <Icon name="chevron-down" size={12} />
+      </button>
+      {choices && (
+        <div className="insp-pop" role="group" aria-label={t('inspector.selectRef')}>
+          <input {...PLAIN} className="insp-in" aria-label={t('inspector.searchRefs')} placeholder={t('inspector.searchRefs')} value={q} onChange={(e) => setQ(e.target.value)} />
+          {choices.map((r) => (
+            <button type="button" key={r.path} className="insp-item" aria-pressed={r.path === session.cwd} onClick={() => go(r.path)}>
+              <span className="insp-mono insp-cut insp-grow">{r.name}</span>
+              <span className="insp-tag">{r.tag}</span>
+            </button>
+          ))}
+          {!choices.length && <p className="insp-note">{t('inspector.noRefs')}</p>}
+        </div>
+      )}
+      {chip && (
+        <button type="button" className="insp-line insp-pr" data-state={chip.state} disabled={!pr} onClick={() => setPrOpen(true)}>
+          <span className="insp-mono">{n ? `#${n}` : t('chat.pr.prefix')}</span>
+          <span className="insp-grow insp-pr-st">{t(PR_WORD[chip.state] ?? 'chat.pr.open')}</span>
+        </button>
+      )}
+      {prOpen && pr && <PrView url={pr} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} onClose={() => setPrOpen(false)} />}
+      {local && (committing ? (
+        <CommitForm core={core} session={session.id} t={t} onCommitted={() => setCommitting(false)} onCancel={() => setCommitting(false)} />
+      ) : (
+        <button type="button" className="insp-line" disabled={!git?.files} onClick={() => setCommitting(true)}>
+          <Icon name="check" size={14} />
+          <span className="insp-grow">{t('gitActions.label.commit')}</span>
+        </button>
+      ))}
+      <button type="button" className="insp-line" onClick={() => openDiff()}>
+        <span className="insp-grow">
+          {t('inspector.changes')} {git?.dirty && <span className="insp-dim">{t('inspector.uncommitted')}</span>}
+        </span>
+        <span className="insp-add-n">+{git?.add ?? 0}</span>
+        <span className="insp-del-n">-{git?.del ?? 0}</span>
+      </button>
+      {note && (
+        <p className="insp-note" role="alert">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}

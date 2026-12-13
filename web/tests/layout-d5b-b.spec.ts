@@ -51,14 +51,14 @@ test('layout_b01_project_row_drop_target', async ({ app, core }) => {
   await expect(head(app, 'nunchiro')).not.toHaveAttribute('data-hot', /.*/);
   await startEdit(app);
   const row = head(app, 'nunchiro');
-  await drag(app, await lc(app, 'context'), row, { release: false });
+  await drag(app, await lc(app, 'inspector'), row, { release: false });
   await expect(row).toHaveAttribute('data-hot', '');
   expect(await pill(row)).toContain('Add as sub-view');
   await app.mouse.up();
   await expect(row).not.toHaveAttribute('data-hot', /.*/);
-  await expect(view(app, 'nunchiro', 'context').locator('.vh')).toContainText('Context');
-  await expect(toggle(app, 'nunchiro', 'context')).toHaveAttribute('aria-expanded', 'true');
-  await expect(toast(app)).toContainText('Context');
+  await expect(view(app, 'nunchiro', 'inspector').locator('.vh')).toContainText('Inspector');
+  await expect(toggle(app, 'nunchiro', 'inspector')).toHaveAttribute('aria-expanded', 'true');
+  await expect(toast(app)).toContainText('Inspector');
   await expect(toast(app).getByRole('button', { name: 'Undo' })).toBeVisible();
   // The Tree card over a row: no highlight, the drop is refused with a notice.
   const before = JSON.stringify(await stored(app));
@@ -106,8 +106,8 @@ test('layout_b02_tree_icon_picker', async ({ app, core }) => {
 test('layout_b03_subview_toggle_remove_undo', async ({ app, core }) => {
   await open(app, core);
   await startEdit(app);
-  await drag(app, await lc(app, 'context'), head(app, 'nunchiro'));
-  const t = toggle(app, 'nunchiro', 'context');
+  await drag(app, await lc(app, 'inspector'), head(app, 'nunchiro'));
+  const t = toggle(app, 'nunchiro', 'inspector');
   await t.click();
   await expect(t).toHaveAttribute('aria-expanded', 'false');
   await t.click();
@@ -118,15 +118,15 @@ test('layout_b03_subview_toggle_remove_undo', async ({ app, core }) => {
   await app.keyboard.press('Space');
   await expect(t).toHaveAttribute('aria-expanded', 'true');
   // ✕ shows in edit mode only.
-  const x = view(app, 'nunchiro', 'context').getByRole('button', { name: /^Remove Context view/ });
+  const x = view(app, 'nunchiro', 'inspector').getByRole('button', { name: /^Remove Inspector view/ });
   await expect(x).toBeVisible();
   await x.click();
-  await expect(view(app, 'nunchiro', 'context')).toHaveCount(0);
+  await expect(view(app, 'nunchiro', 'inspector')).toHaveCount(0);
   await toast(app).getByRole('button', { name: 'Undo' }).click();
-  await expect(view(app, 'nunchiro', 'context')).toBeVisible();
+  await expect(view(app, 'nunchiro', 'inspector')).toBeVisible();
   await app.locator('body').click({ position: { x: 5, y: 5 } });
   await app.keyboard.press('Meta+z'); // nest then ⌘Z removes it
-  await expect(view(app, 'nunchiro', 'context')).toHaveCount(0);
+  await expect(view(app, 'nunchiro', 'inspector')).toHaveCount(0);
   await drag(app, await lc(app, 'files'), head(app, 'nunchiro'));
   await expect(view(app, 'nunchiro', 'files')).toBeVisible();
   await app.keyboard.press('Meta+z');
@@ -137,16 +137,16 @@ test('layout_b03_subview_toggle_remove_undo', async ({ app, core }) => {
   await endEditAndCheckNoX(app);
 });
 async function endEditAndCheckNoX(app: Page) {
-  await drag(app, await lc(app, 'context'), head(app, 'nunchiro'));
+  await drag(app, await lc(app, 'inspector'), head(app, 'nunchiro'));
   await editBar(app).getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(view(app, 'nunchiro', 'context')).toBeVisible();
-  await expect(view(app, 'nunchiro', 'context').getByRole('button', { name: /^Remove/ })).toBeHidden();
+  await expect(view(app, 'nunchiro', 'inspector')).toBeVisible();
+  await expect(view(app, 'nunchiro', 'inspector').getByRole('button', { name: /^Remove/ })).toBeHidden();
 }
 
 test('layout_b04_subview_scoped_to_project', async ({ app, core }) => {
   const { nun, kuv } = await open(app, core);
   await startEdit(app);
-  for (const [name, k] of [['lumen', 'files'], ['lumen', 'search'], ['lumen', 'board'], ['lumen', 'context'], ['nunchiro', 'files'], ['nunchiro', 'context'], ['nunchiro', 'board']]) await drag(app, await lc(app, k), head(app, name));
+  for (const [name, k] of [['lumen', 'files'], ['lumen', 'search'], ['lumen', 'board'], ['lumen', 'inspector'], ['nunchiro', 'files'], ['nunchiro', 'inspector'], ['nunchiro', 'board']]) await drag(app, await lc(app, k), head(app, name));
   await expect(view(app, 'lumen', 'files').locator('.files .r[title]')).toHaveAttribute('title', new RegExp(`${kuv}$`));
   await expect(view(app, 'nunchiro', 'files').locator('.files .r[title]')).toHaveAttribute('title', new RegExp(`${nun}$`));
   const q = view(app, 'lumen', 'search').getByRole('searchbox');
@@ -168,23 +168,23 @@ test('layout_b05_subviews_below_sessions', async ({ app, core }) => {
   openQuiet(core, 'lumen');
   await openWindow(app);
   await startEdit(app);
-  await drag(app, await lc(app, 'context'), head(app, 'lumen'));
+  await drag(app, await lc(app, 'inspector'), head(app, 'lumen'));
   fs.writeFileSync(path.join(p, 'go'), ''); // the agent asks: a your-turn row
   const g = grp(app, 'lumen');
   await expect(g.locator('.q')).toHaveCount(1, { timeout: 15_000 });
   const rows = await g.locator('.row.wt2').last().boundingBox();
   const ask = await g.locator('.q').first().boundingBox();
-  const v = await view(app, 'lumen', 'context').boundingBox();
+  const v = await view(app, 'lumen', 'inspector').boundingBox();
   expect(v!.y).toBeGreaterThanOrEqual(rows!.y + rows!.height - 1);
   expect(ask!.y + ask!.height).toBeLessThanOrEqual(v!.y + 1); // the your-turn row stays above the sub-views
   // Collapsing the project hides its sub-views; the your-turn row stays.
   await app.mouse.move(900, 400);
   await g.getByRole('button', { name: 'Collapse lumen' }).click();
-  await expect(view(app, 'lumen', 'context')).toHaveCount(0);
+  await expect(view(app, 'lumen', 'inspector')).toHaveCount(0);
   await expect(g.locator('.q')).toHaveCount(1);
-  expect(await nestOf(app)).toEqual({ [p]: ['context'] }); // hidden, not removed
+  expect(await nestOf(app)).toEqual({ [p]: ['inspector'] }); // hidden, not removed
   await g.getByRole('button', { name: 'Expand lumen' }).click();
-  await expect(view(app, 'lumen', 'context')).toBeVisible();
+  await expect(view(app, 'lumen', 'inspector')).toBeVisible();
 });
 
 test('layout_b05_subview_stays_in_sight_after_reload: no quiet line folds it away, the nest is kept', async ({ app, core }) => {
@@ -194,15 +194,15 @@ test('layout_b05_subview_stays_in_sight_after_reload: no quiet line folds it awa
   openQuiet(core, 'nunchiro', 'lumen', '');
   await openWindow(app);
   await startEdit(app);
-  await drag(app, await lc(app, 'context'), head(app, 'nunchiro'));
-  await expect(view(app, 'nunchiro', 'context')).toBeVisible();
+  await drag(app, await lc(app, 'inspector'), head(app, 'nunchiro'));
+  await expect(view(app, 'nunchiro', 'inspector')).toBeVisible();
   await endEditAndReload(app, core);
   // Since f6568f12 (ticket 370 item 361) no project folds under an Other projects line, so the quiet keys fold nothing:
   // after the reload the project and its one sub-view are in sight again, and the nest is kept.
   await expect(head(app, 'nunchiro')).toBeVisible();
   await expect(app.locator('.sbar .tree .view')).toHaveCount(1);
-  await expect(view(app, 'nunchiro', 'context')).toBeVisible();
-  expect(await nestOf(app)).toEqual({ [nun]: ['context'] });
+  await expect(view(app, 'nunchiro', 'inspector')).toBeVisible();
+  expect(await nestOf(app)).toEqual({ [nun]: ['inspector'] });
 });
 async function endEditAndReload(app: Page, core: Core) {
   await editBar(app).getByRole('button', { name: 'Done', exact: true }).click();
@@ -233,14 +233,14 @@ test('layout_b07_nest_persistence_presets', async ({ app, core }) => {
   const errors = pageErrors(app);
   expect(builtIn('Default')!.bars.nest).toEqual({});
   await startEdit(app);
-  await drag(app, await lc(app, 'context'), head(app, 'lumen'));
-  await toggle(app, 'lumen', 'context').click(); // closed
+  await drag(app, await lc(app, 'inspector'), head(app, 'lumen'));
+  await toggle(app, 'lumen', 'inspector').click(); // closed
   await expect(editBar(app).getByRole('button', { name: /^Presets/ })).toContainText('Default ●'); // dirty mark after a nest
   await editBar(app).getByRole('button', { name: 'Done', exact: true }).click();
   await app.reload();
-  await expect(view(app, 'lumen', 'context')).toBeVisible();
-  await expect(toggle(app, 'lumen', 'context')).toHaveAttribute('aria-expanded', 'false');
-  expect((await stored(app)).bars.open).toEqual({ [`${kuv}::context`]: false });
+  await expect(view(app, 'lumen', 'inspector')).toBeVisible();
+  await expect(toggle(app, 'lumen', 'inspector')).toHaveAttribute('aria-expanded', 'false');
+  expect((await stored(app)).bars.open).toEqual({ [`${kuv}::inspector`]: false });
   // Presets carry the nest.
   await startEdit(app);
   const presets = editBar(app).getByRole('button', { name: /^Presets/ });
@@ -250,17 +250,17 @@ test('layout_b07_nest_persistence_presets', async ({ app, core }) => {
   await app.keyboard.press('Enter');
   await presets.click();
   await app.getByRole('menuitemradio', { name: /^Default/ }).click();
-  await expect(view(app, 'lumen', 'context')).toHaveCount(0);
+  await expect(view(app, 'lumen', 'inspector')).toHaveCount(0);
   await presets.click();
   await app.getByRole('menuitemradio', { name: /^Nested/ }).click();
-  await expect(view(app, 'lumen', 'context')).toBeVisible();
+  await expect(view(app, 'lumen', 'inspector')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test('layout_b07_garbage_nest_falls_back', async ({ app, core }) => {
   seed(core);
   const errors = pageErrors(app);
-  const bars = { ...defaultBars(), nest: { '/x': 'context', '/y': [3] }, open: [1] };
+  const bars = { ...defaultBars(), nest: { '/x': 'inspector', '/y': [3] }, open: [1] };
   await app.addInitScript(([k, v]) => localStorage.setItem(k as string, JSON.stringify(v)), [KEY, { bars }] as const);
   await openWindow(app);
   expect((await stored(app)).bars.nest).toEqual({});
@@ -338,7 +338,7 @@ test('layout_b08_axe_keyboard_nest', async ({ app, core }) => {
   await icon(app, 'left', 'Tree').click();
   await drag(app, await lc(app, 'board'), head(app, 'nunchiro'));
   await expect(view(app, 'nunchiro', 'board')).toBeVisible();
-  await drag(app, await lc(app, 'context'), icon(app, 'left', 'Tree'));
+  await drag(app, await lc(app, 'inspector'), icon(app, 'left', 'Tree'));
   await expect(picker(app)).toBeVisible();
   for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme });
@@ -353,14 +353,14 @@ test('layout_b09_owner_path: two views under one project and one under another (
   const errors = pageErrors(app);
   await startEdit(app);
   await drag(app, await lc(app, 'files'), head(app, 'nunchiro'));
-  await drag(app, await lc(app, 'context'), head(app, 'nunchiro'));
+  await drag(app, await lc(app, 'inspector'), head(app, 'nunchiro'));
   await drag(app, await lc(app, 'board'), icon(app, 'left', 'Tree'));
   await picker(app).getByRole('button', { name: 'lumen' }).click();
-  expect(await nestOf(app)).toEqual({ [nun]: ['files', 'context'], [kuv]: ['board'] });
+  expect(await nestOf(app)).toEqual({ [nun]: ['files', 'inspector'], [kuv]: ['board'] });
   // Both nunchiro views are open at once, each drawing its own content; folding one leaves the other.
   const both = async () => {
     await expect(toggle(app, 'nunchiro', 'files')).toHaveAttribute('aria-expanded', 'true');
-    await expect(toggle(app, 'nunchiro', 'context')).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle(app, 'nunchiro', 'inspector')).toHaveAttribute('aria-expanded', 'true');
     await expect(view(app, 'nunchiro', 'files').locator('.files .r[title]').first()).toHaveAttribute('title', new RegExp(`${nun}$`));
     await expect(view(app, 'nunchiro', 'files')).toContainText('only-nunchiro.txt');
     await expect(view(app, 'lumen', 'board').locator('.bcard .btt')).toHaveText(['backtest']);
@@ -373,11 +373,11 @@ test('layout_b09_owner_path: two views under one project and one under another (
   await both();
   // ✕ (edit mode only) removes one view; the removal survives a reload too.
   await startEdit(app);
-  await view(app, 'nunchiro', 'context').getByRole('button', { name: /^Remove Context view/ }).click();
-  await expect(view(app, 'nunchiro', 'context')).toHaveCount(0);
+  await view(app, 'nunchiro', 'inspector').getByRole('button', { name: /^Remove Inspector view/ }).click();
+  await expect(view(app, 'nunchiro', 'inspector')).toHaveCount(0);
   await endEditAndReload(app, core);
   await expect(view(app, 'nunchiro', 'files').locator('.files .r[title]').first()).toBeVisible();
-  await expect(view(app, 'nunchiro', 'context')).toHaveCount(0);
+  await expect(view(app, 'nunchiro', 'inspector')).toHaveCount(0);
   await expect(view(app, 'lumen', 'board')).toBeVisible();
   expect(await nestOf(app)).toEqual({ [nun]: ['files'], [kuv]: ['board'] });
   expect(errors).toEqual([]);

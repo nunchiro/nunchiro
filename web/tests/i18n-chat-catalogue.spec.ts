@@ -103,6 +103,7 @@ const BEFORE: Record<string, string> = {
   'composer.commands': 'Commands and skills',
   'composer.mention': 'Mention a file',
   'composer.files': 'Files',
+  'composer.filesAndApps': 'Files & apps',
   'composer.none': 'No match',
   'composer.hint.projectCommand': 'Project command',
   'composer.hint.projectSkill': 'Project skill',

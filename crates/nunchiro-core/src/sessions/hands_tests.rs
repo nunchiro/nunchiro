@@ -2095,6 +2095,7 @@ fn stuck_verb_does_not_block_kill_switch() {
     assert!(matches!(lease_req, HandsReply::LeaseRequested { .. }));
 
     let b_helper = broker::for_home(&home.0);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (dequeued_tx, dequeued_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let helper = std::thread::spawn(move || {
@@ -2104,12 +2105,14 @@ fn stuck_verb_does_not_block_kill_switch() {
             Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
             Duration::from_millis(5),
         );
+        ready_tx.send(()).unwrap();
         let job = poll_v2_job(&b_helper);
         assert_eq!(job.op, "hands_verb");
         dequeued_tx.send(job.id).unwrap();
         // Simulate a completely hung AX worker thread until test releases us.
         let _ = release_rx.recv_timeout(Duration::from_secs(5));
     });
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
     let home_verb = home.0.clone();
     let sessions_verb = sessions.clone();

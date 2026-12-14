@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -80,7 +79,7 @@ impl StageOps {
 }
 
 fn ditto_copy(src: &Path, dst: &Path) -> Result<(), String> {
-    let out = Command::new("/usr/bin/ditto")
+    let out = crate::process::command("/usr/bin/ditto")
         .arg(src)
         .arg(dst)
         .env_clear()
@@ -98,7 +97,7 @@ fn ditto_copy(src: &Path, dst: &Path) -> Result<(), String> {
 
 fn codesign_verify_strict(bundle: &Path, pinned_requirement: &str) -> Result<(), String> {
     let req_arg = format!("={pinned_requirement}");
-    let out = Command::new("/usr/bin/codesign")
+    let out = crate::process::command("/usr/bin/codesign")
         .args(["--verify", "--deep", "--strict", "-R", &req_arg])
         .arg(bundle)
         .env_clear()
@@ -276,7 +275,7 @@ pub fn stage_and_launch_headless(
     let ops = StageOps::system_for_policy(&policy)?;
     stage_bundle_with(src_bundle, &dest, &ops)?;
     let cmd = build_headless_launch_command(&dest);
-    let out = Command::new(&cmd.program)
+    let out = crate::process::command(&cmd.program)
         .args(&cmd.args)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")

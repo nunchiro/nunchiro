@@ -67,23 +67,26 @@ pub struct StagedCard {
     pub reused: bool,
 }
 
-/// Bridge between `hands::handle_request` and the core's `Sessions` Outbox queue.
-pub trait OutboxBridge {
+/// Registry-locked transaction handle for atomic Outbox card + `EffectStore` staging.
+pub trait OutboxStageTx {
     fn stage_card(
-        &self,
+        &mut self,
         op: &str,
         args: &Value,
         source: Option<&str>,
         effect_id: &str,
     ) -> Result<StagedCard, String>;
-    fn rollback_card(&self, card_id: &str);
-    fn spend_card(
+    fn rollback_card(&mut self, card_id: &str);
+    fn purge_dead_cards(&mut self);
+}
+
+/// Bridge between `hands::handle_request` and the core's `Sessions` Outbox queue.
+pub trait OutboxBridge {
+    fn with_stage_tx<T>(
         &self,
-        effect_id: &str,
-        op: &str,
-        args_hash: &str,
-        now_ms: u64,
-    ) -> Result<String, String>;
+        f: impl FnOnce(&mut dyn OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String>;
+    fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String>;
 }
 
 /// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
@@ -244,6 +247,29 @@ pub fn execute_staged_effect(
     now_ms: u64,
     wait: Duration,
 ) -> Result<Value, String> {
+    execute_staged_effect_inner(
+        home,
+        effect_id,
+        op,
+        args,
+        binding_hash,
+        epoch,
+        Some(now_ms),
+        wait,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_staged_effect_inner(
+    home: &Path,
+    effect_id: &str,
+    op: &str,
+    args: &Value,
+    binding_hash: &str,
+    epoch: u64,
+    explicit_now: Option<u64>,
+    wait: Duration,
+) -> Result<Value, String> {
     if !crate::outbox::is_helper_op(op) {
         return Err(
             HandsRefusalCode::UnsupportedOp.format(&format!("not a Layer 1 write op: {op}"))
@@ -255,12 +281,13 @@ pub fn execute_staged_effect(
     }
     let args_hash = crate::approval::outward_call_hash(op, args);
     let permit = EffectStore::with_lock(home, |store| {
-        let _ = store.tick(now_ms)?;
+        let claim_ms = explicit_now.unwrap_or_else(crate::queue::now_ms);
+        let _ = store.tick(claim_ms)?;
         let permit = store
-            .claim_for_dispatch(effect_id, binding_hash, epoch, now_ms)
+            .claim_for_dispatch(effect_id, binding_hash, epoch, claim_ms)
             .map_err(|e| HandsRefusalCode::EffectBlocked.format(&e))?;
         if permit.op != op || permit.args_hash != args_hash {
-            let _ = store.finish_refused(effect_id, now_ms, "op_or_args_mismatch");
+            let _ = store.finish_refused(effect_id, claim_ms, "op_or_args_mismatch");
             return Err(
                 HandsRefusalCode::EffectBlocked.format("staged effect op/args mismatch; refused")
             );
@@ -272,15 +299,14 @@ pub fn execute_staged_effect(
     // Off-lock helper I/O (`Executing` is already durable on disk; lock released above).
     stage::ensure_helper_running(home);
     let (started, outcome) = broker::for_home(home).run_detailed(op, args.clone(), wait);
-    let finish_ms = crate::queue::now_ms().max(now_ms);
-    finish_effect_outcome(home, effect_id, op, args, started, outcome, finish_ms)
+    finish_effect_outcome(home, effect_id, op, args, started, outcome, explicit_now)
 }
 
 fn is_post_start_shortcut_failure(op: &str, err: &str) -> bool {
     op == "shortcut_run"
-        && (err.contains("shortcut_run_ambiguous")
-            || err.contains("shortcut_run: timed out")
-            || err.contains("shortcut_run failed (exit "))
+        && (err.starts_with("shortcut_run_ambiguous")
+            || err.starts_with("shortcut_run: timed out")
+            || err.starts_with("shortcut_run failed (exit "))
 }
 
 fn finish_effect_outcome(
@@ -290,43 +316,46 @@ fn finish_effect_outcome(
     args: &Value,
     started: bool,
     outcome: Result<Value, String>,
-    finish_ms: u64,
+    min_finish_ms: Option<u64>,
 ) -> Result<Value, String> {
+    let sample_now =
+        || min_finish_ms.map_or_else(crate::queue::now_ms, |m| crate::queue::now_ms().max(m));
     match outcome {
         Ok(val) => {
-            EffectStore::with_lock(home, |store| store.finish_applied(effect_id, finish_ms))?;
+            EffectStore::with_lock(home, |store| store.finish_applied(effect_id, sample_now()))?;
             Ok(val)
         }
         Err(err) => {
-            if op == "shortcut_run" && err.contains("shortcut_hash_mismatch") {
-                revoke_shortcut_from_helper(home, args, finish_ms);
-                EffectStore::with_lock(home, |store| {
-                    store.finish_refused(effect_id, finish_ms, "shortcut_hash_mismatch")
-                })?;
-                return Err(HandsRefusalCode::ShortcutRevoked.format(&err));
-            }
             if started && err == broker::MAY_HAVE_RUN {
                 EffectStore::with_lock(home, |store| {
-                    store.finish_unknown(effect_id, finish_ms, "helper_timeout_after_dispatch")
+                    store.finish_unknown(effect_id, sample_now(), "helper_timeout_after_dispatch")
                 })?;
                 return Err(HandsRefusalCode::EffectBlocked.format(&err));
             }
             if started && is_post_start_shortcut_failure(op, &err) {
                 EffectStore::with_lock(home, |store| {
-                    store.finish_unknown(effect_id, finish_ms, &err)
+                    store.finish_unknown(effect_id, sample_now(), &err)
                 })?;
                 return Err(HandsRefusalCode::EffectBlocked.format(&err));
             }
+            if op == "shortcut_run" && err.contains("shortcut_hash_mismatch") {
+                revoke_shortcut_from_helper(home, args);
+                EffectStore::with_lock(home, |store| {
+                    store.finish_refused(effect_id, sample_now(), "shortcut_hash_mismatch")
+                })?;
+                return Err(HandsRefusalCode::ShortcutRevoked.format(&err));
+            }
             EffectStore::with_lock(home, |store| {
-                store.finish_refused(effect_id, finish_ms, &err)
+                store.finish_refused(effect_id, sample_now(), &err)
             })?;
             Err(err)
         }
     }
 }
 
-fn revoke_shortcut_from_helper(home: &Path, args: &Value, now_ms: u64) {
+fn revoke_shortcut_from_helper(home: &Path, args: &Value) {
     let _ = shortcuts::ShortcutStore::with_lock(home, |sc| {
+        let now_ms = crate::queue::now_ms();
         if let Some(id) = args.get("identifier").and_then(Value::as_str) {
             let _ = sc.revoke(id, "content_changed", now_ms);
         }
@@ -337,7 +366,7 @@ fn revoke_shortcut_from_helper(home: &Path, args: &Value, now_ms: u64) {
     });
 }
 
-fn sync_shortcut_list_hashes(home: &Path, data: &Value, now_ms: u64) {
+fn sync_shortcut_list_hashes(home: &Path, data: &Value) {
     let Some(rows) = data.get("shortcuts").and_then(Value::as_array) else {
         return;
     };
@@ -355,16 +384,18 @@ fn sync_shortcut_list_hashes(home: &Path, data: &Value, now_ms: u64) {
     }
     if !live.is_empty() {
         let _ = shortcuts::ShortcutStore::with_lock(home, |store| {
-            store.sync_live_hashes(&live, now_ms).map(|_| ())
+            store
+                .sync_live_hashes(&live, crate::queue::now_ms())
+                .map(|_| ())
         });
     }
 }
 
-fn run_bridge_read(home: &Path, op: &str, args: Value, now_ms: u64) -> Result<HandsReply, String> {
+fn run_bridge_read(home: &Path, op: &str, args: Value) -> Result<HandsReply, String> {
     stage::ensure_helper_running(home);
     let data = broker::for_home(home).run(op, args, broker::BRIDGE_WAIT)?;
     if op == "shortcut_list" {
-        sync_shortcut_list_hashes(home, &data, now_ms);
+        sync_shortcut_list_hashes(home, &data);
     }
     Ok(HandsReply::BridgeResult {
         op: op.to_string(),
@@ -378,7 +409,6 @@ fn handle_bridge_stage(
     op: String,
     args: Value,
     source: Option<String>,
-    now_ms: u64,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     check_bridge_caller(caller)?;
@@ -393,33 +423,34 @@ fn handle_bridge_stage(
     }
     let args_hash = crate::approval::outward_call_hash(&op, &args);
     let candidate_id = format!("eff-{}", crate::store::new_id()?);
-    let mut staged_card = outbox.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
-    if staged_card.reused {
-        let expected_bind =
-            effect_binding_hash(caller.caller_key(), &staged_card.card_id, &op, &args_hash);
-        let reused_status = EffectStore::with_lock(home, |store| {
-            let _ = store.tick(now_ms);
-            Ok(store
-                .get(&staged_card.effect_id)
-                .map(|r| (r.state.is_live(), r.binding_hash == expected_bind)))
-        })?;
-        match reused_status {
-            Some((true, true)) => {}
-            Some((true, false)) => {
-                return Err(HandsRefusalCode::EffectBlocked
-                    .format("reused Outbox card belongs to another caller"));
-            }
-            _ => {
-                outbox.rollback_card(&staged_card.card_id);
-                staged_card = outbox.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
-                if staged_card.reused {
+    let staged_card = outbox.with_stage_tx(|tx| {
+        let mut staged_card = tx.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
+        if staged_card.reused {
+            let expected_bind =
+                effect_binding_hash(caller.caller_key(), &staged_card.card_id, &op, &args_hash);
+            let reused_status = EffectStore::with_lock(home, |store| {
+                let _ = store.tick(crate::queue::now_ms());
+                Ok(store
+                    .get(&staged_card.effect_id)
+                    .map(|r| (r.state.is_live(), r.binding_hash == expected_bind)))
+            })?;
+            match reused_status {
+                Some((true, true)) => return Ok(staged_card),
+                Some((true, false)) => {
                     return Err(HandsRefusalCode::EffectBlocked
-                        .format("unable to replace stale Outbox card"));
+                        .format("reused Outbox card belongs to another caller"));
+                }
+                _ => {
+                    tx.rollback_card(&staged_card.card_id);
+                    tx.purge_dead_cards();
+                    staged_card = tx.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
+                    if staged_card.reused {
+                        return Err(HandsRefusalCode::EffectBlocked
+                            .format("unable to replace stale Outbox card"));
+                    }
                 }
             }
         }
-    }
-    if !staged_card.reused {
         let binding_hash =
             effect_binding_hash(caller.caller_key(), &staged_card.card_id, &op, &args_hash);
         let res = EffectStore::with_lock(home, |store| {
@@ -430,14 +461,16 @@ fn handle_bridge_stage(
                 args_hash.clone(),
                 binding_hash,
                 caller.binding_epoch.max(1),
-                now_ms,
+                crate::queue::now_ms(),
             )
         });
         if let Err(e) = res {
-            outbox.rollback_card(&staged_card.card_id);
+            tx.rollback_card(&staged_card.card_id);
+            tx.purge_dead_cards();
             return Err(e);
         }
-    }
+        Ok(staged_card)
+    })?;
     Ok(HandsReply::BridgeStaged {
         card_id: staged_card.card_id,
         effect_id: staged_card.effect_id,
@@ -450,12 +483,11 @@ fn handle_bridge_write(
     home: &Path,
     caller: &HandsCaller,
     req: HandsReq,
-    now_ms: u64,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     match req {
         HandsReq::BridgeStage { op, args, source } => {
-            handle_bridge_stage(home, caller, op, args, source, now_ms, outbox)
+            handle_bridge_stage(home, caller, op, args, source, outbox)
         }
         HandsReq::BridgeExecute {
             effect_id,
@@ -472,16 +504,16 @@ fn handle_bridge_write(
                 shortcut_preflight(home, &args)?;
             }
             let args_hash = crate::approval::outward_call_hash(&op, &args);
-            let card_id = outbox.spend_card(&effect_id, &op, &args_hash, now_ms)?;
+            let card_id = outbox.spend_card(&effect_id, &op, &args_hash)?;
             let binding_hash = effect_binding_hash(caller.caller_key(), &card_id, &op, &args_hash);
-            let data = execute_staged_effect(
+            let data = execute_staged_effect_inner(
                 home,
                 &effect_id,
                 &op,
                 &args,
                 &binding_hash,
                 caller.binding_epoch.max(1),
-                now_ms,
+                None,
                 broker::BRIDGE_WRITE_WAIT,
             )?;
             Ok(HandsReply::BridgeResult { op, data })
@@ -494,7 +526,7 @@ fn handle_bridge_write(
                 ReconcileOutcome::Refused
             };
             EffectStore::with_lock(home, |store| {
-                store.reconcile_unknown(&effect_id, outcome, now_ms)
+                store.reconcile_unknown(&effect_id, outcome, crate::queue::now_ms())
             })?;
             Ok(HandsReply::Ack)
         }
@@ -504,14 +536,16 @@ fn handle_bridge_write(
         } => {
             check_owner_not_under_holder(caller)?;
             shortcuts::ShortcutStore::with_lock(home, |store| {
-                store.allow(&name, &content_sha256, now_ms)
+                store.allow(&name, &content_sha256, crate::queue::now_ms())
             })?;
             Ok(HandsReply::Ack)
         }
         HandsReq::ShortcutRevoke { name } => {
             check_owner_not_under_holder(caller)?;
             shortcuts::ShortcutStore::with_lock(home, |store| {
-                store.revoke(&name, "owner_revoked", now_ms).map(|_| ())
+                store
+                    .revoke(&name, "owner_revoked", crate::queue::now_ms())
+                    .map(|_| ())
             })?;
             Ok(HandsReply::Ack)
         }
@@ -534,7 +568,6 @@ fn handle_bridge_op(
     home: &Path,
     caller: &HandsCaller,
     req: HandsReq,
-    now_ms: u64,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     match req {
@@ -544,7 +577,6 @@ fn handle_bridge_op(
                 home,
                 "calendar_list",
                 json!({"from": from, "to": to, "calendar": calendar}),
-                now_ms,
             )
         }
         HandsReq::CalendarGet { event_id, calendar } => {
@@ -553,7 +585,6 @@ fn handle_bridge_op(
                 home,
                 "calendar_get",
                 json!({"event_id": event_id, "calendar": calendar}),
-                now_ms,
             )
         }
         HandsReq::RemindersList {
@@ -565,7 +596,6 @@ fn handle_bridge_op(
                 home,
                 "reminders_list",
                 json!({"list": list, "include_completed": include_completed}),
-                now_ms,
             )
         }
         HandsReq::NotesSearch { query, limit } => {
@@ -574,18 +604,17 @@ fn handle_bridge_op(
                 home,
                 "notes_search",
                 json!({"query": query, "limit": limit}),
-                now_ms,
             )
         }
         HandsReq::NotesRead { note_id } => {
             check_bridge_caller(caller)?;
-            run_bridge_read(home, "notes_read", json!({"note_id": note_id}), now_ms)
+            run_bridge_read(home, "notes_read", json!({"note_id": note_id}))
         }
         HandsReq::ShortcutList => {
             check_bridge_caller(caller)?;
-            run_bridge_read(home, "shortcut_list", json!({}), now_ms)
+            run_bridge_read(home, "shortcut_list", json!({}))
         }
-        other => handle_bridge_write(home, caller, other, now_ms, outbox),
+        other => handle_bridge_write(home, caller, other, outbox),
     }
 }
 
@@ -596,7 +625,6 @@ pub fn handle_request(
     req: HandsReq,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
-    let now_ms = crate::queue::now_ms();
     match req {
         HandsReq::Ping => {
             check_owner_not_under_holder(caller)?;
@@ -666,6 +694,10 @@ pub fn handle_request(
             broker::for_home(home).done(id, outcome)?;
             Ok(HandsReply::Ack)
         }
-        other => handle_bridge_op(home, caller, other, now_ms, outbox),
+        other => handle_bridge_op(home, caller, other, outbox),
     }
 }
+
+#[cfg(test)]
+#[path = "hands_tests.rs"]
+mod tests;

@@ -791,7 +791,9 @@ impl Queue {
                 q.disk.owner.retain(|i| !ids.contains(&i.id));
                 Ok(())
             })?;
-            sync_expired_outward_effects(&self.home, &gone, now);
+            if sync_expired_outward_effects(&self.home, &gone, now) {
+                let _ = self.purge_dead_effect_cards();
+            }
         }
         Ok(gone)
     }
@@ -862,7 +864,9 @@ impl Queue {
                 });
             }
         }
-        sync_ripe_outward_effects(&self.home, &gone, now);
+        if sync_ripe_outward_effects(&self.home, &gone, now) {
+            let _ = self.purge_dead_effect_cards();
+        }
         Ok(gone)
     }
     /// Ticket 1002 lane 2: spends, in one step, the approved card whose call is exactly `tool` with `hash` and that
@@ -911,7 +915,9 @@ impl Queue {
             .into_iter()
             .partition(|a| now >= a.until);
         self.outbox_approved = kept;
-        sync_lapsed_outward_effects(&self.home, &gone, now);
+        if sync_lapsed_outward_effects(&self.home, &gone, now) {
+            let _ = self.purge_dead_effect_cards();
+        }
         gone
     }
     /// Returns `true` when any queued or approved Outbox card carries a linked `effect_id`.
@@ -942,6 +948,27 @@ impl Queue {
                     .collect())
             })
             .unwrap_or_default();
+        self.purge_effect_cards_not_in(&live)
+    }
+    /// Ticks `EffectStore` using wall time sampled inside the effect lock, then drops any queued
+    /// or approved `OwnerAsk::Outward` card whose linked `effect_id` is no longer live.
+    pub fn tick_and_purge_effect_cards(&mut self) -> Result<usize, String> {
+        if !self.has_linked_outward_cards() {
+            return Ok(0);
+        }
+        let live: BTreeSet<String> =
+            crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
+                let _ = s.tick(now_ms());
+                Ok(s.records()
+                    .iter()
+                    .filter(|r| r.state.is_live())
+                    .map(|r| r.id.clone())
+                    .collect())
+            })
+            .unwrap_or_default();
+        self.purge_effect_cards_not_in(&live)
+    }
+    fn purge_effect_cards_not_in(&mut self, live: &BTreeSet<String>) -> Result<usize, String> {
         self.outbox_approved
             .retain(|a| a.effect_id.as_deref().is_none_or(|eid| live.contains(eid)));
         let dead_ids: BTreeSet<String> = self
@@ -995,7 +1022,7 @@ impl Queue {
     }
 }
 
-fn sync_ripe_outward_effects(home: &Path, ripe: &[Decision], now: u64) {
+fn sync_ripe_outward_effects(home: &Path, ripe: &[Decision], now: u64) -> bool {
     let has_effect = ripe.iter().any(|i| {
         matches!(
             &i.owner,
@@ -1005,29 +1032,39 @@ fn sync_ripe_outward_effects(home: &Path, ripe: &[Decision], now: u64) {
             })
         )
     });
-    if has_effect {
-        let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| s.tick(now).map(|_| ()));
+    if !has_effect {
+        return false;
     }
+    crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let eff_now = now.max(now_ms());
+        let changed = s.tick(eff_now)?;
+        Ok(changed.iter().any(|id| !s.is_live(id)))
+    })
+    .unwrap_or(true)
 }
 
-fn sync_lapsed_outward_effects(home: &Path, lapsed: &[Approved], now: u64) {
+fn sync_lapsed_outward_effects(home: &Path, lapsed: &[Approved], now: u64) -> bool {
     let ids: Vec<&str> = lapsed
         .iter()
         .filter_map(|a| a.effect_id.as_deref())
         .collect();
     if ids.is_empty() {
-        return;
+        return false;
     }
-    let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
-        let _ = s.tick(now);
+    crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let eff_now = now.max(now_ms());
+        let mut any_died = s.tick(eff_now)?.iter().any(|id| !s.is_live(id));
         for eid in &ids {
-            let _ = s.refuse(eid, now, "lapsed");
+            if s.refuse(eid, eff_now, "lapsed").is_err() {
+                any_died = true;
+            }
         }
-        Ok(())
-    });
+        Ok(any_died)
+    })
+    .unwrap_or(true)
 }
 
-fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) {
+fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) -> bool {
     let ids: Vec<&str> = gone
         .iter()
         .filter_map(|i| match &i.owner {
@@ -1036,13 +1073,17 @@ fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) {
         })
         .collect();
     if ids.is_empty() {
-        return;
+        return false;
     }
-    let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
-        let _ = s.tick(now);
+    crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let eff_now = now.max(now_ms());
+        let mut any_died = s.tick(eff_now)?.iter().any(|id| !s.is_live(id));
         for eid in &ids {
-            let _ = s.refuse(eid, now, "expired");
+            if s.refuse(eid, eff_now, "expired").is_err() {
+                any_died = true;
+            }
         }
-        Ok(())
-    });
+        Ok(any_died)
+    })
+    .unwrap_or(true)
 }

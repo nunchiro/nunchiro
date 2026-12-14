@@ -1239,9 +1239,10 @@ struct OutwardItem<'a> {
     effect_id: Option<&'a str>,
 }
 
-fn effect_refuse_best_effort(home: &std::path::Path, effect_id: Option<&str>, now: u64, why: &str) {
+fn effect_refuse_best_effort(home: &std::path::Path, effect_id: Option<&str>, why: &str) {
     if let Some(eid) = effect_id {
         let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
+            let now = queue::now_ms();
             let _ = s.tick(now);
             let _ = s.refuse(eid, now, why);
             Ok(())
@@ -1286,15 +1287,32 @@ impl Sessions {
         )
     }
 
-    fn transition_outward_effect(
+    fn transition_outward_effect<T>(
         &mut self,
-        f: impl FnOnce(&mut crate::outbox::effect::EffectStore) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if let Err(e) = crate::outbox::effect::EffectStore::with_lock(&self.home, f) {
-            let _ = self.queue.purge_dead_effect_cards();
-            return Err(e);
+        f: impl FnOnce(&mut crate::outbox::effect::EffectStore) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match crate::outbox::effect::EffectStore::with_lock(&self.home, f) {
+            Ok(val) => Ok(val),
+            Err(e) => {
+                let _ = self.queue.purge_dead_effect_cards();
+                Err(e)
+            }
         }
-        Ok(())
+    }
+
+    fn approve_outward_effect(
+        &mut self,
+        effect_id: Option<&str>,
+        fallback_now: u64,
+    ) -> Result<u64, String> {
+        let Some(eid) = effect_id else {
+            return Ok(fallback_now);
+        };
+        self.transition_outward_effect(|s| {
+            let t = queue::now_ms();
+            s.approve(eid, t)?;
+            Ok(t)
+        })
     }
 
     fn answer_outward(&mut self, card: OutwardItem<'_>, answer: queue::Answer) -> Response {
@@ -1310,7 +1328,9 @@ impl Sessions {
             return match answer {
                 queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
                     if let Some(eid) = card.effect_id {
-                        self.transition_outward_effect(|s| s.refuse(eid, now, "undone"))?;
+                        self.transition_outward_effect(|s| {
+                            s.refuse(eid, queue::now_ms(), "undone")
+                        })?;
                         self.queue.outbox_yes(card.id, None);
                         self.queue.answer_owner(|i| i.id == card.id)?;
                     } else {
@@ -1324,7 +1344,7 @@ impl Sessions {
         match answer {
             queue::Answer::AllowOnce => {
                 if now.saturating_sub(card.observed_at) >= crate::outbox::EXPIRE_MS {
-                    effect_refuse_best_effort(&self.home, card.effect_id, now, "expired");
+                    effect_refuse_best_effort(&self.home, card.effect_id, "expired");
                     self.queue.answer_owner(|i| i.id == card.id)?;
                     self.outbox_note(
                         format!(
@@ -1343,14 +1363,12 @@ impl Sessions {
                             .into(),
                     );
                 }
-                if let Some(eid) = card.effect_id {
-                    self.transition_outward_effect(|s| s.approve(eid, now))?;
-                }
-                self.queue.outbox_yes(card.id, Some(now));
+                let yes_at = self.approve_outward_effect(card.effect_id, now)?;
+                self.queue.outbox_yes(card.id, Some(yes_at));
                 Ok(Reply::Ack)
             }
             queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
-                effect_refuse_best_effort(&self.home, card.effect_id, now, "owner_denied");
+                effect_refuse_best_effort(&self.home, card.effect_id, "owner_denied");
                 self.queue.answer_owner(|i| i.id == card.id)?;
                 self.outbox_note(
                     format!("The user said no to {what}. Do not send it another way."),

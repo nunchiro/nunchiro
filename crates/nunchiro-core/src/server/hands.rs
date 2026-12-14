@@ -2,7 +2,7 @@
 //! variants (R2 freeze).
 use super::{Registry, inside_token, token_equal};
 use crate::caps::Reach;
-use crate::hands::{HandsCaller, OutboxBridge, StagedCard, peer_sig};
+use crate::hands::{HandsCaller, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
 use crate::sessions::Sessions;
 use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq, WireEnvelope, WireResponse};
 use serde_json::Value;
@@ -158,9 +158,13 @@ fn resolve_caller(
 }
 
 struct RegistryOutbox<'a> {
-    home: &'a Path,
     sessions: &'a Registry,
     caller_key: String,
+}
+
+struct LockedRegistryStageTx<'a> {
+    reg: &'a mut Sessions,
+    caller_key: &'a str,
 }
 
 fn clean_outbox_source(source: Option<&str>) -> Option<String> {
@@ -175,44 +179,39 @@ fn clean_outbox_source(source: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-impl OutboxBridge for RegistryOutbox<'_> {
+impl OutboxStageTx for LockedRegistryStageTx<'_> {
     fn stage_card(
-        &self,
+        &mut self,
         op: &str,
         args: &Value,
         source: Option<&str>,
         effect_id: &str,
     ) -> Result<StagedCard, String> {
         let shown = crate::outbox::check(op, args)?;
-        let mut reg = self
-            .sessions
-            .lock()
-            .map_err(|_| "session registry unavailable")?;
-        if reg.queue.has_linked_outward_cards() {
-            let now = crate::queue::now_ms();
-            let _ = crate::outbox::effect::EffectStore::with_lock(self.home, |s| s.tick(now));
-            let _ = reg.queue.purge_dead_effect_cards();
+        if self.reg.queue.has_linked_outward_cards() {
+            let _ = self.reg.queue.tick_and_purge_effect_cards();
         }
-        let waiting = reg.outbox_count();
+        let waiting = self.reg.outbox_count();
         if waiting >= crate::outbox::CARDS_MAX {
             return Err(format!(
                 "{waiting} Outbox cards already wait for the user: stage more once they answer"
             ));
         }
-        let make_ask = || crate::queue::OwnerAsk::Outward {
+        let ask = crate::queue::OwnerAsk::Outward {
             tool: op.to_string(),
             args: args.clone(),
             source: clean_outbox_source(source),
             new_domains: Vec::new(),
-            from: self.caller_key.clone(),
+            from: self.caller_key.to_string(),
             hash: crate::approval::outward_call_hash(op, args),
             yes_at: None,
             lines: shown.lines.clone(),
             effect: Some(shown.effect.clone()),
             effect_id: Some(effect_id.to_string()),
         };
-        let mut card_id = reg.queue.ask_owner(&self.caller_key, make_ask())?;
-        let (stored_session, stored_effect_id) = reg
+        let card_id = self.reg.queue.ask_owner(self.caller_key, ask)?;
+        let (stored_session, stored_effect_id) = self
+            .reg
             .queue
             .owner_decision(&card_id)
             .map(|d| {
@@ -222,24 +221,11 @@ impl OutboxBridge for RegistryOutbox<'_> {
                 };
                 (d.session_id, eid.unwrap_or_else(|| effect_id.to_string()))
             })
-            .unwrap_or_else(|| (self.caller_key.clone(), effect_id.to_string()));
+            .unwrap_or_else(|| (self.caller_key.to_string(), effect_id.to_string()));
         if stored_effect_id != effect_id {
             if stored_session != self.caller_key {
                 return Err(HandsRefusalCode::EffectBlocked
                     .format("reused Outbox card belongs to another session"));
-            }
-            let live = crate::outbox::effect::EffectStore::with_lock(self.home, |s| {
-                Ok(s.is_live(&stored_effect_id))
-            })
-            .unwrap_or(false);
-            if !live {
-                let _ = reg.queue.answer_owner(|i| i.id == card_id);
-                card_id = reg.queue.ask_owner(&self.caller_key, make_ask())?;
-                return Ok(StagedCard {
-                    card_id,
-                    effect_id: effect_id.to_string(),
-                    reused: false,
-                });
             }
             return Ok(StagedCard {
                 card_id,
@@ -254,23 +240,37 @@ impl OutboxBridge for RegistryOutbox<'_> {
         })
     }
 
-    fn rollback_card(&self, card_id: &str) {
-        if let Ok(mut reg) = self.sessions.lock() {
-            let _ = reg.queue.answer_owner(|i| i.id == card_id);
-        }
+    fn rollback_card(&mut self, card_id: &str) {
+        let _ = self.reg.queue.answer_owner(|i| i.id == card_id);
     }
 
-    fn spend_card(
+    fn purge_dead_cards(&mut self) {
+        let _ = self.reg.queue.purge_dead_effect_cards();
+    }
+}
+
+impl OutboxBridge for RegistryOutbox<'_> {
+    fn with_stage_tx<T>(
         &self,
-        effect_id: &str,
-        op: &str,
-        args_hash: &str,
-        now_ms: u64,
-    ) -> Result<String, String> {
+        f: impl FnOnce(&mut dyn OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut reg = self
             .sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
+        let mut tx = LockedRegistryStageTx {
+            reg: &mut reg,
+            caller_key: &self.caller_key,
+        };
+        f(&mut tx)
+    }
+
+    fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String> {
+        let mut reg = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let now_ms = crate::queue::now_ms();
         // Advance any matured UndoWindow approvals immediately before spending.
         reg.expire_outbox(now_ms);
         let spent = reg
@@ -305,7 +305,6 @@ pub(super) fn handle_connection(
         );
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
-            home,
             sessions,
             caller_key: caller.caller_key().to_string(),
         };
@@ -315,3 +314,7 @@ pub(super) fn handle_connection(
     bytes.push(b'\n');
     stream.write_all(&bytes).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+#[path = "hands_tests.rs"]
+mod tests;

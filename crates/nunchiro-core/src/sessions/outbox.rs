@@ -318,13 +318,7 @@ impl Sessions {
             }
         }
         if self.queue.has_linked_outward_cards() {
-            let changed =
-                crate::outbox::effect::EffectStore::with_lock(&self.home, |s| s.tick(now))
-                    .map(|ids| !ids.is_empty())
-                    .unwrap_or(false);
-            if changed {
-                let _ = self.queue.purge_dead_effect_cards();
-            }
+            let _ = self.queue.tick_and_purge_effect_cards();
         }
     }
     fn notify_outbox_ripe(

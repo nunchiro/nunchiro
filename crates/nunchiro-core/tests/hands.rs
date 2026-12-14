@@ -329,9 +329,9 @@ int main(int argc, char **argv) {
 
 struct NoopOutbox;
 
-impl hands::OutboxBridge for NoopOutbox {
+impl hands::OutboxStageTx for NoopOutbox {
     fn stage_card(
-        &self,
+        &mut self,
         _op: &str,
         _args: &serde_json::Value,
         _source: Option<&str>,
@@ -343,14 +343,19 @@ impl hands::OutboxBridge for NoopOutbox {
             reused: false,
         })
     }
-    fn rollback_card(&self, _card_id: &str) {}
-    fn spend_card(
+    fn rollback_card(&mut self, _card_id: &str) {}
+    fn purge_dead_cards(&mut self) {}
+}
+
+impl hands::OutboxBridge for NoopOutbox {
+    fn with_stage_tx<T>(
         &self,
-        _effect_id: &str,
-        _op: &str,
-        _args_hash: &str,
-        _now_ms: u64,
-    ) -> Result<String, String> {
+        f: impl FnOnce(&mut dyn hands::OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut tx = NoopOutbox;
+        f(&mut tx)
+    }
+    fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
         Ok("c1".into())
     }
 }
@@ -1541,6 +1546,19 @@ fn window_ws_answer(home: &Path, item_id: &str, answer: serde_json::Value) -> se
     }
 }
 
+fn raw_queue_has_card(home: &Path, card_id: &str) -> bool {
+    let path = home.join("queue.json");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    val.get("owner")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|item| item["id"].as_str() == Some(card_id)))
+}
+
 fn stage_cal_event(home: &Path, args: &serde_json::Value) -> (String, String) {
     let HandsReply::BridgeStaged {
         card_id, effect_id, ..
@@ -1570,12 +1588,7 @@ fn outbox_restart_clock_step_and_cross_session_stage_recovery() {
 
     let args = json!({"summary": "Restart Recovery", "startTime": "2026-12-16T10:00:00", "endTime": "2026-12-16T11:00:00"});
     let (card_1, eff_1) = stage_cal_event(&home, &args);
-    assert!(
-        Queue::open(&home)
-            .unwrap()
-            .owner_decision(&card_1)
-            .is_some()
-    );
+    assert!(raw_queue_has_card(&home, &card_1));
 
     // Simulate restart: core exits, then boots again (`recover_after_restart` + queue reload).
     let _ = nunchiro_core::server::call(&home, Request::Exit);
@@ -1587,11 +1600,8 @@ fn outbox_restart_clock_step_and_cross_session_stage_recovery() {
         Some(EffectState::Refused { reason, .. }) if reason == "restarted"
     ));
     assert!(
-        Queue::open(&home)
-            .unwrap()
-            .owner_decision(&card_1)
-            .is_none(),
-        "dead Outbox card whose effect was refused on restart must be purged"
+        !raw_queue_has_card(&home, &card_1),
+        "dead Outbox card whose effect was refused on restart must be purged from queue.json"
     );
 
     // Re-staging the exact same call must create a fresh live card + effect (not wedge).
@@ -1661,10 +1671,8 @@ fn outbox_restart_clock_step_and_cross_session_stage_recovery() {
             .is_some()
     );
     assert!(
-        Queue::open(&home)
-            .unwrap()
-            .owner_decision(&card_clk)
-            .is_none()
+        !raw_queue_has_card(&home, &card_clk),
+        "clock-step refusal must purge the dead Outbox card from raw queue.json"
     );
     let (card_clk2, eff_clk2) = stage_cal_event(&home, &clk_args);
     assert_ne!(card_clk2, card_clk);
@@ -1722,12 +1730,7 @@ fn linked_outward_card_transitions_undo_late_undo_deny_lapse_and_expiry() {
             .get("Ok")
             .is_some()
     );
-    assert!(
-        Queue::open(&home)
-            .unwrap()
-            .owner_decision(&deny_card)
-            .is_none()
-    );
+    assert!(!raw_queue_has_card(&home, &deny_card));
     assert!(matches!(
         EffectStore::open(&home).unwrap().get(&deny_eff).map(|r| &r.state),
         Some(EffectState::Refused { reason, .. }) if reason == "owner_denied"
@@ -1755,12 +1758,7 @@ fn linked_outward_card_transitions_undo_late_undo_deny_lapse_and_expiry() {
             .get("Ok")
             .is_some()
     );
-    assert!(
-        Queue::open(&home)
-            .unwrap()
-            .owner_decision(&undo_card)
-            .is_none()
-    );
+    assert!(!raw_queue_has_card(&home, &undo_card));
     assert!(matches!(
         EffectStore::open(&home).unwrap().get(&undo_eff).map(|r| &r.state),
         Some(EffectState::Refused { reason, .. }) if reason == "undone"
@@ -1791,12 +1789,7 @@ fn linked_outward_card_transitions_undo_late_undo_deny_lapse_and_expiry() {
         late_resp.get("Ok").is_some(),
         "late Undo on Ready effect must succeed: {late_resp}"
     );
-    assert!(
-        Queue::open(&home)
-            .unwrap()
-            .owner_decision(&late_card)
-            .is_none()
-    );
+    assert!(!raw_queue_has_card(&home, &late_card));
     assert!(matches!(
         EffectStore::open(&home).unwrap().get(&late_eff).map(|r| &r.state),
         Some(EffectState::Refused { reason, .. }) if reason == "undone"
@@ -1981,4 +1974,430 @@ fn shortcut_post_start_failure_transitions_effect_to_unknown_and_blocks_resource
     ));
     assert!(!st3.resource_blocked(&s3.resource));
     let _ = helper.join();
+}
+
+#[test]
+fn parallel_bridge_stage_preserves_all_cards_without_clock_false_positives() {
+    use nunchiro_core::api::Request;
+    use nunchiro_core::outbox::effect::EffectStore;
+    use std::sync::{Arc, Barrier};
+
+    const WORKERS: usize = 12;
+    const ROUNDS: usize = 4;
+
+    for round in 0..ROUNDS {
+        let home = TestDir::new(&format!("par-stage-{round}"));
+        let server = spawn_hands_server(&home);
+        let barrier = Arc::new(Barrier::new(WORKERS));
+        let mut handles = Vec::with_capacity(WORKERS);
+        for i in 0..WORKERS {
+            let h = home.path().to_path_buf();
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let args = json!({
+                    "summary": format!("Parallel Event r{round}-w{i}"),
+                    "startTime": format!("2026-12-20T{:02}:00:00", 8 + (i % 12)),
+                    "endTime": format!("2026-12-20T{:02}:30:00", 8 + (i % 12)),
+                });
+                b.wait();
+                nunchiro_core::server::call_hands(
+                    &h,
+                    HandsReq::BridgeStage {
+                        op: "calendar_create".into(),
+                        args,
+                        source: Some(format!("worker-{i}")),
+                    },
+                )
+            }));
+        }
+        let mut staged = Vec::with_capacity(WORKERS);
+        for (i, handle) in handles.into_iter().enumerate() {
+            let res = handle.join().unwrap();
+            let reply = res.unwrap_or_else(|e| {
+                panic!("round {round} worker {i} BridgeStage failed: {e}");
+            });
+            let HandsReply::BridgeStaged {
+                card_id, effect_id, ..
+            } = reply
+            else {
+                panic!("expected BridgeStaged, got {reply:?}");
+            };
+            staged.push((card_id, effect_id));
+        }
+
+        let store = EffectStore::open(&home).unwrap();
+        for (i, (card_id, effect_id)) in staged.iter().enumerate() {
+            assert!(
+                raw_queue_has_card(&home, card_id),
+                "round {round} worker {i}: returned card_id {card_id} missing from raw queue.json"
+            );
+            assert!(
+                store.is_live(effect_id),
+                "round {round} worker {i}: returned effect_id {effect_id} not live in EffectStore"
+            );
+        }
+
+        let _ = nunchiro_core::server::call(&home, Request::Stop);
+        let _ = server.join();
+    }
+}
+
+#[test]
+fn staging_card_at_undo_window_boundary_has_no_clock_false_positive() {
+    use nunchiro_core::api::Request;
+    use nunchiro_core::outbox::effect::{EffectState, EffectStore};
+    use std::time::Instant;
+
+    let home = TestDir::new("undo-bound");
+    let server = spawn_hands_server(&home);
+
+    let args_a = json!({
+        "summary": "Boundary Card A",
+        "startTime": "2026-12-21T09:00:00",
+        "endTime": "2026-12-21T09:30:00"
+    });
+    let (card_a, eff_a) = stage_cal_event(&home, &args_a);
+    assert!(
+        window_ws_answer(&home, &card_a, json!({"type": "allow_once"}))
+            .get("Ok")
+            .is_some()
+    );
+    let approved_at = Instant::now();
+
+    // Sleep until just before the undo window closes, then stage B cards concurrently across it.
+    let target_wait = Duration::from_millis(nunchiro_core::outbox::UNDO_MS.saturating_sub(250));
+    if let Some(rem) = target_wait.checked_sub(approved_at.elapsed()) {
+        std::thread::sleep(rem);
+    }
+
+    let mut staged_b = Vec::new();
+    for wave in 0..5 {
+        let mut wave_handles = Vec::new();
+        for j in 0..2 {
+            let h = home.path().to_path_buf();
+            let idx = wave * 2 + j;
+            wave_handles.push(std::thread::spawn(move || {
+                let args_b = json!({
+                    "summary": format!("Boundary Card B-{idx}"),
+                    "startTime": format!("2026-12-21T{:02}:00:00", 10 + idx),
+                    "endTime": format!("2026-12-21T{:02}:30:00", 10 + idx),
+                });
+                nunchiro_core::server::call_hands(
+                    &h,
+                    HandsReq::BridgeStage {
+                        op: "calendar_create".into(),
+                        args: args_b,
+                        source: None,
+                    },
+                )
+            }));
+        }
+        for (j, handle) in wave_handles.into_iter().enumerate() {
+            let reply = handle.join().unwrap().unwrap_or_else(|e| {
+                panic!("wave {wave} lane {j} BridgeStage at undo boundary failed: {e}");
+            });
+            let HandsReply::BridgeStaged {
+                card_id, effect_id, ..
+            } = reply
+            else {
+                panic!("expected BridgeStaged");
+            };
+            staged_b.push((card_id, effect_id));
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    // Wait for the 1-second server tick to advance card A to Ready (fail fast if refused).
+    for _ in 0..80 {
+        let state = EffectStore::open(&home)
+            .unwrap()
+            .get(&eff_a)
+            .map(|r| r.state.clone());
+        match state {
+            Some(EffectState::Ready { .. }) => break,
+            Some(EffectState::Refused { reason, .. }) => {
+                panic!("approved card A was unexpectedly refused: {reason}");
+            }
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+
+    let store = EffectStore::open(&home).unwrap();
+    assert!(
+        matches!(
+            store.get(&eff_a).map(|r| &r.state),
+            Some(EffectState::Ready { .. })
+        ),
+        "approved card A must be Ready after undo window, got: {:?}",
+        store.get(&eff_a).map(|r| &r.state)
+    );
+    for (card_id, effect_id) in &staged_b {
+        assert!(
+            raw_queue_has_card(&home, card_id),
+            "staged card {card_id} missing from raw queue.json"
+        );
+        assert!(
+            matches!(
+                store.get(effect_id).map(|r| &r.state),
+                Some(EffectState::Pending { .. })
+            ),
+            "staged effect {effect_id} must remain Pending, got: {:?}",
+            store.get(effect_id).map(|r| &r.state)
+        );
+    }
+
+    let _ = nunchiro_core::server::call(&home, Request::Stop);
+    let _ = server.join();
+}
+
+#[test]
+fn bridge_stage_reuse_accepts_same_binding_and_refuses_mismatched_binding() {
+    use nunchiro_core::caps::{Reach, WebReach};
+    use nunchiro_core::outbox::effect::EffectStore;
+    use std::cell::RefCell;
+
+    struct ReuseBridge {
+        reused_card: String,
+        reused_effect: String,
+        rolled_back: RefCell<Vec<String>>,
+    }
+
+    struct ReuseTx<'a>(&'a ReuseBridge);
+
+    impl hands::OutboxStageTx for ReuseTx<'_> {
+        fn stage_card(
+            &mut self,
+            _op: &str,
+            _args: &serde_json::Value,
+            _source: Option<&str>,
+            effect_id: &str,
+        ) -> Result<hands::StagedCard, String> {
+            if self.0.rolled_back.borrow().is_empty() {
+                Ok(hands::StagedCard {
+                    card_id: self.0.reused_card.clone(),
+                    effect_id: self.0.reused_effect.clone(),
+                    reused: true,
+                })
+            } else {
+                Ok(hands::StagedCard {
+                    card_id: "card-replacement".into(),
+                    effect_id: effect_id.into(),
+                    reused: false,
+                })
+            }
+        }
+        fn rollback_card(&mut self, card_id: &str) {
+            self.0.rolled_back.borrow_mut().push(card_id.to_string());
+        }
+        fn purge_dead_cards(&mut self) {}
+    }
+
+    impl hands::OutboxBridge for ReuseBridge {
+        fn with_stage_tx<T>(
+            &self,
+            f: impl FnOnce(&mut dyn hands::OutboxStageTx) -> Result<T, String>,
+        ) -> Result<T, String> {
+            let mut tx = ReuseTx(self);
+            f(&mut tx)
+        }
+        fn spend_card(
+            &self,
+            _effect_id: &str,
+            _op: &str,
+            _args_hash: &str,
+        ) -> Result<String, String> {
+            Ok(self.reused_card.clone())
+        }
+    }
+
+    let home = TestDir::new("reuse-bind");
+    let args = json!({
+        "summary": "Reuse Check",
+        "startTime": "2026-12-22T10:00:00",
+        "endTime": "2026-12-22T11:00:00"
+    });
+    let op = "calendar_create";
+    let args_hash = nunchiro_core::approval::outward_call_hash(op, &args);
+    let shown = nunchiro_core::outbox::check(op, &args).unwrap();
+    let bind_a = hands::effect_binding_hash("seat-a", "card-1", op, &args_hash);
+    EffectStore::with_lock(&home, |s| {
+        s.stage(
+            "eff-live".into(),
+            shown.effect.target,
+            op.into(),
+            args_hash.clone(),
+            bind_a,
+            1,
+            nunchiro_core::queue::now_ms(),
+        )
+    })
+    .unwrap();
+
+    let make_caller = |sid: &str| hands::HandsCaller {
+        owner: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: Some(sid.into()),
+        reach: Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }),
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+    };
+
+    let bridge = ReuseBridge {
+        reused_card: "card-1".into(),
+        reused_effect: "eff-live".into(),
+        rolled_back: RefCell::new(Vec::new()),
+    };
+
+    // 1. Same caller & binding: reuses the live card and effect without creating a new record.
+    let reused = hands::handle_request(
+        &home,
+        &make_caller("seat-a"),
+        HandsReq::BridgeStage {
+            op: op.into(),
+            args: args.clone(),
+            source: None,
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        reused,
+        HandsReply::BridgeStaged { ref card_id, ref effect_id, .. }
+            if card_id == "card-1" && effect_id == "eff-live"
+    ));
+    assert_eq!(EffectStore::open(&home).unwrap().records().len(), 1);
+
+    // 2. Different caller (mismatched binding hash): refused fail-closed with EffectBlocked.
+    let mismatch_err = hands::handle_request(
+        &home,
+        &make_caller("seat-b"),
+        HandsReq::BridgeStage {
+            op: op.into(),
+            args: args.clone(),
+            source: None,
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&mismatch_err),
+        Some(HandsRefusalCode::EffectBlocked),
+        "mismatched binding must be refused, got: {mismatch_err}"
+    );
+
+    // 3. Stale/dead reused effect: rolls back old card and stages a fresh replacement.
+    EffectStore::with_lock(&home, |s| {
+        s.refuse("eff-live", nunchiro_core::queue::now_ms(), "owner_denied")
+    })
+    .unwrap();
+    let replaced = hands::handle_request(
+        &home,
+        &make_caller("seat-a"),
+        HandsReq::BridgeStage {
+            op: op.into(),
+            args,
+            source: None,
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert_eq!(bridge.rolled_back.borrow().as_slice(), &["card-1"]);
+    let HandsReply::BridgeStaged {
+        card_id, effect_id, ..
+    } = replaced
+    else {
+        panic!("expected BridgeStaged");
+    };
+    assert_eq!(card_id, "card-replacement");
+    assert_ne!(effect_id, "eff-live");
+    assert!(EffectStore::open(&home).unwrap().is_live(&effect_id));
+}
+
+#[test]
+fn sync_ripe_clock_step_purges_dead_linked_cards_from_queue_json() {
+    use nunchiro_core::outbox::effect::{EffectState, EffectStore};
+    use nunchiro_core::queue::{OwnerAsk, Queue};
+
+    let home = TestDir::new("ripe-clk");
+    let mut q = Queue::open(&home).unwrap();
+    let t0 = nunchiro_core::queue::now_ms();
+    let stage_pair = |q: &mut Queue, summary: &str, eid: &str, at: u64| {
+        let a = json!({"summary": summary, "startTime": "2026-12-23T10:00:00", "endTime": "2026-12-23T11:00:00"});
+        let shown = nunchiro_core::outbox::check("calendar_create", &a).unwrap();
+        let hash = nunchiro_core::approval::outward_call_hash("calendar_create", &a);
+        let cid = q
+            .ask_owner(
+                "owner",
+                OwnerAsk::Outward {
+                    tool: "calendar_create".into(),
+                    args: a,
+                    source: None,
+                    new_domains: vec![],
+                    from: "owner".into(),
+                    hash: hash.clone(),
+                    yes_at: None,
+                    lines: shown.lines,
+                    effect: Some(shown.effect.clone()),
+                    effect_id: Some(eid.into()),
+                },
+            )
+            .unwrap();
+        let bind = hands::effect_binding_hash("owner", &cid, "calendar_create", &hash);
+        EffectStore::with_lock(&home, |s| {
+            s.stage(
+                eid.into(),
+                shown.effect.target,
+                "calendar_create".into(),
+                hash,
+                bind,
+                1,
+                at,
+            )
+        })
+        .unwrap();
+        cid
+    };
+
+    let card_ripe = stage_pair(&mut q, "Ripe Card", "eff-ripe-clk", t0);
+    let card_wait = stage_pair(&mut q, "Waiting Card", "eff-wait-clk", t0 + 1);
+    EffectStore::with_lock(&home, |s| s.approve("eff-ripe-clk", t0 + 2)).unwrap();
+    q.outbox_yes(&card_ripe, Some(t0 + 2));
+
+    // Push EffectStore `last_wall_ms` far into the future so `sync_ripe_outward_effects` trips
+    // a real backward clock step and expires all live permits.
+    let eff_path = home.join(nunchiro_core::outbox::effect::EFFECTS_FILE);
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&eff_path).unwrap()).unwrap();
+    disk["last_wall_ms"] = json!(t0 + 600_000);
+    std::fs::write(&eff_path, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+    let t_ripe = t0 + 2 + nunchiro_core::outbox::UNDO_MS;
+    let _ = q
+        .outbox_ripe(
+            t_ripe,
+            nunchiro_core::outbox::UNDO_MS,
+            nunchiro_core::outbox::SPEND_MS,
+            |_| vec![],
+        )
+        .unwrap();
+
+    // Both effects must be refused with clock_moved_back, and waiting card must already be purged
+    // from raw queue.json and ripe card purged from outbox_approved.
+    let st = EffectStore::open(&home).unwrap();
+    assert!(matches!(
+        st.get("eff-wait-clk").map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "clock_moved_back"
+    ));
+    assert!(!q.outbox_approved(&card_ripe));
+    assert!(
+        !raw_queue_has_card(&home, &card_wait),
+        "sync_ripe clock step must not leave dead waiting card in raw queue.json"
+    );
 }

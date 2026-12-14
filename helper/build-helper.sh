@@ -53,6 +53,8 @@ swiftc -O \
   -framework Carbon \
   -lsqlite3 \
   "$root/helper/Sources/CoreClient.swift" \
+  "$root/helper/Sources/HandsPolicy.swift" \
+  "$root/helper/Sources/AXEngine.swift" \
   "$root/helper/Sources/CalendarBridge.swift" \
   "$root/helper/Sources/RemindersBridge.swift" \
   "$root/helper/Sources/NotesBridge.swift" \

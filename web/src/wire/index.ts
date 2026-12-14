@@ -7,6 +7,7 @@ export {
 export {
   HANDS_OPS,
   HANDS_PROTOCOL_VERSION,
+  type HandVerb,
   type HandsOp,
   type HandsRefusalCode,
   type HandsReply,

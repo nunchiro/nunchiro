@@ -29,6 +29,7 @@ impl Sessions {
         let teammate = prior.and_then(|e| e.meta.teammate.clone());
         let (grants_bot, parent_grants) = launch_grants_lineage(self, prior, &teammate, &start);
         let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
+        let hands = prior.is_some_and(|e| e.meta.reach.is_some_and(|r| r.hands));
         let home_lock = prior
             .into_iter()
             .chain(side_parent(&start).and_then(|p| self.entries.get(&p)))
@@ -85,6 +86,7 @@ impl Sessions {
             no_mcp,
             read_only,
             keep_open: false,
+            hands,
             permission: vec![],
             ran_mode,
             command: None,
@@ -649,8 +651,12 @@ impl Sessions {
             Some(id) => crate::team::reach::load(&self.home, id)?,
             None => None,
         };
-        // With reach off only a bot's stored reach is applied, and never to a shell (as before reach isolation).
-        if !self.reach_enabled() && (bot_reach.is_none() || launch.start.kind == AgentKind::Shell) {
+        let wants_hands = launch.hands || bot_reach.is_some_and(|r| r.hands);
+        // With reach off only a bot's stored reach (or explicit Hands seat) is applied, and never to a shell (as before reach isolation).
+        if !self.reach_enabled()
+            && (bot_reach.is_none() || launch.start.kind == AgentKind::Shell)
+            && !wants_hands
+        {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
@@ -668,14 +674,10 @@ impl Sessions {
                 )
             })
             .flatten();
-        let reach_ceiling = if in_home {
-            crate::caps::ReachCeiling::home()
-        } else {
-            crate::caps::ReachCeiling {
-                allow_named_web: owner_pick.is_some() || shared,
-                ..crate::caps::ReachCeiling::default()
-            }
-        };
+        let allow_hands = wants_hands
+            && (launch.owner || launch.owner_terminal || bot_reach.is_some_and(|r| r.hands));
+        let reach_ceiling =
+            build_reach_ceiling(in_home, owner_pick.is_some() || shared, allow_hands);
         let parent_reach = crate::caps::meet_parent_reach(
             lineage
                 .iter()
@@ -713,7 +715,7 @@ impl Sessions {
             reach: Some(crate::caps::ReachAsk {
                 private: None,
                 web: None,
-                hands: Some(false),
+                hands: Some(wants_hands),
                 binding,
                 owner_mcp: Some(private_mcp),
             }),
@@ -1238,6 +1240,25 @@ fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+fn build_reach_ceiling(
+    in_home: bool,
+    allow_named_web: bool,
+    allow_hands: bool,
+) -> crate::caps::ReachCeiling {
+    if in_home {
+        crate::caps::ReachCeiling {
+            allow_hands,
+            ..crate::caps::ReachCeiling::home()
+        }
+    } else {
+        crate::caps::ReachCeiling {
+            allow_named_web,
+            allow_hands,
+            ..crate::caps::ReachCeiling::default()
+        }
+    }
 }
 
 /// What the browser module's tests reach of the private check.

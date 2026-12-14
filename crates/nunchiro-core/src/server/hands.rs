@@ -44,10 +44,14 @@ fn resolve_live_reach(reg: &Sessions, home: &Path, session_id: &str) -> Option<R
         };
         if let Some(r) = m.reach {
             effective.private &= r.private;
+            effective.hands &= r.hands;
         }
         if let Some(bot_id) = m.teammate.as_deref() {
             match crate::team::reach::load(home, bot_id) {
-                Ok(Some(live)) => effective.private &= live.private,
+                Ok(Some(live)) => {
+                    effective.private &= live.private;
+                    effective.hands &= live.hands;
+                }
                 Ok(None) => {}
                 Err(_) => return None,
             }

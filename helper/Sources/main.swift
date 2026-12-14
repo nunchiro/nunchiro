@@ -192,6 +192,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             granted.append("com.apple.Notes")
         }
         granted.append("com.apple.shortcuts")
+        if AXIsProcessTrusted() {
+            granted.append("accessibility")
+        }
         return granted
     }
 
@@ -288,6 +291,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try ShortcutsBridge.list()
             case "shortcut_run":
                 result = try ShortcutsBridge.run(args: args)
+            case "hands_verb":
+                result = try await AXEngine.shared.execute(args: args)
             default:
                 throw HelperError.message("hands_unsupported_op: unsupported bridge op `\(op)`")
             }

@@ -122,6 +122,9 @@ pub(crate) fn classify_start_seat(
     caller: Option<&Caller>,
     start: &StartSession,
 ) -> SeatClass {
+    if start.args.iter().any(|a| a == crate::api::HANDS_ARG) {
+        return SeatClass::Hands;
+    }
     if crate::home_lock::in_home(home, &start.project) {
         if caller.is_some_and(|c| sessions.locked(&c.id)) {
             return SeatClass::ChiefOfStaff;

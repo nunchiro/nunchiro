@@ -126,6 +126,8 @@ pub struct HandsControlFacts<'a> {
     pub is_default_button: bool,
     /// Whether the enclosing window or sheet contains a money amount or payment-field hint.
     pub pay_context: bool,
+    /// Whether the bounded enclosing window/sheet AX walk truncated before inspecting all nodes.
+    pub truncated: bool,
     /// Text being written by a `SetValue` verb (checked for newline submit bypass).
     pub value_text: Option<&'a str>,
     /// Selected option text for `Select` verbs (classified alongside the target control).
@@ -796,8 +798,11 @@ pub fn classify_hands_action(facts: &HandsControlFacts<'_>) -> HandsActionClass 
     if any_pay_in_control(facts) {
         return HandsActionClass::Pay;
     }
-    let in_pay_context = facts.pay_context || has_pay_signal(facts.window_title);
+    let in_pay_context = facts.pay_context || facts.truncated || has_pay_signal(facts.window_title);
     if facts.verb == HandsVerbKind::SetValue {
+        if facts.truncated {
+            return HandsActionClass::Pay;
+        }
         if [
             facts.title,
             facts.label,
@@ -830,7 +835,8 @@ pub fn classify_hands_action(facts: &HandsControlFacts<'_>) -> HandsActionClass 
         && (facts.is_default_button
             || any_commit_in_control(facts)
             || is_button_like_role(facts.role)
-            || matches!(facts.verb, HandsVerbKind::Menu | HandsVerbKind::Select))
+            || matches!(facts.verb, HandsVerbKind::Menu | HandsVerbKind::Select)
+            || facts.truncated)
     {
         return HandsActionClass::Pay;
     }

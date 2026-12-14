@@ -480,6 +480,136 @@
             "leases"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "ax_outline": true,
+            "hotkey": {
+              "type": "string"
+            },
+            "kill_switch_ready": {
+              "type": "boolean"
+            },
+            "latest_witness": true,
+            "leases": {
+              "items": true,
+              "type": "array"
+            },
+            "log": {
+              "items": true,
+              "type": "array"
+            },
+            "type": {
+              "const": "hands_pane_state",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "available",
+            "kill_switch_ready",
+            "hotkey",
+            "leases",
+            "log"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "cards_retired": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "jobs_aborted": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "leases_ended": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "hands_kill_switch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "leases_ended",
+            "jobs_aborted",
+            "cards_retired"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "content_type": {
+              "type": "string"
+            },
+            "png_b64": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_witness_shot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "png_b64",
+            "content_type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "content_type": {
+              "type": "string"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "png_b64": {
+              "type": "string"
+            },
+            "png_sha256": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_witness_pick",
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window_title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bundle_id",
+            "window_title",
+            "png_sha256",
+            "png_b64",
+            "content_type",
+            "width",
+            "height"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -546,6 +676,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "control_only": {
+              "type": "boolean"
+            },
             "granted_apps": {
               "items": {
                 "type": "string"
@@ -555,6 +688,12 @@
             "helper_version": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "kill_switch_ready": {
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -999,6 +1138,80 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_pane_state",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_kill_switch",
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_witness_shot",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "sha"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_witness_pick",
+              "type": "string"
+            },
+            "window_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id"
           ],
           "type": "object"
         }

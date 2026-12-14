@@ -565,12 +565,12 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"ask\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector"
+            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands"
         );
         assert_eq!(
             header(),
             "# Nunchiro layout: written by the window and `nunchiro layout`, editable by hand.\n\
-# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector; \"kind@session\" pins one to a session.\n\
+# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands; \"kind@session\" pins one to a session.\n\
 # size = pixels along the parent split (absent: share the rest). The window rewrites this file on each change.\n\n"
         );
     }
@@ -596,7 +596,7 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"chat\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector"
+            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands"
         );
         let syntax = DEFAULT.replace("size = 190", "size = ");
         assert!(

@@ -319,7 +319,7 @@ function cleanNest(stored: unknown, storedOpen: unknown): Pick<Bars, 'nest' | 'o
 
 /** Short English names for the library's search; the mockup's Korean names match too (A17). */
 export const KOREAN: Record<string, string> = {
-  tree: '트리', settings: '설정', layout: '배치', needs_you: '확인 필요', terminal: '터미널', composer: '입력창', diff: '변경', files: '파일', board: '보드', search: '검색', preview: '미리보기', artifacts: '산출물', decisions: '결정', inspector: '인스펙터',
+  tree: '트리', settings: '설정', layout: '배치', needs_you: '확인 필요', terminal: '터미널', composer: '입력창', diff: '변경', files: '파일', board: '보드', search: '검색', preview: '미리보기', artifacts: '산출물', decisions: '결정', inspector: '인스펙터', hands: '핸즈',
 };
 
 /** The widget's name in the UI language (A12); English, the registry's title, where none is set (the pure specs). */

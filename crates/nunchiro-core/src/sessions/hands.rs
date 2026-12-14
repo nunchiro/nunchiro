@@ -4,7 +4,58 @@ use super::Sessions;
 use crate::api::Reply;
 use crate::browser::step::{PAY_NO_YES, STEP_EXPIRE_MS, STEP_NO_TEXT};
 use crate::queue::{Answer, OwnerAsk};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Extracts `(home, bundle_id, team_id)` when `request` is an `AllowOnce` answer targeting a
+/// waiting Hands `Lease` or `Step` card so transports can launch and arm the helper kill-switch
+/// strictly OFF `Mutex<Sessions>`.
+pub(crate) fn pending_hands_approval_for_request(
+    sessions: &Sessions,
+    request: &crate::api::Request,
+) -> Option<(PathBuf, String, String)> {
+    let crate::api::Request::Answer {
+        item,
+        answer: Answer::AllowOnce,
+        confirmed: true,
+    } = request
+    else {
+        return None;
+    };
+    let decision = sessions.queue.owner_decision(item)?;
+    let home = sessions.home().to_path_buf();
+    match decision.owner.as_ref() {
+        Some(OwnerAsk::Lease {
+            hands: Some(target),
+            ..
+        }) => Some((home, target.bundle_id.clone(), target.team_id.clone())),
+        Some(OwnerAsk::Step {
+            hands: Some(witness),
+            ..
+        }) => Some((home, witness.bundle_id.clone(), witness.team_id.clone())),
+        _ => None,
+    }
+}
+
+/// Launches the helper if needed and arms the global kill-switch strictly OFF `Mutex<Sessions>`
+/// for a pending Hands `Lease` or `Step` approval.
+pub(crate) fn arm_hands_approval_off_lock(
+    home: &Path,
+    bundle_id: &str,
+    team_id: &str,
+) -> Result<(), String> {
+    // If the app was revoked or team_id changed while the card was open, let locked
+    // `answer_hands_card` observe `AppNotAllowed` and retire the card cleanly.
+    let Ok((permit, _)) = crate::hands::verbs::mint_target_permit(home, bundle_id) else {
+        return Ok(());
+    };
+    let team_matches = permit.team_id() == team_id;
+    drop(permit);
+    if !team_matches {
+        return Ok(());
+    }
+    crate::hands::stage::ensure_helper_running(home);
+    crate::hands::lease::ensure_kill_switch_armed(home)
+}
 
 fn approve_hands_lease(
     home: &Path,
@@ -18,6 +69,9 @@ fn approve_hands_lease(
             .format("app team_id changed while Lease card was open; lease refused fail-closed"));
     }
     drop(permit);
+    // Instant in-memory check only under `Mutex<Sessions>` (off-lock arming runs before lock).
+    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
+    crate::hands::lease::for_home(home).check_kill_switch_ready()?;
     let lease = crate::hands::lease::for_home(home).grant(
         space,
         &target.bundle_id,
@@ -49,6 +103,7 @@ fn approve_hands_step(
         ));
     }
     drop(permit);
+    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
     crate::hands::lease::for_home(home).check_kill_switch_ready()?;
     crate::hands::step::approve_step(
         home,
@@ -92,13 +147,16 @@ fn apply_hands_answer(
                 ..
             },
             false,
-        ) => Ok(Some((
-            space.clone(),
-            format!(
-                "The owner said no to your Hands lease for {}. Do not act in that app.",
-                target.display_name()
-            ),
-        ))),
+        ) => {
+            crate::hands::lease::disarm_if_idle(home);
+            Ok(Some((
+                space.clone(),
+                format!(
+                    "The owner said no to your Hands lease for {}. Do not act in that app.",
+                    target.display_name()
+                ),
+            )))
+        }
         (
             OwnerAsk::Step {
                 space,
@@ -190,6 +248,69 @@ pub(crate) fn retire_bundle_cards(sessions: &mut Sessions, bundle_id: &str) {
     }
 }
 
+/// Immediately retires pending Hands Lease/Step/Handoff cards for `(session_id, bundle_id)`
+/// (called on targeted `LeaseRevoke`) and wakes the waiting seat.
+pub(crate) fn retire_session_bundle_cards(
+    sessions: &mut Sessions,
+    session_id: &str,
+    bundle_id: &str,
+) -> u32 {
+    let needle = bundle_id.trim();
+    if session_id.is_empty() || needle.is_empty() {
+        return 0;
+    }
+    let matching: Vec<(String, String, String)> = sessions
+        .queue
+        .owner_items()
+        .into_iter()
+        .filter_map(|item| {
+            let ask = item.owner.as_ref()?;
+            let (space, bid, app) = hands_card_target(ask)?;
+            (space == session_id && bid.eq_ignore_ascii_case(needle))
+                .then(|| (item.id, space.to_string(), app))
+        })
+        .collect();
+    let mut retired = 0u32;
+    for (card_id, space, app) in matching {
+        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+            retired = retired.saturating_add(1);
+            let _ = sessions.memory_line(
+                &space,
+                format!("Your Hands lease for {app} was revoked, so your pending Hands request was closed."),
+            );
+        }
+    }
+    retired
+}
+
+/// Immediately retires all pending Hands cards across every session (called on global
+/// `LeaseRevoke` or Kill-Switch) and wakes each waiting seat.
+pub(crate) fn retire_all_hands_cards(sessions: &mut Sessions, reason: &str) -> u32 {
+    let matching: Vec<(String, String, String)> = sessions
+        .queue
+        .owner_items()
+        .into_iter()
+        .filter_map(|item| {
+            let ask = item.owner.as_ref()?;
+            let (space, _, app) = hands_card_target(ask)?;
+            Some((item.id, space.to_string(), app))
+        })
+        .collect();
+    let mut retired = 0u32;
+    let msg = if reason == "kill_switch" {
+        "Nunchiro Hands was stopped by the kill-switch, so your pending Hands request was closed."
+    } else {
+        "All Hands leases were revoked, so your pending Hands request was closed."
+    };
+    for (card_id, space, app) in matching {
+        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+            retired = retired.saturating_add(1);
+            let _ = sessions.memory_line(&space, format!("{msg} ({app})"));
+        }
+    }
+    retired
+}
+
 /// Applies the owner's Mac-only answer to a Hands `Lease`, `Step`, or `Pay` `Handoff` card,
 /// waking the waiting seat with the outcome. Returns `Ok(None)` for non-Hands cards.
 pub(crate) fn answer_hands_card(
@@ -229,6 +350,7 @@ pub(crate) fn answer_hands_card(
                 && let Some((space, _, app)) = hands_card_target(ask)
             {
                 let space = space.to_string();
+                let is_lease = matches!(ask, OwnerAsk::Lease { hands: Some(_), .. });
                 let _ = sessions.queue.answer_owner(|i| i.id == id);
                 let _ = sessions.memory_line(
                     &space,
@@ -236,6 +358,9 @@ pub(crate) fn answer_hands_card(
                         "Access to {app} is no longer allowed, so your pending Hands request was closed."
                     ),
                 );
+                if is_lease {
+                    crate::hands::lease::disarm_if_idle(&home);
+                }
             }
             return Err(err);
         }
@@ -266,6 +391,7 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
         Ok(gone) => gone,
         Err(e) => return eprintln!("hands step: expired cards not dropped: {e}"),
     };
+    let mut expired_lease = false;
     for item in gone {
         let Some(ask) = item.owner.as_ref() else {
             continue;
@@ -287,16 +413,22 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
                 space,
                 hands: Some(target),
                 ..
-            } => (
-                space.as_str(),
-                format!(
-                    "The owner did not answer your Hands lease for {} within 30 minutes: it counts as No.",
-                    target.display_name()
-                ),
-            ),
+            } => {
+                expired_lease = true;
+                (
+                    space.as_str(),
+                    format!(
+                        "The owner did not answer your Hands lease for {} within 30 minutes: it counts as No.",
+                        target.display_name()
+                    ),
+                )
+            }
             _ => continue,
         };
         let _ = sessions.memory_line(space, said);
+    }
+    if expired_lease {
+        crate::hands::lease::disarm_if_idle(sessions.home());
     }
 }
 

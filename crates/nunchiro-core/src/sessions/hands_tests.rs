@@ -61,11 +61,24 @@ impl OutboxBridge for LiveQueueBridge {
             retire_bundle_cards(&mut reg, bundle_id);
         }
     }
+    fn retire_hands_cards_for_session_bundle(&self, session_id: &str, bundle_id: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| retire_session_bundle_cards(&mut reg, session_id, bundle_id))
+            .unwrap_or(0)
+    }
+    fn retire_all_hands_cards(&self, reason: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| retire_all_hands_cards(&mut reg, reason))
+            .unwrap_or(0)
+    }
 }
 
 fn owner_caller() -> HandsCaller {
     HandsCaller {
         owner: true,
+        owner_window: false,
         under_holder: false,
         core_under_holder: false,
         session_id: None,
@@ -74,12 +87,14 @@ fn owner_caller() -> HandsCaller {
         outside_token: false,
         peer_sig_ok: false,
         peer_sig_err: None,
+        peer_pid: None,
     }
 }
 
 fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
     HandsCaller {
         owner: false,
+        owner_window: false,
         under_holder: false,
         core_under_holder: false,
         session_id: Some(session_id.into()),
@@ -92,6 +107,7 @@ fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
         outside_token: false,
         peer_sig_ok: false,
         peer_sig_err: None,
+        peer_pid: None,
     }
 }
 
@@ -826,6 +842,10 @@ fn hands_cards_are_mac_only_expire_after_30_min_and_revoke_on_close() {
         ),
         None
     );
+
+    // Expiring an unanswered Lease card with no active leases disarms fail-closed; re-arm before session-close test.
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    lease::for_home(&home.0).set_kill_switch_ready(true);
 
     // Session close immediately revokes active Hands leases, Step approvals, and open cards.
     let now = crate::queue::now_ms();
@@ -1673,7 +1693,7 @@ fn lease_revoke_purges_step_book_and_12_min_approved_step_spends_after_lease_exp
     //    expired (no active lease in LeaseManager) as long as permit + kill_switch_ready hold!
     assert!(
         lease::for_home(&home.0)
-            .list(Some("sess-a"), now)
+            .list(Some("sess-a"), crate::queue::now_ms())
             .is_empty()
     );
     let w_send = hex_hash('7');
@@ -1965,4 +1985,1686 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
             "expected COMMIT stem `{stem}` in snapshot.js"
         );
     }
+}
+
+const VALID_1PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
+    b.next_with_protocol(
+        Some("0.1.0".into()),
+        vec!["accessibility".into()],
+        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Duration::from_secs(5),
+    )
+    .expect("expected hands broker job")
+}
+
+#[test]
+fn lease_refused_when_hotkey_registration_fails() {
+    let home = TempHome::new("ks-fail");
+    // Allow app WITHOUT setting kill_switch_ready=true (production fail-closed default is false).
+    AllowlistStore::with_lock(&home.0, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-ks", true);
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-ks".into(),
+    };
+
+    // Mock verified helper rejects Carbon RegisterEventHotKey arm request.
+    let b_helper = broker::for_home(&home.0);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let helper = std::thread::spawn(move || {
+        let _ = b_helper.next_with_protocol(
+            Some("0.1.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = poll_v2_job(&b_helper);
+        assert_eq!(job.op, "kill_switch_arm");
+        b_helper
+            .done(
+                job.id,
+                Ok(json!({
+                    "armed": false,
+                    "status": -9878,
+                    "reason": "hotkey_registration_failed"
+                })),
+            )
+            .unwrap();
+    });
+    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // LeaseRequest must fail closed when hotkey registration fails.
+    let err = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: Some("Read draft".into()),
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::AppDenied),
+        "expected AppDenied (kill_switch_unavailable), got: {err}"
+    );
+    assert!(err.contains("kill_switch_unavailable"), "got: {err}");
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    assert!(
+        lease::for_home(&home.0)
+            .list_at(None, Instant::now(), crate::queue::now_ms())
+            .is_empty()
+    );
+    helper.join().unwrap();
+}
+
+#[test]
+fn stuck_verb_does_not_block_kill_switch() {
+    let home = TempHome::new("ks-stuck");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-stuck", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-stuck".into(),
+    };
+    let now = crate::queue::now_ms();
+    let grant = lease::for_home(&home.0)
+        .grant("sess-stuck", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    // Queue a pending Hands Lease card to prove KillSwitch retires all pending Hands cards.
+    let lease_req = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.Preview".into(),
+            note: Some("preview".into()),
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(lease_req, HandsReply::LeaseRequested { .. }));
+
+    let b_helper = broker::for_home(&home.0);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (dequeued_tx, dequeued_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let helper = std::thread::spawn(move || {
+        let _ = b_helper.next_with_protocol(
+            Some("0.1.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = poll_v2_job(&b_helper);
+        assert_eq!(job.op, "hands_verb");
+        dequeued_tx.send(job.id).unwrap();
+        // Simulate a completely hung AX worker thread until test releases us.
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+    });
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let home_verb = home.0.clone();
+    let sessions_verb = sessions.clone();
+    let verb_thread = std::thread::spawn(move || {
+        let verb_bridge = LiveQueueBridge {
+            sessions: sessions_verb,
+            caller_key: "sess-stuck".into(),
+        };
+        hands::handle_request(
+            &home_verb,
+            &agent,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: None,
+                verb: HandVerb::Snapshot {
+                    window: "Draft.txt".into(),
+                    tree: false,
+                },
+            },
+            &verb_bridge,
+        )
+    });
+
+    // Wait until the mock helper has dequeued the job and is hung inside it.
+    let _stuck_job_id = dequeued_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+
+    // Fire KillSwitch while worker is hung: must complete immediately and abort the stuck verb.
+    let ks_reply = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::KillSwitch {
+            reason: Some("hotkey".into()),
+        },
+        &bridge,
+    )
+    .unwrap();
+    match ks_reply {
+        HandsReply::KillSwitch {
+            leases_ended,
+            jobs_aborted,
+            cards_retired,
+        } => {
+            assert_eq!(leases_ended, 1);
+            assert!(
+                jobs_aborted >= 1,
+                "expected stuck job aborted, got {jobs_aborted}"
+            );
+            assert_eq!(cards_retired, 1);
+        }
+        other => panic!("expected KillSwitch reply, got {other:?}"),
+    }
+
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    assert!(
+        lease::for_home(&home.0)
+            .list_at(None, Instant::now(), crate::queue::now_ms())
+            .is_empty()
+    );
+    assert!(sessions.lock().unwrap().queue.owner_items().is_empty());
+    assert!(!grant.lease_id.is_empty());
+
+    // The blocked verb thread MUST wake up immediately with MAY_HAVE_RUN (without waiting on helper).
+    let verb_err = verb_thread.join().unwrap().unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&verb_err),
+        Some(HandsRefusalCode::Handoff)
+    );
+    assert!(
+        verb_err.contains("may_have_run"),
+        "expected may_have_run, got: {verb_err}"
+    );
+    assert!(
+        hands::log::for_home(&home.0)
+            .entries()
+            .iter()
+            .any(|e| e.status == hands::log::StepLogStatus::MayHaveRun),
+        "step log must record MAY_HAVE_RUN"
+    );
+
+    let _ = release_tx.send(());
+    helper.join().unwrap();
+}
+
+fn spawn_pixel_witness_mock_helper(b_helper: Arc<broker::Broker>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        // 1: Helper explicitly reports picker cancelled / headless -> Handoff
+        let j1 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j1.id,
+                Ok(json!({
+                    "handoff": true,
+                    "reason": "pixel_witness_unavailable",
+                    "ax_outline": [{"index": 0, "role": "AXButton", "label": "Send"}]
+                })),
+            )
+            .unwrap();
+        // 2: Helper omits png_b64 and only returns AX elements -> MUST NOT silently substitute!
+        let j2 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j2.id,
+                Ok(json!({
+                    "window_title": "Draft.txt",
+                    "elements": [{"index": 0, "role": "AXButton", "label": "Send"}]
+                })),
+            )
+            .unwrap();
+        // 3: Helper returns corrupt base64 -> MUST still Handoff
+        let j3 = poll_v2_job(&b_helper);
+        b_helper
+            .done(j3.id, Ok(json!({ "png_b64": "!!!not-base64!!!" })))
+            .unwrap();
+        // 4: Read-only AX Snapshot still works and updates latest AX outline
+        let j4 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j4.id,
+                Ok(json!({
+                    "window_title": "Draft.txt",
+                    "elements": [{"index": 0, "role": "AXButton", "label": "Send"}]
+                })),
+            )
+            .unwrap();
+        // 5: Valid Screenshot with PNG + valid SHA-256 + element_ring succeeds and persists witness
+        let j5 = poll_v2_job(&b_helper);
+        let valid_sha = {
+            use sha2::Digest;
+            let raw = crate::images::decode(VALID_1PX_PNG_B64).unwrap();
+            sha2::Sha256::digest(&raw)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        b_helper
+            .done(
+                j5.id,
+                Ok(json!({
+                    "window_title": "Draft.txt",
+                    "png_b64": VALID_1PX_PNG_B64,
+                    "png_sha256": valid_sha,
+                    "width": 800,
+                    "height": 600,
+                    "element_ring": {
+                        "x": 100.0, "y": 120.0, "w": 160.0, "h": 40.0,
+                        "window_w": 800.0, "window_h": 600.0
+                    }
+                })),
+            )
+            .unwrap();
+    })
+}
+
+#[test]
+fn missing_pixel_witness_becomes_handoff() {
+    let home = TempHome::new("pixel-witness");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-px", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-px".into(),
+    };
+    lease::for_home(&home.0)
+        .grant(
+            "sess-px",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+
+    let b_helper = broker::for_home(&home.0);
+    let helper = spawn_pixel_witness_mock_helper(b_helper.clone());
+    assert!(b_helper.wait_until_attached(Duration::from_secs(2)));
+
+    // Cases 1-3: Missing/corrupt pixel witness MUST become Handoff (`pixel_witness_unavailable`).
+    for case in 1..=3 {
+        let reply = hands::handle_request(
+            &home.0,
+            &agent,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: None,
+                verb: HandVerb::Screenshot {
+                    window: "Draft.txt".into(),
+                },
+            },
+            &bridge,
+        )
+        .unwrap();
+        match reply {
+            HandsReply::VerbResult { data, .. } => {
+                assert_eq!(
+                    data["handoff"],
+                    json!(true),
+                    "case {case} must Handoff: {data}"
+                );
+                assert_eq!(
+                    data["reason"],
+                    json!("pixel_witness_unavailable"),
+                    "case {case} must report pixel_witness_unavailable: {data}"
+                );
+                assert!(
+                    data.get("png_sha256").is_none(),
+                    "case {case} must not fake png_sha256"
+                );
+            }
+            other => panic!("expected VerbResult handoff, got {other:?}"),
+        }
+    }
+
+    // Case 4: Read-only AX Snapshot stays available even when pixel witness is unavailable.
+    let snap = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: "Draft.txt".into(),
+                tree: false,
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(snap, HandsReply::VerbResult { .. }));
+
+    // Case 5: Valid Screenshot stores PNG + ring, populates PaneState, and serves owner WitnessShot.
+    let shot = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Draft.txt".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    let sha = match shot {
+        HandsReply::VerbResult { data, .. } => data["png_sha256"].as_str().unwrap().to_string(),
+        other => panic!("expected Screenshot VerbResult, got {other:?}"),
+    };
+    assert_eq!(sha.len(), 64);
+
+    match hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::WitnessShot { sha: sha.clone() },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::WitnessShot {
+            content_type,
+            png_b64,
+        } => {
+            assert_eq!(content_type, "image/png");
+            assert_eq!(png_b64, VALID_1PX_PNG_B64);
+        }
+        other => panic!("expected WitnessShot, got {other:?}"),
+    }
+
+    match hands::handle_request(&home.0, &owner, HandsReq::PaneState, &bridge).unwrap() {
+        HandsReply::PaneState {
+            leases,
+            ax_outline,
+            latest_witness,
+            log,
+            ..
+        } => {
+            assert_eq!(leases.len(), 1);
+            assert!(ax_outline.is_some());
+            assert_eq!(latest_witness.unwrap()["png_sha256"], json!(sha));
+            assert!(log.len() >= 5);
+        }
+        other => panic!("expected PaneState, got {other:?}"),
+    }
+    helper.join().unwrap();
+}
+
+#[test]
+fn broker_per_job_min_protocol_prevents_v1_helper_stealing_v2_job() {
+    let home = TempHome::new("min-proto");
+    let b = broker::for_home(&home.0);
+
+    // Start a long-polling v1 helper first (simulating an older helper waiting on `wake`).
+    let b_v1 = b.clone();
+    let v1_poller = std::thread::spawn(move || {
+        b_v1.next_with_protocol(
+            Some("0.1.0".into()),
+            vec![],
+            Some(1),
+            Duration::from_millis(180),
+        )
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    // Now a v2 helper attaches so the broker accepts a min_protocol=2 precheck job.
+    assert!(
+        b.next_with_protocol(
+            Some("0.2.0".into()),
+            vec![],
+            Some(2),
+            Duration::from_millis(5)
+        )
+        .is_none()
+    );
+
+    let b_run = b.clone();
+    let caller = std::thread::spawn(move || {
+        b_run.run_with_min_protocol(
+            "hands_verb",
+            json!({"precheck": true}),
+            2,
+            Duration::from_secs(3),
+        )
+    });
+
+    // Wait for the long-polling v1 helper to finish: it woke on enqueue and MUST NOT steal the v2 job!
+    let v1_got = v1_poller.join().unwrap();
+    assert!(
+        v1_got.is_none(),
+        "long-polling v1 helper must NOT steal a min_protocol=2 job"
+    );
+
+    // A v2 helper DOES dequeue and complete it cleanly.
+    let v2_job = b
+        .next_with_protocol(
+            Some("0.2.0".into()),
+            vec![],
+            Some(2),
+            Duration::from_secs(2),
+        )
+        .expect("v2 helper must receive min_protocol=2 job");
+    assert_eq!(v2_job.op, "hands_verb");
+    b.done(v2_job.id, Ok(json!({"ok": true}))).unwrap();
+    assert_eq!(caller.join().unwrap().unwrap(), json!({"ok": true}));
+}
+
+#[test]
+fn lease_revoke_retires_matching_pending_hands_cards_for_single_and_all() {
+    let home = TempHome::new("revoke-retire");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-r", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-r".into(),
+    };
+    let now = crate::queue::now_ms();
+    let l_text = lease::for_home(&home.0)
+        .grant("sess-r", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    let _l_prev = lease::for_home(&home.0)
+        .grant("sess-r", "com.apple.Preview", "APPLE", now)
+        .unwrap();
+    // Queue pending Hands Lease cards for both TextEdit and Preview.
+    let c_text = match hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: Some("edit".into()),
+        },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::LeaseRequested { card_id, .. } => card_id,
+        other => panic!("expected LeaseRequested, got {other:?}"),
+    };
+    let c_prev = match hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.Preview".into(),
+            note: Some("view".into()),
+        },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::LeaseRequested { card_id, .. } => card_id,
+        other => panic!("expected LeaseRequested, got {other:?}"),
+    };
+    assert_eq!(sessions.lock().unwrap().queue.owner_items().len(), 2);
+
+    // Revoking ONLY the TextEdit lease retires TextEdit's pending card while keeping Preview's.
+    hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::LeaseRevoke {
+            lease_id: Some(l_text.lease_id),
+        },
+        &bridge,
+    )
+    .unwrap();
+    let pending_after_one: Vec<String> = sessions
+        .lock()
+        .unwrap()
+        .queue
+        .owner_items()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(
+        !pending_after_one.contains(&c_text),
+        "TextEdit card must be retired"
+    );
+    assert!(
+        pending_after_one.contains(&c_prev),
+        "Preview card must remain"
+    );
+
+    // Revoking ALL leases retires the remaining Preview card too.
+    hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::LeaseRevoke { lease_id: None },
+        &bridge,
+    )
+    .unwrap();
+    assert!(sessions.lock().unwrap().queue.owner_items().is_empty());
+}
+
+#[test]
+fn hands_pane_state_witness_shot_and_kill_switch_enforce_owner_and_helper_boundaries() {
+    let home = TempHome::new("pane-auth");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-a", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-a".into(),
+    };
+    let valid_sha = hex_hash('a');
+
+    // Non-owner agent cannot read PaneState, WitnessShot, or invoke KillSwitch.
+    for req in [
+        HandsReq::PaneState,
+        HandsReq::WitnessShot {
+            sha: valid_sha.clone(),
+        },
+        HandsReq::KillSwitch { reason: None },
+    ] {
+        let err = hands::handle_request(&home.0, &agent, req, &bridge).unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::PermissionDenied),
+            "non-owner must be refused, got: {err}"
+        );
+    }
+
+    // Owner WitnessShot rejects path-traversal / non-64-hex SHA.
+    let bad_err = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::WitnessShot {
+            sha: "../secret".into(),
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert!(
+        bad_err.contains("no such hands witness picture"),
+        "got: {bad_err}"
+    );
+
+    // Paired browser WS legacy request parser denies all Hands domain ops.
+    for raw in [
+        r#"{"op":"hands_pane_state"}"#,
+        r#"{"op":"hands_kill_switch"}"#,
+        r#"{"op":"hands_witness_shot","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Request>(raw).is_err(),
+            "paired browser legacy Request must not accept Hands op: {raw}"
+        );
+    }
+}
+
+fn valid_1px_png_sha() -> String {
+    use sha2::Digest;
+    let raw = crate::images::decode(VALID_1PX_PNG_B64).unwrap();
+    sha2::Sha256::digest(&raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn verified_helper_caller() -> HandsCaller {
+    HandsCaller {
+        owner: true,
+        owner_window: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: true,
+        peer_sig_err: None,
+        peer_pid: None,
+    }
+}
+
+#[test]
+fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll_enforces_v2() {
+    let home = TempHome::new("arm-epoch-races");
+    AllowlistStore::with_lock(&home.0, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let helper_caller = verified_helper_caller();
+    let agent = agent_caller("sess-ep", true);
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-ep".into(),
+    };
+    let b = broker::for_home(&home.0);
+
+    // 1. HelperNext with kill_switch_ready=true MUST NEVER flip false -> true.
+    let b_t = b.clone();
+    let h_home = home.0.clone();
+    let h_sess = sessions.clone();
+    let t = std::thread::spawn(move || {
+        let br = LiveQueueBridge {
+            sessions: h_sess,
+            caller_key: "owner".into(),
+        };
+        let _ = b_t.run("calendar_list", json!({}), Duration::from_secs(2));
+        let _ = br;
+        let _ = h_home;
+    });
+    // Wait until calendar_list is queued or just use direct next_with_options after a fast poll.
+    b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec![],
+        Some(2),
+        Duration::from_millis(5),
+    );
+    let _ = t.join();
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    let home_p = home.0.clone();
+    let sess_p = sessions.clone();
+    let b_p = b.clone();
+    let wake_t = std::thread::spawn(move || {
+        assert!(b_p.wait_for_poller_for_test(1, Duration::from_secs(2)));
+        b_p.request_disarm();
+    });
+    let _ = hands::handle_request(
+        &home_p,
+        &helper_caller,
+        HandsReq::HelperNext {
+            helper_version: Some("0.2.0".into()),
+            granted_apps: vec![],
+            protocol_version: Some(2),
+            kill_switch_ready: Some(true),
+            control_only: false,
+        },
+        &LiveQueueBridge {
+            sessions: sess_p,
+            caller_key: "owner".into(),
+        },
+    )
+    .unwrap();
+    wake_t.join().unwrap();
+    assert!(
+        !lease::for_home(&home.0).is_kill_switch_ready(),
+        "HelperNext must never flip kill_switch_ready false -> true"
+    );
+
+    // 2. arm_epoch race: bumping arm_epoch while kill_switch_arm is in flight refuses arming!
+    let b_arm = b.clone();
+    let leases_arm = lease::for_home(&home.0);
+    let arm_helper = std::thread::spawn(move || {
+        let job = poll_v2_job(&b_arm);
+        assert_eq!(job.op, "kill_switch_arm");
+        // Concurrent disarm/KillSwitch bumps arm_epoch while arming is in flight.
+        leases_arm.disarm_kill_switch();
+        b_arm.done(job.id, Ok(json!({ "armed": true }))).unwrap();
+    });
+    let arm_err = lease::ensure_kill_switch_armed(&home.0).unwrap_err();
+    assert!(
+        arm_err.contains("kill_switch_unavailable"),
+        "got: {arm_err}"
+    );
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    arm_helper.join().unwrap();
+    // Drain the disarm control job queued by stale-epoch defense.
+    let _ = b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(50));
+
+    // 3. Unarmed HelperNext (kill_switch_ready=false) disarms, revokes active leases & StepBook!
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    let now = crate::queue::now_ms();
+    lease::for_home(&home.0)
+        .grant("sess-ep", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    let send_verb = HandVerb::Press { index: 1 };
+    step::approve_step(
+        &home.0,
+        "sess-ep",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &hex_hash('a'),
+        now,
+    );
+    let b_un = b.clone();
+    let wake_un = std::thread::spawn(move || {
+        assert!(b_un.wait_for_poller_for_test(1, Duration::from_secs(2)));
+        b_un.request_disarm();
+    });
+    let _ = hands::handle_request(
+        &home.0,
+        &helper_caller,
+        HandsReq::HelperNext {
+            helper_version: Some("0.2.0".into()),
+            granted_apps: vec![],
+            protocol_version: Some(2),
+            kill_switch_ready: Some(false),
+            control_only: false,
+        },
+        &bridge,
+    )
+    .unwrap();
+    wake_un.join().unwrap();
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    assert!(
+        lease::for_home(&home.0)
+            .list(None, crate::queue::now_ms())
+            .is_empty()
+    );
+    assert_eq!(
+        step::take_approval(
+            &home.0,
+            "sess-ep",
+            "com.apple.TextEdit",
+            "APPLE",
+            Some("snap-1"),
+            &send_verb,
+            crate::queue::now_ms(),
+        ),
+        None
+    );
+
+    // 4. kill_switch_exit_pending expires after 15s TTL so a later helper is not killed.
+    b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec![],
+        Some(2),
+        Duration::from_millis(5),
+    );
+    let _ = b.kill_switch_abort(false);
+    b.backdate_kill_switch_exit_for_test(Duration::from_secs(16));
+    assert!(
+        b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(20))
+            .is_none(),
+        "expired kill_switch_exit_pending must not kill a later helper"
+    );
+
+    // 5. Scroll enforces protocol v2 and refuses when unarmed.
+    let err_unarmed = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Scroll { down: true },
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err_unarmed),
+        Some(HandsRefusalCode::AppDenied)
+    );
+
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    lease::for_home(&home.0)
+        .grant(
+            "sess-ep",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+    b.next_with_protocol(
+        Some("0.1.0".into()),
+        vec![],
+        Some(1),
+        Duration::from_millis(5),
+    );
+    let err_v1 = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Scroll { down: true },
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err_v1),
+        Some(HandsRefusalCode::UnsupportedOp),
+        "Scroll must enforce min_protocol=2, got: {err_v1}"
+    );
+}
+
+#[test]
+fn control_only_poller_delivers_kill_switch_exit_and_from_helper_logs_accurately() {
+    let home = TempHome::new("ctrl-poll-ks");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let owner = owner_caller();
+    let helper_caller = verified_helper_caller();
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "owner".into(),
+    };
+    let b = broker::for_home(&home.0);
+    b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec![],
+        Some(2),
+        Duration::from_millis(5),
+    );
+
+    // Queue a normal job while a control_only poller runs: control_only MUST NOT steal it!
+    let b_caller = b.clone();
+    let normal_caller = std::thread::spawn(move || {
+        b_caller.run("calendar_list", json!({}), Duration::from_secs(3))
+    });
+    assert!(b.wait_for_queued_job_for_test(1, Duration::from_secs(2)));
+    assert!(
+        b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(40))
+            .is_none(),
+        "control_only poller must never steal normal queued jobs"
+    );
+
+    // Start a control_only poller, then fire owner KillSwitch -> wakes immediately with kill_switch_exit!
+    let home_ctrl = home.0.clone();
+    let sess_ctrl = sessions.clone();
+    let ctrl_thread = std::thread::spawn(move || {
+        hands::handle_request(
+            &home_ctrl,
+            &verified_helper_caller(),
+            HandsReq::HelperNext {
+                helper_version: None,
+                granted_apps: vec![],
+                protocol_version: Some(2),
+                kill_switch_ready: Some(true),
+                control_only: true,
+            },
+            &LiveQueueBridge {
+                sessions: sess_ctrl,
+                caller_key: "owner".into(),
+            },
+        )
+        .unwrap()
+    });
+    assert!(b.wait_for_poller_for_test(1, Duration::from_secs(2)));
+
+    let ks_owner = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::KillSwitch {
+            reason: Some("pane_stop".into()),
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        ks_owner,
+        HandsReply::KillSwitch {
+            jobs_aborted: 1,
+            ..
+        }
+    ));
+    let _ = normal_caller.join().unwrap().unwrap_err();
+    match ctrl_thread.join().unwrap() {
+        HandsReply::HelperJob { job: Some(j) } => assert_eq!(j["op"], json!("kill_switch_exit")),
+        other => panic!("expected kill_switch_exit on control_only poller, got {other:?}"),
+    }
+    // Only queued job dropped (0 in-flight) -> logged as Handoff, NOT MayHaveRun!
+    let log_entries = hands::log::for_home(&home.0).entries();
+    assert_eq!(log_entries.len(), 1);
+    assert_eq!(log_entries[0].status, hands::log::StepLogStatus::Handoff);
+
+    // Verified helper from_helper=true KillSwitch clears leases/outline and does NOT set exit_pending.
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    lease::for_home(&home.0)
+        .grant(
+            "sess-h",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+    hands::log::for_home(&home.0).set_ax_outline(
+        "com.apple.TextEdit".into(),
+        "Draft".into(),
+        crate::queue::now_ms(),
+        vec![],
+    );
+    b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec![],
+        Some(2),
+        Duration::from_millis(5),
+    );
+    let ks_helper = hands::handle_request(
+        &home.0,
+        &helper_caller,
+        HandsReq::KillSwitch {
+            reason: Some("hotkey".into()),
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        ks_helper,
+        HandsReply::KillSwitch {
+            leases_ended: 1,
+            ..
+        }
+    ));
+    assert!(hands::log::for_home(&home.0).latest_ax_outline().is_none());
+    assert!(
+        b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(20))
+            .is_none(),
+        "from_helper=true KillSwitch must not queue kill_switch_exit"
+    );
+}
+
+#[test]
+fn witness_store_enforces_sha_size_png_ring_bounds_membership_and_restart_orphan_sweep() {
+    let home = TempHome::new("witness-hardening");
+    let now = crate::queue::now_ms();
+    let good_sha = valid_1px_png_sha();
+
+    // Missing SHA, wrong SHA, non-PNG, oversize (> 512 KiB) all fail closed.
+    assert!(
+        hands::witness::store_png_b64(
+            &home.0,
+            VALID_1PX_PNG_B64,
+            None,
+            "com.apple.TextEdit",
+            "Draft",
+            1,
+            1,
+            None,
+            now,
+        )
+        .is_err()
+    );
+    assert!(
+        hands::witness::store_png_b64(
+            &home.0,
+            VALID_1PX_PNG_B64,
+            Some(&hex_hash('0')),
+            "com.apple.TextEdit",
+            "Draft",
+            1,
+            1,
+            None,
+            now,
+        )
+        .is_err()
+    );
+    let bad_magic = crate::images::encode(b"not-a-png-at-all");
+    let bad_magic_sha: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(b"not-a-png-at-all")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    assert!(
+        hands::witness::store_png_b64(
+            &home.0,
+            &bad_magic,
+            Some(&bad_magic_sha),
+            "com.apple.TextEdit",
+            "Draft",
+            1,
+            1,
+            None,
+            now,
+        )
+        .is_err()
+    );
+    let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+    big.resize(hands::witness::WITNESS_MAX_BYTES + 1, 0);
+    let big_sha: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&big)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    assert!(
+        hands::witness::store_png_b64(
+            &home.0,
+            &crate::images::encode(&big),
+            Some(&big_sha),
+            "com.apple.TextEdit",
+            "Draft",
+            1,
+            1,
+            None,
+            now,
+        )
+        .is_err()
+    );
+
+    // ElementRing clamping & rejection.
+    assert!(
+        hands::witness::ElementRing::from_json(
+            &json!({"x": 800, "y": 0, "w": 10, "h": 10, "window_w": 800, "window_h": 600})
+        )
+        .is_none()
+    );
+    let clamped = hands::witness::ElementRing::from_json(
+        &json!({"x": 750, "y": 550, "w": 200, "h": 200, "window_w": 800, "window_h": 600}),
+    )
+    .unwrap();
+    assert_eq!(clamped.w, 50.0);
+    assert_eq!(clamped.h, 50.0);
+
+    // Store valid PNG, verify read, then tamper disk file -> live SHA check refuses!
+    hands::witness::store_png_b64(
+        &home.0,
+        VALID_1PX_PNG_B64,
+        Some(&good_sha),
+        "com.apple.TextEdit",
+        "Draft",
+        1,
+        1,
+        Some(clamped),
+        now,
+    )
+    .unwrap();
+    assert_eq!(
+        hands::witness::read_png_b64(&home.0, &good_sha, now).unwrap(),
+        VALID_1PX_PNG_B64
+    );
+    let path = home.0.join("hands-witness").join(format!("{good_sha}.png"));
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\ntampered").unwrap();
+    assert!(hands::witness::read_png_b64(&home.0, &good_sha, now).is_err());
+
+    // Simulate restart orphan sweep: orphan regular .png is swept, symlink .png is NOT followed/deleted.
+    let target_file = home.0.join("keep.txt");
+    std::fs::write(&target_file, b"keep").unwrap();
+    let symlink_png = home
+        .0
+        .join("hands-witness")
+        .join(format!("{}.png", hex_hash('b')));
+    std::os::unix::fs::symlink(&target_file, &symlink_png).unwrap();
+    hands::witness::reset_store_for_test(&home.0);
+    assert!(hands::witness::latest(&home.0, now).is_none());
+    assert!(
+        !path.exists(),
+        "orphan witness PNG must be swept on restart"
+    );
+    assert!(target_file.exists(), "symlink target must never be harmed");
+    // Untracked file on disk cannot be read even with valid PNG bytes.
+    std::fs::write(&path, crate::images::decode(VALID_1PX_PNG_B64).unwrap()).unwrap();
+    assert!(hands::witness::read_png_b64(&home.0, &good_sha, now).is_err());
+}
+
+#[test]
+fn verbs_strip_raw_png_b64_even_on_error_screenshot_requires_lease_and_step_sets_ring_png_id() {
+    let home = TempHome::new("strip-png-and-ring-id");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-png", true);
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-png".into(),
+    };
+
+    // 1. Screenshot without active lease is refused for agent sessions!
+    let shot_err = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Draft".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&shot_err),
+        Some(HandsRefusalCode::AppDenied)
+    );
+
+    // Grant lease and attach mock v2 helper returning raw png_b64 (bad SHA on Snapshot, valid SHA on Press precheck).
+    lease::for_home(&home.0)
+        .grant(
+            "sess-png",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+    let b = broker::for_home(&home.0);
+    let b_h = b.clone();
+    let good_sha = valid_1px_png_sha();
+    let sha_t = good_sha.clone();
+    let helper = std::thread::spawn(move || {
+        // 1: Snapshot returns raw png_b64 with missing SHA -> MUST be stripped!
+        let j1 = poll_v2_job(&b_h);
+        b_h.done(
+            j1.id,
+            Ok(json!({
+                "window_title": "Draft",
+                "elements": [{"index": 0, "role": "AXButton", "label": "Send"}],
+                "png_b64": VALID_1PX_PNG_B64,
+                "png_sha256": "invalid-sha"
+            })),
+        )
+        .unwrap();
+        // 2: Press precheck returns valid png_b64 + valid png_sha256 -> populates Step card ring_png_id!
+        let j2 = poll_v2_job(&b_h);
+        b_h.done(
+            j2.id,
+            Ok(json!({
+                "inspect": true, "app_name": "TextEdit", "window_title": "Draft",
+                "role": "AXButton", "title": "Send", "label": "Send",
+                "description": "", "identifier": "send", "frame_hash": "1111",
+                "is_default_button": false, "pay_context": false,
+                "witness_hash": hex_hash('c'),
+                "png_b64": VALID_1PX_PNG_B64,
+                "png_sha256": sha_t,
+                "width": 1, "height": 1
+            })),
+        )
+        .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    // Snapshot reply must NEVER contain raw png_b64 or invalid png_sha256, and StepLogEntry has no ax_outline.
+    let snap = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: "Draft".into(),
+                tree: false,
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    match snap {
+        HandsReply::VerbResult { data, .. } => {
+            assert!(
+                data.get("png_b64").is_none(),
+                "png_b64 must be stripped: {data}"
+            );
+            assert!(
+                data.get("png_sha256").is_none(),
+                "untrusted sha must be stripped: {data}"
+            );
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+    let log_json = serde_json::to_value(hands::log::for_home(&home.0).entries()).unwrap();
+    assert!(
+        log_json[0].get("ax_outline").is_none(),
+        "redundant per-entry ax_outline must be dropped"
+    );
+
+    // Press("Send") precheck raises Step card with populated ring_png_id == good_sha!
+    let press = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        &bridge,
+    )
+    .unwrap();
+    let card_id = match press {
+        HandsReply::VerbResult { data, .. } => {
+            assert!(data.get("png_b64").is_none());
+            data["card"].as_str().unwrap().to_string()
+        }
+        other => panic!("expected Step VerbResult, got {other:?}"),
+    };
+    let dec = sessions
+        .lock()
+        .unwrap()
+        .queue
+        .owner_decision(&card_id)
+        .unwrap();
+    match dec.owner {
+        Some(OwnerAsk::Step {
+            hands: Some(hw), ..
+        }) => {
+            assert_eq!(hw.ring_png_id.as_deref(), Some(good_sha.as_str()));
+        }
+        other => panic!("expected Hands Step card, got {other:?}"),
+    }
+    helper.join().unwrap();
+}
+
+#[test]
+fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutating_verbs() {
+    let home = TempHome::new("outbox-vs-hands");
+    AllowlistStore::with_lock(&home.0, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "owner".into(),
+    };
+    let b = broker::for_home(&home.0);
+    let _ = b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec!["com.apple.reminders".into()],
+        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Duration::from_millis(5),
+    );
+
+    // Queue 1: Layer 1 Outbox write (`reminder_add`) via verified OwnerApproved OutwardPermit.
+    let reminder_args = json!({"title": "Pay rent", "list": "Inbox"});
+    let reminder_hash = crate::approval::outward_call_hash("reminder_add", &reminder_args);
+    let permit =
+        nunchiro_safety::outward::decide_outward(&nunchiro_safety::outward::OutwardFacts {
+            tool: "reminder_add",
+            command: None,
+            in_home: false,
+            target: nunchiro_safety::outward::OutwardTarget {
+                sink: nunchiro_safety::outward::OutwardSink::OutboxEmit,
+                target_id: "reminder_add".into(),
+                payload_fingerprint: reminder_hash.clone(),
+            },
+            owner_approved_fingerprint: Some(&reminder_hash),
+        })
+        .unwrap();
+    let b_outbox = b.clone();
+    let args_clone = reminder_args.clone();
+    let outbox_thread = std::thread::spawn(move || {
+        b_outbox.run_outbox_with_permit(permit, args_clone, Duration::from_secs(3))
+    });
+    assert!(b.wait_for_queued_job_for_test(1, Duration::from_secs(2)));
+
+    // Queue 2: Layer 2 Hands mutating verb (`hands_verb` / `press`).
+    let b_hands = b.clone();
+    let hands_thread = std::thread::spawn(move || {
+        b_hands.run_with_min_protocol(
+            "hands_verb",
+            json!({"verb": {"verb": "press", "index": 0}}),
+            nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            Duration::from_secs(3),
+        )
+    });
+    assert!(b.wait_for_queued_job_for_test(2, Duration::from_secs(2)));
+
+    // Unarmed HelperNext poll aborts queued Hands Layer 2 mutating verb while delivering Layer 1 Outbox write!
+    let helper_reply = hands::handle_request(
+        &home.0,
+        &verified_helper_caller(),
+        HandsReq::HelperNext {
+            helper_version: Some("0.2.0".into()),
+            granted_apps: vec!["com.apple.reminders".into()],
+            protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            kill_switch_ready: Some(false),
+            control_only: false,
+        },
+        &bridge,
+    )
+    .unwrap();
+
+    let job = match helper_reply {
+        HandsReply::HelperJob { job: Some(j) } => j,
+        other => panic!("expected queued Layer 1 reminder_add job, got {other:?}"),
+    };
+    assert_eq!(job["op"], json!("reminder_add"));
+    b.done(job["id"].as_u64().unwrap(), Ok(json!({"added": true})))
+        .unwrap();
+    let (started, outbox_res) = outbox_thread.join().unwrap();
+    assert!(started);
+    assert_eq!(outbox_res.unwrap(), json!({"added": true}));
+
+    let hands_err = hands_thread.join().unwrap().unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&hands_err),
+        Some(HandsRefusalCode::AppDenied),
+        "queued Hands Layer 2 mutating verb must be aborted on unarmed poll, got: {hands_err}"
+    );
+}
+
+#[test]
+fn kill_switch_abort_sigterm_clears_availability_and_new_helper_pid_clears_stale_exit_pending() {
+    let home = TempHome::new("sigterm-and-new-pid");
+    let b = broker::for_home(&home.0);
+    let mut child_a = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn child_a");
+    b.record_helper_pid(child_a.id() as i32);
+    let _ = b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec![],
+        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Duration::from_millis(5),
+    );
+    assert!(b.status().available);
+
+    // Core-initiated kill_switch_abort sends verified SIGTERM to child_a and immediately sets available=false.
+    let _ = b.kill_switch_abort(false);
+    assert!(
+        !b.status().available,
+        "kill_switch_abort(false) must clear polled/helper_proc immediately after SIGTERM succeeds"
+    );
+    let _ = child_a.wait();
+
+    // A brand-new helper process attaches with a different HelperProcIdentity -> clears stale exit_pending!
+    let mut child_b = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn child_b");
+    b.record_helper_pid(child_b.id() as i32);
+    assert!(
+        b.next_with_options(
+            Some("0.2.0".into()),
+            vec![],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            false,
+            Duration::from_millis(20),
+        )
+        .is_none(),
+        "new helper process must not receive stale kill_switch_exit from dead helper"
+    );
+    let _ = child_b.kill();
+    let _ = child_b.wait();
+}
+
+#[test]
+fn multi_lease_expiry_and_session_close_evict_only_expired_bundle_and_denied_lease_disarms() {
+    let home = TempHome::new("bundle-evict");
+    allow_apps(&home.0);
+    let mut core = Sessions::open(&home.0).unwrap();
+    let b = broker::for_home(&home.0);
+    let _ = b.next_with_protocol(
+        Some("0.2.0".into()),
+        vec![],
+        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Duration::from_millis(5),
+    );
+
+    // 1. Multi-lease natural expiry: TextEdit expires while Preview stays live.
+    let t0_mono = Instant::now();
+    let now = crate::queue::now_ms();
+    let t0_ms = now.saturating_sub(lease::LEASE_MS + 1_000);
+    let leases = lease::for_home(&home.0);
+    leases
+        .grant_at("sess-1", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
+        .unwrap();
+    leases
+        .grant_at("sess-2", "com.apple.Preview", "APPLE", t0_mono, now)
+        .unwrap();
+    let sha = valid_1px_png_sha();
+    hands::witness::store_png_b64(
+        &home.0,
+        VALID_1PX_PNG_B64,
+        Some(&sha),
+        "com.apple.TextEdit",
+        "Draft.txt",
+        1,
+        1,
+        None,
+        now,
+    )
+    .unwrap();
+    hands::log::for_home(&home.0).set_ax_outline(
+        "com.apple.TextEdit".into(),
+        "Draft.txt".into(),
+        now,
+        vec![],
+    );
+
+    let mid_ms = crate::queue::now_ms();
+    lease::refresh_kill_switch_from_broker_at(&home.0, mid_ms);
+    assert!(
+        hands::witness::latest(&home.0, mid_ms).is_none(),
+        "expired TextEdit witness must be evicted immediately"
+    );
+    assert!(hands::log::for_home(&home.0).latest_ax_outline().is_none());
+    assert!(leases.is_kill_switch_ready(), "Preview lease is still live");
+    let evict_job = b
+        .next_with_options(None, vec![], Some(2), true, Duration::from_millis(50))
+        .expect("helper must receive witness_evict for expired TextEdit bundle");
+    assert_eq!(evict_job.op, "witness_evict");
+    assert_eq!(evict_job.args["bundle_id"], json!("com.apple.TextEdit"));
+
+    // 2. Session close evicts closed session's bundle while keeping another session's bundle.
+    leases
+        .grant_at("sess-close", "com.apple.TextEdit", "APPLE", t0_mono, mid_ms)
+        .unwrap();
+    hands::witness::store_png_b64(
+        &home.0,
+        VALID_1PX_PNG_B64,
+        Some(&sha),
+        "com.apple.TextEdit",
+        "CloseMe.txt",
+        1,
+        1,
+        None,
+        mid_ms,
+    )
+    .unwrap();
+    crate::sessions::close::close_queue(&mut core.queue, "sess-close", false);
+    assert!(hands::witness::latest(&home.0, mid_ms).is_none());
+    let close_evict = b
+        .next_with_options(None, vec![], Some(2), true, Duration::from_millis(50))
+        .expect("session close must immediately queue witness_evict for released bundle");
+    assert_eq!(close_evict.op, "witness_evict");
+    assert_eq!(close_evict.args["bundle_id"], json!("com.apple.TextEdit"));
+    assert!(leases.is_kill_switch_ready(), "sess-2 Preview still live");
+
+    // 3. Denied Lease card disarms when idle AND unconfirmed AllowOnce returns None from pending_hands_approval_for_request.
+    leases.revoke(None);
+    leases.set_kill_switch_ready(true);
+    let lease_card = core
+        .queue
+        .ask_owner(
+            "sess-deny",
+            step::build_lease_card("sess-deny", "com.apple.TextEdit", "APPLE", None, None),
+        )
+        .unwrap();
+    assert!(
+        pending_hands_approval_for_request(
+            &core,
+            &Request::Answer {
+                item: lease_card.clone(),
+                answer: Answer::AllowOnce,
+                confirmed: false,
+            },
+        )
+        .is_none(),
+        "unconfirmed AllowOnce must NOT trigger off-lock arming"
+    );
+    assert!(
+        pending_hands_approval_for_request(
+            &core,
+            &Request::Answer {
+                item: lease_card.clone(),
+                answer: Answer::AllowOnce,
+                confirmed: true,
+            },
+        )
+        .is_some()
+    );
+    core.handle(Request::Answer {
+        item: lease_card,
+        answer: Answer::Deny,
+        confirmed: false,
+    })
+    .unwrap();
+    assert!(
+        !leases.is_kill_switch_ready(),
+        "denied Lease card with no active leases must disarm fail-closed"
+    );
+    let disarm_job = b
+        .next_with_options(None, vec![], Some(2), true, Duration::from_millis(50))
+        .expect("denied Lease card must queue kill_switch_disarm");
+    assert_eq!(disarm_job.op, "kill_switch_disarm");
+
+    // 4. Expired Lease card (30 min) also disarms when idle.
+    leases.set_kill_switch_ready(true);
+    let _exp_card = core
+        .queue
+        .ask_owner(
+            "sess-exp",
+            step::build_lease_card("sess-exp", "com.apple.TextEdit", "APPLE", None, None),
+        )
+        .unwrap();
+    expire_hands_cards(&mut core, crate::queue::now_ms() + STEP_EXPIRE_MS + 1_000);
+    assert!(
+        !leases.is_kill_switch_ready(),
+        "expired Lease card with no active leases must disarm fail-closed"
+    );
+}
+
+#[test]
+fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_ring_png_id() {
+    let home = TempHome::new("op20-witness");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-witness", true);
+    let unleased = agent_caller("sess-unleased", true);
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-witness".into(),
+    };
+    let now = crate::queue::now_ms();
+    let leases = lease::for_home(&home.0);
+    leases
+        .grant("sess-witness", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    let sha = valid_1px_png_sha();
+    hands::witness::store_png_b64(
+        &home.0,
+        VALID_1PX_PNG_B64,
+        Some(&sha),
+        "com.apple.TextEdit",
+        "Draft",
+        1,
+        1,
+        None,
+        now,
+    )
+    .unwrap();
+    assert!(hands::witness::latest(&home.0, now).is_some());
+
+    // 0. An unleased session passing an empty target must NOT blank another session's pane preview.
+    let empty_shot = hands::handle_request(
+        &home.0,
+        &unleased,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Draft".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        empty_shot,
+        HandsReply::VerbResult { ref data, .. } if data["reason"] == json!("pixel_witness_unavailable")
+    ));
+    assert!(
+        hands::witness::latest(&home.0, crate::queue::now_ms()).is_some(),
+        "empty-target screenshot from an unleased session must not clear active WitnessStore.latest"
+    );
+
+    // 1. Screenshot returning pixel_witness_unavailable (helper offline) clears WitnessStore.latest!
+    let shot = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Draft".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        shot,
+        HandsReply::VerbResult { ref data, .. } if data["reason"] == json!("pixel_witness_unavailable")
+    ));
+    assert!(
+        hands::witness::latest(&home.0, crate::queue::now_ms()).is_none(),
+        "pixel_witness_unavailable must clear WitnessStore.latest so stale PNG never reappears"
+    );
+
+    // 2. Exhaust ops down to 1 left, then run op 20 (Scroll) returning a PNG -> bundle PNGs evicted
+    //    AND step log entry must omit dangling ring_png_id!
+    for _ in 0..(lease::LEASE_OPS - 1) {
+        leases
+            .consume_op(
+                "sess-witness",
+                "com.apple.TextEdit",
+                "APPLE",
+                crate::queue::now_ms(),
+            )
+            .unwrap();
+    }
+    let b = broker::for_home(&home.0);
+    let b_h = b.clone();
+    let sha_h = sha.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let helper = std::thread::spawn(move || {
+        let _ = b_h.next_with_protocol(
+            Some("0.2.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = poll_v2_job(&b_h);
+        b_h.done(
+            job.id,
+            Ok(json!({
+                "ok": true,
+                "window_title": "Draft",
+                "png_b64": VALID_1PX_PNG_B64,
+                "png_sha256": sha_h,
+                "width": 1,
+                "height": 1
+            })),
+        )
+        .unwrap();
+    });
+    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let res = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Scroll { down: true },
+        },
+        &bridge,
+    )
+    .unwrap();
+    match res {
+        HandsReply::VerbResult { data, .. } => {
+            assert!(
+                data.get("png_sha256").is_none(),
+                "evicted PNG sha must be omitted from op 20 reply: {data}"
+            );
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+    let entries = hands::log::for_home(&home.0).entries();
+    let last = entries.last().expect("expected op 20 log entry");
+    assert_eq!(last.verb, "scroll");
+    assert_eq!(
+        last.ring_png_id, None,
+        "op 20 exhaustion log entry must not reference an evicted PNG"
+    );
+    helper.join().unwrap();
 }

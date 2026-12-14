@@ -8,7 +8,7 @@ import { ABOUT_EVENT } from '../features/about';
 import { publishFeatures } from './useFeatureSetting';
 import { openSchedules } from '../schedule/schedules';
 
-const NAME_KEY: Record<string, Key> = Object.fromEntries(['tree', 'waiting', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'settings', 'layout', 'browser', 'team', 'inspector'].map((k) => [k, `shell.widget.${k}` as Key]).concat([['schedules', 'schedule.title'], ['history', 'history.title']]));
+const NAME_KEY: Record<string, Key> = Object.fromEntries(['tree', 'waiting', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'settings', 'layout', 'browser', 'team', 'inspector', 'hands'].map((k) => [k, `shell.widget.${k}` as Key]).concat([['schedules', 'schedule.title'], ['history', 'history.title']]));
 
 /** The window's settings (settings.json through `load`/`save`), its catalogue lookup `t` and what they set on the page. */
 export function useAppSettings() {

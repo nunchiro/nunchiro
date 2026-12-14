@@ -150,6 +150,7 @@ fn resolve_caller(
     };
     Ok(HandsCaller {
         owner,
+        owner_window: false,
         under_holder,
         core_under_holder,
         session_id,
@@ -158,6 +159,7 @@ fn resolve_caller(
         outside_token,
         peer_sig_ok,
         peer_sig_err,
+        peer_pid: peer.as_ref().ok().map(|p| p.pid),
     })
 }
 
@@ -301,6 +303,22 @@ impl OutboxBridge for RegistryOutbox<'_> {
             crate::sessions::hands::retire_bundle_cards(&mut reg, bundle_id);
         }
     }
+
+    fn retire_hands_cards_for_session_bundle(&self, session_id: &str, bundle_id: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| {
+                crate::sessions::hands::retire_session_bundle_cards(&mut reg, session_id, bundle_id)
+            })
+            .unwrap_or(0)
+    }
+
+    fn retire_all_hands_cards(&self, reason: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| crate::sessions::hands::retire_all_hands_cards(&mut reg, reason))
+            .unwrap_or(0)
+    }
 }
 
 /// Authorizes a verified `Nunchiro Hands.app` helper call through `nunchiro_safety::authorize`.
@@ -333,10 +351,14 @@ pub(super) fn handle_connection(
         } else {
             env.request
         };
+        if matches!(req, HandsReq::WitnessPick { .. }) {
+            return Err(HandsRefusalCode::PermissionDenied
+                .format("hands_witness_pick is only allowed from the owner window"));
+        }
         let needs_sig = matches!(
             req,
             HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
-        );
+        ) || (is_hands_peer && matches!(req, HandsReq::KillSwitch { .. }));
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
             sessions,
@@ -347,6 +369,69 @@ pub(super) fn handle_connection(
     let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     stream.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+/// Runs an owner `Request::Answer` off the session registry lock: briefly checks whether the card
+/// is a Hands `Lease`/`Step` approval, drops the lock, launches/arms the helper kill-switch
+/// strictly off-lock, and delegates to `templates::dispatch::answer_owner_off_lock`.
+pub(crate) fn answer_owner_off_lock(
+    registry: &<Registry as std::ops::Deref>::Target,
+    stopping: &std::sync::atomic::AtomicBool,
+    request: crate::api::Request,
+) -> crate::api::Response {
+    if stopping.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("core is stopping".into());
+    }
+    let target = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        crate::sessions::hands::pending_hands_approval_for_request(&sessions, &request)
+    };
+    if let Some((home, bundle_id, team_id)) = target {
+        crate::sessions::hands::arm_hands_approval_off_lock(&home, &bundle_id, &team_id)?;
+    }
+    crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
+}
+
+/// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
+/// Explicitly restricted to Hands Control Pane operations (`PaneState`, `KillSwitch`,
+/// `WitnessShot`, `WitnessPick`).
+pub(crate) fn handle_owner_window_hands(
+    sessions: &Registry,
+    home: &Path,
+    req: HandsReq,
+) -> WireResponse<HandsReply> {
+    if !matches!(
+        req,
+        HandsReq::PaneState
+            | HandsReq::KillSwitch { .. }
+            | HandsReq::WitnessShot { .. }
+            | HandsReq::WitnessPick { .. }
+    ) {
+        return Err(HandsRefusalCode::PermissionDenied.format(
+            "owner window websocket only allows hands_pane_state, hands_kill_switch, hands_witness_shot, and hands_witness_pick",
+        ));
+    }
+    let under = crate::peer::self_under_holder().unwrap_or(true);
+    let caller = HandsCaller {
+        owner: true,
+        owner_window: true,
+        under_holder: under,
+        core_under_holder: under,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    let outbox = RegistryOutbox {
+        sessions,
+        caller_key: "owner".to_string(),
+    };
+    crate::hands::handle_request(home, &caller, req, &outbox)
 }
 
 #[cfg(test)]

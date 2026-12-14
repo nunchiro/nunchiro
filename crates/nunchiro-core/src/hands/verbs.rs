@@ -17,10 +17,13 @@
 //!     - `Commit` -> witnessed `OwnerAsk::Step` card (single-use approval bound to witness hash;
 //!       UI drift returns `ref_stale` fail-closed).
 //!     - `Safe` -> consumes 1 op from the active lease and dispatches with `expected_witness_hash`.
-//! - Honest `pixel_witness_unavailable` handoff stub for `HandVerb::Screenshot` until streamless
-//!   `SCContentSharingPicker` lands.
+//! - Streamless on-demand PNG witness capture (`HandVerb::Screenshot` and per-verb element ring):
+//!   when a required pixel witness is unavailable, returns structured Handoff
+//!   (`pixel_witness_unavailable`) and never silently substitutes an AX outline.
 use super::allowlist::{AllowlistStore, format_policy_refusal};
-use super::{HandsCaller, OutboxBridge, broker, lease, stage, step};
+use super::log::{NewStepLog, StepLogStatus};
+use super::witness::ElementRing;
+use super::{HandsCaller, OutboxBridge, broker, lease, log, stage, step, witness};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsControlFacts, HandsPolicyRefusal,
     HandsVerbKind, StepDecision, check_hard_denylist, decide_hands_step, decide_target_app,
@@ -72,6 +75,8 @@ fn filter_apps_reply(data: Value, active: &[nunchiro_safety::AllowedAppEntry]) -
     let Some(mut obj) = data.as_object().cloned() else {
         return data;
     };
+    obj.remove("png_b64");
+    obj.remove("png_sha256");
     let Some(apps) = obj.get("apps").and_then(Value::as_array) else {
         return Value::Object(obj);
     };
@@ -139,6 +144,7 @@ struct HelperVerbOpts<'a> {
     precheck: bool,
     expected_witness_hash: Option<&'a str>,
     min_protocol: u32,
+    allow_picker: Option<bool>,
 }
 
 fn is_valid_witness_hash(hash: &str) -> bool {
@@ -169,6 +175,9 @@ fn run_helper_verb(
     if let Some(wh) = opts.expected_witness_hash {
         payload["expected_witness_hash"] = json!(wh);
     }
+    if let Some(ap) = opts.allow_picker {
+        payload["allow_picker"] = json!(ap);
+    }
     drop(permit);
     stage::ensure_helper_running(home);
     broker::for_home(home).run_with_min_protocol(
@@ -187,7 +196,8 @@ fn dispatch_targeted_verb(
     verb: &HandVerb,
 ) -> Result<HandsReply, String> {
     let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
-    let data = run_helper_verb(
+    let verified_bundle = permit.bundle_id().to_string();
+    let mut data = run_helper_verb(
         home,
         caller,
         permit,
@@ -195,9 +205,22 @@ fn dispatch_targeted_verb(
         verb,
         HelperVerbOpts {
             snapshot_id: snapshot_id.as_deref(),
+            min_protocol: if is_mutating_verb(verb) {
+                nunchiro_wire::HANDS_PROTOCOL_VERSION
+            } else {
+                0
+            },
             ..Default::default()
         },
     )?;
+    // Strip any raw `png_b64` unconditionally so pixel payloads never leak to agent/caller replies.
+    let _ = ingest_witness_png(
+        home,
+        &verified_bundle,
+        &mut data,
+        None,
+        crate::queue::now_ms(),
+    );
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
         data,
@@ -244,10 +267,282 @@ fn control_facts<'a>(
         window_title: &witness.window_title,
         is_default_button: witness.is_default_button,
         pay_context: witness.pay_context || option_pay,
+        truncated: witness.truncated,
         value_text,
         option,
         menu_path: menu_refs,
     }
+}
+
+fn ingest_witness_png(
+    home: &Path,
+    bundle_id: &str,
+    data: &mut Value,
+    fallback_ring: Option<&ElementRing>,
+    now_ms: u64,
+) -> Option<(String, Option<ElementRing>)> {
+    // Strip raw pixel payload and untrusted sha256 UP FRONT before any early `?` return so raw
+    // `png_b64` can NEVER reach an agent session even when validation or storage fails.
+    let (b64_opt, claimed_sha) = if let Some(obj) = data.as_object_mut() {
+        let b64 = obj
+            .remove("png_b64")
+            .and_then(|v| v.as_str().map(String::from))
+            .filter(|s| !s.is_empty());
+        let sha = obj
+            .remove("png_sha256")
+            .and_then(|v| v.as_str().map(String::from))
+            .or_else(|| obj.get("sha256").and_then(Value::as_str).map(String::from));
+        (b64, sha)
+    } else {
+        (None, None)
+    };
+    let b64 = b64_opt?;
+    let win_title = data
+        .get("window_title")
+        .or_else(|| data.get("window"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let width = data.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let height = data.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let ring = data
+        .get("element_ring")
+        .and_then(ElementRing::from_json)
+        .or_else(|| fallback_ring.cloned());
+    let stored = witness::store_png_b64(
+        home,
+        &b64,
+        claimed_sha.as_deref(),
+        bundle_id,
+        &win_title,
+        width,
+        height,
+        ring,
+        now_ms,
+    )
+    .ok()?;
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert("png_sha256".into(), json!(stored.png_sha256));
+        if stored.width > 0 {
+            obj.insert("width".into(), json!(stored.width));
+        }
+        if stored.height > 0 {
+            obj.insert("height".into(), json!(stored.height));
+        }
+    }
+    Some((stored.png_sha256, stored.ring))
+}
+
+fn record_verb_outcome(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+    verb: &HandVerb,
+    reply: &Result<HandsReply, String>,
+    ring_hint: Option<&ElementRing>,
+) {
+    let now_ms = crate::queue::now_ms();
+    let (status, summary, ring_png_id, ring) = match reply {
+        Ok(HandsReply::VerbResult { data, .. }) => {
+            let png_id = data
+                .get("png_sha256")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let ring = data
+                .get("element_ring")
+                .and_then(ElementRing::from_json)
+                .or_else(|| ring_hint.cloned());
+            if data.get("handoff").and_then(Value::as_bool) == Some(true) {
+                let reason = data
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("handoff");
+                (
+                    StepLogStatus::Handoff,
+                    format!("handoff: {reason}"),
+                    png_id,
+                    ring,
+                )
+            } else if data.get("step").and_then(Value::as_bool) == Some(true) {
+                (
+                    StepLogStatus::Handoff,
+                    "witnessed commit step awaiting owner".to_string(),
+                    png_id,
+                    ring,
+                )
+            } else {
+                if matches!(verb, HandVerb::Snapshot { .. }) {
+                    let nodes = log::parse_ax_outline(data);
+                    let win = data
+                        .get("window_title")
+                        .or_else(|| data.get("window"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    log::for_home(home).set_ax_outline(bundle_id.to_string(), win, now_ms, nodes);
+                }
+                let sum = match verb {
+                    HandVerb::Snapshot { window, .. } => format!("snapshot {window}"),
+                    HandVerb::Screenshot { window } => format!("screenshot {window}"),
+                    other => other.verb_name().to_string(),
+                };
+                (StepLogStatus::Ok, sum, png_id, ring)
+            }
+        }
+        Ok(_) => (
+            StepLogStatus::Ok,
+            verb.verb_name().to_string(),
+            None,
+            ring_hint.cloned(),
+        ),
+        Err(err) => {
+            let st = if err == broker::MAY_HAVE_RUN
+                || err.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN)
+            {
+                StepLogStatus::MayHaveRun
+            } else {
+                StepLogStatus::Refused
+            };
+            (st, err.clone(), None, ring_hint.cloned())
+        }
+    };
+    log::for_home(home).record(NewStepLog {
+        ts_ms: now_ms,
+        session_id: caller.session_id.clone(),
+        bundle_id: bundle_id.to_string(),
+        verb: verb.verb_name().to_string(),
+        status,
+        summary,
+        ring_png_id,
+        ring,
+    });
+}
+
+fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
+    HandsReply::VerbResult {
+        verb: "screenshot".to_string(),
+        data: json!({
+            "handoff": true,
+            "reason": "pixel_witness_unavailable",
+            "window": window,
+            "detail": detail,
+        }),
+    }
+}
+
+/// Evicts witness PNGs/outline/helper filter when the exhausted op was the last lease for
+/// `verified_bundle` (or disarms if idle). Returns `true` when `verified_bundle`'s PNGs were evicted.
+fn cleanup_after_lease_exhaustion(home: &Path, verified_bundle: &str) -> bool {
+    let now_ms = crate::queue::now_ms();
+    let evicted = !lease::for_home(home).has_any_lease_for_bundle(verified_bundle, now_ms);
+    if evicted {
+        witness::clear_bundle(home, verified_bundle);
+        log::for_home(home).clear_outline_for_bundle(verified_bundle);
+        broker::for_home(home).request_witness_evict(verified_bundle);
+    }
+    lease::disarm_if_idle(home);
+    evicted
+}
+
+fn handle_screenshot(
+    home: &Path,
+    caller: &HandsCaller,
+    target: Option<&str>,
+    window: &str,
+) -> Result<HandsReply, String> {
+    let Some(t) = target.filter(|s| !s.trim().is_empty()) else {
+        return Ok(screenshot_handoff(
+            window,
+            "target bundle_id required for pixel witness screenshot",
+        ));
+    };
+    let (permit, allow_browser) = mint_target_permit(home, t)?;
+    let verified_bundle = permit.bundle_id().to_string();
+    let verified_team = permit.team_id().to_string();
+    if let Some(sid) = caller.session_id.as_deref() {
+        lease::refresh_kill_switch_from_broker(home);
+        let now_ms = crate::queue::now_ms();
+        let leases = lease::for_home(home);
+        if !leases.is_kill_switch_ready()
+            && leases.has_live_lease(sid, &verified_bundle, &verified_team, now_ms)
+        {
+            stage::ensure_helper_running(home);
+            lease::ensure_kill_switch_armed(home)?;
+        }
+        leases.check_active(
+            sid,
+            &verified_bundle,
+            &verified_team,
+            crate::queue::now_ms(),
+        )?;
+    }
+    if !broker::for_home(home).status().available {
+        drop(permit);
+        witness::clear_latest(home);
+        return Ok(screenshot_handoff(
+            window,
+            "Nunchiro Hands helper is offline; pixel witness unavailable",
+        ));
+    }
+    let verb = HandVerb::Screenshot {
+        window: window.to_string(),
+    };
+    let mut data = match run_helper_verb(
+        home,
+        caller,
+        permit,
+        allow_browser,
+        &verb,
+        HelperVerbOpts {
+            snapshot_id: None,
+            precheck: false,
+            expected_witness_hash: None,
+            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            allow_picker: Some(false),
+        },
+    ) {
+        Ok(d) => d,
+        Err(e) if e == broker::MAY_HAVE_RUN || e.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN) => {
+            return Err(e);
+        }
+        Err(e) => {
+            witness::clear_latest(home);
+            return Ok(screenshot_handoff(window, &e));
+        }
+    };
+    // Witness integrity rule: missing/cancelled/expired pixel witness MUST become Handoff,
+    // never silently substituted with an AX outline.
+    if data.get("handoff").and_then(Value::as_bool) == Some(true) {
+        witness::clear_latest(home);
+        if let Some(obj) = data.as_object_mut() {
+            obj.remove("png_b64");
+            obj.remove("png_sha256");
+            obj.remove("elements");
+            obj.remove("tree");
+            obj.entry("reason".to_string())
+                .or_insert_with(|| json!("pixel_witness_unavailable"));
+        }
+        return Ok(HandsReply::VerbResult {
+            verb: "screenshot".to_string(),
+            data,
+        });
+    }
+    let now_ms = crate::queue::now_ms();
+    let Some((sha, _)) = ingest_witness_png(home, &verified_bundle, &mut data, None, now_ms) else {
+        witness::clear_latest(home);
+        return Ok(screenshot_handoff(
+            window,
+            "required pixel witness PNG was missing or invalid; AX outline never substitutes for pixel witness",
+        ));
+    };
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert("ok".into(), json!(true));
+        obj.insert("png_sha256".into(), json!(sha));
+    }
+    Ok(HandsReply::VerbResult {
+        verb: "screenshot".to_string(),
+        data,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -271,6 +566,7 @@ fn execute_witnessed_verb(
                 "helper precheck witness_hash missing or invalid; mutating verb refused fail-closed",
             )
         })?;
+    lease::refresh_kill_switch_from_broker(home);
     let exec_now = crate::queue::now_ms();
     let leases = lease::for_home(home);
     let (exec_permit, exec_allow_browser) = mint_target_permit(home, verified_bundle)?;
@@ -278,15 +574,19 @@ fn execute_witnessed_verb(
         return Err(HandsRefusalCode::AppNotAllowed
             .format("app team_id changed between precheck and execution; refused fail-closed"));
     }
-    if !approved {
-        leases.consume_op(session_id, verified_bundle, verified_team, exec_now)?;
+    let exhausted = if !approved {
+        leases
+            .consume_op(session_id, verified_bundle, verified_team, exec_now)?
+            .ops_left
+            == 0
     } else {
         // Approved single-use Step within STEP_SPEND_MS executes with live permit +
         // kill-switch ready even if the 10-min non-commit lease or 20-op budget elapsed
         // while waiting on the owner's Yes.
         leases.check_kill_switch_ready()?;
-    }
-    let data = run_helper_verb(
+        false
+    };
+    let res = run_helper_verb(
         home,
         caller,
         exec_permit,
@@ -297,8 +597,32 @@ fn execute_witnessed_verb(
             precheck: false,
             expected_witness_hash: Some(expected_hash),
             min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            allow_picker: None,
         },
-    )?;
+    );
+    let mut data = match res {
+        Ok(d) => d,
+        Err(e) => {
+            if exhausted {
+                cleanup_after_lease_exhaustion(home, verified_bundle);
+            }
+            return Err(e);
+        }
+    };
+    // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
+    let _ = ingest_witness_png(
+        home,
+        verified_bundle,
+        &mut data,
+        None,
+        crate::queue::now_ms(),
+    );
+    if exhausted
+        && cleanup_after_lease_exhaustion(home, verified_bundle)
+        && let Some(obj) = data.as_object_mut()
+    {
+        obj.remove("png_sha256");
+    }
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
         data,
@@ -393,6 +717,102 @@ fn apply_step_decision(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn dispatch_scroll_verb(
+    home: &Path,
+    caller: &HandsCaller,
+    session_id: &str,
+    permit: HandsAppPermit,
+    allow_browser: bool,
+    snapshot_id: Option<&str>,
+    verb: &HandVerb,
+    now_ms: u64,
+) -> Result<HandsReply, String> {
+    let verified_bundle = permit.bundle_id().to_string();
+    let verified_team = permit.team_id().to_string();
+    step::invalidate_for(home, session_id, &verified_bundle);
+    let exhausted = lease::for_home(home)
+        .consume_op(session_id, &verified_bundle, &verified_team, now_ms)?
+        .ops_left
+        == 0;
+    let res = run_helper_verb(
+        home,
+        caller,
+        permit,
+        allow_browser,
+        verb,
+        HelperVerbOpts {
+            snapshot_id,
+            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            ..Default::default()
+        },
+    );
+    let mut data = match res {
+        Ok(d) => d,
+        Err(e) => {
+            if exhausted {
+                cleanup_after_lease_exhaustion(home, &verified_bundle);
+            }
+            return Err(e);
+        }
+    };
+    let _ = ingest_witness_png(
+        home,
+        &verified_bundle,
+        &mut data,
+        None,
+        crate::queue::now_ms(),
+    );
+    if exhausted
+        && cleanup_after_lease_exhaustion(home, &verified_bundle)
+        && let Some(obj) = data.as_object_mut()
+    {
+        obj.remove("png_sha256");
+    }
+    Ok(HandsReply::VerbResult {
+        verb: verb.verb_name().to_string(),
+        data,
+    })
+}
+
+fn parse_precheck_witness(
+    home: &Path,
+    verified_bundle: &str,
+    mut inspect: Value,
+) -> Result<step::LiveElementWitness, String> {
+    if inspect.get("inspect").and_then(Value::as_bool) != Some(true) {
+        let _ = ingest_witness_png(
+            home,
+            verified_bundle,
+            &mut inspect,
+            None,
+            crate::queue::now_ms(),
+        );
+        return Err(HandsRefusalCode::EffectBlocked
+            .format("helper precheck reply did not confirm inspect=true; refused fail-closed"));
+    }
+    let mut witness = step::LiveElementWitness::from_helper_json(&inspect);
+    if let Some((sha, _)) = ingest_witness_png(
+        home,
+        verified_bundle,
+        &mut inspect,
+        witness.element_ring.as_ref(),
+        crate::queue::now_ms(),
+    ) {
+        witness.ring_png_id = Some(sha);
+    }
+    if !witness
+        .helper_witness_hash
+        .as_deref()
+        .is_some_and(is_valid_witness_hash)
+    {
+        return Err(HandsRefusalCode::EffectBlocked.format(
+            "helper precheck reply missing valid 64-hex witness_hash; refused fail-closed",
+        ));
+    }
+    Ok(witness)
+}
+
 fn dispatch_agent_mutating_verb(
     home: &Path,
     caller: &HandsCaller,
@@ -402,31 +822,36 @@ fn dispatch_agent_mutating_verb(
     verb: &HandVerb,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
-    let now_ms = crate::queue::now_ms();
     let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
+    lease::refresh_kill_switch_from_broker(home);
+    let now_ms = crate::queue::now_ms();
     let leases = lease::for_home(home);
+    if !leases.is_kill_switch_ready() {
+        let has_live_lease =
+            leases.has_live_lease(session_id, &verified_bundle, &verified_team, now_ms);
+        let has_step =
+            step::has_live_approval(home, session_id, &verified_bundle, &verified_team, now_ms);
+        if has_live_lease || has_step {
+            stage::ensure_helper_running(home);
+            lease::ensure_kill_switch_armed(home)?;
+        }
+    }
     leases.check_kill_switch_ready()?;
+    let now_ms = crate::queue::now_ms();
 
     if matches!(verb, HandVerb::Scroll { .. }) {
-        step::invalidate_for(home, session_id, &verified_bundle);
-        leases.consume_op(session_id, &verified_bundle, &verified_team, now_ms)?;
-        let data = run_helper_verb(
+        return dispatch_scroll_verb(
             home,
             caller,
+            session_id,
             permit,
             allow_browser,
+            snapshot_id.as_deref(),
             verb,
-            HelperVerbOpts {
-                snapshot_id: snapshot_id.as_deref(),
-                ..Default::default()
-            },
-        )?;
-        return Ok(HandsReply::VerbResult {
-            verb: verb.verb_name().to_string(),
-            data,
-        });
+            now_ms,
+        );
     }
 
     // Consume any matching single-use Step approval AND invalidate all other unspent approvals for
@@ -446,7 +871,7 @@ fn dispatch_agent_mutating_verb(
 
     // Phase 1: read-only helper pre-check BEFORE any mutating verb runs (never execute first),
     // requiring helper protocol >= HANDS_PROTOCOL_VERSION so older helpers never receive precheck.
-    let inspect = run_helper_verb(
+    let mut inspect = run_helper_verb(
         home,
         caller,
         permit,
@@ -457,29 +882,23 @@ fn dispatch_agent_mutating_verb(
             precheck: true,
             expected_witness_hash: None,
             min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            allow_picker: None,
         },
     )?;
     if inspect.get("handoff").and_then(Value::as_bool) == Some(true) {
+        let _ = ingest_witness_png(
+            home,
+            &verified_bundle,
+            &mut inspect,
+            None,
+            crate::queue::now_ms(),
+        );
         return Ok(HandsReply::VerbResult {
             verb: verb.verb_name().to_string(),
             data: inspect,
         });
     }
-    if inspect.get("inspect").and_then(Value::as_bool) != Some(true) {
-        return Err(HandsRefusalCode::EffectBlocked
-            .format("helper precheck reply did not confirm inspect=true; refused fail-closed"));
-    }
-
-    let witness = step::LiveElementWitness::from_helper_json(&inspect);
-    if !witness
-        .helper_witness_hash
-        .as_deref()
-        .is_some_and(is_valid_witness_hash)
-    {
-        return Err(HandsRefusalCode::EffectBlocked.format(
-            "helper precheck reply missing valid 64-hex witness_hash; refused fail-closed",
-        ));
-    }
+    let witness = parse_precheck_witness(home, &verified_bundle, inspect)?;
     let state_hash = step::witness_state_hash(
         &verified_bundle,
         &verified_team,
@@ -557,7 +976,17 @@ pub fn handle_verb(
             ))
         })?;
     }
-    match &verb {
+    let log_bundle = target
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(match &verb {
+            HandVerb::Windows { app } => Some(app.as_str()),
+            _ => None,
+        })
+        .unwrap_or("")
+        .to_string();
+    let res = match &verb {
         HandVerb::Handoff { reason } => Ok(HandsReply::VerbResult {
             verb: verb.verb_name().to_string(),
             data: json!({
@@ -566,19 +995,7 @@ pub fn handle_verb(
             }),
         }),
         HandVerb::Screenshot { window } => {
-            if let Some(t) = target.as_deref() {
-                let (permit, _) = mint_target_permit(home, t)?;
-                drop(permit);
-            }
-            Ok(HandsReply::VerbResult {
-                verb: verb.verb_name().to_string(),
-                data: json!({
-                    "handoff": true,
-                    "reason": "pixel_witness_unavailable",
-                    "window": window,
-                    "detail": "Streamless screenshot witness is not enabled yet; hand off to owner.",
-                }),
-            })
+            handle_screenshot(home, caller, target.as_deref(), window)
         }
         HandVerb::Apps => {
             let active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
@@ -640,5 +1057,7 @@ pub fn handle_verb(
             let bundle_id = require_target(target.as_deref())?;
             dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
         }
-    }
+    };
+    record_verb_outcome(home, caller, &log_bundle, &verb, &res, None);
+    res
 }

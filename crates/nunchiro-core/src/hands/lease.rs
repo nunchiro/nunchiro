@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 pub const LEASE_MS: u64 = 10 * 60 * 1000;
 /// Maximum number of non-commit mutating verbs covered by one per-app Hands lease.
 pub const LEASE_OPS: u32 = 20;
+/// Global kill-switch shortcut label shown in the Hands Control Pane and helper menu bar.
+pub const KILL_SWITCH_HOTKEY: &str = "⌃⌥⌘.";
+const KILL_SWITCH_ARM_WAIT: Duration = Duration::from_secs(3);
 
 /// Public wire representation of an active Hands per-app lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +73,13 @@ struct LeaseState {
     /// Readiness seam for the helper-owned Carbon `⌃⌥⌘.` global kill-switch ("No kill-switch, no
     /// lease"): defaults to `false` (fail-closed) until the verified helper registers the hotkey.
     kill_switch_ready: bool,
+    /// Monotonic epoch bumped on every KillSwitch, disarm, helper disconnect, or unarmed poll so a
+    /// stale in-flight `kill_switch_arm` reply can never re-arm across a concurrent stop/disarm.
+    arm_epoch: u64,
+    /// Set when `purge_stale` transitions the active lease set from non-empty to empty.
+    expired_to_empty: bool,
+    /// Bundles whose last active lease expired during a staleness sweep (for immediate eviction).
+    expired_bundles: Vec<String>,
     leases: Vec<LeaseRecord>,
 }
 
@@ -90,28 +100,159 @@ pub fn for_home(home: &Path) -> Arc<LeaseManager> {
     all.entry(key).or_default().clone()
 }
 
+fn record_expired_bundle(expired_bundles: &mut Vec<String>, bundle_id: &str) {
+    if !expired_bundles
+        .iter()
+        .any(|b| b.eq_ignore_ascii_case(bundle_id))
+    {
+        expired_bundles.push(bundle_id.to_string());
+    }
+}
+
 fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
+    let had_leases = !state.leases.is_empty();
     if now_ms < state.last_wall_ms {
         // Backward wall-clock jump: expire all live leases fail-closed.
         for lease in &mut state.leases {
             lease.revoked = true;
+            record_expired_bundle(&mut state.expired_bundles, &lease.bundle_id);
         }
         state.leases.clear();
         state.last_wall_ms = now_ms;
+        if had_leases {
+            state.expired_to_empty = true;
+        }
         return;
     }
     state.last_wall_ms = now_ms;
-    state.leases.retain(|l| l.is_live(now_mono, now_ms));
+    let mut dropped_bundles = Vec::new();
+    state.leases.retain(|l| {
+        let live = l.is_live(now_mono, now_ms);
+        if !live {
+            dropped_bundles.push(l.bundle_id.clone());
+        }
+        live
+    });
+    for bid in dropped_bundles {
+        if !state
+            .leases
+            .iter()
+            .any(|l| l.bundle_id.eq_ignore_ascii_case(&bid))
+        {
+            record_expired_bundle(&mut state.expired_bundles, &bid);
+        }
+    }
+    if had_leases && state.leases.is_empty() {
+        state.expired_to_empty = true;
+    }
 }
 
 impl LeaseManager {
+    /// Returns the current monotonic kill-switch arm epoch.
+    pub fn arm_epoch(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .arm_epoch
+    }
+
+    /// Disarms the kill-switch fail-closed and bumps `arm_epoch`.
+    pub fn disarm_kill_switch(&self) -> u64 {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.kill_switch_ready = false;
+        s.arm_epoch = s.arm_epoch.saturating_add(1);
+        s.arm_epoch
+    }
+
+    /// Handles a passive unarmed helper poll (`HelperNext { kill_switch_ready: Some(false) }`).
+    /// ONLY transitions when the manager was previously armed or held live leases: disarms,
+    /// bumps `arm_epoch`, and revokes all leases, returning `Some(revoked)`. When already unarmed
+    /// with zero leases, returns `None` without bumping `arm_epoch` so pending Hands cards and
+    /// in-flight `kill_switch_arm` requests are never sabotaged by idle polling.
+    pub fn handle_passive_unarmed_poll(&self) -> Option<Vec<(String, String)>> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.kill_switch_ready && s.leases.is_empty() {
+            return None;
+        }
+        s.kill_switch_ready = false;
+        s.arm_epoch = s.arm_epoch.saturating_add(1);
+        let mut revoked = Vec::new();
+        for mut l in s.leases.drain(..) {
+            l.revoked = true;
+            revoked.push((l.session_id, l.bundle_id));
+        }
+        Some(revoked)
+    }
+
+    /// Arms `kill_switch_ready = true` ONLY if `arm_epoch` is unchanged since `expected_epoch`.
+    pub fn try_arm_kill_switch_at_epoch(&self, expected_epoch: u64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.arm_epoch != expected_epoch {
+            return false;
+        }
+        s.kill_switch_ready = true;
+        true
+    }
+
     /// Sets whether the helper-owned global kill-switch is registered and ready.
     ///
-    /// Future kill-switch wiring drives this from live Carbon `RegisterEventHotKey` registration
-    /// status to enforce *"No kill-switch, no lease"* fail-closed.
+    /// Disarming (`false`) always bumps `arm_epoch` so stale in-flight arms cannot overwrite it.
     pub fn set_kill_switch_ready(&self, ready: bool) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.kill_switch_ready = ready;
+        if !ready {
+            s.arm_epoch = s.arm_epoch.saturating_add(1);
+        }
+    }
+
+    /// Returns `true` when `(session_id, bundle_id, team_id)` currently holds a non-expired,
+    /// non-revoked lease in memory (independent of `kill_switch_ready`, for off-lock re-arming).
+    pub fn has_live_lease(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        now_ms: u64,
+    ) -> bool {
+        let now_mono = Instant::now();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, now_mono, now_ms);
+        s.leases.iter().any(|l| {
+            l.is_live(now_mono, now_ms)
+                && l.session_id == session_id
+                && l.bundle_id.eq_ignore_ascii_case(bundle_id)
+                && l.team_id == team_id
+        })
+    }
+
+    /// Returns `true` if any active non-expired lease targets `bundle_id`.
+    pub fn has_any_lease_for_bundle(&self, bundle_id: &str, now_ms: u64) -> bool {
+        let now_mono = Instant::now();
+        let needle = bundle_id.trim();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, now_mono, now_ms);
+        s.leases
+            .iter()
+            .any(|l| l.is_live(now_mono, now_ms) && l.bundle_id.eq_ignore_ascii_case(needle))
+    }
+
+    /// Sweeps expired leases at `now_ms` and returns `(expired_to_empty, expired_bundles)` where
+    /// `expired_bundles` lists every bundle that no longer has any active lease across all sessions.
+    pub fn take_expiry_events(&self, now_ms: u64) -> (bool, Vec<String>) {
+        let now_mono = Instant::now();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, now_mono, now_ms);
+        let expired_to_empty = std::mem::take(&mut s.expired_to_empty) && s.leases.is_empty();
+        let raw = std::mem::take(&mut s.expired_bundles);
+        let bundles = raw
+            .into_iter()
+            .filter(|bid| {
+                !s.leases
+                    .iter()
+                    .any(|l| l.is_live(now_mono, now_ms) && l.bundle_id.eq_ignore_ascii_case(bid))
+            })
+            .collect();
+        (expired_to_empty, bundles)
     }
 
     pub fn is_kill_switch_ready(&self) -> bool {
@@ -323,20 +464,150 @@ impl LeaseManager {
         count
     }
 
-    /// Immediately revokes all active leases held by `session_id`.
-    pub fn revoke_session(&self, session_id: &str) -> u32 {
+    /// Immediately revokes all active leases held by `session_id` and returns their `bundle_id`s.
+    pub fn revoke_session(&self, session_id: &str) -> Vec<String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut count = 0u32;
+        let mut bundles = Vec::new();
         s.leases.retain_mut(|l| {
             let hit = l.session_id == session_id;
             if hit {
                 l.revoked = true;
-                count += 1;
+                if !bundles
+                    .iter()
+                    .any(|b: &String| b.eq_ignore_ascii_case(&l.bundle_id))
+                {
+                    bundles.push(l.bundle_id.clone());
+                }
             }
             !hit
         });
-        count
+        bundles
     }
+}
+
+/// Synchronizes kill-switch readiness with live helper attachment and lease expiry:
+/// - If a previously attached helper disconnected/went stale, disarms (`kill_switch_ready = false`,
+///   bumps `arm_epoch`), revokes active leases + pending Step approvals, and aborts queued mutating jobs.
+/// - Evicts per-bundle witness PNGs, AX outlines, and helper filters for every bundle whose last
+///   active lease expired naturally.
+/// - If the last active lease expired naturally and `disarm_helper_if_idle` is `true`, disarms and
+///   purges ephemeral witness/outline state.
+pub fn refresh_kill_switch_from_broker(home: &Path) {
+    refresh_kill_switch_from_broker_at(home, crate::queue::now_ms());
+}
+
+/// Same as `refresh_kill_switch_from_broker` using a caller-supplied wall timestamp so callers
+/// that already sampled `now_ms` never observe out-of-order timestamps across `purge_stale`.
+pub fn refresh_kill_switch_from_broker_at(home: &Path, now_ms: u64) {
+    refresh_kill_switch_inner(home, now_ms, true);
+}
+
+fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bool) {
+    let leases = for_home(home);
+    let broker = super::broker::for_home(home);
+    if broker.helper_disconnected_since_attach() {
+        leases.disarm_kill_switch();
+        let revoked = leases.revoke(None);
+        super::step::revoke_all(home);
+        let _ = broker.abort_queued_mutating_jobs();
+        if !revoked.is_empty() {
+            super::witness::clear_all(home);
+            super::log::for_home(home).clear_all();
+        }
+    }
+    let (expired_to_empty, expired_bundles) = leases.take_expiry_events(now_ms);
+    if expired_to_empty {
+        if disarm_helper_if_idle {
+            disarm_if_idle(home);
+        } else {
+            super::witness::clear_all(home);
+            super::log::for_home(home).clear_all();
+            for bid in expired_bundles {
+                broker.request_witness_evict(&bid);
+            }
+        }
+    } else if !expired_bundles.is_empty() {
+        let step_log = super::log::for_home(home);
+        for bid in expired_bundles {
+            super::witness::clear_bundle(home, &bid);
+            step_log.clear_outline_for_bundle(&bid);
+            broker.request_witness_evict(&bid);
+        }
+    }
+}
+
+/// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):
+/// - Syncs disconnect/expiry state WITHOUT queuing `kill_switch_disarm` (never sabotages arming).
+/// - Cancels any stale pending `kill_switch_disarm` in the broker before queueing `kill_switch_arm`.
+/// - Launches the staged helper if offline (`stage::ensure_helper_running`).
+/// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
+///   if `arm_epoch` is unchanged when `kill_switch_arm` returns `armed == true`.
+pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
+    refresh_kill_switch_inner(home, crate::queue::now_ms(), false);
+    let leases = for_home(home);
+    let broker = super::broker::for_home(home);
+    broker.cancel_pending_disarm();
+    if leases.is_kill_switch_ready() {
+        return Ok(());
+    }
+    if !broker.status().available {
+        super::stage::ensure_helper_running(home);
+    }
+    if !broker.status().available {
+        return Err(HandsRefusalCode::AppDenied.format(
+            "kill_switch_unavailable: Nunchiro Hands kill-switch is not ready; leases are refused fail-closed",
+        ));
+    }
+    let epoch_before = leases.arm_epoch();
+    let reply = broker
+        .run_with_min_protocol(
+            "kill_switch_arm",
+            serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY }),
+            nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            KILL_SWITCH_ARM_WAIT,
+        )
+        .map_err(|e| {
+            leases.disarm_kill_switch();
+            HandsRefusalCode::AppDenied.format(&format!(
+                "kill_switch_unavailable: failed to arm global hotkey ({e})"
+            ))
+        })?;
+    let armed = reply
+        .get("armed")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if armed {
+        if leases.try_arm_kill_switch_at_epoch(epoch_before) {
+            Ok(())
+        } else {
+            broker.request_disarm();
+            Err(HandsRefusalCode::AppDenied.format(
+                "kill_switch_unavailable: kill-switch state changed while arming; lease refused fail-closed",
+            ))
+        }
+    } else {
+        leases.disarm_kill_switch();
+        let detail = reply
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("hotkey_registration_failed");
+        Err(HandsRefusalCode::AppDenied.format(&format!(
+            "kill_switch_unavailable: Carbon hotkey {KILL_SWITCH_HOTKEY} registration failed ({detail}); lease refused fail-closed"
+        )))
+    }
+}
+
+/// Unconditionally disarms the kill-switch, requests helper disarm if attached, and clears
+/// ephemeral witness frames + live pane state when no active leases remain.
+pub fn disarm_if_idle(home: &Path) {
+    let leases = for_home(home);
+    if !leases.list(None, crate::queue::now_ms()).is_empty() {
+        return;
+    }
+    leases.disarm_kill_switch();
+    super::broker::for_home(home).request_disarm();
+    super::witness::clear_all(home);
+    super::log::for_home(home).clear_all();
 }
 
 /// Core-authored sentence displayed on a Mac-app Hands Lease card.

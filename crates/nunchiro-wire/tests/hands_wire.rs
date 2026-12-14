@@ -71,6 +71,8 @@ export type HandsReq =
       readonly helper_version?: string | null;
       readonly granted_apps: readonly string[];
       readonly protocol_version?: number | null;
+      readonly kill_switch_ready?: boolean | null;
+      readonly control_only?: boolean;
     }}
   | {{
       readonly op: 'hands_done';
@@ -150,6 +152,20 @@ export type HandsReq =
   | {{
       readonly op: 'hands_lease_revoke';
       readonly lease_id?: string | null;
+    }}
+  | {{ readonly op: 'hands_pane_state' }}
+  | {{
+      readonly op: 'hands_kill_switch';
+      readonly reason?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_witness_shot';
+      readonly sha: string;
+    }}
+  | {{
+      readonly op: 'hands_witness_pick';
+      readonly bundle_id: string;
+      readonly window_id?: number | null;
     }};
 
 export type KnownHandsReplyType =
@@ -165,7 +181,11 @@ export type KnownHandsReplyType =
   | 'hands_verb_result'
   | 'hands_app_allowlist'
   | 'hands_lease_requested'
-  | 'hands_lease_list';
+  | 'hands_lease_list'
+  | 'hands_pane_state'
+  | 'hands_kill_switch'
+  | 'hands_witness_shot'
+  | 'hands_witness_pick';
 
 export type KnownHandsReply =
   | {{
@@ -230,6 +250,37 @@ export type KnownHandsReply =
   | {{
       readonly type: 'hands_lease_list';
       readonly leases: readonly unknown[];
+    }}
+  | {{
+      readonly type: 'hands_pane_state';
+      readonly available: boolean;
+      readonly kill_switch_ready: boolean;
+      readonly hotkey: string;
+      readonly leases: readonly unknown[];
+      readonly ax_outline?: unknown;
+      readonly latest_witness?: unknown;
+      readonly log: readonly unknown[];
+    }}
+  | {{
+      readonly type: 'hands_kill_switch';
+      readonly leases_ended: number;
+      readonly jobs_aborted: number;
+      readonly cards_retired: number;
+    }}
+  | {{
+      readonly type: 'hands_witness_shot';
+      readonly png_b64: string;
+      readonly content_type: string;
+    }}
+  | {{
+      readonly type: 'hands_witness_pick';
+      readonly bundle_id: string;
+      readonly window_title: string;
+      readonly png_sha256: string;
+      readonly png_b64: string;
+      readonly content_type: string;
+      readonly width: number;
+      readonly height: number;
     }};
 
 declare const unknownHandsReplyType: unique symbol;
@@ -263,6 +314,15 @@ fn hands_req_and_reply_round_trip_every_variant() {
             helper_version: Some("0.1.0".into()),
             granted_apps: vec!["com.apple.Notes".into()],
             protocol_version: Some(HANDS_PROTOCOL_VERSION),
+            kill_switch_ready: Some(true),
+            control_only: false,
+        },
+        HandsReq::HelperNext {
+            helper_version: None,
+            granted_apps: vec![],
+            protocol_version: Some(HANDS_PROTOCOL_VERSION),
+            kill_switch_ready: Some(true),
+            control_only: true,
         },
         HandsReq::HelperDone {
             id: 7,
@@ -341,6 +401,22 @@ fn hands_req_and_reply_round_trip_every_variant() {
             lease_id: Some("hlease-1".into()),
         },
         HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::PaneState,
+        HandsReq::KillSwitch {
+            reason: Some("hotkey".into()),
+        },
+        HandsReq::KillSwitch { reason: None },
+        HandsReq::WitnessShot {
+            sha: "a".repeat(64),
+        },
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: Some(42),
+        },
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
     ];
     for req in &reqs {
         let encoded = serde_json::to_string(req).expect("serialize HandsReq");
@@ -479,6 +555,33 @@ fn hands_req_and_reply_round_trip_every_variant() {
                 "ops_left": 20,
                 "expires_at_ms": 1_700_000_000_000u64,
             })],
+        },
+        HandsReply::PaneState {
+            available: true,
+            kill_switch_ready: true,
+            hotkey: "⌃⌥⌘.".into(),
+            leases: vec![],
+            ax_outline: Some(json!({"bundle_id": "com.apple.TextEdit", "nodes": []})),
+            latest_witness: Some(json!({"png_sha256": "a".repeat(64)})),
+            log: vec![],
+        },
+        HandsReply::KillSwitch {
+            leases_ended: 1,
+            jobs_aborted: 1,
+            cards_retired: 2,
+        },
+        HandsReply::WitnessShot {
+            png_b64: "iVBORw0KGgo=".into(),
+            content_type: "image/png".into(),
+        },
+        HandsReply::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "Draft.txt".into(),
+            png_sha256: "a".repeat(64),
+            png_b64: "iVBORw0KGgo=".into(),
+            content_type: "image/png".into(),
+            width: 800,
+            height: 600,
         },
     ];
     for reply in &replies {
@@ -671,6 +774,10 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         "hands_shortcut_allowlist",
         "hands_verb_result",
         "hands_app_allowlist",
+        "hands_pane_state",
+        "hands_kill_switch",
+        "hands_witness_shot",
+        "hands_witness_pick",
     ] {
         let spoof = HandsReply::Unknown(UnknownVariant {
             kind: known_kind.into(),
@@ -721,6 +828,8 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 helper_version: None,
                 granted_apps: vec![],
                 protocol_version: None,
+                kill_switch_ready: None,
+                control_only: false,
             },
         ),
         (
@@ -836,6 +945,21 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
         ),
         ("LeaseList", HandsReq::LeaseList),
         ("LeaseRevoke", HandsReq::LeaseRevoke { lease_id: None }),
+        ("PaneState", HandsReq::PaneState),
+        ("KillSwitch", HandsReq::KillSwitch { reason: None }),
+        (
+            "WitnessShot",
+            HandsReq::WitnessShot {
+                sha: "a".repeat(64),
+            },
+        ),
+        (
+            "WitnessPick",
+            HandsReq::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+        ),
     ]
 }
 
@@ -854,7 +978,9 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         assert_eq!(row.nested_check, HUMAN_ONLY.nested_check, "{label}");
         assert_eq!(row.response_filter, HUMAN_ONLY.response_filter, "{label}");
         let expected_hands = match req {
-            HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. } => HandsAccess::Allow,
+            HandsReq::HelperNext { .. }
+            | HandsReq::HelperDone { .. }
+            | HandsReq::KillSwitch { .. } => HandsAccess::Allow,
             _ => HandsAccess::Deny,
         };
         assert_eq!(row.hands, expected_hands, "{label}");
@@ -870,6 +996,8 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             helper_version: None,
             granted_apps: vec![],
             protocol_version: None,
+            kill_switch_ready: None,
+            control_only: false,
         },
         HandsReq::HelperDone {
             id: 1,
@@ -898,6 +1026,15 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         },
         HandsReq::AppAllowlist,
         HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::PaneState,
+        HandsReq::KillSwitch { reason: None },
+        HandsReq::WitnessShot {
+            sha: "a".repeat(64),
+        },
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
     ] {
         let row = req.access();
         assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");
@@ -905,10 +1042,22 @@ fn hands_req_access_is_exhaustive_and_local_only() {
     }
 
     assert_eq!(
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        }
+        .access()
+        .owner,
+        OwnerAccess::WindowOnly
+    );
+
+    assert_eq!(
         HandsReq::HelperNext {
             helper_version: None,
             granted_apps: vec![],
             protocol_version: None,
+            kill_switch_ready: None,
+            control_only: false,
         }
         .access()
         .owner,

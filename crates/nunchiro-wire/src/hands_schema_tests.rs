@@ -25,11 +25,31 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["com.apple.Notes".into()],
                 protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: Some(true),
+                control_only: false,
             },
             HandsReqMirror::HelperNext {
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["com.apple.Notes".into()],
                 protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: Some(true),
+                control_only: false,
+            },
+        ),
+        (
+            HandsReq::HelperNext {
+                helper_version: None,
+                granted_apps: vec![],
+                protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: Some(true),
+                control_only: true,
+            },
+            HandsReqMirror::HelperNext {
+                helper_version: None,
+                granted_apps: vec![],
+                protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: Some(true),
+                control_only: true,
             },
         ),
         (
@@ -211,6 +231,43 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReq::LeaseRevoke { lease_id: None },
             HandsReqMirror::LeaseRevoke { lease_id: None },
         ),
+        (HandsReq::PaneState, HandsReqMirror::PaneState),
+        (
+            HandsReq::KillSwitch {
+                reason: Some("hotkey".into()),
+            },
+            HandsReqMirror::KillSwitch {
+                reason: Some("hotkey".into()),
+            },
+        ),
+        (
+            HandsReq::WitnessShot {
+                sha: "a".repeat(64),
+            },
+            HandsReqMirror::WitnessShot {
+                sha: "a".repeat(64),
+            },
+        ),
+        (
+            HandsReq::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: Some(42),
+            },
+            HandsReqMirror::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: Some(42),
+            },
+        ),
+        (
+            HandsReq::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+            HandsReqMirror::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+        ),
     ];
     for (real, mirror) in req_pairs {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
@@ -340,6 +397,68 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             },
             HandsReplyMirror::LeaseList {
                 leases: vec![json!({"lease_id": "hlease-1", "bundle_id": "com.apple.TextEdit"})],
+            },
+        ),
+        (
+            HandsReply::PaneState {
+                available: true,
+                kill_switch_ready: true,
+                hotkey: "⌃⌥⌘.".into(),
+                leases: vec![],
+                ax_outline: None,
+                latest_witness: None,
+                log: vec![],
+            },
+            HandsReplyMirror::PaneState {
+                available: true,
+                kill_switch_ready: true,
+                hotkey: "⌃⌥⌘.".into(),
+                leases: vec![],
+                ax_outline: None,
+                latest_witness: None,
+                log: vec![],
+            },
+        ),
+        (
+            HandsReply::KillSwitch {
+                leases_ended: 1,
+                jobs_aborted: 0,
+                cards_retired: 1,
+            },
+            HandsReplyMirror::KillSwitch {
+                leases_ended: 1,
+                jobs_aborted: 0,
+                cards_retired: 1,
+            },
+        ),
+        (
+            HandsReply::WitnessShot {
+                png_b64: "iVBORw0KGgo=".into(),
+                content_type: "image/png".into(),
+            },
+            HandsReplyMirror::WitnessShot {
+                png_b64: "iVBORw0KGgo=".into(),
+                content_type: "image/png".into(),
+            },
+        ),
+        (
+            HandsReply::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                png_sha256: "a".repeat(64),
+                png_b64: "iVBORw0KGgo=".into(),
+                content_type: "image/png".into(),
+                width: 800,
+                height: 600,
+            },
+            HandsReplyMirror::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                png_sha256: "a".repeat(64),
+                png_b64: "iVBORw0KGgo=".into(),
+                content_type: "image/png".into(),
+                width: 800,
+                height: 600,
             },
         ),
     ];

@@ -253,7 +253,7 @@ pub(super) fn answer(
             }),
             // Ticket 396: as the owner socket's answer, it waits for a resize redraw off the registry lock.
             request @ Request::Answer { .. } => {
-                crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
+                crate::server::hands::answer_owner_off_lock(registry, stopping, request)
             }
             // v1b-20: the window holds the owner token; the act locks the registry itself.
             request @ Request::WidgetAct { .. } => {

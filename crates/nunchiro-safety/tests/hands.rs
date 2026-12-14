@@ -870,4 +870,65 @@ fn hands_classifier_hardening_unicode_fullwidth_diacritics_roles_negations_and_p
         }),
         HandsActionClass::Safe
     );
+
+    // 6. Truncated bounded AX walk fails closed to Pay on Press, Menu, Select, and committing SetValue.
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: "Show more",
+            label: "Show more",
+            truncated: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXDisclosureTriangle",
+            title: "Details",
+            label: "Details",
+            truncated: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Menu,
+            role: "AXMenuItem",
+            label: "Show Sidebar",
+            menu_path: &["View", "Show Sidebar"],
+            truncated: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role: "AXTextField",
+            title: "Note",
+            label: "Note",
+            value_text: Some("send now\n"),
+            truncated: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+    // Plain non-newline SetValue on a truncated AX walk also fails closed to Pay.
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role: "AXTextField",
+            title: "Search",
+            label: "Search",
+            value_text: Some("plain query"),
+            pay_context: false,
+            truncated: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
 }

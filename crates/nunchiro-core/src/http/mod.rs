@@ -51,7 +51,7 @@ pub(crate) use answer::start_like_window;
 mod deadline;
 mod echo;
 mod jobs;
-mod wire_domains;
+pub(crate) mod wire_domains;
 use answer::answer;
 #[cfg(test)]
 pub(crate) use deadline::output_counts;
@@ -669,6 +669,17 @@ fn spawn_machine_frame(
     }
 }
 
+fn send_reply(
+    ws: &mut tungstenite::WebSocket<Deadline>,
+    out: Option<serde_json::Value>,
+) -> Result<(), String> {
+    if let Some(out) = out {
+        ws.send(Message::Text(out.to_string().into()))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn serve(
     mut ws: tungstenite::WebSocket<Deadline>,
     registry: &Arc<Mutex<Sessions>>,
@@ -953,10 +964,10 @@ fn serve(
                     }
                     continue;
                 }
-                // v1a-38b + ADR 0004: inline owner-window frames (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`).
-                if let Some(out) = wire_domains::try_handle_window_frame(&text, registry, home) {
-                    ws.send(Message::Text(out.to_string().into()))
-                        .map_err(|e| e.to_string())?;
+                // v1a-38b + ADR 0004: owner-window frames (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`, `HandsReq`).
+                // `HandsReq::WitnessPick` runs off-loop via `jobs.spawn_result` so `hands_kill_switch` never stalls.
+                if let Some(reply) = wire_domains::try_dispatch(&text, registry, home, &mut jobs) {
+                    send_reply(&mut ws, reply)?;
                     continue;
                 }
                 let out = match serde_json::from_str::<Frame>(&text) {

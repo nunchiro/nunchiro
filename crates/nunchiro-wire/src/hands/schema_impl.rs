@@ -168,6 +168,8 @@ pub(super) enum HandsReqMirror {
         width: u32,
         height: u32,
         seq: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stopped: bool,
     },
 }
 

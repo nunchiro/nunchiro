@@ -1718,3 +1718,130 @@ fn owner_window_ws_live_stream_start_runs_off_loop_and_kill_switch_preempts_it()
         "unexpected live_stream_start abort error: {start_err}"
     );
 }
+
+#[test]
+fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_poller() {
+    use std::sync::{Arc, Condvar, Mutex};
+
+    let (mut ws, stopping, home) = window("hands-live-stop-inline");
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+    }
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let leases = crate::hands::lease::for_home(&home);
+    leases.set_kill_switch_ready(true);
+    let now_ms = crate::queue::now_ms();
+    leases
+        .grant("sess-ws-stop", "com.apple.TextEdit", "APPLE", now_ms)
+        .unwrap();
+    crate::hands::live::for_home(&home).start_stream("com.apple.TextEdit", "Draft.txt", now_ms);
+
+    let broker = crate::hands::broker::for_home(&home);
+    let b_worker = broker.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (taken_tx, taken_rx) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_w = release.clone();
+    let worker = thread::spawn(move || {
+        let _ = b_worker.next_with_protocol(
+            Some("0.2.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = b_worker
+            .next_with_protocol(
+                Some("0.2.0".into()),
+                vec!["accessibility".into()],
+                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Duration::from_secs(5),
+            )
+            .expect("expected blocking witness_pick job");
+        taken_tx.send(job.id).unwrap();
+        let (lock, cv) = &*release_w;
+        let guard = lock.lock().unwrap();
+        let _ = cv
+            .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done)
+            .unwrap();
+    });
+
+    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    // Saturate all 4 MAX_JOBS off-loop slots with blocking witness_pick requests.
+    for id in 301u64..=304 {
+        let frame = serde_json::json!({
+            "id": id,
+            "request": { "op": "hands_witness_pick", "bundle_id": "com.apple.TextEdit" }
+        });
+        ws.send(Message::Text(frame.to_string().into())).unwrap();
+    }
+    let _taken = taken_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(broker.wait_for_queued_job_for_test(3, Duration::from_secs(2)));
+
+    // Start a control_only helper poller simulating controlPollLoop during the busy helper job.
+    let b_ctrl = broker.clone();
+    let ctrl_poller = thread::spawn(move || {
+        b_ctrl.next_with_options(
+            None,
+            vec![],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            true,
+            Duration::from_secs(3),
+        )
+    });
+    assert!(broker.wait_for_poller_for_test(1, Duration::from_secs(2)));
+
+    // Send hands_live_stream_stop on the SAME WS while MAX_JOBS=4 is completely full.
+    let stop_frame = serde_json::json!({
+        "id": 305,
+        "request": { "op": "hands_live_stream_stop", "bundle_id": "com.apple.TextEdit" }
+    });
+    let sent = Instant::now();
+    ws.send(Message::Text(stop_frame.to_string().into()))
+        .unwrap();
+
+    let mut stop_reply = None;
+    while sent.elapsed() < Duration::from_secs(2) {
+        let Ok(Message::Text(text)) = ws.read() else {
+            continue;
+        };
+        let reply: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if reply["id"].as_u64() == Some(305) {
+            stop_reply = Some(reply["response"].clone());
+            break;
+        }
+    }
+    let stop_elapsed = sent.elapsed();
+    let ctrl_job = ctrl_poller.join().unwrap();
+
+    {
+        let (lock, cv) = &*release;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    let _ = broker.kill_switch_abort(false);
+    worker.join().unwrap();
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+
+    let reply = stop_reply.expect("hands_live_stream_stop must complete inline under MAX_JOBS=4");
+    assert_eq!(
+        reply["Ok"]["type"],
+        serde_json::json!("hands_live_stream_status")
+    );
+    assert_eq!(reply["Ok"]["active"], serde_json::json!(false));
+    assert!(
+        stop_elapsed < Duration::from_secs(1),
+        "inline live_stream_stop took {stop_elapsed:?}"
+    );
+    let ctrl = ctrl_job.expect("control_only poller must wake immediately with live_stream_stop");
+    assert_eq!(ctrl.op, "live_stream_stop");
+    assert_eq!(
+        ctrl.args["bundle_id"],
+        serde_json::json!("com.apple.TextEdit")
+    );
+}

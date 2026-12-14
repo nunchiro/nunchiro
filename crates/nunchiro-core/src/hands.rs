@@ -890,6 +890,8 @@ fn store_picked_witness(
         witness::clear_latest(home);
         HandsRefusalCode::Handoff.format(&format!("pixel_witness_unavailable: {e}"))
     })?;
+    #[cfg(test)]
+    run_after_picked_witness_store_hook();
     evict_picked_witness_if_lease_ended(home, verified_bundle)?;
     let verified_b64 = witness::read_png_b64(home, &stored.png_sha256, finish_ms)?;
     log::for_home(home).record(log::NewStepLog {
@@ -911,6 +913,24 @@ fn store_picked_witness(
         width: stored.width,
         height: stored.height,
     })
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static AFTER_PICKED_WITNESS_STORE_HOOK: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_after_picked_witness_store_hook(hook: Box<dyn FnOnce()>) {
+    AFTER_PICKED_WITNESS_STORE_HOOK.with(|cell| cell.set(Some(hook)));
+}
+
+#[cfg(test)]
+fn run_after_picked_witness_store_hook() {
+    if let Some(hook) = AFTER_PICKED_WITNESS_STORE_HOOK.with(|cell| cell.take()) {
+        hook();
+    }
 }
 
 fn evict_picked_witness_if_lease_ended(home: &Path, verified_bundle: &str) -> Result<(), String> {
@@ -1091,13 +1111,18 @@ fn handle_helper_next(
         if let Some(revoked) = leases.handle_passive_unarmed_poll() {
             step::revoke_all(home);
             let _ = outbox.retire_all_hands_cards("kill_switch");
+            if live::for_home(home).clear_all() {
+                broker.request_live_stream_stop(None);
+            }
             if !revoked.is_empty() {
                 witness::clear_all(home);
-                live::for_home(home).clear_all();
                 log::for_home(home).clear_all();
             }
         }
         let _ = broker.abort_queued_mutating_jobs();
+    }
+    for bid in live::for_home(home).reap_expired(crate::queue::now_ms()) {
+        broker.request_live_stream_stop(Some(&bid));
     }
     let wait = if control_only {
         broker::CONTROL_POLL_WAIT

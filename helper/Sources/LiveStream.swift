@@ -10,8 +10,12 @@ import UniformTypeIdentifiers
 private final class StreamRuntimeBox: @unchecked Sendable {
     struct Snapshot {
         var active = false
+        var streamGen: UInt64 = 0
         var bundleId = ""
         var windowTitle = ""
+        var pid: pid_t = 0
+        var procStartStamp: ProcStartStamp?
+        var windowID: CGWindowID = kCGNullWindowID
         var homePath = ""
         var socketPath = ""
         var tokenPath = ""
@@ -22,20 +26,31 @@ private final class StreamRuntimeBox: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private var nextGen: UInt64 = 0
     private var state = Snapshot()
 
     func configure(
         bundleId: String,
         windowTitle: String,
+        pid: pid_t,
+        procStartStamp: ProcStartStamp,
+        windowID: CGWindowID,
         homePath: String,
         socketPath: String,
         tokenPath: String
-    ) {
+    ) -> UInt64 {
         lock.lock()
+        defer { lock.unlock() }
+        nextGen &+= 1
+        let gen = nextGen
         state = Snapshot(
             active: true,
+            streamGen: gen,
             bundleId: bundleId,
             windowTitle: windowTitle,
+            pid: pid,
+            procStartStamp: procStartStamp,
+            windowID: windowID,
             homePath: homePath,
             socketPath: socketPath,
             tokenPath: tokenPath,
@@ -44,15 +59,42 @@ private final class StreamRuntimeBox: @unchecked Sendable {
             pushing: false,
             consecutiveErrors: 0
         )
-        lock.unlock()
+        return gen
     }
 
-    func clear() {
+    func isActive(gen: UInt64) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
+        return state.active && state.streamGen == gen
+    }
+
+    func activeBundleId() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.active && !state.bundleId.isEmpty ? state.bundleId : nil
+    }
+
+    @discardableResult
+    func clear() -> Snapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        let prev = state.active ? state : nil
         state.active = false
         state.pushing = false
         state.bundleId = ""
-        lock.unlock()
+        return prev
+    }
+
+    @discardableResult
+    func clearIfGen(_ gen: UInt64) -> Snapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard state.streamGen == gen else { return nil }
+        let prev = state.active ? state : nil
+        state.active = false
+        state.pushing = false
+        state.bundleId = ""
+        return prev
     }
 
     func tryBeginPush(now: TimeInterval, minSpacing: TimeInterval) -> Snapshot? {
@@ -115,10 +157,15 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
     private nonisolated static let jpegQualities: [CGFloat] = [0.72, 0.55, 0.40]
     private nonisolated static let maxConsecutivePushErrors = 5
 
-    private let outputQueue = DispatchQueue(label: "dev.nunchiro.hands.livestream", qos: .utility)
+    private let outputQueue = DispatchQueue(
+        label: "dev.nunchiro.hands.livestream",
+        qos: .utility,
+        autoreleaseFrequency: .workItem
+    )
     private nonisolated let runtimeBox = StreamRuntimeBox()
     private var stream: SCStream?
     private var activeBundleId: String?
+    private var streamGen: UInt64 = 0
 
     private override init() {
         super.init()
@@ -222,6 +269,15 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
             ]
         }
 
+        guard HandsPolicy.processStartStamp(pid: verified.pid) == verified.procStartStamp else {
+            WitnessCapture.shared.evictFilters(forBundleId: verified.bundleId)
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "detail": "target process changed before live stream start",
+            ]
+        }
+
         await stop(bundleId: nil)
 
         let rect = verified.filter.contentRect
@@ -233,17 +289,30 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
         let cfg = Self.makeStreamConfiguration(width: targetW, height: targetH)
         let scStream = SCStream(filter: verified.filter, configuration: cfg, delegate: self)
 
-        runtimeBox.configure(
+        let gen = runtimeBox.configure(
             bundleId: verified.bundleId,
             windowTitle: verified.windowTitle,
+            pid: verified.pid,
+            procStartStamp: verified.procStartStamp,
+            windowID: verified.windowID,
             homePath: homePath,
             socketPath: socketPath,
             tokenPath: tokenPath
         )
+        self.streamGen = gen
 
         do {
             try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
             try await scStream.startCapture()
+            guard runtimeBox.isActive(gen: gen) && self.streamGen == gen else {
+                try? scStream.removeStreamOutput(self, type: .screen)
+                try? await scStream.stopCapture()
+                return [
+                    "handoff": true,
+                    "reason": "pixel_witness_unavailable",
+                    "detail": "live stream stopped while starting",
+                ]
+            }
             self.stream = scStream
             self.activeBundleId = verified.bundleId
             return [
@@ -254,7 +323,8 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
                 "window_title": verified.windowTitle,
             ]
         } catch {
-            runtimeBox.clear()
+            try? scStream.removeStreamOutput(self, type: .screen)
+            runtimeBox.clearIfGen(gen)
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
@@ -267,30 +337,64 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop(bundleId: String? = nil) async {
         if let target = bundleId?.trimmingCharacters(in: .whitespacesAndNewlines),
            !target.isEmpty,
-           let cur = activeBundleId,
+           let cur = activeBundleId ?? runtimeBox.activeBundleId(),
            !HandsPolicy.asciiEqualIgnoreCase(cur, target)
         {
             return
         }
+        self.streamGen &+= 1
         runtimeBox.clear()
         let active = self.stream
         self.stream = nil
         self.activeBundleId = nil
         BotCursorOverlay.shared.hide()
         if let active {
+            try? active.removeStreamOutput(self, type: .screen)
             try? await active.stopCapture()
         }
     }
 
     /// Non-blocking synchronous kill-switch teardown safe for `performEmergencyKillSwitchExit`.
     func emergencyStopSync() {
+        self.streamGen &+= 1
         runtimeBox.clear()
         let active = self.stream
         self.stream = nil
         self.activeBundleId = nil
         BotCursorOverlay.shared.hide()
         if let active {
+            try? active.removeStreamOutput(self, type: .screen)
             active.stopCapture { _ in }
+        }
+    }
+
+    /// Best-effort notification so core immediately flips `active: false` when helper stops
+    /// unexpectedly (window closed, PID reuse, or consecutive push failures).
+    nonisolated private static func notifyCoreStreamStopped(snap: StreamRuntimeBox.Snapshot) {
+        guard !snap.bundleId.isEmpty,
+              !snap.homePath.isEmpty,
+              !snap.socketPath.isEmpty,
+              !snap.tokenPath.isEmpty
+        else {
+            return
+        }
+        let req: [String: Any] = [
+            "op": "hands_live_frame_push",
+            "bundle_id": snap.bundleId,
+            "window_title": "",
+            "content_type": "",
+            "frame_b64": "",
+            "sha256": "",
+            "width": 0,
+            "height": 0,
+            "seq": 0,
+            "stopped": true,
+        ]
+        if (try? HandsAppDelegate.verifySecureHomeDirectory(snap.homePath)) != nil,
+           let token = try? HandsAppDelegate.readSecureToken(at: snap.tokenPath)
+        {
+            let client = CoreClient(socketPath: snap.socketPath, token: token)
+            _ = try? client.send(request: req, timeoutSeconds: 2)
         }
     }
 
@@ -299,10 +403,21 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
     nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         Task { @MainActor [weak self] in
             guard let self, self.stream === stream else { return }
-            self.runtimeBox.clear()
+            self.streamGen &+= 1
+            let prevSnap = self.runtimeBox.clear()
+            let stoppedBundle = self.activeBundleId ?? prevSnap?.bundleId
             self.stream = nil
             self.activeBundleId = nil
             BotCursorOverlay.shared.hide()
+            try? stream.removeStreamOutput(self, type: .screen)
+            if let bid = stoppedBundle, !bid.isEmpty {
+                WitnessCapture.shared.evictFilters(forBundleId: bid)
+            }
+            if let prevSnap {
+                DispatchQueue.global(qos: .utility).async {
+                    Self.notifyCoreStreamStopped(snap: prevSnap)
+                }
+            }
         }
     }
 
@@ -332,6 +447,18 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
             return
         }
         defer { runtimeBox.endPush() }
+
+        guard let expectedStamp = snap.procStartStamp,
+              HandsPolicy.processStartStamp(pid: snap.pid) == expectedStamp
+        else {
+            runtimeBox.clearIfGen(snap.streamGen)
+            Self.notifyCoreStreamStopped(snap: snap)
+            Task { @MainActor [weak self] in
+                WitnessCapture.shared.evictFilters(forBundleId: snap.bundleId)
+                await self?.stop(bundleId: snap.bundleId)
+            }
+            return
+        }
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let cgImage = Self.makeCGImage(from: pixelBuffer),
@@ -370,7 +497,13 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
                 maxErrors: Self.maxConsecutivePushErrors
             )
             if shouldStop {
+                if !hardReject {
+                    Self.notifyCoreStreamStopped(snap: snap)
+                }
                 Task { @MainActor [weak self] in
+                    if !hardReject {
+                        WitnessCapture.shared.evictFilters(forBundleId: snap.bundleId)
+                    }
                     await self?.stop(bundleId: snap.bundleId)
                 }
             }
@@ -443,6 +576,40 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         guard jpeg.count <= maxFrameRawBytes && jpeg[0] == 0xFF && jpeg[1] == 0xD8 && jpeg[2] == 0xFF else {
             throw HelperError.message("LiveStream self-test failed: invalid JPEG magic or size")
+        }
+        // Verify StreamRuntimeBox generation guard and processStartStamp capture.
+        guard let selfStamp = HandsPolicy.processStartStamp(pid: getpid()) else {
+            throw HelperError.message("LiveStream self-test failed: processStartStamp(getpid()) nil")
+        }
+        let box = StreamRuntimeBox()
+        let g1 = box.configure(
+            bundleId: "com.apple.TextEdit",
+            windowTitle: "Draft",
+            pid: getpid(),
+            procStartStamp: selfStamp,
+            windowID: 42,
+            homePath: "",
+            socketPath: "",
+            tokenPath: ""
+        )
+        let g2 = box.configure(
+            bundleId: "com.apple.TextEdit",
+            windowTitle: "Draft2",
+            pid: getpid(),
+            procStartStamp: selfStamp,
+            windowID: 42,
+            homePath: "",
+            socketPath: "",
+            tokenPath: ""
+        )
+        guard g2 > g1 && !box.isActive(gen: g1) && box.isActive(gen: g2) else {
+            throw HelperError.message("LiveStream self-test failed: streamGen monotonicity check failed")
+        }
+        guard box.clearIfGen(g1) == nil && box.isActive(gen: g2) else {
+            throw HelperError.message("LiveStream self-test failed: stale clearIfGen affected newer stream")
+        }
+        guard box.clearIfGen(g2) != nil && !box.isActive(gen: g2) else {
+            throw HelperError.message("LiveStream self-test failed: matching clearIfGen did not clear stream")
         }
         // Kill-switch teardown is safe and idempotent when idle.
         shared.emergencyStopSync()

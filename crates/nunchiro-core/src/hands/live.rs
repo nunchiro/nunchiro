@@ -58,6 +58,7 @@ pub struct LiveFramePushInput {
     pub width: u32,
     pub height: u32,
     pub seq: u64,
+    pub stopped: bool,
 }
 
 /// Read-only snapshot returned inline for `HandsReq::LiveFrame`.
@@ -110,6 +111,7 @@ struct LiveFrameEntry {
 
 #[derive(Debug, Clone)]
 struct StreamEntry {
+    stream_gen: u64,
     bundle_id: String,
     window_title: String,
     last_owner_poll_ms: u64,
@@ -117,8 +119,16 @@ struct StreamEntry {
     recent_frame_ts: VecDeque<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamMetaUpdate {
+    Updated,
+    SupersededSameBundle,
+    Inactive,
+}
+
 #[derive(Default)]
 struct LiveState {
+    next_stream_gen: u64,
     streams: HashMap<String, StreamEntry>,
     cursors: HashMap<String, BotCursor>,
     cursor_seq: u64,
@@ -196,20 +206,30 @@ fn clamp_cursor_coords(
     Some((cx, cy, ww, wh))
 }
 
-fn sanitize_label(raw: &str) -> String {
-    let cleaned: String = raw
-        .split_whitespace()
+const MAX_FRAME_DIMENSION: u32 = 4096;
+const MAX_WINDOW_TITLE_CHARS: usize = 256;
+
+fn sanitize_text(raw: &str, max_chars: usize) -> String {
+    raw.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
-        .filter(|c| !c.is_control())
-        .take(48)
-        .collect();
+        .filter(|c| !c.is_control() && !crate::board::rights::hidden(*c))
+        .take(max_chars)
+        .collect()
+}
+
+fn sanitize_label(raw: &str) -> String {
+    let cleaned = sanitize_text(raw, 48);
     if cleaned.is_empty() {
         "Hands".to_string()
     } else {
         cleaned
     }
+}
+
+fn sanitize_window_title(raw: &str) -> String {
+    sanitize_text(raw, MAX_WINDOW_TITLE_CHARS)
 }
 
 fn reap_watchdog_expired(st: &mut LiveState, now_ms: u64) -> Vec<String> {
@@ -226,24 +246,85 @@ fn reap_watchdog_expired(st: &mut LiveState, now_ms: u64) -> Vec<String> {
 
 impl LiveStore {
     /// Marks a single-window live stream active for `bundle_id` (evicting any prior bundle stream
-    /// so at most one single-window live stream runs per home at a time).
-    pub fn start_stream(&self, bundle_id: &str, window_title: &str, now_ms: u64) {
+    /// so at most one single-window live stream runs per home at a time) and returns its monotonic
+    /// stream generation ID.
+    pub fn start_stream(&self, bundle_id: &str, window_title: &str, now_ms: u64) -> u64 {
         let key = bundle_key(bundle_id);
         if key.is_empty() {
-            return;
+            return 0;
         }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.next_stream_gen = st.next_stream_gen.saturating_add(1);
+        let stream_gen = st.next_stream_gen;
         st.streams.clear();
         st.streams.insert(
             key,
             StreamEntry {
+                stream_gen,
                 bundle_id: bundle_id.trim().to_string(),
-                window_title: window_title.to_string(),
+                window_title: sanitize_window_title(window_title),
                 last_owner_poll_ms: now_ms,
                 frame: None,
                 recent_frame_ts: VecDeque::with_capacity(MAX_FPS_SAMPLES),
             },
         );
+        stream_gen
+    }
+
+    /// Returns the active stream generation ID for `bundle_id`, if any.
+    pub fn stream_gen(&self, bundle_id: &str) -> Option<u64> {
+        let key = bundle_key(bundle_id);
+        if key.is_empty() {
+            return None;
+        }
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.streams.get(&key).map(|e| e.stream_gen)
+    }
+
+    /// Stops the live stream for `bundle_id` ONLY if its current generation matches `stream_gen`.
+    /// Returns `true` if the matching generation was removed.
+    pub fn stop_stream_if_gen(&self, bundle_id: &str, stream_gen: u64) -> bool {
+        let key = bundle_key(bundle_id);
+        if key.is_empty() || stream_gen == 0 {
+            return false;
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st
+            .streams
+            .get(&key)
+            .is_some_and(|e| e.stream_gen == stream_gen)
+        {
+            st.streams.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn update_stream_meta_if_gen(
+        &self,
+        bundle_id: &str,
+        stream_gen: u64,
+        window_title: &str,
+        now_ms: u64,
+    ) -> StreamMetaUpdate {
+        let key = bundle_key(bundle_id);
+        if key.is_empty() || stream_gen == 0 {
+            return StreamMetaUpdate::Inactive;
+        }
+        let clean_title = sanitize_window_title(window_title);
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match st.streams.get_mut(&key) {
+            Some(entry) if entry.stream_gen == stream_gen => {
+                if !clean_title.is_empty() {
+                    entry.window_title = clean_title;
+                }
+                entry.last_owner_poll_ms = entry.last_owner_poll_ms.max(now_ms);
+                StreamMetaUpdate::Updated
+            }
+            Some(_) => StreamMetaUpdate::SupersededSameBundle,
+            None => StreamMetaUpdate::Inactive,
+        }
     }
 
     /// Stops and clears the live stream + latest frame for `bundle_id` (or all streams when `None`).
@@ -271,6 +352,13 @@ impl LiveStore {
         if !matches!(content_type, "image/jpeg" | "image/png") {
             return Err("live frame content_type must be image/jpeg or image/png".into());
         }
+        if input.width == 0
+            || input.height == 0
+            || input.width > MAX_FRAME_DIMENSION
+            || input.height > MAX_FRAME_DIMENSION
+        {
+            return Err("live frame dimensions out of bounds (1..=4096)".into());
+        }
         let claimed = input.sha256.trim();
         if !is_valid_sha(claimed) {
             return Err("live frame missing valid 64-hex sha256".into());
@@ -291,6 +379,7 @@ impl LiveStore {
             return Err("live frame sha256 mismatch".into());
         }
         let clean_b64 = crate::images::encode(&decoded);
+        let clean_title = sanitize_window_title(&input.window_title);
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let expired = reap_watchdog_expired(&mut st, now_ms);
         if expired
@@ -302,8 +391,8 @@ impl LiveStore {
         let Some(entry) = st.streams.get_mut(&key) else {
             return Err("live stream is not active for this bundle".into());
         };
-        if !input.window_title.is_empty() {
-            entry.window_title = input.window_title.clone();
+        if !clean_title.is_empty() {
+            entry.window_title = clean_title;
         }
         entry.frame = Some(LiveFrameEntry {
             window_title: entry.window_title.clone(),
@@ -349,15 +438,7 @@ impl LiveStore {
         });
 
         let Some(entry) = st.streams.get_mut(&key) else {
-            return (
-                LiveFrameSnapshot {
-                    active: false,
-                    bundle_id: cursor.as_ref().map(|c| c.bundle_id.clone()),
-                    cursor,
-                    ..Default::default()
-                },
-                expired,
-            );
+            return (LiveFrameSnapshot::default(), expired);
         };
 
         entry.last_owner_poll_ms = now_ms;
@@ -505,7 +586,24 @@ impl LiveStore {
 }
 
 const LIVE_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-const LIVE_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(test)]
+std::thread_local! {
+    static AFTER_LIVE_FRAME_STORE_HOOK: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_after_live_frame_store_hook(hook: Box<dyn FnOnce()>) {
+    AFTER_LIVE_FRAME_STORE_HOOK.with(|cell| cell.set(Some(hook)));
+}
+
+#[cfg(test)]
+fn run_after_live_frame_store_hook() {
+    if let Some(hook) = AFTER_LIVE_FRAME_STORE_HOOK.with(|cell| cell.take()) {
+        hook();
+    }
+}
 
 /// Owner-window-only: start a throttled single-window `SCStream` for an active leased app.
 pub(crate) fn handle_live_stream_start(
@@ -527,7 +625,8 @@ pub(crate) fn handle_live_stream_start(
     drop(permit);
     let now_ms = crate::queue::now_ms();
     let leases = super::lease::for_home(home);
-    if !leases.has_any_lease_for_bundle(&verified_bundle, now_ms) {
+    if !leases.is_kill_switch_ready() || !leases.has_any_lease_for_bundle(&verified_bundle, now_ms)
+    {
         return Err(super::HandsRefusalCode::AppDenied
             .format("hands_live_stream_start requires an active Hands lease for this app"));
     }
@@ -545,14 +644,44 @@ pub(crate) fn handle_live_stream_start(
     if let Some(wid) = window_id {
         payload["window_id"] = serde_json::json!(wid);
     }
-    let data = broker.run_with_min_protocol(
+    let store = for_home(home);
+    let stream_gen = store.start_stream(&verified_bundle, "", now_ms);
+    let data = match broker.run_with_min_protocol(
         "live_stream_start",
         payload,
         super::HANDS_PROTOCOL_VERSION,
         LIVE_START_WAIT,
-    )?;
+    ) {
+        Ok(d) => d,
+        Err(err) => {
+            if store.stop_stream_if_gen(&verified_bundle, stream_gen) {
+                broker.request_live_stream_stop(Some(&verified_bundle));
+            }
+            return Err(err);
+        }
+    };
+    finish_live_stream_start(
+        &store,
+        &leases,
+        &broker,
+        &verified_bundle,
+        stream_gen,
+        &data,
+    )
+}
+
+fn finish_live_stream_start(
+    store: &LiveStore,
+    leases: &super::lease::LeaseManager,
+    broker: &super::broker::Broker,
+    verified_bundle: &str,
+    stream_gen: u64,
+    data: &serde_json::Value,
+) -> Result<super::HandsReply, String> {
     if data.get("handoff").and_then(serde_json::Value::as_bool) == Some(true) {
-        for_home(home).stop_stream(Some(&verified_bundle));
+        if store.stop_stream_if_gen(verified_bundle, stream_gen) {
+            broker.request_live_stream_stop(Some(verified_bundle));
+        }
         let detail = data
             .get("detail")
             .and_then(serde_json::Value::as_str)
@@ -560,30 +689,41 @@ pub(crate) fn handle_live_stream_start(
         return Err(super::HandsRefusalCode::Handoff
             .format(&format!("pixel_witness_unavailable: {detail}")));
     }
-    let window_title = data
+    let raw_title = data
         .get("window_title")
         .or_else(|| data.get("window"))
         .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .to_string();
+        .unwrap_or("");
+    let window_title = sanitize_window_title(raw_title);
     let finish_ms = crate::queue::now_ms();
-    let store = for_home(home);
-    store.start_stream(&verified_bundle, &window_title, finish_ms);
-    if !leases.has_any_lease_for_bundle(&verified_bundle, crate::queue::now_ms()) {
-        store.clear_bundle(&verified_bundle);
-        broker.request_live_stream_stop(Some(&verified_bundle));
+    if !leases.is_kill_switch_ready()
+        || !leases.has_any_lease_for_bundle(verified_bundle, finish_ms)
+    {
+        if store.stop_stream_if_gen(verified_bundle, stream_gen) {
+            broker.request_live_stream_stop(Some(verified_bundle));
+        }
         return Err(super::HandsRefusalCode::AppDenied
             .format("Hands lease ended while starting live stream"));
     }
-    Ok(super::HandsReply::LiveStreamStatus {
-        active: true,
-        bundle_id: Some(verified_bundle),
-        window_title: Some(window_title),
-        fps: 0.0,
-    })
+    match store.update_stream_meta_if_gen(verified_bundle, stream_gen, &window_title, finish_ms) {
+        StreamMetaUpdate::Updated => Ok(super::HandsReply::LiveStreamStatus {
+            active: true,
+            bundle_id: Some(verified_bundle.to_string()),
+            window_title: Some(window_title),
+            fps: 0.0,
+        }),
+        StreamMetaUpdate::Inactive => {
+            broker.request_live_stream_stop(Some(verified_bundle));
+            Err(super::HandsRefusalCode::Handoff.format("live stream stopped while starting"))
+        }
+        StreamMetaUpdate::SupersededSameBundle => {
+            Err(super::HandsRefusalCode::Handoff.format("live stream superseded by a newer start"))
+        }
+    }
 }
 
-/// Owner-window-only: stop an active single-window `SCStream` and clear ephemeral live frames.
+/// Owner-window-only: immediately stop an active single-window `SCStream` and clear ephemeral
+/// live frames (O(1) non-blocking inline control path, never queued behind helper jobs).
 pub(crate) fn handle_live_stream_stop(
     home: &Path,
     caller: &super::HandsCaller,
@@ -600,24 +740,7 @@ pub(crate) fn handle_live_stream_stop(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     for_home(home).stop_stream(trimmed.as_deref());
-    let broker = super::broker::for_home(home);
-    if broker.status().available {
-        let payload = match trimmed.as_deref() {
-            Some(bid) => serde_json::json!({ "bundle_id": bid }),
-            None => serde_json::json!({}),
-        };
-        if broker
-            .run_with_min_protocol(
-                "live_stream_stop",
-                payload,
-                super::HANDS_PROTOCOL_VERSION,
-                LIVE_STOP_WAIT,
-            )
-            .is_err()
-        {
-            broker.request_live_stream_stop(trimmed.as_deref());
-        }
-    }
+    super::broker::for_home(home).request_live_stream_stop(trimmed.as_deref());
     Ok(super::HandsReply::LiveStreamStatus {
         active: false,
         bundle_id: None,
@@ -669,7 +792,8 @@ pub(crate) fn handle_live_frame(
     })
 }
 
-/// Helper-only push: validates and stores 1 ephemeral in-memory frame for an active leased stream.
+/// Helper-only push: validates and stores 1 ephemeral in-memory frame for an active leased stream,
+/// or flips the stream inactive immediately when `input.stopped` is `true`.
 pub(crate) fn handle_live_frame_push(
     home: &Path,
     caller: &super::HandsCaller,
@@ -679,8 +803,12 @@ pub(crate) fn handle_live_frame_push(
     super::lease::refresh_kill_switch_from_broker(home);
     let now_ms = crate::queue::now_ms();
     let bundle_id = input.bundle_id.trim().to_string();
-    let leases = super::lease::for_home(home);
     let store = for_home(home);
+    if input.stopped {
+        store.stop_stream(Some(&bundle_id));
+        return Ok(super::HandsReply::Ack);
+    }
+    let leases = super::lease::for_home(home);
     let broker = super::broker::for_home(home);
     if !leases.is_kill_switch_ready() || !leases.has_any_lease_for_bundle(&bundle_id, now_ms) {
         store.clear_bundle(&bundle_id);
@@ -688,10 +816,21 @@ pub(crate) fn handle_live_frame_push(
         return Err(super::HandsRefusalCode::AppDenied
             .format("live frame rejected: no active Hands lease for this bundle"));
     }
+    let gen_before = store.stream_gen(&bundle_id);
     if let Err(err) = store.push_frame(input, now_ms) {
-        broker.request_live_stream_stop(Some(&bundle_id));
+        let should_stop_helper = match gen_before {
+            Some(g) => {
+                store.stop_stream_if_gen(&bundle_id, g) || store.stream_gen(&bundle_id).is_none()
+            }
+            None => store.stream_gen(&bundle_id).is_none(),
+        };
+        if should_stop_helper {
+            broker.request_live_stream_stop(Some(&bundle_id));
+        }
         return Err(super::HandsRefusalCode::Handoff.format(&err));
     }
+    #[cfg(test)]
+    run_after_live_frame_store_hook();
     // Post-store race guard: if a concurrent Kill-Switch or lease expiry fired during push_frame,
     // immediately evict the newly stored frame and instruct the helper to stop streaming.
     if !leases.is_kill_switch_ready()
@@ -730,6 +869,7 @@ pub(crate) fn handle_live_req(
             width,
             height,
             seq,
+            stopped,
         } => handle_live_frame_push(
             home,
             caller,
@@ -742,6 +882,7 @@ pub(crate) fn handle_live_req(
                 width,
                 height,
                 seq,
+                stopped,
             },
         ),
         _ => Err(super::HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),

@@ -540,7 +540,7 @@
   margin-top: calc(var(--icon-size) / -2);
   border-radius: var(--r-round);
   border: 2px solid var(--hp-cursor-accent);
-  animation: hp-cursor-ping 600ms var(--ease-out) 1 forwards;
+  animation: hp-cursor-ping calc(var(--dur-gauge) * 2) var(--ease-out) 1 forwards;
 }
 
 .hp-cursor-tag {

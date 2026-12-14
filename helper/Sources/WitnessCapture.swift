@@ -41,6 +41,7 @@ struct VerifiedWindowFilter {
     let filter: SCContentFilter
     let bundleId: String
     let pid: pid_t
+    let procStartStamp: ProcStartStamp
     let windowID: CGWindowID
     let windowTitle: String
 }
@@ -134,12 +135,18 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
     func verifiedCachedFilter(
         bundleId: String,
         expectedPid: pid_t,
+        expectedStartStamp: ProcStartStamp,
         expectedWindowID: CGWindowID?
     ) -> VerifiedWindowFilter? {
         guard #available(macOS 15.2, *) else {
             return nil
         }
         guard HandsPolicy.hardDenylistCategory(bundleId: bundleId, names: []) == nil else {
+            return nil
+        }
+        guard let liveStamp = HandsPolicy.processStartStamp(pid: expectedPid),
+              liveStamp == expectedStartStamp
+        else {
             return nil
         }
         let lowerBundle = HandsPolicy.asciiLower(bundleId.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -173,6 +180,7 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
             filter: filter,
             bundleId: bundleId,
             pid: expectedPid,
+            procStartStamp: liveStamp,
             windowID: win.windowID,
             windowTitle: win.title ?? ""
         )

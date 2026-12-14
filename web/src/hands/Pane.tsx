@@ -218,6 +218,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const [error, setError] = useState('');
   const [nowMs, setNowMs] = useState(Date.now);
   const reqSeq = useRef(0);
+  const liveOpSeqRef = useRef(0);
   const mounted = useRef(true);
   const liveBundleRef = useRef<string | null>(null);
 
@@ -229,6 +230,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      liveOpSeqRef.current += 1;
       const active = liveBundleRef.current;
       if (active) {
         liveBundleRef.current = null;
@@ -276,12 +278,35 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     if (!liveBundle || !state) return;
     const stillLeased = state.leases.some((l) => l.bundle_id === liveBundle);
     if (!stillLeased || !state.available || !state.kill_switch_ready) {
+      liveOpSeqRef.current += 1;
       const target = liveBundle;
       liveBundleRef.current = null;
       setLiveBundle(null);
       void sendHands(core, 'hands_live_stream_stop', { bundle_id: target }).catch(() => {});
     }
   }, [core, liveBundle, state]);
+
+  // Prune pickedBundles for bundles no longer in state.leases and cancel stale in-flight starts.
+  useEffect(() => {
+    if (!state) return;
+    const activeSet = new Set(state.leases.map((l) => l.bundle_id));
+    setPickedBundles((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((k) => activeSet.has(k))) return prev;
+      const next: Record<string, boolean> = {};
+      for (const k of keys) {
+        if (activeSet.has(k)) next[k] = true;
+      }
+      return next;
+    });
+    if (
+      liveBusyBundle &&
+      (!activeSet.has(liveBusyBundle) || !state.available || !state.kill_switch_ready)
+    ) {
+      liveOpSeqRef.current += 1;
+      setLiveBusyBundle(null);
+    }
+  }, [state, liveBusyBundle]);
 
   const handleStreamEnded = useCallback(() => {
     liveBundleRef.current = null;
@@ -291,10 +316,13 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   }, []);
 
   const onKillSwitch = async () => {
+    liveOpSeqRef.current += 1;
     setStopping(true);
     setError('');
     liveBundleRef.current = null;
     setLiveBundle(null);
+    setLiveBusyBundle(null);
+    setPickedBundles({});
     try {
       await sendHands(core, 'hands_kill_switch', { reason: 'pane_stop' });
       await refresh();
@@ -327,6 +355,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   };
 
   const onLiveToggle = async (bundleId: string) => {
+    const seq = ++liveOpSeqRef.current;
     setLiveBusyBundle(bundleId);
     setError('');
     try {
@@ -338,20 +367,25 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
         if (liveBundle) {
           await sendHands(core, 'hands_live_stream_stop', { bundle_id: liveBundle }).catch(() => {});
         }
-        await sendHands(core, 'hands_live_stream_start', { bundle_id: bundleId });
-        if (mounted.current) {
-          liveBundleRef.current = bundleId;
-          setLiveBundle(bundleId);
+        if (!mounted.current || liveOpSeqRef.current !== seq) {
+          return;
         }
+        await sendHands(core, 'hands_live_stream_start', { bundle_id: bundleId });
+        if (!mounted.current || liveOpSeqRef.current !== seq) {
+          void sendHands(core, 'hands_live_stream_stop', { bundle_id: bundleId }).catch(() => {});
+          return;
+        }
+        liveBundleRef.current = bundleId;
+        setLiveBundle(bundleId);
       }
     } catch (e) {
-      if (mounted.current) {
+      if (mounted.current && liveOpSeqRef.current === seq) {
         liveBundleRef.current = null;
         setLiveBundle(null);
         setError(rawError(e));
       }
     } finally {
-      if (mounted.current) {
+      if (mounted.current && liveOpSeqRef.current === seq) {
         setLiveBusyBundle(null);
       }
     }
@@ -469,7 +503,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
       <section className="hp-sec" aria-label={t('hands.pane.witnessHeading')}>
         <h3 className="hp-sec-title">{t('hands.pane.witnessHeading')}</h3>
         {liveBundle ? (
-          <LiveView core={core} bundleId={liveBundle} onStreamEnded={handleStreamEnded} t={t} />
+          <LiveView key={liveBundle} core={core} bundleId={liveBundle} onStreamEnded={handleStreamEnded} t={t} />
         ) : (
           <WitnessView core={core} witness={state?.latest_witness} lastHandoffUnavailable={lastHandoffUnavailable} t={t} />
         )}

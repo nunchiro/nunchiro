@@ -314,6 +314,8 @@ final class AXEngine: @unchecked Sendable {
                     cont.resume(returning: [
                         "bundle_id": proc.bundleId,
                         "pid": Int32(proc.pid),
+                        "start_sec": proc.startStamp.sec,
+                        "start_usec": proc.startStamp.usec,
                     ])
                 } catch {
                     cont.resume(throwing: error)
@@ -324,7 +326,9 @@ final class AXEngine: @unchecked Sendable {
             return prep
         }
         guard let bundleId = prep["bundle_id"] as? String,
-              let pidVal = prep["pid"] as? Int32
+              let pidVal = prep["pid"] as? Int32,
+              let startSec = prep["start_sec"] as? UInt64,
+              let startUsec = prep["start_usec"] as? UInt64
         else {
             return [
                 "handoff": true,
@@ -333,18 +337,36 @@ final class AXEngine: @unchecked Sendable {
             ]
         }
         let expectedWindowID: CGWindowID?
-        if let wid = args["window_id"] as? UInt32 {
-            expectedWindowID = CGWindowID(wid)
-        } else if let wid = args["window_id"] as? Int, wid > 0, wid <= Int(UInt32.max) {
-            expectedWindowID = CGWindowID(UInt32(wid))
+        if let rawWid = args["window_id"], !(rawWid is NSNull) {
+            let parsed: UInt32?
+            if let wid = rawWid as? UInt32 {
+                parsed = wid
+            } else if let wid = rawWid as? Int, wid >= 0, wid <= Int(UInt32.max) {
+                parsed = UInt32(wid)
+            } else if let num = rawWid as? NSNumber {
+                let v = num.int64Value
+                parsed = (v >= 0 && v <= Int64(UInt32.max)) ? UInt32(v) : nil
+            } else {
+                parsed = nil
+            }
+            guard let validWid = parsed, validWid != kCGNullWindowID else {
+                return [
+                    "handoff": true,
+                    "reason": "pixel_witness_unavailable",
+                    "detail": "invalid target window_id",
+                ]
+            }
+            expectedWindowID = CGWindowID(validWid)
         } else {
             expectedWindowID = nil
         }
+        let startStamp = ProcStartStamp(sec: startSec, usec: startUsec)
         return await MainActor.run {
             Task {
                 guard let verified = WitnessCapture.shared.verifiedCachedFilter(
                     bundleId: bundleId,
                     expectedPid: pid_t(pidVal),
+                    expectedStartStamp: startStamp,
                     expectedWindowID: expectedWindowID
                 ) else {
                     return [

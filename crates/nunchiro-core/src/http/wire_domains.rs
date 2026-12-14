@@ -86,9 +86,9 @@ fn run_owner_window_hands(
 fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Option<WindowFrame> {
     if let Ok(frame) = serde_json::from_str::<super::EditFrame>(text) {
         let response = crate::scrollback_edit::run(home, registry, frame.request);
-        return Some(WindowFrame::Inline(
-            serde_json::json!({ "id": frame.id, "response": response }),
-        ));
+        return Some(WindowFrame::Inline(super::refusal::reply_frame(
+            frame.id, &response,
+        )));
     }
     let domain = peek_frame_domain(text)?;
     match domain {
@@ -100,9 +100,9 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
                     StepReq::StepShot { sha } => crate::browser::step::shot_b64(home, &sha)
                         .map(|png_b64| Reply::StepShot { png_b64 }),
                 });
-            Some(WindowFrame::Inline(
-                serde_json::json!({ "id": frame.id, "response": response }),
-            ))
+            Some(WindowFrame::Inline(super::refusal::reply_frame(
+                frame.id, &response,
+            )))
         }
         Domain::Page => {
             let frame = serde_json::from_str::<WindowWireFrame<PageReq>>(text).ok()?;
@@ -111,9 +111,9 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
                 .and_then(|authed| {
                     crate::pages::dispatch::run(registry, home, None, authed.into_request())
                 });
-            Some(WindowFrame::Inline(
-                serde_json::json!({ "id": frame.id, "response": response }),
-            ))
+            Some(WindowFrame::Inline(super::refusal::reply_frame(
+                frame.id, &response,
+            )))
         }
         Domain::Browser => {
             let frame = serde_json::from_str::<WindowWireFrame<BrowserReq>>(text).ok()?;
@@ -128,9 +128,9 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
                 },
                 Err(_) => Err("browser verbs run only on the owner socket".into()),
             };
-            Some(WindowFrame::Inline(
-                serde_json::json!({ "id": frame.id, "response": response }),
-            ))
+            Some(WindowFrame::Inline(super::refusal::reply_frame(
+                frame.id, &response,
+            )))
         }
         Domain::Hands => {
             let frame = serde_json::from_str::<WindowWireFrame<HandsReq>>(text).ok()?;
@@ -144,9 +144,9 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
                 });
             }
             let response = run_owner_window_hands(registry, home, frame.request);
-            Some(WindowFrame::Inline(
-                serde_json::json!({ "id": frame.id, "response": response }),
-            ))
+            Some(WindowFrame::Inline(super::refusal::reply_frame(
+                frame.id, &response,
+            )))
         }
     }
 }
@@ -182,7 +182,7 @@ pub(crate) fn try_handle_window_frame(
         WindowFrame::Inline(out) => Some(out),
         WindowFrame::AsyncHands { id, req } => {
             let response = run_owner_window_hands(registry, home, req);
-            Some(serde_json::json!({ "id": id, "response": response }))
+            Some(super::refusal::reply_frame(id, &response))
         }
     }
 }

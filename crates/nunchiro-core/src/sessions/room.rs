@@ -451,7 +451,10 @@ impl Sessions {
         // A blocked seat refuses before writing: the notice never answers a dialog or a permission; it is tried again.
         // A box edited by hand: the notice waits in the seat's queue (`send_line`), never refused and dropped.
         if let Err(e) = self.send_line(seat, seat, text)
-            && (e == "agent_blocked" || e == "screen not current, try again")
+            && matches!(
+                CoreRefusalCode::parse(&e),
+                Some(CoreRefusalCode::AgentBlocked | CoreRefusalCode::ScreenNotCurrent)
+            )
         {
             self.room.due.insert(seat.into());
         }

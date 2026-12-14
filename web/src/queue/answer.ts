@@ -149,6 +149,7 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
       terminal: persistent,
     };
   if (d.kind === 'dialog') return { acts: [{ label: t('own.ans.decline'), answer: { type: 'deny' }, code: 'KeyN' }], terminal: d.choices.map((c) => c.label) };
+  if (d.kind !== 'question') return { acts: [], terminal: [], note: t('own.ans.restored') };
   const acts: Act[] = [];
   d.choices.forEach((c, index) => {
     if (!c.changes_settings && index < 9 && !takesText(c.label)) acts.push({ label: `${index + 1} ${c.label}`, answer: { type: 'choose', index }, code: `Digit${index + 1}` });

@@ -898,6 +898,11 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "is_false")]
         applies_after_restart: bool,
     },
+    /// Forward-compatible fallback for unrecognized future `Reply` variants decoded by older
+    /// clients via [`decode_response`] (ADR 0004). Never serialized by a core.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    UnknownVariant(nunchiro_wire::UnknownVariant),
 }
 
 impl Reply {
@@ -910,6 +915,17 @@ impl Reply {
 }
 
 pub type Response = Result<Reply, String>;
+
+/// Decode a `Response` JSON line with forward-compatible unknown-variant handling (ADR 0004):
+/// unrecognized future `Reply` `"type"` tags decode into `Ok(Reply::UnknownVariant(_))`, while
+/// malformed envelopes or malformed payloads for a known `Reply` tag still fail closed.
+pub fn decode_response(line: &str) -> Result<Response, String> {
+    match nunchiro_wire::decode_wire_response::<Reply>(line)? {
+        Ok(nunchiro_wire::WireReply::Known(reply)) => Ok(Ok(reply)),
+        Ok(nunchiro_wire::WireReply::Unknown(unknown)) => Ok(Ok(Reply::UnknownVariant(unknown))),
+        Err(err) => Ok(Err(err)),
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

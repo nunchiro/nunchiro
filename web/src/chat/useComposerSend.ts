@@ -3,7 +3,7 @@ import { STOP_RETURN_EVENT } from './stopped';
 import { interruptTurn, logRow } from './interrupt';
 import { errorNote, heldNote, notePlain, plainError, rawError, startOp, type Note } from '../errors';
 import { useEffect, useRef, useState } from 'react';
-import { AGENT_ENDED, CoreRefusal, CoreClient, NO_INTERRUPT, UNCERTAIN, type Account } from '../api';
+import { CoreRefusal, CoreClient, hasRefusalCode, type Account } from '../api';
 import { on as onMachine } from '../files/api';
 import { sessionName } from '../Sidebar';
 import { bracketedPaste } from '../Terminal';
@@ -286,10 +286,9 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       noteSteer(target.id, row.text);
     } catch (e) {
       unclaimSteer(target.id);
-      const why = rawError(e);
-      if (why.startsWith(NO_INTERRUPT)) return setPaneNote(t('composer.steerNoInterrupt'));
+      if (hasRefusalCode(e, 'no_interrupt')) return setPaneNote(t('composer.steerNoInterrupt'));
       // Only the core's before-writing refusals prove nothing was sent, so anything else is never retyped.
-      if (!(e instanceof CoreRefusal) || why.startsWith(UNCERTAIN)) {
+      if (!(e instanceof CoreRefusal) || hasRefusalCode(e, 'uncertain')) {
         takeRow(target.id, rowId);
         setPaused(target.id, true);
         setUncertainSend((p) => ({ ...p, [target.id]: true }));
@@ -427,7 +426,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     } catch (error) {
       // v25-sendkeys: a write that may have landed partway says `uncertain:`; the core only refuses before writing
       // on anything else, so only that marks the text as possibly sent (anything else is given back below).
-      const unsure = error instanceof Error && rawError(error).startsWith(UNCERTAIN);
+      const unsure = error instanceof Error && hasRefusalCode(error, 'uncertain');
       const refused = error instanceof CoreRefusal && /; current line (?:not cleared:|could not be cleared:|cleared$)/.test(rawError(error));
       if (acknowledged && (ho?.fork || retry)) {
         setPendingEnter((p) => { const next = { ...p }; if (refused) next[target.id] = true; else delete next[target.id]; return next; });
@@ -438,7 +437,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (unsure) setUncertainSend((p) => ({ ...p, [target.id]: true }));
       // A queued row was on a detached box, so the give-back below would write over the draft. After `uncertain:` it is never retyped.
       if (row) {
-        const ended = error instanceof CoreRefusal && rawError(error).startsWith(AGENT_ENDED);
+        const ended = error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended');
         if (unsure) setPaused(target.id, true);
         else if (ended || !putBack(target.id, row)) rowsToDraft(target.id, row.text);
         if (!unsure) setPaneNote(ended ? t('composer.agentEnded') : errorNote(t('composer.queue.notSent', { error: notePlain(t, error) }), error));
@@ -455,7 +454,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       giveBack(el, target, restored);
       if (!acknowledged) putRefs(target.id, refs);
       // Ticket 286 (card C-20261106-03): the agent ended; the core wrote nothing and the text is back in the box.
-      if (error instanceof CoreRefusal && rawError(error).startsWith(AGENT_ENDED)) setPaneNote(t('composer.agentEnded'));
+      if (error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended')) setPaneNote(t('composer.agentEnded'));
     } finally {
       if (ho?.fork || retry) sendingFork.current.delete(target.id);
     }
@@ -495,9 +494,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       saved.done();
       noteSteer(target.id, text);
     } catch (e) {
-      const why = rawError(e);
       // A kind with no turn to break refuses before writing: the text goes back in the box (the chips stayed), where Enter queues it.
-      if (why.startsWith(NO_INTERRUPT)) {
+      if (hasRefusalCode(e, 'no_interrupt')) {
         el.value = typed;
         setDrafts((d) => ({ ...d, [target.id]: true }));
         grow(el);
@@ -507,9 +505,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // A write that failed after its bytes may have reached the agent says `uncertain:` and is never given back. Any other
       // failure is: a before-writing refusal sent nothing; a lost reply (socket drop, timeout; Q9 tt-J22-1) proves neither
       // way, so its text comes back marked as maybe sent.
-      if (!why.startsWith(UNCERTAIN)) giveBack(el, target, typed), putRefs(target.id, refs);
+      const unsure = hasRefusalCode(e, 'uncertain');
+      if (!unsure) giveBack(el, target, typed), putRefs(target.id, refs);
       else saved.done(); // maybe sent: its images are not offered again
-      if (why.startsWith(UNCERTAIN) || !(e instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
+      if (unsure || !(e instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
       setPaneNote(errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
     }
   };

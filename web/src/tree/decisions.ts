@@ -53,14 +53,59 @@ export interface Line {
 
 // N25 (look 1117 v5): a lead's merges are each the user's own decision (one card each), so each has its own line.
 const keyOf = (d: Decision) => (d.owner?.type === 'merge' ? `item:${d.id}` : d.session_id || `item:${d.id}`);
+const KNOWN_OWNER_TYPES = new Set([
+  'approval',
+  'setup',
+  'permission_answers',
+  'lead_accounts',
+  'codex_reset',
+  'loop',
+  'roadmap',
+  'tidy',
+  'stall',
+  'merge',
+  'bot',
+  'face_offer',
+  'install',
+  'goal',
+  'schedule',
+  'outward',
+  'night_tidy',
+  'session_close',
+  'playbook',
+  'goal_end',
+  'trigger',
+  'budget',
+  'design',
+  'seal_agent_browser',
+  'skill_diff',
+  'step',
+  'lease',
+  'handoff',
+  'machine_policy',
+  'item_ask',
+]);
+
+/** True when an owner ask carries a future/unrecognized `owner.type` (or `'unknown'`) not handled
+ *  by a dedicated card or projected reply view (ADR 0004). */
+export const isUnknownOwnerAsk = (d: Decision) => {
+  const o = d.owner;
+  if (d.kind !== 'owner' || !o || isReply(d)) return false;
+  return !KNOWN_OWNER_TYPES.has(o.type);
+};
+
 /** Interactive owner items shown as cards (excludes Receipt kinds: loop, roadmap, tidy, stall, and failed schedule,
- *  which record as Receipts in Digest). */
+ *  which record as Receipts in Digest). Unknown future owner kinds render as fail-closed dismiss-only cards. */
 export const hasCard = (d: Decision) => {
   const o = d.owner;
   if (!o) return isReply(d);
   if (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall') return false;
   if (o.type === 'schedule' && o.change === 'failed') return false;
-  return ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(o.type) || isReply(d);
+  return (
+    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(o.type) ||
+    isReply(d) ||
+    isUnknownOwnerAsk(d)
+  );
 };
 /** An owner item the core projects as a reply (ask/ReplyAsk.tsx in Decisions), read from its AskView, never its kind. */
 const isReply = (d: Decision) => d.kind === 'owner' && ((v) => !!v && takesWords(v))(askOf(d.id));

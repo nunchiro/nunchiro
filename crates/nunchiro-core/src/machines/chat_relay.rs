@@ -204,17 +204,22 @@ pub(crate) fn map_remote_send_error(
     if RefusalCode::parse(&e).is_some() {
         return e;
     }
-    let lower = e.to_ascii_lowercase();
-    let unknown_wrap = lower.contains("unknown variant `admit`")
-        || lower.contains("unknown variant `machine_start`")
-        || (wrapped && lower.contains("malformed request"));
+    let unknown_wrap = nunchiro_wire::is_unknown_variant_of(&e, "admit")
+        || nunchiro_wire::is_unknown_variant_of(&e, "machine_start")
+        || (wrapped
+            && nunchiro_wire::CoreRefusalCode::parse(&e)
+                == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest));
     if wrapped && unknown_wrap {
         RefusalCode::UnsupportedVersion.format(&format!(
             "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
         ))
-    } else if window_answer && lower.contains("unknown variant `window_answer`") {
+    } else if window_answer && nunchiro_wire::is_unknown_variant_of(&e, "window_answer") {
         format!("update Nunchiro on {alias} to approve folder trust from here")
-    } else if !is_transport && window_answer && e == crate::server::TRUST_WINDOW_ONLY {
+    } else if !is_transport
+        && window_answer
+        && nunchiro_wire::CoreRefusalCode::parse(&e)
+            == Some(nunchiro_wire::CoreRefusalCode::TrustWindowOnly)
+    {
         format!(
             "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
         )

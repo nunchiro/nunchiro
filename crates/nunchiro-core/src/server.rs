@@ -26,6 +26,10 @@ pub(crate) mod hands;
 mod listen;
 #[cfg(test)]
 use client::Until;
+#[cfg(test)]
+pub(crate) fn call_on_for_test(stream: UnixStream, token: &str, request: Request) -> Response {
+    client::call_on(stream, token, request, None)
+}
 pub(crate) use client::call_with_token;
 pub use client::{
     call, call_browser, call_by, call_hands, call_hands_with_token, call_local, call_page,

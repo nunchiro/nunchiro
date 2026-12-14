@@ -242,7 +242,12 @@ fn session(
             more,
             ..found("ok", None)
         })),
-        Err(e) if e == "search canceled" => Err(e),
+        Err(e)
+            if crate::api::CoreRefusalCode::parse(&e)
+                == Some(crate::api::CoreRefusalCode::SearchCanceled) =>
+        {
+            Err(e)
+        }
         Err(e) => Ok(Some(found("error", Some(e)))),
     }
 }

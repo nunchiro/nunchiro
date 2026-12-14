@@ -643,11 +643,11 @@ fn execute_alert(
                     let room_to = lead_seat.as_deref().unwrap_or(target.as_str());
                     write_room_note(home, &task.place, room_to, &room_base, Some(target));
                 }
-                Err(e) if e.starts_with("skipped") => {
+                Err(DeliverErr::Skipped(e)) => {
                     rollback_episode(&task.id, prev_episode);
                     eprintln!("liveness: task {}: {e}", task.id);
                 }
-                Err(e) => {
+                Err(DeliverErr::Failed(e)) => {
                     rollback_episode(&task.id, prev_episode);
                     eprintln!("liveness: task {}: {e}", task.id);
                     let room_to = lead_seat.as_deref().unwrap_or(target.as_str());
@@ -671,6 +671,12 @@ fn rollback_episode(task_id: &str, prev: Option<&Episode>) {
     }
 }
 
+#[derive(Debug)]
+enum DeliverErr {
+    Skipped(&'static str),
+    Failed(String),
+}
+
 /// TOCTOU gate under `registry.lock()` -> `ledger::CHANGE` right before typing an alert line.
 fn deliver_under_lock(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -680,15 +686,15 @@ fn deliver_under_lock(
     facts: &BTreeMap<String, LiveSeat>,
     prompt: String,
     now: u64,
-) -> Result<(), String> {
+) -> Result<(), DeliverErr> {
     let mut sessions = registry
         .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
-    let all = ledger.list()?;
+        .map_err(|_| DeliverErr::Failed("session registry unavailable".to_string()))?;
+    let all = ledger.list().map_err(DeliverErr::Failed)?;
     let cur = all
         .iter()
         .find(|t| t.id == task.id)
-        .ok_or("skipped: the task is gone")?;
+        .ok_or(DeliverErr::Skipped("skipped: the task is gone"))?;
     if cur.closed.is_some()
         || cur.custody.holder == CustodyHolder::Owner
         || cur.ask.is_some()
@@ -697,7 +703,9 @@ fn deliver_under_lock(
         || cur.seq != task.seq
         || !ledger.place(&cur.place).auto
     {
-        return Err("skipped: item state changed before alert".into());
+        return Err(DeliverErr::Skipped(
+            "skipped: item state changed before alert",
+        ));
     }
     let was = facts.get(target).cloned().unwrap_or_default();
     let live_now = sessions.live_seat_facts(target);
@@ -707,7 +715,9 @@ fn deliver_under_lock(
         || matches!(st, SeatState::Held(_) | SeatState::QuotaHeld)
         || live_now.last != was.last
     {
-        return Err("skipped: seat moved or held before alert".into());
+        return Err(DeliverErr::Skipped(
+            "skipped: seat moved or held before alert",
+        ));
     }
     // Recheck sibling seats: if any seat on the item started moving since off-lock planning, skip.
     for seat in &cur.seats {
@@ -718,10 +728,14 @@ fn deliver_under_lock(
         let sib_st = state(&sib_now.to_seat_facts(false), now);
         let sib_was_last = facts.get(&seat.session).map(|f| f.last);
         if sib_st.moving() || sib_was_last.is_some_and(|prev| sib_now.last != prev) {
-            return Err("skipped: seat moved or held before alert".into());
+            return Err(DeliverErr::Skipped(
+                "skipped: seat moved or held before alert",
+            ));
         }
     }
-    sessions.core_line(target, prompt)
+    sessions
+        .core_line(target, prompt)
+        .map_err(DeliverErr::Failed)
 }
 
 fn persist_watch(

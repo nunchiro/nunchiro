@@ -226,9 +226,8 @@ pub(crate) fn dispatch(
     let reply = super::send(home, &machine, wire, master_path.as_deref()).map_err(|e| {
         if RefusalCode::parse(&e).is_some() {
             e
-        } else if e.contains("machine_settings")
-            || e.contains("unknown variant")
-            || e.contains("version mismatch")
+        } else if nunchiro_wire::is_unsupported_version_error(&e)
+            || nunchiro_wire::is_unknown_variant_of(&e, "machine_settings")
         {
             RefusalCode::UnsupportedVersion.format(&format!(
                 "{machine} runs an older Nunchiro that does not support remote settings. Update Nunchiro there."

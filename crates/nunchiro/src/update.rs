@@ -539,7 +539,7 @@ fn wait_until_idle(home: &Path, limit: std::time::Duration) -> Result<(), String
         let count = match reply {
             Ok(Reply::ExitBlockers { count }) => count,
             // a core from before this request: the swap's own check is the only one, as before
-            Err(e) if e.contains("unknown variant") => return Ok(()),
+            Err(e) if nunchiro_core::api::refusal::is_unknown_variant_error(&e) => return Ok(()),
             Ok(other) => return Err(format!("unexpected reply {other:?}")),
             Err(e) => return Err(e),
         };
@@ -833,7 +833,10 @@ fn rollback_core(home: &Path) -> Result<(), String> {
     let holder_floor = nunchiro_core::holder::frame::MIN_COMPATIBLE;
     match call(home, Request::ExitIfIdle { holder_floor }) {
         Ok(_) => crate::start_after_exit(home, None, old.as_deref()),
-        Err(e) if e == nunchiro_core::server::EXIT_BUSY => {
+        Err(e)
+            if nunchiro_core::api::CoreRefusalCode::parse(&e)
+                == Some(nunchiro_core::api::CoreRefusalCode::CoreBusy) =>
+        {
             Err("the new core is busy (a chat or a queued send) and kept running".into())
         }
         // No core answers (the new one did not start, or ended): start the restored one.

@@ -51,6 +51,7 @@ pub(crate) use answer::start_like_window;
 mod deadline;
 mod echo;
 mod jobs;
+mod refusal;
 pub(crate) mod wire_domains;
 use answer::answer;
 #[cfg(test)]
@@ -481,9 +482,7 @@ fn handle_queue_connect(
         *queue_beat_at = Some(Instant::now());
     }
     ws.send(Message::Text(
-        serde_json::json!({"id":id,"response":response})
-            .to_string()
-            .into(),
+        refusal::reply_frame(id, &response).to_string().into(),
     ))
     .map_err(|e| e.to_string())
 }
@@ -799,9 +798,7 @@ fn serve(
                     if let Some(id) = id {
                         let response: Response = Err(error);
                         ws.send(Message::Text(
-                            serde_json::json!({"id":id,"response":response})
-                                .to_string()
-                                .into(),
+                            refusal::reply_frame(id, &response).to_string().into(),
                         ))
                         .map_err(|e| e.to_string())?;
                     }
@@ -815,9 +812,7 @@ fn serve(
                 if let Ok(frame) = serde_json::from_str::<BrowserFrame>(&text) {
                     let response = browsers.window_op(frame.browser);
                     ws.send(Message::Text(
-                        serde_json::json!({"id":frame.id,"response":response})
-                            .to_string()
-                            .into(),
+                        refusal::reply_frame(frame.id, &response).to_string().into(),
                     ))
                     .map_err(|e| e.to_string())?;
                     continue;
@@ -908,9 +903,7 @@ fn serve(
                     if matches!(frame.request, crate::team::Op::TeamList) {
                         let response: Response = crate::team::window(registry, home, frame.request);
                         ws.send(Message::Text(
-                            serde_json::json!({"id":frame.id,"response":response})
-                                .to_string()
-                                .into(),
+                            refusal::reply_frame(frame.id, &response).to_string().into(),
                         ))
                         .map_err(|e| e.to_string())?;
                         continue;
@@ -978,13 +971,13 @@ fn serve(
                     // The marker frame carries nothing else: a request beside it is refused, not run unmarked.
                     Ok(frame) if frame.layout_feed && frame.request.is_some() => {
                         let response: Response = Err("layout_feed takes no request".into());
-                        Some(serde_json::json!({"id":frame.id,"response":response}))
+                        Some(refusal::reply_frame(frame.id, &response))
                     }
                     Ok(frame) if frame.layout_feed => {
                         window = None;
                         feed = true;
                         let response: Response = Ok(Reply::Ack);
-                        Some(serde_json::json!({"id":frame.id,"response":response}))
+                        Some(refusal::reply_frame(frame.id, &response))
                     }
                     // A plugin's checks before a new session run up to 10 s: while one is on, the window's starts run
                     // off this loop, answered by the same `answer` as here.
@@ -1339,7 +1332,7 @@ fn serve(
                             None => {
                                 let response: Response =
                                     Err("could not start the request; try again".into());
-                                Some(serde_json::json!({"id":frame,"response":response}))
+                                Some(refusal::reply_frame(frame, &response))
                             }
                         }
                     }
@@ -1359,7 +1352,7 @@ fn serve(
                                 )
                             });
                             let ack = |response: Response| {
-                                Some(serde_json::json!({"id":frame.id,"response":response}))
+                                Some(refusal::reply_frame(frame.id, &response))
                             };
                             if let Some(id) = frame.watch {
                                 if !remote_watches.contains(&id)
@@ -1423,7 +1416,7 @@ fn serve(
                         .and_then(|v| v.get("id")?.as_u64())
                         .map(|id| {
                             let response: Response = Err("malformed request".into());
-                            serde_json::json!({"id":id,"response":response})
+                            refusal::reply_frame(id, &response)
                         }),
                 };
                 if let Some(out) = out {

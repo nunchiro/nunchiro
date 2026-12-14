@@ -558,11 +558,7 @@ fn assemble_fleet<'a>(
                     }
                 }
                 Err(e) => {
-                    let lower = e.to_ascii_lowercase();
-                    if lower.contains("version mismatch")
-                        || lower.contains("unknown variant")
-                        || lower.contains("older nunchiro")
-                    {
+                    if nunchiro_wire::is_unsupported_version_error(&e) {
                         peer.reachability = Reachability::UpdateNeeded;
                     } else {
                         peer.reachability = Reachability::Offline;

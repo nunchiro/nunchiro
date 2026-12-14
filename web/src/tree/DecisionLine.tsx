@@ -5,7 +5,7 @@ import { PLAIN } from '../plainText';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Answer } from '../queue/answer';
 import { answered, DENY_NOTE_MAX, whoOf } from '../queue/answer';
-import { kindKey, type Session } from '../types';
+import { safeKindKey, type Session } from '../types';
 import { asks, isRisky, rowPlan, stateLine, whatWhy, type Item, type Line } from './decisions';
 import { Icon } from '../icons/Icon';
 import { plain } from '../chat/pending';
@@ -165,7 +165,7 @@ function useDecisionLine({ line, session, head, folded, onAnswer, onDetails, t =
         style={done && held.current ? { minHeight: held.current } : undefined}
         tabIndex={head ? 0 : undefined}
         role={head ? 'group' : undefined}
-        aria-label={head ? (!who ? what : done ? t('decisions.answeredWho', { who }) : t('decisions.lineLabel', { who, kind: t(kindKey[first.kind]), detail: count > 1 ? t('decisions.waiting', { count }) : what })) : undefined}
+        aria-label={head ? (!who ? what : done ? t('decisions.answeredWho', { who }) : t('decisions.lineLabel', { who, kind: t(safeKindKey(first.kind)), detail: count > 1 ? t('decisions.waiting', { count }) : what })) : undefined}
         onKeyDown={head ? keys : undefined}
         // A click on the line (not on one of its buttons) is the row's click: details.
         onClick={(e) => !(e.target as Element).closest('button, input, .menu') && details()}

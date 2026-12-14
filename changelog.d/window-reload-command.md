@@ -1,0 +1,1 @@
+- Add **Window > Reload Window** (`Cmd+R`) to the macOS menu bar and a **Reload window** command to the `Cmd+K` command palette so the window can be reloaded in place without quitting.

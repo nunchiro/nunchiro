@@ -286,6 +286,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // v2-3b: as the picker's lower group; the chip waits for Enter.
     ...AGENTS.filter((k) => !agentOff(k)).map((k) => ({ id: `handoff.${k}`, title: `Hand off to ${agentName(k)}`, enabled: !!current && current.state === 'running' && current.kind !== 'shell' && current.kind !== k && !current.side_chat && !sideChats.includes(current.id), run: () => current && handOff(current.id, k) })),
     { id: 'window.detach', title: 'Detach window (agents keep running)', run: () => void detach() },
+    { id: 'window.reload', title: t('settings.kbd.cmd.window.reload'), run: () => location.reload() },
     { id: 'composer.toggle', title: 'Hide or show the composer (terminal-only view)', run: () => (current && !hasTranscript(current) ? setTermComposer((m) => ({ ...m, [current.id]: !m[current.id] })) : setComposerHidden((h) => !h)) },
     // v25-sendkeys: the composer's two Enters; from the palette they work on what is in the box now.
     { id: 'composer.steerNow', title: 'Send the composer’s text now (Claude takes it at its next step; other agents stop the running turn)', enabled: !!current, run: () => composer.current && void steerNow(composer.current, current) },

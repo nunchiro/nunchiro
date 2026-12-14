@@ -51,10 +51,11 @@ fn main_window_denies_every_permission() {
 }
 
 use super::{
-    CLOSE_WINDOW_ACCELERATOR, MenuAct, QUIT_ACCELERATOR, QUIT_ALL_ACCELERATOR, SOUNDS, TRAY_IDLE,
-    TRAY_SIDE, TRAY_WAITING, click_script, core_command, count_waiting, gets_boot, hotkey_60_on,
-    keep_awake_held, login_plist, menu_act, own_origin, reopen_needed, sound_name, tray_image,
-    tray_state, tray_title_for, write_login_item,
+    CLOSE_WINDOW_ACCELERATOR, MenuAct, QUIT_ACCELERATOR, QUIT_ALL_ACCELERATOR,
+    RELOAD_WINDOW_ACCELERATOR, SOUNDS, TRAY_IDLE, TRAY_SIDE, TRAY_WAITING, click_script,
+    core_command, count_waiting, gets_boot, hotkey_60_on, keep_awake_held, login_plist, menu_act,
+    own_origin, reopen_needed, sound_name, tray_image, tray_state, tray_title_for,
+    write_login_item,
 };
 use super::{
     CORE_HEALTHY, OWNER_IDENTIFIER, Restarts, gate_home_missing, gate_run_for, home_for,
@@ -1673,5 +1674,35 @@ fn traffic_light_position_centers_in_titlebar() {
     assert!(
         title_block.contains("height: 36px;"),
         "expected .title height to stay 36px in lockstep with TITLEBAR_HEIGHT"
+    );
+}
+
+#[test]
+fn reload_window_menu_item_uses_cmd_r_without_dev_load_duplicate() {
+    assert_eq!(RELOAD_WINDOW_ACCELERATOR, "CmdOrCtrl+R");
+    assert_ne!(RELOAD_WINDOW_ACCELERATOR, "CmdOrCtrl+W");
+    assert_eq!(CLOSE_WINDOW_ACCELERATOR, "CmdOrCtrl+Shift+W");
+    assert_eq!(menu_act("reload_window"), Some(MenuAct::ReloadWindow));
+    let read_rel = |rel: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    };
+    let main_src = read_rel("src/main.rs");
+    let menus = &main_src[main_src.find(concat!("fn men", "us(")).unwrap()..];
+    let menus = &menus[..menus.find("\n}\n").unwrap()];
+    let flat: String = menus.split_whitespace().collect();
+    assert!(
+        flat.contains(
+            r#"MenuItem::with_id(app,"reload_window","ReloadWindow",true,Some(RELOAD_WINDOW_ACCELERATOR),)"#
+        ),
+        "expected Window > Reload Window item wired to RELOAD_WINDOW_ACCELERATOR in menus()"
+    );
+    assert!(
+        main_src.contains("Some(MenuAct::ReloadWindow) => reload_main(app),"),
+        "expected handle_menu_event to dispatch MenuAct::ReloadWindow to reload_main"
+    );
+    let dev_load_src = read_rel("src/dev_load.rs");
+    assert!(
+        !dev_load_src.contains(r#"Some("CmdOrCtrl+R")"#),
+        "dev_load::menu must not register a duplicate CmdOrCtrl+R accelerator"
     );
 }

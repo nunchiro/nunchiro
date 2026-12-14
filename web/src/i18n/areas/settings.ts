@@ -1940,6 +1940,7 @@ declare module '../index' {
     "settings.kbd.cmd.decision.back": true;
     "settings.kbd.cmd.quit.all": true;
     "settings.kbd.cmd.window.detach": true;
+    "settings.kbd.cmd.window.reload": true;
     "settings.kbd.cmd.composer.toggle": true;
     "settings.kbd.cmd.composer.steerNow": true;
     "settings.kbd.cmd.composer.backgroundSend": true;
@@ -2111,6 +2112,7 @@ function r3En() {
     "settings.kbd.cmd.decision.back": "Go back to the session you left when you jumped to a decision",
     "settings.kbd.cmd.quit.all": "Quit and stop all agents",
     "settings.kbd.cmd.window.detach": "Detach window (agents keep running)",
+    "settings.kbd.cmd.window.reload": "Reload window",
     "settings.kbd.cmd.composer.toggle": "Hide or show the composer (terminal-only view)",
     "settings.kbd.cmd.composer.steerNow": "Send the composer’s text now (Claude takes it at its next step; other agents stop the running turn)",
     "settings.kbd.cmd.composer.backgroundSend": "Send as new session, stay here",
@@ -2282,6 +2284,7 @@ function r3Ko() {
     "settings.kbd.cmd.decision.back": "결정으로 건너뛰기 전 세션으로 돌아가기",
     "settings.kbd.cmd.quit.all": "종료하고 모든 에이전트 중지",
     "settings.kbd.cmd.window.detach": "창만 닫기 (에이전트는 계속 실행)",
+    "settings.kbd.cmd.window.reload": "창 새로고침",
     "settings.kbd.cmd.composer.toggle": "입력창 숨기기·보이기",
     "settings.kbd.cmd.composer.steerNow": "입력창의 글을 지금 바로 보내기 (Claude는 다음 단계에서 받고, 다른 에이전트는 실행 중인 턴을 멈춤)",
     "settings.kbd.cmd.composer.backgroundSend": "새 세션으로 보내고 여기 머물기",
@@ -2451,6 +2454,7 @@ function r3Ja() {
     "settings.kbd.cmd.decision.back": "判断へ移る前のセッションに戻る",
     "settings.kbd.cmd.quit.all": "終了してすべてのエージェントを停止",
     "settings.kbd.cmd.window.detach": "ウィンドウだけ閉じる（エージェントは動き続ける）",
+    "settings.kbd.cmd.window.reload": "ウィンドウを再読み込み",
     "settings.kbd.cmd.composer.toggle": "入力欄の表示・非表示（ターミナルだけの表示）",
     "settings.kbd.cmd.composer.steerNow": '入力欄の文を今すぐ送る（Claude は次のステップで受け取り、ほかのエージェントは実行中のターンを止める）',
     "settings.kbd.cmd.composer.backgroundSend": "新しいセッションとして送り、ここにとどまる",
@@ -2620,6 +2624,7 @@ function r3ZhHans() {
     "settings.kbd.cmd.decision.back": "回到跳转到决策之前的会话",
     "settings.kbd.cmd.quit.all": "退出并停止所有代理",
     "settings.kbd.cmd.window.detach": "仅关闭窗口（代理继续运行）",
+    "settings.kbd.cmd.window.reload": "重新加载窗口",
     "settings.kbd.cmd.composer.toggle": "隐藏或显示输入框（仅终端视图）",
     "settings.kbd.cmd.composer.steerNow": '立即发送输入框文字（Claude 在下一步接收；其他代理会停止当前这一轮）',
     "settings.kbd.cmd.composer.backgroundSend": "作为新会话发送，留在这里",
@@ -2789,6 +2794,7 @@ function r3ZhHant() {
     "settings.kbd.cmd.decision.back": "回到跳轉到決策之前的工作階段",
     "settings.kbd.cmd.quit.all": "結束並停止所有代理",
     "settings.kbd.cmd.window.detach": "僅關閉視窗（代理繼續執行）",
+    "settings.kbd.cmd.window.reload": "重新載入視窗",
     "settings.kbd.cmd.composer.toggle": "隱藏或顯示輸入框（僅終端檢視）",
     "settings.kbd.cmd.composer.steerNow": '立即傳送輸入框的文字（Claude 會在下一步接收；其他代理會停止目前這一輪）',
     "settings.kbd.cmd.composer.backgroundSend": "以新工作階段傳送，留在這裡",
@@ -2958,6 +2964,7 @@ function r3Es() {
     "settings.kbd.cmd.decision.back": 'Volver a la sesión que dejaste al saltar a una decisión',
     "settings.kbd.cmd.quit.all": "Salir y detener todos los agentes",
     "settings.kbd.cmd.window.detach": "Cerrar solo la ventana (los agentes siguen)",
+    "settings.kbd.cmd.window.reload": "Recargar ventana",
     "settings.kbd.cmd.composer.toggle": "Ocultar o mostrar el campo de escritura (solo terminal)",
     "settings.kbd.cmd.composer.steerNow": 'Enviar ya el texto del campo de escritura (Claude lo toma en su siguiente paso; otros agentes detienen el turno en curso)',
     "settings.kbd.cmd.composer.backgroundSend": "Enviar como sesión nueva y quedarse aquí",
@@ -3127,6 +3134,7 @@ function r3Fr() {
     "settings.kbd.cmd.decision.back": "Revenir à la session d’avant le saut vers une décision",
     "settings.kbd.cmd.quit.all": "Quitter et arrêter tous les agents",
     "settings.kbd.cmd.window.detach": "Fermer la fenêtre seulement (les agents continuent)",
+    "settings.kbd.cmd.window.reload": "Recharger la fenêtre",
     "settings.kbd.cmd.composer.toggle": "Masquer ou afficher la zone de saisie (vue terminal seul)",
     "settings.kbd.cmd.composer.steerNow": 'Envoyer maintenant le texte de la zone de saisie (Claude le prend à sa prochaine étape ; les autres agents arrêtent le tour en cours)',
     "settings.kbd.cmd.composer.backgroundSend": "Envoyer comme nouvelle session, rester ici",
@@ -3296,6 +3304,7 @@ function r3Pt() {
     "settings.kbd.cmd.decision.back": "Voltar à sessão de antes do salto para uma decisão",
     "settings.kbd.cmd.quit.all": "Sair e parar todos os agentes",
     "settings.kbd.cmd.window.detach": "Fechar só a janela (os agentes continuam)",
+    "settings.kbd.cmd.window.reload": "Recarregar janela",
     "settings.kbd.cmd.composer.toggle": "Ocultar ou mostrar a caixa de mensagem (só terminal)",
     "settings.kbd.cmd.composer.steerNow": 'Enviar agora o texto da caixa de mensagem (o Claude o recebe no próximo passo; outros agentes param o turno em andamento)',
     "settings.kbd.cmd.composer.backgroundSend": "Enviar como nova sessão e ficar aqui",

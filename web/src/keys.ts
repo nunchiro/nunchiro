@@ -174,6 +174,7 @@ export const AREA: Record<string, Area> = {
   'keys.help': WINDOW,
   'keys.sheet': WINDOW,
   'window.detach': WINDOW,
+  'window.reload': WINDOW,
   'quit.all': WINDOW,
   'session.new': SESSIONS,
   'session.new.terminal': SESSIONS,

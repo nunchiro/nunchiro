@@ -543,6 +543,9 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
             }
         }
     }
+    for bid in super::live::for_home(home).reap_expired(now_ms) {
+        broker.request_live_stream_stop(Some(&bid));
+    }
 }
 
 /// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):

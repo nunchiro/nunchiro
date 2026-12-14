@@ -190,6 +190,7 @@ export type HandsReq =
       readonly width: number;
       readonly height: number;
       readonly seq: number;
+      readonly stopped?: boolean;
     }};
 
 export type KnownHandsReplyType =
@@ -490,6 +491,18 @@ fn hands_req_and_reply_round_trip_every_variant() {
             width: 800,
             height: 600,
             seq: 3,
+            stopped: false,
+        },
+        HandsReq::LiveFramePush {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "".into(),
+            content_type: "".into(),
+            frame_b64: "".into(),
+            sha256: "".into(),
+            width: 0,
+            height: 0,
+            seq: 0,
+            stopped: true,
         },
     ];
     for req in &reqs {
@@ -1097,6 +1110,7 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 width: 800,
                 height: 600,
                 seq: 1,
+                stopped: false,
             },
         ),
     ]
@@ -1190,6 +1204,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             width: 800,
             height: 600,
             seq: 1,
+            stopped: false,
         },
     ] {
         let row = req.access();
@@ -1222,6 +1237,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             width: 800,
             height: 600,
             seq: 1,
+            stopped: false,
         }
         .access()
         .owner,

@@ -120,6 +120,7 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
         width: 800,
         height: 600,
         seq: 1,
+        stopped: false,
     })
     .expect("LiveFramePush must be authorized for CallerClass::Hands");
     assert_eq!(push.caller(), nunchiro_safety::CallerClass::Hands);
@@ -875,6 +876,7 @@ fn live_stream_acl_eviction_and_kill_switch_cleanup() {
             width: 800,
             height: 600,
             seq: 1,
+            stopped: false,
         },
     ] {
         let err = crate::hands::handle_request(&home, &agent_caller, req.clone(), &outbox)
@@ -940,6 +942,7 @@ fn live_stream_acl_eviction_and_kill_switch_cleanup() {
         width: 800,
         height: 600,
         seq: 1,
+        stopped: false,
     };
     let err = crate::hands::handle_request(&home, &verified_helper, push_req.clone(), &outbox)
         .expect_err("helper push without active lease must be rejected");
@@ -1086,7 +1089,6 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let b_h = broker.clone();
-    let l_h = leases.clone();
     let sha_h = sha.clone();
     let helper = std::thread::spawn(move || {
         let _ = b_h.next_with_protocol(
@@ -1105,8 +1107,6 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
             )
             .expect("expected witness_pick job");
         assert_eq!(job.op, "witness_pick");
-        // Simulate concurrent lease revoke / Kill-Switch right as helper completes witness_pick.
-        l_h.revoke(None);
         b_h.done(
             job.id,
             Ok(json!({
@@ -1123,6 +1123,20 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
     });
     ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
+    // Lease remains active past the pre-store check and through witness::store_png_b64;
+    // revoke it inside the post-store hook so ONLY the post-store eviction guard catches the race.
+    let home_hook = home.clone();
+    let sha_hook = sha.clone();
+    let leases_hook = leases.clone();
+    crate::hands::set_after_picked_witness_store_hook(Box::new(move || {
+        assert!(
+            crate::hands::witness::read_png_b64(&home_hook, &sha_hook, crate::queue::now_ms())
+                .is_ok(),
+            "PNG must have been stored on disk before the post-store guard runs"
+        );
+        leases_hook.revoke(None);
+    }));
+
     let out = crate::http::wire_domains::try_handle_window_frame(
         r#"{"id":99,"request":{"op":"hands_witness_pick","bundle_id":"com.apple.TextEdit"}}"#,
         &sessions,
@@ -1133,10 +1147,14 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
 
     let err = out["response"]["Err"]
         .as_str()
-        .expect("witness_pick must fail closed when lease ends during capture");
+        .expect("witness_pick must fail closed when lease ends during store");
     assert_eq!(
         HandsRefusalCode::parse(err),
         Some(HandsRefusalCode::AppDenied)
+    );
+    assert!(
+        err.contains("while storing picked witness"),
+        "expected post-store guard error, got: {err}"
     );
     assert!(
         crate::hands::witness::latest(&home, crate::queue::now_ms()).is_none(),

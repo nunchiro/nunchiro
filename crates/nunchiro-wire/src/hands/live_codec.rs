@@ -51,8 +51,10 @@ pub(super) fn serialize_live_req<S: Serializer>(
             width,
             height,
             seq,
+            stopped,
         } => {
-            let mut map = serializer.serialize_map(Some(9))?;
+            let len = 9 + usize::from(*stopped);
+            let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("op", "hands_live_frame_push")?;
             map.serialize_entry("bundle_id", bundle_id)?;
             map.serialize_entry("window_title", window_title)?;
@@ -62,10 +64,67 @@ pub(super) fn serialize_live_req<S: Serializer>(
             map.serialize_entry("width", width)?;
             map.serialize_entry("height", height)?;
             map.serialize_entry("seq", seq)?;
+            if *stopped {
+                map.serialize_entry("stopped", stopped)?;
+            }
             map.end()
         }
         _ => unreachable!(),
     }
+}
+
+fn decode_live_frame_push<E: de::Error>(
+    fields: &mut JsonMap<String, Value>,
+) -> Result<HandsReq, E> {
+    let stopped = take_opt_typed(fields, "stopped")?.unwrap_or(false);
+    let bundle_id = take_typed(fields, "bundle_id")?;
+    let (window_title, content_type, frame_b64, sha256, width, height, seq) = if stopped {
+        (
+            take_opt_string(fields, "window_title")?.unwrap_or_default(),
+            take_opt_string(fields, "content_type")?.unwrap_or_default(),
+            take_opt_string(fields, "frame_b64")?.unwrap_or_default(),
+            take_opt_string(fields, "sha256")?.unwrap_or_default(),
+            take_opt_typed(fields, "width")?.unwrap_or(0),
+            take_opt_typed(fields, "height")?.unwrap_or(0),
+            take_opt_typed(fields, "seq")?.unwrap_or(0),
+        )
+    } else {
+        (
+            take_typed(fields, "window_title")?,
+            take_typed(fields, "content_type")?,
+            take_typed(fields, "frame_b64")?,
+            take_typed(fields, "sha256")?,
+            take_typed(fields, "width")?,
+            take_typed(fields, "height")?,
+            take_typed(fields, "seq")?,
+        )
+    };
+    reject_extra(
+        fields,
+        &[
+            "op",
+            "bundle_id",
+            "window_title",
+            "content_type",
+            "frame_b64",
+            "sha256",
+            "width",
+            "height",
+            "seq",
+            "stopped",
+        ],
+    )?;
+    Ok(HandsReq::LiveFramePush {
+        bundle_id,
+        window_title,
+        content_type,
+        frame_b64,
+        sha256,
+        width,
+        height,
+        seq,
+        stopped,
+    })
 }
 
 pub(super) fn decode_live_req<E: de::Error>(
@@ -92,40 +151,7 @@ pub(super) fn decode_live_req<E: de::Error>(
             reject_extra(fields, &["op", "bundle_id"])?;
             Ok(HandsReq::LiveFrame { bundle_id })
         }
-        "hands_live_frame_push" => {
-            let bundle_id = take_typed(fields, "bundle_id")?;
-            let window_title = take_typed(fields, "window_title")?;
-            let content_type = take_typed(fields, "content_type")?;
-            let frame_b64 = take_typed(fields, "frame_b64")?;
-            let sha256 = take_typed(fields, "sha256")?;
-            let width = take_typed(fields, "width")?;
-            let height = take_typed(fields, "height")?;
-            let seq = take_typed(fields, "seq")?;
-            reject_extra(
-                fields,
-                &[
-                    "op",
-                    "bundle_id",
-                    "window_title",
-                    "content_type",
-                    "frame_b64",
-                    "sha256",
-                    "width",
-                    "height",
-                    "seq",
-                ],
-            )?;
-            Ok(HandsReq::LiveFramePush {
-                bundle_id,
-                window_title,
-                content_type,
-                frame_b64,
-                sha256,
-                width,
-                height,
-                seq,
-            })
-        }
+        "hands_live_frame_push" => decode_live_frame_push(fields),
         other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
     }
 }

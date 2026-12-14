@@ -353,6 +353,7 @@ pub enum HandsReq {
         width: u32,
         height: u32,
         seq: u64,
+        stopped: bool,
     },
 }
 

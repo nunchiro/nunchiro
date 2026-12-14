@@ -1416,6 +1416,9 @@
             "sha256": {
               "type": "string"
             },
+            "stopped": {
+              "type": "boolean"
+            },
             "width": {
               "format": "uint32",
               "minimum": 0,

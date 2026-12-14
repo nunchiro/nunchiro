@@ -369,15 +369,15 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                     } else if op == "witness_evict",
                               let bundleId = jobArgs["bundle_id"] as? String
                     {
+                        await LiveStream.shared.stop(bundleId: bundleId)
                         await MainActor.run {
-                            Task { await LiveStream.shared.stop(bundleId: bundleId) }
                             BotCursorOverlay.shared.hide()
                             WitnessCapture.shared.evictFilters(forBundleId: bundleId)
                         }
                     } else if op == "live_stream_stop" {
                         let bundleId = jobArgs["bundle_id"] as? String
+                        await LiveStream.shared.stop(bundleId: bundleId)
                         await MainActor.run {
-                            Task { await LiveStream.shared.stop(bundleId: bundleId) }
                             BotCursorOverlay.shared.hide()
                         }
                     }
@@ -533,8 +533,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 )
             case "live_stream_stop":
                 let bundleId = args["bundle_id"] as? String
+                await LiveStream.shared.stop(bundleId: bundleId)
                 await MainActor.run {
-                    Task { await LiveStream.shared.stop(bundleId: bundleId) }
                     BotCursorOverlay.shared.hide()
                 }
                 result = ["active": false]
@@ -559,8 +559,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = ["armed": false]
             case "witness_evict":
                 if let bundleId = args["bundle_id"] as? String {
+                    await LiveStream.shared.stop(bundleId: bundleId)
                     await MainActor.run {
-                        Task { await LiveStream.shared.stop(bundleId: bundleId) }
                         BotCursorOverlay.shared.hide()
                         WitnessCapture.shared.evictFilters(forBundleId: bundleId)
                     }

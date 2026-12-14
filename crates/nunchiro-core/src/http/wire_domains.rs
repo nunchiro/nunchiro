@@ -136,9 +136,7 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
             let frame = serde_json::from_str::<WindowWireFrame<HandsReq>>(text).ok()?;
             if matches!(
                 frame.request,
-                HandsReq::WitnessPick { .. }
-                    | HandsReq::LiveStreamStart { .. }
-                    | HandsReq::LiveStreamStop { .. }
+                HandsReq::WitnessPick { .. } | HandsReq::LiveStreamStart { .. }
             ) {
                 return Some(WindowFrame::AsyncHands {
                     id: frame.id,

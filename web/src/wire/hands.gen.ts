@@ -183,6 +183,7 @@ export type HandsReq =
       readonly width: number;
       readonly height: number;
       readonly seq: number;
+      readonly stopped?: boolean;
     };
 
 export type KnownHandsReplyType =

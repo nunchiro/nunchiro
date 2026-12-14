@@ -142,6 +142,34 @@
   border-left: 1.5px solid var(--line);
   border-radius: 0 var(--r-6) var(--r-6) 0;
 }
+/* Open desktop apps in @ mention: muted app header row with 16px native icon, windows indented beneath with guide line. */
+.composer-menu .i.app-hdr {
+  align-items: center;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.composer-menu .i.app-hdr[aria-selected='true'] {
+  color: var(--select-text);
+}
+.composer-menu .i.app-win {
+  align-items: center;
+  padding-left: var(--sp-12);
+}
+.composer-menu .i .app-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-menu .i .app-ic,
+.composer-menu .i .app-sym {
+  flex: none;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-4);
+}
 
 /* Removable context chips above the input (design "Variant D"): attached files and sessions. */
 .cchips {
@@ -165,6 +193,13 @@
   width: 12px;
   height: 12px;
   flex: none;
+}
+.cchip .app-ic,
+.cchip .app-sym {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: var(--r-4);
 }
 .cchip .hash {
   color: var(--muted);

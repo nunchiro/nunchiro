@@ -1,8 +1,8 @@
-// CHAT-MENUS (needs 121) and the four triggers: `/` commands and skills, `@` files (open apps later), `#` sessions; `!`
+// CHAT-MENUS (needs 121) and the four triggers: `/` commands and skills, `@` files and open desktop apps, `#` sessions; `!`
 // (bash mode) is the box's own (useComposerSend grow). GUI entry points to the agent CLI's own features: a command is
-// written into the box as `/name `; a file or a session becomes a removable context chip (contextRefs.ts) that the send
-// appends. Nothing is sent by a pick. Reads go through the core's read-only file ops (files_list, files_search) on the
-// session's own folder. Nothing is written.
+// written into the box as `/name `; a file, open app/window, or session becomes a removable context chip (contextRefs.ts)
+// that the send appends. Nothing is sent by a pick. Reads go through the core's read-only file ops (files_list,
+// files_search) on the session's own folder and the desktop app's read-only open-apps bridge. Nothing is written.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { listDir, type Entry } from '../files/api';
@@ -12,13 +12,27 @@ import { openSession } from '../tree';
 import { AgentLogo } from '../tree/AgentLogo';
 import { sessionName } from '../Sidebar';
 import type { Session } from '../types';
-import { addRef, type Ref } from './contextRefs';
+import { addRef, refKey, type Ref } from './contextRefs';
+import { filterOpenApps, listOpenApps, type OpenApp } from './openApps';
 import { promptEntries, stepPromptHistory, type PromptPosition } from './promptHistory';
-import { CmdSym, SkillSym } from './symbols';
+import { AppIcon, CmdSym, SkillSym } from './symbols';
 import './composer-menu.css';
 
 type Sec = 'commands' | 'skills' | 'files' | 'apps' | 'sessions';
-type Item = { label: string; hint: Key | ''; sec: Sec; insert?: string; keep?: boolean; kind?: 'file' | 'dir'; description?: string; ref?: Ref; agent?: Session; kid?: boolean };
+type Item = {
+  label: string;
+  hint: Key | '';
+  sec: Sec;
+  insert?: string;
+  keep?: boolean;
+  kind?: 'file' | 'dir';
+  description?: string;
+  ref?: Ref;
+  agent?: Session;
+  kid?: boolean;
+  appRow?: 'header' | 'window';
+  iconDataUrl?: string;
+};
 type Kind = 'slash' | 'at' | 'hash';
 type Open = { kind: Kind; start: number; end: number; q: string };
 
@@ -122,6 +136,30 @@ async function fileItems(core: CoreClient, id: string, q: string): Promise<Item[
   return [...listed, ...searched].slice(0, MAX);
 }
 
+/** Open desktop apps and their visible windows for `@q`: muted app header row followed by indented window rows. */
+function appItems(apps: OpenApp[], q: string): Item[] {
+  return filterOpenApps(apps, q).flatMap((app): Item[] => [
+    {
+      label: app.name,
+      hint: '',
+      sec: 'apps',
+      appRow: 'header',
+      iconDataUrl: app.iconDataUrl,
+      ref: { kind: 'app', bundleId: app.bundleId, name: app.name, ...(app.iconDataUrl ? { iconDataUrl: app.iconDataUrl } : {}) },
+    },
+    ...app.windows.map(
+      (win): Item => ({
+        label: win.title,
+        hint: '',
+        sec: 'apps',
+        appRow: 'window',
+        kid: true,
+        ref: { kind: 'app', bundleId: app.bundleId, name: app.name, windowId: win.windowId, windowTitle: win.title, ...(app.iconDataUrl ? { iconDataUrl: app.iconDataUrl } : {}) },
+      }),
+    ),
+  ]);
+}
+
 /** Sessions for `#q`: every other agent session whose name has `q`, this project's first; a worker sits under its lead. */
 function sessionItems(sessions: Session[], here: Session, q: string, name: (s: Session) => string): Item[] {
   const want = q.toLowerCase();
@@ -143,7 +181,8 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   // Tagged with the session they were read from: this component outlives a tab switch (a keyed remount leaves its old DOM behind).
   const [project, setProject] = useState<{ id: string; items: Item[] } | null>(null);
   const [user, setUser] = useState<{ id: string; items: Item[] } | null>(null);
-  const [files, setFiles] = useState<{ id: string; items: Item[] } | null>(null);
+  const [files, setFiles] = useState<{ id: string; q: string; items: Item[] } | null>(null);
+  const [openApps, setOpenApps] = useState<OpenApp[]>([]);
   const composing = useRef(false);
 
   const opening = open?.kind === 'slash';
@@ -162,10 +201,18 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   }, [opening, kind, session?.id, core]);
 
   const q = open?.kind === 'at' ? open.q : null;
+  const atOpen = open?.kind === 'at';
   useEffect(() => {
-    if (q === null || !session) return;
+    if (!atOpen || !session) return void setOpenApps([]);
     let stale = false;
-    const t = setTimeout(() => void fileItems(core, session.id, q).then((items) => !stale && setFiles({ id: session.id, items })), 120);
+    void listOpenApps().then((list) => !stale && setOpenApps(list));
+    return () => void (stale = true);
+  }, [atOpen, session?.id]);
+
+  useEffect(() => {
+    if (q === null || !session) return void setFiles(null);
+    let stale = false;
+    const t = setTimeout(() => void fileItems(core, session.id, q).then((items) => !stale && setFiles({ id: session.id, q, items })), 120);
     return () => (clearTimeout(t), void (stale = true));
   }, [q, session?.id, core]);
 
@@ -175,7 +222,12 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   /** Every row the trigger offers now, in section order; the pills filter it. */
   const all = useMemo<Item[]>(() => {
     if (!open || !session) return [];
-    if (open.kind === 'at') return files && files.id === session.id ? files.items : [];
+    if (open.kind === 'at') {
+      const want = open.q.toLowerCase();
+      const rawFiles = files && files.id === session.id ? files.items : [];
+      const fileList = files && files.q === open.q ? rawFiles : rawFiles.filter((i) => i.label.toLowerCase().includes(want));
+      return [...fileList, ...appItems(openApps, open.q)];
+    }
     if (open.kind === 'hash') return sessionItems(sessions, session, open.q, sessionName);
     const want = open.q.toLowerCase();
     const list: Item[] = [];
@@ -186,7 +238,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
       return at === 0 ? 0 : at > 0 ? 1 : i.description?.toLowerCase().includes(want) ? 2 : 3;
     };
     return list.filter((i) => rank(i) < 3).sort((x, y) => SECS.slash.indexOf(x.sec) - SECS.slash.indexOf(y.sec) || rank(x) - rank(y));
-  }, [open, files, project, user, kind, session, sessions]);
+  }, [open, files, openApps, project, user, kind, session, sessions]);
   const secs = open ? SECS[open.kind].filter((x) => all.some((i) => i.sec === x)) : [];
   const pills = secs.length > 1 ? (['all', ...secs] as const) : null;
   // A query that leaves the chosen pill's section empty shows every match, never "No match" under hidden pills.
@@ -307,6 +359,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     else el.removeAttribute('aria-controls');
     if (shown) el.setAttribute('aria-activedescendant', shown);
     else el.removeAttribute('aria-activedescendant');
+    if (shown) document.getElementById(shown)?.scrollIntoView({ block: 'nearest' });
   }, [live, open, shown, listId]);
   useEffect(() => {
     const el = area();
@@ -335,9 +388,9 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   };
 
   if (!session || !kinds.length) return null;
-  const label = open?.kind === 'at' ? t('composer.files') : open?.kind === 'hash' ? t('composer.sec.sessions') : t('composer.commands');
+  const label = open?.kind === 'at' ? t('composer.filesAndApps') : open?.kind === 'hash' ? t('composer.sec.sessions') : t('composer.commands');
   const icon = (it: Item) =>
-    it.sec === 'commands' ? <CmdSym /> : it.sec === 'skills' ? <SkillSym /> : it.kind ? <FileIcon name={it.label} kind={it.kind} /> : it.agent && it.agent.kind !== 'shell' ? <AgentLogo kind={it.agent.kind} name={it.agent.acp_agent ?? undefined} size={14} /> : null;
+    it.sec === 'commands' ? <CmdSym /> : it.sec === 'skills' ? <SkillSym /> : it.appRow === 'header' ? <AppIcon iconDataUrl={it.iconDataUrl} size={16} /> : it.kind ? <FileIcon name={it.label} kind={it.kind} /> : it.agent && it.agent.kind !== 'shell' ? <AgentLogo kind={it.agent.kind} name={it.agent.acp_agent ?? undefined} size={14} /> : null;
   let n = -1;
   return (
     <span className="cmenus" ref={root}>
@@ -381,9 +434,24 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                 {rows.map((it) => {
                   const i = ++n;
                   return (
-                    <div key={it.ref ? `${it.sec}:${it.label}:${it.ref.kind === 'session' ? it.ref.id : ''}` : it.label} id={`${listId}-${i}`} role="option" className={`i${it.kid ? ' kid' : ''}`} aria-selected={i === sel} onMouseEnter={() => setSel(i)} onClick={(e) => (e.metaKey && it.ref?.kind === 'session' ? jump(it) : pick(it))}>
+                    <div
+                      key={it.ref ? `${it.sec}:${refKey(it.ref)}` : `${it.sec}:${it.label}`}
+                      id={`${listId}-${i}`}
+                      role="option"
+                      className={`i${it.kid ? ' kid' : ''}${it.appRow === 'header' ? ' app-hdr' : ''}${it.appRow === 'window' ? ' app-win' : ''}`}
+                      data-app-row={it.appRow}
+                      aria-selected={i === sel}
+                      onMouseEnter={() => setSel(i)}
+                      onClick={(e) => (e.metaKey && it.ref?.kind === 'session' ? jump(it) : pick(it))}
+                    >
                       {icon(it)}
-                      {it.label}
+                      {it.appRow ? (
+                        <span className="app-lbl" title={it.label}>
+                          {it.label}
+                        </span>
+                      ) : (
+                        it.label
+                      )}
                       {it.description ? (
                         // basis 0: the description takes what the name leaves and is cut there; 120 characters on one line would widen the menu
                         <span className="d" title={it.description} style={{ flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'right' }}>

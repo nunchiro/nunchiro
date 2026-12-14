@@ -46,7 +46,7 @@ async function spy(app: Page) {
 const box = (app: Page) => app.locator('.cbox').first();
 const ta = (app: Page) => box(app).locator('textarea:not(.hoff-edit)');
 const slash = (app: Page) => app.getByRole('listbox', { name: 'Commands and skills' });
-const files = (app: Page) => app.getByRole('listbox', { name: 'Files' });
+const files = (app: Page) => app.getByRole('listbox', { name: 'Files & apps' });
 const opt = (menu: ReturnType<typeof slash>, name: string | RegExp) => menu.getByRole('option', { name });
 const isSend = (r: { op: string }) => r.op === 'send_text' || r.op === 'send_keys';
 

@@ -31,6 +31,7 @@ mod drop_image;
 mod fonts; // v1a-67
 mod gate_shot; // ticket 464 follow-up: a gate run's page picture
 mod idle_park; // idle CPU: the caret stops while nobody types
+mod open_apps; // read-only macOS open apps & windows bridge for @ mentions
 mod passwd; // V2.5-34 r2
 mod permissions; // ticket 252
 mod rc_update; // ticket 1082: the installed app updates itself (G2 for the official release)
@@ -1904,6 +1905,7 @@ fn main() {
             startup_drawn,                      // ticket 549
             read_dropped_image,
             idle_park::park_focus,
+            open_apps::list_open_apps,
             tray_watch::core_changed
         ])
         .setup(move |app| {
@@ -1935,8 +1937,7 @@ fn main() {
                 if performed.action_id() == "tap" {
                     let session = performed
                         .notification()
-                        .and_then(|n| n.extra().get("session"))
-                        .and_then(|v| v.as_str());
+                        .and_then(|n| n.extra().get("session")?.as_str());
                     on_click(&clicks, session);
                 }
             })?;

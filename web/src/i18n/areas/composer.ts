@@ -51,6 +51,7 @@ declare module '../index' {
     "composer.commands": true;
     "composer.mention": true;
     "composer.files": true;
+    "composer.filesAndApps": true;
     "composer.none": true;
     "composer.hint.projectCommand": true;
     "composer.hint.projectSkill": true;
@@ -179,6 +180,7 @@ export const en = {
   "composer.commands": "Commands and skills",
   "composer.mention": "Mention a file",
   "composer.files": "Files",
+  "composer.filesAndApps": "Files & apps",
   "composer.none": "No match",
   "composer.hint.projectCommand": "Project command",
   "composer.hint.projectSkill": "Project skill",
@@ -299,6 +301,7 @@ export const ko = {
   "composer.commands": "명령 및 스킬",
   "composer.mention": "파일 참조",
   "composer.files": "파일",
+  "composer.filesAndApps": "파일 및 앱",
   "composer.none": "일치하는 항목 없음",
   "composer.hint.projectCommand": "프로젝트 명령",
   "composer.hint.projectSkill": "프로젝트 스킬",
@@ -425,6 +428,7 @@ export const ja = {
   "composer.commands": "コマンドとスキル",
   "composer.mention": "ファイルをメンション",
   "composer.files": "ファイル",
+  "composer.filesAndApps": "ファイルとアプリ",
   "composer.none": "一致しません",
   "composer.hint.projectCommand": "プロジェクトコマンド",
   "composer.hint.projectSkill": "プロジェクトスキル",
@@ -551,6 +555,7 @@ export const zhHans = {
   "composer.commands": "命令和技能",
   "composer.mention": "提及一个文件",
   "composer.files": "文件",
+  "composer.filesAndApps": "文件和应用",
   "composer.none": "没有匹配",
   "composer.hint.projectCommand": "项目命令",
   "composer.hint.projectSkill": "项目技能",
@@ -677,6 +682,7 @@ export const zhHant = {
   "composer.commands": "指令和技能",
   "composer.mention": "提及檔案",
   "composer.files": "檔案",
+  "composer.filesAndApps": "檔案與 App",
   "composer.none": "沒有符合項目",
   "composer.hint.projectCommand": "專案指令",
   "composer.hint.projectSkill": "專案技能",
@@ -803,6 +809,7 @@ export const es = {
   "composer.commands": "Comandos y skills",
   "composer.mention": "Mencionar un archivo",
   "composer.files": "Archivos",
+  "composer.filesAndApps": "Archivos y apps",
   "composer.none": "No hay coincidencia",
   "composer.hint.projectCommand": "Comando de proyecto",
   "composer.hint.projectSkill": "Skill de proyecto",
@@ -929,6 +936,7 @@ export const fr = {
   "composer.commands": "Commandes et skills",
   "composer.mention": "Mentionner un fichier",
   "composer.files": "Fichiers",
+  "composer.filesAndApps": "Fichiers et apps",
   "composer.none": "Aucune correspondance",
   "composer.hint.projectCommand": "Commande de projet",
   "composer.hint.projectSkill": "Skill de projet",
@@ -1055,6 +1063,7 @@ export const pt = {
   "composer.commands": "Comandos e skills",
   "composer.mention": "Mencionar um arquivo",
   "composer.files": "Arquivos",
+  "composer.filesAndApps": "Arquivos e apps",
   "composer.none": "Nenhuma correspondência",
   "composer.hint.projectCommand": "Comando de projeto",
   "composer.hint.projectSkill": "Skill de projeto",

@@ -188,6 +188,7 @@ impl Sessions {
             .owner_start()
             .with_inherited_machine_cap(meta.machine_access);
         launch.teammate = meta.teammate.clone();
+        super::start::carry_grants_from_meta(self, &mut launch, meta);
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
         if meta.home_lock {
@@ -502,6 +503,7 @@ impl Sessions {
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
             teammate: self.acp_teammate(launch, &prior),
+            grants_bot: launch.effective_grants_bot(),
             resumed_from: vec![],
             owned_from: vec![],
             folders: launch_granted_folders(launch),
@@ -717,6 +719,7 @@ fn failed_session_meta(
         mode_state: None, // CHAT-MODELIST
         parent: None,     // V2.5-30
         teammate: None,
+        grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
         folders: vec![],

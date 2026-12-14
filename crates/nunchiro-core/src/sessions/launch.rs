@@ -237,6 +237,7 @@ impl Launch {
     }
     pub(crate) fn with_teammate(mut self, id: &str) -> Self {
         self.teammate = Some(id.into());
+        self.grants_bot = Some(id.into());
         self
     }
     pub(crate) fn without_owner_mcp(mut self) -> Self {
@@ -248,8 +249,13 @@ impl Launch {
         self
     }
     pub(crate) fn for_teammate(mut self, teammate: impl Into<String>) -> Self {
-        self.teammate = Some(teammate.into());
+        let id = teammate.into();
+        self.teammate = Some(id.clone());
+        self.grants_bot = Some(id);
         self
+    }
+    pub(super) fn effective_grants_bot(&self) -> Option<String> {
+        self.teammate.clone().or_else(|| self.grants_bot.clone())
     }
     /// Ticket 573: `agent start --env`, checked here so every caller (socket, window, forwarded) gets one rule.
     pub(crate) fn with_env(mut self, env: BTreeMap<String, String>) -> Result<Self, String> {
@@ -640,6 +646,14 @@ impl Launch {
         } else {
             (String::new(), false, Vec::new())
         };
+        let mut parent_grants = self.parent_grants.clone();
+        if self.teammate.is_some()
+            && let Some(pg) = parent_grants.as_mut()
+        {
+            // A teammate seat's skills always come from its own `team/<bot>/skills`, never
+            // intersected with its opening lead's skills.
+            pg.skills = skills.clone();
+        }
         let input = nunchiro_safety::grants::LaunchGrantsInput {
             kind: self.start.kind,
             home_lock: self.home_lock,
@@ -656,7 +670,7 @@ impl Launch {
             request_no_mcp: self.no_mcp || (side && !self.home_lock),
             acp_variant,
             acp_isolation_proved,
-            parent_grants: self.parent_grants.clone(),
+            parent_grants,
         };
         let resolved =
             nunchiro_safety::grants::resolve_launch_grants(&input).map_err(|e| e.to_string())?;

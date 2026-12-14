@@ -59,12 +59,9 @@ fn snapshot_codex_switch(sessions: &Sessions, id: &str) -> Option<CodexSwitchSna
                 .meta
                 .teammate
                 .clone()
+                .or_else(|| e.meta.grants_bot.clone())
                 .or_else(|| super::start::lineage_bot_id(sessions, id)),
-            parent_grants: e
-                .meta
-                .parent
-                .as_deref()
-                .and_then(|p| super::start::parent_effective_grants(sessions, p)),
+            parent_grants: super::start::inherited_grants_cap(sessions, &e.meta),
         })
 }
 

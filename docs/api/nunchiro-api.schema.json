@@ -23428,6 +23428,13 @@
           },
           "type": "array"
         },
+        "grants_bot": {
+          "description": "Governing bot id persisted on child/side-chat/failover/handoff/restart continuations without\ngranting teammate-seat ownership, so missing parents still resolve and fail closed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "holder_status": {
           "anyOf": [
             {

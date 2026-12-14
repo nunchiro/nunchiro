@@ -136,4 +136,51 @@ exit 0
         "no-op binary must not pass behavioral canary: {rec:?}"
     );
     let _ = fs::remove_dir_all(&home_noop);
+
+    // 4) Stub that loads the canary in baseline, then exits 0 on `--no-mcp` WITHOUT answering
+    //    JSON-RPC `initialize` (e.g., help text or silent exit 0) -> must stay unproved.
+    let home_no_rpc = scratch("canary-no-rpc");
+    let no_rpc = r#"#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --no-mcp) echo "usage: fake-acp [options]"; exit 0 ;;
+  esac
+done
+if [ -f "$HOME/.gemini/settings.json" ]; then
+  CMD=$(sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOME/.gemini/settings.json" | head -n 1)
+  if [ -n "$CMD" ] && [ -x "$CMD" ]; then "$CMD"; fi
+fi
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
+exit 0
+"#;
+    install_mock_acp(&home_no_rpc, "no-rpc-acp", no_rpc);
+    let rec = probe_and_record(&home_no_rpc, "no-rpc-acp").unwrap();
+    assert!(
+        !rec.proved_mcp_off,
+        "exit 0 without matching JSON-RPC initialize reply must not prove isolation: {rec:?}"
+    );
+    let _ = fs::remove_dir_all(&home_no_rpc);
+
+    // 5) Stub that returns a JSON-RPC reply with a mismatched id -> must stay unproved.
+    let home_bad_id = scratch("canary-bad-id");
+    let bad_id = r#"#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --no-mcp) printf '{"jsonrpc":"2.0","id":99,"result":{"protocolVersion":1}}\n'; exit 0 ;;
+  esac
+done
+if [ -f "$HOME/.gemini/settings.json" ]; then
+  CMD=$(sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOME/.gemini/settings.json" | head -n 1)
+  if [ -n "$CMD" ] && [ -x "$CMD" ]; then "$CMD"; fi
+fi
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
+exit 0
+"#;
+    install_mock_acp(&home_bad_id, "bad-id-acp", bad_id);
+    let rec = probe_and_record(&home_bad_id, "bad-id-acp").unwrap();
+    assert!(
+        !rec.proved_mcp_off,
+        "mismatched JSON-RPC initialize id must not prove isolation: {rec:?}"
+    );
+    let _ = fs::remove_dir_all(&home_bad_id);
 }

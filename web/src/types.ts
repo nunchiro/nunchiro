@@ -219,6 +219,8 @@ export interface Session {
     readonly native_mcp: 'inherit' | 'off';
     readonly home_connectors: boolean;
   };
+  /** Governing bot id persisted across child/failover/handoff/restart continuations (api.rs `grants_bot`). */
+  readonly grants_bot?: string;
   /** v1b-11: the folder's state when the session started (api.rs `start_commit`, diff/mod.rs `Base`); absent on old rows.
    *  Look 1117 v7 (S2-3): `not_git` is a folder under no repository: it has no checkout, so no "main" is shown for it. */
   start_commit?: { kind: 'commit' | 'no_commits' | 'not_git' };

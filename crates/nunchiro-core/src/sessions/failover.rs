@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 /// Who invoked failover, determining account authority (K2/K3).
 #[derive(Clone)]
-enum Authority<'a> {
+pub(super) enum Authority<'a> {
     Owner,
     Session(&'a crate::grants::Caller),
     Policy { place: PathBuf },
@@ -520,7 +520,8 @@ fn strip_old_no_mcp(kind: AgentKind, perm: &mut Vec<String>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_failover_launch(
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn build_failover_launch(
     sessions: &Sessions,
     auth: &Authority<'_>,
     meta: &Session,
@@ -610,6 +611,7 @@ fn build_failover_launch(
     launch.home_lock = meta.home_lock;
     launch.without_hooks = meta.without_hooks;
     launch.teammate = meta.teammate.clone();
+    super::start::carry_grants_from_meta(sessions, &mut launch, meta);
     launch.origin = meta.token_origin.clone();
     launch.permission = permission;
     launch.ran_mode = ran_mode;

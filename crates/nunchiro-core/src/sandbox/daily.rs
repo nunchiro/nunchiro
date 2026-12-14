@@ -676,7 +676,7 @@ fn new_seat_trash(home: &Path, key: &str) -> Result<PathBuf, String> {
 /// Copies `src` to `dst` as a `0o600` file through a new temporary file and a rename, so a symlink planted at `dst` is
 /// replaced, never followed. For managed account directories (`allow_dotfile_symlink == false`), `src` is opened with
 /// `O_NOFOLLOW`. For user dotfile directories (`~/.codex/config.toml` / `auth.json`), a symlink is allowed ONLY when
-/// its resolved canonical target is a regular file owned by the current UID, not world-writable, and at most 1 MiB.
+/// its resolved canonical target is a regular file owned by the current UID, not group/world-writable, and at most 1 MiB.
 fn copy_private_file(
     src: Option<&Path>,
     dst: &Path,
@@ -732,9 +732,9 @@ fn copy_private_file(
     if was_symlink {
         let euid = unsafe { libc::geteuid() };
         let mode = meta.permissions().mode();
-        if meta.uid() != euid || (mode & 0o002) != 0 {
+        if meta.uid() != euid || (mode & 0o022) != 0 {
             return Err(format!(
-                "daily sandbox symlinked {src} must target a non-world-writable regular file owned by current user"
+                "daily sandbox symlinked {src} must target a non-group/world-writable regular file owned by current user"
             ));
         }
     }

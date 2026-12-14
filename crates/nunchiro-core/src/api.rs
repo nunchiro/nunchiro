@@ -240,6 +240,10 @@ pub struct Session {
     /// by a resumed run. The lead of a place is found by it, so a lead outlives its session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teammate: Option<String>,
+    /// Governing bot id persisted on child/side-chat/failover/handoff/restart continuations without
+    /// granting teammate-seat ownership, so missing parents still resolve and fail closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants_bot: Option<String>,
     /// Look 1117 v10 N10-S2-3: the ids of the runs this resumed run continues, newest first (their rows are gone). A
     /// room line names the seat by its old id; the window finds the seat's name through this.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1104,3 +1104,526 @@ fn quote_brief_is_lean_index_and_home_lock_allows_only_own_skill_get() {
         );
     }
 }
+
+#[test]
+fn bot_child_retains_grants_bot_and_attenuation_when_parent_removed_and_across_failover_handoff_restart()
+ {
+    let home = scratch("m2-missing-parent-failover-handoff-restart");
+    approve_fake_claude(&home, &[]);
+    seed_sealed_home_only_server(&home, "vault-home");
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+
+    // Case A: private Home bot (no grants.json) -> start child -> remove parent row from entries
+    // -> resume child -> must still resolve as bot child (home_connectors=false, native_mcp=Off, 0 servers).
+    let quiet_bot = add_home_bot(&home, "QuietBot", true, None);
+    let mut core = Sessions::open(&home).unwrap();
+    let mut parent_launch = core.launch(claude_start(&seat, &[])).owner_start();
+    parent_launch.teammate = Some(quiet_bot.clone());
+    let mut parent_launch = parent_launch.prepare().unwrap();
+    let parent_session = core.start(&parent_launch).unwrap();
+    parent_launch.committed = true;
+
+    let caller = crate::grants::Caller {
+        id: parent_session.id.clone(),
+        project: seat.clone(),
+    };
+    let mut child_launch = core
+        .launch_as(Some(&caller), claude_start(&seat, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let child_session = core.start_granted(&caller, &child_launch, false).unwrap();
+    child_launch.committed = true;
+    assert_eq!(
+        child_session.grants_bot.as_deref(),
+        Some(quiet_bot.as_str()),
+        "child session must record governing grants_bot at start"
+    );
+    let persisted_child = crate::store::load(&home)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == child_session.id)
+        .expect("child persisted in sessions.json");
+    assert_eq!(
+        persisted_child.grants_bot.as_deref(),
+        Some(quiet_bot.as_str()),
+        "grants_bot must be persisted in sessions.json"
+    );
+    let conv_id = crate::store::new_id().unwrap();
+    core.entries
+        .get_mut(&child_session.id)
+        .unwrap()
+        .meta
+        .agent_session_id = Some(conv_id.clone());
+
+    // Stop child & remove parent row completely from `entries` and `grants.parents`.
+    core.close(&parent_session.id, true, false).unwrap();
+    core.entries.remove(&parent_session.id);
+    core.grants.parents.remove(&child_session.id);
+    if let Some(entry) = core.entries.get_mut(&child_session.id) {
+        if let Some(mut pty) = entry.pty.take() {
+            let _ = pty.stop();
+        }
+        entry.meta.pid = None;
+        entry.meta.state = SessionState::Exited;
+    }
+
+    // Even before any disk grants change: resuming the child with missing parent must NOT
+    // resolve as a non-bot Home seat.
+    let resumed_launch = core
+        .launch(StartSession {
+            resume: Some(conv_id.clone()),
+            ..claude_start(&seat, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let rg = resumed_launch.effective_grants.as_ref().unwrap();
+    assert!(
+        !rg.home_connectors && rg.native_mcp == NativeMcp::Off && rg.mcp_servers.is_empty(),
+        "Case A: resumed child with missing parent must not widen to non-bot Home seat: {rg:?}"
+    );
+
+    // Even if `grants.json` is widened on disk after parent removal, fail-closed attenuation caps
+    // the resumed child to its own last recorded `effective_grants`.
+    save_grants(
+        &home,
+        &quiet_bot,
+        &BotGrants {
+            mcp: vec!["vault-home".into()],
+            home_connectors: true,
+            native_mcp: Some(NativeMcp::Inherit),
+        },
+    )
+    .unwrap();
+    let resumed_after_widen = core
+        .launch(StartSession {
+            resume: Some(conv_id),
+            ..claude_start(&seat, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let rg_w = resumed_after_widen.effective_grants.as_ref().unwrap();
+    assert!(
+        !rg_w.home_connectors && rg_w.native_mcp == NativeMcp::Off && rg_w.mcp_servers.is_empty(),
+        "Case A (widened): resumed child with missing parent must fail closed to prior effective_grants: {rg_w:?}"
+    );
+
+    // Case B1: `restart_launch` when child row has NO conversation id yet (`resume == None`).
+    {
+        let entry = core.entries.get_mut(&child_session.id).unwrap();
+        entry.meta.agent_session_id = None;
+        entry.meta.problem = Some(crate::problems::Problem {
+            case: crate::problems::Case::Unexpected,
+            cause: "ended".into(),
+            reset: None,
+            details: "ended".into(),
+        });
+    }
+    let restart_l = core
+        .restart_launch(&child_session.id, crate::problems::Fix::Restart)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let rlg = restart_l.effective_grants.as_ref().unwrap();
+    assert!(
+        !rlg.home_connectors && rlg.native_mcp == NativeMcp::Off && rlg.mcp_servers.is_empty(),
+        "Case B1: restart_launch with no resume id must preserve grants_bot & cap: {rlg:?}"
+    );
+
+    // Case B2: Codex failover (`build_failover_launch`) has NO resume id (`resume == None`).
+    let mut codex_child_meta = core.entries[&child_session.id].meta.clone();
+    codex_child_meta.kind = AgentKind::Codex;
+    codex_child_meta.agent_session_id = None;
+    let (mut fo_launch, _) = super::super::failover::build_failover_launch(
+        &core,
+        &super::super::failover::Authority::Owner,
+        &codex_child_meta,
+        Some(&[]),
+        crate::accounts::Agent::Codex,
+        "",
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    fo_launch.cwd = seat.clone();
+    fo_launch.set_test_project(seat.clone());
+    let (fog, _) = fo_launch.resolve_launch_grants().unwrap();
+    assert!(
+        !fog.home_connectors && fog.native_mcp == NativeMcp::Off && fog.mcp_servers.is_empty(),
+        "Case B2: Codex failover with no resume id must preserve grants_bot & cap: {fog:?}"
+    );
+
+    // Case B3: `handoff_target` to a new session (no resume id) from a non-Home bot child whose
+    // parent was removed and whose bot grants were later widened on disk.
+    let proj = home.join("proj-handoff");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "proj_srv",
+        &["/usr/bin/true".into()],
+        Some(&proj),
+        false,
+    )
+    .unwrap();
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "ProjBotHO".into(),
+                job: "work".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let proj_bot = saved
+        .into_iter()
+        .find(|t| t.name == "ProjBotHO")
+        .unwrap()
+        .id;
+    save_grants(
+        &home,
+        &proj_bot,
+        &BotGrants {
+            mcp: vec![],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        },
+    )
+    .unwrap();
+    let mut p_launch = core.launch(claude_start(&proj, &[])).owner_start();
+    p_launch.teammate = Some(proj_bot.clone());
+    let mut p_launch = p_launch.prepare().unwrap();
+    let p_sess = core.start(&p_launch).unwrap();
+    p_launch.committed = true;
+
+    let p_caller = crate::grants::Caller {
+        id: p_sess.id.clone(),
+        project: proj.clone(),
+    };
+    let mut ho_child_launch = core
+        .launch_as(Some(&p_caller), claude_start(&proj, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let ho_child = core
+        .start_granted(&p_caller, &ho_child_launch, false)
+        .unwrap();
+    ho_child_launch.committed = true;
+    // Tighten child's recorded effective_grants to empty mcp_servers + native_mcp=Off, remove parent,
+    // and widen bot grants on disk.
+    core.entries
+        .get_mut(&ho_child.id)
+        .unwrap()
+        .meta
+        .effective_grants = Some(crate::api::EffectiveGrants {
+        mcp_servers: vec![],
+        skills: vec![],
+        native_mcp: NativeMcp::Off,
+        home_connectors: false,
+    });
+    core.close(&p_sess.id, true, false).unwrap();
+    core.entries.remove(&p_sess.id);
+    core.grants.parents.remove(&ho_child.id);
+    save_grants(
+        &home,
+        &proj_bot,
+        &BotGrants {
+            mcp: vec!["proj_srv".into()],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Inherit),
+        },
+    )
+    .unwrap();
+
+    let (_, target) = core
+        .handoff_target(&ho_child.id, AgentKind::Codex, None)
+        .unwrap();
+    let Err(mut ho_launch) = target else {
+        panic!("expected new launch from handoff_target");
+    };
+    ho_launch.cwd = proj.clone();
+    ho_launch.set_test_project(proj.clone());
+    let (hog, _) = ho_launch.resolve_launch_grants().unwrap();
+    assert!(
+        hog.native_mcp == NativeMcp::Off && hog.mcp_servers.is_empty(),
+        "Case B3: handoff_target with no resume id must preserve grants_bot & cap without widening: {hog:?}"
+    );
+    core.close(&ho_child.id, true, false).unwrap();
+}
+
+#[test]
+fn claude_bot_with_native_mcp_off_and_sealed_grant_keeps_server_across_two_restarts() {
+    let home = scratch("should2-claude-two-restarts");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    approve_fake_claude(&home, &[]);
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "bot_srv",
+        &["/usr/bin/true".into()],
+        Some(&proj),
+        false,
+    )
+    .unwrap();
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "ClaudeGrantBot".into(),
+                job: "work".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let bot_id = saved
+        .into_iter()
+        .find(|t| t.name == "ClaudeGrantBot")
+        .unwrap()
+        .id;
+    save_grants(
+        &home,
+        &bot_id,
+        &BotGrants {
+            mcp: vec!["bot_srv".into()],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        },
+    )
+    .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    let mut l0 = core.launch(claude_start(&proj, &[])).owner_start();
+    l0.teammate = Some(bot_id.clone());
+    let mut l0 = l0.prepare().unwrap();
+    let s0 = core.start(&l0).unwrap();
+    l0.committed = true;
+    assert!(!s0.no_mcp, "initial start must not set Session::no_mcp");
+    assert_eq!(
+        s0.effective_grants.as_ref().unwrap().mcp_servers,
+        vec!["bot_srv".to_string()]
+    );
+    assert_eq!(
+        s0.effective_grants.as_ref().unwrap().native_mcp,
+        NativeMcp::Off
+    );
+
+    let conv_id = crate::store::new_id().unwrap();
+    let prep_for_restart = |core: &mut Sessions, id: &str| {
+        let entry = core.entries.get_mut(id).unwrap();
+        entry.meta.agent_session_id = Some(conv_id.clone());
+        entry.meta.ran_mode = Some("manual".into());
+        entry.launch = Some(vec![]);
+    };
+
+    // Restart 1 via `restart_resumed`
+    prep_for_restart(&mut core, &s0.id);
+    let crate::api::Reply::Started { session: s1, .. } = core
+        .restart_resumed(&s0.id, vec![], None, None, None)
+        .expect("first restart must succeed")
+    else {
+        panic!("expected Started");
+    };
+    assert!(
+        !s1.no_mcp,
+        "SHOULD 2: restart 1 must NOT set Session::no_mcp merely for native_mcp == Off"
+    );
+    let g1 = s1.effective_grants.as_ref().unwrap();
+    assert_eq!(g1.native_mcp, NativeMcp::Off);
+    assert_eq!(
+        g1.mcp_servers,
+        vec!["bot_srv".to_string()],
+        "restart 1 must keep granted sealed server: {g1:?}"
+    );
+    assert!(
+        core.entries[&s1.id]
+            .permission
+            .iter()
+            .any(|a| a == "--strict-mcp-config"),
+        "restart 1 must keep --strict-mcp-config"
+    );
+
+    // Restart 2 via `restart_resumed`
+    prep_for_restart(&mut core, &s1.id);
+    let crate::api::Reply::Started { session: s2, .. } = core
+        .restart_resumed(&s1.id, vec![], None, None, None)
+        .expect("second restart must succeed")
+    else {
+        panic!("expected Started");
+    };
+    assert!(
+        !s2.no_mcp,
+        "SHOULD 2: restart 2 must NOT set Session::no_mcp"
+    );
+    let g2 = s2.effective_grants.as_ref().unwrap();
+    assert_eq!(g2.native_mcp, NativeMcp::Off);
+    assert_eq!(
+        g2.mcp_servers,
+        vec!["bot_srv".to_string()],
+        "SHOULD 2: restart 2 must STILL keep granted sealed server: {g2:?}"
+    );
+    // Also verify a subsequent resume keeps `bot_srv` and `native_mcp == Off`.
+    core.entries.get_mut(&s2.id).unwrap().meta.agent_session_id = Some(conv_id.clone());
+    if let Some(mut pty) = core.entries.get_mut(&s2.id).unwrap().pty.take() {
+        let _ = pty.stop();
+    }
+    core.entries.get_mut(&s2.id).unwrap().meta.state = SessionState::Exited;
+    let resumed_l = core
+        .launch(StartSession {
+            resume: Some(conv_id),
+            ..claude_start(&proj, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let g_res = resumed_l.effective_grants.as_ref().unwrap();
+    assert_eq!(g_res.native_mcp, NativeMcp::Off);
+    assert_eq!(
+        g_res.mcp_servers,
+        vec!["bot_srv".to_string()],
+        "SHOULD 2: resume after two restarts must still keep granted sealed server: {g_res:?}"
+    );
+    core.close(&s2.id, true, false).unwrap();
+}
+
+#[test]
+fn lead_opening_teammate_preserves_teammate_skills_while_attenuating_mcp_and_connectors() {
+    let home = scratch("should3-lead-open-teammate-skills");
+    approve_fake_claude(&home, &[]);
+    seed_sealed_home_only_server(&home, "vault-home");
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+
+    // Non-private Lead bot in Home (reaches `lead_may_open`) with its own skill `lead-plan`,
+    // and NO home_connectors / NO vault-home.
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "PublicLead".into(),
+                job: "coordinate".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(seat.clone()),
+                lead: true,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let lead_id = saved
+        .into_iter()
+        .find(|t| t.name == "PublicLead")
+        .unwrap()
+        .id;
+    save_reach(
+        &home,
+        &lead_id,
+        crate::caps::Reach {
+            private: false,
+            ..crate::caps::Reach::default()
+        },
+    )
+    .unwrap();
+    bot_skills::write_skill(
+        &home,
+        &lead_id,
+        "lead-plan",
+        "---\nname: lead-plan\ndescription: Lead skill\n---\nlead body\n",
+    )
+    .unwrap();
+
+    // Installed specialist teammate with its own skill `specialist-brief` and wider grants.json.
+    let spec_id = add_home_bot(
+        &home,
+        "Specialist",
+        true,
+        Some(&BotGrants {
+            mcp: vec!["vault-home".into()],
+            home_connectors: true,
+            native_mcp: Some(NativeMcp::Inherit),
+        }),
+    );
+    bot_skills::write_skill(
+        &home,
+        &spec_id,
+        "specialist-brief",
+        "---\nname: specialist-brief\ndescription: Specialist skill\n---\nspecialist body\n",
+    )
+    .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    let mut lead_launch = core.launch(claude_start(&seat, &[])).owner_start();
+    lead_launch.teammate = Some(lead_id.clone());
+    let mut lead_launch = lead_launch.prepare().unwrap();
+    let lead_sess = core.start(&lead_launch).unwrap();
+    lead_launch.committed = true;
+
+    let lead_caller = crate::grants::Caller {
+        id: lead_sess.id.clone(),
+        project: seat.clone(),
+    };
+    // Exact `team.rs:1265-1267` path: Lead opens installed teammate.
+    let spec_launch = core
+        .launch_as(Some(&lead_caller), claude_start(&seat, &[]), false)
+        .unwrap()
+        .for_teammate(spec_id.clone())
+        .prepare()
+        .unwrap();
+    let sg = spec_launch.effective_grants.as_ref().unwrap();
+    assert_eq!(
+        sg.skills,
+        vec!["specialist-brief".to_string()],
+        "SHOULD 3: teammate seat must keep its own team/<bot>/skills (never intersected with lead's skills): {sg:?}"
+    );
+    assert!(
+        !sg.home_connectors && sg.native_mcp == NativeMcp::Off && sg.mcp_servers.is_empty(),
+        "SHOULD 3: non-private lead must not escalate home_connectors/mcp_servers via teammate open: {sg:?}"
+    );
+
+    // Unnamed worker child (no `.for_teammate`) remains strictly attenuated by lead.
+    let worker_launch = core
+        .launch_as(Some(&lead_caller), claude_start(&seat, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let wg = worker_launch.effective_grants.as_ref().unwrap();
+    assert!(
+        !wg.home_connectors && wg.native_mcp == NativeMcp::Off && wg.mcp_servers.is_empty(),
+        "unnamed worker child must remain strictly attenuated: {wg:?}"
+    );
+
+    core.close(&lead_sess.id, true, false).unwrap();
+}

@@ -464,6 +464,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         mode_state: None,
         parent: None,
         teammate: None,
+        grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
         folders: vec![],

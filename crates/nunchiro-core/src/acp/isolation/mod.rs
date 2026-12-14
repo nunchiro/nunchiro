@@ -357,30 +357,41 @@ fn run_canary_attempt(
         let _ = writeln!(stdin, "{init}");
     }
     let deadline = Instant::now() + Duration::from_millis(CANARY_TIMEOUT_MS);
-    let mut status = None;
+    let mut exited = false;
     while Instant::now() < deadline {
         match child.try_wait() {
-            Ok(Some(st)) => {
-                status = Some(st);
+            Ok(Some(_)) => {
+                exited = true;
                 break;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => break,
         }
     }
-    if status.is_none() {
+    if !exited {
         let _ = child.kill();
-        status = child.wait().ok();
+        let _ = child.wait();
     }
     let mut stdout = Vec::new();
     if let Some(out) = child.stdout.take() {
         let _ = out.take(CANARY_MAX_STDOUT as u64).read_to_end(&mut stdout);
     }
     let out_text = String::from_utf8_lossy(&stdout);
-    let has_rpc_result = out_text.contains("\"jsonrpc\"") && out_text.contains("\"result\"");
-    let accepted = status.is_some_and(|s| s.success()) || has_rpc_result;
+    let accepted = has_initialize_reply(&out_text);
     let fired = marker.exists();
     (accepted, fired)
+}
+
+fn has_initialize_reply(out_text: &str) -> bool {
+    out_text.lines().any(|line| {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            return false;
+        };
+        val.get("jsonrpc").and_then(|v| v.as_str()) == Some("2.0")
+            && val.get("id") == Some(&serde_json::json!(1))
+            && val.get("result").is_some_and(|v| !v.is_null())
+            && val.get("error").is_none()
+    })
 }
 
 fn run_behavioral_canary(home: &Path, acp_agent: &str) -> Option<Vec<String>> {

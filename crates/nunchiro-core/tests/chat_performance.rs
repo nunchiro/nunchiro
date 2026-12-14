@@ -56,6 +56,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         send_waits: Default::default(),
         side_parent: None,
         teammate: None,
+        grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
         folders: vec![],

@@ -32,6 +32,7 @@ mod no_transcript {
             send_waits: Default::default(),
             side_parent: None,
             teammate: None,
+            grants_bot: None,
             resumed_from: vec![],
             owned_from: vec![],
             folders: vec![],

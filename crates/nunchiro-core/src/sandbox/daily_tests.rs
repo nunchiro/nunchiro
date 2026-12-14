@@ -763,7 +763,9 @@ fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
         fs::read_to_string(dot_dir.join("config.toml")).unwrap(),
         "model = \"gpt-5\"\n"
     );
-    // World-writable symlink target is refused.
+    // Group-writable and world-writable symlink targets are refused.
+    fs::set_permissions(&cfg_target, fs::Permissions::from_mode(0o664)).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-dot-gw", Some(&user_codex)).is_err());
     fs::set_permissions(&cfg_target, fs::Permissions::from_mode(0o666)).unwrap();
     assert!(prepare_seat_codex_home(&home, "seat-dot-ww", Some(&user_codex)).is_err());
 

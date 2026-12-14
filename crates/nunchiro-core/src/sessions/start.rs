@@ -27,11 +27,7 @@ impl Sessions {
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());
         let teammate = prior.and_then(|e| e.meta.teammate.clone());
-        let grants_bot = teammate
-            .clone()
-            .or_else(|| prior.and_then(|e| lineage_bot_id(self, &e.meta.id)))
-            .or_else(|| side_parent(&start).and_then(|p| lineage_bot_id(self, &p)));
-        let parent_grants = side_parent(&start).and_then(|p| parent_effective_grants(self, &p));
+        let (grants_bot, parent_grants) = launch_grants_lineage(self, prior, &teammate, &start);
         let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
         let home_lock = prior
             .into_iter()
@@ -206,12 +202,7 @@ impl Sessions {
                 launch.grants_bot = lineage_bot_id(self, &caller.id);
             }
             if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
-                match launch.parent_grants.as_mut() {
-                    Some(existing) => {
-                        nunchiro_safety::grants::attenuate_grants(existing, &caller_grants);
-                    }
-                    None => launch.parent_grants = Some(caller_grants),
-                }
+                merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
         }
         Ok(launch)
@@ -791,6 +782,9 @@ impl Sessions {
         if let Some(grants) = &launch.effective_grants {
             session.effective_grants = Some(grants.clone());
         }
+        if let Some(bot) = launch.effective_grants_bot() {
+            session.grants_bot = Some(bot);
+        }
         if let Some(access) = self
             .entries
             .get(&session.id)
@@ -807,10 +801,18 @@ impl Sessions {
     pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {
         let ro = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+        let mut persist = false;
         if let Some(grants) = &launch.effective_grants
             && let Some(entry) = self.entries.get_mut(id)
         {
             entry.meta.effective_grants = Some(grants.clone());
+        }
+        if let Some(bot) = launch.effective_grants_bot()
+            && let Some(entry) = self.entries.get_mut(id)
+            && entry.meta.grants_bot.as_deref() != Some(bot.as_str())
+        {
+            entry.meta.grants_bot = Some(bot);
+            persist = true;
         }
         if ro {
             self.grants.read_only.insert(id.to_string());
@@ -819,9 +821,10 @@ impl Sessions {
                 e.read_only = true;
                 !std::mem::replace(&mut e.meta.read_only, true)
             });
-            if marked && let Err(e) = self.save() {
-                eprintln!("start {id}: read-only flag not saved: {e}");
-            }
+            persist |= marked;
+        }
+        if persist && let Err(e) = self.save() {
+            eprintln!("start {id}: launch flags not saved: {e}");
         }
         if launch.keep_open {
             self.grants.keep_open.insert(id.to_string());
@@ -1035,15 +1038,52 @@ pub(crate) fn core_user_home(var: Option<std::ffi::OsString>, fallback: &Path) -
         .filter(|p| p.is_absolute())
         .or_else(|| fallback.is_absolute().then(|| fallback.to_path_buf()))
 }
-/// Walks session lineage (`meta.teammate`, else `meta.parent` / `grants.parents`) to find the
-/// nearest governing bot id without claiming teammate-seat ownership.
+/// Resolves initial `(grants_bot, parent_grants)` for `Sessions::launch` from a prior resumed row
+/// and/or side-chat parent.
+fn launch_grants_lineage(
+    sessions: &Sessions,
+    prior: Option<&Entry>,
+    teammate: &Option<String>,
+    start: &StartSession,
+) -> (Option<String>, Option<crate::api::EffectiveGrants>) {
+    let grants_bot = teammate
+        .clone()
+        .or_else(|| prior.and_then(|e| e.meta.grants_bot.clone()))
+        .or_else(|| prior.and_then(|e| lineage_bot_id(sessions, &e.meta.id)))
+        .or_else(|| side_parent(start).and_then(|p| lineage_bot_id(sessions, &p)));
+    let mut parent_grants = side_parent(start).and_then(|p| parent_effective_grants(sessions, &p));
+    if let Some(prior_entry) = prior
+        && let Some(cap) = inherited_grants_cap(sessions, &prior_entry.meta)
+    {
+        merge_parent_grants(&mut parent_grants, cap);
+    }
+    (grants_bot, parent_grants)
+}
+
+/// Propagates the governing bot id and monotonic `effective_grants` cap from a prior/source row
+/// (`meta`) onto `launch` across resume, failover, handoff, problem-fix restart, and model switch.
+pub(super) fn carry_grants_from_meta(sessions: &Sessions, launch: &mut Launch, meta: &Session) {
+    if launch.grants_bot.is_none() {
+        launch.grants_bot = meta
+            .teammate
+            .clone()
+            .or_else(|| meta.grants_bot.clone())
+            .or_else(|| lineage_bot_id(sessions, &meta.id));
+    }
+    if let Some(cap) = inherited_grants_cap(sessions, meta) {
+        merge_parent_grants(&mut launch.parent_grants, cap);
+    }
+}
+
+/// Walks session lineage (`meta.teammate`, `meta.grants_bot`, else `meta.parent` / `grants.parents`)
+/// to find the nearest governing bot id without claiming teammate-seat ownership.
 pub(super) fn lineage_bot_id(sessions: &Sessions, id: &str) -> Option<String> {
     let mut cur = id;
     let mut seen = Vec::new();
     while seen.len() < 16 && !seen.contains(&cur) {
         seen.push(cur);
         if let Some(meta) = sessions.entry_meta(cur) {
-            if let Some(bid) = meta.teammate.as_deref() {
+            if let Some(bid) = meta.teammate.as_deref().or(meta.grants_bot.as_deref()) {
                 return Some(bid.to_string());
             }
             if let Some(parent) = meta.parent.as_deref() {
@@ -1060,6 +1100,56 @@ pub(super) fn lineage_bot_id(sessions: &Sessions, id: &str) -> Option<String> {
     None
 }
 
+fn fail_closed_grants() -> crate::api::EffectiveGrants {
+    crate::api::EffectiveGrants {
+        mcp_servers: Vec::new(),
+        skills: Vec::new(),
+        native_mcp: crate::api::NativeMcp::Off,
+        home_connectors: false,
+    }
+}
+
+pub(super) fn merge_parent_grants(
+    slot: &mut Option<crate::api::EffectiveGrants>,
+    cap: crate::api::EffectiveGrants,
+) {
+    match slot.as_mut() {
+        Some(existing) => nunchiro_safety::grants::attenuate_grants(existing, &cap),
+        None => *slot = Some(cap),
+    }
+}
+
+/// Returns the monotonic `EffectiveGrants` ceiling for continuing/resuming/failing-over/
+/// handing-off/restarting `meta`. Direct owner-opened teammate seats (`teammate.is_some()` with
+/// `parent.is_none()`) return `None` so live `grants.json` edits apply; rows with a recorded
+/// `parent` or non-teammate `grants_bot` fail closed using their live parent (if present) and
+/// their own last recorded `effective_grants`.
+pub(super) fn inherited_grants_cap(
+    sessions: &Sessions,
+    meta: &Session,
+) -> Option<crate::api::EffectiveGrants> {
+    let mut cap = None;
+    let has_parent = meta.parent.is_some();
+    let is_bot_child = meta.teammate.is_none() && meta.grants_bot.is_some();
+    if let Some(parent_id) = meta.parent.as_deref() {
+        if let Some(pg) = parent_effective_grants(sessions, parent_id) {
+            merge_parent_grants(&mut cap, pg);
+        } else if let Some(own) = &meta.effective_grants {
+            merge_parent_grants(&mut cap, own.clone());
+        } else if meta.home_lock || meta.grants_bot.is_some() || meta.no_mcp {
+            merge_parent_grants(&mut cap, fail_closed_grants());
+        }
+    }
+    if has_parent || is_bot_child {
+        if let Some(own) = &meta.effective_grants {
+            merge_parent_grants(&mut cap, own.clone());
+        } else if is_bot_child {
+            merge_parent_grants(&mut cap, fail_closed_grants());
+        }
+    }
+    cap
+}
+
 /// Returns the governing ancestor's resolved `EffectiveGrants` for monotonic child attenuation.
 pub(super) fn parent_effective_grants(
     sessions: &Sessions,
@@ -1070,12 +1160,7 @@ pub(super) fn parent_effective_grants(
         return Some(grants.clone());
     }
     if meta.no_mcp {
-        return Some(crate::api::EffectiveGrants {
-            mcp_servers: Vec::new(),
-            skills: Vec::new(),
-            native_mcp: crate::api::NativeMcp::Off,
-            home_connectors: false,
-        });
+        return Some(fail_closed_grants());
     }
     None
 }

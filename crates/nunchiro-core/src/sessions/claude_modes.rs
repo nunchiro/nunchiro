@@ -924,7 +924,7 @@ impl Sessions {
             start_commit: meta.start_commit.clone(),
         };
         sandbox_kept(&launch, name)?;
-        reresolve_restart_grants(self, &mut launch, home_lock, id, &meta)?;
+        reresolve_restart_grants(self, &mut launch, home_lock, &meta)?;
         if meta.kind == AgentKind::Codex {
             self.take_switch_hooks(&mut launch, &meta)?;
         }
@@ -1031,23 +1031,18 @@ fn reresolve_restart_grants(
     sessions: &Sessions,
     launch: &mut Launch,
     home_lock: bool,
-    id: &str,
     meta: &Session,
 ) -> Result<(), String> {
-    launch.grants_bot = super::start::lineage_bot_id(sessions, id);
-    launch.parent_grants = meta
-        .parent
-        .as_deref()
-        .and_then(|p| super::start::parent_effective_grants(sessions, p));
+    super::start::carry_grants_from_meta(sessions, launch, meta);
     let (live_grants, _) = launch.resolve_launch_grants()?;
     if meta.kind == AgentKind::Claude {
         if home_lock {
-            launch.prepare_claude_home_lock()?;
-        } else if live_grants.native_mcp == crate::api::NativeMcp::Off {
-            launch.no_mcp = true;
-            if !launch.permission.iter().any(|a| a == "--strict-mcp-config") {
-                launch.permission.push("--strict-mcp-config".into());
-            }
+            return Err("this session keeps the settings it started with".into());
+        }
+        if live_grants.native_mcp == crate::api::NativeMcp::Off
+            && !launch.permission.iter().any(|a| a == "--strict-mcp-config")
+        {
+            launch.permission.push("--strict-mcp-config".into());
         }
     } else if meta.kind == AgentKind::Codex {
         prepare_codex_restart_isolation(launch, home_lock, meta.no_mcp)?;

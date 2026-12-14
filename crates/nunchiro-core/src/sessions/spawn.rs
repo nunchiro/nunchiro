@@ -754,6 +754,7 @@ impl Sessions {
                     .iter()
                     .find_map(|id| self.entries[id].meta.teammate.clone())
             }),
+            grants_bot: prior_grants_bot(&self.entries, teammate, &prior_ids),
             // Look 1117 v10 N10-S2-3: the room still names the seat by these ids.
             // shortcut: the newest 64 only, so a seat resumed hundreds of times does not grow its row; more if a room outlives that.
             resumed_from: collect_prior_resumed(&self.entries, &prior_ids),
@@ -1655,6 +1656,22 @@ pub(super) fn run_sandbox(
     spec.home_writable
         .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
     spec
+}
+
+fn prior_grants_bot(
+    entries: &BTreeMap<String, Entry>,
+    teammate: Option<&str>,
+    prior_ids: &[String],
+) -> Option<String> {
+    teammate.map(str::to_string).or_else(|| {
+        prior_ids.iter().find_map(|id| {
+            entries[id]
+                .meta
+                .grants_bot
+                .clone()
+                .or_else(|| entries[id].meta.teammate.clone())
+        })
+    })
 }
 
 fn collect_prior_resumed(entries: &BTreeMap<String, Entry>, prior_ids: &[String]) -> Vec<String> {

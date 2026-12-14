@@ -519,14 +519,64 @@ a[href],
   justify-content: center;
   padding: 24px;
 }
-.ovl-grip {
+/* Eight resize handles (edges 7px, corners 13px), 5px of each outside the panel: a scrollbar at the panel's edge and the
+   close button near its corner stay free. */
+.ovl-rz {
   position: absolute;
-  right: 0;
-  bottom: 0;
+  z-index: 1;
+  touch-action: none;
+}
+.ovl-rz[data-edge='n'],
+.ovl-rz[data-edge='s'] {
+  left: 8px;
+  right: 8px;
+  height: 7px;
+  cursor: ns-resize;
+}
+.ovl-rz[data-edge='e'],
+.ovl-rz[data-edge='w'] {
+  top: 8px;
+  bottom: 8px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.ovl-rz[data-edge='ne'],
+.ovl-rz[data-edge='nw'],
+.ovl-rz[data-edge='se'],
+.ovl-rz[data-edge='sw'] {
+  z-index: 2;
+  width: 13px;
+  height: 13px;
+}
+.ovl-rz[data-edge^='n'] {
+  top: -5px;
+}
+.ovl-rz[data-edge^='s'] {
+  bottom: -5px;
+}
+.ovl-rz[data-edge$='e'] {
+  right: -5px;
+}
+.ovl-rz[data-edge$='w'] {
+  left: -5px;
+}
+.ovl-rz[data-edge='ne'],
+.ovl-rz[data-edge='sw'] {
+  cursor: nesw-resize;
+}
+.ovl-rz[data-edge='nw'],
+.ovl-rz[data-edge='se'] {
+  cursor: nwse-resize;
+}
+/* The one visible grip: 16px inside the bottom right corner, part of that corner's handle. */
+.ovl-grip::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
   width: 16px;
   height: 16px;
-  cursor: nwse-resize;
-  touch-action: none;
+  border-bottom-right-radius: var(--r-12);
   background: linear-gradient(135deg, transparent 50%, var(--faint) 50%, var(--faint) 60%, transparent 60%, transparent 70%, var(--faint) 70%, var(--faint) 80%, transparent 80%);
 }
 .ovl-panel {
@@ -544,8 +594,17 @@ a[href],
   border-radius: var(--r-12);
   /* ticket 1041: solid, no border (owner 15.1 item 6) */
   box-shadow: var(--shadow-float);
-  overflow: hidden;
   outline: none;
+}
+/* Positioned, so it clips its absolute children too. */
+.ovl-clip {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: inherit;
+  overflow: hidden;
 }
 .ovl-head {
   display: flex;

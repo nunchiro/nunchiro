@@ -31,5 +31,5 @@
   "canary config dir failed: {}": "internal: isolated canary config directory setup error during ACP behavioral canary probe; fails closed to unproved",
   "canary config write failed: {}": "internal: isolated canary config write error during ACP behavioral canary probe; fails closed to unproved",
   "canary tmp dir failed: {}": "internal: isolated canary tmp dir setup error during ACP behavioral canary probe; fails closed to unproved",
-  "daily sandbox symlinked {} must target a non-world-writable regular file owned by current user": "internal: unsafe user dotfile symlink refused while preparing per-seat Codex CODEX_HOME; fails closed"
+  "daily sandbox symlinked {} must target a non-group/world-writable regular file owned by current user": "internal: unsafe user dotfile symlink refused while preparing per-seat Codex CODEX_HOME; fails closed"
 }

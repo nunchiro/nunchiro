@@ -27,7 +27,7 @@ pub(crate) use acp_ledger::{
 pub use agy_limits::{AgyBucket, AgyGroup, AgyLimits};
 pub(crate) use fs_roots::walk;
 pub use fs_roots::{allow_root, open_regular};
-use fs_roots::{link_roots, resolve_link, walk_candidates};
+use fs_roots::{resolve_link, walk_candidates};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -265,15 +265,18 @@ const MAX_LINE: usize = 1 << 20;
 const MAX_DEPTH: u8 = 8;
 const DAY: i64 = 86_400;
 
-/// What one request may spend across all its rows, so a tree an agent can write cannot stall a window job. The
-/// defaults cover a heavy user (about 18 000 Codex rollouts a year; a week of Claude transcripts is far below
-/// 20 000 files or 2 GiB); the first limit hit marks the rest of the request partial.
+/// Per-provider scan caps, so a tree an agent can write cannot stall a window job or let one heavy provider starve
+/// another. `rows_with` and `detail` give each provider (Claude, Codex, and Antigravity's ACP ledger) an independent
+/// slice via `for_provider`, so one request's worst-case total bound is ~3x these caps (up to ~1.5M entries, ~60 000
+/// files, or ~6 GiB across all three). The defaults cover a heavy user (about 18 000 Codex rollouts a year; a week
+/// of Claude transcripts is far below 20 000 files or 2 GiB); hitting a cap marks that provider's rows (and the
+/// request's `partial` flag) partial without starving sibling providers.
 pub struct Budget {
     entries: usize,
     files: usize,
     bytes: u64,
     pub partial: bool,
-    /// Folders a link in the user's own default folder may point into (canonical); empty follows none.
+    /// Retained for struct compatibility; `resolve_link` verifies top-level symlink targets by ownership and mode.
     pub link_roots: Vec<PathBuf>,
     /// (entries, files, bytes) one linked scan may spend, inside this budget: the owner check is weak on a
     /// `noowners` volume, so a planted link cannot point the scan at an unbounded tree.
@@ -350,7 +353,6 @@ fn reply_with_agy(home: &Path, limits: bool, refresh: bool, agy_bin: Option<&Pat
     // Canonical, as the accounts requests do, so `real_folder` opens the same path.
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     let mut budget = Budget::request();
-    budget.link_roots = link_roots(&home);
     budget.limits_only = limits;
     let rows = rows(&home, &own, now, &local_offset, &mut budget)?;
     let agy_limits = (!limits)
@@ -385,7 +387,9 @@ fn scan_account_folder(
 ) -> (Scanned, Option<Link>) {
     let sub = subfolder(agent);
     match folder {
+        // Claude writes no limits into its transcripts, so a limits-only read opens none of them.
         Some(_) if budget.limits_only && agent == Agent::Claude => (Scanned::default(), None),
+        // An added account may not hold a link (its sign-in records rule): it counts 0.
         Some(f) if added && !real_dir(&f.join(sub)) => (Scanned::default(), None),
         Some(f) => match resolve_link(&f, sub) {
             None => (
@@ -452,6 +456,7 @@ fn rows_with(
             );
             let totals = found.totals;
             let limit_resets = limit_of(home, agent, &id, now);
+            // Claude writes no limits into its transcripts; its status line record has them.
             let told = (agent == Agent::Claude)
                 .then(|| claude_limits(home).remove(&id))
                 .flatten();
@@ -492,10 +497,10 @@ fn rows_with(
 }
 
 /// The v4 Usage page (usage.html v4, lane v25c-usage-split): sums over a rolling range for its tiles, token mix, busy
-/// hours and tabs, and the 42 local days of its intensity grid. Read from the same local records as `rows`, in the
-/// same budget; nothing is stored. Lifted from Orca (MIT License, Copyright (c) 2026 Lovecast Inc.; 1.4.214): the
-/// cache share (cache read / (new input + cache read), `usage-overview-model.ts:72-73`) and the 42-day window
-/// (`UsageOverviewPane.tsx:13`).
+/// hours and tabs, and the 42-slot local-day intensity grid (populated over the queried range). Read from the same
+/// local records as `rows`, in independent per-provider budgets; nothing is stored. Lifted from Orca (MIT License,
+/// Copyright (c) 2026 Lovecast Inc.; 1.4.214): the cache share (cache read / (new input + cache read),
+/// `usage-overview-model.ts:72-73`) and the 42-day window (`UsageOverviewPane.tsx:13`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Sum {
@@ -569,7 +574,7 @@ pub struct Detail {
     pub total: Sum,
     /// Local days in the range with any tokens.
     pub active_days: u32,
-    /// The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` runs 42 days to today.
+    /// The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` has 42 slots ending today, populated over the queried range.
     pub first_day: i64,
     pub daily: Vec<u64>,
     /// Tokens by local weekday and hour, Monday 00:00 first (7 x 24), over the range.
@@ -988,7 +993,6 @@ pub fn detail_reply(home: &Path, days: u32, filter: Filter) -> Response {
     let now = now_secs()?;
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     let mut budget = Budget::request();
-    budget.link_roots = link_roots(&home);
     let detail = detail(
         &home,
         &own_folder,

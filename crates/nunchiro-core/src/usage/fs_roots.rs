@@ -1,36 +1,11 @@
 //! Safe filesystem traversal and top-level user-owned symlink root verification for usage transcripts.
 use super::{Budget, Link, LinkStatus, MAX_DEPTH};
-use serde_json::Value;
 use std::{
     fs,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
-
-/// The folders a link may point into: the user's home, the folders the owner named in Usage (settings.json
-/// `usage_link_roots`, written by `quit_settings`), and, as a hidden extra for scripts, the canonical paths in
-/// `NUNCHIRO_USAGE_LINK_ROOTS` (colon-separated). Each is canonicalized again here.
-pub(super) fn link_roots(home: &Path) -> Vec<PathBuf> {
-    let named = std::env::var("NUNCHIRO_USAGE_LINK_ROOTS").unwrap_or_default();
-    let saved = crate::store::read_settings(&home.join("settings.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["usage_link_roots"].as_array().cloned())
-        .unwrap_or_default();
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(
-            named
-                .split(':')
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from),
-        )
-        .chain(saved.iter().filter_map(|v| v.as_str().map(PathBuf::from)))
-        .filter_map(|p| fs::canonicalize(p).ok())
-        .collect()
-}
 
 /// The owner's "Allow this folder": `path` as one canonical, existing folder, or why not.
 pub fn allow_root(path: &Path) -> Result<PathBuf, String> {
@@ -53,7 +28,10 @@ fn verify_owned_dir(target: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid has no arguments and cannot fail.
     let mine = unsafe { libc::geteuid() };
-    // Opened with O_DIRECTORY | O_NOFOLLOW so ownership and permissions are judged on the reached directory handle.
+    // The checks run on an opened handle (O_DIRECTORY | O_NOFOLLOW), so they judge the folder this open reached, not a
+    // path that can change between the check and the open.
+    // Note: on external volumes mounted with `noowners`, `m.uid()` reports the current user so the ownership check is
+    // weak there; `scan_linked` still bounds the walk with `link_cap`, `MAX_DEPTH`, and `O_NOFOLLOW` per file.
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -63,6 +41,10 @@ fn verify_owned_dir(target: &Path) -> bool {
 }
 
 fn resolve_verified_dir(path: &Path) -> Result<PathBuf, Link> {
+    // shortcut: the walk below re-opens the target by path (std has no openat/fdopendir), so a swap of the target or a
+    // parent between this check and the walk is not caught; reads only, no nested links, capped. On `noowners` external
+    // volumes ownership is also weak, so `scan_linked` enforces `link_cap`. Upgrade with a handle-based walk
+    // (rustix/nix openat) if linked roots ever include a folder others can write above.
     let Ok(target) = fs::canonicalize(path) else {
         let shown = fs::read_link(path).unwrap_or_default();
         return Err(Link {
@@ -112,13 +94,11 @@ pub fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
     meta.is_file().then_some((file, meta))
 }
 
-/// Regular `.jsonl` files below `dir` with mtime pruning, never through a link.
-pub(super) fn walk_candidates(
+fn walk_jsonl<F: FnMut(fs::DirEntry, PathBuf)>(
     dir: &Path,
     depth: u8,
-    oldest: i64,
-    out: &mut Vec<(Option<SystemTime>, PathBuf)>,
     budget: &mut Budget,
+    visit: &mut F,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -137,41 +117,33 @@ pub(super) fn walk_candidates(
         };
         let path = entry.path();
         if kind.is_dir() {
-            walk_candidates(&path, depth + 1, oldest, out, budget);
+            walk_jsonl(&path, depth + 1, budget, visit);
         } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
-            let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
-            let stale = mtime
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .is_some_and(|t| (t.as_secs() as i64) < oldest);
-            if !stale {
-                out.push((mtime, path));
-            }
+            visit(entry, path);
         }
     }
 }
 
+/// Regular `.jsonl` files below `dir` with mtime pruning, never through a link.
+pub(super) fn walk_candidates(
+    dir: &Path,
+    depth: u8,
+    oldest: i64,
+    out: &mut Vec<(Option<SystemTime>, PathBuf)>,
+    budget: &mut Budget,
+) {
+    walk_jsonl(dir, depth, budget, &mut |entry, path| {
+        let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+        let stale = mtime
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .is_some_and(|t| (t.as_secs() as i64) < oldest);
+        if !stale {
+            out.push((mtime, path));
+        }
+    });
+}
+
 /// Regular `.jsonl` files below `dir`, never through a link.
 pub(crate) fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>, budget: &mut Budget) {
-    if depth > MAX_DEPTH {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if budget.entries == 0 {
-            budget.partial = true;
-            return;
-        }
-        budget.entries -= 1;
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() {
-            walk(&path, depth + 1, out, budget);
-        } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
-            out.push(path);
-        }
-    }
+    walk_jsonl(dir, depth, budget, &mut |_, path| out.push(path));
 }

@@ -46,6 +46,7 @@ import {
 import {
   AGENTS,
   type AccountUsage,
+  type ActiveAgyQuota,
   type ChartKind,
   type Days,
   type Detail,
@@ -63,6 +64,7 @@ import {
   dollars,
   formatCost,
   pct,
+  summarizeAgyQuota,
 } from './UsageDetail';
 import './usage-v4.css';
 import { ErrorDetails, ErrorLine, plainError, rawError } from '../errors';
@@ -72,6 +74,7 @@ const RANGE_KEY = 'nunchiro.usage.range.v1';
 type Scope = 'mac' | 'nunchiro';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 const REFRESH_MS = 60_000;
+const AGY_SNAPSHOT_STALE_MS = 5 * 60_000;
 
 const LAST_KEY = 'nunchiro.usage.last.v1';
 type Kept = { rows?: AccountUsage[]; agyLimits?: AgyLimits | null; details?: [string, { detail: Detail; updated: number }][] };
@@ -823,10 +826,64 @@ export function UsagePage({
   ]);
 
   const accounts = fleetLimits.accounts;
-  const activeAgyLimits: AgyLimits | null = useMemo(() => {
-    if (!isMultiMachine || machineScope === THIS_MAC) return agyLimits;
-    return fleetLimits.agyCards?.[0]?.limits ?? null;
-  }, [isMultiMachine, machineScope, agyLimits, fleetLimits.agyCards]);
+  const activeAgyQuota: ActiveAgyQuota | null = useMemo(() => {
+    const snapshotUpdatedMs = (limits: AgyLimits) => (limits.updated_at > 0 ? limits.updated_at * 1000 : null);
+    if (!isMultiMachine || machineScope === THIS_MAC) {
+      if (!agyLimits || summarizeAgyQuota(agyLimits).length === 0) return null;
+      const updatedMs = snapshotUpdatedMs(agyLimits);
+      const stale = updatedMs !== null && now - updatedMs > AGY_SNAPSHOT_STALE_MS;
+      return {
+        limits: agyLimits,
+        machineId: THIS_MAC,
+        machineName: thisMacLabel,
+        showMachine: false,
+        stale,
+        staleAt: stale ? updatedMs : null,
+      };
+    }
+    const cards = (fleetLimits.agyCards ?? []).filter((c) => summarizeAgyQuota(c.limits).length > 0);
+    if (cards.length === 0) return null;
+    if (selectedPeer) {
+      const peerCard = cards.find((c) => c.machineId === selectedPeer.id);
+      if (!peerCard) return null;
+      const updatedMs = snapshotUpdatedMs(peerCard.limits);
+      const staleByFreshness = peerCard.freshness !== 'live';
+      const staleByTime = updatedMs !== null && now - updatedMs > AGY_SNAPSHOT_STALE_MS;
+      const stale = staleByFreshness || staleByTime;
+      return {
+        limits: peerCard.limits,
+        machineId: peerCard.machineId,
+        machineName: peerCard.machineName,
+        showMachine: false,
+        stale,
+        staleAt: stale ? (staleByFreshness ? (peerCard.cachedAt ?? updatedMs) : updatedMs) : null,
+      };
+    }
+    // All machines scope: prefer the local (home) machine's card; otherwise pick the freshest peer card and attribute it.
+    const localCard = cards.find((c) => c.local);
+    const chosen =
+      localCard ??
+      [...cards].sort((a, b) => {
+        const aLive = a.freshness === 'live' ? 1 : 0;
+        const bLive = b.freshness === 'live' ? 1 : 0;
+        if (aLive !== bLive) return bLive - aLive;
+        const aTs = a.observedAt ?? a.cachedAt ?? 0;
+        const bTs = b.observedAt ?? b.cachedAt ?? 0;
+        return bTs - aTs;
+      })[0]!;
+    const updatedMs = snapshotUpdatedMs(chosen.limits);
+    const staleByFreshness = chosen.freshness !== 'live';
+    const staleByTime = updatedMs !== null && now - updatedMs > AGY_SNAPSHOT_STALE_MS;
+    const stale = staleByFreshness || staleByTime;
+    return {
+      limits: chosen.limits,
+      machineId: chosen.machineId,
+      machineName: chosen.machineName,
+      showMachine: !chosen.local,
+      stale,
+      staleAt: stale ? (staleByFreshness ? (chosen.cachedAt ?? updatedMs) : updatedMs) : null,
+    };
+  }, [isMultiMachine, machineScope, agyLimits, thisMacLabel, now, fleetLimits.agyCards, selectedPeer]);
   const peerAccountsLoading = useMemo(() => {
     if (!isMultiMachine || machineScope === THIS_MAC) return false;
     if (selectedPeer) return peerAccountOf(selectedPeer).freshness === 'loading';
@@ -1195,7 +1252,8 @@ export function UsagePage({
                 splits={provSplits}
                 isCost={isCost}
                 spot={spot}
-                agyLimits={activeAgyLimits}
+                agyQuota={activeAgyQuota}
+                now={now}
                 onToggle={toggleSpot}
                 onClear={() => setSpot(null)}
                 onOpenLimits={() => setMode('limits')}

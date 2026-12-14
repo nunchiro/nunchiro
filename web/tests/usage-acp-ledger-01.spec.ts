@@ -307,18 +307,20 @@ test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', a
   const root = await openUsage(app);
   const agyCard = root.locator('[data-spot="antigravity"]');
   await expect(agyCard).toBeVisible();
-  // Honest $0.00 cost (never fabricated from quota %) alongside official 5h/7d remaining %.
+  // Honest $0.00 cost (never fabricated from quota %) alongside per-group official 5h/7d remaining %.
   await expect(agyCard.locator('.u5-prov-num')).toHaveText('$0.00');
-  await expect(agyCard.locator('[data-agy-quota]')).toHaveText('5h 78% · 7d 64% left');
+  await expect(agyCard.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 78% · 7d 64%');
+  await expect(agyCard.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7d 90%');
 
   const note = root.locator('[data-agy-quota-note]');
   await expect(note).toBeVisible();
   await expect(note).toContainText('Account quota includes external CLI & IDE runs');
 
-  // Tokens view also surfaces the quota pill cleanly.
+  // Tokens view also surfaces the per-group quota chips cleanly.
   await root.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
   await expect(agyCard.locator('.u5-prov-num')).toHaveText('0');
-  await expect(agyCard.locator('[data-agy-quota]')).toHaveText('5h 78% · 7d 64% left');
+  await expect(agyCard.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 78% · 7d 64%');
+  await expect(agyCard.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7d 90%');
 
   // Limits button switches directly to Limits view showing the full Antigravity meters.
   await root.locator('[data-agy-open-limits]').click();
@@ -334,7 +336,8 @@ test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', a
   await app.reload();
   await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
   const koRoot = app.locator('#s-usage');
-  await expect(koRoot.locator('[data-spot="antigravity"] [data-agy-quota]')).toHaveText('5시간 78% · 7일 64% 남음');
+  await expect(koRoot.locator('[data-spot="antigravity"] [data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5시간 78% · 7일 64%');
+  await expect(koRoot.locator('[data-spot="antigravity"] [data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7일 90%');
 
   for (const vp of [
     { width: 1440, height: 900 },
@@ -344,4 +347,48 @@ test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', a
     const overflow = await koRoot.evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(overflow, `overflow at ${vp.width}px`).toBeLessThanOrEqual(1);
   }
+});
+
+test('antigravity_quota_preserves_group_identity_when_other_group_is_zero', async ({ app, core }) => {
+  const demo = core.project('agy-quota-zero-group');
+  core.shell(demo, 'alpha');
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const reset5h = new Date((nowSec + 3 * 3600) * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const reset7d = new Date((nowSec + 5 * 86_400) * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+
+  installFakeAgy(core, {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.78, reset_time: reset5h },
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.64, reset_time: reset7d },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-5h', window: '5h', remaining_fraction: 0, reset_time: reset5h },
+              { id: '3p-weekly', window: 'weekly', remaining_fraction: 0, reset_time: reset7d },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const root = await openUsage(app);
+  const agyCard = root.locator('[data-spot="antigravity"]');
+  const geminiChip = agyCard.locator('[data-agy-quota-group="Gemini"]');
+  const thirdPartyChip = agyCard.locator('[data-agy-quota-group="Claude/GPT"]');
+
+  // Both groups render with explicit group labels; an enabled 0% Claude/GPT bucket never turns Gemini into 0%.
+  await expect(geminiChip).toHaveText('Gemini: 5h 78% · 7d 64%');
+  await expect(geminiChip).not.toContainText('0%');
+  await expect(thirdPartyChip).toHaveText('Claude/GPT: 5h 0% · 7d 0%');
 });

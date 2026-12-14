@@ -647,3 +647,115 @@ test('S4: refresh_sends_single_remote_usage_detail_per_online_peer', async ({ ap
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => remoteCalls.filter((c) => c.machine === 'macbook-pro' && c.op === 'account_usage').length).toBeGreaterThan(beforeAcct);
 });
+
+test('fleet_antigravity_spotlight_prefers_local_and_attributes_stale_peer_in_all_machines', async ({ app, core }) => {
+  const demo = core.project('fleet-agy-spotlight');
+  core.shell(demo, 'alpha');
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const reset5h = nowSec + 3 * 3600;
+  const reset7d = nowSec + 5 * 86_400;
+
+  const localAgy: AgyLimits = {
+    updated_at: nowSec - 20,
+    groups: [
+      {
+        name: 'Gemini Models',
+        buckets: [
+          { id: 'g5', window: '5h', left_pct: 84, resets_at: reset5h },
+          { id: 'g7', window: 'weekly', left_pct: 71, resets_at: reset7d },
+        ],
+      },
+    ],
+  };
+  const stalePeerAgy: AgyLimits = {
+    updated_at: nowSec - 900,
+    groups: [
+      {
+        name: 'Gemini Models',
+        buckets: [{ id: 'g5', window: '5h', left_pct: 19, resets_at: reset5h }],
+      },
+    ],
+  };
+
+  let localOverrideAgy: AgyLimits | null = localAgy;
+  const peers: MockPeer[] = [
+    { machine: 'macbook-pro', online: true, access: 'auto', rows: [], agyLimits: stalePeerAgy },
+  ];
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    const reply = (id: number, response: unknown) => ws.send(JSON.stringify({ id, response }));
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw)) as {
+        id: number;
+        request?: { op: string; machine?: string; request?: { op: string } };
+      };
+      const r = msg.request;
+      if (r?.op === 'machine_status') {
+        reply(msg.id, {
+          Ok: {
+            type: 'machines',
+            machines: peers.map((p) => ({
+              machine: p.machine,
+              status: p.online ? 'ready' : 'offline',
+              channel: { state: p.online ? 'up' : 'down', since_ms: 0, local_protocol: 2 },
+              access: p.access ?? 'auto',
+              projects: {},
+            })),
+          },
+        });
+        return;
+      }
+      if (r?.op === 'account_usage') {
+        reply(msg.id, {
+          Ok: {
+            type: 'account_usage',
+            rows: [],
+            ...(localOverrideAgy ? { agy_limits: localOverrideAgy } : {}),
+          },
+        });
+        return;
+      }
+      if (r?.op === 'remote' && r.machine && r.request?.op === 'account_usage') {
+        const peer = peers.find((p) => p.machine === r.machine);
+        reply(msg.id, {
+          Ok: {
+            type: 'account_usage',
+            rows: peer?.rows ?? [],
+            ...(peer?.agyLimits ? { agy_limits: peer.agyLimits } : {}),
+          },
+        });
+        return;
+      }
+      server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+
+  const root = await openUsage(app);
+  const quota = root.locator('[data-spot="antigravity"] [data-agy-quota]');
+
+  // In All machines scope, local (home) card is preferred and fresh.
+  await expect(quota).toHaveAttribute('data-agy-quota-source', 'this-mac');
+  await expect(quota).toHaveAttribute('data-agy-quota-stale', 'false');
+  await expect(quota.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 84% · 7d 71%');
+
+  // Switching to the peer shows that peer's snapshot and marks it stale because updated_at is 15m old.
+  await root.locator('[data-usage-machine-select]').selectOption('macbook-pro');
+  await expect(quota).toHaveAttribute('data-agy-quota-source', 'macbook-pro');
+  await expect(quota).toHaveAttribute('data-agy-quota-stale', 'true');
+  await expect(quota).toHaveClass(/is-stale/);
+  await expect(quota.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 19%');
+  await expect(quota.locator('[data-agy-quota-meta]')).toContainText('cached');
+
+  // When local has no Antigravity limits, All machines falls back to the peer WITH explicit machine attribution + stale cue.
+  localOverrideAgy = null;
+  await root.locator('[data-usage-machine-select]').selectOption('all');
+  await root.locator('.u5-refresh button').click();
+  await expect(quota).toHaveAttribute('data-agy-quota-source', 'macbook-pro');
+  await expect(quota).toHaveAttribute('data-agy-quota-stale', 'true');
+  await expect(quota).toHaveClass(/is-stale/);
+  await expect(quota.locator('[data-agy-quota-meta]')).toContainText('macbook-pro');
+  await expect(quota.locator('[data-agy-quota-meta]')).toContainText('cached');
+});

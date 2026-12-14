@@ -11,6 +11,7 @@ settings-onboarding.spec.ts
 
 # project tree and decision rows
 tree.spec.ts
+tree-live-broadcast.spec.ts
 decision-rows.spec.ts
 
 # tabs: open, close, switch, rename, move

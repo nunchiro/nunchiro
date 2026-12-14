@@ -60,6 +60,12 @@ fn read_tree_event(
 
 #[test]
 fn tree_edit_broadcasts_live_tree_event_to_non_feed_windows_only() {
+    // Paired-browser connections receive `tree` pushes because `TreeGet` is `Br::Watch`.
+    assert_eq!(
+        crate::access::access_row(&Request::TreeGet).paired_browser,
+        crate::access::BrowserAccess::Watch
+    );
+
     let home = std::env::temp_dir().join(format!("nunchiro-tree-ws-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();

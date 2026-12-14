@@ -199,9 +199,7 @@ fn peer_signature_accepts_real_signed_helper_bundle_and_refuses_swapped_adhoc_bu
             .env("HOME", &iso_home)
             .args(["import"])
             .arg(&p12)
-            .args([
-                "-k",
-            ])
+            .args(["-k",])
             .arg(&kc)
             .args([
                 "-P",

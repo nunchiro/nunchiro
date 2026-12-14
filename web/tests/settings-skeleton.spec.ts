@@ -8,7 +8,7 @@ import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 // Ticket 391: Providers and Usage draw their own mockups' cards (providers-391, usage-1106), so they are not on this list.
-const PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'extensions', 'git', 'machines', 'browser', 'libraries', 'about']; // ticket 262: About too
+const PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'extensions', 'git', 'machines', 'libraries', 'about'];
 
 async function open(app: Page, id: string) {
   // Phase 3: Settings opens if closed, then the page's section and fold.
@@ -89,7 +89,7 @@ test('advanced_sections_one_scale: the Advanced-family sections are h2 18px on o
   const heads: { text: string; size: number; left: number }[] = [];
   const h3s: number[] = [];
   await open(app, 'extensions');
-  for (const id of ['extensions', 'browser', 'machines']) { // ticket 391: Advanced and Orchestration are in Skills & hooks; ticket 993: Schedules is a widget
+  for (const id of ['extensions', 'machines', 'libraries']) { // Advanced and Orchestration are in Skills & hooks; Schedules is a widget
     await open(app, id);
     await expect(app.locator('.sbody section h2').first(), id).toBeAttached();
     heads.push(...(await facts(app)).filter((f) => f.h2 !== null).map((f) => ({ text: f.id, size: f.h2!, left: f.left })));

@@ -35,8 +35,6 @@ declare module '../index' {
     'summary.itemsOn': true;
     'summary.mcp': true;
     'summary.services': true;
-    'summary.access': true;
-    'summary.paired': true;
     'summary.libraries': true;
     'summary.history': true;
     'summary.masked': true;
@@ -83,8 +81,6 @@ export const en = {
   'summary.itemsOn': 'Turned on',
   'summary.mcp': 'MCP servers',
   'summary.services': 'Services signed in',
-  'summary.access': 'Phone & web access',
-  'summary.paired': 'Paired browsers',
   'summary.libraries': 'Libraries',
   'summary.history': 'Terminal history kept',
   'summary.masked': 'Secrets masked',
@@ -130,8 +126,6 @@ export const ko = {
   'summary.itemsOn': '켜짐',
   'summary.mcp': 'MCP 서버',
   'summary.services': '로그인한 서비스',
-  'summary.access': '휴대폰과 웹 접근',
-  'summary.paired': '페어링된 브라우저',
   'summary.libraries': '라이브러리',
   'summary.history': '터미널 기록 보관',
   'summary.masked': '비밀 값 가림',
@@ -177,8 +171,6 @@ export const ja = {
   'summary.itemsOn': 'オン',
   'summary.mcp': 'MCP サーバー',
   'summary.services': 'ログイン済みのサービス',
-  'summary.access': 'スマートフォンと Web からのアクセス',
-  'summary.paired': 'ペアリング済みのブラウザ',
   'summary.libraries': 'ライブラリ',
   'summary.history': '保持するターミナル履歴',
   'summary.masked': '秘密情報のマスク',
@@ -224,8 +216,6 @@ export const zhHans = {
   'summary.itemsOn': '已开启',
   'summary.mcp': 'MCP 服务器',
   'summary.services': '已登录的服务',
-  'summary.access': '手机和网页访问',
-  'summary.paired': '已配对的浏览器',
   'summary.libraries': '库',
   'summary.history': '保留的终端历史',
   'summary.masked': '已遮盖的机密',
@@ -271,8 +261,6 @@ export const zhHant = {
   'summary.itemsOn': '已開啟',
   'summary.mcp': 'MCP 伺服器',
   'summary.services': '已登入的服務',
-  'summary.access': '手機與網頁存取',
-  'summary.paired': '已配對的瀏覽器',
   'summary.libraries': '程式庫',
   'summary.history': '保留的終端記錄',
   'summary.masked': '已遮蔽機密',
@@ -318,8 +306,6 @@ export const es = {
   'summary.itemsOn': 'Activados',
   'summary.mcp': 'Servidores MCP',
   'summary.services': 'Servicios con sesión iniciada',
-  'summary.access': 'Acceso desde el teléfono y la web',
-  'summary.paired': 'Navegadores emparejados',
   'summary.libraries': 'Bibliotecas',
   'summary.history': 'Historial del terminal guardado',
   'summary.masked': 'Secretos ocultos',
@@ -365,8 +351,6 @@ export const fr = {
   'summary.itemsOn': 'Activés',
   'summary.mcp': 'Serveurs MCP',
   'summary.services': 'Services connectés',
-  'summary.access': 'Accès depuis le téléphone et le Web',
-  'summary.paired': 'Navigateurs appairés',
   'summary.libraries': 'Bibliothèques',
   'summary.history': 'Historique du terminal gardé',
   'summary.masked': 'Secrets masqués',
@@ -412,8 +396,6 @@ export const pt = {
   'summary.itemsOn': 'Ativados',
   'summary.mcp': 'Servidores MCP',
   'summary.services': 'Serviços conectados',
-  'summary.access': 'Acesso por celular e web',
-  'summary.paired': 'Navegadores pareados',
   'summary.libraries': 'Bibliotecas',
   'summary.history': 'Histórico do terminal mantido',
   'summary.masked': 'Segredos ocultos',

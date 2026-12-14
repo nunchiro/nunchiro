@@ -21,7 +21,6 @@ const EXPECTED_FIELD_KEYS = [
   'barsAutohide',
   'bindings',
   'branchPrefix',
-  'browserAccess',
   'browserAgentDefault',
   'browserAppearance',
   'browserBotProfiles',

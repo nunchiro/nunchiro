@@ -54,7 +54,6 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
     ['Start at login', 'General', '[data-setting="startAtLogin"]'],
     ['Language', 'General', '[data-setting="language"]'],
     ['Browse themes online', 'Appearance', '[data-setting="themeBrowse"]'],
-    ['Allow phone & web access', 'Phone & web access', '[data-setting="browserAccess"]'],
     ['Auto-clean merged worktrees', 'Git & worktrees', '[data-setting="autoCleanWorktrees"]'],
     ['Keep terminal history', 'Terminal', '[data-setting="history"]'],
   ] as const) {
@@ -177,17 +176,4 @@ test('General: Language is one collapsed picker, System by default; hooks read a
   await hooks.uncheck();
   await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).disable_hook_injection).toBe(true);
   await expect(app.getByText('Do not add Nunchiro hooks')).toHaveCount(0);
-});
-
-test('Advanced > Phone & web access: the toggle comes first with its status chip, the port is its own row, an empty state that names no address', async ({ app, core }) => {
-  core.shell(core.project('demo'), 'alpha');
-  await openWindow(app);
-  await openSettings(app);
-  await goPage(app, 'Phone & web access'); // needs 192 (ticket 250): its own page again
-  const section = app.locator('section[aria-labelledby="h-browser"]');
-  await expect(section.getByRole('switch', { name: 'Allow phone & web access' })).not.toBeChecked();
-  await expect(section.locator('.snm .chip')).toHaveText('Off');
-  await expect(section.getByRole('textbox', { name: /Port/ })).toBeVisible();
-  await expect(section.getByRole('heading', { name: 'Paired browsers' })).toHaveCount(0);
-  await expect(app.getByRole('region', { name: 'Paired browsers' }).getByText('None yet. Turn on access to get a pairing code.')).toBeVisible(); // needs 192 (ticket 250 r3): its own card; ticket 317: off, so no address to point at
 });

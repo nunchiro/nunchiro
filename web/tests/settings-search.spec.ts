@@ -17,18 +17,6 @@ import { expect, openWindow, test } from './fixtures';
 const SETUP_KEYS = ['setupScript', 'cleanupScript', 'setupPolicy', 'setupWait'];
 import { harness } from './theme-harness';
 
-// Ticket 1049: the remote-access page is found by what it does and by its old name.
-test('settings_search_phone_and_web_access_1049: "phone", "remote" and "browser access" find Allow phone & web access', async ({ app, core }) => {
-  core.shell(core.project('demo'), 'alpha');
-  await openWindow(app);
-  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  const box = app.getByRole('searchbox', { name: 'Search settings' });
-  for (const q of ['phone', 'remote', 'browser access']) {
-    await box.fill(q);
-    await expect(app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Allow phone & web access/ }), q).toBeVisible();
-  }
-});
-
 test('settings-search-and-palette: "font" finds the Appearance fields; the palette opens every setting on its field', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   // V1A-62: the Theme page asks for the online index when it opens; answered by the test, never the network.

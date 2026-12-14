@@ -16,7 +16,6 @@ import { UsagePage } from './usage/UsagePage';
 import { openSchedules } from './schedule/schedules';
 import { LibsPage } from './settings/libs/LibsPage';
 import { MachinesPage } from './settings/machines/MachinesPage';
-import { BrowserAccessPage } from './settings/browser-access/BrowserAccessPage'; // V2.5-15
 import { GitPage } from './settings/git/GitPage'; // v25f F7
 import { LanguagePicker } from './settings/general/LanguagePicker';
 import './settings/settings-ia.css';
@@ -98,7 +97,6 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   usage: ({ t, core, focus }) => <UsagePage t={t} core={core} focus={focus} />,
   git: ({ core, t, settings }) => <GitPage core={core} t={t} bindings={settings.bindings} />,
   machines: ({ core, t, toast, closeSettings, projects, reveal }) => <MachinesPage core={core} t={t} toast={toast} closeSettings={closeSettings} projects={projects} reveal={reveal} />,
-  browser: ({ core, t }) => <BrowserAccessPage core={core} t={t} />,
   libraries: ({ t, core }) => <LibsPage t={t} core={core} />,
 };
 
@@ -112,7 +110,6 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   alerts: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
   keys: 'Keys Hints Shortcuts',
   machines: 'Machines SSH SSH machines SSH 머신 Remote',
-  browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',
   'inapp-browser': 'In-app browser 앱 안 브라우저',
   libraries: 'Libraries Extensions',
   extensions: 'Hooks Orchestration Advanced Agent extensions',

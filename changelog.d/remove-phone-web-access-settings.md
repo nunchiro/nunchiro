@@ -1,0 +1,1 @@
+- Settings no longer has a **Phone & web access** page. The **Browser** page under Agents is unchanged.

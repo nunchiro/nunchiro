@@ -3,7 +3,7 @@
 // Settings5: focus lands on the dialog itself, never on a button, so a stray Space or Enter pressed on arrival answers
 // nothing; Tab then reaches Deny first, then Allow.
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test } from './fixtures';
+import { expect, openWindow, test, type Core } from './fixtures';
 import { enable, freePort, phone } from './web-access-shared';
 
 test.setTimeout(60_000);
@@ -26,11 +26,12 @@ function answers(app: Page) {
 }
 
 /** A paired-request dialog is up on the Mac window; `marker` is the element that had focus just before it opened. */
-async function ask(app: Page, browser: Parameters<typeof phone>[0]) {
+async function ask(app: Page, core: Core, browser: Parameters<typeof phone>[0]) {
   const port = await freePort();
-  await enable(app, port);
-  await app.getByRole('switch', { name: 'Allow phone & web access', exact: true }).focus();
-  await app.getByRole('switch', { name: 'Allow phone & web access', exact: true }).evaluate((e) => e.setAttribute('data-before-dialog', ''));
+  await enable(app, core, port);
+  const before = app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' });
+  await before.focus();
+  await before.evaluate((e) => e.setAttribute('data-before-dialog', ''));
   const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
   await page.getByRole('button', { name: 'Pair' }).click();
   const sheet = app.getByRole('dialog', { name: 'Browser pairing request' });
@@ -41,10 +42,10 @@ async function ask(app: Page, browser: Parameters<typeof phone>[0]) {
   return { sheet, phone: page };
 }
 
-test('pair_esc_denies_once: Esc inside the dialog sends one Deny', async ({ app, browser }) => {
+test('pair_esc_denies_once: Esc inside the dialog sends one Deny', async ({ app, core, browser }) => {
   const sent = answers(app);
   await openWindow(app);
-  const { sheet, phone: page } = await ask(app, browser);
+  const { sheet, phone: page } = await ask(app, core, browser);
   // The dialog holds focus on open: no button, so no Allow and no Deny by a stray key.
   await expect(sheet).toBeFocused();
   await app.keyboard.press('Escape');
@@ -55,10 +56,10 @@ test('pair_esc_denies_once: Esc inside the dialog sends one Deny', async ({ app,
   await expect(page.getByRole('alert')).toHaveText('The pairing was denied or expired.');
 });
 
-test('pair_untrusted_keydown_is_ignored: a script-made Esc never answers', async ({ app, browser }) => {
+test('pair_untrusted_keydown_is_ignored: a script-made Esc never answers', async ({ app, core, browser }) => {
   const sent = answers(app);
   await openWindow(app);
-  const { sheet } = await ask(app, browser);
+  const { sheet } = await ask(app, core, browser);
   await sheet.evaluate((el) => {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -67,18 +68,18 @@ test('pair_untrusted_keydown_is_ignored: a script-made Esc never answers', async
   await app.waitForTimeout(600);
   await expect(sheet).toBeVisible();
   expect(sent).toEqual([]);
-  // The real key still works afterwards. The script-made Esc also closed the Settings modal behind the sheet (the modal's own
-  // listener does not check isTrusted) and handed focus back to the page; put it on the dialog again, as the user's own click would.
+  // The real key still works afterwards. A script-made Esc may move focus in the window behind the sheet; put it on the
+  // dialog again, as the user's own click would.
   await sheet.focus();
   await app.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
   expect(sent).toEqual([{ allow: false }]);
 });
 
-test('pair_enter_never_allows: Enter on first focus is not an Allow', async ({ app, browser }) => {
+test('pair_enter_never_allows: Enter on first focus is not an Allow', async ({ app, core, browser }) => {
   const sent = answers(app);
   await openWindow(app);
-  const { sheet } = await ask(app, browser);
+  const { sheet } = await ask(app, core, browser);
   // Settings5: Enter on arrival answers nothing (focus is the dialog); Tab reaches Deny, and Enter there is a Deny.
   await app.keyboard.press('Enter');
   await app.keyboard.press('Tab');
@@ -90,10 +91,10 @@ test('pair_enter_never_allows: Enter on first focus is not an Allow', async ({ a
   expect(sent).toEqual([{ allow: false }]);
 });
 
-test('pair_arrival_focus_safe: Space and Enter on arrival answer nothing; Tab reaches Deny then Allow; Esc denies', async ({ app, browser }) => {
+test('pair_arrival_focus_safe: Space and Enter on arrival answer nothing; Tab reaches Deny then Allow; Esc denies', async ({ app, core, browser }) => {
   const sent = answers(app);
   await openWindow(app);
-  const { sheet, phone: page } = await ask(app, browser);
+  const { sheet, phone: page } = await ask(app, core, browser);
   const deny = sheet.getByRole('button', { name: 'Deny' });
   const allow = sheet.getByRole('button', { name: 'Allow' });
   await expect(sheet).toBeFocused();
@@ -118,20 +119,20 @@ test('pair_arrival_focus_safe: Space and Enter on arrival answer nothing; Tab re
   expect(sent).toEqual([{ allow: false }]);
 });
 
-test('pair_arrival_focus_safe: Esc on the dialog denies', async ({ app, browser }) => {
+test('pair_arrival_focus_safe: Esc on the dialog denies', async ({ app, core, browser }) => {
   const sent = answers(app);
   await openWindow(app);
-  const { sheet } = await ask(app, browser);
+  const { sheet } = await ask(app, core, browser);
   await expect(sheet).toBeFocused();
   await app.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
   expect(sent).toEqual([{ allow: false }]);
 });
 
-test('pair_focus_stays_inside_and_returns: Tab is trapped, focus goes back after the answer', async ({ app, browser }) => {
+test('pair_focus_stays_inside_and_returns: Tab is trapped, focus goes back after the answer', async ({ app, core, browser }) => {
   const sent = answers(app);
   await openWindow(app);
-  const { sheet } = await ask(app, browser);
+  const { sheet } = await ask(app, core, browser);
   const inside = () => sheet.evaluate((el) => el.contains(document.activeElement));
   for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
     await app.keyboard.press(key);

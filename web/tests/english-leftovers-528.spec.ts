@@ -22,9 +22,9 @@ async function korean(page: Page) {
   await expect(page.getByRole('status').filter({ hasText: new RegExp(`^${common['chrome.connected']}$`) })).toBeVisible();
 }
 
-test('paired_browser_page_in_korean_528: the pairing page and the paired page follow the browser language', async ({ app, browser }) => {
+test('paired_browser_page_in_korean_528: the pairing page and the paired page follow the browser language', async ({ app, core, browser }) => {
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const context = await browser.newContext({ locale: 'ko-KR' });
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${port}/`);

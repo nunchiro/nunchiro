@@ -3,8 +3,6 @@ declare module '../index' {
   interface AreaKeys {
     "page.machines": true;
     "field.machines": true;
-    "page.browser": true;
-    "field.browserAccess": true;
     "page.appearance": true;
     "page.layout": true;
     "page.theme": true;
@@ -133,8 +131,6 @@ declare module '../index' {
 export const en = {
   "page.machines": "Machines",
   "field.machines": "Machines",
-  "page.browser": "Phone & web access",
-  "field.browserAccess": "Allow phone & web access",
   "page.appearance": "Appearance",
   "page.layout": "Layout",
   "page.theme": "Theme",
@@ -262,8 +258,6 @@ export const en = {
 export const ko = {
   "page.machines": "머신",
   "field.machines": "머신",
-  "page.browser": "휴대폰과 웹 접근",
-  "field.browserAccess": "휴대폰과 웹 접근 허용",
   "page.appearance": "화면",
   "page.layout": "배치",
   "page.theme": "테마",
@@ -391,8 +385,6 @@ export const ko = {
 export const ja = {
   "page.machines": "マシン",
   "field.machines": "マシン",
-  "page.browser": "スマートフォンと Web からのアクセス",
-  "field.browserAccess": "スマートフォンと Web からのアクセスを許可",
   "page.appearance": "外観",
   "page.layout": "レイアウト",
   "page.theme": "テーマ",
@@ -520,8 +512,6 @@ export const ja = {
 export const zhHans = {
   "page.machines": "机器",
   "field.machines": "机器",
-  "page.browser": "手机和网页访问",
-  "field.browserAccess": "允许手机和网页访问",
   "page.appearance": "外观",
   "page.layout": "布局",
   "page.theme": "主题",
@@ -649,8 +639,6 @@ export const zhHans = {
 export const zhHant = {
   "page.machines": "機器",
   "field.machines": "機器",
-  "page.browser": "手機與網頁存取",
-  "field.browserAccess": "允許手機與網頁存取",
   "page.appearance": "外觀",
   "page.layout": "配置",
   "page.theme": "主題",
@@ -778,8 +766,6 @@ export const zhHant = {
 export const es = {
   "page.machines": "Máquinas",
   "field.machines": "Máquinas",
-  "page.browser": "Acceso desde el teléfono y la web",
-  "field.browserAccess": "Permitir el acceso desde el teléfono y la web",
   "page.appearance": "Apariencia",
   "page.layout": "Disposición",
   "page.theme": "Tema",
@@ -907,8 +893,6 @@ export const es = {
 export const fr = {
   "page.machines": "Machines",
   "field.machines": "Machines",
-  "page.browser": "Accès depuis le téléphone et le Web",
-  "field.browserAccess": "Autoriser l’accès depuis le téléphone et le Web",
   "page.appearance": "Apparence",
   "page.layout": "Disposition",
   "page.theme": "Thème",
@@ -1036,8 +1020,6 @@ export const fr = {
 export const pt = {
   "page.machines": "Máquinas",
   "field.machines": "Máquinas",
-  "page.browser": "Acesso por celular e web",
-  "field.browserAccess": "Permitir acesso por celular e web",
   "page.appearance": "Aparência",
   "page.layout": "Disposição",
   "page.theme": "Tema",

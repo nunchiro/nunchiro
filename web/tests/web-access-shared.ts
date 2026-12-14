@@ -1,9 +1,11 @@
-// V2.5-15: shared steps for the web-access specs. The Mac window turns browser access on in Settings and allows the
-// pairing; a separate browser context plays the phone, served by the core's own browser listener.
+// Shared steps for the web-access specs. Browser access is turned on over the window's own socket (Settings has
+// no page for it) and the Mac window allows the pairing; a separate browser context plays the phone, served by the core's
+// own browser listener.
+import { execFileSync } from 'node:child_process';
 import net from 'node:net';
 import type { Browser, Page } from '@playwright/test';
-import { expect, openWindow } from './fixtures';
-import { goPage } from './settings-nav';
+import { expect, openWindow, ORIGIN, type Core } from './fixtures';
+import type { BrowserStatus } from '../src/api';
 
 export async function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -15,24 +17,27 @@ export async function freePort(): Promise<number> {
   });
 }
 
-/** Settings > Phone & web access, from the visible Settings control: two clicks. */
-export async function openBrowserAccess(app: Page) {
-  await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  // needs 192 (ticket 250): Phone & web access is its own page again; its section heading is the h2 under the page title.
-  await goPage(app, 'Phone & web access');
-  await expect(app.getByRole('heading', { name: 'Phone & web access', level: 2 })).toBeVisible();
+// One `browser` frame on the window's own socket (the window token, the window's Origin), as `CoreClient.browserAccess` sends it.
+const BROWSER_FRAME = `const [port, token, origin, browser] = process.argv.slice(1);
+const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws', { protocols: ['nunchiro.v1', 'nunchiro.token.' + token], headers: { Origin: origin } });
+ws.onopen = () => ws.send(JSON.stringify({ id: 1, browser: JSON.parse(browser) }));
+ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.id !== 1) return; process.stdout.write(JSON.stringify(m.response)); ws.close(); };
+ws.onerror = () => { process.stdout.write('{"Err":"window socket failed"}'); process.exit(); };`;
+
+/** A web-access operation as the window sends it; the answer is the core's status after it. */
+export function browserOp(core: Core, op: { op: 'status' } | { op: 'set'; enabled: boolean; port?: number } | { op: 'revoke'; device: string | null }): BrowserStatus {
+  const { port, token } = core.boot();
+  const reply = JSON.parse(execFileSync(process.execPath, ['-e', BROWSER_FRAME, String(port), token, ORIGIN, JSON.stringify(op)], { encoding: 'utf8', timeout: 10_000 }));
+  if (!reply.Ok) throw new Error(`browser ${op.op} refused: ${JSON.stringify(reply)}`);
+  return reply.Ok.status as BrowserStatus;
 }
 
 /** Opens the Mac window and turns browser access on at `port`. */
-export async function enable(app: Page, port: number) {
+export async function enable(app: Page, core: Core, port: number) {
   await openWindow(app);
-  await openBrowserAccess(app);
-  await app.getByRole('textbox', { name: 'Port' }).fill(String(port));
-  await app.getByRole('textbox', { name: 'Port' }).blur(); // saved on blur
-  // Controlled by the core's reply: checked once the core bound the port.
-  await app.getByRole('switch', { name: 'Allow phone & web access', exact: true }).click();
-  await expect(app.getByRole('switch', { name: 'Allow phone & web access', exact: true })).toBeChecked();
-  await expect(app.locator('.browser-page')).toContainText(`http://127.0.0.1:${port}`);
+  const status = browserOp(core, { op: 'set', enabled: true, port });
+  expect(status.problem).toBeNull();
+  expect(status.addresses).toContain(`127.0.0.1:${port}`);
 }
 
 /** A fresh browser (its own storage, like another device) on the browser listener. */

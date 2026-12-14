@@ -30,12 +30,10 @@ test('settings_kit_one_look: the icon button, the segmented control and the numb
   const level = await seg();
   await page(app, 'Usage');
   expect(await seg()).toEqual(level);
-  // Number boxes: Browser Access' port and Notifications' volume read in the font and size of Appearance's steppers.
+  // Number boxes: Notifications' volume reads in the font and size of Appearance's steppers.
   const FONT = ['font-family', 'font-size'];
   await page(app, 'Appearance');
   const stepper = await look(app.locator('.settings .sstep input').first(), FONT);
   await page(app, 'Notifications');
   expect(await look(app.locator('.settings .range .valb'), FONT)).toEqual(stepper);
-  await page(app, 'Phone & web access');
-  expect(await look(app.getByRole('textbox', { name: 'Port' }), FONT)).toEqual(stepper);
 });

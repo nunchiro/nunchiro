@@ -28,7 +28,6 @@ declare module '../index' {
     "searchWords.chatMath": true;
     "searchWords.confirmCloseRunning": true;
     "searchWords.machines": true;
-    "searchWords.browserAccess": true;
     "searchWords.density": true;
     "searchWords.tabFont": true;
     "searchWords.termFontSize": true;
@@ -150,7 +149,6 @@ export const en = {
   "searchWords.chatMath": "math, latex, equations, formulas, katex",
   "searchWords.confirmCloseRunning": "confirm close, warn before closing, accidental close",
   "searchWords.machines": "ssh, servers, remote hosts, remote machines",
-  "searchWords.browserAccess": "browser access, phone, remote, web access, pairing, chrome extension, connect browser",
   "searchWords.density": "row height, compact, spacing, padding, dense",
   "searchWords.tabFont": "tab text size, tab title size, bigger tabs",
   "searchWords.termFontSize": "bigger text, larger text, zoom terminal, font size",
@@ -269,7 +267,6 @@ export const ko = {
   "searchWords.chatMath": "수식, 수학, 레이텍, 공식",
   "searchWords.confirmCloseRunning": "닫기 확인, 닫을 때 묻기, 실수로 닫기",
   "searchWords.machines": "원격, 서버, 원격 컴퓨터, 에스에스에이치",
-  "searchWords.browserAccess": "브라우저 연결, 크롬 확장, 페어링",
   "searchWords.density": "줄 높이, 촘촘하게, 여백, 간격, 조밀",
   "searchWords.tabFont": "탭 글씨 크게, 탭 글자",
   "searchWords.termFontSize": "터미널 글씨 크게, 터미널 글씨 크기, 글자 크게",
@@ -387,7 +384,6 @@ export const ja = {
   "searchWords.chatMath": "数式, 数学",
   "searchWords.confirmCloseRunning": "閉じる前に確認",
   "searchWords.machines": "リモート, サーバー",
-  "searchWords.browserAccess": "ブラウザ接続, 拡張機能",
   "searchWords.density": "行の高さ, コンパクト, 余白",
   "searchWords.tabFont": "タブの文字サイズ",
   "searchWords.termFontSize": "ターミナルの文字を大きく",
@@ -505,7 +501,6 @@ export const zhHans = {
   "searchWords.chatMath": "数学公式, 公式",
   "searchWords.confirmCloseRunning": "关闭前确认",
   "searchWords.machines": "远程, 服务器",
-  "searchWords.browserAccess": "浏览器连接, 扩展",
   "searchWords.density": "行高, 紧凑, 间距",
   "searchWords.tabFont": "选项卡字号",
   "searchWords.termFontSize": "终端字体大小, 终端字大一点",
@@ -623,7 +618,6 @@ export const zhHant = {
   "searchWords.chatMath": "數學公式, 公式",
   "searchWords.confirmCloseRunning": "關閉前確認",
   "searchWords.machines": "遠端, 伺服器",
-  "searchWords.browserAccess": "瀏覽器連線, 擴充功能",
   "searchWords.density": "列高, 緊湊, 間距",
   "searchWords.tabFont": "選項卡字級",
   "searchWords.termFontSize": "終端字型大小",
@@ -741,7 +735,6 @@ export const es = {
   "searchWords.chatMath": "matemáticas, ecuaciones, fórmulas",
   "searchWords.confirmCloseRunning": "confirmar al cerrar",
   "searchWords.machines": "remoto, servidores",
-  "searchWords.browserAccess": "conectar navegador, extensión",
   "searchWords.density": "altura de fila, compacto",
   "searchWords.tabFont": "tamaño de pestañas",
   "searchWords.termFontSize": "texto más grande en el terminal",
@@ -859,7 +852,6 @@ export const fr = {
   "searchWords.chatMath": "maths, équations, formules",
   "searchWords.confirmCloseRunning": "confirmer la fermeture",
   "searchWords.machines": "distant, serveurs",
-  "searchWords.browserAccess": "connecter le navigateur, extension",
   "searchWords.density": "hauteur des lignes, compact",
   "searchWords.tabFont": "taille des onglets",
   "searchWords.termFontSize": "texte plus grand dans le terminal",
@@ -977,7 +969,6 @@ export const pt = {
   "searchWords.chatMath": "matemática, equações, fórmulas",
   "searchWords.confirmCloseRunning": "confirmar ao fechar",
   "searchWords.machines": "remoto, servidores",
-  "searchWords.browserAccess": "conectar navegador, extensão",
   "searchWords.density": "altura da linha, compacto",
   "searchWords.tabFont": "tamanho das abas",
   "searchWords.termFontSize": "texto maior no terminal",

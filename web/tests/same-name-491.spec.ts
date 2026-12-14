@@ -85,7 +85,7 @@ test('same_name_paired_browser: two unlabeled askers read apart on the paired br
   unlabeled(core, dir, 'go-a');
   unlabeled(core, dir, 'go-b');
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
   await pair(app, page);
   for (const t of ['go-a', 'go-b']) fs.writeFileSync(path.join(dir, t), QUESTION);

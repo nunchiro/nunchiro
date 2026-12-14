@@ -513,9 +513,9 @@ for (const [name, fail] of [
   ['an answer that is not JSON', (r: import('@playwright/test').Route) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html>proxy error</html>' })],
   ['a dropped connection', (r: import('@playwright/test').Route) => r.abort('connectionrefused')],
 ] as const)
-  test(`errors_plain_pairing_unreachable_559: ${name} shows a plain line, not the browser's message`, async ({ app, browser }) => {
+  test(`errors_plain_pairing_unreachable_559: ${name} shows a plain line, not the browser's message`, async ({ app, core, browser }) => {
     const port = await freePort();
-    await enable(app, port);
+    await enable(app, core, port);
     const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
     await page.route('**/pair', (r) => (r.request().method() === 'POST' ? fail(r) : r.fallback()));
     await page.getByRole('button', { name: 'Pair' }).click();

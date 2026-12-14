@@ -10,6 +10,7 @@ import { navGroups } from '../src/features/registry';
 import { KEY, STORE_VERSION } from '../src/settings';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { SETTING_EVENT } from '../src/settings/agents/open';
 import { allPageIds, goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
@@ -19,7 +20,7 @@ test('T-1 unit: NAV has zero history, unique pages <= RAIL_MAX, and navGroups st
   expect(flat).not.toContain('history');
   const unique = [...new Set(flat)];
   expect(unique.length).toBeLessThanOrEqual(RAIL_MAX);
-  expect(unique.length).toBe(22);
+  expect(unique.length).toBe(21);
 
   const incomplete = navGroups(unique, false);
   const complete = navGroups(unique, true);
@@ -65,10 +66,10 @@ async function seedOnboardingComplete(app: Page) {
 }
 
 const SETUPS = [
-  { name: 'onboarding incomplete, browser (21 rows)', complete: false, tauri: false, expectedRows: 21 },
-  { name: 'onboarding complete, browser (21 rows)', complete: true, tauri: false, expectedRows: 21 },
-  { name: 'onboarding incomplete, macOS app (22 rows)', complete: false, tauri: true, expectedRows: 22 },
-  { name: 'onboarding complete, macOS app (22 rows)', complete: true, tauri: true, expectedRows: 22 },
+  { name: 'onboarding incomplete, browser (20 rows)', complete: false, tauri: false, expectedRows: 20 },
+  { name: 'onboarding complete, browser (20 rows)', complete: true, tauri: false, expectedRows: 20 },
+  { name: 'onboarding incomplete, macOS app (21 rows)', complete: false, tauri: true, expectedRows: 21 },
+  { name: 'onboarding complete, macOS app (21 rows)', complete: true, tauri: true, expectedRows: 21 },
 ] as const;
 
 for (const setup of SETUPS) {
@@ -122,6 +123,47 @@ for (const setup of SETUPS) {
     }
   });
 }
+
+// Phone & web access has no Desktop page: an old saved page or link must land on Machines, and `inapp-browser` stays.
+test('phone_and_web_access_is_gone: 21 rows, Browser still opens, a stale `browser` target lands on Machines', async ({ app }) => {
+  const errors: string[] = [];
+  app.on('pageerror', (e) => errors.push(e.message));
+  await fakeTauri(app); // the macOS app has the most rows
+  await app.addInitScript(([key, version]) => {
+    if (sessionStorage.getItem('seeded')) return;
+    localStorage.setItem(key, JSON.stringify({ version, settingsPage: 'browser' }));
+    sessionStorage.setItem('seeded', '1');
+  }, [KEY, STORE_VERSION] as const);
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(app);
+  await openSettings(app);
+  const settings = app.locator('.settings');
+  const nav = (id: string) => settings.locator(`> nav button[data-page="${id}"]`);
+  await expect(nav('machines')).toHaveAttribute('aria-current', 'page');
+  await expect(settings.locator('.phd h1')).toHaveText('Machines');
+
+  const ids = await allPageIds(app);
+  expect(ids).not.toContain('browser');
+  expect(ids).toHaveLength(21);
+  expect(ids.length).toBeLessThanOrEqual(RAIL_MAX);
+  await expect(app.getByRole('group', { name: 'Connections' }).locator('button[data-page]')).toHaveCount(1);
+
+  await nav('inapp-browser').click();
+  await expect(settings.locator('.phd h1')).toHaveText('Browser');
+  await expect(app.getByRole('region', { name: 'Browser defaults' })).toBeVisible();
+
+  // A deep link sent while Settings is open.
+  await app.evaluate((name) => window.dispatchEvent(new CustomEvent(name, { detail: { page: 'browser', key: 'browserAccess' } })), SETTING_EVENT);
+  await expect(nav('machines')).toHaveAttribute('aria-current', 'page');
+  await expect(settings.locator('.phd h1')).toHaveText('Machines');
+
+  // Search offers nothing for the removed page. (`phone` alone still finds "microphone".)
+  for (const q of ['web access', 'pairing']) {
+    await app.getByRole('searchbox', { name: 'Search settings' }).fill(q);
+    await expect(app.getByRole('list', { name: 'Matching settings' }), q).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
 
 test('T-2 one click per page and zero fold elements', async ({ app }) => {
   await app.setViewportSize({ width: 1440, height: 900 });

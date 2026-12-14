@@ -26,7 +26,7 @@ test('frame_1043: every Settings page shows a summary line under its title', asy
   await openWindow(app);
   await openSettings(app);
   const ids = await allPageIds(app);
-  expect(ids.length).toBeGreaterThanOrEqual(21);
+  expect(ids.length).toBeGreaterThanOrEqual(20);
   const sum = app.locator('.settings .phd .ssum');
   for (const id of ids) {
     await go(app, id);
@@ -42,7 +42,7 @@ test('frame_1043: rail icons are bare monochrome strokes (no coloured tiles); ch
   const icons = await nav(app).locator('button[data-page] .nico').evaluateAll((all) =>
     all.map((e) => ({ bg: getComputedStyle(e).backgroundColor, fg: getComputedStyle(e).color })),
   );
-  expect(icons.length).toBeGreaterThanOrEqual(21);
+  expect(icons.length).toBeGreaterThanOrEqual(20);
   const banned = await app.evaluate(() =>
     ['--you', '--bad', '--run'].map((v) => {
       const d = document.createElement('i');
@@ -80,7 +80,7 @@ test("frame_1043: the body does not move when a page's summary arrives", async (
   await openSettings(app);
   const sum = app.locator('.settings .phd .ssum');
   await go(app, 'general');
-  for (const id of ['team', 'notes', 'extensions', 'git', 'machines', 'browser', 'libraries', 'providers']) {
+  for (const id of ['team', 'notes', 'extensions', 'git', 'machines', 'libraries', 'providers']) {
     await go(app, 'general');
     await expect(sum).toHaveText(/\S/);
     await app.evaluate(() => {

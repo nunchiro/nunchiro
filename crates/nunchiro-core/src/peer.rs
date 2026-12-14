@@ -474,7 +474,7 @@ pub(crate) fn exe_path_or_ancestor_matches(
     if p.uid == me && path_hits(p)? {
         return Ok(true);
     }
-    for _ in 0..64 {
+    for _ in 0..256 {
         if p.ppid <= 1 {
             return Ok(false);
         }

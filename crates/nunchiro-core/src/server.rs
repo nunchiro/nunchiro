@@ -108,9 +108,14 @@ fn parse_legacy_envelope(
         return Err("incomplete or oversized request".into());
     }
     let mut env: Envelope = serde_json::from_str(line).map_err(|e| e.to_string())?;
-    if peer.as_ref().map_or(true, |p| {
-        crate::hands::peer_sig::is_hands_helper_peer(stream, p)
-    }) {
+    let is_hands_peer = match peer {
+        Ok(p) => crate::hands::peer_sig::is_hands_helper_peer(stream, p),
+        Err(e) => {
+            eprintln!("hands peer identity unavailable; failing closed as Hands: {e}");
+            true
+        }
+    };
+    if is_hands_peer {
         env.request = nunchiro_safety::authorize(env.request, nunchiro_safety::CallerClass::Hands)
             .map_err(|e| e.to_string())?
             .into_request();

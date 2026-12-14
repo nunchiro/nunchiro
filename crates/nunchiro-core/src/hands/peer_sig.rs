@@ -163,7 +163,7 @@ pub fn verify_stream_peer_signature(
     policy: &HelperIdentityPolicy,
 ) -> Result<(), String> {
     #[cfg(test)]
-    if test_hooks::forced_verified_sig(stream) {
+    if test_hooks::forced_verified_sig() {
         return Ok(());
     }
     let audit_bytes = peer_audit_token(stream)?;
@@ -183,14 +183,14 @@ pub fn verify_stream_peer_signature(
 ///
 /// Checks:
 /// 1. macOS `LOCAL_PEERTOKEN` -> `SecCode` guest bundle identifier (`dev.nunchiro.app.hands` or
-///    `dev.nunchiro.app.rc.hands`), AND
+///    `dev.nunchiro.app.rc.hands`), OR
 /// 2. peer executable path (and same-UID ancestors) inside `Nunchiro Hands.app/Contents/MacOS/`.
 ///
 /// Fails closed (`true`) if the peer exited, its PID was reused, or the process tree changed
 /// during inspection so a connect-write-exit race can never bypass `CallerClass::Hands`.
 pub(crate) fn is_hands_helper_peer(stream: &UnixStream, peer: &crate::peer::Peer) -> bool {
     #[cfg(test)]
-    if test_hooks::forced_hands_peer(stream) {
+    if test_hooks::forced_hands_peer() {
         return true;
     }
     #[cfg(target_os = "macos")]
@@ -200,7 +200,13 @@ pub(crate) fn is_hands_helper_peer(stream: &UnixStream, peer: &crate::peer::Peer
     {
         return true;
     }
-    crate::peer::exe_path_or_ancestor_matches(peer, is_hands_exe_path).unwrap_or(true)
+    crate::peer::exe_path_or_ancestor_matches(peer, is_hands_exe_path).unwrap_or_else(|e| {
+        eprintln!(
+            "hands peer check failed (pid={}); failing closed as Hands: {e}",
+            peer.pid
+        );
+        true
+    })
 }
 
 #[cfg(test)]

@@ -133,7 +133,7 @@ fn start_live_shell(core: &mut Sessions, home: &Path, label: &str) -> (Session, 
         .unwrap();
     let session = core.start(&launch).unwrap();
     launch.committed = true;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let started = Instant::now();
     let token = loop {
         if let Ok(t) = std::fs::read_to_string(&tok_file)
             && !t.is_empty()
@@ -141,7 +141,7 @@ fn start_live_shell(core: &mut Sessions, home: &Path, label: &str) -> (Session, 
             break t;
         }
         assert!(
-            Instant::now() < deadline,
+            started.elapsed() < Duration::from_secs(5),
             "timed out waiting for session token"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -176,6 +176,26 @@ fn hands_peer_identity_helpers_detect_bundle_ids_and_app_paths() {
     assert!(
         peer_sig::is_hands_helper_peer(&a, &me),
         "test hook must deterministically classify the peer as Hands"
+    );
+}
+
+#[test]
+fn exited_child_peer_fails_closed_as_hands_helper() {
+    let (a, _b) = UnixStream::pair().unwrap();
+    let mut child = crate::process::command("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let child_peer = crate::peer::peer_tests::peer_for_pid(child.id() as i32).unwrap();
+    assert!(
+        !peer_sig::is_hands_helper_peer(&a, &child_peer),
+        "live non-Hands child process must not be classified as Nunchiro Hands.app"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        peer_sig::is_hands_helper_peer(&a, &child_peer),
+        "exited child peer must fail closed as Hands helper"
     );
 }
 

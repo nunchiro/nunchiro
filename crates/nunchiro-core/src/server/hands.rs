@@ -307,16 +307,19 @@ pub(super) fn handle_connection(
             return Err("incomplete or oversized request".into());
         }
         let env: WireEnvelope<HandsReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        let needs_sig = matches!(
-            env.request,
-            HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
-        );
-        let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
-        let req = if caller.peer_sig_ok {
+        let is_hands_peer = peer
+            .as_ref()
+            .map_or(true, |p| peer_sig::is_hands_helper_peer(stream, p));
+        let req = if is_hands_peer {
             authorize_verified_helper_request(env.request)?.into_request()
         } else {
             env.request
         };
+        let needs_sig = matches!(
+            req,
+            HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
+        );
+        let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
             sessions,
             caller_key: caller.caller_key().to_string(),

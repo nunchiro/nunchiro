@@ -601,7 +601,7 @@ impl Pty {
         let r = self.replay.lock().unwrap_or_else(|e| e.into_inner());
         r.parts().0
     }
-    pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+    fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {
             return Err("terminal input exceeds 64 KiB".into());
         }

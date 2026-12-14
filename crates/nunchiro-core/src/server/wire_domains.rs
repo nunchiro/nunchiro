@@ -1,14 +1,19 @@
 //! Unix socket routing for `nunchiro_wire` domain sub-enums (`BrowserReq`, `StepReq`, `PageReq`)
 //! without adding variants to the frozen legacy flat `api::Request` enum (R2 Finish Rule).
-use super::{FastWindow, Registry, cadence, inside_token, reply, token_equal};
+use super::{
+    FastWindow, NOT_SERVED, NOT_SERVED_QUIT, Registry, cadence, inside_token, reply, token_equal,
+};
 use crate::api::{Reply, Response};
-use nunchiro_safety::authorize::{CallerClass, authorize};
+use nunchiro_safety::authorize::{AuthRefusal, CallerClass, authorize};
 use nunchiro_wire::{
     BROWSER_ALL_OPS, BrowserReq, PAGE_ALL_OPS, PageReq, STEP_ALL_OPS, StepReq, WireEnvelope,
 };
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Copy)]
 enum Domain {
@@ -88,22 +93,36 @@ fn resolve_token(
     })
 }
 
+fn check_wind_down(stopping: &AtomicBool, quitting: &AtomicBool) -> Result<(), String> {
+    if stopping.load(Ordering::SeqCst) {
+        return Err(if quitting.load(Ordering::SeqCst) {
+            NOT_SERVED_QUIT
+        } else {
+            NOT_SERVED
+        }
+        .into());
+    }
+    Ok(())
+}
+
 fn dispatch_browser(
     line: &str,
     peer: &std::io::Result<crate::peer::Peer>,
+    is_hands_peer: bool,
     token: &str,
     sessions: &Registry,
     home: &Path,
 ) -> (Response, bool, bool, Option<String>) {
     let mut outside = false;
     let mut presented = None;
-    let mut holds = true;
+    let mut holds = false;
     let response: Response = (|| {
-        if !line.ends_with('\n') {
-            return Err("incomplete or oversized request".into());
-        }
         let env: WireEnvelope<BrowserReq> =
             serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if is_hands_peer {
+            let _ = authorize(env.request, CallerClass::Hands).map_err(|e| e.to_string())?;
+            return Err(AuthRefusal::HandsDenied.to_string());
+        }
         holds = env.request.access().holds_active;
         let auth = resolve_token(&env.token, token, peer, sessions)?;
         outside = auth.outside;
@@ -111,6 +130,27 @@ fn dispatch_browser(
         if auth.outside {
             return Err("operation not granted".into());
         }
+        let authed = if auth.owner {
+            authorize(env.request, CallerClass::OwnerSocket).map_err(|e| match e {
+                AuthRefusal::SessionOnly => {
+                    "browser verbs run from inside an agent session; the owner drives the browser in the window"
+                        .to_string()
+                }
+                _ => "operation not granted".to_string(),
+            })?
+        } else {
+            let home_locked = sessions
+                .lock()
+                .ok()
+                .and_then(|reg| {
+                    reg.agent_caller(&auth.effective)
+                        .ok()
+                        .map(|caller| reg.locked(&caller.id))
+                })
+                .unwrap_or(false);
+            authorize(env.request, CallerClass::SessionAgent { home_locked })
+                .map_err(|_| "operation not granted".to_string())?
+        };
         let raise = |space: &str, ask: crate::queue::OwnerAsk| {
             sessions
                 .lock()
@@ -121,7 +161,7 @@ fn dispatch_browser(
         crate::browser::serve_checked(
             home,
             auth.owner,
-            &env.request,
+            authed.request(),
             || {
                 let reg = sessions
                     .lock()
@@ -135,21 +175,26 @@ fn dispatch_browser(
     (response, holds, outside, presented)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_step(
     line: &str,
     peer: &std::io::Result<crate::peer::Peer>,
+    is_hands_peer: bool,
     token: &str,
     sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
     home: &Path,
 ) -> (Response, bool, bool, Option<String>) {
     let mut outside = false;
     let mut presented = None;
-    let mut holds = true;
+    let mut holds = false;
     let response: Response = (|| {
-        if !line.ends_with('\n') {
-            return Err("incomplete or oversized request".into());
-        }
         let env: WireEnvelope<StepReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if is_hands_peer {
+            let _ = authorize(env.request, CallerClass::Hands).map_err(|e| e.to_string())?;
+            return Err(AuthRefusal::HandsDenied.to_string());
+        }
         holds = env.request.access().holds_active;
         let auth = resolve_token(&env.token, token, peer, sessions)?;
         outside = auth.outside;
@@ -159,6 +204,7 @@ fn dispatch_step(
         }
         let authed = authorize(env.request, CallerClass::OwnerSocket)
             .map_err(|_| "operation not granted".to_string())?;
+        check_wind_down(stopping, quitting)?;
         match authed.into_request() {
             StepReq::StepShot { sha } => crate::browser::step::shot_b64(home, &sha)
                 .map(|png_b64| Reply::StepShot { png_b64 }),
@@ -167,21 +213,26 @@ fn dispatch_step(
     (response, holds, outside, presented)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_page(
     line: &str,
     peer: &std::io::Result<crate::peer::Peer>,
+    is_hands_peer: bool,
     token: &str,
     sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
     home: &Path,
 ) -> (Response, bool, bool, Option<String>) {
     let mut outside = false;
     let mut presented = None;
-    let mut holds = true;
+    let mut holds = false;
     let response: Response = (|| {
-        if !line.ends_with('\n') {
-            return Err("incomplete or oversized request".into());
-        }
         let env: WireEnvelope<PageReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if is_hands_peer {
+            let _ = authorize(env.request, CallerClass::Hands).map_err(|e| e.to_string())?;
+            return Err(AuthRefusal::HandsDenied.to_string());
+        }
         holds = env.request.access().holds_active;
         let auth = resolve_token(&env.token, token, peer, sessions)?;
         outside = auth.outside;
@@ -192,6 +243,7 @@ fn dispatch_page(
         if auth.owner {
             let authed = authorize(env.request, CallerClass::OwnerSocket)
                 .map_err(|_| "operation not granted".to_string())?;
+            check_wind_down(stopping, quitting)?;
             return crate::pages::dispatch::run(sessions, home, None, authed.into_request());
         }
         let (caller, home_locked) = {
@@ -199,7 +251,7 @@ fn dispatch_page(
                 .lock()
                 .map_err(|_| "session registry unavailable")?;
             let caller = reg.agent_caller(&auth.effective)?;
-            if reg.token_of(&caller).is_some() {
+            if reg.token_of(&caller).is_some() || reg.grants.remote.contains(&caller.id) {
                 return Err("operation not granted".into());
             }
             let home_locked = reg.locked(&caller.id);
@@ -207,6 +259,7 @@ fn dispatch_page(
         };
         let authed = authorize(env.request, CallerClass::SessionAgent { home_locked })
             .map_err(|_| "operation not granted".to_string())?;
+        check_wind_down(stopping, quitting)?;
         crate::pages::dispatch::run(sessions, home, Some(&caller), authed.into_request())
     })();
     (response, holds, outside, presented)
@@ -221,15 +274,58 @@ pub(super) fn try_handle_connection(
     line: &str,
     token: &str,
     sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
     home: &Path,
     fast: Option<&Mutex<FastWindow>>,
 ) -> Option<Result<(), String>> {
     let domain = peek_domain(line)?;
-    let (response, holds, mut outside, presented) = match domain {
-        Domain::Browser => dispatch_browser(line, peer, token, sessions, home),
-        Domain::Step => dispatch_step(line, peer, token, sessions, home),
-        Domain::Page => dispatch_page(line, peer, token, sessions, home),
-        Domain::RefuseLocalOnly(msg) => (Err(msg.into()), false, false, None),
+    let (response, holds, mut outside, presented) = if !line.ends_with('\n') {
+        (
+            Err("incomplete or oversized request".into()),
+            false,
+            false,
+            None,
+        )
+    } else {
+        let is_hands_peer = peer.as_ref().map_or(true, |p| {
+            crate::hands::peer_sig::is_hands_helper_peer(stream, p)
+        });
+        match domain {
+            Domain::Browser => dispatch_browser(line, peer, is_hands_peer, token, sessions, home),
+            Domain::Step => dispatch_step(
+                line,
+                peer,
+                is_hands_peer,
+                token,
+                sessions,
+                stopping,
+                quitting,
+                home,
+            ),
+            Domain::Page => dispatch_page(
+                line,
+                peer,
+                is_hands_peer,
+                token,
+                sessions,
+                stopping,
+                quitting,
+                home,
+            ),
+            Domain::RefuseLocalOnly(msg) => {
+                if is_hands_peer {
+                    (
+                        Err(AuthRefusal::HandsDenied.to_string()),
+                        false,
+                        false,
+                        None,
+                    )
+                } else {
+                    (Err(msg.into()), false, false, None)
+                }
+            }
+        }
     };
     if holds {
         cadence::note_post_request(fast, true, response.is_ok());
@@ -246,3 +342,7 @@ pub(super) fn try_handle_connection(
         Err(reply::WriteError::Encode(e)) | Err(reply::WriteError::Io(e)) => Err(e),
     })
 }
+
+#[cfg(test)]
+#[path = "wire_domains_tests.rs"]
+mod tests;

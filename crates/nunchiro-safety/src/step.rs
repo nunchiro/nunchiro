@@ -78,8 +78,8 @@ pub fn decide_step(facts: &StepWitnessFacts<'_>) -> StepDecision {
     }
 }
 
-/// Whether a Lease for `lease` covers `host`: exact ASCII case-insensitive host match (ignoring a
-/// single trailing dot), never a subdomain, and never empty.
+/// Whether a Lease for `lease` covers `host`: exact ASCII case-insensitive host match (ignoring
+/// trailing dots), never a subdomain, and never empty.
 pub fn host_matches_lease(host: &str, lease: Option<&str>) -> bool {
     let host = host.trim_end_matches('.');
     !host.is_empty() && lease.is_some_and(|l| l.trim_end_matches('.').eq_ignore_ascii_case(host))

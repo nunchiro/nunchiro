@@ -97,6 +97,27 @@ fn read_connection_line(stream: &mut UnixStream) -> Result<Option<String>, Strin
     Ok(Some(line))
 }
 
+/// Parses a legacy `Envelope` line and refuses connecting `Nunchiro Hands.app` peers via
+/// `nunchiro_safety::authorize(..., CallerClass::Hands)` before any legacy handler runs.
+fn parse_legacy_envelope(
+    stream: &UnixStream,
+    peer: &std::io::Result<crate::peer::Peer>,
+    line: &str,
+) -> Result<Envelope, String> {
+    if !line.ends_with('\n') {
+        return Err("incomplete or oversized request".into());
+    }
+    let mut env: Envelope = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    if peer.as_ref().map_or(true, |p| {
+        crate::hands::peer_sig::is_hands_helper_peer(stream, p)
+    }) {
+        env.request = nunchiro_safety::authorize(env.request, nunchiro_safety::CallerClass::Hands)
+            .map_err(|e| e.to_string())?
+            .into_request();
+    }
+    Ok(env)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
@@ -121,9 +142,9 @@ fn connection(
     if hands::is_hands_line(&line) {
         return hands::handle_connection(stream, &peer, &line, token, sessions, home);
     }
-    if let Some(res) =
-        wire_domains::try_handle_connection(stream, &peer, &line, token, sessions, home, fast)
-    {
+    if let Some(res) = wire_domains::try_handle_connection(
+        stream, &peer, &line, token, sessions, stopping, quitting, home, fast,
+    ) {
         return res;
     }
     let mut outside = false; // ticket 573 round 3: an outside token's request
@@ -132,10 +153,7 @@ fn connection(
     let mut post_holds = false;
     let mut post_noted = false;
     let response: Response = (|| {
-        if !line.ends_with('\n') {
-            return Err("incomplete or oversized request".into());
-        }
-        let mut env: Envelope = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        let mut env = parse_legacy_envelope(stream, &peer, &line)?;
         outside = env.token.starts_with(crate::tokens::SECRET_PREFIX);
         // v1a-06: network I/O never holds the local session registry.
         let mut owner = token_equal(env.token.as_bytes(), token.as_bytes());

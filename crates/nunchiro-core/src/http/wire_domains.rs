@@ -78,19 +78,17 @@ pub(super) fn try_handle_window_frame(
         }
         Domain::Browser => {
             let frame = serde_json::from_str::<WindowWireFrame<BrowserReq>>(text).ok()?;
-            let response: Response = authorize(frame.request, CallerClass::OwnerWindow)
-                .map_err(|_| "browser verbs run only on the owner socket".to_string())
-                .map(|authed| match authed.into_request() {
-                    BrowserReq::BrowserTaken { space } => {
-                        crate::browser::step::end(home, &space);
-                        Reply::Ack
-                    }
+            let response: Response = match authorize(frame.request, CallerClass::OwnerWindow) {
+                Ok(authed) => match authed.into_request() {
+                    BrowserReq::BrowserTaken { .. } => Err("served before dispatch".into()),
                     BrowserReq::Browser { .. }
                     | BrowserReq::BrowserNext
                     | BrowserReq::BrowserDone { .. } => {
-                        unreachable!("OwnerWindow authorization only permits BrowserTaken")
+                        Err("browser verbs run only on the owner socket".into())
                     }
-                });
+                },
+                Err(_) => Err("browser verbs run only on the owner socket".into()),
+            };
             Some(serde_json::json!({ "id": frame.id, "response": response }))
         }
     }

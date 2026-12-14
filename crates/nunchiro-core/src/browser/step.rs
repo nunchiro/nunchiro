@@ -175,6 +175,11 @@ fn lease(home: &Path, space: &str, host: &str, now: u64) {
     });
 }
 
+#[cfg(test)]
+pub(crate) fn give_lease_for_test(home: &Path, space: &str, host: &str, now: u64) {
+    lease(home, space, host, now);
+}
+
 /// The owner took control of `space`'s page (or closed its seat): its lease and any yes not yet spent end now.
 /// Whether a lease was in force.
 pub fn end(home: &Path, space: &str) -> bool {

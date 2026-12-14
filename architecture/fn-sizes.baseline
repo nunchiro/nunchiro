@@ -2,7 +2,7 @@
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
 871 crates/nunchiro-core/src/http/mod.rs::serve
-802 crates/nunchiro-core/src/server.rs::connection
+799 crates/nunchiro-core/src/server.rs::connection
 800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 681 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 583 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
@@ -70,11 +70,10 @@
 110 crates/nunchiro-core/src/problems.rs::ended
 110 crates/nunchiro-core/src/sandbox/mod.rs::execute
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
-107 crates/nunchiro-core/src/sessions/model_mode.rs::Sessions::advance_switches
+105 crates/nunchiro-core/src/sessions/model_mode.rs::Sessions::advance_switches
 107 crates/nunchiro-core/src/widgets/act.rs::web_act
 104 crates/nunchiro-core/src/tree.rs::Tree::edited
 104 crates/nunchiro/src/board.rs::run
 103 crates/nunchiro-core/src/approval/manifest.rs::parse
 103 crates/nunchiro-core/src/holder/mod.rs::own
 102 crates/nunchiro-core/src/queue/risk.rs::command_risky
-102 crates/nunchiro-core/src/sessions/folders.rs::Sessions::advance_grant

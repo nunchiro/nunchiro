@@ -280,7 +280,7 @@ pub struct Sessions {
     pub(crate) queue: Queue,
     entries: BTreeMap<String, Entry>,
     recovery_warnings: usize,
-    grants: crate::grants::Grants,
+    pub(crate) grants: crate::grants::Grants,
     delivery_inflight: BTreeMap<String, u64>,
     // Ticket 159: per worker, the (state, turn) wakes already sent or dropped (in memory, like `grants`).
     wakes: BTreeMap<String, std::collections::BTreeSet<(wake::Reached, u64)>>,

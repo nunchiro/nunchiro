@@ -162,12 +162,7 @@ impl Broker {
     /// Queues a bridge job and waits up to `wait` for the helper's reply.
     /// Returns `(started, Result)` so callers (Effect State Machine) can distinguish
     /// `NOT_STARTED` (clean refusal) from `MAY_HAVE_RUN` (`Unknown`, hold resource blocked).
-    pub fn run_detailed(
-        &self,
-        op: &str,
-        args: Value,
-        wait: Duration,
-    ) -> (bool, Result<Value, String>) {
+    fn run_detailed(&self, op: &str, args: Value, wait: Duration) -> (bool, Result<Value, String>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
@@ -220,6 +215,11 @@ impl Broker {
     }
 
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
+        if crate::outbox::is_helper_op(op) {
+            return Err(HandsRefusalCode::EffectBlocked.format(&format!(
+                "Layer 1 write op {op:?} requires an owner-approved OutwardPermit via run_outbox_with_permit"
+            )));
+        }
         self.run_detailed(op, args, wait).1
     }
 

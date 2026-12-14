@@ -85,12 +85,29 @@ impl Sessions {
         args_hash: &str,
     ) -> Response {
         self.home_lead_caller(caller)?;
-        let spent = self
+        let now = queue::now_ms();
+        let (outbox_id, approved_hash) = self
             .queue
-            .outbox_spend(&caller.id, tool, args_hash, queue::now_ms())
+            .peek_outbox_approved(&caller.id, tool, args_hash, now)
             .ok_or(
                 "no approved Outbox card of this session has exactly this call: it must not run",
             )?;
+        let permit =
+            nunchiro_safety::outward::decide_outward(&nunchiro_safety::outward::OutwardFacts {
+                tool,
+                command: None,
+                in_home: false,
+                target: nunchiro_safety::outward::OutwardTarget {
+                    sink: nunchiro_safety::outward::OutwardSink::OutboxEmit,
+                    target_id: outbox_id,
+                    payload_fingerprint: args_hash.to_string(),
+                },
+                owner_approved_fingerprint: Some(&approved_hash),
+            })
+            .map_err(|e| e.to_string())?;
+        let spent = self
+            .queue
+            .outbox_spend_with_permit(&caller.id, tool, permit, now)?;
         if let Err(e) = self.queue.keep_outbox_domains(&spent.domains) {
             eprintln!("outbox: recipient domains not kept: {e}");
         }

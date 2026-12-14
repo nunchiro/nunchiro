@@ -684,7 +684,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
         <Overlay kind={overlay} label={overlay === 'settings' ? t('settings.region') : overlay === 'bots' ? t('bots.title') : t('board.region')} head={overlay !== 'settings'} onClose={() => setOverlay(null)}>
           {overlay === 'bots' ? (
             <Suspense fallback={null}>
-              <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} first={botFirst} open={open} onNew={askNewBot} />
+              <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} projects={projectList.map((g) => g.project)} first={botFirst} open={open} onNew={askNewBot} />
             </Suspense>
           ) : overlay === 'settings' ? (
             <Suspense fallback={null}>

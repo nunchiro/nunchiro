@@ -16,6 +16,9 @@ declare module '../index' {
     'assistants.openSchedules': true;
     'assistants.fullShell': true;
     'assistants.fullShellWarn': true;
+    'assistants.legacyConnectors.label': true;
+    'assistants.legacyConnectors.desc': true;
+    'assistants.legacyConnectors.clear': true;
     // Tickets 1032 and 1034 (mockup docs/design/bot-statusbar-1121/index.html part 3). English only (owner 11-21): the
     // other languages show these in English until their one pass before the public release.
     'assistants.defaultName': true;
@@ -50,6 +53,9 @@ export const en = {
   "assistants.openSchedules": "Open Schedules",
   "assistants.fullShell": "Full access, shell included",
   "assistants.fullShellWarn": "In this mode the Outbox card is not enforced: mail text could make it run commands, including sends, without asking.",
+  "assistants.legacyConnectors.label": "Legacy Home connectors switch",
+  "assistants.legacyConnectors.desc": "An older switch is keeping Home connectors off for every Home bot. Clear it to use per-bot grants instead.",
+  "assistants.legacyConnectors.clear": "Clear legacy switch",
   "assistants.defaultName": "Chief",
   "assistants.defaultJob": "Chief of staff. Keep track of what needs me across all my projects.",
   "assistants.setUp": "Set up",
@@ -80,6 +86,9 @@ export const ko = {
   "assistants.openSchedules": "예약 열기",
   "assistants.fullShell": "전체 접근, 셸 포함",
   "assistants.fullShellWarn": "이 모드에서는 보낼 편지함 카드가 강제되지 않습니다. 메일 내용 때문에 보내기를 포함한 명령을 묻지 않고 실행할 수 있습니다.",
+  "assistants.legacyConnectors.label": "이전 홈 커넥터 스위치",
+  "assistants.legacyConnectors.desc": "이전 스위치가 모든 홈 봇의 홈 커넥터를 꺼 두고 있습니다. 봇별 권한을 쓰려면 이 스위치를 해제하세요.",
+  "assistants.legacyConnectors.clear": "이전 스위치 해제",
   "assistants.defaultName": "비서실장",
   "assistants.defaultJob": "비서실장. 모든 프로젝트에서 내 답이 필요한 것을 챙깁니다.",
   "assistants.setUp": "설정하기",
@@ -110,6 +119,9 @@ export const ja = {
   "assistants.openSchedules": "スケジュールを開く",
   "assistants.fullShell": "フルアクセス（シェルを含む）",
   "assistants.fullShellWarn": "このモードでは送信トレイのカードは強制されません。メールの文面によって、送信を含むコマンドを確認なしに実行するおそれがあります。",
+  "assistants.legacyConnectors.label": "以前のホームコネクタ切り替え",
+  "assistants.legacyConnectors.desc": "以前の設定により、すべてのホームボットでホームコネクタが無効になっています。ボットごとの権限を使うには解除してください。",
+  "assistants.legacyConnectors.clear": "以前の設定を解除",
   "assistants.defaultName": "チーフ",
   "assistants.defaultJob": "首席補佐官。すべてのプロジェクトで私の対応が必要なものを把握する。",
   "assistants.setUp": "セットアップ",
@@ -140,6 +152,9 @@ export const zhHans = {
   "assistants.openSchedules": "打开定时任务",
   "assistants.fullShell": "完全访问（含 Shell）",
   "assistants.fullShellWarn": "在此模式下不强制使用发件箱卡片：邮件内容可能让它不经询问就运行命令，包括发送。",
+  "assistants.legacyConnectors.label": "旧版主目录连接器开关",
+  "assistants.legacyConnectors.desc": "一个旧版开关正在为所有主目录机器人关闭连接器。清除它以改用各机器人的独立权限。",
+  "assistants.legacyConnectors.clear": "清除旧开关",
   "assistants.defaultName": "幕僚长",
   "assistants.defaultJob": "幕僚长。跟进我所有项目中需要我处理的事。",
   "assistants.setUp": "设置",
@@ -170,6 +185,9 @@ export const zhHant = {
   "assistants.openSchedules": "開啟排程",
   "assistants.fullShell": "完整存取（含 shell）",
   "assistants.fullShellWarn": "在此模式下不強制使用寄件匣卡片：郵件內容可能讓它不經詢問就執行指令，包括傳送。",
+  "assistants.legacyConnectors.label": "舊版主目錄連接器開關",
+  "assistants.legacyConnectors.desc": "一個舊版開關正在為所有主目錄機器人關閉連接器。清除它以改用各機器人的獨立權限。",
+  "assistants.legacyConnectors.clear": "清除舊開關",
   "assistants.defaultName": "幕僚長",
   "assistants.defaultJob": "幕僚長。追蹤我所有專案中需要我處理的事。",
   "assistants.setUp": "設定",
@@ -200,6 +218,9 @@ export const es = {
   "assistants.openSchedules": "Abrir Programaciones",
   "assistants.fullShell": "Acceso total con shell",
   "assistants.fullShellWarn": "En este modo la tarjeta de la bandeja de salida no se aplica: el texto de un correo podría llevarlo a ejecutar comandos, envíos incluidos, sin preguntar.",
+  "assistants.legacyConnectors.label": "Interruptor heredado de conectores de Inicio",
+  "assistants.legacyConnectors.desc": "Un ajuste anterior mantiene desactivados los conectores de Inicio para todos los bots de Inicio. Límpialo para usar los permisos por bot.",
+  "assistants.legacyConnectors.clear": "Limpiar ajuste heredado",
   "assistants.defaultName": "Jefe",
   "assistants.defaultJob": "Jefe de gabinete. Lleva la cuenta de lo que me necesita en todos mis proyectos.",
   "assistants.setUp": "Configurar",
@@ -230,6 +251,9 @@ export const fr = {
   "assistants.openSchedules": "Ouvrir Planifications",
   "assistants.fullShell": "Accès complet avec le shell",
   "assistants.fullShellWarn": "Dans ce mode, la carte de la boîte d’envoi n’est pas imposée : le texte d’un e-mail pourrait lui faire lancer des commandes, envois compris, sans demander.",
+  "assistants.legacyConnectors.label": "Ancien interrupteur des connecteurs d’Accueil",
+  "assistants.legacyConnectors.desc": "Un ancien réglage maintient les connecteurs d’Accueil désactivés pour tous les bots d’Accueil. Effacez-le pour utiliser les autorisations par bot.",
+  "assistants.legacyConnectors.clear": "Effacer l’ancien réglage",
   "assistants.defaultName": "Chef",
   "assistants.defaultJob": "Chef de cabinet. Suivre ce qui a besoin de moi dans tous mes projets.",
   "assistants.setUp": "Configurer",
@@ -260,6 +284,9 @@ export const pt = {
   "assistants.openSchedules": "Abrir horários",
   "assistants.fullShell": "Acesso total com shell",
   "assistants.fullShellWarn": "Neste modo o cartão da caixa de saída não é imposto: o texto de um e-mail pode levá-lo a executar comandos, envios incluídos, sem perguntar.",
+  "assistants.legacyConnectors.label": "Interruptor antigo dos conectores do Início",
+  "assistants.legacyConnectors.desc": "Uma opção antiga mantém os conectores do Início desligados para todos os bots do Início. Limpe-a para usar as permissões por bot.",
+  "assistants.legacyConnectors.clear": "Limpar opção antiga",
   "assistants.defaultName": "Chefe",
   "assistants.defaultJob": "Chefe de gabinete. Acompanhar o que precisa de mim em todos os meus projetos.",
   "assistants.setUp": "Configurar",

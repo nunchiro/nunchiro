@@ -579,7 +579,7 @@ test('fallback_per_string: an injected ko table with one new key shows Korean th
 test('settings_rows_explain_their_terms_en: the eleven texts the look named', () => {
   const t = makeT('en', 'en-US');
   const rows: [string, RegExp][] = [
-    ['notes.lede', /A bot \(Bots\) reads/],
+    ['notes.lede', /A bot reads/],
     ['settings.alerts.onCap', /strip of cards, one for each agent that waits/],
     ['settings.alerts.signalCap', /^No cards\. The tree only marks/],
     ['settings.appearance.clipboardNote', /^OSC 52 is a code that a terminal program/],

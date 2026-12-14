@@ -5,68 +5,60 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
-import { mateMenu, roster } from './leader-990';
+import { mates, roster } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 const fake = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin', 'claude'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
 const stored = (core: Core) => roster<{ id: string; name: string; job: string; kind: string; project?: string; lead?: boolean; model?: string }>(core); // ticket 1168: the roster as the core keeps it
 const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; label: string; project: string; kind: string; teammate?: string }[];
-async function openTeam(app: Page) {
+async function openBots(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
   await expect(app.locator('.settings .phd h1')).toHaveText('Team');
-  return app.locator('.spage > .sbody');
+  await app.locator('.settings [data-open-bots]').click();
+  const bots = app.getByRole('dialog', { name: 'Bots' });
+  await expect(bots.locator('[data-bots]')).toBeVisible();
+  return bots;
 }
 
-test('lead_in_team_page (990 c1): "Leads this place" saves a lead, its row wears a Lead tag, Open goes through team_open and finds the same seat again', async ({ app, core }) => {
+test('lead_in_team_page (990 c1): "Leads this place" saves a lead on its Bot page, wears a Lead seat badge, Open chat goes through team_open and finds the same seat again', async ({ app, core }) => {
   fake(core);
   const project = core.project('demo');
   core.shell(project, 'alpha');
+  mates(core, [{ id: 'mate-main', name: 'Main', job: 'Runs this project.', project }]);
   await openWindow(app);
-  const body = await openTeam(app);
-  await body.getByRole('button', { name: 'Add teammate', exact: true }).click();
-  const form = body.getByRole('group', { name: 'Teammate', exact: true });
-  await form.getByLabel('Name', { exact: true }).fill('Main');
-  await form.getByLabel('Job', { exact: true }).fill('Runs this project.');
-  await form.getByRole('combobox', { name: 'Works in', exact: true }).selectOption({ label: 'demo' });
-  // Ticket 993: the box is under Advanced, and what a lead is sits behind its "i".
-  await expect(form.getByRole('checkbox', { name: 'Leads this place', exact: true })).toBeHidden();
-  await form.locator('details.team-adv > summary').click();
-  await expect(form.getByRole('button', { name: 'About Leads this place', exact: true })).toHaveAccessibleDescription(/Each place has one lead/);
-  await form.getByRole('checkbox', { name: 'Leads this place', exact: true }).check();
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(form).toHaveCount(0);
+  const bots = await openBots(app);
+  await bots.locator('[data-bot="mate-main"]').click();
+  const page = bots.locator('[data-bot-page="mate-main"]');
+  await expect(page.getByRole('button', { name: 'About Leads this place', exact: true })).toHaveAccessibleDescription(/Each place has one lead/);
+  await page.getByRole('checkbox', { name: 'Leads this place', exact: true }).check();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => stored(core)[0]).toMatchObject({ name: 'Main', project, lead: true });
+  await expect(page.locator('[data-seat="lead"]')).toContainText('Lead');
+
+  // Unchecking saves a bot that leads nothing, and the seat badge goes.
+  await page.getByRole('checkbox', { name: 'Leads this place', exact: true }).uncheck();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => stored(core)[0].lead).toBeUndefined();
+  await expect(page.locator('[data-seat="lead"]')).toHaveCount(0);
+
+  await page.getByRole('checkbox', { name: 'Leads this place', exact: true }).check();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('[data-seat="lead"]')).toContainText('Lead');
   const [mate] = stored(core);
-  expect(mate).toMatchObject({ name: 'Main', project, lead: true });
-  const row = body.locator(`[data-row="team:${mate.id}"]`);
-  await expect(row.locator('[data-lead]')).toHaveText('Lead');
 
-  // Edit shows the box checked; unchecking saves a teammate that leads nothing, and the tag goes.
-  await mateMenu(body, 'Main', 'Edit');
-  await expect(form.locator('details.team-adv')).toHaveAttribute('open', ''); // a lead: Advanced starts open
-  await expect(form.getByRole('checkbox', { name: 'Leads this place', exact: true })).toBeChecked();
-  await form.getByRole('checkbox', { name: 'Leads this place', exact: true }).uncheck();
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(form).toHaveCount(0); // the form stands in the row's place (7cede629c): the row is back once the core saved
-  await expect(row.locator('[data-lead]')).toHaveCount(0);
-  expect(stored(core)[0].lead).toBeUndefined();
-  await mateMenu(body, 'Main', 'Edit');
-  await form.locator('details.team-adv > summary').click();
-  await form.getByRole('checkbox', { name: 'Leads this place', exact: true }).check();
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(row.locator('[data-lead]')).toHaveText('Lead');
-
-  // Open: the core starts the seat, marked with the teammate; Settings closes on its tab. A second Open shows the same seat.
-  await row.getByRole('button', { name: 'Open Main', exact: true }).click();
-  await expect(app.locator('.settings')).toHaveCount(0);
+  // Open chat: the core starts the seat, marked with the bot; Bots closes on its tab. A second Open chat shows the same seat.
+  await page.locator('[data-bot-chat]').click();
+  await expect(bots).toHaveCount(0);
   await expect.poll(() => sessions(core).filter((s) => s.teammate === mate.id).length).toBe(1);
   const seat = sessions(core).find((s) => s.teammate === mate.id)!;
   expect(seat).toMatchObject({ label: 'Main', kind: 'claude', project });
   await expect(app.locator(`.tab[data-tab="${seat.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  const again = await openTeam(app);
-  await again.getByRole('button', { name: 'Open Main', exact: true }).click();
-  await expect(app.locator('.settings')).toHaveCount(0);
+  const again = await openBots(app);
+  await again.locator('[data-bot="mate-main"]').click();
+  await again.locator('[data-bot-chat]').click();
+  await expect(again).toHaveCount(0);
   await expect(app.locator(`.tab[data-tab="${seat.id}"]`)).toHaveAttribute('aria-selected', 'true');
   expect(sessions(core).filter((s) => s.teammate === mate.id)).toHaveLength(1);
 });
@@ -193,7 +185,7 @@ test('add_leader_name_taken_says_so_by_the_name', async ({ app, core }) => {
   const dialog = app.getByRole('dialog', { name: 'Add a leader to demo' });
   await dialog.getByRole('button', { name: 'Add and open', exact: true }).click();
   const name = dialog.getByLabel('Name', { exact: true });
-  await expect(dialog).toContainText('There is already a teammate named Lead here. Pick another name.');
+  await expect(dialog).toContainText('There is already a bot named Lead here. Pick another name.');
   await expect(dialog).not.toContainText('A value you gave is not allowed here');
   await expect(name).toHaveAttribute('aria-invalid', 'true');
 });

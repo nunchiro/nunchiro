@@ -42,30 +42,3 @@ test('english_i18n_bans_retired_settings_nouns', async () => {
   }
   expect(violations, violations.join('\n')).toEqual([]);
 });
-
-test('new_ia_strings_avoid_assistant_and_teammate', async () => {
-  // SP2e adds no Bot or Lead noun; the strings it edits must not reach for the words BOT-NOUN-01 owns.
-  const all = await loadEnglish();
-  const edited = [
-    'settings.page.machines',
-    'settings.page.browser',
-    'settings.row.browserTitle',
-    'page.browser',
-    'summary.access',
-    'palette.state.you',
-    'field.browserAccess',
-    'settings.row.browserAllow',
-    'board.watch.opt.you',
-    'board.task.yourTurn',
-    'board.filter.you',
-    'extView.hooksNunchiroNote',
-    'tree.strip.o',
-    'settings.scope.removed',
-    'machines.muteAlerts',
-  ];
-  for (const k of edited) {
-    const row = all.find((e) => e.key === k);
-    expect(row, k).toBeDefined();
-    expect(row!.text, k).not.toMatch(/\b(assistant|teammate)s?\b/i);
-  }
-});

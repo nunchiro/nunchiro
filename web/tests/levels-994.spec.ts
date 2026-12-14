@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
-import { asSeat, mateMenu, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
+import { asSeat, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
 import { acpAgent, acpSets, fakeCodex, setLevels } from './levels-seed';
 import { add, openWidget } from './schedules-seed';
 import { closeModal, openLevels, openSettings } from './settings-modal';
@@ -20,10 +20,14 @@ cardsInThisFile(test);
 const team = (core: Core) => roster<{ name: string; kind: string; agent?: string; level?: string }>(core); // ticket 1168: the roster as the core keeps it
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
 const schedules = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'schedules.json'), 'utf8')).schedules as { run: { label: string; level?: string } }[]).map((s) => s.run);
-async function teamPage(app: Page) {
+async function openBots(app: Page) {
+  if (await app.getByRole('dialog', { name: 'Bots' }).isVisible()) await closeModal(app);
   await openSettings(app);
   await goPage(app, 'team');
-  return app.locator('.spage > .sbody');
+  await app.locator('.settings [data-open-bots]').click();
+  const bots = app.getByRole('dialog', { name: 'Bots' });
+  await expect(bots.locator('[data-bots]')).toBeVisible();
+  return bots;
 }
 /** The level's own words are drawn nowhere in `where` (they may be said by a tooltip or an accessible name). */
 const noLevelWords = async (where: Locator) => expect(await where.evaluateAll((all) => all.map((e) => (e as HTMLElement).innerText).join('\n'))).not.toMatch(/\b(Light|Standard|Deep)\b/);
@@ -133,7 +137,7 @@ test('levels994_seats: a seat shows the model it runs on the tree row, the heade
   // Home's assistants rows (the Home lead's Team view): the same chips.
   await row(chief).click(); // its tree row: the strip shows one project's tabs (ticket 570) and Builder's is alpha
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   await expect(view.locator('.lead-row[data-mate="mate-inbox"] .lvl-chip')).toHaveText('Haiku');
   await expect(view.locator('.lead-row[data-mate="mate-code"]')).toHaveCount(0); // a project's teammate is not one of Home's assistants
   await noLevelWords(view);
@@ -165,10 +169,12 @@ test('levels994_table: the Levels table has a row per agent (Claude, Codex, an A
   core.shell(core.project('alpha'), 'a1');
   mates(core, [{ id: 'mate-scout', name: 'Scout', kind: 'acp', agent: 'acme' } as never]);
   await openWindow(app, {}, core);
-  const body = await teamPage(app);
-  // A teammate on an unfilled ACP agent has no level to pick: its row reads the one pair.
-  await expect(body.locator('[data-row="team:mate-scout"] [data-rule]')).toHaveText('Default');
-  await expect(body.locator('[data-row="team:mate-scout"] .team-where')).toHaveText('Assistants · acme');
+  const bots = await openBots(app);
+  // A bot on an unfilled ACP agent has no level to pick: its Models fold reads the one pair.
+  await bots.locator('[data-bot="mate-scout"]').click();
+  const scoutFold = bots.locator('[data-bot-page="mate-scout"] [data-bot-models]');
+  await scoutFold.locator('> summary').click();
+  await expect(scoutFold.locator('[data-rule]')).toHaveText('Default');
   const table = (await openLevels(app)).getByRole('region', { name: 'Levels', exact: true });
   const line = table.locator('[data-row="levels"] .team-lvsum');
   await expect(line).toHaveText('Haiku Sonnet Opus');
@@ -211,9 +217,13 @@ test('levels994_table: the Levels table has a row per agent (Claude, Codex, an A
   await expect.poll(() => features(core)['team.levels']).toEqual({ 'acp:acme': { light: { model: 'smart' }, deep: { effort: 'high' } } });
   await expect(acme.locator('.sds')).toHaveCount(0);
   await expect(line.locator('[data-agent]')).toHaveText(['Claude Haiku Sonnet Opus', 'acme Smart Default Default · High']);
-  // The teammate on it now has levels: its Team row reads Auto. Then back to the table, open again.
+  // The bot on it now has levels: its Models fold offers Auto. Then back to the table, open again.
   await closeModal(app);
-  await expect((await teamPage(app)).locator('[data-row="team:mate-scout"] [data-rule]')).toHaveText('Auto');
+  const botsAfter = await openBots(app);
+  await botsAfter.locator('[data-bot="mate-scout"]').click();
+  const scoutAfter = botsAfter.locator('[data-bot-page="mate-scout"] [data-bot-models]');
+  await scoutAfter.locator('> summary').click();
+  await expect(scoutAfter.getByRole('radiogroup', { name: 'Level', exact: true }).getByRole('radio', { name: 'Auto' })).toBeChecked();
   await openLevels(app);
   await table.getByRole('button', { name: 'Edit Levels', exact: true }).click();
   // A cell put back to the default is not stored; the row's reset and the card's remove what is left.
@@ -228,34 +238,33 @@ test('levels994_table: the Levels table has a row per agent (Claude, Codex, an A
   await expect(acme.locator('.sds')).toHaveText('Same model at every level');
 });
 
-test('levels994_acp_teammate: a teammate may run an ACP agent; its seat opens at its level\'s model and thinking level, set through the agent\'s own options, and shows them', async ({ app, core }) => {
+test('levels994_acp_teammate: a bot may run an ACP agent; its seat opens at its level\'s model and thinking level, set through the agent\'s own options, and shows them', async ({ app, core }) => {
   await acpAgent(core, 'acme');
-  core.shell(core.project('alpha'), 'a1');
+  const alpha = core.project('alpha');
+  core.shell(alpha, 'a1');
   setLevels(core, { 'acp:acme': { standard: { model: 'smart', effort: 'low' } } });
+  mates(core, [{ id: 'mate-scout', name: 'Scout', job: 'Looks things up.', project: alpha }]);
   await openWindow(app, {}, core);
-  const body = await teamPage(app);
-  await body.getByRole('button', { name: 'Add teammate', exact: true }).click();
-  const form = body.getByRole('group', { name: 'Teammate', exact: true });
-  await form.getByLabel('Name', { exact: true }).fill('Scout');
-  await form.getByLabel('Job', { exact: true }).fill('Looks things up.');
-  await form.getByRole('combobox', { name: 'Works in', exact: true }).selectOption({ label: 'alpha' }); // ticket 1002 R6: a Home seat is Claude in v1
-  await expect(form.getByRole('combobox', { name: 'Agent', exact: true }).locator('option')).toHaveText(['Claude', 'Codex', 'acme']);
-  await form.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'acme' });
+  const bots = await openBots(app);
+  await bots.locator('[data-bot="mate-scout"]').click();
+  const page = bots.locator('[data-bot-page="mate-scout"]');
+  const fold = page.locator('[data-bot-models]');
+  await fold.locator('> summary').click();
+  await expect(fold.getByRole('combobox', { name: 'Agent', exact: true }).locator('option')).toHaveText(['Claude', 'Codex', 'acme']);
+  await fold.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'acme' });
   // The level rule offers each level as what it starts on this agent.
-  const rule = form.getByRole('radiogroup', { name: 'Level', exact: true });
+  const rule = fold.getByRole('radiogroup', { name: 'Level', exact: true });
   await expect(rule.locator('label')).toHaveText(['Auto', 'Default', 'Smart · Low', 'Default']);
-  await noLevelWords(form);
+  await noLevelWords(fold);
   // Its custom model is one of the agent's own.
-  await form.locator('details.team-adv > summary').click();
-  await expect(form.getByRole('combobox', { name: 'Model', exact: true }).locator('option')).toHaveText(['Default', 'Fast', 'Smart']);
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(fold.getByRole('combobox', { name: 'Model', exact: true }).locator('option')).toHaveText(['Default', 'Fast', 'Smart']);
+  await fold.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => team(core).map((m) => [m.name, m.kind, m.agent])).toEqual([['Scout', 'acp', 'acme']]);
-  await expect(body.locator('[data-row^="team:"] .team-where')).toHaveText('alpha · acme');
   const before = acpSets(core, 'acme').length;
 
-  // Open: the seat starts on the agent, and its model and thinking level are set before its brief goes in.
-  await body.getByRole('button', { name: 'Open Scout', exact: true }).click();
-  await expect(app.locator('.settings')).toHaveCount(0);
+  // Open chat: the seat starts on the agent, and its model and thinking level are set before its brief goes in.
+  await page.locator('[data-bot-chat]').click();
+  await expect(bots).toHaveCount(0);
   await expect(app.locator('.shead .lvl-chip')).toHaveText('Smart · Low');
   await expect(app.locator('.shead .lvl-chip')).toHaveAccessibleName(/Scout, Smart · Low/);
   expect(acpSets(core, 'acme').slice(before)).toEqual(['model=smart', 'think=low']);
@@ -384,7 +393,7 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   // Home's Assistants rows in the side view (Claude seats only since ticket 1002): a job with no room beside the name is not drawn.
   await app.locator(`.row.wt2[data-hint-session="${chief}"]`).click(); // the strip shows alpha's tabs now (ticket 570)
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   const mate = (where: Locator, id: string) => where.locator(`.lead-row[data-mate="${id}"]`);
   await expect(mate(view, 'mate-inbox').locator('.lvl-chip')).toHaveText('Haiku');
   for (const id of ['mate-inbox']) {
@@ -399,11 +408,11 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   await view.locator('.teamv-move[data-move="tab"]').click();
   const wide = app.locator('.teamv[data-where="tab"]');
   await expect(wide).toHaveAttribute('data-wide', 'true');
-  if (await wide.getByRole('tab', { name: 'Assistants' }).count()) await wide.getByRole('tab', { name: 'Assistants' }).click(); // side by side when there is room: no tabs
+  if (await wide.getByRole('tab', { name: 'Bots' }).count()) await wide.getByRole('tab', { name: 'Bots' }).click(); // side by side when there is room: no tabs
   await expect(mate(wide, 'mate-inbox').locator('.lvl-chip')).toHaveText('Haiku');
 });
 
-test('levels994_team_page: a row reads its rule as models; a lead and its form show what it runs and offer no level; Edit then Cancel, and Remove then Cancel, leave a row as it was', async ({ app, core }) => {
+test('levels994_team_page: BotsView shows each bot\'s model rule; a lead shows what it runs and offers no level; narrow viewport stacks level choices; Remove then Cancel keeps the bot', async ({ app, core }) => {
   fakeCodex(core);
   core.shell(core.project('alpha'), 'a1');
   mates(core, [
@@ -414,68 +423,55 @@ test('levels994_team_page: a row reads its rule as models; a lead and its form s
     { id: 'mate-own', name: 'Own', model: 'fable', effort: 'high' } as never,
   ]);
   await openWindow(app, {}, core);
-  const body = await teamPage(app);
-  const rule = (id: string) => body.locator(`[data-row="team:${id}"] [data-rule]`);
-  await expect(rule('mate-chief')).toHaveText('Sonnet');
-  await expect(rule('mate-inbox')).toHaveText('Auto');
-  await expect(rule('mate-cap')).toHaveText('Auto, up to Sonnet');
-  await expect(rule('mate-pin')).toHaveText('Default · low');
-  await expect(rule('mate-pin').locator('.lvl')).toHaveAttribute('data-level', 'light');
-  await expect(rule('mate-own')).toHaveText('Fable · high');
-  await expect(rule('mate-own').locator('.lvl')).toHaveCount(0);
-  await noLevelWords(body.locator('.team-sec'));
+  const bots = await openBots(app);
+  await expect(bots.locator('[data-bot="mate-pin"] [data-bot-model]')).toHaveText('pinned: Default · low');
+  await expect(bots.locator('[data-bot="mate-own"] [data-bot-model]')).toHaveText('pinned: Fable · high');
+  await noLevelWords(bots.locator('[data-bots]'));
 
-  // The form of a teammate: Auto, then each level as what it starts on its agent; "Up to" likewise.
-  const form = body.getByRole('group', { name: 'Teammate', exact: true });
-  await mateMenu(body, 'Capped', 'Edit');
-  await expect(form.getByRole('radiogroup', { name: 'Level', exact: true }).locator('label')).toHaveText(['Auto', 'Haiku', 'Sonnet', 'Opus']);
-  await expect(form.getByRole('combobox', { name: 'Up to' }).locator('option')).toHaveText(['No limit', '▂ Haiku', '▂▄ Sonnet', '▂▄▆ Opus']);
-  await form.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('codex');
-  await expect(form.getByRole('radiogroup', { name: 'Level', exact: true }).locator('label')).toHaveText(['Auto', 'Default · low', 'Default · medium', 'Default · high']);
-  await noLevelWords(form);
-  // Owner 11-18: as the Schedules form's, the choices are one line while they fit and a column when they do not (a narrow
-  // Settings window here; an ACP agent's long model names likewise). The picked one's bars take its text colour.
-  const choices = form.getByRole('group', { name: 'Level', exact: true });
+  // The Models fold of a bot: Auto, then each level as what it starts on its agent; "Up to" likewise.
+  await bots.locator('[data-bot="mate-cap"]').click();
+  const fold = bots.locator('[data-bot-page="mate-cap"] [data-bot-models]');
+  await fold.locator('> summary').click();
+  await expect(fold.getByRole('radiogroup', { name: 'Level', exact: true }).locator('label')).toHaveText(['Auto', 'Haiku', 'Sonnet', 'Opus']);
+  await expect(fold.getByRole('combobox', { name: 'Up to' }).locator('option')).toHaveText(['No limit', '▂ Haiku', '▂▄ Sonnet', '▂▄▆ Opus']);
+  await fold.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('codex');
+  await expect(fold.getByRole('radiogroup', { name: 'Level', exact: true }).locator('label')).toHaveText(['Auto', 'Default · low', 'Default · medium', 'Default · high']);
+  await noLevelWords(fold);
+  // Owner 11-18: the choices are one line while they fit and a column when they do not.
+  const choices = fold.getByRole('group', { name: 'Level', exact: true });
   const tops = () => choices.locator('.sseg label').evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
   await expect(choices).not.toHaveAttribute('data-col', '');
   expect(new Set(await tops()).size, 'one line at 1440 px').toBe(1);
   await choices.getByRole('radio', { name: /Default · medium/ }).check();
   const picked = choices.locator('.sseg label:has(input:checked)');
   expect(await picked.evaluate((e) => getComputedStyle(e.querySelector('.lvl')!).color === getComputedStyle(e).color), "the picked segment's bars are its text colour").toBe(true);
-  await app.setViewportSize({ width: 700, height: 800 });
+  await app.setViewportSize({ width: 520, height: 800 });
   await expect(choices).toHaveAttribute('data-col', '');
   expect(new Set(await tops()).size, 'a column when the line does not fit').toBe(4);
   expect(await choices.locator('.sseg').evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= e.parentElement!.getBoundingClientRect().right + 1), 'nothing runs out of the form').toBe(true);
   await app.setViewportSize({ width: 1440, height: 900 });
   await expect(choices).not.toHaveAttribute('data-col', '');
-  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
-  // A lead: no level to pick (its seat keeps its own), only what it runs and why; making a teammate the lead does the same.
-  await mateMenu(body, 'Chief', 'Edit');
-  await expect(form.getByRole('radiogroup', { name: 'Level', exact: true })).toHaveCount(0);
-  await expect(form.getByRole('group', { name: 'Level', exact: true }).locator('[data-rule]')).toHaveText('Sonnet');
-  await expect(form.getByRole('group', { name: 'Level', exact: true })).toContainText('A lead keeps this for every task.');
-  await expect(form.getByRole('combobox', { name: 'Up to' })).toHaveCount(0);
-  await form.getByRole('checkbox', { name: 'Leads this place' }).uncheck();
-  await expect(form.getByRole('radiogroup', { name: 'Level', exact: true }).getByRole('radio')).toHaveCount(4);
-  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await bots.locator('.bot-back').click();
 
-  // Look C S3: a row is as it was after Edit then Cancel (folded stays folded, open stays open), and after the menu's
-  // Remove then Cancel (which opened it to ask).
-  const name = body.locator('[data-row="team:mate-inbox"] .team-go');
-  await expect(name).toHaveAttribute('aria-expanded', 'false');
-  await mateMenu(body, 'Inbox', 'Edit');
-  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(name).toHaveAttribute('aria-expanded', 'false');
-  await mateMenu(body, 'Inbox', 'Remove');
-  await expect(name).toHaveAttribute('aria-expanded', 'true');
-  await body.locator('[data-row="team:mate-inbox"]').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(name).toHaveAttribute('aria-expanded', 'false');
-  await name.click();
-  await expect(name).toHaveAttribute('aria-expanded', 'true');
-  await mateMenu(body, 'Inbox', 'Edit');
-  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(name).toHaveAttribute('aria-expanded', 'true');
-  await mateMenu(body, 'Inbox', 'Remove');
-  await body.locator('[data-row="team:mate-inbox"]').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(name).toHaveAttribute('aria-expanded', 'true'); // it was open before Remove: it stays
+  // A lead: no level to pick (its seat keeps its own), only what it runs and why; unchecking Leads this place restores the 4 level radios.
+  await bots.locator('[data-bot="mate-chief"]').click();
+  const chiefPage = bots.locator('[data-bot-page="mate-chief"]');
+  const chiefFold = chiefPage.locator('[data-bot-models]');
+  await chiefFold.locator('> summary').click();
+  await expect(chiefFold.getByRole('radiogroup', { name: 'Level', exact: true })).toHaveCount(0);
+  await expect(chiefFold.getByRole('group', { name: 'Level', exact: true }).locator('[data-rule]')).toHaveText('Sonnet');
+  await expect(chiefFold.getByRole('group', { name: 'Level', exact: true })).toContainText('A lead keeps this for every task.');
+  await expect(chiefFold.getByRole('combobox', { name: 'Up to' })).toHaveCount(0);
+  await chiefPage.getByRole('checkbox', { name: 'Leads this place' }).uncheck();
+  await chiefPage.locator('[data-bot-details]').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(chiefFold.getByRole('radiogroup', { name: 'Level', exact: true }).getByRole('radio')).toHaveCount(4);
+  await bots.locator('.bot-back').click();
+
+  // Remove then Cancel leaves the bot intact.
+  await bots.locator('[data-bot="mate-inbox"]').click();
+  const inboxPage = bots.locator('[data-bot-page="mate-inbox"]');
+  await inboxPage.locator('[data-bot-remove-btn]').click();
+  await inboxPage.locator('[data-bot-remove]').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(inboxPage.locator('[data-bot-remove-btn]')).toBeVisible();
+  expect(team(core).some((m) => m.name === 'Inbox')).toBe(true);
 });

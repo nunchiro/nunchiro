@@ -1135,9 +1135,18 @@ fn tray_menu_names_the_waiting_count_and_leads_to_it() {
         ("Show 12 waiting items".to_string(), true)
     );
     assert_eq!(menu_act("waiting"), Some(MenuAct::Waiting));
+    assert_eq!(menu_act("restart_core"), Some(MenuAct::RestartCore));
     assert!(WAITING_SCRIPT.contains("'nunchiro:waiting'"));
     let source = include_str!("main.rs");
-    assert!(source.contains(concat!("&[&waiting, &sep, &open, ", "&quit_all]")));
+    let flat: String = source.split_whitespace().collect();
+    assert!(flat.contains(
+        r#"MenuItem::with_id(app,"restart_core","RestartBackgroundService",true,None::<&str>,)"#
+    ));
+    assert!(source.contains(concat!(
+        "&[&waiting, &sep, &open, &restart_core, ",
+        "&quit_all]"
+    )));
+    assert!(source.contains("Some(MenuAct::RestartCore) => core_restart::restart_core(app)"));
     assert!(source.contains(concat!("item.0.set_text(", "text)")));
 }
 
@@ -1674,4 +1683,156 @@ fn traffic_light_position_centers_in_titlebar() {
         title_block.contains("height: 36px;"),
         "expected .title height to stay 36px in lockstep with TITLEBAR_HEIGHT"
     );
+}
+
+#[test]
+fn tray_restart_runs_serve_restart_serialized_and_hands_boot_after_releasing_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
+
+    let _state = PROCESS_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = std::env::temp_dir().join(format!("nunchiro-tray-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let (cli, asked, seen_home) = (
+        dir.join("nunchiro"),
+        dir.join("asked"),
+        dir.join("seen_home"),
+    );
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '%s' \"$NUNCHIRO_HOME\" > '{}'\n",
+        asked.display(),
+        seen_home.display(),
+    );
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Safety: `PROCESS_STATE` is held across the env mutation and child execution.
+    unsafe { std::env::set_var("NUNCHIRO_BIN", &cli) };
+    FOREIGN_RUN.store(false, Ordering::Relaxed);
+    CORE_KEPT.store(true, Ordering::Relaxed);
+
+    // Hold `core_start_turn()` first to prove `restart_core_at` serializes behind `ensure_core()`.
+    let turn = super::core_start_turn();
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let (started_tx, started_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let home_bg = home.clone();
+    let cli_bg = cli.clone();
+    let logged_bg = logged.clone();
+    let worker = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let mut handoff_saw_unlocked = false;
+        let res = crate::core_restart::restart_core_at(
+            &Ok(home_bg),
+            Some(&cli_bg),
+            |line| logged_bg.lock().unwrap().push(line.to_string()),
+            || {
+                handoff_saw_unlocked = super::CORE_START.try_lock().is_ok();
+            },
+        );
+        done_tx.send((res, handoff_saw_unlocked)).unwrap();
+    });
+
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        done_rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        "restart_core_at must wait for core_start_turn()"
+    );
+    drop(turn);
+
+    let (res, handoff_saw_unlocked) = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
+    unsafe { std::env::remove_var("NUNCHIRO_BIN") };
+
+    res.unwrap();
+    assert!(
+        handoff_saw_unlocked,
+        "core_start_turn() must be released before hand_boot runs"
+    );
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "serve restart\n");
+    assert_eq!(
+        std::fs::read_to_string(&seen_home).unwrap(),
+        home.to_string_lossy()
+    );
+    assert!(!CORE_KEPT.load(Ordering::Relaxed));
+    assert!(logged.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tray_restart_logs_redacted_error_and_refuses_foreign_core() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Mutex, atomic::Ordering};
+
+    let _state = PROCESS_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir =
+        std::env::temp_dir().join(format!("nunchiro-tray-restart-err-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, other) = (dir.join("home"), dir.join("other"));
+    std::fs::create_dir_all(&home).unwrap();
+    let (cli, asked) = (dir.join("nunchiro"), dir.join("asked"));
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\necho 'restart failed: token=s3cr3t-tok' >&2\nexit 1\n",
+        asked.display()
+    );
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(&other, "").unwrap();
+    std::fs::write(
+        home.join("core.start.json"),
+        json!({"exe": other}).to_string(),
+    )
+    .unwrap();
+
+    // Safety: `PROCESS_STATE` is held across the env mutation and child execution.
+    unsafe { std::env::set_var("NUNCHIRO_BIN", &cli) };
+    FOREIGN_RUN.store(false, Ordering::Relaxed);
+    let at = Ok(home.clone());
+
+    // Failure path: stderr is logged redacted and post-restart handoff still runs to resync/recover the window.
+    let logged = Mutex::new(Vec::new());
+    let mut after_ran = false;
+    let err = crate::core_restart::restart_core_at(
+        &at,
+        Some(&cli),
+        |line| logged.lock().unwrap().push(line.to_string()),
+        || after_ran = true,
+    )
+    .unwrap_err();
+    assert!(err.contains("nunchiro serve restart failed"), "{err}");
+    assert!(after_ran, "post-restart boot handoff should still run");
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "serve restart\n");
+    {
+        let lines = logged.lock().unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("token=[redacted]"), "{lines:?}");
+        assert!(!lines[0].contains("s3cr3t-tok"), "{lines:?}");
+    }
+
+    // Refusal paths: missing own CLI, prior FOREIGN_RUN, or foreign core listening must never run `serve restart`.
+    std::fs::remove_file(&asked).unwrap();
+    let run_refused = |own: Option<&std::path::Path>| {
+        let mut called = false;
+        let mut log_count = 0;
+        let res =
+            crate::core_restart::restart_core_at(&at, own, |_| log_count += 1, || called = true);
+        (res.is_err(), called, log_count)
+    };
+    assert_eq!(run_refused(None), (true, false, 1));
+    FOREIGN_RUN.store(true, Ordering::Relaxed);
+    assert_eq!(run_refused(Some(&cli)), (true, false, 1));
+    FOREIGN_RUN.store(false, Ordering::Relaxed);
+    let _core = std::os::unix::net::UnixListener::bind(home.join("core.sock")).unwrap();
+    assert_eq!(run_refused(Some(&cli)), (true, false, 1));
+    assert!(!asked.exists(), "refused restart must not invoke the CLI");
+
+    unsafe { std::env::remove_var("NUNCHIRO_BIN") };
+    FOREIGN_RUN.store(false, Ordering::Relaxed);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

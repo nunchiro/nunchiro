@@ -329,11 +329,11 @@ fn run_canary_attempt(
     marker: &Path,
 ) -> (bool, bool) {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     let _ = fs::remove_file(marker);
-    let mut cmd = Command::new(cmd_path);
+    let mut cmd = crate::process::command(cmd_path);
     cmd.args(base_args)
         .args(extra_args)
         .current_dir(sandbox)

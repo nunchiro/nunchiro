@@ -221,10 +221,10 @@ designated_requirement_stable_across_rebuilds() {
   printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' 'CN=Nunchiro DR Test' '[ext]' \
     'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' > "$t/c.cnf"
   /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$t/k.pem" -out "$t/c.pem" -days 1 -config "$t/c.cnf" 2>/dev/null || { fail "openssl failed"; done_case; return; }
-  sha1=$(/usr/bin/openssl x509 -in "$t/c.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
-  /usr/bin/security import "$t/k.pem" -k "$kc" -t priv -T /usr/bin/codesign >/dev/null 2>&1 || { fail "key import failed"; done_case; return; }
-  /usr/bin/security import "$t/c.pem" -k "$kc" >/dev/null 2>&1 || { fail "cert import failed"; done_case; return; }
-  /usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "testpass" "$kc" >/dev/null 2>&1 || { fail "partition list failed"; done_case; return; }
+  sha1=$(/usr/bin/openssl x509 -in "$t/c.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'a-f' 'A-F')
+  /usr/bin/openssl pkcs12 -export -inkey "$t/k.pem" -in "$t/c.pem" -out "$t/id.p12" -passout pass:testpass >/dev/null 2>&1 || { fail "pkcs12 export failed"; done_case; return; }
+  /usr/bin/security import "$t/id.p12" -k "$kc" -P "testpass" -T /usr/bin/codesign -T /usr/bin/security >/dev/null 2>&1 || { fail "pkcs12 import failed"; done_case; return; }
+  /usr/bin/security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "testpass" "$kc" >/dev/null 2>&1 || { fail "partition list failed"; done_case; return; }
 
   make_and_sign() {
     b=$1
@@ -242,13 +242,13 @@ designated_requirement_stable_across_rebuilds() {
 PLIST
     printf 'int main(void){return %s;}\n' "$msg" > "$t/main.c"
     /usr/bin/clang "$t/main.c" -o "$b/Contents/MacOS/helper" || return 1
-    /usr/bin/codesign --force --options runtime --keychain "$kc" -s "$sha1" "$b/Contents/MacOS/helper" >/dev/null 2>&1 || return 1
-    /usr/bin/codesign --force --options runtime --keychain "$kc" -s "$sha1" "$b" >/dev/null 2>&1 || return 1
+    /usr/bin/codesign --force --options runtime --keychain "$kc" -s "$sha1" "$b/Contents/MacOS/helper" 2>"$t/sign.err" || return 1
+    /usr/bin/codesign --force --options runtime --keychain "$kc" -s "$sha1" "$b" 2>"$t/sign.err" || return 1
     /usr/bin/codesign -d -r - "$b" 2>&1 | grep '^designated =>'
   }
 
-  dr1=$(make_and_sign "$t/Build1.app" 0) || { fail "build 1 sign failed"; done_case; return; }
-  dr2=$(make_and_sign "$t/Build2.app" 1) || { fail "build 2 sign failed"; done_case; return; }
+  dr1=$(make_and_sign "$t/Build1.app" 0) || { fail "build 1 sign failed: $(cat "$t/sign.err" 2>/dev/null)"; done_case; return; }
+  dr2=$(make_and_sign "$t/Build2.app" 1) || { fail "build 2 sign failed: $(cat "$t/sign.err" 2>/dev/null)"; done_case; return; }
   [ -n "$dr1" ] || fail "empty DR on build 1"
   [ "$dr1" = "$dr2" ] || fail "DR drifted across rebuilds: [$dr1] != [$dr2]"
   done_case

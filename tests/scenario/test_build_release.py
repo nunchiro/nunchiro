@@ -101,6 +101,24 @@ class Fixture:
         os.makedirs(os.path.join(self.repo, "scripts"))
         for f in ("build-release.sh", "supply-chain.sh"):
             shutil.copy(os.path.join(ROOT, "scripts", f), os.path.join(self.repo, "scripts", f))
+        os.makedirs(os.path.join(self.repo, "helper"), exist_ok=True)
+        shutil.copy(os.path.join(ROOT, "helper", "Hands.entitlements"), os.path.join(self.repo, "helper", "Hands.entitlements"))
+        put(os.path.join(self.repo, "helper", "build-helper.sh"), """#!/bin/sh
+set -eu
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+b="$out/Nunchiro Hands.app"
+mkdir -p "$b/Contents/MacOS"
+echo helper > "$b/Contents/MacOS/nunchiro-hands"
+chmod 755 "$b/Contents/MacOS/nunchiro-hands"
+echo '<plist></plist>' > "$b/Contents/Info.plist"
+""")
+        os.chmod(os.path.join(self.repo, "helper", "build-helper.sh"), 0o755)
         put(os.path.join(self.repo, "app", "src-tauri", "tauri.conf.json"), '{"version": "0.1.0"}')
         put(os.path.join(self.repo, "Cargo.toml"), "[workspace]\n")
         for m in ("crates/nunchiro/Cargo.toml", "crates/nunchiro-core/Cargo.toml", "app/src-tauri/Cargo.toml"):

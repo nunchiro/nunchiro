@@ -49,6 +49,7 @@ export const ENTRIES = [
   // The Session Inspector of the session in view (inspector/Inspector.tsx); it replaced the Context widget of ticket 1048,
   // and a saved `context` loads as `inspector` (model.ts LEGACY_KINDS, the core's layout.rs).
   { kind: 'inspector', title: 'Inspector', min: { w: 200, h: 80 }, note: 'session details · lineage · context', preview: () => <span className="txt">Lineage · Context</span> },
+  { kind: 'hands', title: 'Hands', min: { w: 240, h: 160 }, note: 'Mac app control · witness · stop', preview: () => <span className="txt">Hands</span> },
 ] as const satisfies readonly Entry[];
 
 export type Kind = (typeof ENTRIES)[number]['kind'];

@@ -23,12 +23,20 @@ const TAKEN_DEFAULT_TTL: Duration = Duration::from_secs(65);
 pub const NOT_STARTED: &str = "Nunchiro Hands did not pick up this job in time; nothing ran";
 pub const MAY_HAVE_RUN: &str =
     "Nunchiro Hands took this job but did not reply in time; outcome is unknown";
+/// Refusal string returned when Kill-Switch aborts an in-flight helper job.
+pub const KILL_SWITCH_MAY_HAVE_RUN: &str = "hands_handoff: may_have_run: kill-switch stopped Nunchiro Hands while this action was in flight; outcome is unknown";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandsJob {
     pub id: u64,
     pub op: String,
     pub args: Value,
+}
+
+#[derive(Debug, Clone)]
+struct QueuedJob {
+    job: HandsJob,
+    min_protocol: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,11 +49,14 @@ pub struct HelperStatus {
 #[derive(Default)]
 struct State {
     next_id: u64,
-    queue: VecDeque<HandsJob>,
+    queue: VecDeque<QueuedJob>,
     taken: HashMap<u64, Instant>,
     waiting: HashSet<u64>,
     done: HashMap<u64, (Instant, Result<Value, String>)>,
     polled: Option<Instant>,
+    saw_helper: bool,
+    kill_switch_exit_pending: bool,
+    kill_switch_disarm_pending: bool,
     helper_version: Option<String>,
     helper_protocol_version: u32,
     granted_apps: Vec<String>,
@@ -131,7 +142,63 @@ impl Broker {
         self.next_with_protocol(helper_version, granted_apps, None, wait)
     }
 
+    /// Returns `true` if a helper previously attached to this home and is now offline/stale.
+    pub fn helper_disconnected_since_attach(&self) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        reap_stale(&mut s, Instant::now());
+        s.saw_helper && !s.polled.is_some_and(|t| t.elapsed() < ATTACHED)
+    }
+
+    /// Signals an attached helper to disarm its global hotkey cleanly (e.g. when the last lease ends).
+    pub fn request_disarm(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            s.kill_switch_disarm_pending = true;
+            self.wake.notify_all();
+        }
+    }
+
+    /// Immediately aborts all in-flight helper jobs as `MAY_HAVE_RUN` (`hands_handoff: may_have_run`),
+    /// drops queued jobs, wakes all waiting callers without delay, and instructs any polling helper
+    /// to exit when triggered from the core/pane.
+    pub fn kill_switch_abort(&self, from_helper: bool) -> u32 {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let mut aborted = 0u32;
+        let taken_ids: Vec<u64> = s.taken.drain().map(|(id, _)| id).collect();
+        for id in taken_ids {
+            aborted = aborted.saturating_add(1);
+            if s.waiting.contains(&id) {
+                s.done
+                    .insert(id, (now, Err(KILL_SWITCH_MAY_HAVE_RUN.to_string())));
+            }
+        }
+        while let Some(queued) = s.queue.pop_front() {
+            aborted = aborted.saturating_add(1);
+            if s.waiting.contains(&queued.job.id) {
+                s.done.insert(
+                    queued.job.id,
+                    (
+                        now,
+                        Err(HandsRefusalCode::Handoff
+                            .format("kill_switch: helper stopped before job started")),
+                    ),
+                );
+            }
+        }
+        s.kill_switch_disarm_pending = false;
+        if from_helper {
+            s.polled = None;
+            s.kill_switch_exit_pending = false;
+        } else if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            s.kill_switch_exit_pending = true;
+        }
+        self.wake.notify_all();
+        aborted
+    }
+
     /// Helper long-poll recording the helper's wire `protocol_version` (`None` defaults to v1).
+    /// Only dequeues queued jobs whose per-job `min_protocol <= poller_protocol_version`.
     pub fn next_with_protocol(
         &self,
         helper_version: Option<String>,
@@ -142,19 +209,40 @@ impl Broker {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
+        let poller_proto = protocol_version.unwrap_or(1);
         s.polled = Some(now);
+        s.saw_helper = true;
         if helper_version.is_some() {
             s.helper_version = helper_version;
         }
-        s.helper_protocol_version = protocol_version.unwrap_or(1);
+        s.helper_protocol_version = poller_proto;
         s.granted_apps = granted_apps;
         // Wake anyone waiting in `wait_until_attached`.
         self.wake.notify_all();
         let deadline = now + wait;
         loop {
-            if let Some(job) = s.queue.pop_front() {
-                s.taken.insert(job.id, Instant::now() + TAKEN_DEFAULT_TTL);
-                return Some(job);
+            if s.kill_switch_exit_pending {
+                s.kill_switch_exit_pending = false;
+                s.polled = None;
+                return Some(HandsJob {
+                    id: 0,
+                    op: "kill_switch_exit".into(),
+                    args: serde_json::json!({}),
+                });
+            }
+            if s.kill_switch_disarm_pending {
+                s.kill_switch_disarm_pending = false;
+                return Some(HandsJob {
+                    id: 0,
+                    op: "kill_switch_disarm".into(),
+                    args: serde_json::json!({}),
+                });
+            }
+            if let Some(pos) = s.queue.iter().position(|q| q.min_protocol <= poller_proto) {
+                let queued = s.queue.remove(pos)?;
+                s.taken
+                    .insert(queued.job.id, Instant::now() + TAKEN_DEFAULT_TTL);
+                return Some(queued.job);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -174,6 +262,9 @@ impl Broker {
         let now = Instant::now();
         reap_stale(&mut s, now);
         s.polled = Some(now);
+        if id == 0 {
+            return Ok(());
+        }
         let was_taken = s.taken.remove(&id).is_some();
         if !was_taken || !s.waiting.contains(&id) {
             return Err("unknown or timed-out hands job id".into());
@@ -220,10 +311,13 @@ impl Broker {
         s.next_id += 1;
         let id = s.next_id;
         s.waiting.insert(id);
-        s.queue.push_back(HandsJob {
-            id,
-            op: op.to_string(),
-            args,
+        s.queue.push_back(QueuedJob {
+            job: HandsJob {
+                id,
+                op: op.to_string(),
+                args,
+            },
+            min_protocol,
         });
         self.wake.notify_all();
         let deadline = now + wait;
@@ -235,8 +329,8 @@ impl Broker {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 s.waiting.remove(&id);
-                let still_queued = s.queue.iter().any(|j| j.id == id);
-                s.queue.retain(|j| j.id != id);
+                let still_queued = s.queue.iter().any(|q| q.job.id == id);
+                s.queue.retain(|q| q.job.id != id);
                 // Reap the timed-out slot immediately so QUEUE_MAX can never permanently wedge.
                 s.taken.remove(&id);
                 s.done.remove(&id);

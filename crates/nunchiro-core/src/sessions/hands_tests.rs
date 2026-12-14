@@ -61,6 +61,18 @@ impl OutboxBridge for LiveQueueBridge {
             retire_bundle_cards(&mut reg, bundle_id);
         }
     }
+    fn retire_hands_cards_for_session_bundle(&self, session_id: &str, bundle_id: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| retire_session_bundle_cards(&mut reg, session_id, bundle_id))
+            .unwrap_or(0)
+    }
+    fn retire_all_hands_cards(&self, reason: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| retire_all_hands_cards(&mut reg, reason))
+            .unwrap_or(0)
+    }
 }
 
 fn owner_caller() -> HandsCaller {
@@ -1963,6 +1975,608 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
         assert!(
             commit_src.contains(stem),
             "expected COMMIT stem `{stem}` in snapshot.js"
+        );
+    }
+}
+
+const VALID_1PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
+    b.next_with_protocol(
+        Some("0.1.0".into()),
+        vec!["accessibility".into()],
+        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Duration::from_secs(5),
+    )
+    .expect("expected hands broker job")
+}
+
+#[test]
+fn lease_refused_when_hotkey_registration_fails() {
+    let home = TempHome::new("ks-fail");
+    // Allow app WITHOUT setting kill_switch_ready=true (production fail-closed default is false).
+    AllowlistStore::with_lock(&home.0, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-ks", true);
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-ks".into(),
+    };
+
+    // Mock verified helper rejects Carbon RegisterEventHotKey arm request.
+    let b_helper = broker::for_home(&home.0);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let helper = std::thread::spawn(move || {
+        let _ = b_helper.next_with_protocol(
+            Some("0.1.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = poll_v2_job(&b_helper);
+        assert_eq!(job.op, "kill_switch_arm");
+        b_helper
+            .done(
+                job.id,
+                Ok(json!({
+                    "armed": false,
+                    "status": -9878,
+                    "reason": "hotkey_registration_failed"
+                })),
+            )
+            .unwrap();
+    });
+    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // LeaseRequest must fail closed when hotkey registration fails.
+    let err = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: Some("Read draft".into()),
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::AppDenied),
+        "expected AppDenied (kill_switch_unavailable), got: {err}"
+    );
+    assert!(err.contains("kill_switch_unavailable"), "got: {err}");
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    assert!(
+        lease::for_home(&home.0)
+            .list_at(None, Instant::now(), crate::queue::now_ms())
+            .is_empty()
+    );
+    helper.join().unwrap();
+}
+
+#[test]
+fn stuck_verb_does_not_block_kill_switch() {
+    let home = TempHome::new("ks-stuck");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-stuck", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-stuck".into(),
+    };
+    let now = crate::queue::now_ms();
+    let grant = lease::for_home(&home.0)
+        .grant("sess-stuck", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    // Queue a pending Hands Lease card to prove KillSwitch retires all pending Hands cards.
+    let lease_req = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.Preview".into(),
+            note: Some("preview".into()),
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(lease_req, HandsReply::LeaseRequested { .. }));
+
+    let b_helper = broker::for_home(&home.0);
+    let (dequeued_tx, dequeued_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let helper = std::thread::spawn(move || {
+        let _ = b_helper.next_with_protocol(
+            Some("0.1.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        let job = poll_v2_job(&b_helper);
+        assert_eq!(job.op, "hands_verb");
+        dequeued_tx.send(job.id).unwrap();
+        // Simulate a completely hung AX worker thread until test releases us.
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+    });
+
+    let home_verb = home.0.clone();
+    let sessions_verb = sessions.clone();
+    let verb_thread = std::thread::spawn(move || {
+        let verb_bridge = LiveQueueBridge {
+            sessions: sessions_verb,
+            caller_key: "sess-stuck".into(),
+        };
+        hands::handle_request(
+            &home_verb,
+            &agent,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: None,
+                verb: HandVerb::Snapshot {
+                    window: "Draft.txt".into(),
+                    tree: false,
+                },
+            },
+            &verb_bridge,
+        )
+    });
+
+    // Wait until the mock helper has dequeued the job and is hung inside it.
+    let _stuck_job_id = dequeued_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+
+    // Fire KillSwitch while worker is hung: must complete immediately and abort the stuck verb.
+    let ks_reply = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::KillSwitch {
+            reason: Some("hotkey".into()),
+        },
+        &bridge,
+    )
+    .unwrap();
+    match ks_reply {
+        HandsReply::KillSwitch {
+            leases_ended,
+            jobs_aborted,
+            cards_retired,
+        } => {
+            assert_eq!(leases_ended, 1);
+            assert!(
+                jobs_aborted >= 1,
+                "expected stuck job aborted, got {jobs_aborted}"
+            );
+            assert_eq!(cards_retired, 1);
+        }
+        other => panic!("expected KillSwitch reply, got {other:?}"),
+    }
+
+    assert!(!lease::for_home(&home.0).is_kill_switch_ready());
+    assert!(
+        lease::for_home(&home.0)
+            .list_at(None, Instant::now(), crate::queue::now_ms())
+            .is_empty()
+    );
+    assert!(sessions.lock().unwrap().queue.owner_items().is_empty());
+    assert!(!grant.lease_id.is_empty());
+
+    // The blocked verb thread MUST wake up immediately with MAY_HAVE_RUN (without waiting on helper).
+    let verb_err = verb_thread.join().unwrap().unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&verb_err),
+        Some(HandsRefusalCode::Handoff)
+    );
+    assert!(
+        verb_err.contains("may_have_run"),
+        "expected may_have_run, got: {verb_err}"
+    );
+    assert!(
+        hands::log::for_home(&home.0)
+            .entries()
+            .iter()
+            .any(|e| e.status == hands::log::StepLogStatus::MayHaveRun),
+        "step log must record MAY_HAVE_RUN"
+    );
+
+    let _ = release_tx.send(());
+    helper.join().unwrap();
+}
+
+fn spawn_pixel_witness_mock_helper(b_helper: Arc<broker::Broker>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        // 1: Helper explicitly reports picker cancelled / headless -> Handoff
+        let j1 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j1.id,
+                Ok(json!({
+                    "handoff": true,
+                    "reason": "pixel_witness_unavailable",
+                    "ax_outline": [{"index": 0, "role": "AXButton", "label": "Send"}]
+                })),
+            )
+            .unwrap();
+        // 2: Helper omits png_b64 and only returns AX elements -> MUST NOT silently substitute!
+        let j2 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j2.id,
+                Ok(json!({
+                    "window_title": "Draft.txt",
+                    "elements": [{"index": 0, "role": "AXButton", "label": "Send"}]
+                })),
+            )
+            .unwrap();
+        // 3: Helper returns corrupt base64 -> MUST still Handoff
+        let j3 = poll_v2_job(&b_helper);
+        b_helper
+            .done(j3.id, Ok(json!({ "png_b64": "!!!not-base64!!!" })))
+            .unwrap();
+        // 4: Read-only AX Snapshot still works and updates latest AX outline
+        let j4 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j4.id,
+                Ok(json!({
+                    "window_title": "Draft.txt",
+                    "elements": [{"index": 0, "role": "AXButton", "label": "Send"}]
+                })),
+            )
+            .unwrap();
+        // 5: Valid Screenshot with PNG + element_ring succeeds and persists witness
+        let j5 = poll_v2_job(&b_helper);
+        b_helper
+            .done(
+                j5.id,
+                Ok(json!({
+                    "window_title": "Draft.txt",
+                    "png_b64": VALID_1PX_PNG_B64,
+                    "width": 800,
+                    "height": 600,
+                    "element_ring": {
+                        "x": 100.0, "y": 120.0, "w": 160.0, "h": 40.0,
+                        "window_w": 800.0, "window_h": 600.0
+                    }
+                })),
+            )
+            .unwrap();
+    })
+}
+
+#[test]
+fn missing_pixel_witness_becomes_handoff() {
+    let home = TempHome::new("pixel-witness");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-px", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-px".into(),
+    };
+    lease::for_home(&home.0)
+        .grant(
+            "sess-px",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+
+    let b_helper = broker::for_home(&home.0);
+    let helper = spawn_pixel_witness_mock_helper(b_helper.clone());
+    assert!(b_helper.wait_until_attached(Duration::from_secs(2)));
+
+    // Cases 1-3: Missing/corrupt pixel witness MUST become Handoff (`pixel_witness_unavailable`).
+    for case in 1..=3 {
+        let reply = hands::handle_request(
+            &home.0,
+            &agent,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: None,
+                verb: HandVerb::Screenshot {
+                    window: "Draft.txt".into(),
+                },
+            },
+            &bridge,
+        )
+        .unwrap();
+        match reply {
+            HandsReply::VerbResult { data, .. } => {
+                assert_eq!(
+                    data["handoff"],
+                    json!(true),
+                    "case {case} must Handoff: {data}"
+                );
+                assert_eq!(
+                    data["reason"],
+                    json!("pixel_witness_unavailable"),
+                    "case {case} must report pixel_witness_unavailable: {data}"
+                );
+                assert!(
+                    data.get("png_sha256").is_none(),
+                    "case {case} must not fake png_sha256"
+                );
+            }
+            other => panic!("expected VerbResult handoff, got {other:?}"),
+        }
+    }
+
+    // Case 4: Read-only AX Snapshot stays available even when pixel witness is unavailable.
+    let snap = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: "Draft.txt".into(),
+                tree: false,
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(snap, HandsReply::VerbResult { .. }));
+
+    // Case 5: Valid Screenshot stores PNG + ring, populates PaneState, and serves owner WitnessShot.
+    let shot = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Draft.txt".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    let sha = match shot {
+        HandsReply::VerbResult { data, .. } => data["png_sha256"].as_str().unwrap().to_string(),
+        other => panic!("expected Screenshot VerbResult, got {other:?}"),
+    };
+    assert_eq!(sha.len(), 64);
+
+    match hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::WitnessShot { sha: sha.clone() },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::WitnessShot {
+            content_type,
+            png_b64,
+        } => {
+            assert_eq!(content_type, "image/png");
+            assert_eq!(png_b64, VALID_1PX_PNG_B64);
+        }
+        other => panic!("expected WitnessShot, got {other:?}"),
+    }
+
+    match hands::handle_request(&home.0, &owner, HandsReq::PaneState, &bridge).unwrap() {
+        HandsReply::PaneState {
+            leases,
+            ax_outline,
+            latest_witness,
+            log,
+            ..
+        } => {
+            assert_eq!(leases.len(), 1);
+            assert!(ax_outline.is_some());
+            assert_eq!(latest_witness.unwrap()["png_sha256"], json!(sha));
+            assert!(log.len() >= 5);
+        }
+        other => panic!("expected PaneState, got {other:?}"),
+    }
+    helper.join().unwrap();
+}
+
+#[test]
+fn broker_per_job_min_protocol_prevents_v1_helper_stealing_v2_job() {
+    let home = TempHome::new("min-proto");
+    let b = broker::for_home(&home.0);
+
+    // Start a long-polling v1 helper first (simulating an older helper waiting on `wake`).
+    let b_v1 = b.clone();
+    let v1_poller = std::thread::spawn(move || {
+        b_v1.next_with_protocol(
+            Some("0.1.0".into()),
+            vec![],
+            Some(1),
+            Duration::from_millis(180),
+        )
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    // Now a v2 helper attaches so the broker accepts a min_protocol=2 precheck job.
+    assert!(
+        b.next_with_protocol(
+            Some("0.2.0".into()),
+            vec![],
+            Some(2),
+            Duration::from_millis(5)
+        )
+        .is_none()
+    );
+
+    let b_run = b.clone();
+    let caller = std::thread::spawn(move || {
+        b_run.run_with_min_protocol(
+            "hands_verb",
+            json!({"precheck": true}),
+            2,
+            Duration::from_secs(3),
+        )
+    });
+
+    // Wait for the long-polling v1 helper to finish: it woke on enqueue and MUST NOT steal the v2 job!
+    let v1_got = v1_poller.join().unwrap();
+    assert!(
+        v1_got.is_none(),
+        "long-polling v1 helper must NOT steal a min_protocol=2 job"
+    );
+
+    // A v2 helper DOES dequeue and complete it cleanly.
+    let v2_job = b
+        .next_with_protocol(
+            Some("0.2.0".into()),
+            vec![],
+            Some(2),
+            Duration::from_secs(2),
+        )
+        .expect("v2 helper must receive min_protocol=2 job");
+    assert_eq!(v2_job.op, "hands_verb");
+    b.done(v2_job.id, Ok(json!({"ok": true}))).unwrap();
+    assert_eq!(caller.join().unwrap().unwrap(), json!({"ok": true}));
+}
+
+#[test]
+fn lease_revoke_retires_matching_pending_hands_cards_for_single_and_all() {
+    let home = TempHome::new("revoke-retire");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-r", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-r".into(),
+    };
+    let now = crate::queue::now_ms();
+    let l_text = lease::for_home(&home.0)
+        .grant("sess-r", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    let _l_prev = lease::for_home(&home.0)
+        .grant("sess-r", "com.apple.Preview", "APPLE", now)
+        .unwrap();
+    // Queue pending Hands Lease cards for both TextEdit and Preview.
+    let c_text = match hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: Some("edit".into()),
+        },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::LeaseRequested { card_id, .. } => card_id,
+        other => panic!("expected LeaseRequested, got {other:?}"),
+    };
+    let c_prev = match hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.Preview".into(),
+            note: Some("view".into()),
+        },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::LeaseRequested { card_id, .. } => card_id,
+        other => panic!("expected LeaseRequested, got {other:?}"),
+    };
+    assert_eq!(sessions.lock().unwrap().queue.owner_items().len(), 2);
+
+    // Revoking ONLY the TextEdit lease retires TextEdit's pending card while keeping Preview's.
+    hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::LeaseRevoke {
+            lease_id: Some(l_text.lease_id),
+        },
+        &bridge,
+    )
+    .unwrap();
+    let pending_after_one: Vec<String> = sessions
+        .lock()
+        .unwrap()
+        .queue
+        .owner_items()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(
+        !pending_after_one.contains(&c_text),
+        "TextEdit card must be retired"
+    );
+    assert!(
+        pending_after_one.contains(&c_prev),
+        "Preview card must remain"
+    );
+
+    // Revoking ALL leases retires the remaining Preview card too.
+    hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::LeaseRevoke { lease_id: None },
+        &bridge,
+    )
+    .unwrap();
+    assert!(sessions.lock().unwrap().queue.owner_items().is_empty());
+}
+
+#[test]
+fn hands_pane_state_witness_shot_and_kill_switch_enforce_owner_and_helper_boundaries() {
+    let home = TempHome::new("pane-auth");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-a", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-a".into(),
+    };
+    let valid_sha = hex_hash('a');
+
+    // Non-owner agent cannot read PaneState, WitnessShot, or invoke KillSwitch.
+    for req in [
+        HandsReq::PaneState,
+        HandsReq::WitnessShot {
+            sha: valid_sha.clone(),
+        },
+        HandsReq::KillSwitch { reason: None },
+    ] {
+        let err = hands::handle_request(&home.0, &agent, req, &bridge).unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::PermissionDenied),
+            "non-owner must be refused, got: {err}"
+        );
+    }
+
+    // Owner WitnessShot rejects path-traversal / non-64-hex SHA.
+    let bad_err = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::WitnessShot {
+            sha: "../secret".into(),
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert!(
+        bad_err.contains("no such hands witness picture"),
+        "got: {bad_err}"
+    );
+
+    // Paired browser WS legacy request parser denies all Hands domain ops.
+    for raw in [
+        r#"{"op":"hands_pane_state"}"#,
+        r#"{"op":"hands_kill_switch"}"#,
+        r#"{"op":"hands_witness_shot","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Request>(raw).is_err(),
+            "paired browser legacy Request must not accept Hands op: {raw}"
         );
     }
 }

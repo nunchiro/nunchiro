@@ -12,6 +12,7 @@ import type { Decision, Session } from '../types';
 import { UserWidget } from '../widgets/UserWidget'; // v1b-19
 import { RoomPane } from '../room/RoomPane'; // ticket 990
 import { Inspector } from '../inspector/Inspector';
+import { HandsPane } from '../hands/Pane';
 import type { RoomWorktrees } from '../room/RoomView';
 import { isUserKind, kindOf, pinOf, type Item, type Kind } from './model';
 
@@ -84,6 +85,7 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   board: (c, at) => <Suspense fallback={null}><Board core={c.core} sessions={c.sessions} onOpen={c.open} t={c.t} zone={at.zone} /></Suspense>, // v1b-16; V2-14h; V2.5-38: zone
   room: (c, at) => <RoomPane core={c.core} t={c.t} session={at.session} sessions={c.sessions} open={c.open} wt={c.wt} />, // ticket 990
   inspector: (c, at) => <Inspector core={c.core} boot={c.boot} session={at.session} sessions={c.sessions} t={c.t} />,
+  hands: (c) => <HandsPane core={c.core} t={c.t} />,
 };
 
 export function renderWidget(item: Item, first: boolean, c: WindowCtx, zone?: string, close?: () => void, hostChat?: boolean): ReactNode {

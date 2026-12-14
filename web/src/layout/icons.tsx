@@ -36,7 +36,7 @@ export function Icon({ kind, size = 16 }: { kind: string; size?: number }) {
         <path d="M2 12h20M12 2a15 15 0 0 1 0 20a15 15 0 0 1 0-20" />
       </svg>
     );
-  if (kind === 'decisions')
+  if (kind === 'decisions' || kind === 'hands')
     return (
       <svg className="oi" data-icon="hand" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
         <path d={HAND} />

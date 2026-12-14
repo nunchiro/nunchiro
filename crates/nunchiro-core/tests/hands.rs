@@ -437,6 +437,7 @@ fn core_under_holder_refuses_helper_next_and_helper_done() {
             helper_version: Some("0.1.0".into()),
             granted_apps: vec![],
             protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            kill_switch_ready: None,
         },
         &NoopOutbox,
     )
@@ -1468,6 +1469,7 @@ fn real_unix_socket_routes_hands_requests_and_enforces_peer_signature_and_token_
             helper_version: Some("0.1.0".into()),
             granted_apps: vec![],
             protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            kill_switch_ready: None,
         },
     )
     .unwrap_err();

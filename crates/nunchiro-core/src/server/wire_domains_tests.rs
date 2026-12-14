@@ -336,6 +336,7 @@ fn hands_helper_peer_refused_with_hands_denied_across_all_socket_domains_while_h
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec![],
                 protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: None,
             },
         )
         .expect("verified HelperNext must succeed");
@@ -399,6 +400,7 @@ fn hands_helper_peer_refused_with_hands_denied_across_all_socket_domains_while_h
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec![],
                 protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: None,
             },
         )
         .unwrap_err();

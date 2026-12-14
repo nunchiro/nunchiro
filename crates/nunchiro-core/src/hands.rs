@@ -9,11 +9,13 @@
 pub mod allowlist;
 pub mod broker;
 pub mod lease;
+pub mod log;
 pub mod peer_sig;
 pub mod shortcuts;
 pub mod stage;
 pub mod step;
 pub mod verbs;
+pub mod witness;
 
 use crate::caps::Reach;
 use crate::outbox::effect::{EffectStore, ReconcileOutcome};
@@ -95,6 +97,14 @@ pub trait OutboxBridge {
     fn ask_hands_card(&self, ask: crate::queue::OwnerAsk) -> Result<String, String>;
     /// Retires any open Hands owner cards targeting `bundle_id` (called on `AppRevoke`).
     fn retire_hands_cards_for_bundle(&self, _bundle_id: &str) {}
+    /// Retires open Hands owner cards for `(session_id, bundle_id)` (called on targeted `LeaseRevoke`).
+    fn retire_hands_cards_for_session_bundle(&self, _session_id: &str, _bundle_id: &str) -> u32 {
+        0
+    }
+    /// Retires all open Hands owner cards across all sessions (called on global `LeaseRevoke` / Kill-Switch).
+    fn retire_all_hands_cards(&self, _reason: &str) -> u32 {
+        0
+    }
 }
 
 /// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
@@ -356,7 +366,10 @@ fn finish_effect_outcome(
             Ok(val)
         }
         Err(err) => {
-            if started && err == broker::MAY_HAVE_RUN {
+            if started
+                && (err == broker::MAY_HAVE_RUN
+                    || err.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN))
+            {
                 EffectStore::with_lock(home, |store| {
                     store.finish_unknown(effect_id, sample_now(), "helper_timeout_after_dispatch")
                 })?;
@@ -607,8 +620,8 @@ fn handle_lease_request(
             "hands_lease_request must be called from an agent session; the owner does not need a lease",
         ));
     };
-    // Fail-closed kill-switch seam check before raising any lease request.
-    lease::for_home(home).check_kill_switch_ready()?;
+    // Fail-closed "No kill-switch, no lease" gate before raising any lease request.
+    lease::ensure_kill_switch_armed(home)?;
     let (permit, _) = verbs::mint_target_permit(home, &bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
@@ -700,15 +713,111 @@ fn handle_verb_or_allowlist(
             let revoked = lease::for_home(home).revoke(lease_id.as_deref());
             if lease_id.is_none() {
                 step::revoke_all(home);
+                let _ = outbox.retire_all_hands_cards("lease_revoked");
             } else {
                 for (sid, bid) in revoked {
                     step::invalidate_for(home, &sid, &bid);
+                    let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
                 }
             }
+            lease::disarm_if_idle(home);
             Ok(HandsReply::Ack)
+        }
+        HandsReq::PaneState => handle_pane_state(home, caller),
+        HandsReq::KillSwitch { reason } => handle_kill_switch(home, caller, reason, outbox),
+        HandsReq::WitnessShot { sha } => {
+            check_owner_not_under_holder(caller)?;
+            let png_b64 = witness::read_png_b64(home, &sha, crate::queue::now_ms())?;
+            Ok(HandsReply::WitnessShot {
+                png_b64,
+                content_type: "image/png".into(),
+            })
         }
         _ => Err(HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),
     }
+}
+
+fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
+    check_owner_not_under_holder(caller)?;
+    let now_ms = crate::queue::now_ms();
+    let broker = broker::for_home(home);
+    let leases = lease::for_home(home);
+    if broker.helper_disconnected_since_attach() {
+        leases.set_kill_switch_ready(false);
+    }
+    let st = broker.status();
+    let active_leases: Vec<Value> = leases
+        .list(None, now_ms)
+        .into_iter()
+        .filter_map(|l| serde_json::to_value(l).ok())
+        .collect();
+    let step_log = log::for_home(home);
+    let ax_outline = step_log
+        .latest_ax_outline()
+        .and_then(|o| serde_json::to_value(o).ok());
+    let latest_witness = witness::latest(home, now_ms).and_then(|w| serde_json::to_value(w).ok());
+    let log_entries: Vec<Value> = step_log
+        .entries()
+        .into_iter()
+        .filter_map(|e| serde_json::to_value(e).ok())
+        .collect();
+    Ok(HandsReply::PaneState {
+        available: st.available,
+        kill_switch_ready: leases.is_kill_switch_ready(),
+        hotkey: lease::KILL_SWITCH_HOTKEY.to_string(),
+        leases: active_leases,
+        ax_outline,
+        latest_witness,
+        log: log_entries,
+    })
+}
+
+fn handle_kill_switch(
+    home: &Path,
+    caller: &HandsCaller,
+    reason: Option<String>,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    if caller.peer_sig_ok {
+        check_verified_helper(caller)?;
+    } else {
+        check_owner_not_under_holder(caller)?;
+    }
+    let from_helper = caller.peer_sig_ok;
+    let leases = lease::for_home(home);
+    let leases_ended = leases.revoke(None).len() as u32;
+    leases.set_kill_switch_ready(false);
+    step::revoke_all(home);
+    let cards_retired = outbox.retire_all_hands_cards("kill_switch");
+    let jobs_aborted = broker::for_home(home).kill_switch_abort(from_helper);
+    witness::clear_all(home);
+    let why = reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
+    log::for_home(home).record(log::NewStepLog {
+        ts_ms: crate::queue::now_ms(),
+        session_id: None,
+        bundle_id: "*".into(),
+        verb: "kill_switch".into(),
+        status: if jobs_aborted > 0 {
+            log::StepLogStatus::MayHaveRun
+        } else {
+            log::StepLogStatus::Handoff
+        },
+        summary: format!(
+            "kill-switch ({why}): ended {leases_ended} lease(s), aborted {jobs_aborted} in-flight job(s)"
+        ),
+        ring_png_id: None,
+        ring: None,
+        ax_outline: None,
+    });
+    Ok(HandsReply::KillSwitch {
+        leases_ended,
+        jobs_aborted,
+        cards_retired,
+    })
 }
 
 fn handle_bridge_op(
@@ -829,8 +938,12 @@ pub fn handle_request(
             helper_version,
             granted_apps,
             protocol_version,
+            kill_switch_ready,
         } => {
             check_verified_helper(caller)?;
+            if let Some(ready) = kill_switch_ready {
+                lease::for_home(home).set_kill_switch_ready(ready);
+            }
             let job = broker::for_home(home)
                 .next_with_protocol(
                     helper_version,

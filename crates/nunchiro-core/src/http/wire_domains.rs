@@ -1,9 +1,12 @@
 //! Owner-window WebSocket routing for `nunchiro_wire` domain sub-enums (`BrowserReq`, `StepReq`,
-//! `PageReq`). Paired browser connections are refused earlier by `http/browser.rs::allowed`.
+//! `PageReq`, `HandsReq`). Paired browser connections are refused earlier by `http/browser.rs::allowed`.
 use crate::api::{Reply, Response};
 use crate::sessions::Sessions;
 use nunchiro_safety::authorize::{CallerClass, authorize};
-use nunchiro_wire::{BROWSER_ALL_OPS, BrowserReq, PAGE_ALL_OPS, PageReq, STEP_ALL_OPS, StepReq};
+use nunchiro_wire::{
+    BROWSER_ALL_OPS, BrowserReq, HANDS_ALL_OPS, HandsReply, HandsReq, PAGE_ALL_OPS, PageReq,
+    STEP_ALL_OPS, StepReq, WireResponse,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
@@ -21,6 +24,7 @@ enum Domain {
     Browser,
     Step,
     Page,
+    Hands,
 }
 
 fn peek_frame_domain(text: &str) -> Option<Domain> {
@@ -39,6 +43,8 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
         Some(Domain::Step)
     } else if PAGE_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::Page)
+    } else if HANDS_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::Hands)
     } else {
         None
     }
@@ -89,6 +95,20 @@ pub(super) fn try_handle_window_frame(
                 },
                 Err(_) => Err("browser verbs run only on the owner socket".into()),
             };
+            Some(serde_json::json!({ "id": frame.id, "response": response }))
+        }
+        Domain::Hands => {
+            let frame = serde_json::from_str::<WindowWireFrame<HandsReq>>(text).ok()?;
+            let response: WireResponse<HandsReply> =
+                authorize(frame.request, CallerClass::OwnerWindow)
+                    .map_err(|e| e.to_string())
+                    .and_then(|authed| {
+                        crate::server::hands::handle_owner_window_hands(
+                            registry,
+                            home,
+                            authed.into_request(),
+                        )
+                    });
             Some(serde_json::json!({ "id": frame.id, "response": response }))
         }
     }

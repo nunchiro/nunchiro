@@ -44,6 +44,9 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_lease_request",
     "hands_lease_list",
     "hands_lease_revoke",
+    "hands_pane_state",
+    "hands_kill_switch",
+    "hands_witness_shot",
 ];
 
 /// Exact list of known `type` discriminator values for `HandsReply`.
@@ -61,6 +64,9 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_app_allowlist",
     "hands_lease_requested",
     "hands_lease_list",
+    "hands_pane_state",
+    "hands_kill_switch",
+    "hands_witness_shot",
 ];
 
 /// Exact list of valid `verb` discriminator values for `HandVerb`.
@@ -226,6 +232,7 @@ pub enum HandsReq {
         helper_version: Option<String>,
         granted_apps: Vec<String>,
         protocol_version: Option<u32>,
+        kill_switch_ready: Option<bool>,
     },
     /// Helper-only completion report for one queued bridge job (requires verified peer signature).
     HelperDone {
@@ -305,6 +312,12 @@ pub enum HandsReq {
     LeaseList,
     /// Owner-only: immediately revoke one Hands lease by id, or all active leases when `None`.
     LeaseRevoke { lease_id: Option<String> },
+    /// Owner-only: read Hands Control Pane state (leases, kill-switch readiness, AX outline, step log, witness ref).
+    PaneState,
+    /// Owner or verified helper: emergency stop ending all leases, purging approvals, aborting in-flight jobs, and exiting the helper.
+    KillSwitch { reason: Option<String> },
+    /// Owner-only: read one validated witness PNG by SHA-256 digest (`image/png` base64).
+    WitnessShot { sha: String },
 }
 
 const OWNER_IDLE_READ: AccessRow = AccessRow {
@@ -384,6 +397,15 @@ const HANDS_LEASE_LIST: AccessRow = AccessRow {
     ..HUMAN_ONLY
 };
 
+const HANDS_KILL_SWITCH: AccessRow = AccessRow {
+    owner: OwnerAccess::Any,
+    hands: HandsAccess::Allow,
+    lock_kind: LockKind::PreLock,
+    idle_read: false,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
 impl HandsReq {
     /// Exhaustive flat-wire `op` tag for this request variant.
     pub const fn op_name(&self) -> &'static str {
@@ -413,6 +435,9 @@ impl HandsReq {
             Self::LeaseRequest { .. } => "hands_lease_request",
             Self::LeaseList => "hands_lease_list",
             Self::LeaseRevoke { .. } => "hands_lease_revoke",
+            Self::PaneState => "hands_pane_state",
+            Self::KillSwitch { .. } => "hands_kill_switch",
+            Self::WitnessShot { .. } => "hands_witness_shot",
         }
     }
 
@@ -423,12 +448,16 @@ impl HandsReq {
     /// `BrowserAccess::Deny`.
     pub const fn access(&self) -> AccessRow {
         match self {
-            Self::Ping | Self::Status | Self::Capabilities { .. } | Self::TccCheck => {
-                OWNER_IDLE_READ
-            }
+            Self::Ping
+            | Self::Status
+            | Self::Capabilities { .. }
+            | Self::TccCheck
+            | Self::PaneState
+            | Self::WitnessShot { .. } => OWNER_IDLE_READ,
             Self::ShortcutAllowlist | Self::AppAllowlist => OWNER_IDLE_READ,
             Self::HelperNext { .. } => HELPER_POLL,
             Self::HelperDone { .. } => HELPER_DONE,
+            Self::KillSwitch { .. } => HANDS_KILL_SWITCH,
             Self::CalendarList { .. }
             | Self::CalendarGet { .. }
             | Self::RemindersList { .. }
@@ -467,9 +496,12 @@ fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<
             helper_version,
             granted_apps,
             protocol_version,
+            kill_switch_ready,
         } => {
-            let len =
-                2 + usize::from(helper_version.is_some()) + usize::from(protocol_version.is_some());
+            let len = 2
+                + usize::from(helper_version.is_some())
+                + usize::from(protocol_version.is_some())
+                + usize::from(kill_switch_ready.is_some());
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("op", "hands_next")?;
             if let Some(v) = helper_version {
@@ -478,6 +510,9 @@ fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<
             map.serialize_entry("granted_apps", granted_apps)?;
             if let Some(pv) = protocol_version {
                 map.serialize_entry("protocol_version", pv)?;
+            }
+            if let Some(ks) = kill_switch_ready {
+                map.serialize_entry("kill_switch_ready", ks)?;
             }
             map.end()
         }
@@ -611,6 +646,21 @@ fn serialize_verb_and_app_req<S: Serializer>(
             }
             map.end()
         }
+        HandsReq::KillSwitch { reason } => {
+            let len = 1 + usize::from(reason.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_kill_switch")?;
+            if let Some(r) = reason {
+                map.serialize_entry("reason", r)?;
+            }
+            map.end()
+        }
+        HandsReq::WitnessShot { sha } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", "hands_witness_shot")?;
+            map.serialize_entry("sha", sha)?;
+            map.end()
+        }
         _ => unreachable!(),
     }
 }
@@ -625,6 +675,7 @@ impl Serialize for HandsReq {
             Self::ShortcutAllowlist => serialize_unit_op("hands_shortcut_allowlist", serializer),
             Self::AppAllowlist => serialize_unit_op("hands_app_allowlist", serializer),
             Self::LeaseList => serialize_unit_op("hands_lease_list", serializer),
+            Self::PaneState => serialize_unit_op("hands_pane_state", serializer),
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -851,6 +902,25 @@ fn decode_bridge_write<E: de::Error>(
             reject_extra(fields, &["op", "lease_id"])?;
             Ok(HandsReq::LeaseRevoke { lease_id })
         }
+        other => decode_pane_req(other, fields),
+    }
+}
+
+fn decode_pane_req<E: de::Error>(
+    op: &str,
+    fields: &mut JsonMap<String, Value>,
+) -> Result<HandsReq, E> {
+    match op {
+        "hands_kill_switch" => {
+            let reason = take_opt_string(fields, "reason")?;
+            reject_extra(fields, &["op", "reason"])?;
+            Ok(HandsReq::KillSwitch { reason })
+        }
+        "hands_witness_shot" => {
+            let sha = take_typed(fields, "sha")?;
+            reject_extra(fields, &["op", "sha"])?;
+            Ok(HandsReq::WitnessShot { sha })
+        }
         other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
     }
 }
@@ -864,14 +934,22 @@ fn decode_bridge_req<E: de::Error>(
             let helper_version = take_opt_string(fields, "helper_version")?;
             let granted_apps = take_opt_typed(fields, "granted_apps")?.unwrap_or_default();
             let protocol_version = take_opt_typed(fields, "protocol_version")?;
+            let kill_switch_ready = take_opt_typed(fields, "kill_switch_ready")?;
             reject_extra(
                 fields,
-                &["op", "helper_version", "granted_apps", "protocol_version"],
+                &[
+                    "op",
+                    "helper_version",
+                    "granted_apps",
+                    "protocol_version",
+                    "kill_switch_ready",
+                ],
             )?;
             Ok(HandsReq::HelperNext {
                 helper_version,
                 granted_apps,
                 protocol_version,
+                kill_switch_ready,
             })
         }
         "hands_done" => {
@@ -969,6 +1047,10 @@ impl<'de> Deserialize<'de> for HandsReq {
                         reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::LeaseList)
                     }
+                    "hands_pane_state" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::PaneState)
+                    }
                     "hands_capabilities" => {
                         let target = take_opt_string(&mut fields, "target")?;
                         reject_extra(&fields, &["op", "target"])?;
@@ -1036,6 +1118,24 @@ pub enum HandsReply {
     },
     LeaseList {
         leases: Vec<Value>,
+    },
+    PaneState {
+        available: bool,
+        kill_switch_ready: bool,
+        hotkey: String,
+        leases: Vec<Value>,
+        ax_outline: Option<Value>,
+        latest_witness: Option<Value>,
+        log: Vec<Value>,
+    },
+    KillSwitch {
+        leases_ended: u32,
+        jobs_aborted: u32,
+        cards_retired: u32,
+    },
+    WitnessShot {
+        png_b64: String,
+        content_type: String,
     },
     Unknown(UnknownVariant),
 }
@@ -1157,6 +1257,62 @@ fn serialize_bridge_reply<S: Serializer>(
             map.serialize_entry("leases", leases)?;
             map.end()
         }
+        other => serialize_pane_reply(other, serializer),
+    }
+}
+
+fn serialize_pane_reply<S: Serializer>(
+    reply: &HandsReply,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match reply {
+        HandsReply::PaneState {
+            available,
+            kill_switch_ready,
+            hotkey,
+            leases,
+            ax_outline,
+            latest_witness,
+            log,
+        } => {
+            let len = 6 + usize::from(ax_outline.is_some()) + usize::from(latest_witness.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("type", "hands_pane_state")?;
+            map.serialize_entry("available", available)?;
+            map.serialize_entry("kill_switch_ready", kill_switch_ready)?;
+            map.serialize_entry("hotkey", hotkey)?;
+            map.serialize_entry("leases", leases)?;
+            if let Some(ax) = ax_outline {
+                map.serialize_entry("ax_outline", ax)?;
+            }
+            if let Some(w) = latest_witness {
+                map.serialize_entry("latest_witness", w)?;
+            }
+            map.serialize_entry("log", log)?;
+            map.end()
+        }
+        HandsReply::KillSwitch {
+            leases_ended,
+            jobs_aborted,
+            cards_retired,
+        } => {
+            let mut map = serializer.serialize_map(Some(4))?;
+            map.serialize_entry("type", "hands_kill_switch")?;
+            map.serialize_entry("leases_ended", leases_ended)?;
+            map.serialize_entry("jobs_aborted", jobs_aborted)?;
+            map.serialize_entry("cards_retired", cards_retired)?;
+            map.end()
+        }
+        HandsReply::WitnessShot {
+            png_b64,
+            content_type,
+        } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("type", "hands_witness_shot")?;
+            map.serialize_entry("png_b64", png_b64)?;
+            map.serialize_entry("content_type", content_type)?;
+            map.end()
+        }
         HandsReply::Unknown(u) => serialize_unknown_reply(u, serializer),
         _ => unreachable!(),
     }
@@ -1204,6 +1360,47 @@ impl Serialize for HandsReply {
                 map.end()
             }
             other => serialize_bridge_reply(other, serializer),
+        }
+    }
+}
+
+fn decode_pane_or_unknown_reply<E: de::Error>(
+    kind: String,
+    mut fields: JsonMap<String, Value>,
+) -> Result<HandsReply, E> {
+    match kind.as_str() {
+        "hands_pane_state" => Ok(HandsReply::PaneState {
+            available: take_typed(&mut fields, "available")?,
+            kill_switch_ready: take_typed(&mut fields, "kill_switch_ready")?,
+            hotkey: take_typed(&mut fields, "hotkey")?,
+            leases: take_typed(&mut fields, "leases")?,
+            ax_outline: match fields.remove("ax_outline") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v),
+            },
+            latest_witness: match fields.remove("latest_witness") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v),
+            },
+            log: take_typed(&mut fields, "log")?,
+        }),
+        "hands_kill_switch" => Ok(HandsReply::KillSwitch {
+            leases_ended: take_typed(&mut fields, "leases_ended")?,
+            jobs_aborted: take_typed(&mut fields, "jobs_aborted")?,
+            cards_retired: take_typed(&mut fields, "cards_retired")?,
+        }),
+        "hands_witness_shot" => Ok(HandsReply::WitnessShot {
+            png_b64: take_typed(&mut fields, "png_b64")?,
+            content_type: take_typed(&mut fields, "content_type")?,
+        }),
+        _ => {
+            let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);
+            raw_obj.insert("type".into(), Value::String(kind.clone()));
+            raw_obj.extend(fields);
+            Ok(HandsReply::Unknown(UnknownVariant {
+                kind,
+                raw: Value::Object(raw_obj),
+            }))
         }
     }
 }
@@ -1276,15 +1473,7 @@ impl<'de> Deserialize<'de> for HandsReply {
                     "hands_lease_list" => Ok(HandsReply::LeaseList {
                         leases: take_typed(&mut fields, "leases")?,
                     }),
-                    _ => {
-                        let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);
-                        raw_obj.insert("type".into(), Value::String(kind.clone()));
-                        raw_obj.extend(fields);
-                        Ok(HandsReply::Unknown(UnknownVariant {
-                            kind,
-                            raw: Value::Object(raw_obj),
-                        }))
-                    }
+                    _ => decode_pane_or_unknown_reply(kind, fields),
                 }
             }
         }
@@ -1490,6 +1679,8 @@ mod schema_impl {
             granted_apps: Vec<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             protocol_version: Option<u32>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            kill_switch_ready: Option<bool>,
         },
         #[serde(rename = "hands_done")]
         HelperDone {
@@ -1587,6 +1778,15 @@ mod schema_impl {
             #[serde(skip_serializing_if = "Option::is_none")]
             lease_id: Option<String>,
         },
+        #[serde(rename = "hands_pane_state")]
+        PaneState,
+        #[serde(rename = "hands_kill_switch")]
+        KillSwitch {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<String>,
+        },
+        #[serde(rename = "hands_witness_shot")]
+        WitnessShot { sha: String },
     }
 
     #[derive(Serialize, JsonSchema)]
@@ -1646,6 +1846,29 @@ mod schema_impl {
         },
         #[serde(rename = "hands_lease_list")]
         LeaseList { leases: Vec<Value> },
+        #[serde(rename = "hands_pane_state")]
+        PaneState {
+            available: bool,
+            kill_switch_ready: bool,
+            hotkey: String,
+            leases: Vec<Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            ax_outline: Option<Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            latest_witness: Option<Value>,
+            log: Vec<Value>,
+        },
+        #[serde(rename = "hands_kill_switch")]
+        KillSwitch {
+            leases_ended: u32,
+            jobs_aborted: u32,
+            cards_retired: u32,
+        },
+        #[serde(rename = "hands_witness_shot")]
+        WitnessShot {
+            png_b64: String,
+            content_type: String,
+        },
     }
 
     #[derive(Serialize, JsonSchema)]

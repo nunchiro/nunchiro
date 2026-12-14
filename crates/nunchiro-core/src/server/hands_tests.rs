@@ -90,6 +90,7 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
         helper_version: Some("0.1.0".into()),
         granted_apps: vec![],
         protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        kill_switch_ready: None,
     })
     .expect("HelperNext must be authorized for CallerClass::Hands");
     assert_eq!(next.caller(), nunchiro_safety::CallerClass::Hands);
@@ -102,6 +103,12 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
     })
     .expect("HelperDone must be authorized for CallerClass::Hands");
     assert_eq!(done.caller(), nunchiro_safety::CallerClass::Hands);
+
+    let ks = authorize_verified_helper_request(HandsReq::KillSwitch {
+        reason: Some("hotkey".into()),
+    })
+    .expect("KillSwitch must be authorized for CallerClass::Hands");
+    assert_eq!(ks.caller(), nunchiro_safety::CallerClass::Hands);
 
     for denied in [
         HandsReq::Ping,

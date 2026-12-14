@@ -301,6 +301,22 @@ impl OutboxBridge for RegistryOutbox<'_> {
             crate::sessions::hands::retire_bundle_cards(&mut reg, bundle_id);
         }
     }
+
+    fn retire_hands_cards_for_session_bundle(&self, session_id: &str, bundle_id: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| {
+                crate::sessions::hands::retire_session_bundle_cards(&mut reg, session_id, bundle_id)
+            })
+            .unwrap_or(0)
+    }
+
+    fn retire_all_hands_cards(&self, reason: &str) -> u32 {
+        self.sessions
+            .lock()
+            .map(|mut reg| crate::sessions::hands::retire_all_hands_cards(&mut reg, reason))
+            .unwrap_or(0)
+    }
 }
 
 /// Authorizes a verified `Nunchiro Hands.app` helper call through `nunchiro_safety::authorize`.
@@ -336,7 +352,7 @@ pub(super) fn handle_connection(
         let needs_sig = matches!(
             req,
             HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
-        );
+        ) || (is_hands_peer && matches!(req, HandsReq::KillSwitch { .. }));
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
             sessions,
@@ -347,6 +363,30 @@ pub(super) fn handle_connection(
     let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     stream.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+/// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
+pub(crate) fn handle_owner_window_hands(
+    sessions: &Registry,
+    home: &Path,
+    req: HandsReq,
+) -> WireResponse<HandsReply> {
+    let caller = HandsCaller {
+        owner: true,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+    };
+    let outbox = RegistryOutbox {
+        sessions,
+        caller_key: "owner".to_string(),
+    };
+    crate::hands::handle_request(home, &caller, req, &outbox)
 }
 
 #[cfg(test)]

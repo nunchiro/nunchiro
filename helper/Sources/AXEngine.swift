@@ -60,6 +60,7 @@ struct WindowContextSummary: Equatable {
     let fields: [[String: String]]
     let windowStateHash: String
     let payContext: Bool
+    let truncated: Bool
 }
 
 private struct IndexedElement {
@@ -109,6 +110,9 @@ final class AXEngine: @unchecked Sendable {
     // Accessed exclusively on `workerQueue`.
     private var snapshotOrder: [String] = []
     private var snapshots: [String: StoredSnapshot] = [:]
+    // Guarded by `manualAXLock` (independent of `workerQueue`) so KillSwitch can restore
+    // `AXManualAccessibility = false` immediately even while an AX verb is stuck on `workerQueue`.
+    private let manualAXLock = NSLock()
     private var enabledManualAX: Set<ProcessKey> = []
 
     private static let interactiveRoles: Set<String> = [
@@ -165,29 +169,148 @@ final class AXEngine: @unchecked Sendable {
 
     /// Executes one closed `hands_verb` job asynchronously on the dedicated AX worker queue.
     func execute(args: [String: Any]) async throws -> [String: Any] {
-        try await withCheckedThrowingContinuation { cont in
+        if let verbObj = args["verb"] as? [String: Any],
+           let verbName = verbObj["verb"] as? String,
+           verbName == "screenshot"
+        {
+            return try await executeScreenshot(args: args, verbObj: verbObj)
+        }
+        var result: [String: Any] = try await withCheckedThrowingContinuation { cont in
             workerQueue.async {
                 do {
-                    let result = try self.executeOnWorker(args: args)
-                    cont.resume(returning: result)
+                    let res = try self.executeOnWorker(args: args)
+                    cont.resume(returning: res)
                 } catch {
                     cont.resume(throwing: error)
                 }
             }
+        }
+        // Opportunistically attach on-demand PNG witness from any cached SCContentFilter (never pops picker).
+        if result["handoff"] as? Bool != true,
+           let bundleId = result["bundle_id"] as? String,
+           !bundleId.isEmpty
+        {
+            let winTitle = (result["window_title"] as? String) ?? (result["window"] as? String) ?? ""
+            let hasFilter = await MainActor.run {
+                WitnessCapture.shared.hasCachedFilter(bundleId: bundleId, windowTitle: winTitle)
+            }
+            if hasFilter {
+                let cap = await MainActor.run {
+                    Task { await WitnessCapture.shared.captureWindowPNG(bundleId: bundleId, windowTitle: winTitle, allowPicker: false) }
+                }.value
+                if case let .captured(pngData, sha, w, h) = cap {
+                    result["png_b64"] = pngData.base64EncodedString()
+                    result["png_sha256"] = sha
+                    result["width"] = w
+                    result["height"] = h
+                }
+            }
+        }
+        return result
+    }
+
+    private func executeScreenshot(args: [String: Any], verbObj: [String: Any]) async throws -> [String: Any] {
+        let windowQuery = verbObj["window"] as? String ?? ""
+        let allowPicker = args["allow_picker"] as? Bool ?? true
+        let prep: [String: Any] = try await withCheckedThrowingContinuation { cont in
+            workerQueue.async {
+                do {
+                    let info = try self.prepareScreenshotTarget(args: args, windowQuery: windowQuery)
+                    cont.resume(returning: info)
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        if prep["handoff"] as? Bool == true {
+            return prep
+        }
+        let bundleId = prep["bundle_id"] as? String ?? ""
+        let windowTitle = prep["window_title"] as? String ?? windowQuery
+        let cap = await MainActor.run {
+            Task { await WitnessCapture.shared.captureWindowPNG(bundleId: bundleId, windowTitle: windowTitle, allowPicker: allowPicker) }
+        }.value
+        switch cap {
+        case let .captured(pngData, sha, w, h):
+            return [
+                "ok": true,
+                "bundle_id": bundleId,
+                "window": windowTitle,
+                "window_title": windowTitle,
+                "png_b64": pngData.base64EncodedString(),
+                "png_sha256": sha,
+                "width": w,
+                "height": h,
+            ]
+        case let .unavailable(reason, detail):
+            return [
+                "handoff": true,
+                "reason": reason,
+                "window": windowTitle,
+                "detail": detail,
+            ]
+        }
+    }
+
+    private func prepareScreenshotTarget(args: [String: Any], windowQuery: String) throws -> [String: Any] {
+        if let handoff = preflightActiveDisplay() {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "window": windowQuery,
+                "detail": handoff["detail"] ?? "No active display detected.",
+            ]
+        }
+        let spec = try parseTargetSpec(args: args)
+        let proc = try HandsPolicy.findAndVerifyApp(
+            bundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: spec.electron,
+            allowBrowser: spec.allowBrowser
+        )
+        var resolvedTitle = windowQuery
+        if AXIsProcessTrusted() {
+            let appEl = AXUIElementCreateApplication(proc.pid)
+            setAXTimeout(appEl)
+            if let (winEl, title) = findWindow(appElement: appEl, expectedPid: proc.pid, query: windowQuery) {
+                if isWindowMinimizedFailClosed(winEl) {
+                    return [
+                        "handoff": true,
+                        "reason": "pixel_witness_unavailable",
+                        "window": title,
+                        "detail": "Target window is minimized; pixel witness unavailable.",
+                    ]
+                }
+                resolvedTitle = title
+            }
+        }
+        return [
+            "bundle_id": proc.bundleId,
+            "window_title": resolvedTitle,
+        ]
+    }
+
+    /// Restores `AXManualAccessibility = false` for any Electron targets we transitioned
+    /// `false -> true`, WITHOUT waiting on `workerQueue` (safe to call from KillSwitch even when
+    /// an AX verb is permanently hung on the worker thread).
+    func emergencyRestoreManualAX() {
+        let tracked: Set<ProcessKey> = manualAXLock.withLock {
+            let copy = enabledManualAX
+            enabledManualAX.removeAll()
+            return copy
+        }
+        for key in tracked {
+            restoreManualAXIfAlive(for: key)
         }
     }
 
     /// Restores `AXManualAccessibility = false` for any Electron targets we transitioned
     /// `false -> true`, and clears cached snapshots. Called before helper idle exit/termination.
     func shutdownCleanup() {
+        emergencyRestoreManualAX()
         workerQueue.sync {
             snapshots.removeAll()
             snapshotOrder.removeAll()
-            let tracked = enabledManualAX
-            enabledManualAX.removeAll()
-            for key in tracked {
-                restoreManualAXIfAlive(for: key)
-            }
         }
     }
 
@@ -426,9 +549,9 @@ final class AXEngine: @unchecked Sendable {
         }
         let norm = normalizeForScan(raw)
         let cjkPay = [
-            "결제", "총액", "합계", "청구", "충전", "구독",
-            "支払い", "支払う", "決済", "合計", "課金", "購読", "チェックアウト",
-            "结账", "結帳", "付款", "支付", "订阅", "訂閱",
+            "결제", "구매", "주문", "송금", "이체", "후원", "총액", "합계", "청구", "충전", "구독",
+            "支払い", "支払う", "購入", "注文", "送金", "振込", "決済", "合計", "課金", "購読", "チェックアウト",
+            "结账", "結帳", "付款", "支付", "购买", "購買", "下单", "下單", "转账", "轉帳", "订阅", "訂閱",
         ]
         if cjkPay.contains(where: { norm.contains($0) }) {
             return true
@@ -445,7 +568,14 @@ final class AXEngine: @unchecked Sendable {
         }
         if !cur.isEmpty { words.append(cur) }
         let singleKeywords: Set<String> = [
-            "total", "subtotal", "tax", "checkout", "payment", "payments", "billing",
+            "total", "subtotal", "tax", "checkout", "pay", "paid", "payment", "payments", "billing",
+            "buy", "buys", "buying", "bought",
+            "purchase", "purchases", "purchased", "purchasing",
+            "order", "orders", "ordered", "ordering",
+            "subscribe", "subscribes", "subscribed", "subscribing", "subscription", "subscriptions",
+            "donate", "donates", "donated", "donating", "donation", "donations",
+            "transfer", "transfers", "transferred", "transferring",
+            "charge", "charges", "book", "booking", "bookings", "wallet", "remit", "remittance",
             "cvv", "cvc", "iban", "kasse", "zahlung", "paiement", "facturation",
             "pago", "pagamento", "cobranca", "assinatura", "suscripcion",
         ]
@@ -471,11 +601,12 @@ final class AXEngine: @unchecked Sendable {
     }
 
     /// Pure summarization of enclosing window/sheet nodes into bounded non-secure/non-payment
-    /// `fields`, deterministic `windowStateHash`, and `payContext`.
+    /// `fields`, deterministic `windowStateHash`, `payContext`, and `truncated`.
     static func summarizeWindowContext(
         windowTitle: String,
         nodes: [WindowContextNode],
-        maxFields: Int = 20
+        maxFields: Int = 20,
+        truncated: Bool = false
     ) -> WindowContextSummary {
         var payContext = hasPayContextSignal(windowTitle)
         var fields: [[String: String]] = []
@@ -541,11 +672,36 @@ final class AXEngine: @unchecked Sendable {
             }
         }
 
-        let stateSpec = (["ax-window-state-v1", windowTitle] + digestEntries).joined(separator: "\0")
+        let stateSpec = (["ax-window-state-v1", windowTitle, truncated ? "1" : "0"] + digestEntries)
+            .joined(separator: "\0")
         return WindowContextSummary(
             fields: fields,
             windowStateHash: sha256Hex(stateSpec),
-            payContext: payContext
+            payContext: payContext,
+            truncated: truncated
+        )
+    }
+
+    /// Merges an `AXSheet` context with its parent window behind it so `payContext` and `truncated`
+    /// from the parent window are never hidden behind a confirmation sheet.
+    static func mergeSheetAndParentContext(
+        sheet: WindowContextSummary,
+        parent: WindowContextSummary
+    ) -> WindowContextSummary {
+        let combinedPay = sheet.payContext || parent.payContext
+        let combinedTrunc = sheet.truncated || parent.truncated
+        let combinedSpec = [
+            "ax-sheet-parent-v1",
+            sheet.windowStateHash,
+            parent.windowStateHash,
+            combinedPay ? "1" : "0",
+            combinedTrunc ? "1" : "0",
+        ].joined(separator: "\0")
+        return WindowContextSummary(
+            fields: sheet.fields,
+            windowStateHash: sha256Hex(combinedSpec),
+            payContext: combinedPay,
+            truncated: combinedTrunc
         )
     }
 
@@ -912,7 +1068,8 @@ final class AXEngine: @unchecked Sendable {
     ) -> [String: Any]? {
         guard proc.isElectron else { return nil }
         let key = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
-        if enabledManualAX.contains(key) {
+        let alreadyEnabled = manualAXLock.withLock { enabledManualAX.contains(key) }
+        if alreadyEnabled {
             return nil
         }
         let wasEnabled = axBool(appElement, "AXManualAccessibility") ?? false
@@ -929,7 +1086,7 @@ final class AXEngine: @unchecked Sendable {
             kCFBooleanTrue
         )
         if err == .success {
-            enabledManualAX.insert(key)
+            manualAXLock.withLock { _ = enabledManualAX.insert(key) }
             if waitForTree {
                 for _ in 0..<electronPopulateMaxAttempts {
                     if hasPopulatedElectronTree(appElement, expectedPid: proc.pid) {
@@ -956,12 +1113,13 @@ final class AXEngine: @unchecked Sendable {
     }
 
     private func releaseManualAXIfUnused(for key: ProcessKey) {
-        guard enabledManualAX.contains(key) else { return }
+        let tracked = manualAXLock.withLock { enabledManualAX.contains(key) }
+        guard tracked else { return }
         let stillReferenced = snapshots.values.contains {
             $0.pid == key.pid && $0.startStamp == key.startStamp
         }
         guard !stillReferenced else { return }
-        enabledManualAX.remove(key)
+        manualAXLock.withLock { _ = enabledManualAX.remove(key) }
         restoreManualAXIfAlive(for: key)
     }
 
@@ -1131,10 +1289,19 @@ final class AXEngine: @unchecked Sendable {
     ) -> WindowContextSummary {
         var nodes: [WindowContextNode] = []
         var visited = 0
+        var truncated = false
         let maxNodes = 400
+        let maxChildrenPerNode = 128
 
         func walk(_ el: AXUIElement, depth: Int) {
-            if depth > maxTreeDepth || visited >= maxNodes { return }
+            if depth > maxTreeDepth {
+                truncated = true
+                return
+            }
+            if visited >= maxNodes {
+                truncated = true
+                return
+            }
             guard elementBelongsToPid(el, expectedPid) else { return }
             visited += 1
             setAXTimeout(el)
@@ -1168,15 +1335,25 @@ final class AXEngine: @unchecked Sendable {
             ))
 
             if let children = axAttribute(el, kAXChildrenAttribute) as? [AXUIElement] {
-                for child in children.prefix(128) {
-                    if visited >= maxNodes { break }
+                if children.count > maxChildrenPerNode {
+                    truncated = true
+                }
+                for child in children.prefix(maxChildrenPerNode) {
+                    if visited >= maxNodes {
+                        truncated = true
+                        break
+                    }
                     walk(child, depth: depth + 1)
                 }
             }
         }
 
         walk(root, depth: 0)
-        return Self.summarizeWindowContext(windowTitle: windowTitle, nodes: nodes)
+        return Self.summarizeWindowContext(
+            windowTitle: windowTitle,
+            nodes: nodes,
+            truncated: truncated
+        )
     }
 
     private func computeWitness(
@@ -1241,8 +1418,15 @@ final class AXEngine: @unchecked Sendable {
             "fields": windowCtx.fields,
             "window_state_hash": windowCtx.windowStateHash,
             "pay_context": windowCtx.payContext,
+            "truncated": windowCtx.truncated,
             "witness_hash": wh,
         ]
+        if let elFrame = axFrame(item.element),
+           let winFrame = axFrame(stored.windowElement),
+           let ring = WitnessCapture.computeElementRing(elementFrame: elFrame, windowFrame: winFrame)
+        {
+            payload["element_ring"] = ring.toDict()
+        }
         if let opt = optionWitness {
             payload["option_role"] = opt.role
             payload["option_title"] = opt.title
@@ -1686,12 +1870,26 @@ final class AXEngine: @unchecked Sendable {
                 "actual_frame_hash": liveWitness.frameHash,
             ])
         }
-        let contextRoot = sheet ?? stored.windowElement
-        let windowCtx = inspectWindowContext(
-            root: contextRoot,
-            windowTitle: liveWindowTitle,
-            expectedPid: stored.pid
-        )
+        let windowCtx: WindowContextSummary
+        if let s = sheet {
+            let sheetCtx = inspectWindowContext(
+                root: s,
+                windowTitle: liveWindowTitle,
+                expectedPid: stored.pid
+            )
+            let parentCtx = inspectWindowContext(
+                root: stored.windowElement,
+                windowTitle: liveWindowTitle,
+                expectedPid: stored.pid
+            )
+            windowCtx = Self.mergeSheetAndParentContext(sheet: sheetCtx, parent: parentCtx)
+        } else {
+            windowCtx = inspectWindowContext(
+                root: stored.windowElement,
+                windowTitle: liveWindowTitle,
+                expectedPid: stored.pid
+            )
+        }
         if let expected = expectedWitnessHash {
             let liveHash = liveWitness.witnessHash(
                 bundleId: stored.bundleId,
@@ -1773,6 +1971,11 @@ final class AXEngine: @unchecked Sendable {
                 windowCtx: windowCtx
             )
         }
+        let ring = axFrame(item.element).flatMap { ef in
+            axFrame(stored.windowElement).flatMap { wf in
+                WitnessCapture.computeElementRing(elementFrame: ef, windowFrame: wf)
+            }
+        }
         let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
         if err != .success {
             return [
@@ -1782,7 +1985,15 @@ final class AXEngine: @unchecked Sendable {
                 "index": Int(index),
             ]
         }
-        return ["ok": true, "index": Int(index), "action": "AXPress"]
+        var out: [String: Any] = [
+            "ok": true,
+            "index": Int(index),
+            "action": "AXPress",
+            "bundle_id": proc.bundleId,
+            "window_title": liveWindowTitle,
+        ]
+        if let ring { out["element_ring"] = ring.toDict() }
+        return out
     }
 
     private func runSetValue(
@@ -1847,6 +2058,11 @@ final class AXEngine: @unchecked Sendable {
                 windowCtx: windowCtx
             )
         }
+        let ring = axFrame(item.element).flatMap { ef in
+            axFrame(stored.windowElement).flatMap { wf in
+                WitnessCapture.computeElementRing(elementFrame: ef, windowFrame: wf)
+            }
+        }
         let err = AXUIElementSetAttributeValue(
             item.element,
             kAXValueAttribute as CFString,
@@ -1860,7 +2076,14 @@ final class AXEngine: @unchecked Sendable {
                 "index": Int(index),
             ]
         }
-        return ["ok": true, "index": Int(index)]
+        var out: [String: Any] = [
+            "ok": true,
+            "index": Int(index),
+            "bundle_id": proc.bundleId,
+            "window_title": liveWindowTitle,
+        ]
+        if let ring { out["element_ring"] = ring.toDict() }
+        return out
     }
 
     private func runSelect(
@@ -1963,6 +2186,11 @@ final class AXEngine: @unchecked Sendable {
                 optionWitness: matchedChildWitness
             )
         }
+        let ring = axFrame(item.element).flatMap { ef in
+            axFrame(stored.windowElement).flatMap { wf in
+                WitnessCapture.computeElementRing(elementFrame: ef, windowFrame: wf)
+            }
+        }
         if let child = matchedChild {
             guard elementBelongsToPid(child, proc.pid),
                   !isSecureElementOrDescendant(child),
@@ -1971,7 +2199,15 @@ final class AXEngine: @unchecked Sendable {
             }
             let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
             if pressErr == .success {
-                return ["ok": true, "index": Int(index), "option": option]
+                var out: [String: Any] = [
+                    "ok": true,
+                    "index": Int(index),
+                    "option": option,
+                    "bundle_id": proc.bundleId,
+                    "window_title": liveWindowTitle,
+                ]
+                if let ring { out["element_ring"] = ring.toDict() }
+                return out
             }
             if item.witness.role != "AXComboBox" {
                 return [
@@ -2190,6 +2426,7 @@ final class AXEngine: @unchecked Sendable {
                 "fields": windowCtx.fields,
                 "window_state_hash": windowCtx.windowStateHash,
                 "pay_context": windowCtx.payContext,
+                "truncated": windowCtx.truncated,
                 "witness_hash": menuHash,
             ]
         }

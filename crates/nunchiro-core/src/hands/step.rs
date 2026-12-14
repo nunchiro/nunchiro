@@ -55,6 +55,8 @@ pub struct HandsStepWitness {
     pub identifier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring_png_id: Option<String>,
 }
 
 impl HandsStepWitness {
@@ -69,7 +71,7 @@ impl HandsStepWitness {
 }
 
 /// Live element/menu witness returned by the helper's read-only pre-check before execution.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LiveElementWitness {
     pub app_name: Option<String>,
     pub window_title: String,
@@ -81,6 +83,7 @@ pub struct LiveElementWitness {
     pub frame_hash: String,
     pub is_default_button: bool,
     pub pay_context: bool,
+    pub truncated: bool,
     pub window_state_hash: String,
     pub fields: Vec<Field>,
     pub option_title: String,
@@ -88,6 +91,7 @@ pub struct LiveElementWitness {
     pub option_description: String,
     pub option_identifier: String,
     pub helper_witness_hash: Option<String>,
+    pub element_ring: Option<super::witness::ElementRing>,
 }
 
 impl LiveElementWitness {
@@ -174,6 +178,10 @@ impl LiveElementWitness {
                 .get("pay_context")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            truncated: data
+                .get("truncated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             window_state_hash: s("window_state_hash"),
             fields,
             option_title: s("option_title"),
@@ -181,6 +189,9 @@ impl LiveElementWitness {
             option_description: s("option_description"),
             option_identifier: s("option_identifier"),
             helper_witness_hash,
+            element_ring: data
+                .get("element_ring")
+                .and_then(super::witness::ElementRing::from_json),
         }
     }
 
@@ -236,6 +247,7 @@ pub fn witness_state_hash(
         witness.window_title.as_str(),
         if witness.is_default_button { "1" } else { "0" },
         if witness.pay_context { "1" } else { "0" },
+        if witness.truncated { "1" } else { "0" },
         witness.window_state_hash.as_str(),
         witness.option_title.as_str(),
         witness.option_label.as_str(),
@@ -479,6 +491,7 @@ pub fn build_step_card(
         role: (!witness.role.is_empty()).then(|| witness.role.clone()),
         identifier: (!witness.identifier.is_empty()).then(|| witness.identifier.clone()),
         frame_hash: (!witness.frame_hash.is_empty()).then(|| witness.frame_hash.clone()),
+        ring_png_id: None,
     };
     // App is rendered once in StepCard's header line (`step.app`), so omit duplicate `App` row here.
     let mut fields: Vec<Field> = Vec::new();

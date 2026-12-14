@@ -25,6 +25,17 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         let sockPath = (homePath as NSString).appendingPathComponent("core.sock")
         let tokenPath = (homePath as NSString).appendingPathComponent("core.token")
 
+        MainActor.assumeIsolated {
+            KillSwitch.shared.onTriggered = { reason in
+                Self.performEmergencyKillSwitchExit(
+                    homePath: homePath,
+                    socketPath: sockPath,
+                    tokenPath: tokenPath,
+                    reason: reason
+                )
+            }
+        }
+
         Task.detached {
             await self.pollLoop(
                 homePath: homePath,
@@ -32,13 +43,52 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 tokenPath: tokenPath,
                 idleSeconds: idleSeconds
             )
+            await MainActor.run {
+                KillSwitch.shared.disarm()
+                WitnessCapture.shared.clearFilters()
+            }
             AXEngine.shared.shutdownCleanup()
             exit(0)
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        AXEngine.shared.shutdownCleanup()
+        MainActor.assumeIsolated {
+            KillSwitch.shared.disarm()
+            WitnessCapture.shared.clearFilters()
+        }
+        AXEngine.shared.emergencyRestoreManualAX()
+    }
+
+    /// Runs off `AXEngine.workerQueue` when `⌃⌥⌘.` or the menu bar Stop item fires: notifies
+    /// core immediately (bounded 1.5s wait), restores `AXManualAccessibility`, clears witness
+    /// filters, and exits the helper process via `_exit(0)` so a stuck AX verb cannot block it.
+    private static func performEmergencyKillSwitchExit(
+        homePath: String,
+        socketPath: String,
+        tokenPath: String,
+        reason: String
+    ) {
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInteractive).async {
+            defer { done.signal() }
+            if (try? Self.verifySecureHomeDirectory(homePath)) != nil,
+               let token = try? Self.readSecureToken(at: tokenPath)
+            {
+                let client = CoreClient(socketPath: socketPath, token: token)
+                _ = try? client.send(
+                    request: ["op": "hands_kill_switch", "reason": reason],
+                    timeoutSeconds: 2
+                )
+            }
+        }
+        MainActor.assumeIsolated {
+            KillSwitch.shared.disarm()
+            WitnessCapture.shared.clearFilters()
+        }
+        AXEngine.shared.emergencyRestoreManualAX()
+        _ = done.wait(timeout: .now() + 1.5)
+        Darwin._exit(0)
     }
 
     #if NUNCHIRO_HANDS_TEST_OVERRIDE
@@ -242,11 +292,13 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 continue
             }
             let client = CoreClient(socketPath: socketPath, token: token)
+            let killSwitchReady = await MainActor.run { KillSwitch.shared.isArmed }
             let pollReq: [String: Any] = [
                 "op": "hands_next",
                 "helper_version": currentVersion(),
                 "granted_apps": currentGrantedCapabilities(),
                 "protocol_version": CoreClient.handsProtocolVersion,
+                "kill_switch_ready": killSwitchReady,
             ]
             do {
                 let reply = try client.send(request: pollReq, timeoutSeconds: 15)
@@ -254,13 +306,23 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                    let id = job["id"] as? UInt64 ?? (job["id"] as? Int).map({ UInt64($0) }),
                    let op = job["op"] as? String {
                     lastActivity = Date()
+                    if op == "kill_switch_exit" {
+                        await MainActor.run {
+                            KillSwitch.shared.disarm()
+                            WitnessCapture.shared.clearFilters()
+                        }
+                        AXEngine.shared.emergencyRestoreManualAX()
+                        Darwin._exit(0)
+                    }
                     let jobArgs = job["args"] as? [String: Any] ?? [:]
                     let rawDone = await executeJob(id: id, op: op, args: jobArgs)
                     let doneReq = Self.boundedDoneRequest(id: id, request: rawDone)
-                    do {
-                        _ = try client.send(request: doneReq, timeoutSeconds: 15)
-                    } catch {
-                        Self.logError("hands_done send failed for job \(id) (\(op)): \(error.localizedDescription)")
+                    if id != 0 {
+                        do {
+                            _ = try client.send(request: doneReq, timeoutSeconds: 15)
+                        } catch {
+                            Self.logError("hands_done send failed for job \(id) (\(op)): \(error.localizedDescription)")
+                        }
                     }
                     lastActivity = Date()
                 }
@@ -299,6 +361,23 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try ShortcutsBridge.run(args: args)
             case "hands_verb":
                 result = try await AXEngine.shared.execute(args: args)
+            case "kill_switch_arm":
+                let armed = await MainActor.run { KillSwitch.shared.arm() }
+                var out: [String: Any] = [
+                    "armed": armed.armed,
+                    "status": Int(armed.status),
+                    "hotkey": KillSwitch.hotkeyDisplay,
+                ]
+                if let reason = armed.reason {
+                    out["reason"] = reason
+                }
+                result = out
+            case "kill_switch_disarm":
+                await MainActor.run {
+                    KillSwitch.shared.disarm()
+                    WitnessCapture.shared.clearFilters()
+                }
+                result = ["armed": false]
             default:
                 throw HelperError.message("hands_unsupported_op: unsupported bridge op `\(op)`")
             }

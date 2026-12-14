@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 pub const LEASE_MS: u64 = 10 * 60 * 1000;
 /// Maximum number of non-commit mutating verbs covered by one per-app Hands lease.
 pub const LEASE_OPS: u32 = 20;
+/// Global kill-switch shortcut label shown in the Hands Control Pane and helper menu bar.
+pub const KILL_SWITCH_HOTKEY: &str = "⌃⌥⌘.";
+const KILL_SWITCH_ARM_WAIT: Duration = Duration::from_secs(3);
 
 /// Public wire representation of an active Hands per-app lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +339,72 @@ impl LeaseManager {
             !hit
         });
         count
+    }
+}
+
+/// Enforces *"No kill-switch, no lease"* before granting or requesting a lease:
+/// - Resets `kill_switch_ready = false` if a previously attached helper disconnected.
+/// - If already armed, succeeds.
+/// - If a verified helper is attached and not yet armed, asks it to register Carbon `⌃⌥⌘.`
+///   (`kill_switch_arm`) and refuses fail-closed when registration fails.
+pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
+    let leases = for_home(home);
+    let broker = super::broker::for_home(home);
+    if broker.helper_disconnected_since_attach() {
+        leases.set_kill_switch_ready(false);
+    }
+    if leases.is_kill_switch_ready() {
+        return Ok(());
+    }
+    if !broker.status().available {
+        return Err(HandsRefusalCode::AppDenied.format(
+            "kill_switch_unavailable: Nunchiro Hands kill-switch is not ready; leases are refused fail-closed",
+        ));
+    }
+    let reply = broker
+        .run_with_min_protocol(
+            "kill_switch_arm",
+            serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY }),
+            nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            KILL_SWITCH_ARM_WAIT,
+        )
+        .map_err(|e| {
+            leases.set_kill_switch_ready(false);
+            HandsRefusalCode::AppDenied.format(&format!(
+                "kill_switch_unavailable: failed to arm global hotkey ({e})"
+            ))
+        })?;
+    let armed = reply
+        .get("armed")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if armed {
+        leases.set_kill_switch_ready(true);
+        Ok(())
+    } else {
+        leases.set_kill_switch_ready(false);
+        let detail = reply
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("hotkey_registration_failed");
+        Err(HandsRefusalCode::AppDenied.format(&format!(
+            "kill_switch_unavailable: Carbon hotkey {KILL_SWITCH_HOTKEY} registration failed ({detail}); lease refused fail-closed"
+        )))
+    }
+}
+
+/// Disarms the helper hotkey and clears ephemeral witness frames when no active leases remain
+/// and a live helper is attached.
+pub fn disarm_if_idle(home: &Path) {
+    let leases = for_home(home);
+    if !leases.list(None, crate::queue::now_ms()).is_empty() {
+        return;
+    }
+    let broker = super::broker::for_home(home);
+    if broker.status().available {
+        leases.set_kill_switch_ready(false);
+        broker.request_disarm();
+        super::witness::clear_all(home);
     }
 }
 

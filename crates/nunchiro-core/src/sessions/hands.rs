@@ -18,6 +18,7 @@ fn approve_hands_lease(
             .format("app team_id changed while Lease card was open; lease refused fail-closed"));
     }
     drop(permit);
+    crate::hands::lease::ensure_kill_switch_armed(home)?;
     let lease = crate::hands::lease::for_home(home).grant(
         space,
         &target.bundle_id,
@@ -188,6 +189,69 @@ pub(crate) fn retire_bundle_cards(sessions: &mut Sessions, bundle_id: &str) {
             );
         }
     }
+}
+
+/// Immediately retires pending Hands Lease/Step/Handoff cards for `(session_id, bundle_id)`
+/// (called on targeted `LeaseRevoke`) and wakes the waiting seat.
+pub(crate) fn retire_session_bundle_cards(
+    sessions: &mut Sessions,
+    session_id: &str,
+    bundle_id: &str,
+) -> u32 {
+    let needle = bundle_id.trim();
+    if session_id.is_empty() || needle.is_empty() {
+        return 0;
+    }
+    let matching: Vec<(String, String, String)> = sessions
+        .queue
+        .owner_items()
+        .into_iter()
+        .filter_map(|item| {
+            let ask = item.owner.as_ref()?;
+            let (space, bid, app) = hands_card_target(ask)?;
+            (space == session_id && bid.eq_ignore_ascii_case(needle))
+                .then(|| (item.id, space.to_string(), app))
+        })
+        .collect();
+    let mut retired = 0u32;
+    for (card_id, space, app) in matching {
+        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+            retired = retired.saturating_add(1);
+            let _ = sessions.memory_line(
+                &space,
+                format!("Your Hands lease for {app} was revoked, so your pending Hands request was closed."),
+            );
+        }
+    }
+    retired
+}
+
+/// Immediately retires all pending Hands cards across every session (called on global
+/// `LeaseRevoke` or Kill-Switch) and wakes each waiting seat.
+pub(crate) fn retire_all_hands_cards(sessions: &mut Sessions, reason: &str) -> u32 {
+    let matching: Vec<(String, String, String)> = sessions
+        .queue
+        .owner_items()
+        .into_iter()
+        .filter_map(|item| {
+            let ask = item.owner.as_ref()?;
+            let (space, _, app) = hands_card_target(ask)?;
+            Some((item.id, space.to_string(), app))
+        })
+        .collect();
+    let mut retired = 0u32;
+    let msg = if reason == "kill_switch" {
+        "Nunchiro Hands was stopped by the kill-switch, so your pending Hands request was closed."
+    } else {
+        "All Hands leases were revoked, so your pending Hands request was closed."
+    };
+    for (card_id, space, app) in matching {
+        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+            retired = retired.saturating_add(1);
+            let _ = sessions.memory_line(&space, format!("{msg} ({app})"));
+        }
+    }
+    retired
 }
 
 /// Applies the owner's Mac-only answer to a Hands `Lease`, `Step`, or `Pay` `Handoff` card,

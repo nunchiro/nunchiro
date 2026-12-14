@@ -22,7 +22,7 @@ use std::{
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod cadence;
 mod client;
-mod hands;
+pub(crate) mod hands;
 mod listen;
 #[cfg(test)]
 use client::Until;

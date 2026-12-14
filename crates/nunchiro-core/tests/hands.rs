@@ -1663,7 +1663,7 @@ fn outbox_restart_clock_step_and_cross_session_stage_recovery() {
     let mut disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&eff_path).unwrap()).unwrap();
     disk["last_wall_ms"] = json!(nunchiro_core::queue::now_ms() + 120_000);
-    std::fs::write(&eff_path, serde_json::to_vec(&disk).unwrap()).unwrap();
+    atomic_write_json(&eff_path, &disk);
 
     assert!(
         window_ws_answer(&home, &card_clk, json!({"type": "allow_once"}))
@@ -1783,7 +1783,7 @@ fn linked_outward_card_transitions_undo_late_undo_deny_lapse_and_expiry() {
             r["state"] = json!({"Ready": {"ready_at": now, "expires_at": now + nunchiro_core::outbox::SPEND_MS}});
         }
     }
-    std::fs::write(&eff_path, serde_json::to_vec(&disk).unwrap()).unwrap();
+    atomic_write_json(&eff_path, &disk);
     let late_resp = window_ws_answer(&home, &late_card, json!({"type": "deny"}));
     assert!(
         late_resp.get("Ok").is_some(),
@@ -2379,7 +2379,7 @@ fn sync_ripe_clock_step_purges_dead_linked_cards_from_queue_json() {
     std::fs::write(&eff_path, serde_json::to_vec(&disk).unwrap()).unwrap();
 
     let t_ripe = t0 + 2 + nunchiro_core::outbox::UNDO_MS;
-    let _ = q
+    let ripe = q
         .outbox_ripe(
             t_ripe,
             nunchiro_core::outbox::UNDO_MS,
@@ -2387,6 +2387,10 @@ fn sync_ripe_clock_step_purges_dead_linked_cards_from_queue_json() {
             |_| vec![],
         )
         .unwrap();
+    assert!(
+        ripe.is_empty(),
+        "outbox_ripe must not return a card whose linked effect died on clock step"
+    );
 
     // Both effects must be refused with clock_moved_back, and waiting card must already be purged
     // from raw queue.json and ripe card purged from outbox_approved.
@@ -2399,5 +2403,65 @@ fn sync_ripe_clock_step_purges_dead_linked_cards_from_queue_json() {
     assert!(
         !raw_queue_has_card(&home, &card_wait),
         "sync_ripe clock step must not leave dead waiting card in raw queue.json"
+    );
+}
+
+fn atomic_write_json(path: &std::path::Path, val: &serde_json::Value) {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(val).unwrap()).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}
+
+#[test]
+fn unreadable_effect_store_does_not_purge_linked_outward_cards() {
+    use nunchiro_core::outbox::effect::EffectStore;
+    use nunchiro_core::queue::{OwnerAsk, Queue};
+
+    let home = TestDir::new("unreadable-eff");
+    let mut q = Queue::open(&home).unwrap();
+    let args = json!({"summary": "Keep Waiting", "startTime": "2026-12-18T10:00:00", "endTime": "2026-12-18T11:00:00"});
+    let shown = nunchiro_core::outbox::check("calendar_create", &args).unwrap();
+    let hash = nunchiro_core::approval::outward_call_hash("calendar_create", &args);
+    let t0 = nunchiro_core::queue::now_ms();
+    let card_id = q
+        .ask_owner(
+            "owner",
+            OwnerAsk::Outward {
+                tool: "calendar_create".into(),
+                args,
+                source: None,
+                new_domains: vec![],
+                from: "owner".into(),
+                hash: hash.clone(),
+                yes_at: None,
+                lines: shown.lines,
+                effect: Some(shown.effect.clone()),
+                effect_id: Some("eff-unreadable".into()),
+            },
+        )
+        .unwrap();
+    let bind = hands::effect_binding_hash("owner", &card_id, "calendar_create", &hash);
+    EffectStore::with_lock(&home, |s| {
+        s.stage(
+            "eff-unreadable".into(),
+            shown.effect.target,
+            "calendar_create".into(),
+            hash,
+            bind,
+            1,
+            t0,
+        )
+    })
+    .unwrap();
+
+    // Simulate a transient torn/corrupt read of outbox-effects.json.
+    let eff_path = home.join(nunchiro_core::outbox::effect::EFFECTS_FILE);
+    std::fs::write(&eff_path, b"").unwrap();
+
+    assert_eq!(q.tick_and_purge_effect_cards().unwrap(), 0);
+    assert_eq!(q.purge_dead_effect_cards().unwrap(), 0);
+    assert!(
+        raw_queue_has_card(&home, &card_id),
+        "unreadable effect store must not drop live waiting Outward cards"
     );
 }

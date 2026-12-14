@@ -827,7 +827,7 @@ impl Queue {
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let gone: Vec<Decision> = self
+        let mut gone: Vec<Decision> = self
             .disk
             .owner
             .iter()
@@ -866,6 +866,17 @@ impl Queue {
         }
         if sync_ripe_outward_effects(&self.home, &gone, now) {
             let _ = self.purge_dead_effect_cards();
+            let alive: BTreeSet<&str> =
+                self.outbox_approved.iter().map(|a| a.id.as_str()).collect();
+            gone.retain(|i| {
+                !matches!(
+                    &i.owner,
+                    Some(OwnerAsk::Outward {
+                        effect_id: Some(_),
+                        ..
+                    })
+                ) || alive.contains(i.id.as_str())
+            });
         }
         Ok(gone)
     }
@@ -939,15 +950,24 @@ impl Queue {
         if !self.has_linked_outward_cards() {
             return Ok(0);
         }
-        let live: BTreeSet<String> =
-            crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
+        let live: BTreeSet<String> = match crate::outbox::effect::EffectStore::with_lock(
+            &self.home,
+            |s| {
                 Ok(s.records()
                     .iter()
                     .filter(|r| r.state.is_live())
                     .map(|r| r.id.clone())
                     .collect())
-            })
-            .unwrap_or_default();
+            },
+        ) {
+            Ok(live) => live,
+            Err(e) => {
+                eprintln!(
+                    "nunchiro-core: outbox effect store unreadable ({e}); skipping linked card purge"
+                );
+                return Ok(0);
+            }
+        };
         self.purge_effect_cards_not_in(&live)
     }
     /// Ticks `EffectStore` using wall time sampled inside the effect lock, then drops any queued
@@ -956,16 +976,25 @@ impl Queue {
         if !self.has_linked_outward_cards() {
             return Ok(0);
         }
-        let live: BTreeSet<String> =
-            crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
+        let live: BTreeSet<String> = match crate::outbox::effect::EffectStore::with_lock(
+            &self.home,
+            |s| {
                 let _ = s.tick(now_ms());
                 Ok(s.records()
                     .iter()
                     .filter(|r| r.state.is_live())
                     .map(|r| r.id.clone())
                     .collect())
-            })
-            .unwrap_or_default();
+            },
+        ) {
+            Ok(live) => live,
+            Err(e) => {
+                eprintln!(
+                    "nunchiro-core: outbox effect store unreadable ({e}); skipping linked card purge"
+                );
+                return Ok(0);
+            }
+        };
         self.purge_effect_cards_not_in(&live)
     }
     fn purge_effect_cards_not_in(&mut self, live: &BTreeSet<String>) -> Result<usize, String> {
@@ -1040,7 +1069,7 @@ fn sync_ripe_outward_effects(home: &Path, ripe: &[Decision], now: u64) -> bool {
         let changed = s.tick(eff_now)?;
         Ok(changed.iter().any(|id| !s.is_live(id)))
     })
-    .unwrap_or(true)
+    .unwrap_or(false)
 }
 
 fn sync_lapsed_outward_effects(home: &Path, lapsed: &[Approved], now: u64) -> bool {
@@ -1061,7 +1090,7 @@ fn sync_lapsed_outward_effects(home: &Path, lapsed: &[Approved], now: u64) -> bo
         }
         Ok(any_died)
     })
-    .unwrap_or(true)
+    .unwrap_or(false)
 }
 
 fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) -> bool {

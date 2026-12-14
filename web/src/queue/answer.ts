@@ -149,7 +149,10 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
     // yes names the project folder the core resolved). Their yes stays here; after outside content it is a click, no Y key.
     if (d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts')
       return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: d.after_reading ? '' : 'KeyY' }, dismiss], terminal: [] };
-    // Every other interactive card kind, and any kind added later: the strip/tree row shows one cut line, so it offers
+    // Unrecognized future or retired owner ask kinds fail closed as read-only (matching UnknownOwnerCard).
+    if (!d.owner || !KNOWN_OWNER_TYPES.has(d.owner.type))
+      return { acts: [], terminal: [], note: t('settings.err.version') };
+    // Every other known interactive card kind: the strip/tree row shows one cut line, so it offers
     // only the kind's own no (never an unconfirmed Y key) and prompts opening the card directly (no bounce to Decisions).
     const no: Record<string, Key> = {
       merge: 'notes.merge.notYet',
@@ -157,7 +160,7 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
       outward: 'outbox.card.discard',
       night_tidy: 'tidy.night.discard',
     };
-    return { acts: [{ ...dismiss, label: t(no[d.owner?.type ?? ''] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('decisions.openCard') };
+    return { acts: [{ ...dismiss, label: t(no[d.owner.type] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('decisions.openCard') };
   }
   // v1b-18: a board item is only ever marked resolved in Nunchiro; nothing reaches a terminal or the integration.
   if (d.kind === 'board') return { acts: [{ label: t('own.ans.resolved'), answer: { type: 'resolved' }, code: 'KeyR' }], terminal: [] };

@@ -15,6 +15,7 @@ import {
   parseWsRefusalSibling,
   parseWsResponse,
 } from '../src/api';
+import { askOf, setAsks } from '../src/ask/asks';
 import { UnknownOwnerCard } from '../src/decisions/UnknownOwnerCard';
 import { explainError, isHeld, isLowMemory } from '../src/errors';
 import { makeT } from '../src/i18n';
@@ -50,7 +51,6 @@ test('new_core_ws_refusal_sibling_takes_priority_and_preserves_params', async ()
   const err = new CoreRefusal(busyFrame.raw, {
     code: busyFrame.code,
     params: busyFrame.params,
-    raw: busyFrame.raw,
     hasExplicitRefusal: busyFrame.hasExplicitRefusal,
   });
   expect(err.wireCode).toBe('too_many_requests');
@@ -147,7 +147,6 @@ test('unknown_future_refusal_code_and_spoofing_fail_closed', async () => {
   const err = new CoreRefusal(spoofedFuture.raw, {
     code: spoofedFuture.code,
     params: spoofedFuture.params,
-    raw: spoofedFuture.raw,
     hasExplicitRefusal: spoofedFuture.hasExplicitRefusal,
   });
   expect(err.wireCode).toBe('future_refusal_v99');
@@ -187,7 +186,6 @@ test('unknown_future_refusal_code_and_spoofing_fail_closed', async () => {
     const badErr = new CoreRefusal(parsed.raw, {
       code: parsed.code,
       params: parsed.params,
-      raw: parsed.raw,
       hasExplicitRefusal: parsed.hasExplicitRefusal,
     });
     expect(badErr.code).toBeNull();
@@ -264,12 +262,25 @@ test('core_client_ws_onmessage_end_to_end_refusals_frames_and_snapshots', async 
     ws.deliver('[]');
     ws.deliver(JSON.stringify({ event: 'future_event_v99', payload: { x: 1 } }));
 
-    // 2. Snapshot with sessions updates state; subsequent snapshot missing `sessions` is skipped.
-    ws.deliver(JSON.stringify({ event: 'snapshot', sessions: [{ id: 's-1', label: 'A', state: 'running', pending: [] }] }));
+    // 2. Snapshot with sessions+asks updates both; snapshot missing `sessions` is skipped;
+    //    subsequent valid snapshot omitting `asks` (core skip_serializing_if empty) clears the ask store.
+    ws.deliver(
+      JSON.stringify({
+        event: 'snapshot',
+        sessions: [{ id: 's-1', label: 'A', state: 'running', pending: [] }],
+        asks: [{ v: 1, id: 'ask-stale-1', shape: 'reply', tier: 'tap', title: 'Q', bound: 'b', actions: [{ type: 'words' }], who: { session: 's-1' }, kind: 'item_ask' }],
+      }),
+    );
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0].s).toHaveLength(1);
+    expect(askOf('ask-stale-1')?.id).toBe('ask-stale-1');
     ws.deliver(JSON.stringify({ event: 'snapshot', asks: [] }));
     expect(snapshots).toHaveLength(1);
+    expect(askOf('ask-stale-1')?.id).toBe('ask-stale-1');
+    ws.deliver(JSON.stringify({ event: 'snapshot', sessions: [] }));
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[1].s).toEqual([]);
+    expect(askOf('ask-stale-1')).toBeUndefined();
 
     // 3. Normal Ok reply resolves pending request.
     const okReq = client.request({ op: 'list' });
@@ -345,6 +356,7 @@ test('core_client_ws_onmessage_end_to_end_refusals_frames_and_snapshots', async 
       },
     );
   } finally {
+    setAsks([]);
     client.close();
     g.WebSocket = prevWs;
     g.window = prevWin;
@@ -385,9 +397,11 @@ test('unknown_decision_kind_unknown_owner_ask_and_unknown_owner_card_fail_closed
   } as never;
   expect(isUnknownOwnerAsk(futureOwner)).toBe(true);
   expect(hasCard(futureOwner)).toBe(true);
+  expect(plan(futureOwner, undefined, t)).toEqual({ acts: [], terminal: [], note: t('settings.err.version') });
   expect(rowPlan([futureOwner], undefined, t).allow).toBeUndefined();
+  expect(rowPlan([futureOwner], undefined, t).deny).toBeUndefined();
 
-  // Retired phantom `budget` owner ask must route to UnknownOwnerCard rather than a phantom waiting count.
+  // Retired phantom `budget` owner ask must route to UnknownOwnerCard and remain read-only in plan().
   const retiredBudget = {
     id: 'own-budget-1',
     kind: 'owner',
@@ -401,6 +415,7 @@ test('unknown_decision_kind_unknown_owner_ask_and_unknown_owner_card_fail_closed
   } as never;
   expect(isUnknownOwnerAsk(retiredBudget)).toBe(true);
   expect(hasCard(retiredBudget)).toBe(true);
+  expect(plan(retiredBudget, undefined, t)).toEqual({ acts: [], terminal: [], note: t('settings.err.version') });
 
   // Render UnknownOwnerCard: read-only notice, sanitized text in aria-label and body, zero buttons.
   const html = renderToStaticMarkup(createElement(UnknownOwnerCard, { d: futureOwner, t }));

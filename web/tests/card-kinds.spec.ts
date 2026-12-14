@@ -87,7 +87,12 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
     expect(hasCard(d), `${(d as { id: string }).id}: shown in Decisions too`).toBe(true);
   }
   for (const type of IN_CHAT) expect(kinds, type).toContain(type);
-  for (const type of [...kinds, 'a_kind_added_later']) {
+  // An unrecognized future owner kind without a projected reply fails closed as read-only (matching UnknownOwnerCard).
+  expect(plan(item('a_kind_added_later'), undefined, t)).toEqual({ acts: [], terminal: [], note: t('settings.err.version') });
+  expect(rowPlan([item('a_kind_added_later')], undefined, t).allow).toBeUndefined();
+  expect(rowPlan([item('a_kind_added_later')], undefined, t).deny).toBeUndefined();
+  expect(cardPlan(item('a_kind_added_later'), { state: 'running' } as never, t).accept).toBeUndefined();
+  for (const type of kinds) {
     if (type in YES_OFF_CARD || IN_CHAT.includes(type)) continue;
     const p = plan(item(type), undefined, t);
     // What is left is the kind's own no. No kind bounces the user with "Answer it on its card in Decisions".
@@ -96,7 +101,7 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
     // (Approval/setup go through the permission sheet; receipt kinds live in Digest.)
     if (!['approval', 'setup', ...RECEIPT_KINDS].includes(type)) expect(p.note, type).toBe(t('decisions.openCard'));
     // A note that asks the user to open the card needs a card there, or a known gap above.
-    if (p.note === t('decisions.openCard') && type !== 'a_kind_added_later') expect.soft(hasCard(item(type)) || type in NO_CARD_YET, `${type}: no card`).toBe(true);
+    if (p.note === t('decisions.openCard')) expect.soft(hasCard(item(type)) || type in NO_CARD_YET, `${type}: no card`).toBe(true);
     // The tree row and the chat card read the same plan: no yes there either.
     expect(rowPlan([item(type)], undefined, t).allow, type).toBeUndefined();
     expect(cardPlan(item(type), { state: 'running' } as never, t).accept, type).toBeUndefined();

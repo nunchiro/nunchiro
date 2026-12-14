@@ -194,10 +194,50 @@ pub(crate) fn read_chat_live_slot(
     }
 }
 
+/// True when `request` is a mutating remote start whose ambiguous/unknown `Ok` reply must
+/// never silently succeed without recording started state.
+pub(super) fn is_mutating_start(request: &Request) -> bool {
+    match request {
+        Request::Start { .. }
+        | Request::StartAnyway { .. }
+        | Request::MachineStart { .. }
+        | Request::Admit { .. } => true,
+        Request::Forwarded { request, .. } => is_mutating_start(request),
+        _ => false,
+    }
+}
+
+fn unknown_start_reply_error(alias: &str, kind: &str) -> String {
+    RefusalCode::StartOutcomeUnknown.format(&format!(
+        "machine {alias}: unrecognized remote reply variant `{kind}` after start"
+    ))
+}
+
+/// Fail closed on `Ok(Reply::UnknownVariant(_))` for mutating remote starts so `finish_dispatch`
+/// never returns `Ok` without recording started state.
+pub(super) fn reject_unknown_start_reply(
+    alias: &str,
+    request: &Request,
+    response: crate::api::Response,
+) -> crate::api::Response {
+    match response {
+        Ok(Reply::UnknownVariant(u)) if is_mutating_start(request) => {
+            Err(unknown_start_reply_error(alias, &u.kind))
+        }
+        other => other,
+    }
+}
+
 /// Decode a remote peer's stdout JSON line via [`crate::api::decode_response`], preserving
-/// forward-compatible `Reply::UnknownVariant` from newer peers while classifying invalid UTF-8,
+/// forward-compatible `Reply::UnknownVariant` for non-start replies from newer peers while
+/// mapping unknown `Ok` replies to mutating start requests (`Start`, `StartAnyway`,
+/// `MachineStart`, `Admit`) onto `start_outcome_unknown` and classifying invalid UTF-8,
 /// malformed envelopes, or malformed known variants as transport errors.
-pub(super) fn decode_remote_reply(alias: &str, stdout: &[u8]) -> Result<Reply, super::SendError> {
+pub(super) fn decode_remote_reply(
+    alias: &str,
+    request: &Request,
+    stdout: &[u8],
+) -> Result<Reply, super::SendError> {
     let line = std::str::from_utf8(stdout)
         .map_err(|e| {
             format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
@@ -208,7 +248,13 @@ pub(super) fn decode_remote_reply(alias: &str, stdout: &[u8]) -> Result<Reply, s
             format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
         })
         .map_err(super::SendError::Transport)?;
-    reply.map_err(super::SendError::Remote)
+    match reply {
+        Ok(Reply::UnknownVariant(u)) if is_mutating_start(request) => Err(
+            super::SendError::Transport(unknown_start_reply_error(alias, &u.kind)),
+        ),
+        Ok(reply) => Ok(reply),
+        Err(err) => Err(super::SendError::Remote(err)),
+    }
 }
 
 pub(crate) fn map_remote_send_error(

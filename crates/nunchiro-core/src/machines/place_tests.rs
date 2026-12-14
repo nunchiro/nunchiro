@@ -480,6 +480,115 @@ fn hands_seat_is_never_placed_remotely() {
         "resuming Hands seat on studio must refuse local_only:, got: {resume_remote_err}"
     );
 
+    // 2b. Destination-side guards: MachineStart, Admit, and Admit(MachineStart) carrying HANDS_ARG
+    //     or resuming a local Hands seat MUST all be refused with `local_only:` on the destination core.
+    let mut dest_hands_start = hands_start.clone();
+    dest_hands_start.resume = None;
+    dest_hands_start.args = vec![crate::api::HANDS_ARG.into()];
+    let raw_hands_req = crate::api::Request::Start {
+        session: dest_hands_start.clone(),
+        folder: None,
+        env: BTreeMap::new(),
+        receipt: None,
+    };
+    let raw_resume_req = crate::api::Request::Start {
+        session: hands_start.clone(),
+        folder: None,
+        env: BTreeMap::new(),
+        receipt: None,
+    };
+    for (label, wrapped) in [
+        (
+            "MachineStart+HANDS_ARG",
+            crate::api::Request::MachineStart {
+                access: crate::machines::MachineAccess::FullAccess,
+                start: Box::new(raw_hands_req.clone()),
+            },
+        ),
+        (
+            "Admit+HANDS_ARG",
+            crate::api::Request::Admit {
+                cap: Some(4),
+                start: Box::new(raw_hands_req.clone()),
+            },
+        ),
+        (
+            "Admit+MachineStart+HANDS_ARG",
+            crate::api::Request::Admit {
+                cap: Some(4),
+                start: Box::new(crate::api::Request::MachineStart {
+                    access: crate::machines::MachineAccess::FullAccess,
+                    start: Box::new(raw_hands_req),
+                }),
+            },
+        ),
+        (
+            "MachineStart+ResumeHands",
+            crate::api::Request::MachineStart {
+                access: crate::machines::MachineAccess::FullAccess,
+                start: Box::new(raw_resume_req.clone()),
+            },
+        ),
+        (
+            "Admit+ResumeHands",
+            crate::api::Request::Admit {
+                cap: Some(4),
+                start: Box::new(raw_resume_req),
+            },
+        ),
+    ] {
+        let err =
+            crate::server::dispatch_destination_start_for_test(&sessions_with_seat, &dir, wrapped)
+                .unwrap_err();
+        assert!(
+            err.starts_with("local_only: "),
+            "destination {label} must refuse local_only:, got: {err}"
+        );
+    }
+
+    // Remote-origin `derive_start_reach` (machine / inherited_machine_cap) MUST NEVER grant `reach.hands == true`.
+    {
+        let s = lock().unwrap();
+        let mut remote_machine_launch = s
+            .launch(dest_hands_start.clone())
+            .owner_terminal()
+            .on_machine(Some(crate::machines::MachineAccess::FullAccess));
+        remote_machine_launch.take_no_mcp_arg();
+        assert!(
+            s.derive_start_reach(&remote_machine_launch, None).is_err(),
+            "remote MachineStart launch must never derive reach.hands == true"
+        );
+        let mut inherited_cap_launch = s
+            .launch(dest_hands_start.clone())
+            .owner_terminal()
+            .with_inherited_machine_cap(Some(crate::machines::MachineAccess::FullAccess));
+        inherited_cap_launch.take_no_mcp_arg();
+        assert!(
+            s.derive_start_reach(&inherited_cap_launch, None).is_err(),
+            "launch with inherited_machine_cap must never derive reach.hands == true"
+        );
+
+        // Shell with HANDS_ARG must NEVER derive `reach.hands == true` (reach on or off).
+        let shell_hands = crate::api::StartSession {
+            kind: AgentKind::Shell,
+            project: local_proj.clone(),
+            worktree: false,
+            label: "shell-hands".into(),
+            args: vec![crate::api::HANDS_ARG.into()],
+            model: None,
+            effort: None,
+            resume: None,
+            account: None,
+        };
+        let mut shell_launch = s.launch(shell_hands).owner_terminal();
+        shell_launch.take_no_mcp_arg();
+        let shell_reach = s.derive_start_reach(&shell_launch, None).unwrap();
+        assert!(
+            shell_reach.is_none_or(|r| !r.hands),
+            "Shell must never receive reach.hands == true: {shell_reach:?}"
+        );
+    }
+
     // 3. Pure `place()` with fleet `runs_on: Any` keeps Hands on This Mac and refuses named peer.
     let mut v2 = MetaFileV2::default();
     v2.fleet.runs_on = FleetRunsOn::Any;

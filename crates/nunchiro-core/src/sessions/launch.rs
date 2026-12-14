@@ -102,8 +102,10 @@ pub struct Launch {
     pub(super) no_mcp: bool,
     pub(crate) read_only: bool,
     pub(super) keep_open: bool,
-    /// Hands-capable seat registered under `local_only(hands)` (`HANDS_ARG` or bot `reach.hands`).
-    pub(super) hands: bool,
+    /// Explicit `HANDS_ARG` (`--nunchiro-hands`) requested on this start (or resumed Hands run).
+    pub(super) hands_requested: bool,
+    /// `hands` carried from an existing local seat across restart, failover, or handoff.
+    pub(super) hands_carried: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
     pub(super) ran_mode: Option<String>,
@@ -326,7 +328,7 @@ impl Launch {
         self.keep_open |= self.start.args.len() != ko_before;
         let hands_before = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::HANDS_ARG);
-        self.hands |= self.start.args.len() != hands_before;
+        self.hands_requested |= self.start.args.len() != hands_before;
     }
 
     #[cfg(test)]

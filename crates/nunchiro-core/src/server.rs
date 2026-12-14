@@ -44,6 +44,8 @@ pub(crate) use remote::{remote_from_owner, token_equal};
 pub(super) type Registry = Arc<Mutex<Sessions>>;
 mod reply;
 mod start;
+#[cfg(test)]
+pub(crate) use start::dispatch_destination_start_for_test;
 use start::{drop_and_wake, handle_start};
 mod start_record;
 mod wire_domains;
@@ -747,7 +749,7 @@ fn connection(
         match crate::machines::admission::split_start_request(env.request, owner)? {
             std::ops::ControlFlow::Break(s) => {
                 let ctx = (home, env.token.as_str(), caller.as_ref(), stopping.as_ref());
-                return handle_start(registry, sessions, ctx, start_flags, s);
+                return handle_start(registry, sessions, ctx, &peer, start_flags, s);
             }
             std::ops::ControlFlow::Continue(req) => env.request = req,
         }

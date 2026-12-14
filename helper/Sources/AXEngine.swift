@@ -18,8 +18,14 @@ private struct IndexedElement {
     let element: AXUIElement
 }
 
+private struct ProcessKey: Hashable {
+    let pid: pid_t
+    let startStamp: ProcStartStamp
+}
+
 private struct StoredSnapshot {
     let snapshotId: String
+    let callerKey: String
     let pid: pid_t
     let startStamp: ProcStartStamp
     let bundleId: String
@@ -47,10 +53,13 @@ final class AXEngine: @unchecked Sendable {
     private let ownerIdleThresholdSeconds: Double = 2.0
     private let ownerYieldMaxWaitSeconds: Double = 2.4
     private let ownerYieldPollInterval: TimeInterval = 0.2
+    private let electronPopulateMaxAttempts = 10
+    private let electronPopulatePollInterval: TimeInterval = 0.04
 
     // Accessed exclusively on `workerQueue`.
     private var snapshotOrder: [String] = []
     private var snapshots: [String: StoredSnapshot] = [:]
+    private var enabledManualAX: Set<ProcessKey> = []
 
     private static let interactiveRoles: Set<String> = [
         "AXButton",
@@ -74,7 +83,35 @@ final class AXEngine: @unchecked Sendable {
         "AXMenuItem",
     ]
 
-    private init() {}
+    static let selectableRoles: Set<String> = [
+        "AXPopUpButton",
+        "AXComboBox",
+        "AXMenuButton",
+        "AXRadioButton",
+        "AXTab",
+        "AXTabGroup",
+        "AXSegmentedControl",
+        "AXRow",
+        "AXOutlineRow",
+        "AXCell",
+    ]
+
+    private static let secureRoleTokens: Set<String> = [
+        "axsecuretextfield",
+        "axpasswordfield",
+    ]
+
+    private static let secureContainerRoles: Set<String> = [
+        "AXRow",
+        "AXCell",
+        "AXOutlineRow",
+        "AXComboBox",
+    ]
+
+    private init() {
+        // Set a global messaging timeout so ancestor/system-wide AX queries can never hang.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), axTimeoutSeconds)
+    }
 
     /// Executes one closed `hands_verb` job asynchronously on the dedicated AX worker queue.
     func execute(args: [String: Any]) async throws -> [String: Any] {
@@ -90,6 +127,60 @@ final class AXEngine: @unchecked Sendable {
         }
     }
 
+    /// Restores `AXManualAccessibility = false` for any Electron targets we transitioned
+    /// `false -> true`, and clears cached snapshots. Called before helper idle exit/termination.
+    func shutdownCleanup() {
+        workerQueue.sync {
+            snapshots.removeAll()
+            snapshotOrder.removeAll()
+            let tracked = enabledManualAX
+            enabledManualAX.removeAll()
+            for key in tracked {
+                restoreManualAXIfAlive(for: key)
+            }
+        }
+    }
+
+    // MARK: - Menu Policy (also directly exercised by live Swift self-test)
+
+    /// Validates a menu path against forbidden system menus (Apple menu at depth 0, Services at any depth).
+    static func validateMenuPath(_ path: [String]) throws {
+        guard !path.isEmpty else {
+            throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
+        }
+        for (depth, raw) in path.enumerated() {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowered = HandsPolicy.asciiLower(trimmed)
+            if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
+                throw HelperError.message("hands_app_denied: Apple system menu is forbidden")
+            }
+            if lowered == "services" {
+                throw HelperError.message("hands_app_denied: Services submenu is forbidden")
+            }
+        }
+    }
+
+    static func isForbiddenMenuChild(depth: Int, index: Int, title: String, subrole: String?, identifier: String?) -> Bool {
+        if depth == 0 && index == 0 {
+            return true
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = HandsPolicy.asciiLower(trimmed)
+        if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
+            return true
+        }
+        if lowered == "services" {
+            return true
+        }
+        if let sr = subrole, HandsPolicy.asciiLower(sr).contains("services") {
+            return true
+        }
+        if let ident = identifier, HandsPolicy.asciiLower(ident).contains("services") {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Worker Dispatch
 
     private func executeOnWorker(args: [String: Any]) throws -> [String: Any] {
@@ -97,75 +188,117 @@ final class AXEngine: @unchecked Sendable {
               let verbName = verbObj["verb"] as? String else {
             throw HelperError.message("hands_unsupported_op: missing verb payload")
         }
+        let callerKey = (args["caller_key"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        switch verbName {
-        case "handoff":
-            let reason = verbObj["reason"] as? String ?? "handoff_requested"
-            return ["handoff": true, "reason": reason]
+        do {
+            switch verbName {
+            case "handoff":
+                let reason = verbObj["reason"] as? String ?? "handoff_requested"
+                return ["handoff": true, "reason": reason]
 
-        case "screenshot":
-            let window = verbObj["window"] as? String ?? ""
+            case "screenshot":
+                let window = verbObj["window"] as? String ?? ""
+                return [
+                    "handoff": true,
+                    "reason": "pixel_witness_unavailable",
+                    "window": window,
+                    "detail": "Streamless screenshot witness is not enabled yet; hand off to owner.",
+                ]
+
+            case "apps":
+                return try runApps(args: args)
+
+            case "windows":
+                let spec = try parseTargetSpec(args: args)
+                return try runWindows(spec: spec)
+
+            case "snapshot":
+                let spec = try parseTargetSpec(args: args)
+                guard !callerKey.isEmpty else {
+                    throw HelperError.message("hands_permission_denied: missing caller_key for snapshot")
+                }
+                let windowName = verbObj["window"] as? String ?? ""
+                let includeTree = verbObj["tree"] as? Bool ?? false
+                return try runSnapshot(
+                    spec: spec,
+                    callerKey: callerKey,
+                    windowQuery: windowName,
+                    includeTree: includeTree
+                )
+
+            case "press":
+                let spec = try parseTargetSpec(args: args)
+                let index = try requireUInt32(verbObj["index"], field: "index")
+                let snapshotId = args["snapshot_id"] as? String
+                return try runPress(
+                    spec: spec,
+                    callerKey: callerKey,
+                    snapshotId: snapshotId,
+                    index: index
+                )
+
+            case "set_value":
+                let spec = try parseTargetSpec(args: args)
+                let index = try requireUInt32(verbObj["index"], field: "index")
+                guard let text = verbObj["text"] as? String else {
+                    throw HelperError.message("hands_unsupported_op: set_value requires `text`")
+                }
+                let snapshotId = args["snapshot_id"] as? String
+                return try runSetValue(
+                    spec: spec,
+                    callerKey: callerKey,
+                    snapshotId: snapshotId,
+                    index: index,
+                    text: text
+                )
+
+            case "select":
+                let spec = try parseTargetSpec(args: args)
+                let index = try requireUInt32(verbObj["index"], field: "index")
+                guard let option = verbObj["option"] as? String else {
+                    throw HelperError.message("hands_unsupported_op: select requires `option`")
+                }
+                let snapshotId = args["snapshot_id"] as? String
+                return try runSelect(
+                    spec: spec,
+                    callerKey: callerKey,
+                    snapshotId: snapshotId,
+                    index: index,
+                    option: option
+                )
+
+            case "menu":
+                let spec = try parseTargetSpec(args: args)
+                guard let path = verbObj["path"] as? [String], !path.isEmpty else {
+                    throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
+                }
+                return try runMenu(spec: spec, path: path)
+
+            case "scroll":
+                let spec = try parseTargetSpec(args: args)
+                guard let down = verbObj["down"] as? Bool else {
+                    throw HelperError.message("hands_unsupported_op: scroll requires boolean `down`")
+                }
+                let snapshotId = args["snapshot_id"] as? String
+                return try runScroll(
+                    spec: spec,
+                    callerKey: callerKey,
+                    snapshotId: snapshotId,
+                    down: down
+                )
+
+            default:
+                throw HelperError.message("hands_unsupported_op: unknown closed HandVerb `\(verbName)`")
+            }
+        } catch let HelperError.message(msg) where msg.hasPrefix("hands_handoff: ref_stale:") {
+            let detail = String(msg.dropFirst("hands_handoff: ref_stale:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             return [
                 "handoff": true,
-                "reason": "pixel_witness_unavailable",
-                "window": window,
-                "detail": "Streamless screenshot witness is not enabled yet; hand off to owner.",
+                "reason": "ref_stale",
+                "detail": detail,
             ]
-
-        case "apps":
-            return try runApps(args: args)
-
-        case "windows":
-            let spec = try parseTargetSpec(args: args)
-            return try runWindows(spec: spec)
-
-        case "snapshot":
-            let spec = try parseTargetSpec(args: args)
-            let windowName = verbObj["window"] as? String ?? ""
-            let includeTree = verbObj["tree"] as? Bool ?? false
-            return try runSnapshot(spec: spec, windowQuery: windowName, includeTree: includeTree)
-
-        case "press":
-            let spec = try parseTargetSpec(args: args)
-            let index = try requireUInt32(verbObj["index"], field: "index")
-            let snapshotId = args["snapshot_id"] as? String
-            return try runPress(spec: spec, snapshotId: snapshotId, index: index)
-
-        case "set_value":
-            let spec = try parseTargetSpec(args: args)
-            let index = try requireUInt32(verbObj["index"], field: "index")
-            guard let text = verbObj["text"] as? String else {
-                throw HelperError.message("hands_unsupported_op: set_value requires `text`")
-            }
-            let snapshotId = args["snapshot_id"] as? String
-            return try runSetValue(spec: spec, snapshotId: snapshotId, index: index, text: text)
-
-        case "select":
-            let spec = try parseTargetSpec(args: args)
-            let index = try requireUInt32(verbObj["index"], field: "index")
-            guard let option = verbObj["option"] as? String else {
-                throw HelperError.message("hands_unsupported_op: select requires `option`")
-            }
-            let snapshotId = args["snapshot_id"] as? String
-            return try runSelect(spec: spec, snapshotId: snapshotId, index: index, option: option)
-
-        case "menu":
-            let spec = try parseTargetSpec(args: args)
-            guard let path = verbObj["path"] as? [String], !path.isEmpty else {
-                throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
-            }
-            return try runMenu(spec: spec, path: path)
-
-        case "scroll":
-            let spec = try parseTargetSpec(args: args)
-            guard let down = verbObj["down"] as? Bool else {
-                throw HelperError.message("hands_unsupported_op: scroll requires boolean `down`")
-            }
-            let snapshotId = args["snapshot_id"] as? String
-            return try runScroll(spec: spec, snapshotId: snapshotId, down: down)
-
-        default:
-            throw HelperError.message("hands_unsupported_op: unknown closed HandVerb `\(verbName)`")
         }
     }
 
@@ -248,28 +381,93 @@ final class AXEngine: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(element, axTimeoutSeconds)
     }
 
-    private func withElectronManualAX<T>(
-        appElement: AXUIElement,
-        isElectron: Bool,
-        body: () throws -> T
-    ) rethrows -> T {
-        if isElectron {
-            _ = AXUIElementSetAttributeValue(
-                appElement,
-                "AXManualAccessibility" as CFString,
-                kCFBooleanTrue
-            )
-        }
-        defer {
-            if isElectron {
-                _ = AXUIElementSetAttributeValue(
-                    appElement,
-                    "AXManualAccessibility" as CFString,
-                    kCFBooleanFalse
-                )
+    /// Guards against out-of-process XPC (`NSRemoteView` / `AXRemoteUIElement`) crossings.
+    private func elementBelongsToPid(_ el: AXUIElement, _ expectedPid: pid_t) -> Bool {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(el, &pid) == .success && pid == expectedPid
+    }
+
+    private func hasPopulatedElectronTree(_ appElement: AXUIElement, expectedPid: pid_t) -> Bool {
+        let windows = axWindows(of: appElement, expectedPid: expectedPid)
+        for win in windows {
+            setAXTimeout(win)
+            if let children = axAttribute(win, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
+                for child in children.prefix(32) where elementBelongsToPid(child, expectedPid) {
+                    setAXTimeout(child)
+                    let role = axString(child, kAXRoleAttribute) ?? ""
+                    if role == "AXWebArea" {
+                        return true
+                    }
+                    if let grand = axAttribute(child, kAXChildrenAttribute) as? [AXUIElement], !grand.isEmpty {
+                        return true
+                    }
+                }
             }
         }
-        return try body()
+        return false
+    }
+
+    /// Enables `AXManualAccessibility` on an Electron app ONLY if it was previously `false`,
+    /// recording `(pid, startStamp)` so it stays enabled while snapshots are cached and is
+    /// restored to `false` on eviction/shutdown (NEVER disabling if it was already `true`).
+    private func ensureElectronManualAX(
+        proc: VerifiedTargetProcess,
+        appElement: AXUIElement,
+        waitForTree: Bool
+    ) -> [String: Any]? {
+        guard proc.isElectron else { return nil }
+        let key = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
+        if enabledManualAX.contains(key) {
+            return nil
+        }
+        let wasEnabled = axBool(appElement, "AXManualAccessibility") ?? false
+        if wasEnabled {
+            // Already enabled by VoiceOver / another assistive tool: never track or turn off.
+            return nil
+        }
+        if let yield = checkOwnerActivityYield(targetPid: proc.pid) {
+            return yield
+        }
+        let err = AXUIElementSetAttributeValue(
+            appElement,
+            "AXManualAccessibility" as CFString,
+            kCFBooleanTrue
+        )
+        if err == .success {
+            enabledManualAX.insert(key)
+            if waitForTree {
+                for _ in 0..<electronPopulateMaxAttempts {
+                    if hasPopulatedElectronTree(appElement, expectedPid: proc.pid) {
+                        break
+                    }
+                    Thread.sleep(forTimeInterval: electronPopulatePollInterval)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func restoreManualAXIfAlive(for key: ProcessKey) {
+        guard HandsPolicy.processStartStamp(pid: key.pid) == key.startStamp else {
+            return
+        }
+        let appEl = AXUIElementCreateApplication(key.pid)
+        setAXTimeout(appEl)
+        _ = AXUIElementSetAttributeValue(
+            appEl,
+            "AXManualAccessibility" as CFString,
+            kCFBooleanFalse
+        )
+    }
+
+    private func releaseManualAXIfUnused(for key: ProcessKey) {
+        guard enabledManualAX.contains(key) else { return }
+        let stillReferenced = snapshots.values.contains {
+            $0.pid == key.pid && $0.startStamp == key.startStamp
+        }
+        guard !stillReferenced else { return }
+        enabledManualAX.remove(key)
+        restoreManualAXIfAlive(for: key)
     }
 
     private func axAttribute(_ element: AXUIElement, _ attr: String) -> CFTypeRef? {
@@ -283,10 +481,12 @@ final class AXEngine: @unchecked Sendable {
         axAttribute(element, attr) as? String
     }
 
-    private func axBool(_ element: AXUIElement, _ attr: String) -> Bool {
-        if let b = axAttribute(element, attr) as? Bool { return b }
-        if let n = axAttribute(element, attr) as? NSNumber { return n.boolValue }
-        return false
+    /// Returns `nil` when the boolean attribute cannot be read so security checks can fail closed.
+    private func axBool(_ element: AXUIElement, _ attr: String) -> Bool? {
+        guard let raw = axAttribute(element, attr) else { return nil }
+        if let b = raw as? Bool { return b }
+        if let n = raw as? NSNumber { return n.boolValue }
+        return nil
     }
 
     private func axFrame(_ element: AXUIElement) -> CGRect? {
@@ -311,12 +511,39 @@ final class AXEngine: @unchecked Sendable {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Returns `true` if `element` itself (or any ancestor up to 8 levels) is an `AXSecureTextField`
-    /// or password input. Such elements are NEVER listed, snapshotted, or mutated.
+    private func isSingleSecureElement(_ element: AXUIElement) -> Bool {
+        let role = HandsPolicy.asciiLower(axString(element, kAXRoleAttribute) ?? "")
+        if Self.secureRoleTokens.contains(role) { return true }
+        let subrole = HandsPolicy.asciiLower(axString(element, kAXSubroleAttribute) ?? "")
+        if Self.secureRoleTokens.contains(subrole) { return true }
+        return false
+    }
+
+    private func containsSecureChild(_ element: AXUIElement, remainingDepth: Int) -> Bool {
+        guard remainingDepth > 0 else { return false }
+        guard let children = axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] else {
+            return false
+        }
+        for child in children.prefix(64) {
+            setAXTimeout(child)
+            if isSingleSecureElement(child) {
+                return true
+            }
+            if remainingDepth > 1 && containsSecureChild(child, remainingDepth: remainingDepth - 1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns `true` if `element` itself, any ancestor up to `maxTreeDepth + 4` levels, or
+    /// (for container roles) any direct child/grandchild is an `AXSecureTextField` / password input.
+    /// Such elements are NEVER listed, snapshotted, or mutated.
     private func isSecureElementOrDescendant(_ element: AXUIElement) -> Bool {
         var current: AXUIElement? = element
-        for _ in 0..<8 {
+        for _ in 0..<(maxTreeDepth + 4) {
             guard let el = current else { break }
+            setAXTimeout(el)
             if isSingleSecureElement(el) {
                 return true
             }
@@ -326,16 +553,10 @@ final class AXEngine: @unchecked Sendable {
             }
             current = (parent as! AXUIElement)
         }
-        return false
-    }
-
-    private func isSingleSecureElement(_ element: AXUIElement) -> Bool {
         let role = axString(element, kAXRoleAttribute) ?? ""
-        if role == "AXSecureTextField" { return true }
-        let subrole = axString(element, kAXSubroleAttribute) ?? ""
-        if subrole == "AXSecureTextField" { return true }
-        let desc = (axString(element, kAXRoleDescriptionAttribute) ?? "").lowercased()
-        if desc.contains("secure text") || desc.contains("password") { return true }
+        if Self.secureContainerRoles.contains(role) && containsSecureChild(element, remainingDepth: 2) {
+            return true
+        }
         return false
     }
 
@@ -353,19 +574,20 @@ final class AXEngine: @unchecked Sendable {
         )
     }
 
-    private func isWindowMinimized(_ window: AXUIElement) -> Bool {
-        axBool(window, kAXMinimizedAttribute)
+    /// Fail-closed minimized check: returns `true` when minimized OR when `AXMinimized` cannot be read.
+    private func isWindowMinimizedFailClosed(_ window: AXUIElement) -> Bool {
+        axBool(window, kAXMinimizedAttribute) != false
     }
 
-    private func axWindows(of appElement: AXUIElement) -> [AXUIElement] {
+    private func axWindows(of appElement: AXUIElement, expectedPid: pid_t) -> [AXUIElement] {
         guard let raw = axAttribute(appElement, kAXWindowsAttribute) as? [AXUIElement] else {
             return []
         }
-        return raw
+        return raw.filter { elementBelongsToPid($0, expectedPid) }
     }
 
-    private func findWindow(appElement: AXUIElement, query: String) -> (AXUIElement, String)? {
-        let windows = axWindows(of: appElement)
+    private func findWindow(appElement: AXUIElement, expectedPid: pid_t, query: String) -> (AXUIElement, String)? {
+        let windows = axWindows(of: appElement, expectedPid: expectedPid)
         if windows.isEmpty { return nil }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -408,7 +630,7 @@ final class AXEngine: @unchecked Sendable {
         for running in NSWorkspace.shared.runningApplications {
             guard !running.isTerminated, running.activationPolicy == .regular else { continue }
             guard let bid = running.bundleIdentifier, !bid.isEmpty else { continue }
-            guard let spec = specs.first(where: { $0.bundleId.caseInsensitiveCompare(bid) == .orderedSame }) else {
+            guard let spec = specs.first(where: { HandsPolicy.asciiEqualIgnoreCase($0.bundleId, bid) }) else {
                 continue
             }
             if let verified = try? HandsPolicy.verifyLiveProcess(
@@ -444,36 +666,41 @@ final class AXEngine: @unchecked Sendable {
         )
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            let windows = axWindows(of: appEl)
-            var out: [[String: Any]] = []
-            for (idx, w) in windows.enumerated() {
-                setAXTimeout(w)
-                var row: [String: Any] = [
-                    "index": idx,
-                    "title": axString(w, kAXTitleAttribute) ?? "",
-                    "minimized": isWindowMinimized(w),
-                    "main": axBool(w, kAXMainAttribute),
-                ]
-                if let frame = axFrame(w) {
-                    row["frame"] = [
-                        "x": Int(frame.origin.x.rounded()),
-                        "y": Int(frame.origin.y.rounded()),
-                        "w": Int(frame.size.width.rounded()),
-                        "h": Int(frame.size.height.rounded()),
-                    ]
-                }
-                out.append(row)
-            }
-            return [
-                "bundle_id": proc.bundleId,
-                "windows": out,
-            ]
+        let procKey = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: true) {
+            return yield
         }
+        defer { releaseManualAXIfUnused(for: procKey) }
+
+        let windows = axWindows(of: appEl, expectedPid: proc.pid)
+        var out: [[String: Any]] = []
+        for (idx, w) in windows.enumerated() {
+            setAXTimeout(w)
+            var row: [String: Any] = [
+                "index": idx,
+                "title": axString(w, kAXTitleAttribute) ?? "",
+                "minimized": isWindowMinimizedFailClosed(w),
+                "main": axBool(w, kAXMainAttribute) ?? false,
+            ]
+            if let frame = axFrame(w) {
+                row["frame"] = [
+                    "x": Int(frame.origin.x.rounded()),
+                    "y": Int(frame.origin.y.rounded()),
+                    "w": Int(frame.size.width.rounded()),
+                    "h": Int(frame.size.height.rounded()),
+                ]
+            }
+            out.append(row)
+        }
+        return [
+            "bundle_id": proc.bundleId,
+            "windows": out,
+        ]
     }
 
     private func runSnapshot(
         spec: AllowlistSpec,
+        callerKey: String,
         windowQuery: String,
         includeTree: Bool
     ) throws -> [String: Any] {
@@ -487,98 +714,124 @@ final class AXEngine: @unchecked Sendable {
         )
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            guard let (windowEl, windowTitle) = findWindow(appElement: appEl, query: windowQuery) else {
-                return [
-                    "handoff": true,
-                    "reason": "window_not_found",
-                    "window": windowQuery,
-                ]
+        let procKey = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: true) {
+            return yield
+        }
+        var keptSnapshot = false
+        defer {
+            if !keptSnapshot {
+                releaseManualAXIfUnused(for: procKey)
             }
-            if isWindowMinimized(windowEl) {
-                return [
-                    "handoff": true,
-                    "reason": "window_minimized",
-                    "window": windowTitle,
-                ]
+        }
+
+        guard let (windowEl, windowTitle) = findWindow(
+            appElement: appEl,
+            expectedPid: proc.pid,
+            query: windowQuery
+        ) else {
+            return [
+                "handoff": true,
+                "reason": "window_not_found",
+                "window": windowQuery,
+            ]
+        }
+        guard axString(windowEl, kAXRoleAttribute) != nil else {
+            return [
+                "handoff": true,
+                "reason": "ref_stale",
+                "window": windowTitle,
+            ]
+        }
+        if isWindowMinimizedFailClosed(windowEl) {
+            return [
+                "handoff": true,
+                "reason": "window_minimized",
+                "window": windowTitle,
+            ]
+        }
+
+        var nextIdx: UInt32 = 0
+        var indexedMap: [UInt32: IndexedElement] = [:]
+        var elementsJson: [[String: Any]] = []
+
+        func walk(_ el: AXUIElement, depth: Int) -> [String: Any]? {
+            if depth > maxTreeDepth { return nil }
+            // Refuse out-of-process XPC (`NSRemoteView` / `AXRemoteUIElement`) nodes.
+            guard elementBelongsToPid(el, proc.pid) else { return nil }
+            setAXTimeout(el)
+            // NEVER list, read, or descend into AXSecureTextField!
+            if isSingleSecureElement(el) {
+                return nil
             }
-
-            var nextIdx: UInt32 = 0
-            var indexedMap: [UInt32: IndexedElement] = [:]
-            var elementsJson: [[String: Any]] = []
-
-            func walk(_ el: AXUIElement, depth: Int) -> [String: Any]? {
-                if depth > maxTreeDepth { return nil }
-                setAXTimeout(el)
-                // NEVER list, read, or descend into AXSecureTextField!
-                if isSingleSecureElement(el) {
-                    return nil
-                }
-                let witness = computeWitness(for: el)
-                var assignedIndex: UInt32?
-                if Self.interactiveRoles.contains(witness.role), nextIdx < UInt32(maxIndexedElements) {
-                    let idx = nextIdx
-                    nextIdx += 1
-                    assignedIndex = idx
-                    indexedMap[idx] = IndexedElement(index: idx, witness: witness, element: el)
-                    elementsJson.append([
-                        "index": Int(idx),
-                        "role": witness.role,
-                        "title": witness.title,
-                        "identifier": witness.identifier,
-                        "frame_hash": witness.frameHash,
-                    ])
-                }
-
-                var childNodes: [[String: Any]] = []
-                if let children = axAttribute(el, kAXChildrenAttribute) as? [AXUIElement] {
-                    for child in children.prefix(128) {
-                        if let node = walk(child, depth: depth + 1), includeTree {
-                            childNodes.append(node)
-                        }
-                    }
-                }
-                guard includeTree else { return nil }
-                var node: [String: Any] = [
+            let witness = computeWitness(for: el)
+            var assignedIndex: UInt32?
+            if Self.interactiveRoles.contains(witness.role),
+               nextIdx < UInt32(maxIndexedElements),
+               !(Self.secureContainerRoles.contains(witness.role) && containsSecureChild(el, remainingDepth: 2)) {
+                let idx = nextIdx
+                nextIdx += 1
+                assignedIndex = idx
+                indexedMap[idx] = IndexedElement(index: idx, witness: witness, element: el)
+                elementsJson.append([
+                    "index": Int(idx),
                     "role": witness.role,
                     "title": witness.title,
-                ]
-                if let idx = assignedIndex {
-                    node["index"] = Int(idx)
-                }
-                if !childNodes.isEmpty {
-                    node["children"] = childNodes
-                }
-                return node
+                    "identifier": witness.identifier,
+                    "frame_hash": witness.frameHash,
+                ])
             }
 
-            let treeNode = walk(windowEl, depth: 0)
-            let snapId = UUID().uuidString.lowercased()
-            let stored = StoredSnapshot(
-                snapshotId: snapId,
-                pid: proc.pid,
-                startStamp: proc.startStamp,
-                bundleId: proc.bundleId,
-                teamId: proc.teamId,
-                electron: proc.isElectron,
-                allowBrowser: spec.allowBrowser,
-                windowTitle: windowTitle,
-                windowElement: windowEl,
-                elements: indexedMap
-            )
-            storeSnapshot(stored)
-
-            var out: [String: Any] = [
-                "snapshot_id": snapId,
-                "bundle_id": proc.bundleId,
-                "window": windowTitle,
-                "elements": elementsJson,
+            var childNodes: [[String: Any]] = []
+            if let children = axAttribute(el, kAXChildrenAttribute) as? [AXUIElement] {
+                for child in children.prefix(128) {
+                    if let node = walk(child, depth: depth + 1), includeTree {
+                        childNodes.append(node)
+                    }
+                }
+            }
+            guard includeTree else { return nil }
+            var node: [String: Any] = [
+                "role": witness.role,
+                "title": witness.title,
             ]
-            if let t = treeNode {
-                out["tree"] = t
+            if let idx = assignedIndex {
+                node["index"] = Int(idx)
             }
-            return out
+            if !childNodes.isEmpty {
+                node["children"] = childNodes
+            }
+            return node
         }
+
+        let treeNode = walk(windowEl, depth: 0)
+        let snapId = UUID().uuidString.lowercased()
+        let stored = StoredSnapshot(
+            snapshotId: snapId,
+            callerKey: callerKey,
+            pid: proc.pid,
+            startStamp: proc.startStamp,
+            bundleId: proc.bundleId,
+            teamId: proc.teamId,
+            electron: proc.isElectron,
+            allowBrowser: spec.allowBrowser,
+            windowTitle: windowTitle,
+            windowElement: windowEl,
+            elements: indexedMap
+        )
+        storeSnapshot(stored)
+        keptSnapshot = true
+
+        var out: [String: Any] = [
+            "snapshot_id": snapId,
+            "bundle_id": proc.bundleId,
+            "window": windowTitle,
+            "elements": elementsJson,
+        ]
+        if let t = treeNode {
+            out["tree"] = t
+        }
+        return out
     }
 
     private func storeSnapshot(_ snap: StoredSnapshot) {
@@ -586,28 +839,27 @@ final class AXEngine: @unchecked Sendable {
         snapshotOrder.removeAll(where: { $0 == snap.snapshotId })
         snapshotOrder.append(snap.snapshotId)
         while snapshotOrder.count > maxSnapshots {
-            let evicted = snapshotOrder.removeFirst()
-            snapshots.removeValue(forKey: evicted)
+            let evictedId = snapshotOrder.removeFirst()
+            if let evicted = snapshots.removeValue(forKey: evictedId) {
+                releaseManualAXIfUnused(for: ProcessKey(pid: evicted.pid, startStamp: evicted.startStamp))
+            }
         }
     }
 
     private func resolveVerifiedElement(
         spec: AllowlistSpec,
+        callerKey: String,
         snapshotId: String?,
         index: UInt32
     ) throws -> (StoredSnapshot, IndexedElement, VerifiedTargetProcess)? {
-        let snap: StoredSnapshot?
-        if let sid = snapshotId, !sid.isEmpty {
-            snap = snapshots[sid]
-        } else {
-            snap = snapshotOrder.reversed().compactMap { snapshots[$0] }.first {
-                $0.bundleId.caseInsensitiveCompare(spec.bundleId) == .orderedSame
-            }
-        }
-        guard let stored = snap else {
+        guard !callerKey.isEmpty,
+              let sid = snapshotId,
+              !sid.isEmpty,
+              let stored = snapshots[sid],
+              stored.callerKey == callerKey else {
             return nil
         }
-        guard stored.bundleId.caseInsensitiveCompare(spec.bundleId) == .orderedSame,
+        guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
               stored.teamId == spec.teamId else {
             throw HelperError.message("hands_app_not_allowed: snapshot belongs to a different app identity")
         }
@@ -630,8 +882,8 @@ final class AXEngine: @unchecked Sendable {
         stored: StoredSnapshot,
         item: IndexedElement
     ) -> [String: Any]? {
-        var elemPid: pid_t = 0
-        if AXUIElementGetPid(item.element, &elemPid) != .success || elemPid != stored.pid {
+        if !elementBelongsToPid(item.element, stored.pid)
+            || !elementBelongsToPid(stored.windowElement, stored.pid) {
             return [
                 "handoff": true,
                 "reason": "ref_stale",
@@ -639,7 +891,15 @@ final class AXEngine: @unchecked Sendable {
             ]
         }
         setAXTimeout(stored.windowElement)
-        if isWindowMinimized(stored.windowElement) {
+        // Verify stored window is still alive before checking minimized state.
+        guard axString(stored.windowElement, kAXRoleAttribute) != nil else {
+            return [
+                "handoff": true,
+                "reason": "ref_stale",
+                "index": Int(item.index),
+            ]
+        }
+        if isWindowMinimizedFailClosed(stored.windowElement) {
             return [
                 "handoff": true,
                 "reason": "window_minimized",
@@ -647,6 +907,16 @@ final class AXEngine: @unchecked Sendable {
             ]
         }
         setAXTimeout(item.element)
+        // Verify element still belongs to the snapshotted window.
+        guard let curWin = axAttribute(item.element, kAXWindowAttribute),
+              CFGetTypeID(curWin) == AXUIElementGetTypeID(),
+              CFEqual(curWin, stored.windowElement) else {
+            return [
+                "handoff": true,
+                "reason": "ref_stale",
+                "index": Int(item.index),
+            ]
+        }
         if isSecureElementOrDescendant(item.element) {
             return [
                 "handoff": true,
@@ -655,7 +925,7 @@ final class AXEngine: @unchecked Sendable {
             ]
         }
         let liveWitness = computeWitness(for: item.element)
-        if liveWitness != item.witness {
+        if liveWitness.frameHash == "none" || liveWitness != item.witness {
             return [
                 "handoff": true,
                 "reason": "ref_stale",
@@ -669,6 +939,7 @@ final class AXEngine: @unchecked Sendable {
 
     private func runPress(
         spec: AllowlistSpec,
+        callerKey: String,
         snapshotId: String?,
         index: UInt32
     ) throws -> [String: Any] {
@@ -676,6 +947,7 @@ final class AXEngine: @unchecked Sendable {
         try requireAccessibilityTrust()
         guard let (stored, item, proc) = try resolveVerifiedElement(
             spec: spec,
+            callerKey: callerKey,
             snapshotId: snapshotId,
             index: index
         ) else {
@@ -684,34 +956,40 @@ final class AXEngine: @unchecked Sendable {
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return try withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            if let refusal = checkElementPreconditions(stored: stored, item: item) {
-                return refusal
-            }
-            // Final PID + signature check immediately before AXUIElementPerformAction.
-            _ = try HandsPolicy.verifyLiveProcess(
-                pid: proc.pid,
-                expectedBundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: proc.isElectron,
-                allowBrowser: spec.allowBrowser,
-                expectedStartStamp: proc.startStamp
-            )
-            let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
-            if err != .success {
-                return [
-                    "handoff": true,
-                    "reason": "needs_front",
-                    "ax_error": Int(err.rawValue),
-                    "index": Int(index),
-                ]
-            }
-            return ["ok": true, "index": Int(index), "action": "AXPress"]
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
+            return yield
         }
+
+        // Tight check ordering: verifyLiveProcess FIRST, then preconditions + startStamp right before action.
+        _ = try HandsPolicy.verifyLiveProcess(
+            pid: proc.pid,
+            expectedBundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: proc.isElectron,
+            allowBrowser: spec.allowBrowser,
+            expectedStartStamp: proc.startStamp
+        )
+        if let refusal = checkElementPreconditions(stored: stored, item: item) {
+            return refusal
+        }
+        guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+            return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+        if err != .success {
+            return [
+                "handoff": true,
+                "reason": "needs_front",
+                "ax_error": Int(err.rawValue),
+                "index": Int(index),
+            ]
+        }
+        return ["ok": true, "index": Int(index), "action": "AXPress"]
     }
 
     private func runSetValue(
         spec: AllowlistSpec,
+        callerKey: String,
         snapshotId: String?,
         index: UInt32,
         text: String
@@ -723,6 +1001,7 @@ final class AXEngine: @unchecked Sendable {
         try requireAccessibilityTrust()
         guard let (stored, item, proc) = try resolveVerifiedElement(
             spec: spec,
+            callerKey: callerKey,
             snapshotId: snapshotId,
             index: index
         ) else {
@@ -731,41 +1010,47 @@ final class AXEngine: @unchecked Sendable {
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return try withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            if let refusal = checkElementPreconditions(stored: stored, item: item) {
-                return refusal
-            }
-            // Re-check IsSecureEventInputEnabled immediately before setting value to narrow race window.
-            if IsSecureEventInputEnabled() {
-                return ["handoff": true, "reason": "secure_input_enabled"]
-            }
-            _ = try HandsPolicy.verifyLiveProcess(
-                pid: proc.pid,
-                expectedBundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: proc.isElectron,
-                allowBrowser: spec.allowBrowser,
-                expectedStartStamp: proc.startStamp
-            )
-            let err = AXUIElementSetAttributeValue(
-                item.element,
-                kAXValueAttribute as CFString,
-                text as CFString
-            )
-            if err != .success {
-                return [
-                    "handoff": true,
-                    "reason": "needs_front",
-                    "ax_error": Int(err.rawValue),
-                    "index": Int(index),
-                ]
-            }
-            return ["ok": true, "index": Int(index)]
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
+            return yield
         }
+
+        // Tight check ordering: verifyLiveProcess FIRST, then preconditions + secure input + startStamp right before write.
+        _ = try HandsPolicy.verifyLiveProcess(
+            pid: proc.pid,
+            expectedBundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: proc.isElectron,
+            allowBrowser: spec.allowBrowser,
+            expectedStartStamp: proc.startStamp
+        )
+        if let refusal = checkElementPreconditions(stored: stored, item: item) {
+            return refusal
+        }
+        if IsSecureEventInputEnabled() {
+            return ["handoff": true, "reason": "secure_input_enabled"]
+        }
+        guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+            return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        let err = AXUIElementSetAttributeValue(
+            item.element,
+            kAXValueAttribute as CFString,
+            text as CFString
+        )
+        if err != .success {
+            return [
+                "handoff": true,
+                "reason": "needs_front",
+                "ax_error": Int(err.rawValue),
+                "index": Int(index),
+            ]
+        }
+        return ["ok": true, "index": Int(index)]
     }
 
     private func runSelect(
         spec: AllowlistSpec,
+        callerKey: String,
         snapshotId: String?,
         index: UInt32,
         option: String
@@ -774,57 +1059,91 @@ final class AXEngine: @unchecked Sendable {
         try requireAccessibilityTrust()
         guard let (stored, item, proc) = try resolveVerifiedElement(
             spec: spec,
+            callerKey: callerKey,
             snapshotId: snapshotId,
             index: index
         ) else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
+        guard Self.selectableRoles.contains(item.witness.role) else {
+            throw HelperError.message(
+                "hands_unsupported_op: select is only allowed on selection controls (got `\(item.witness.role)`)"
+            )
+        }
+        if item.witness.role == "AXComboBox" && IsSecureEventInputEnabled() {
+            return ["handoff": true, "reason": "secure_input_enabled"]
+        }
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return try withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            if let refusal = checkElementPreconditions(stored: stored, item: item) {
-                return refusal
-            }
-            _ = try HandsPolicy.verifyLiveProcess(
-                pid: proc.pid,
-                expectedBundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: proc.isElectron,
-                allowBrowser: spec.allowBrowser,
-                expectedStartStamp: proc.startStamp
-            )
-            if let children = axAttribute(item.element, kAXChildrenAttribute) as? [AXUIElement] {
-                for child in children {
-                    setAXTimeout(child)
-                    let title = axString(child, kAXTitleAttribute) ?? ""
-                    if title == option {
-                        let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
-                        if pressErr == .success {
-                            return ["ok": true, "index": Int(index), "option": option]
-                        }
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
+            return yield
+        }
+
+        // Tight check ordering: verifyLiveProcess FIRST, then preconditions + startStamp right before action.
+        _ = try HandsPolicy.verifyLiveProcess(
+            pid: proc.pid,
+            expectedBundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: proc.isElectron,
+            allowBrowser: spec.allowBrowser,
+            expectedStartStamp: proc.startStamp
+        )
+        if let refusal = checkElementPreconditions(stored: stored, item: item) {
+            return refusal
+        }
+        if let children = axAttribute(item.element, kAXChildrenAttribute) as? [AXUIElement] {
+            for child in children {
+                guard elementBelongsToPid(child, proc.pid) else { continue }
+                setAXTimeout(child)
+                guard !isSecureElementOrDescendant(child) else { continue }
+                let title = axString(child, kAXTitleAttribute) ?? ""
+                if title == option {
+                    guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+                        return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+                    }
+                    let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
+                    if pressErr == .success {
+                        return ["ok": true, "index": Int(index), "option": option]
                     }
                 }
+            }
+        }
+        // Only AXComboBox permits a direct value set (guarded by secure-input check); never fall back on arbitrary roles.
+        if item.witness.role == "AXComboBox" {
+            if IsSecureEventInputEnabled() {
+                return ["handoff": true, "reason": "secure_input_enabled"]
+            }
+            guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+                return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
             let setErr = AXUIElementSetAttributeValue(
                 item.element,
                 kAXValueAttribute as CFString,
                 option as CFString
             )
-            if setErr != .success {
-                return [
-                    "handoff": true,
-                    "reason": "needs_front",
-                    "ax_error": Int(setErr.rawValue),
-                    "index": Int(index),
-                    "option": option,
-                ]
+            if setErr == .success {
+                return ["ok": true, "index": Int(index), "option": option]
             }
-            return ["ok": true, "index": Int(index), "option": option]
+            return [
+                "handoff": true,
+                "reason": "needs_front",
+                "ax_error": Int(setErr.rawValue),
+                "index": Int(index),
+                "option": option,
+            ]
         }
+        return [
+            "handoff": true,
+            "reason": "needs_front",
+            "index": Int(index),
+            "option": option,
+        ]
     }
 
     private func runMenu(spec: AllowlistSpec, path: [String]) throws -> [String: Any] {
+        // Refuse Apple menu & Services menu immediately before touching Accessibility.
+        try Self.validateMenuPath(path)
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
         let proc = try HandsPolicy.findAndVerifyApp(
@@ -836,22 +1155,68 @@ final class AXEngine: @unchecked Sendable {
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return try withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            let windows = axWindows(of: appEl)
-            if !windows.isEmpty && windows.allSatisfy({ isWindowMinimized($0) }) {
-                return ["handoff": true, "reason": "window_minimized", "path": path]
+        let procKey = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
+            return yield
+        }
+        defer { releaseManualAXIfUnused(for: procKey) }
+
+        let windows = axWindows(of: appEl, expectedPid: proc.pid)
+        if !windows.isEmpty && windows.allSatisfy({ isWindowMinimizedFailClosed($0) }) {
+            return ["handoff": true, "reason": "window_minimized", "path": path]
+        }
+        guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
+              CFGetTypeID(menuBarRaw) == AXUIElementGetTypeID() else {
+            return ["handoff": true, "reason": "menu_unavailable", "path": path]
+        }
+        var container = menuBarRaw as! AXUIElement
+        guard elementBelongsToPid(container, proc.pid) else {
+            return ["handoff": true, "reason": "menu_unavailable", "path": path]
+        }
+        var leafItem: AXUIElement?
+        for (depth, component) in path.enumerated() {
+            guard elementBelongsToPid(container, proc.pid) else {
+                return ["handoff": true, "reason": "menu_item_not_found", "missing": component, "path": path]
             }
-            guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
-                  CFGetTypeID(menuBarRaw) == AXUIElementGetTypeID() else {
-                return ["handoff": true, "reason": "menu_unavailable", "path": path]
+            setAXTimeout(container)
+            let children = (axAttribute(container, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+            var matched: AXUIElement?
+            for (idx, el) in children.enumerated() {
+                // Depth 0 index 0 is ALWAYS the system Apple menu — never inspect or match it.
+                if depth == 0 && idx == 0 { continue }
+                guard elementBelongsToPid(el, proc.pid) else { continue }
+                setAXTimeout(el)
+                let title = axString(el, kAXTitleAttribute) ?? ""
+                if title == component {
+                    let subrole = axString(el, kAXSubroleAttribute)
+                    let identifier = axString(el, kAXIdentifierAttribute)
+                    if Self.isForbiddenMenuChild(
+                        depth: depth,
+                        index: idx,
+                        title: title,
+                        subrole: subrole,
+                        identifier: identifier
+                    ) {
+                        throw HelperError.message("hands_app_denied: forbidden system or Services menu item")
+                    }
+                    matched = el
+                    break
+                }
             }
-            var container = menuBarRaw as! AXUIElement
-            var leafItem: AXUIElement?
-            for (depth, component) in path.enumerated() {
-                setAXTimeout(container)
-                let children = (axAttribute(container, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-                guard let matched = children.first(where: { el in
-                    (axString(el, kAXTitleAttribute) ?? "") == component
+            guard let matchedEl = matched else {
+                return [
+                    "handoff": true,
+                    "reason": "menu_item_not_found",
+                    "missing": component,
+                    "path": path,
+                ]
+            }
+            if depth == path.count - 1 {
+                leafItem = matchedEl
+            } else {
+                let subChildren = (axAttribute(matchedEl, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+                guard let submenu = subChildren.first(where: {
+                    elementBelongsToPid($0, proc.pid) && (axString($0, kAXRoleAttribute) ?? "") == "AXMenu"
                 }) else {
                     return [
                         "handoff": true,
@@ -860,49 +1225,43 @@ final class AXEngine: @unchecked Sendable {
                         "path": path,
                     ]
                 }
-                if depth == path.count - 1 {
-                    leafItem = matched
-                } else {
-                    let subChildren = (axAttribute(matched, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-                    guard let submenu = subChildren.first(where: {
-                        (axString($0, kAXRoleAttribute) ?? "") == "AXMenu"
-                    }) else {
-                        return [
-                            "handoff": true,
-                            "reason": "menu_item_not_found",
-                            "missing": component,
-                            "path": path,
-                        ]
-                    }
-                    container = submenu
-                }
+                container = submenu
             }
-            guard let targetItem = leafItem else {
-                return ["handoff": true, "reason": "menu_item_not_found", "path": path]
-            }
-            _ = try HandsPolicy.verifyLiveProcess(
-                pid: proc.pid,
-                expectedBundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: proc.isElectron,
-                allowBrowser: spec.allowBrowser,
-                expectedStartStamp: proc.startStamp
-            )
-            let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
-            if err != .success {
-                return [
-                    "handoff": true,
-                    "reason": "needs_front",
-                    "ax_error": Int(err.rawValue),
-                    "path": path,
-                ]
-            }
-            return ["ok": true, "path": path]
         }
+        guard let targetItem = leafItem, elementBelongsToPid(targetItem, proc.pid) else {
+            return ["handoff": true, "reason": "menu_item_not_found", "path": path]
+        }
+        _ = try HandsPolicy.verifyLiveProcess(
+            pid: proc.pid,
+            expectedBundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: proc.isElectron,
+            allowBrowser: spec.allowBrowser,
+            expectedStartStamp: proc.startStamp
+        )
+        guard elementBelongsToPid(targetItem, proc.pid),
+              HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+            return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
+        let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
+        if err != .success {
+            return [
+                "handoff": true,
+                "reason": "needs_front",
+                "ax_error": Int(err.rawValue),
+                "path": path,
+            ]
+        }
+        return ["ok": true, "path": path]
     }
 
-    private func findVerticalScrollBar(in element: AXUIElement, depth: Int) -> AXUIElement? {
+    private func findVerticalScrollBar(
+        in element: AXUIElement,
+        expectedPid: pid_t,
+        depth: Int
+    ) -> AXUIElement? {
         if depth > maxTreeDepth { return nil }
+        guard elementBelongsToPid(element, expectedPid) else { return nil }
         setAXTimeout(element)
         let role = axString(element, kAXRoleAttribute) ?? ""
         if role == "AXScrollBar" {
@@ -913,7 +1272,7 @@ final class AXEngine: @unchecked Sendable {
         }
         if let children = axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] {
             for child in children.prefix(64) {
-                if let bar = findVerticalScrollBar(in: child, depth: depth + 1) {
+                if let bar = findVerticalScrollBar(in: child, expectedPid: expectedPid, depth: depth + 1) {
                     return bar
                 }
             }
@@ -923,6 +1282,7 @@ final class AXEngine: @unchecked Sendable {
 
     private func runScroll(
         spec: AllowlistSpec,
+        callerKey: String,
         snapshotId: String?,
         down: Bool
     ) throws -> [String: Any] {
@@ -930,8 +1290,13 @@ final class AXEngine: @unchecked Sendable {
         try requireAccessibilityTrust()
         let proc: VerifiedTargetProcess
         let targetWindow: AXUIElement
-        if let sid = snapshotId, let stored = snapshots[sid] {
-            guard stored.bundleId.caseInsensitiveCompare(spec.bundleId) == .orderedSame,
+        if let sid = snapshotId, !sid.isEmpty {
+            guard !callerKey.isEmpty,
+                  let stored = snapshots[sid],
+                  stored.callerKey == callerKey else {
+                return ["handoff": true, "reason": "ref_stale"]
+            }
+            guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
                   stored.teamId == spec.teamId else {
                 throw HelperError.message("hands_app_not_allowed: snapshot belongs to a different app identity")
             }
@@ -953,7 +1318,7 @@ final class AXEngine: @unchecked Sendable {
             )
             let appEl = AXUIElementCreateApplication(proc.pid)
             setAXTimeout(appEl)
-            guard let (win, _) = findWindow(appElement: appEl, query: "") else {
+            guard let (win, _) = findWindow(appElement: appEl, expectedPid: proc.pid, query: "") else {
                 return ["handoff": true, "reason": "window_not_found"]
             }
             targetWindow = win
@@ -962,28 +1327,46 @@ final class AXEngine: @unchecked Sendable {
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        return try withElectronManualAX(appElement: appEl, isElectron: proc.isElectron) {
-            setAXTimeout(targetWindow)
-            if isWindowMinimized(targetWindow) {
-                return ["handoff": true, "reason": "window_minimized"]
-            }
-            guard let scrollBar = findVerticalScrollBar(in: targetWindow, depth: 0) else {
-                return ["handoff": true, "reason": "needs_front", "detail": "No AXScrollBar exposed by target window"]
-            }
-            _ = try HandsPolicy.verifyLiveProcess(
-                pid: proc.pid,
-                expectedBundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: proc.isElectron,
-                allowBrowser: spec.allowBrowser,
-                expectedStartStamp: proc.startStamp
-            )
-            let action = (down ? kAXIncrementAction : kAXDecrementAction) as CFString
-            let err = AXUIElementPerformAction(scrollBar, action)
-            if err != .success {
-                return ["handoff": true, "reason": "needs_front", "ax_error": Int(err.rawValue)]
-            }
-            return ["ok": true, "down": down]
+        let procKey = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
+        if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: true) {
+            return yield
         }
+        defer { releaseManualAXIfUnused(for: procKey) }
+
+        guard elementBelongsToPid(targetWindow, proc.pid) else {
+            return ["handoff": true, "reason": "ref_stale"]
+        }
+        setAXTimeout(targetWindow)
+        guard axString(targetWindow, kAXRoleAttribute) != nil else {
+            return ["handoff": true, "reason": "ref_stale"]
+        }
+        if isWindowMinimizedFailClosed(targetWindow) {
+            return ["handoff": true, "reason": "window_minimized"]
+        }
+        guard let scrollBar = findVerticalScrollBar(
+            in: targetWindow,
+            expectedPid: proc.pid,
+            depth: 0
+        ) else {
+            return ["handoff": true, "reason": "needs_front", "detail": "No AXScrollBar exposed by target window"]
+        }
+        _ = try HandsPolicy.verifyLiveProcess(
+            pid: proc.pid,
+            expectedBundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: proc.isElectron,
+            allowBrowser: spec.allowBrowser,
+            expectedStartStamp: proc.startStamp
+        )
+        guard elementBelongsToPid(scrollBar, proc.pid),
+              HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+            return ["handoff": true, "reason": "ref_stale"]
+        }
+        let action = (down ? kAXIncrementAction : kAXDecrementAction) as CFString
+        let err = AXUIElementPerformAction(scrollBar, action)
+        if err != .success {
+            return ["handoff": true, "reason": "needs_front", "ax_error": Int(err.rawValue)]
+        }
+        return ["ok": true, "down": down]
     }
 }

@@ -32,8 +32,13 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 tokenPath: tokenPath,
                 idleSeconds: idleSeconds
             )
+            AXEngine.shared.shutdownCleanup()
             exit(0)
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AXEngine.shared.shutdownCleanup()
     }
 
     #if NUNCHIRO_HANDS_TEST_OVERRIDE

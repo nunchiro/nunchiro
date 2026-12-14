@@ -351,6 +351,7 @@ fn hands_req_and_reply_round_trip_every_variant() {
         assert_eq!(decoded, req);
     }
     for forbidden in [
+        r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"apps","x":1}}"#,
         r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"press","index":0,"x":10,"y":20}}"#,
         r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"keystroke","key":"a"}}"#,
         r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"click_xy","x":100,"y":200}}"#,

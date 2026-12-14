@@ -1,10 +1,10 @@
 //! Owner Mac-app allowlist storing verified `(bundle_id, team_id)` pairs for Hands AX verbs.
 //!
-//! Persisted atomically in `<home>/hands-apps.json` using `store::read_regular` (`O_NOFOLLOW`)
-//! and `store::write_capped`, serialized by an in-process mutex and an OS `flock(LOCK_EX)`.
-//! Every write and read enforces `nunchiro_safety::hands` fail-closed: the immutable hard
-//! denylist always wins over any allowlist entry, and empty or wildcard `team_id` values are
-//! refused.
+//! Persisted atomically in `<home>/hands-apps.json` using `store::open_regular` (`O_NOFOLLOW`),
+//! hardlink/owner/mode verification, and `store::write_capped`, serialized by an in-process
+//! mutex and an OS `flock(LOCK_EX)`. Every write and read enforces `nunchiro_safety::hands`
+//! fail-closed: the immutable hard denylist always wins over any allowlist entry, and empty or
+//! wildcard `team_id` values are refused.
 use nunchiro_safety::{
     AllowedAppEntry, AppIdentity, HandsPolicyRefusal, check_hard_denylist, is_personal_browser,
     validate_allowlist_entry,
@@ -12,9 +12,9 @@ use nunchiro_safety::{
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -32,6 +32,28 @@ fn lock_for_home(home: &Path) -> Arc<Mutex<()>> {
     map.entry(key).or_default().clone()
 }
 
+fn verify_secure_home_dir(home: &Path) -> Result<(), String> {
+    let euid = unsafe { libc::geteuid() };
+    let home_meta = fs::symlink_metadata(home).map_err(|e| {
+        HandsRefusalCode::EffectBlocked.format(&format!("hands home dir unavailable: {e}"))
+    })?;
+    if home_meta.file_type().is_symlink() || !home_meta.is_dir() {
+        return Err(HandsRefusalCode::EffectBlocked
+            .format("hands home dir must be a real directory (not a symlink)"));
+    }
+    if home_meta.uid() != euid {
+        return Err(HandsRefusalCode::EffectBlocked.format("hands home dir owner uid mismatch"));
+    }
+    if let Some(parent) = home.parent()
+        && let Ok(pm) = fs::symlink_metadata(parent)
+        && pm.file_type().is_symlink()
+    {
+        return Err(HandsRefusalCode::EffectBlocked
+            .format("hands home parent directory must not be a symlink"));
+    }
+    Ok(())
+}
+
 struct FileFlock(std::fs::File);
 
 impl Drop for FileFlock {
@@ -42,17 +64,26 @@ impl Drop for FileFlock {
 }
 
 fn acquire_flock(home: &Path) -> Result<FileFlock, String> {
+    verify_secure_home_dir(home)?;
     let lock_path = home.join(APPS_LOCK_FILE);
     let file = OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .mode(0o600)
         .open(&lock_path)
         .map_err(|e| {
             HandsRefusalCode::EffectBlocked.format(&format!("app store lock failed: {e}"))
         })?;
+    let meta = file.metadata().map_err(|e| {
+        HandsRefusalCode::EffectBlocked.format(&format!("app store lock metadata failed: {e}"))
+    })?;
+    let euid = unsafe { libc::geteuid() };
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != euid {
+        return Err(HandsRefusalCode::EffectBlocked
+            .format("app store lock file failed regular/hardlink/owner verification"));
+    }
     loop {
         // SAFETY: `file` is a valid fd opened exclusively for locking.
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
@@ -129,9 +160,10 @@ impl AllowlistStore {
     }
 
     pub fn open(home: &Path) -> Result<Self, String> {
+        verify_secure_home_dir(home)?;
         let path = home.join(APPS_FILE);
-        let bytes = match crate::store::read_regular(&path) {
-            Ok(bytes) => bytes,
+        let file = match crate::store::open_regular(&path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self {
                     path,
@@ -143,6 +175,19 @@ impl AllowlistStore {
                     .format(&format!("hands app allowlist unreadable: {e}")));
             }
         };
+        let meta = file.metadata().map_err(|e| {
+            HandsRefusalCode::EffectBlocked
+                .format(&format!("hands app allowlist metadata failed: {e}"))
+        })?;
+        let euid = unsafe { libc::geteuid() };
+        if !meta.is_file() || meta.nlink() != 1 || meta.uid() != euid || (meta.mode() & 0o077) != 0
+        {
+            return Err(HandsRefusalCode::EffectBlocked
+                .format("hands app allowlist failed regular/hardlink/owner/mode verification"));
+        }
+        let bytes = crate::store::read_capped(file, crate::store::READ_MAX).map_err(|e| {
+            HandsRefusalCode::EffectBlocked.format(&format!("hands app allowlist unreadable: {e}"))
+        })?;
         let disk: Disk = serde_json::from_slice(&bytes).map_err(|e| {
             HandsRefusalCode::EffectBlocked.format(&format!("hands app allowlist malformed: {e}"))
         })?;
@@ -156,13 +201,13 @@ impl AllowlistStore {
         })
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn write_entries(path: &Path, entries: &[AllowedAppRecord]) -> Result<(), String> {
         let disk = Disk {
             version: APPS_VERSION,
-            entries: self.entries.clone(),
+            entries: entries.to_vec(),
         };
         let bytes = serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?;
-        crate::store::write_capped(&self.path, &bytes, crate::store::READ_MAX).map_err(|e| {
+        crate::store::write_capped(path, &bytes, crate::store::READ_MAX).map_err(|e| {
             HandsRefusalCode::EffectBlocked
                 .format(&format!("hands app allowlist write failed: {e}"))
         })
@@ -184,6 +229,8 @@ impl AllowlistStore {
     }
 
     /// Validates and persists one `(bundle_id, team_id)` allowlist entry.
+    /// Deduplicates all case-insensitive prior entries and persists to disk BEFORE committing
+    /// in-memory state.
     pub fn allow(
         &mut self,
         bundle_id: &str,
@@ -208,32 +255,32 @@ impl AllowlistStore {
             revoked: false,
             revoked_at_ms: None,
         };
-        if let Some(existing) = self
-            .entries
-            .iter_mut()
-            .find(|e| e.bundle_id.eq_ignore_ascii_case(&record.bundle_id))
-        {
-            *existing = record.clone();
-        } else {
-            self.entries.push(record.clone());
-        }
-        self.save()?;
+        let mut next = self.entries.clone();
+        next.retain(|e| !e.bundle_id.eq_ignore_ascii_case(&record.bundle_id));
+        next.push(record.clone());
+        Self::write_entries(&self.path, &next)?;
+        self.entries = next;
         Ok(record)
     }
 
-    /// Revokes `bundle_id` on disk so future AX verbs against it fail closed.
+    /// Revokes ALL case-insensitive matches for `bundle_id` on disk BEFORE committing in-memory
+    /// state so future AX verbs against it fail closed.
     pub fn revoke(&mut self, bundle_id: &str, now_ms: u64) -> Result<bool, String> {
         let target = bundle_id.trim();
-        let Some(existing) = self
-            .entries
-            .iter_mut()
-            .find(|e| e.bundle_id.eq_ignore_ascii_case(target))
-        else {
+        let mut next = self.entries.clone();
+        let mut matched = false;
+        for entry in &mut next {
+            if entry.bundle_id.eq_ignore_ascii_case(target) {
+                entry.revoked = true;
+                entry.revoked_at_ms = Some(now_ms);
+                matched = true;
+            }
+        }
+        if !matched {
             return Ok(false);
-        };
-        existing.revoked = true;
-        existing.revoked_at_ms = Some(now_ms);
-        self.save()?;
+        }
+        Self::write_entries(&self.path, &next)?;
+        self.entries = next;
         Ok(true)
     }
 

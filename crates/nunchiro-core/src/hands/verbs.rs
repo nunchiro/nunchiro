@@ -2,21 +2,39 @@
 //!
 //! Enforces:
 //! - Caller authorization: local owner (not under a holder) or a session holding live `hands`
-//!   Reach (never an outside token or a relayed peer).
-//! - Defense-in-depth hard denylist + `(bundle_id, team_id)` allowlist lookup BEFORE queuing
-//!   any job to `Nunchiro Hands.app` (mirrored and re-verified against live `SecCode` inside
-//!   the Swift helper).
+//!   Reach (never an outside token or a relayed peer) for read-only verbs; mutating verbs
+//!   (`Press`, `SetValue`, `Select`, `Menu`, `Scroll`) are restricted to owner-only until
+//!   interactive leases and kill-switch land.
+//! - Defense-in-depth hard denylist + `(bundle_id, team_id)` allowlist permit minting
+//!   (`HandsAppPermit`) BEFORE queuing any job to `Nunchiro Hands.app` (mirrored and re-verified
+//!   against live `SecCode` inside the Swift helper).
+//! - Mandatory `snapshot_id` for `Press`, `SetValue`, and `Select`, plus per-caller snapshot
+//!   isolation via `caller_key`.
 //! - Honest `pixel_witness_unavailable` handoff stub for `HandVerb::Screenshot` until streamless
 //!   `SCContentSharingPicker` lands.
 use super::allowlist::{AllowlistStore, format_policy_refusal};
 use super::{HandsCaller, broker, stage};
-use nunchiro_safety::{AppIdentity, HandsPolicyRefusal, check_hard_denylist, decide_target_app};
+use nunchiro_safety::{
+    APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, check_hard_denylist,
+    decide_target_app,
+};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
 use serde_json::{Value, json};
 use std::path::Path;
 
+fn is_mutating_verb(verb: &HandVerb) -> bool {
+    matches!(
+        verb,
+        HandVerb::Press { .. }
+            | HandVerb::SetValue { .. }
+            | HandVerb::Select { .. }
+            | HandVerb::Menu { .. }
+            | HandVerb::Scroll { .. }
+    )
+}
+
 /// Fail-closed caller check for Layer 2 closed AX verbs.
-pub fn check_hands_verb_caller(caller: &HandsCaller) -> Result<(), String> {
+pub fn check_hands_verb_caller(caller: &HandsCaller, verb: &HandVerb) -> Result<(), String> {
     if caller.outside_token {
         return Err(HandsRefusalCode::PermissionDenied
             .format("outside tokens cannot invoke Hands AX verbs"));
@@ -32,10 +50,18 @@ pub fn check_hands_verb_caller(caller: &HandsCaller) -> Result<(), String> {
         return Err(HandsRefusalCode::PermissionDenied.format("unauthorized caller"));
     }
     match caller.reach {
-        Some(r) if r.hands => Ok(()),
-        _ => Err(HandsRefusalCode::ReachDenied
-            .format("Hands AX verbs require `hands` Reach (fail-closed)")),
+        Some(r) if r.hands => {}
+        _ => {
+            return Err(HandsRefusalCode::ReachDenied
+                .format("Hands AX verbs require `hands` Reach (fail-closed)"));
+        }
     }
+    if is_mutating_verb(verb) {
+        return Err(HandsRefusalCode::AppDenied.format(
+            "mutating Hands verbs are owner-only until interactive leases and kill-switch are enabled",
+        ));
+    }
+    Ok(())
 }
 
 fn filter_apps_reply(data: Value, active: &[nunchiro_safety::AllowedAppEntry]) -> Value {
@@ -71,10 +97,7 @@ fn filter_apps_reply(data: Value, active: &[nunchiro_safety::AllowedAppEntry]) -
     Value::Object(obj)
 }
 
-fn resolve_target_entry(
-    home: &Path,
-    bundle_id: &str,
-) -> Result<nunchiro_safety::AllowedAppEntry, String> {
+fn mint_target_permit(home: &Path, bundle_id: &str) -> Result<(HandsAppPermit, bool), String> {
     let probe = AppIdentity {
         bundle_id: Some(bundle_id.trim()),
         ..AppIdentity::default()
@@ -82,25 +105,45 @@ fn resolve_target_entry(
     if let Some(cat) = check_hard_denylist(&probe) {
         return Err(format_policy_refusal(HandsPolicyRefusal::HardDenied(cat)));
     }
-    AllowlistStore::with_lock(home, |store| store.lookup_active(bundle_id))
+    let (entry, active) = AllowlistStore::with_lock(home, |store| {
+        let entry = store.lookup_active(bundle_id)?;
+        Ok((entry, store.active_safety_entries()))
+    })?;
+    let is_apple = entry.team_id == APPLE_PLATFORM_TEAM_ID;
+    let id = AppIdentity {
+        bundle_id: Some(&entry.bundle_id),
+        team_id: if is_apple {
+            None
+        } else {
+            Some(entry.team_id.as_str())
+        },
+        app_name: None,
+        executable_name: None,
+        is_apple_platform: is_apple,
+    };
+    let permit = decide_target_app(&id, &active).map_err(format_policy_refusal)?;
+    Ok((permit, entry.allow_browser))
 }
 
 fn dispatch_targeted_verb(
     home: &Path,
+    caller: &HandsCaller,
     bundle_id: &str,
     snapshot_id: Option<String>,
     verb: &HandVerb,
 ) -> Result<HandsReply, String> {
-    let entry = resolve_target_entry(home, bundle_id)?;
+    let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
     let verb_json = serde_json::to_value(verb).map_err(|e| e.to_string())?;
     let payload = json!({
-        "expected_bundle_id": entry.bundle_id,
-        "expected_team_id": entry.team_id,
-        "electron": entry.electron,
-        "allow_browser": entry.allow_browser,
+        "expected_bundle_id": permit.bundle_id(),
+        "expected_team_id": permit.team_id(),
+        "electron": permit.electron(),
+        "allow_browser": allow_browser,
+        "caller_key": caller.caller_key(),
         "snapshot_id": snapshot_id,
         "verb": verb_json,
     });
+    drop(permit);
     stage::ensure_helper_running(home);
     let data = broker::for_home(home).run("hands_verb", payload, broker::BRIDGE_WAIT)?;
     Ok(HandsReply::VerbResult {
@@ -117,7 +160,7 @@ pub fn handle_verb(
     snapshot_id: Option<String>,
     verb: HandVerb,
 ) -> Result<HandsReply, String> {
-    check_hands_verb_caller(caller)?;
+    check_hands_verb_caller(caller, &verb)?;
     match &verb {
         HandVerb::Handoff { reason } => Ok(HandsReply::VerbResult {
             verb: verb.verb_name().to_string(),
@@ -128,7 +171,8 @@ pub fn handle_verb(
         }),
         HandVerb::Screenshot { window } => {
             if let Some(t) = target.as_deref() {
-                let _ = resolve_target_entry(home, t)?;
+                let (permit, _) = mint_target_permit(home, t)?;
+                drop(permit);
             }
             Ok(HandsReply::VerbResult {
                 verb: verb.verb_name().to_string(),
@@ -171,7 +215,7 @@ pub fn handle_verb(
                 return Err(HandsRefusalCode::AppNotAllowed
                     .format("target bundle_id does not match windows verb app"));
             }
-            dispatch_targeted_verb(home, app, snapshot_id, &verb)
+            dispatch_targeted_verb(home, caller, app, snapshot_id, &verb)
         }
         HandVerb::Menu { path } => {
             if path.is_empty() || path.iter().any(|p| p.trim().is_empty()) {
@@ -182,18 +226,25 @@ pub fn handle_verb(
                 return Err(HandsRefusalCode::AppNotAllowed
                     .format("target bundle_id is required for this Hands verb"));
             };
-            dispatch_targeted_verb(home, bundle_id, snapshot_id, &verb)
+            dispatch_targeted_verb(home, caller, bundle_id, snapshot_id, &verb)
         }
-        HandVerb::Snapshot { .. }
-        | HandVerb::Press { .. }
-        | HandVerb::SetValue { .. }
-        | HandVerb::Select { .. }
-        | HandVerb::Scroll { .. } => {
+        HandVerb::Press { .. } | HandVerb::SetValue { .. } | HandVerb::Select { .. } => {
+            if snapshot_id.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                return Err(HandsRefusalCode::UnsupportedOp
+                    .format("snapshot_id is required for press, set_value, and select"));
+            }
             let Some(bundle_id) = target.as_deref().filter(|s| !s.trim().is_empty()) else {
                 return Err(HandsRefusalCode::AppNotAllowed
                     .format("target bundle_id is required for this Hands verb"));
             };
-            dispatch_targeted_verb(home, bundle_id, snapshot_id, &verb)
+            dispatch_targeted_verb(home, caller, bundle_id, snapshot_id, &verb)
+        }
+        HandVerb::Snapshot { .. } | HandVerb::Scroll { .. } => {
+            let Some(bundle_id) = target.as_deref().filter(|s| !s.trim().is_empty()) else {
+                return Err(HandsRefusalCode::AppNotAllowed
+                    .format("target bundle_id is required for this Hands verb"));
+            };
+            dispatch_targeted_verb(home, caller, bundle_id, snapshot_id, &verb)
         }
     }
 }

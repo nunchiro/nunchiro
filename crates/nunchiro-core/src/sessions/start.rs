@@ -29,7 +29,7 @@ impl Sessions {
         let teammate = prior.and_then(|e| e.meta.teammate.clone());
         let (grants_bot, parent_grants) = launch_grants_lineage(self, prior, &teammate, &start);
         let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
-        let hands = prior.is_some_and(|e| e.meta.reach.is_some_and(|r| r.hands));
+        let hands_requested = prior.is_some_and(|e| e.meta.reach.is_some_and(|r| r.hands));
         let home_lock = prior
             .into_iter()
             .chain(side_parent(&start).and_then(|p| self.entries.get(&p)))
@@ -86,7 +86,8 @@ impl Sessions {
             no_mcp,
             read_only,
             keep_open: false,
-            hands,
+            hands_requested,
+            hands_carried: false,
             permission: vec![],
             ran_mode,
             command: None,
@@ -200,6 +201,11 @@ impl Sessions {
             .and_then(|c| self.entries.get(&c.id))
             .is_some_and(|e| e.meta.home_lock);
         if let Some(caller) = caller {
+            if launch.start.resume.is_some() && (launch.hands_requested || launch.hands_carried) {
+                return Err(
+                    "caps_escalation_denied: only the owner can resume a hands session".into(),
+                );
+            }
             if launch.grants_bot.is_none() {
                 launch.grants_bot = lineage_bot_id(self, &caller.id);
             }
@@ -651,11 +657,10 @@ impl Sessions {
             Some(id) => crate::team::reach::load(&self.home, id)?,
             None => None,
         };
-        let wants_hands = launch.hands || bot_reach.is_some_and(|r| r.hands);
+        let (wants_hands, allow_hands) = resolve_hands_launch(launch, &lineage, bot_reach);
         // With reach off only a bot's stored reach (or explicit Hands seat) is applied, and never to a shell (as before reach isolation).
         if !self.reach_enabled()
-            && (bot_reach.is_none() || launch.start.kind == AgentKind::Shell)
-            && !wants_hands
+            && ((bot_reach.is_none() && !wants_hands) || launch.start.kind == AgentKind::Shell)
         {
             return Ok(None);
         }
@@ -674,8 +679,6 @@ impl Sessions {
                 )
             })
             .flatten();
-        let allow_hands = wants_hands
-            && (launch.owner || launch.owner_terminal || bot_reach.is_some_and(|r| r.hands));
         let reach_ceiling =
             build_reach_ceiling(in_home, owner_pick.is_some() || shared, allow_hands);
         let parent_reach = crate::caps::meet_parent_reach(
@@ -1240,6 +1243,29 @@ fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+fn resolve_hands_launch(
+    launch: &Launch,
+    lineage: &[&Session],
+    bot_reach: Option<crate::caps::Reach>,
+) -> (bool, bool) {
+    let is_shell = launch.start.kind == AgentKind::Shell;
+    let own_bot_hands = launch.teammate.is_some()
+        && bot_reach.is_some_and(|r| r.hands)
+        && lineage.iter().all(|m| m.reach.is_none_or(|r| r.hands));
+    let carried_hands =
+        launch.hands_carried && !lineage.is_empty() && bot_reach.is_none_or(|r| r.hands);
+    let wants_hands = !is_shell && (launch.hands_requested || carried_hands || own_bot_hands);
+    let local_origin = launch.machine.is_none() && launch.inherited_machine_cap.is_none();
+    let allow_hands = wants_hands
+        && local_origin
+        && if launch.hands_requested {
+            launch.owner || launch.owner_terminal || own_bot_hands
+        } else {
+            carried_hands || launch.owner || launch.owner_terminal || own_bot_hands
+        };
+    (wants_hands, allow_hands)
 }
 
 fn build_reach_ceiling(

@@ -10,6 +10,7 @@ use nunchiro_safety::{
 fn hard_denylist_blocks_all_immutable_categories_case_insensitively_and_by_name() {
     let bundle_cases = [
         ("dev.nunchiro.app", DenyCategory::NunchiroSelf),
+        ("dev.nunchiro.own.local", DenyCategory::NunchiroSelf),
         ("DEV.NUNCHIRO.APP.RC", DenyCategory::NunchiroSelf),
         ("dev.nunchiro.app.hands", DenyCategory::NunchiroSelf),
         ("dev.nunchiro.app.rc.hands", DenyCategory::NunchiroSelf),
@@ -32,8 +33,26 @@ fn hard_denylist_blocks_all_immutable_categories_case_insensitively_and_by_name(
             DenyCategory::PasswordManager,
         ),
         ("com.strongboxsafe.strongbox", DenyCategory::PasswordManager),
+        (
+            "com.keepersecurity.passwordmanager",
+            DenyCategory::PasswordManager,
+        ),
+        ("com.nordpass.macos", DenyCategory::PasswordManager),
+        ("com.nordsec.nordpass", DenyCategory::PasswordManager),
+        ("com.siber.roboform", DenyCategory::PasswordManager),
+        (
+            "com.sibersystems.roboformmac",
+            DenyCategory::PasswordManager,
+        ),
+        ("com.keepassium.mac", DenyCategory::PasswordManager),
+        ("com.keepassium", DenyCategory::PasswordManager),
+        ("com.outercorner.secrets", DenyCategory::PasswordManager),
+        ("com.mseven.msecuremac", DenyCategory::PasswordManager),
+        ("com.mseven.msecure", DenyCategory::PasswordManager),
         ("com.apple.keychainaccess", DenyCategory::KeychainAccess),
         ("com.apple.systempreferences", DenyCategory::SystemSettings),
+        ("com.apple.systemsettings", DenyCategory::SystemSettings),
+        ("com.apple.settings", DenyCategory::SystemSettings),
         ("com.apple.Terminal", DenyCategory::TerminalEmulator),
         ("com.googlecode.iterm2", DenyCategory::TerminalEmulator),
         ("com.mitchellh.ghostty", DenyCategory::TerminalEmulator),
@@ -71,6 +90,15 @@ fn hard_denylist_blocks_all_immutable_categories_case_insensitively_and_by_name(
             DenyCategory::SystemSecurityDialog,
         ),
         ("com.apple.OSDUIHelper", DenyCategory::SystemSecurityDialog),
+        ("com.apple.CoreAuthUI", DenyCategory::SystemSecurityDialog),
+        (
+            "com.apple.AuthorizationPromptService",
+            DenyCategory::SystemSecurityDialog,
+        ),
+        (
+            "com.apple.AuthenticationServicesCore",
+            DenyCategory::SystemSecurityDialog,
+        ),
         ("io.tailscale.ipn.macsys", DenyCategory::Tailscale),
         ("io.tailscale.ipn.macos", DenyCategory::Tailscale),
         (
@@ -95,7 +123,19 @@ fn hard_denylist_blocks_all_immutable_categories_case_insensitively_and_by_name(
     let name_cases = [
         ("Nunchiro", DenyCategory::NunchiroSelf),
         ("Nunchiro Hands", DenyCategory::NunchiroSelf),
+        ("nunchiro-app", DenyCategory::NunchiroSelf),
         ("1Password Helper (Renderer)", DenyCategory::PasswordManager),
+        (
+            "1Password Browser Helper.app",
+            DenyCategory::PasswordManager,
+        ),
+        ("1Password Login Helper.app", DenyCategory::PasswordManager),
+        ("Bitwarden Launcher.app", DenyCategory::PasswordManager),
+        ("Keeper Password Manager", DenyCategory::PasswordManager),
+        ("NordPass", DenyCategory::PasswordManager),
+        ("RoboForm", DenyCategory::PasswordManager),
+        ("KeePassium", DenyCategory::PasswordManager),
+        ("mSecure", DenyCategory::PasswordManager),
         (
             "/Applications/Bitwarden.app/Contents/MacOS/Bitwarden",
             DenyCategory::PasswordManager,
@@ -103,10 +143,20 @@ fn hard_denylist_blocks_all_immutable_categories_case_insensitively_and_by_name(
         ("KeePassXC.app", DenyCategory::PasswordManager),
         ("Keychain Access", DenyCategory::KeychainAccess),
         ("System Settings", DenyCategory::SystemSettings),
+        ("SystemSettings", DenyCategory::SystemSettings),
         ("iTerm2", DenyCategory::TerminalEmulator),
         ("Ghostty", DenyCategory::TerminalEmulator),
         ("Warp Helper (GPU)", DenyCategory::TerminalEmulator),
         ("SecurityAgent", DenyCategory::SystemSecurityDialog),
+        ("CoreAuthUI", DenyCategory::SystemSecurityDialog),
+        (
+            "AuthorizationPromptService",
+            DenyCategory::SystemSecurityDialog,
+        ),
+        (
+            "AuthenticationServicesAgent",
+            DenyCategory::SystemSecurityDialog,
+        ),
         ("Tailscale", DenyCategory::Tailscale),
     ];
 
@@ -149,6 +199,21 @@ fn personal_browsers_fail_closed_by_default_and_allow_only_with_explicit_opt_in(
         ("com.operasoftware.Opera", "A2P9LX4JPJ", false, "Opera"),
         ("app.zen-browser.zen", "ABCD123456", false, "Zen Browser"),
         ("org.chromium.Chromium", "ABCD123456", false, "Chromium"),
+        (
+            "com.duckduckgo.macos.browser",
+            "HKE973VLUW",
+            false,
+            "DuckDuckGo",
+        ),
+        (
+            "org.torproject.torbrowser",
+            "MADPSAYN6T",
+            false,
+            "Tor Browser",
+        ),
+        ("org.mozilla.librewolf", "ABCD123456", false, "LibreWolf"),
+        ("ai.perplexity.comet", "ABCD123456", false, "Comet"),
+        ("com.openai.atlas", "2DC432GLL2", false, "ChatGPT Atlas"),
     ];
 
     for (bundle, team, is_apple, name) in browsers {

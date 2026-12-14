@@ -890,7 +890,8 @@ impl Sessions {
             read_only: self.launched_read_only(id)
                 || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()]),
             keep_open: self.grants.keep_open.contains(id),
-            hands: meta.reach.is_some_and(|r| r.hands),
+            hands_requested: false,
+            hands_carried: meta.reach.is_some_and(|r| r.hands),
             permission,
             command,
             approved_args,

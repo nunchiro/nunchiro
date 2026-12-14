@@ -202,6 +202,26 @@ pub(crate) fn check_start_may_remote(
     Ok(())
 }
 
+/// Destination-side enforcement for remote-origin starts (`Admit`, `MachineStart`, `Forwarded`,
+/// or SSH-relayed start): refuses with `local_only_refusal(SeatClass::Hands)` when the start
+/// carries `HANDS_ARG` or resumes a local session that `classify_session` rates as `Hands`.
+pub(crate) fn check_remote_destination_start(
+    sessions: &Sessions,
+    home: &Path,
+    start: &StartSession,
+) -> Result<(), String> {
+    if start.args.iter().any(|a| a == crate::api::HANDS_ARG) {
+        return Err(local_only_refusal(SeatClass::Hands));
+    }
+    if let Some(resume_id) = start.resume.as_deref()
+        && let Some(prior) = find_session_by_id_or_agent(sessions, resume_id)
+        && classify_session(sessions, home, prior) == SeatClass::Hands
+    {
+        return Err(local_only_refusal(SeatClass::Hands));
+    }
+    Ok(())
+}
+
 /// Extract inner `StartSession` from `Start` / `StartAnyway` if present.
 pub(crate) fn inner_start_session(request: &Request) -> Option<&StartSession> {
     match request {

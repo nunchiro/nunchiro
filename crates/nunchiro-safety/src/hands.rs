@@ -186,7 +186,7 @@ pub fn is_valid_team_id(team_id: &str) -> bool {
 
 /// Canonicalizes an executable/app display name for denylist comparison:
 /// takes the final path component, lowercases ASCII, trims whitespace, removes `.app`,
-/// and strips Electron/Chromium helper suffixes (`" helper"`, `" helper (renderer)"`, etc.).
+/// and strips Electron/Chromium helper and launcher suffixes.
 fn normalize_name(raw: &str) -> String {
     let base = raw
         .rsplit(['/', '\\'])
@@ -195,13 +195,17 @@ fn normalize_name(raw: &str) -> String {
         .trim()
         .to_ascii_lowercase();
     let without_app = base.strip_suffix(".app").unwrap_or(&base).trim();
-    if let Some(idx) = without_app.find(" helper") {
-        without_app[..idx].trim().to_string()
-    } else if let Some(stripped) = without_app.strip_suffix("-helper") {
-        stripped.trim().to_string()
-    } else {
-        without_app.to_string()
+    for marker in [" browser helper", " login helper", " helper", " launcher"] {
+        if let Some(idx) = without_app.find(marker) {
+            return without_app[..idx].trim().to_string();
+        }
     }
+    for suffix in ["-helper", "-launcher"] {
+        if let Some(stripped) = without_app.strip_suffix(suffix) {
+            return stripped.trim().to_string();
+        }
+    }
+    without_app.to_string()
 }
 
 fn bundle_matches_exact_or_child(lower_bundle: &str, pattern: &str) -> bool {
@@ -215,7 +219,7 @@ fn bundle_matches_exact_or_child(lower_bundle: &str, pattern: &str) -> bool {
 }
 
 fn check_bundle_denylist(lower_bundle: &str) -> Option<DenyCategory> {
-    const NUNCHIRO_BUNDLES: &[&str] = &["dev.nunchiro.app", "dev.nunchiro.hands"];
+    const NUNCHIRO_BUNDLES: &[&str] = &["dev.nunchiro"];
     const PASSWORD_BUNDLES: &[&str] = &[
         "com.apple.passwords",
         "com.1password.1password",
@@ -243,9 +247,23 @@ fn check_bundle_denylist(lower_bundle: &str) -> Option<DenyCategory> {
         "com.strongboxsafe.strongbox",
         "com.strongboxsafe",
         "com.markmcguill.strongbox",
+        "com.keepersecurity.passwordmanager",
+        "com.nordpass.macos",
+        "com.nordsec.nordpass",
+        "com.siber.roboform",
+        "com.sibersystems.roboformmac",
+        "com.keepassium.mac",
+        "com.keepassium",
+        "com.outercorner.secrets",
+        "com.mseven.msecuremac",
+        "com.mseven.msecure",
     ];
     const KEYCHAIN_BUNDLES: &[&str] = &["com.apple.keychainaccess"];
-    const SETTINGS_BUNDLES: &[&str] = &["com.apple.systempreferences"];
+    const SETTINGS_BUNDLES: &[&str] = &[
+        "com.apple.systempreferences",
+        "com.apple.systemsettings",
+        "com.apple.settings",
+    ];
     const TERMINAL_BUNDLES: &[&str] = &[
         "com.apple.terminal",
         "com.googlecode.iterm2",
@@ -274,6 +292,9 @@ fn check_bundle_denylist(lower_bundle: &str) -> Option<DenyCategory> {
         "com.apple.osduihelper",
         "com.apple.universalaccessauthwarn",
         "com.apple.security.authtrampoline",
+        "com.apple.coreauthui",
+        "com.apple.authorizationpromptservice",
+        "com.apple.authenticationservicescore",
     ];
     const TAILSCALE_BUNDLES: &[&str] = &["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"];
 
@@ -306,6 +327,7 @@ fn check_name_denylist(norm_name: &str) -> Option<DenyCategory> {
         "nunchiro rc",
         "nunchiro hands",
         "nunchiro-hands",
+        "nunchiro-app",
     ];
     const PASSWORD_NAMES: &[&str] = &[
         "passwords",
@@ -322,9 +344,20 @@ fn check_name_denylist(norm_name: &str) -> Option<DenyCategory> {
         "protonpass",
         "macpass",
         "strongbox",
+        "keeper",
+        "keeper password manager",
+        "nordpass",
+        "roboform",
+        "keepassium",
+        "msecure",
     ];
     const KEYCHAIN_NAMES: &[&str] = &["keychain access", "keychainaccess"];
-    const SETTINGS_NAMES: &[&str] = &["system settings", "system preferences", "systempreferences"];
+    const SETTINGS_NAMES: &[&str] = &[
+        "system settings",
+        "system preferences",
+        "systempreferences",
+        "systemsettings",
+    ];
     const TERMINAL_NAMES: &[&str] = &[
         "terminal",
         "iterm",
@@ -352,6 +385,9 @@ fn check_name_denylist(norm_name: &str) -> Option<DenyCategory> {
         "osduihelper",
         "universalaccessauthwarn",
         "authtrampoline",
+        "coreauthui",
+        "authorizationpromptservice",
+        "authenticationservicesagent",
     ];
     const TAILSCALE_NAMES: &[&str] = &[
         "tailscale",
@@ -427,6 +463,11 @@ pub fn is_personal_browser(id: &AppIdentity<'_>) -> bool {
         "app.zen-browser",
         "io.github.zen-browser.zen",
         "org.chromium.chromium",
+        "com.duckduckgo.macos.browser",
+        "org.torproject.torbrowser",
+        "org.mozilla.librewolf",
+        "ai.perplexity.comet",
+        "com.openai.atlas",
     ];
     const BROWSER_NAMES: &[&str] = &[
         "safari",
@@ -452,6 +493,11 @@ pub fn is_personal_browser(id: &AppIdentity<'_>) -> bool {
         "zen",
         "zen browser",
         "chromium",
+        "duckduckgo",
+        "tor browser",
+        "librewolf",
+        "comet",
+        "chatgpt atlas",
     ];
 
     if let Some(bundle) = id.bundle_id {

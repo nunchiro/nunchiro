@@ -722,8 +722,9 @@ pub fn handle_request(
             check_owner_not_under_holder(caller)?;
             let ops = HANDS_ALL_OPS.iter().map(|s| (*s).to_string()).collect();
             let supported = target.as_deref().is_none_or(|t| {
+                let t = t.trim();
                 let probe = nunchiro_safety::AppIdentity {
-                    bundle_id: Some(t.trim()),
+                    bundle_id: Some(t),
                     ..nunchiro_safety::AppIdentity::default()
                 };
                 if nunchiro_safety::check_hard_denylist(&probe).is_some() {

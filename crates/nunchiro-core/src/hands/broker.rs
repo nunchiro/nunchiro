@@ -5,15 +5,20 @@
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const POLL_WAIT: Duration = Duration::from_secs(10);
-pub const BRIDGE_WAIT: Duration = Duration::from_secs(12);
+/// Consent-aware bridge read timeout (allows first-use macOS TCC dialogs).
+pub const BRIDGE_WAIT: Duration = Duration::from_secs(45);
+/// Consent-aware bridge write timeout (allows first-use macOS TCC dialogs without premature Unknown).
+pub const BRIDGE_WRITE_WAIT: Duration = Duration::from_secs(60);
 const ATTACHED: Duration = Duration::from_secs(15);
 const QUEUE_MAX: usize = 8;
+const DONE_TTL: Duration = Duration::from_secs(30);
+const TAKEN_DEFAULT_TTL: Duration = Duration::from_secs(65);
 
 pub const NOT_STARTED: &str = "Nunchiro Hands did not pick up this job in time; nothing ran";
 pub const MAY_HAVE_RUN: &str =
@@ -38,7 +43,8 @@ struct State {
     next_id: u64,
     queue: VecDeque<HandsJob>,
     taken: HashMap<u64, Instant>,
-    done: HashMap<u64, Result<Value, String>>,
+    waiting: HashSet<u64>,
+    done: HashMap<u64, (Instant, Result<Value, String>)>,
     polled: Option<Instant>,
     helper_version: Option<String>,
     granted_apps: Vec<String>,
@@ -60,9 +66,17 @@ pub fn for_home(home: &Path) -> Arc<Broker> {
     all.entry(home.to_path_buf()).or_default().clone()
 }
 
+fn reap_stale(s: &mut State, now: Instant) {
+    s.taken.retain(|_, expires_at| *expires_at > now);
+    s.done.retain(|id, (at, _)| {
+        s.waiting.contains(id) && now.saturating_duration_since(*at) < DONE_TTL
+    });
+}
+
 impl Broker {
     pub fn status(&self) -> HelperStatus {
-        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        reap_stale(&mut s, Instant::now());
         let available = s.polled.is_some_and(|t| t.elapsed() < ATTACHED);
         HelperStatus {
             available,
@@ -75,6 +89,26 @@ impl Broker {
         }
     }
 
+    /// Waits up to `wait` for a verified helper heartbeat (`next`) to attach.
+    pub fn wait_until_attached(&self, wait: Duration) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = Instant::now() + wait;
+        loop {
+            if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            s = self
+                .wake
+                .wait_timeout(s, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
     /// Helper long-poll: updates heartbeat and waits up to `wait` for the next queued job.
     pub fn next(
         &self,
@@ -83,15 +117,19 @@ impl Broker {
         wait: Duration,
     ) -> Option<HandsJob> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.polled = Some(Instant::now());
+        let now = Instant::now();
+        reap_stale(&mut s, now);
+        s.polled = Some(now);
         if helper_version.is_some() {
             s.helper_version = helper_version;
         }
         s.granted_apps = granted_apps;
-        let deadline = Instant::now() + wait;
+        // Wake anyone waiting in `wait_until_attached`.
+        self.wake.notify_all();
+        let deadline = now + wait;
         loop {
             if let Some(job) = s.queue.pop_front() {
-                s.taken.insert(job.id, Instant::now());
+                s.taken.insert(job.id, Instant::now() + TAKEN_DEFAULT_TTL);
                 return Some(job);
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -109,11 +147,14 @@ impl Broker {
     /// Helper completion report for job `id`.
     pub fn done(&self, id: u64, result: Result<Value, String>) -> Result<(), String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.polled = Some(Instant::now());
-        if s.taken.remove(&id).is_none() {
+        let now = Instant::now();
+        reap_stale(&mut s, now);
+        s.polled = Some(now);
+        let was_taken = s.taken.remove(&id).is_some();
+        if !was_taken || !s.waiting.contains(&id) {
             return Err("unknown or timed-out hands job id".into());
         }
-        s.done.insert(id, result);
+        s.done.insert(id, (now, result));
         self.wake.notify_all();
         Ok(())
     }
@@ -128,6 +169,8 @@ impl Broker {
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        reap_stale(&mut s, now);
         if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
             return (
                 false,
@@ -142,21 +185,27 @@ impl Broker {
         }
         s.next_id += 1;
         let id = s.next_id;
+        s.waiting.insert(id);
         s.queue.push_back(HandsJob {
             id,
             op: op.to_string(),
             args,
         });
         self.wake.notify_all();
-        let deadline = Instant::now() + wait;
+        let deadline = now + wait;
         loop {
-            if let Some(res) = s.done.remove(&id) {
+            if let Some((_, res)) = s.done.remove(&id) {
+                s.waiting.remove(&id);
                 return (true, res);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                s.waiting.remove(&id);
                 let still_queued = s.queue.iter().any(|j| j.id == id);
                 s.queue.retain(|j| j.id != id);
+                // Reap the timed-out slot immediately so QUEUE_MAX can never permanently wedge.
+                s.taken.remove(&id);
+                s.done.remove(&id);
                 if still_queued {
                     return (false, Err(NOT_STARTED.into()));
                 }

@@ -1,8 +1,9 @@
 //! Unix socket peer code-signature verification for `Nunchiro Hands.app`.
 //!
 //! Verifies the connecting peer's live dynamic code signature via macOS `LOCAL_PEERTOKEN` +
-//! `SecCodeCopyGuestWithAttributes` + `SecCodeCheckValidity` against the bundled helper's
-//! Designated Requirement (team + bundle ID). Never trusts executable path alone.
+//! `SecCodeCopyGuestWithAttributes` + `SecCodeCheckValidity`, anchored to BOTH `policy.bundle_id`
+//! and the running core's own signing authority (`SecCodeCopySelf` Team ID or leaf cert). Never
+//! trusts executable path alone or accepts unsigned/arbitrary ad-hoc bundles.
 use super::Channel;
 use nunchiro_wire::HandsRefusalCode;
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
@@ -16,12 +17,13 @@ pub fn channel_bundle_id(channel: Channel) -> &'static str {
     }
 }
 
-/// Policy describing the exact helper code signature accepted for `HandsNext` / `HandsDone`.
+/// Policy describing the exact helper code signature accepted for `HelperNext` / `HelperDone`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperIdentityPolicy {
     pub bundle_id: String,
     pub team_id: Option<String>,
     pub local_cn: Option<String>,
+    pub leaf_cert_sha1: Option<String>,
     pub bundled_helper: Option<PathBuf>,
 }
 
@@ -31,6 +33,7 @@ impl HelperIdentityPolicy {
             bundle_id: channel_bundle_id(channel).into(),
             team_id,
             local_cn: None,
+            leaf_cert_sha1: None,
             bundled_helper: None,
         }
     }
@@ -40,6 +43,7 @@ impl HelperIdentityPolicy {
             bundle_id: channel_bundle_id(channel).into(),
             team_id: None,
             local_cn: Some("Nunchiro Local Code Signing".into()),
+            leaf_cert_sha1: None,
             bundled_helper: None,
         }
     }
@@ -49,29 +53,86 @@ impl HelperIdentityPolicy {
             bundle_id: channel_bundle_id(channel).into(),
             team_id: None,
             local_cn: None,
+            leaf_cert_sha1: None,
             bundled_helper: Some(helper_bundle),
         }
     }
 }
 
-/// Builds a macOS Code Signing Designated Requirement string for `policy`.
-///
-/// Always pins `identifier "<bundle_id>"` and either the Apple Developer ID `subject.OU` team
-/// certificate chain or the local code-signing leaf CN. Never accepts unsigned or arbitrary
-/// ad-hoc binaries.
-pub fn designated_requirement_for(policy: &HelperIdentityPolicy) -> String {
-    let id = &policy.bundle_id;
-    if let Some(team) = &policy.team_id {
-        return format!(
-            "identifier \"{id}\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{team}\""
+/// Signing authority extracted from the running core's own code signature (`SecCodeCopySelf`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SigningAuthority {
+    TeamId(String),
+    LeafCertSha1(String),
+}
+
+fn validate_req_atom(label: &str, value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|c| c == '"' || c == '\\' || c.is_control())
+    {
+        return Err(HandsRefusalCode::PeerUntrusted.format(&format!("invalid {label} value")));
+    }
+    Ok(())
+}
+
+fn validate_sha1_hex(hex: &str) -> Result<(), String> {
+    if hex.len() != 40 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(
+            HandsRefusalCode::PeerUntrusted.format("invalid 40-char SHA-1 certificate digest")
         );
     }
-    if let Some(cn) = &policy.local_cn {
-        return format!("identifier \"{id}\" and certificate leaf[subject.CN] = \"{cn}\"");
+    Ok(())
+}
+
+/// Builds a macOS Code Signing Designated Requirement string for `policy`.
+///
+/// Always pins `identifier "<bundle_id>"` AND an explicit signing authority (`subject.OU` Team ID,
+/// exact leaf certificate SHA-1, or local signing CN — falling back to `SecCodeCopySelf` authority
+/// when available). Fails closed if no authority can be pinned.
+pub fn designated_requirement_for(policy: &HelperIdentityPolicy) -> Result<String, String> {
+    let id = &policy.bundle_id;
+    validate_req_atom("bundle_id", id)?;
+    if let Some(team) = &policy.team_id {
+        validate_req_atom("team_id", team)?;
+        return Ok(format!(
+            "identifier \"{id}\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{team}\""
+        ));
     }
-    format!(
-        "identifier \"{id}\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6]"
-    )
+    if let Some(sha1) = &policy.leaf_cert_sha1 {
+        validate_sha1_hex(sha1)?;
+        let lower = sha1.to_ascii_lowercase();
+        return Ok(format!(
+            "identifier \"{id}\" and certificate leaf = H\"{lower}\""
+        ));
+    }
+    if let Some(cn) = &policy.local_cn {
+        validate_req_atom("local_cn", cn)?;
+        return Ok(format!(
+            "identifier \"{id}\" and certificate leaf[subject.CN] = \"{cn}\""
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(auth) = macos_sec::self_signing_authority() {
+        return match auth {
+            SigningAuthority::TeamId(team) => {
+                validate_req_atom("self_team_id", &team)?;
+                Ok(format!(
+                    "identifier \"{id}\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{team}\""
+                ))
+            }
+            SigningAuthority::LeafCertSha1(sha1) => {
+                validate_sha1_hex(&sha1)?;
+                Ok(format!(
+                    "identifier \"{id}\" and certificate leaf = H\"{sha1}\""
+                ))
+            }
+        };
+    }
+    Err(HandsRefusalCode::PeerUntrusted.format(
+        "cannot derive signing team or certificate authority for helper verification (fail-closed)",
+    ))
 }
 
 /// Reads the 32-byte kernel `audit_token_t` from `stream` via `LOCAL_PEERTOKEN`.
@@ -117,52 +178,95 @@ pub fn verify_stream_peer_signature(
     Err(HandsRefusalCode::PeerUntrusted.format("helper code-signature verification requires macOS"))
 }
 
-/// Discovers the expected helper identity policy for a running core from its own binary layout.
-pub fn default_policy_for_current_core() -> HelperIdentityPolicy {
-    let channel = if option_env!("NUNCHIRO_BUILD").is_some() {
+/// Returns the current core's channel from compile-time build markers.
+pub fn current_channel() -> Channel {
+    if option_env!("NUNCHIRO_BUILD").is_some() {
         Channel::Rc
     } else if option_env!("NUNCHIRO_RELEASE").is_some() {
         Channel::Release
     } else {
         Channel::Dev
-    };
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(contents) = exe.parent().and_then(Path::parent)
-    {
-        let bundled = contents.join("Helpers/Nunchiro Hands.app");
-        if bundled.join("Contents/Info.plist").is_file() {
-            return HelperIdentityPolicy::from_bundled_helper(channel, bundled);
-        }
     }
-    HelperIdentityPolicy::for_channel(channel, None)
+}
+
+/// Discovers the nested `Contents/Helpers/Nunchiro Hands.app` bundle next to the running core,
+/// when executing from inside an app bundle.
+pub fn bundled_helper_for_current_core() -> Option<(Channel, PathBuf)> {
+    let channel = current_channel();
+    let exe = std::env::current_exe().ok()?;
+    let contents = exe.parent().and_then(Path::parent)?;
+    let bundled = contents.join("Helpers/Nunchiro Hands.app");
+    if bundled.join("Contents/Info.plist").is_file() {
+        Some((channel, bundled))
+    } else {
+        None
+    }
+}
+
+/// Discovers the expected helper identity policy for a running core from its own binary layout.
+pub fn default_policy_for_current_core() -> HelperIdentityPolicy {
+    if let Some((channel, bundled)) = bundled_helper_for_current_core() {
+        return HelperIdentityPolicy::from_bundled_helper(channel, bundled);
+    }
+    HelperIdentityPolicy::for_channel(current_channel(), None)
 }
 
 #[cfg(target_os = "macos")]
 mod macos_sec {
-    use super::{HelperIdentityPolicy, designated_requirement_for};
+    use super::{HelperIdentityPolicy, SigningAuthority, designated_requirement_for};
     use nunchiro_wire::HandsRefusalCode;
     use std::ffi::c_void;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
+    // Distinct opaque marker structs so Rust's type system prevents mixing
+    // SecCodeRef (dynamic) vs SecStaticCodeRef (static on-disk) vs SecRequirementRef.
+    #[repr(C)]
+    struct OpaqueSecCode {
+        _private: [u8; 0],
+    }
+    #[repr(C)]
+    struct OpaqueSecStaticCode {
+        _private: [u8; 0],
+    }
+    #[repr(C)]
+    struct OpaqueSecRequirement {
+        _private: [u8; 0],
+    }
+    #[repr(C)]
+    struct OpaqueSecCertificate {
+        _private: [u8; 0],
+    }
+
     type CFTypeRef = *mut c_void;
     type CFAllocatorRef = *const c_void;
+    type CFArrayRef = *mut c_void;
     type CFDataRef = *const c_void;
     type CFDictionaryRef = *const c_void;
     type CFStringRef = *const c_void;
     type CFURLRef = *const c_void;
-    type SecCodeRef = *const c_void;
-    type SecStaticCodeRef = *const c_void;
-    type SecRequirementRef = *const c_void;
+    type SecCodeRef = *const OpaqueSecCode;
+    type SecStaticCodeRef = *const OpaqueSecStaticCode;
+    type SecRequirementRef = *const OpaqueSecRequirement;
+    type SecCertificateRef = *const OpaqueSecCertificate;
 
     const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_SEC_CS_SIGNING_INFORMATION: u32 = 1 << 1;
+    const K_SEC_CS_CHECK_ALL_ARCHITECTURES: u32 = 1 << 0;
+    const K_SEC_CS_CHECK_NESTED_CODE: u32 = 1 << 3;
+    const K_SEC_CS_STRICT_VALIDATE: u32 = 1 << 4;
 
-    struct CfRef(*const c_void);
-    impl Drop for CfRef {
+    struct CfOwned<T>(*const T);
+    impl<T> CfOwned<T> {
+        fn raw(&self) -> *const T {
+            self.0
+        }
+    }
+    impl<T> Drop for CfOwned<T> {
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // SAFETY: Every `CfRef` owns a retained CoreFoundation object.
-                unsafe { CFRelease(self.0.cast_mut()) };
+                // SAFETY: Every `CfOwned` holds a retained CoreFoundation object.
+                unsafe { CFRelease(self.0 as CFTypeRef) };
             }
         }
     }
@@ -173,6 +277,11 @@ mod macos_sec {
         static kCFTypeDictionaryValueCallBacks: c_void;
         fn CFRelease(cf: CFTypeRef);
         fn CFDataCreate(alloc: CFAllocatorRef, bytes: *const u8, length: isize) -> CFDataRef;
+        fn CFDataGetLength(data: CFDataRef) -> isize;
+        fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
+        fn CFArrayGetCount(array: CFArrayRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CFArrayRef, idx: isize) -> *mut c_void;
+        fn CFDictionaryGetValue(dict: CFDictionaryRef, key: *const c_void) -> *const c_void;
         fn CFDictionaryCreate(
             alloc: CFAllocatorRef,
             keys: *const *const c_void,
@@ -188,6 +297,14 @@ mod macos_sec {
             encoding: u32,
             is_external_rep: u8,
         ) -> CFStringRef;
+        fn CFStringGetLength(string: CFStringRef) -> isize;
+        fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
+        fn CFStringGetCString(
+            string: CFStringRef,
+            buffer: *mut u8,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
         fn CFURLCreateFromFileSystemRepresentation(
             alloc: CFAllocatorRef,
             buffer: *const u8,
@@ -199,6 +316,20 @@ mod macos_sec {
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         static kSecGuestAttributeAudit: CFStringRef;
+        static kSecCodeInfoTeamIdentifier: CFStringRef;
+        static kSecCodeInfoCertificates: CFStringRef;
+        fn SecCodeCopySelf(flags: u32, self_code: *mut SecCodeRef) -> i32;
+        fn SecCodeCopyStaticCode(
+            code: SecCodeRef,
+            flags: u32,
+            static_code: *mut SecStaticCodeRef,
+        ) -> i32;
+        fn SecCodeCopySigningInformation(
+            code: SecStaticCodeRef,
+            flags: u32,
+            information: *mut CFDictionaryRef,
+        ) -> i32;
+        fn SecCertificateCopyData(certificate: SecCertificateRef) -> CFDataRef;
         fn SecCodeCopyGuestWithAttributes(
             host: SecCodeRef,
             attributes: CFDictionaryRef,
@@ -209,6 +340,11 @@ mod macos_sec {
             path: CFURLRef,
             flags: u32,
             static_code: *mut SecStaticCodeRef,
+        ) -> i32;
+        fn SecStaticCodeCheckValidity(
+            static_code: SecStaticCodeRef,
+            flags: u32,
+            requirement: SecRequirementRef,
         ) -> i32;
         fn SecCodeCopyDesignatedRequirement(
             code: SecStaticCodeRef,
@@ -227,50 +363,86 @@ mod macos_sec {
         ) -> i32;
     }
 
-    fn requirement_from_bundle(path: &Path) -> Result<CfRef, String> {
-        let bytes = path.as_os_str().as_bytes();
-        // SAFETY: `bytes` is a valid path byte slice; returned CF objects are owned by `CfRef`.
+    unsafe extern "C" {
+        fn CC_SHA1(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
+    }
+
+    unsafe fn cf_string_to_rust(cf_str: CFStringRef) -> Option<String> {
+        if cf_str.is_null() {
+            return None;
+        }
+        let len = unsafe { CFStringGetLength(cf_str) };
+        let max = unsafe { CFStringGetMaximumSizeForEncoding(len, K_CF_STRING_ENCODING_UTF8) } + 1;
+        if max <= 1 || max > 4096 {
+            return None;
+        }
+        let mut buf = vec![0u8; max as usize];
+        let ok =
+            unsafe { CFStringGetCString(cf_str, buf.as_mut_ptr(), max, K_CF_STRING_ENCODING_UTF8) };
+        if ok == 0 {
+            return None;
+        }
+        let nul = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+        String::from_utf8(buf[..nul].to_vec()).ok()
+    }
+
+    /// Inspects the running core's own code signature (`SecCodeCopySelf`) to anchor Team ID or
+    /// leaf certificate SHA-1. Returns `None` for unsigned or ad-hoc binaries.
+    pub fn self_signing_authority() -> Option<SigningAuthority> {
+        // SAFETY: All returned CF objects are owned by `CfOwned` and released on drop.
         unsafe {
-            let url = CFURLCreateFromFileSystemRepresentation(
-                std::ptr::null(),
-                bytes.as_ptr(),
-                bytes.len() as isize,
-                1,
-            );
-            if url.is_null() {
-                return Err(HandsRefusalCode::PeerUntrusted
-                    .format("unable to create bundle URL for helper requirement"));
+            let mut self_code: SecCodeRef = std::ptr::null();
+            if SecCodeCopySelf(0, &mut self_code) != 0 || self_code.is_null() {
+                return None;
             }
-            let _url_guard = CfRef(url);
-            let mut static_code: SecStaticCodeRef = std::ptr::null();
-            let st = SecStaticCodeCreateWithPath(url, 0, &mut static_code);
-            if st != 0 || static_code.is_null() {
-                return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
-                    "bundled helper static code unavailable (OSStatus={st})"
-                )));
+            let _self_guard = CfOwned(self_code);
+            let mut self_static: SecStaticCodeRef = std::ptr::null();
+            if SecCodeCopyStaticCode(self_code, 0, &mut self_static) != 0 || self_static.is_null() {
+                return None;
             }
-            let _sc_guard = CfRef(static_code);
-            // Bundled helper itself must pass static integrity validation before trusting its DR.
-            let self_ok = SecCodeCheckValidity(static_code, 0, std::ptr::null());
-            if self_ok != 0 {
-                return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
-                    "bundled helper signature invalid (OSStatus={self_ok})"
-                )));
+            let _static_guard = CfOwned(self_static);
+            let mut info: CFDictionaryRef = std::ptr::null();
+            if SecCodeCopySigningInformation(self_static, K_SEC_CS_SIGNING_INFORMATION, &mut info)
+                != 0
+                || info.is_null()
+            {
+                return None;
             }
-            let mut req: SecRequirementRef = std::ptr::null();
-            let dr_st = SecCodeCopyDesignatedRequirement(static_code, 0, &mut req);
-            if dr_st != 0 || req.is_null() {
-                return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
-                    "bundled helper designated requirement unavailable (OSStatus={dr_st})"
-                )));
+            let _info_guard = CfOwned(info);
+            let team_val = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier);
+            if let Some(team) = cf_string_to_rust(team_val)
+                && !team.is_empty()
+            {
+                return Some(SigningAuthority::TeamId(team));
             }
-            Ok(CfRef(req))
+            let certs = CFDictionaryGetValue(info, kSecCodeInfoCertificates).cast_mut();
+            if certs.is_null() || CFArrayGetCount(certs) <= 0 {
+                return None;
+            }
+            let leaf = CFArrayGetValueAtIndex(certs, 0) as SecCertificateRef;
+            if leaf.is_null() {
+                return None;
+            }
+            let data = SecCertificateCopyData(leaf);
+            if data.is_null() {
+                return None;
+            }
+            let _data_guard = CfOwned(data);
+            let len = CFDataGetLength(data);
+            let ptr = CFDataGetBytePtr(data);
+            if len <= 0 || ptr.is_null() || len > (1 << 20) {
+                return None;
+            }
+            let mut digest = [0u8; 20];
+            CC_SHA1(ptr.cast(), len as u32, digest.as_mut_ptr());
+            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            Some(SigningAuthority::LeafCertSha1(hex))
         }
     }
 
-    fn requirement_from_string(req_str: &str) -> Result<CfRef, String> {
+    fn requirement_from_string(req_str: &str) -> Result<CfOwned<OpaqueSecRequirement>, String> {
         let bytes = req_str.as_bytes();
-        // SAFETY: `bytes` is valid UTF-8; CFString and SecRequirement are owned by `CfRef`.
+        // SAFETY: `bytes` is valid UTF-8; CFString and SecRequirement are owned by `CfOwned`.
         unsafe {
             let cf_str = CFStringCreateWithBytes(
                 std::ptr::null(),
@@ -283,14 +455,61 @@ mod macos_sec {
                 return Err(HandsRefusalCode::PeerUntrusted
                     .format("unable to construct requirement CFString"));
             }
-            let _str_guard = CfRef(cf_str);
+            let _str_guard = CfOwned(cf_str);
             let mut req: SecRequirementRef = std::ptr::null();
             let st = SecRequirementCreateWithString(cf_str, 0, &mut req);
             if st != 0 || req.is_null() {
                 return Err(HandsRefusalCode::PeerUntrusted
                     .format(&format!("invalid code-signing requirement (OSStatus={st})")));
             }
-            Ok(CfRef(req))
+            Ok(CfOwned(req))
+        }
+    }
+
+    fn requirement_from_bundle(
+        path: &Path,
+        anchor: &CfOwned<OpaqueSecRequirement>,
+    ) -> Result<CfOwned<OpaqueSecRequirement>, String> {
+        let bytes = path.as_os_str().as_bytes();
+        // SAFETY: `bytes` is a valid path byte slice; returned CF objects are owned by `CfOwned`.
+        unsafe {
+            let url = CFURLCreateFromFileSystemRepresentation(
+                std::ptr::null(),
+                bytes.as_ptr(),
+                bytes.len() as isize,
+                1,
+            );
+            if url.is_null() {
+                return Err(HandsRefusalCode::PeerUntrusted
+                    .format("unable to create bundle URL for helper requirement"));
+            }
+            let _url_guard = CfOwned(url);
+            let mut static_code: SecStaticCodeRef = std::ptr::null();
+            let st = SecStaticCodeCreateWithPath(url, 0, &mut static_code);
+            if st != 0 || static_code.is_null() {
+                return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
+                    "bundled helper static code unavailable (OSStatus={st})"
+                )));
+            }
+            let _sc_guard = CfOwned(static_code);
+            // Validate static bundle integrity AND pin against bundle_id + signing authority.
+            let flags = K_SEC_CS_CHECK_ALL_ARCHITECTURES
+                | K_SEC_CS_CHECK_NESTED_CODE
+                | K_SEC_CS_STRICT_VALIDATE;
+            let self_ok = SecStaticCodeCheckValidity(static_code, flags, anchor.raw());
+            if self_ok != 0 {
+                return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
+                    "bundled helper signature invalid or untrusted (OSStatus={self_ok})"
+                )));
+            }
+            let mut req: SecRequirementRef = std::ptr::null();
+            let dr_st = SecCodeCopyDesignatedRequirement(static_code, 0, &mut req);
+            if dr_st != 0 || req.is_null() {
+                return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
+                    "bundled helper designated requirement unavailable (OSStatus={dr_st})"
+                )));
+            }
+            Ok(CfOwned(req))
         }
     }
 
@@ -298,11 +517,13 @@ mod macos_sec {
         audit_bytes: &[u8; 32],
         policy: &HelperIdentityPolicy,
     ) -> Result<(), String> {
-        let requirement = match &policy.bundled_helper {
-            Some(path) => requirement_from_bundle(path)?,
-            None => requirement_from_string(&designated_requirement_for(policy))?,
+        let anchor_str = designated_requirement_for(policy)?;
+        let anchor_req = requirement_from_string(&anchor_str)?;
+        let bundle_req = match &policy.bundled_helper {
+            Some(path) => Some(requirement_from_bundle(path, &anchor_req)?),
+            None => None,
         };
-        // SAFETY: `audit_bytes` is a 32-byte `audit_token_t`; all CF objects are managed by `CfRef`.
+        // SAFETY: `audit_bytes` is a 32-byte `audit_token_t`; all CF objects are managed by `CfOwned`.
         unsafe {
             let token_data = CFDataCreate(std::ptr::null(), audit_bytes.as_ptr(), 32);
             if token_data.is_null() {
@@ -310,7 +531,7 @@ mod macos_sec {
                     HandsRefusalCode::PeerUntrusted.format("failed to allocate audit token CFData")
                 );
             }
-            let _data_guard = CfRef(token_data);
+            let _data_guard = CfOwned(token_data);
             let keys = [kSecGuestAttributeAudit];
             let values = [token_data];
             let attrs = CFDictionaryCreate(
@@ -325,7 +546,7 @@ mod macos_sec {
                 return Err(HandsRefusalCode::PeerUntrusted
                     .format("failed to allocate guest attribute CFDictionary"));
             }
-            let _attrs_guard = CfRef(attrs);
+            let _attrs_guard = CfOwned(attrs);
             let mut guest: SecCodeRef = std::ptr::null();
             let st = SecCodeCopyGuestWithAttributes(std::ptr::null(), attrs, 0, &mut guest);
             if st != 0 || guest.is_null() {
@@ -333,12 +554,20 @@ mod macos_sec {
                     "SecCodeCopyGuestWithAttributes refused peer (OSStatus={st})"
                 )));
             }
-            let _guest_guard = CfRef(guest);
-            let valid = SecCodeCheckValidity(guest, 0, requirement.0);
-            if valid != 0 {
+            let _guest_guard = CfOwned(guest);
+            let anchor_ok = SecCodeCheckValidity(guest, 0, anchor_req.raw());
+            if anchor_ok != 0 {
                 return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
-                    "peer code signature does not satisfy Nunchiro Hands requirement (OSStatus={valid})"
+                    "peer code signature does not satisfy Nunchiro Hands authority requirement (OSStatus={anchor_ok})"
                 )));
+            }
+            if let Some(ref b_req) = bundle_req {
+                let valid = SecCodeCheckValidity(guest, 0, b_req.raw());
+                if valid != 0 {
+                    return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
+                        "peer code signature does not satisfy bundled Nunchiro Hands requirement (OSStatus={valid})"
+                    )));
+                }
             }
             Ok(())
         }

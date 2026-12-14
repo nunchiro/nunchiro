@@ -3,17 +3,22 @@
 //! `Nunchiro.app` and `nunchiro-core` must NEVER hold Accessibility, Automation, Calendar, or
 //! Reminders TCC grants because child agent shells inherit grants from the responsible process.
 //! Those grants belong exclusively to `Nunchiro Hands.app`. Every check here is strictly
-//! read-only and never triggers a macOS permission prompt.
+//! read-only, never triggers a macOS permission prompt, and dynamically loads EventKit via
+//! `dlopen` so the CLI binary (`nunchiro`) never links `EventKit.framework`.
 use serde::{Deserialize, Serialize};
 
 /// Snapshot of forbidden macOS TCC grants held by the current process (`Nunchiro.app` / core).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MainAppTccGrants {
     pub accessibility: bool,
     pub automation_notes: bool,
     pub automation_system_events: bool,
     pub calendar: bool,
     pub reminders: bool,
+    /// Automation targets that could not be checked because the target app was not running
+    /// (`AEDeterminePermissionToAutomateTarget` returned `procNotFound` / `-600`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked: Vec<String>,
 }
 
 /// Warning report surfaced to Settings > Permissions and `nunchiro life status`.
@@ -21,6 +26,8 @@ pub struct MainAppTccGrants {
 pub struct MainAppTccReport {
     pub warning: bool,
     pub held: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked: Vec<String>,
     pub grants: MainAppTccGrants,
 }
 
@@ -42,9 +49,11 @@ pub fn evaluate_tcc_report(grants: MainAppTccGrants) -> MainAppTccReport {
     if grants.reminders {
         held.push("reminders".into());
     }
+    let unchecked = grants.unchecked.clone();
     MainAppTccReport {
         warning: !held.is_empty(),
         held,
+        unchecked,
         grants,
     }
 }
@@ -55,13 +64,31 @@ pub fn probe_main_app_tcc() -> MainAppTccReport {
 }
 
 #[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutomationProbe {
+    Granted,
+    NotGranted,
+    UncheckedNotRunning,
+}
+
+#[cfg(target_os = "macos")]
 fn read_macos_grants() -> MainAppTccGrants {
+    let mut unchecked = Vec::new();
+    let notes = probe_automation("com.apple.Notes");
+    if notes == AutomationProbe::UncheckedNotRunning {
+        unchecked.push("automation_notes".into());
+    }
+    let sys_events = probe_automation("com.apple.systemevents");
+    if sys_events == AutomationProbe::UncheckedNotRunning {
+        unchecked.push("automation_system_events".into());
+    }
     MainAppTccGrants {
         accessibility: probe_accessibility(),
-        automation_notes: probe_automation("com.apple.Notes"),
-        automation_system_events: probe_automation("com.apple.systemevents"),
+        automation_notes: notes == AutomationProbe::Granted,
+        automation_system_events: sys_events == AutomationProbe::Granted,
         calendar: probe_eventkit(0),
         reminders: probe_eventkit(1),
+        unchecked,
     }
 }
 
@@ -102,9 +129,6 @@ mod macos_ffi {
         ) -> i32;
     }
 
-    #[link(name = "EventKit", kind = "framework")]
-    unsafe extern "C" {}
-
     #[link(name = "objc")]
     unsafe extern "C" {
         pub fn objc_getClass(name: *const c_char) -> *const c_void;
@@ -120,9 +144,10 @@ fn probe_accessibility() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn probe_automation(bundle_id: &str) -> bool {
+fn probe_automation(bundle_id: &str) -> AutomationProbe {
     const TYPE_APPLICATION_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
     const TYPE_WILDCARD: u32 = u32::from_be_bytes(*b"****");
+    const PROC_NOT_FOUND: i32 = -600;
     let mut desc = macos_ffi::AeDesc {
         descriptor_type: 0,
         data_handle: std::ptr::null_mut(),
@@ -138,7 +163,7 @@ fn probe_automation(bundle_id: &str) -> bool {
             &mut desc,
         ) != 0
         {
-            return false;
+            return AutomationProbe::UncheckedNotRunning;
         }
         let status = macos_ffi::AEDeterminePermissionToAutomateTarget(
             &desc,
@@ -147,15 +172,35 @@ fn probe_automation(bundle_id: &str) -> bool {
             0,
         );
         let _ = macos_ffi::AEDisposeDesc(&mut desc);
-        status == 0
+        match status {
+            0 => AutomationProbe::Granted,
+            PROC_NOT_FOUND => AutomationProbe::UncheckedNotRunning,
+            _ => AutomationProbe::NotGranted,
+        }
     }
+}
+
+/// Loads `EventKit.framework` lazily via `dlopen` only when TCC status is probed, keeping
+/// `EventKit` completely out of `nunchiro`'s Mach-O link table (`otool -L`).
+#[cfg(target_os = "macos")]
+fn load_eventkit_once() -> bool {
+    static LOADED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LOADED.get_or_init(|| {
+        const PATH: &std::ffi::CStr = c"/System/Library/Frameworks/EventKit.framework/EventKit";
+        // SAFETY: Valid NUL-terminated static path; RTLD_LAZY | RTLD_LOCAL loads without polluting globals.
+        let handle = unsafe { libc::dlopen(PATH.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        !handle.is_null()
+    })
 }
 
 #[cfg(target_os = "macos")]
 fn probe_eventkit(entity_type: isize) -> bool {
     use std::ffi::c_void;
-    // SAFETY: EventKit is linked; `+[EKEventStore authorizationStatusForEntityType:]` returns
-    // an NSInteger without prompting (3 = FullAccess, 4 = WriteOnly).
+    if !load_eventkit_once() {
+        return false;
+    }
+    // SAFETY: EventKit was loaded via dlopen; `+[EKEventStore authorizationStatusForEntityType:]`
+    // returns an NSInteger without prompting (3 = FullAccess, 4 = WriteOnly).
     unsafe {
         let cls = macos_ffi::objc_getClass(c"EKEventStore".as_ptr());
         if cls.is_null() {

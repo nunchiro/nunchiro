@@ -102,6 +102,8 @@ pub enum OwnerAsk {
         lines: Vec<crate::outbox::Line>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effect: Option<crate::outbox::Effect>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect_id: Option<String>,
     },
     /// Ticket 1003: a card about one open loop (`loops::Row`). `change` "add": the Home lead (`from`) heard a promise
     /// or a waiting-for item, and a yes keeps `row` (nothing is stored before it). "close": the lead says `row` is done
@@ -834,7 +836,11 @@ impl Queue {
         self.outbox_yes.retain(|id, _| !ids.contains(id));
         for i in &gone {
             if let Some(OwnerAsk::Outward {
-                tool, hash, args, ..
+                tool,
+                hash,
+                args,
+                effect_id,
+                ..
             }) = &i.owner
             {
                 let mail = crate::outbox::check(tool, args)
@@ -849,6 +855,7 @@ impl Queue {
                     session: i.session_id.clone(),
                     until: now + spend,
                     domains: domains(i),
+                    effect_id: effect_id.clone(),
                 });
             }
         }
@@ -865,6 +872,25 @@ impl Queue {
     ) -> Option<Approved> {
         let at = self.outbox_approved.iter().position(|a| {
             a.tool == tool
+                && a.session == session
+                && crate::schedule::same(&a.hash, hash)
+                && now < a.until
+        })?;
+        Some(self.outbox_approved.remove(at))
+    }
+    /// Atomically spends the approved Outbox card linked to `effect_id` for `session`, `tool`,
+    /// and `hash`. Refuses another session's effect or a lapsed/unapproved card.
+    pub fn outbox_spend_for_effect(
+        &mut self,
+        session: &str,
+        effect_id: &str,
+        tool: &str,
+        hash: &str,
+        now: u64,
+    ) -> Option<Approved> {
+        let at = self.outbox_approved.iter().position(|a| {
+            a.effect_id.as_deref() == Some(effect_id)
+                && a.tool == tool
                 && a.session == session
                 && crate::schedule::same(&a.hash, hash)
                 && now < a.until

@@ -6,11 +6,60 @@
 //! `claim_for_dispatch` persists `Executing` before returning a lock-free `DispatchPermit`.
 use crate::outbox::{EXPIRE_MS, SPEND_MS, UNDO_MS};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const EFFECTS_VERSION: u64 = 1;
 pub const EFFECTS_FILE: &str = "outbox-effects.json";
+const EFFECTS_LOCK_FILE: &str = ".outbox-effects.lock";
 pub const MAX_TERMINAL_RECORDS: usize = 512;
+
+fn lock_for_home(home: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let mut map = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(key).or_default().clone()
+}
+
+struct FileFlock(std::fs::File);
+
+impl Drop for FileFlock {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an open lock file owned by this guard.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+fn acquire_flock(home: &Path) -> Result<FileFlock, String> {
+    let lock_path = home.join(EFFECTS_LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(|e| format!("effect store lock open failed: {e}"))?;
+    loop {
+        // SAFETY: `file` is a valid fd opened exclusively for locking.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc == 0 {
+            return Ok(FileFlock(file));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        return Err(format!("effect store flock failed: {err}"));
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EffectState {
@@ -67,6 +116,19 @@ pub struct EffectStore {
 }
 
 impl EffectStore {
+    /// Serializes a read-modify-write transaction on `<home>/outbox-effects.json` under both
+    /// an in-process per-home mutex and an OS `flock(LOCK_EX)` on `.outbox-effects.lock`.
+    pub fn with_lock<T>(
+        home: &Path,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mem = lock_for_home(home);
+        let _mem_guard = mem.lock().unwrap_or_else(|e| e.into_inner());
+        let _file_guard = acquire_flock(home)?;
+        let mut store = Self::open(home)?;
+        f(&mut store)
+    }
+
     pub fn open(home: &Path) -> Result<Self, String> {
         let path = home.join(EFFECTS_FILE);
         let bytes = match crate::store::read_regular(&path) {
@@ -170,6 +232,22 @@ impl EffectStore {
         });
         self.last_wall_ms = now_ms;
         self.save_or_rollback(prev_records, prev_wall)
+    }
+
+    /// Removes a newly staged `Pending` record during rollback (e.g. when Outbox card staging
+    /// fails due to `CARDS_MAX`). Never deletes non-`Pending` records.
+    pub fn remove_pending(&mut self, id: &str) -> Result<bool, String> {
+        let Some(idx) = self.records.iter().position(|r| r.id == id) else {
+            return Ok(false);
+        };
+        if !matches!(self.records[idx].state, EffectState::Pending { .. }) {
+            return Err("cannot roll back non-pending effect record".into());
+        }
+        let prev_records = self.records.clone();
+        let prev_wall = self.last_wall_ms;
+        self.records.remove(idx);
+        self.save_or_rollback(prev_records, prev_wall)?;
+        Ok(true)
     }
 
     pub fn approve(&mut self, id: &str, now_ms: u64) -> Result<(), String> {

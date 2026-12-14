@@ -158,6 +158,7 @@ fn outward(body: &str) -> OwnerAsk {
         yes_at: None,
         lines: vec![],
         effect: None,
+        effect_id: None,
     }
 }
 

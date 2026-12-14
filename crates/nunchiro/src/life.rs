@@ -350,11 +350,26 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
                 granted_apps.join(", ")
             );
         }
-        if let HandsReply::TccCheck { warning, held, .. } = tcc {
+        if let HandsReply::TccCheck {
+            warning,
+            held,
+            grants,
+        } = tcc
+        {
+            let unchecked: Vec<&str> = grants
+                .get("unchecked")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
             if warning {
                 println!(
                     "WARNING: main app holds macOS permissions [{}] — revoke them from Nunchiro.app",
                     held.join(", ")
+                );
+            } else if !unchecked.is_empty() {
+                println!(
+                    "main app TCC isolation: clean for checked apps (unchecked while not running: [{}])",
+                    unchecked.join(", ")
                 );
             } else {
                 println!("main app TCC isolation: clean (0 forbidden grants held)");

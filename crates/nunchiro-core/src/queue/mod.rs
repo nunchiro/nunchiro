@@ -371,6 +371,8 @@ pub struct Approved {
     pub domains: Vec<String>,
     /// Ticket 1003: a mail's recipients and subject, for the waiting-for row its spend makes.
     pub mail: Option<(String, String)>,
+    /// Linked Effect State Machine record ID for Layer 1 helper outward cards.
+    pub effect_id: Option<String>,
 }
 struct Evidence<'a> {
     source: &'a str,

@@ -469,7 +469,7 @@ fn check_calendar_create(map: &Map<String, Value>) -> Result<Shown, String> {
 }
 
 fn check_calendar_move(map: &Map<String, Value>) -> Result<Shown, String> {
-    const ALLOWED: [&str; 4] = ["event_id", "startTime", "endTime", "calendar"];
+    const ALLOWED: [&str; 5] = ["event_id", "startTime", "endTime", "calendar", "title"];
     reject_unknown_keys(map, "calendar_move", &ALLOWED)?;
     let event_id = non_empty_one_line(
         "event_id",
@@ -481,18 +481,25 @@ fn check_calendar_move(map: &Map<String, Value>) -> Result<Shown, String> {
         .get("calendar")
         .map(|v| non_empty_one_line("calendar", v, SUBJECT_MAX))
         .transpose()?;
+    let title = map
+        .get("title")
+        .map(|v| one_line("title", v, SUBJECT_MAX))
+        .transpose()?;
     let mut lines = vec![
         Line::new("Event", &event_id)?,
         Line::new("Starts", &start)?,
         Line::new("Ends", &end)?,
     ];
+    if let Some(t) = &title {
+        lines.push(Line::new("Title", t)?);
+    }
     if let Some(cal) = &calendar {
         lines.push(Line::new("Calendar", cal)?);
     }
     Ok(Shown {
         kind: "helper",
         op: "calendar_move".into(),
-        subject: event_id.clone(),
+        subject: title.unwrap_or_else(|| event_id.clone()),
         start,
         end,
         lines,
@@ -600,9 +607,13 @@ fn check_reminder_complete(map: &Map<String, Value>) -> Result<Shown, String> {
 }
 
 fn check_shortcut_run(map: &Map<String, Value>) -> Result<Shown, String> {
-    const ALLOWED: [&str; 3] = ["name", "content_sha256", "input"];
+    const ALLOWED: [&str; 4] = ["name", "identifier", "content_sha256", "input"];
     reject_unknown_keys(map, "shortcut_run", &ALLOWED)?;
     let name = non_empty_one_line("name", need_key(map, "shortcut_run", "name")?, SUBJECT_MAX)?;
+    let identifier = map
+        .get("identifier")
+        .map(|v| non_empty_one_line("identifier", v, SUBJECT_MAX))
+        .transpose()?;
     let sha = sha256_hex(
         "content_sha256",
         need_key(map, "shortcut_run", "content_sha256")?,
@@ -616,6 +627,9 @@ fn check_shortcut_run(map: &Map<String, Value>) -> Result<Shown, String> {
         Line::new("Shortcut", &name)?,
         Line::new("Content SHA-256", &sha)?,
     ];
+    if let Some(id) = &identifier {
+        lines.push(Line::new("Identifier", id)?);
+    }
     if !input.is_empty() {
         lines.push(Line::body("Input", &input)?);
     }
@@ -626,7 +640,7 @@ fn check_shortcut_run(map: &Map<String, Value>) -> Result<Shown, String> {
         body: input,
         lines,
         effect: Effect {
-            target: format!("shortcut:{name}"),
+            target: format!("shortcut:{}", identifier.as_deref().unwrap_or(&name)),
             reversible: Reversible::No,
             money: None,
         },

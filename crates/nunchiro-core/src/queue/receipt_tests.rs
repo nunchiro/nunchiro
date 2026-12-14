@@ -133,6 +133,7 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
                 yes_at: None,
                 lines: vec![],
                 effect: None,
+                effect_id: None,
             },
         ),
         (

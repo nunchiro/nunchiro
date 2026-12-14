@@ -41,6 +41,7 @@ fn outward() -> OwnerAsk {
             value: "a@example.com".into(),
         }],
         effect: None,
+        effect_id: None,
     }
 }
 

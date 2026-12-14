@@ -42,7 +42,9 @@ sed -e "s|__BUNDLE_ID__|$bundle_id|g" \
     -e "s|__BUILD__|$build_num|g" \
     "$root/helper/Info.plist.in" > "$bundle/Contents/Info.plist"
 
+arch=$(uname -m)
 swiftc -O \
+  -target "${arch}-apple-macosx15.0" \
   -framework AppKit \
   -framework EventKit \
   -framework ApplicationServices \

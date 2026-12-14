@@ -53,11 +53,17 @@ enum CalendarBridge {
         guard end > start else {
             throw HelperError.message("calendar_list: `to` must be after `from`")
         }
-        let filterName = args["calendar"] as? String
-        let calendars = store.calendars(for: .event).filter { cal in
-            filterName == nil || cal.title == filterName
+        let targetCalendars: [EKCalendar]?
+        if let filterName = args["calendar"] as? String {
+            let matched = store.calendars(for: .event).filter { $0.title == filterName }
+            guard !matched.isEmpty else {
+                throw HelperError.message("calendar_list: calendar not found: \(filterName)")
+            }
+            targetCalendars = matched
+        } else {
+            targetCalendars = nil
         }
-        let pred = store.predicateForEvents(withStart: start, end: end, calendars: calendars.isEmpty ? nil : calendars)
+        let pred = store.predicateForEvents(withStart: start, end: end, calendars: targetCalendars)
         let events = store.events(matching: pred).sorted { $0.startDate < $1.startDate }
         return ["events": events.map(serializeEvent)]
     }
@@ -117,17 +123,31 @@ enum CalendarBridge {
               end > start else {
             throw HelperError.message("calendar_move: invalid `startTime`/`endTime`")
         }
-        guard let event = store.event(withIdentifier: eventId) else {
+        guard let event = store.event(withIdentifier: eventId),
+              event.eventIdentifier == eventId else {
             throw HelperError.message("calendar_move: event not found")
         }
-        event.startDate = start
-        event.endDate = end
+        // Exact-card pre-mutation verification of title and calendar identity.
+        if let expectedTitle = (args["title"] as? String) ?? (args["summary"] as? String) {
+            guard (event.title ?? "") == expectedTitle else {
+                throw HelperError.message(
+                    "calendar_move: event title mismatch (expected `\(expectedTitle)`, found `\(event.title ?? "")`)"
+                )
+            }
+        }
         if let calName = args["calendar"] as? String {
             guard let cal = store.calendars(for: .event).first(where: { $0.title == calName }) else {
                 throw HelperError.message("calendar_move: calendar not found: \(calName)")
             }
+            guard event.calendar.title == calName else {
+                throw HelperError.message(
+                    "calendar_move: event calendar mismatch (expected `\(calName)`, found `\(event.calendar.title)`)"
+                )
+            }
             event.calendar = cal
         }
+        event.startDate = start
+        event.endDate = end
         try store.save(event, span: .thisEvent, commit: true)
         return ["event": serializeEvent(event)]
     }

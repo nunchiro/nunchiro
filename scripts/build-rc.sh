@@ -28,6 +28,15 @@ verify() {
   grep -qF -- "$RC_ID" "$1/Contents/MacOS/nunchiro-app" 2>/dev/null ||
     die "verify: the window binary does not carry $RC_ID (built without the RC config?)"
   [ -x "$1/Contents/MacOS/nunchiro" ] || die "verify: no CLI next to the window (Contents/MacOS/nunchiro)"
+  outer_ent=$(codesign -d --entitlements - --xml "$1" 2>/dev/null || true)
+  [ -z "$outer_ent" ] || die "verify: outer Nunchiro RC.app carries unexpected entitlements"
+  if grep -Eq 'NS(Calendars|Reminders|AppleEvents)' "$plist"; then
+    die "verify: outer Info.plist must not contain Calendar, Reminders, or AppleEvents usage keys"
+  fi
+  helper_plist="$1/Contents/Helpers/Nunchiro Hands.app/Contents/Info.plist"
+  [ -f "$helper_plist" ] || die "verify: missing nested RC helper ($helper_plist)"
+  hv=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper_plist" 2>/dev/null) || hv=
+  [ "$hv" = "${RC_ID}.hands" ] || die "verify: nested helper bundle id is ${hv:-missing}, not ${RC_ID}.hands"
 }
 
 if [ "${1:-}" = --verify ] && [ $# = 2 ]; then

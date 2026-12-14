@@ -1,4 +1,6 @@
 import AppKit
+import ApplicationServices
+import Darwin
 import EventKit
 import Foundation
 
@@ -12,12 +14,20 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let idleSeconds = Double(argValue("--idle-seconds") ?? "300") ?? 300.0
-        let homePath = resolveHomePath()
+        guard let homePath = resolvePinnedHomePath() else {
+            Self.logError("refused: unable to resolve pinned channel home from Bundle.main.bundleIdentifier")
+            exit(2)
+        }
         let sockPath = (homePath as NSString).appendingPathComponent("core.sock")
         let tokenPath = (homePath as NSString).appendingPathComponent("core.token")
 
         Task.detached {
-            await self.pollLoop(socketPath: sockPath, tokenPath: tokenPath, idleSeconds: idleSeconds)
+            await self.pollLoop(
+                homePath: homePath,
+                socketPath: sockPath,
+                tokenPath: tokenPath,
+                idleSeconds: idleSeconds
+            )
             exit(0)
         }
     }
@@ -27,18 +37,141 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         return args[idx + 1]
     }
 
-    private func resolveHomePath() -> String {
+    private static func passwdHomeDirectory() -> String? {
+        guard let pw = getpwuid(getuid()), let dirPtr = pw.pointee.pw_dir else {
+            return nil
+        }
+        let dir = String(cString: dirPtr)
+        return dir.isEmpty ? nil : dir
+    }
+
+    /// M1: Pins the home directory strictly from `Bundle.main.bundleIdentifier`.
+    /// Arbitrary `--home` / `NUNCHIRO_HOME` overrides are rejected in all production/signed builds
+    /// and gated strictly behind compile-time `#if NUNCHIRO_HANDS_TEST_OVERRIDE`.
+    private func resolvePinnedHomePath() -> String? {
+        #if NUNCHIRO_HANDS_TEST_OVERRIDE
         if let explicit = argValue("--home"), !explicit.isEmpty {
             return explicit
         }
         if let envHome = ProcessInfo.processInfo.environment["NUNCHIRO_HOME"], !envHome.isEmpty {
             return envHome
         }
-        return (NSHomeDirectory() as NSString).appendingPathComponent(".nunchiro")
+        #endif
+
+        guard let userHome = Self.passwdHomeDirectory() else {
+            return nil
+        }
+        guard let bundleId = Bundle.main.bundleIdentifier else {
+            return nil
+        }
+        switch bundleId {
+        case "dev.nunchiro.app.hands":
+            return (userHome as NSString).appendingPathComponent(".nunchiro")
+        case "dev.nunchiro.app.rc.hands":
+            // Canonical RC home created by Nunchiro RC.app (`main.rs::home_for`), with fallback
+            // to `~/.nunchiro-rc` if present; never falls back to release `~/.nunchiro`.
+            let rcBundleHome = (userHome as NSString).appendingPathComponent(".nunchiro-dev.nunchiro.app.rc")
+            let rcShortHome = (userHome as NSString).appendingPathComponent(".nunchiro-rc")
+            if FileManager.default.fileExists(atPath: rcBundleHome) {
+                return rcBundleHome
+            }
+            if FileManager.default.fileExists(atPath: rcShortHome) {
+                return rcShortHome
+            }
+            return rcBundleHome
+        default:
+            return nil
+        }
+    }
+
+    /// Verifies `homePath` is `0700`, owned by `getuid()`, and has zero symlinks on its path.
+    private static func verifySecureHomeDirectory(_ path: String) throws {
+        // Walk every ancestor prefix and reject any symlink component.
+        let nsPath = path as NSString
+        let components = nsPath.pathComponents
+        var cur = ""
+        for comp in components {
+            if comp == "/" {
+                cur = "/"
+                continue
+            }
+            cur = (cur as NSString).appendingPathComponent(comp)
+            var st = stat()
+            guard lstat(cur, &st) == 0 else {
+                throw HelperError.message("home path unavailable: \(cur) errno=\(errno)")
+            }
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                throw HelperError.message("hands_peer_untrusted: symlink on home path \(cur)")
+            }
+        }
+        var homeSt = stat()
+        guard lstat(path, &homeSt) == 0 else {
+            throw HelperError.message("home directory missing errno=\(errno)")
+        }
+        guard (homeSt.st_mode & S_IFMT) == S_IFDIR else {
+            throw HelperError.message("hands_peer_untrusted: home path is not a directory")
+        }
+        guard homeSt.st_uid == getuid() else {
+            throw HelperError.message("hands_peer_untrusted: home directory not owned by current user")
+        }
+        guard (homeSt.st_mode & 0o777) == 0o700 else {
+            throw HelperError.message("hands_peer_untrusted: home directory mode is not 0700")
+        }
+    }
+
+    /// Reads `core.token` strictly via `O_NOFOLLOW` regular-file check owned by `getuid()`.
+    private static func readSecureToken(at tokenPath: String) throws -> String {
+        let fd = open(tokenPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw HelperError.message("core.token open failed errno=\(errno)")
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else {
+            throw HelperError.message("core.token fstat failed errno=\(errno)")
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw HelperError.message("hands_peer_untrusted: core.token is not a regular file")
+        }
+        guard st.st_uid == getuid() else {
+            throw HelperError.message("hands_peer_untrusted: core.token owner uid mismatch")
+        }
+        guard st.st_size > 0 && st.st_size <= 4096 else {
+            throw HelperError.message("core.token size out of bounds")
+        }
+        var buf = [UInt8](repeating: 0, count: Int(st.st_size))
+        let n = read(fd, &buf, buf.count)
+        guard n > 0 else {
+            throw HelperError.message("core.token read failed")
+        }
+        let token = String(decoding: buf[0..<n], as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            throw HelperError.message("core.token empty")
+        }
+        return token
     }
 
     private func currentVersion() -> String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+    }
+
+    private static func notesAutomationGranted() -> Bool {
+        let bundleId = "com.apple.Notes"
+        guard let data = bundleId.data(using: .utf8) else { return false }
+        var desc = AEDesc()
+        let createSt = data.withUnsafeBytes { raw in
+            AECreateDesc(DescType(typeApplicationBundleID), raw.baseAddress, data.count, &desc)
+        }
+        guard createSt == noErr else { return false }
+        defer { AEDisposeDesc(&desc) }
+        let st = AEDeterminePermissionToAutomateTarget(
+            &desc,
+            AEEventClass(typeWildCard),
+            AEEventID(typeWildCard),
+            false
+        )
+        return st == noErr
     }
 
     private func currentGrantedCapabilities() -> [String] {
@@ -49,18 +182,48 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess {
             granted.append("com.apple.reminders")
         }
+        if Self.notesAutomationGranted() {
+            granted.append("com.apple.Notes")
+        }
         granted.append("com.apple.shortcuts")
         return granted
     }
 
-    private func pollLoop(socketPath: String, tokenPath: String, idleSeconds: Double) async {
+    private static func logError(_ message: String) {
+        if let data = "nunchiro-hands: \(message)\n".data(using: .utf8) {
+            FileHandle.standardError.write(data)
+        }
+    }
+
+    private static func boundedDoneRequest(id: UInt64, request: [String: Any]) -> [String: Any] {
+        let probe: [String: Any] = ["token": String(repeating: "x", count: 128), "request": request]
+        if let data = try? JSONSerialization.data(withJSONObject: probe, options: []),
+           data.count + 1 <= CoreClient.maxFrameBytes {
+            return request
+        }
+        return [
+            "op": "hands_done",
+            "id": id,
+            "ok": false,
+            "error": "hands_payload_too_large: bridge response exceeded \(CoreClient.maxFrameBytes) byte frame limit",
+        ]
+    }
+
+    private func pollLoop(
+        homePath: String,
+        socketPath: String,
+        tokenPath: String,
+        idleSeconds: Double
+    ) async {
         while true {
             if Date().timeIntervalSince(lastActivity) >= idleSeconds {
                 return
             }
-            guard let token = try? String(contentsOfFile: tokenPath, encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                  !token.isEmpty else {
+            let token: String
+            do {
+                try Self.verifySecureHomeDirectory(homePath)
+                token = try Self.readSecureToken(at: tokenPath)
+            } catch {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 continue
             }
@@ -77,11 +240,17 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                    let op = job["op"] as? String {
                     lastActivity = Date()
                     let jobArgs = job["args"] as? [String: Any] ?? [:]
-                    let doneReq = await executeJob(id: id, op: op, args: jobArgs)
-                    _ = try? client.send(request: doneReq, timeoutSeconds: 10)
+                    let rawDone = await executeJob(id: id, op: op, args: jobArgs)
+                    let doneReq = Self.boundedDoneRequest(id: id, request: rawDone)
+                    do {
+                        _ = try client.send(request: doneReq, timeoutSeconds: 15)
+                    } catch {
+                        Self.logError("hands_done send failed for job \(id) (\(op)): \(error.localizedDescription)")
+                    }
                     lastActivity = Date()
                 }
             } catch {
+                Self.logError("poll failed: \(error.localizedDescription)")
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
@@ -106,9 +275,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             case "reminder_complete":
                 result = try await RemindersBridge.complete(args: args)
             case "notes_search":
-                result = try NotesBridge.search(args: args)
+                result = try await NotesBridge.search(args: args)
             case "notes_read":
-                result = try NotesBridge.read(args: args)
+                result = try await NotesBridge.read(args: args)
             case "shortcut_list":
                 result = try ShortcutsBridge.list()
             case "shortcut_run":

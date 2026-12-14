@@ -9582,6 +9582,12 @@
                 }
               ]
             },
+            "effect_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "from": {
               "type": "string"
             },

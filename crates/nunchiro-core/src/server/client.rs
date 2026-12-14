@@ -79,7 +79,7 @@ pub fn call_hands_with_token(
     request: nunchiro_wire::HandsReq,
 ) -> nunchiro_wire::WireResponse<nunchiro_wire::HandsReply> {
     let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
-    let wait = Duration::from_secs(15);
+    let wait = Duration::from_secs(70);
     let _ = stream.set_read_timeout(Some(wait));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let env = nunchiro_wire::WireEnvelope {

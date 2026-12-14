@@ -19,5 +19,14 @@
   "launch staged helper failed: {}": "internal: LaunchServices open launch failure for staged Nunchiro Hands.app; no window request returns it directly",
   "LaunchServices open failed: {}": "internal: LaunchServices open non-zero exit for staged Nunchiro Hands.app; no window request returns it directly",
   "shortcut_run requires `name`": "cli: argument validation for `shortcut_run` on core.sock Layer 1 bridge calls; no window request sends it directly",
-  "shortcut_run requires `content_sha256`": "cli: argument validation for `shortcut_run` on core.sock Layer 1 bridge calls; no window request sends it directly"
+  "shortcut_run requires `content_sha256`": "cli: argument validation for `shortcut_run` on core.sock Layer 1 bridge calls; no window request sends it directly",
+  "shortcut store lock open failed: {}": "guard: O_NOFOLLOW lockfile open failure on `<home>/.hands-shortcuts.lock` during core.sock Layer 1 shortcut ops; no window request calls it directly",
+  "shortcut store flock failed: {}": "guard: OS flock failure on `<home>/.hands-shortcuts.lock` during core.sock Layer 1 shortcut ops; no window request calls it directly",
+  "create staging parent: {} is not owned by current user": "guard: UID ownership check on Application Support staging directory for Nunchiro Hands.app; no window request returns it directly",
+  "refused: {} exceeds entry limit": "guard: bounded directory walk entry cap during atomic Nunchiro Hands.app staging; no window request returns it directly",
+  "refused: {} exceeds size limit": "guard: bounded directory walk byte cap during atomic Nunchiro Hands.app staging; no window request returns it directly",
+  "effect store lock open failed: {}": "guard: O_NOFOLLOW lockfile open failure on `<home>/.outbox-effects.lock` during Effect State Machine transactions; no window request calls it directly",
+  "effect store flock failed: {}": "guard: OS flock failure on `<home>/.outbox-effects.lock` during Effect State Machine transactions; no window request calls it directly",
+  "cannot roll back non-pending effect record": "internal: rollback guard on EffectStore::remove_pending; only called on newly staged Pending records",
+  "not an outward card": "internal: unreachable dispatch guard in Sessions::answer_outward_ask after matching OwnerAsk::Outward"
 }

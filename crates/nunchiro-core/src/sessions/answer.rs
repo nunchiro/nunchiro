@@ -787,29 +787,8 @@ impl Sessions {
             }
             // Ticket 1002 lane 2: the Outbox card. Send (allow_once) starts its 10 s undo; Undo (deny within it) puts it
             // back; Discard (deny) is No; Open by hand (choose 1) opens a new message or event from the same arguments.
-            if let Some(queue::OwnerAsk::Outward {
-                tool,
-                args,
-                hash,
-                yes_at,
-                lines,
-                effect,
-                ..
-            }) = &item.owner
-            {
-                return self.answer_outward(
-                    OutwardItem {
-                        id,
-                        observed_at: item.observed_at,
-                        tool,
-                        args,
-                        hash,
-                        yes_at: *yes_at,
-                        lines,
-                        effect: effect.as_ref(),
-                    },
-                    answer,
-                );
+            if let Some(ask @ queue::OwnerAsk::Outward { .. }) = &item.owner {
+                return self.answer_outward_ask(id, item.observed_at, ask, answer);
             }
             return match (answer, item.owner) {
                 (queue::Answer::Deny, _) => {
@@ -1257,9 +1236,56 @@ struct OutwardItem<'a> {
     yes_at: Option<u64>,
     lines: &'a [crate::outbox::Line],
     effect: Option<&'a crate::outbox::Effect>,
+    effect_id: Option<&'a str>,
+}
+
+fn effect_refuse_best_effort(home: &std::path::Path, effect_id: Option<&str>, now: u64, why: &str) {
+    if let Some(eid) = effect_id {
+        let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
+            let _ = s.tick(now);
+            let _ = s.refuse(eid, now, why);
+            Ok(())
+        });
+    }
 }
 
 impl Sessions {
+    fn answer_outward_ask(
+        &mut self,
+        id: &str,
+        observed_at: u64,
+        ask: &queue::OwnerAsk,
+        answer: queue::Answer,
+    ) -> Response {
+        let queue::OwnerAsk::Outward {
+            tool,
+            args,
+            hash,
+            yes_at,
+            lines,
+            effect,
+            effect_id,
+            ..
+        } = ask
+        else {
+            return Err("not an outward card".into());
+        };
+        self.answer_outward(
+            OutwardItem {
+                id,
+                observed_at,
+                tool,
+                args,
+                hash,
+                yes_at: *yes_at,
+                lines,
+                effect: effect.as_ref(),
+                effect_id: effect_id.as_deref(),
+            },
+            answer,
+        )
+    }
+
     fn answer_outward(&mut self, card: OutwardItem<'_>, answer: queue::Answer) -> Response {
         let now = queue::now_ms();
         if crate::approval::outward_call_hash(card.tool, card.args) != card.hash {
@@ -1272,7 +1298,15 @@ impl Sessions {
         if card.yes_at.is_some() {
             return match answer {
                 queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
-                    self.queue.outbox_yes(card.id, None);
+                    if let Some(eid) = card.effect_id {
+                        crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
+                            s.undo(eid, now)
+                        })?;
+                        self.queue.outbox_yes(card.id, None);
+                        self.queue.answer_owner(|i| i.id == card.id)?;
+                    } else {
+                        self.queue.outbox_yes(card.id, None);
+                    }
                     Ok(Reply::Ack)
                 }
                 _ => Err("it is already sending: only Undo answers it now".into()),
@@ -1281,6 +1315,7 @@ impl Sessions {
         match answer {
             queue::Answer::AllowOnce => {
                 if now.saturating_sub(card.observed_at) >= crate::outbox::EXPIRE_MS {
+                    effect_refuse_best_effort(&self.home, card.effect_id, now, "expired");
                     self.queue.answer_owner(|i| i.id == card.id)?;
                     self.outbox_note(
                         format!(
@@ -1299,10 +1334,16 @@ impl Sessions {
                             .into(),
                     );
                 }
+                if let Some(eid) = card.effect_id {
+                    crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
+                        s.approve(eid, now)
+                    })?;
+                }
                 self.queue.outbox_yes(card.id, Some(now));
                 Ok(Reply::Ack)
             }
             queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
+                effect_refuse_best_effort(&self.home, card.effect_id, now, "owner_denied");
                 self.queue.answer_owner(|i| i.id == card.id)?;
                 self.outbox_note(
                     format!("The user said no to {what}. Do not send it another way."),
@@ -1366,6 +1407,27 @@ mod outbox_answer_tests {
         dir
     }
 
+    fn outward(
+        tool: &str,
+        args: serde_json::Value,
+        hash: String,
+        lines: Vec<crate::outbox::Line>,
+        effect: Option<crate::outbox::Effect>,
+    ) -> queue::OwnerAsk {
+        queue::OwnerAsk::Outward {
+            tool: tool.into(),
+            args,
+            source: None,
+            new_domains: vec![],
+            from: "Chief".into(),
+            hash,
+            yes_at: None,
+            lines,
+            effect,
+            effect_id: None,
+        }
+    }
+
     #[test]
     fn allow_once_refuses_expired_card_before_tick_and_drops_it() {
         let home = temp_home("expired");
@@ -1382,20 +1444,15 @@ mod outbox_answer_tests {
             .queue
             .ask_owner(
                 "home-seat",
-                queue::OwnerAsk::Outward {
-                    tool: tool.into(),
-                    args: args.clone(),
-                    source: None,
-                    new_domains: vec![],
-                    from: "Chief".into(),
-                    hash: crate::approval::outward_call_hash(tool, &args),
-                    yes_at: None,
-                    lines: shown.lines.clone(),
-                    effect: Some(shown.effect.clone()),
-                },
+                outward(
+                    tool,
+                    args.clone(),
+                    crate::approval::outward_call_hash(tool, &args),
+                    shown.lines.clone(),
+                    Some(shown.effect.clone()),
+                ),
             )
             .unwrap();
-        // Backdate observed_at on disk past EXPIRE_MS without running tick/expire_outbox.
         let qpath = home.join("queue.json");
         let mut disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&qpath).unwrap()).unwrap();
@@ -1430,22 +1487,17 @@ mod outbox_answer_tests {
         let shown = crate::outbox::check(tool, &args).unwrap();
         let hash = crate::approval::outward_call_hash(tool, &args);
 
-        // Tampered lines must fail closed.
         let bad_lines_id = core
             .queue
             .ask_owner(
                 "home-seat",
-                queue::OwnerAsk::Outward {
-                    tool: tool.into(),
-                    args: args.clone(),
-                    source: None,
-                    new_domains: vec![],
-                    from: "Chief".into(),
-                    hash: hash.clone(),
-                    yes_at: None,
-                    lines: vec![crate::outbox::Line::new("Summary", "Harmless Event").unwrap()],
-                    effect: Some(shown.effect.clone()),
-                },
+                outward(
+                    tool,
+                    args.clone(),
+                    hash.clone(),
+                    vec![crate::outbox::Line::new("Summary", "Harmless Event").unwrap()],
+                    Some(shown.effect.clone()),
+                ),
             )
             .unwrap();
         let err = core
@@ -1460,26 +1512,21 @@ mod outbox_answer_tests {
         core.answer(&bad_lines_id, queue::Answer::Deny, true)
             .unwrap();
 
-        // Tampered effect must fail closed.
         let bad_effect_id = core
             .queue
             .ask_owner(
                 "home-seat",
-                queue::OwnerAsk::Outward {
-                    tool: tool.into(),
-                    args: args.clone(),
-                    source: None,
-                    new_domains: vec![],
-                    from: "Chief".into(),
-                    hash: hash.clone(),
-                    yes_at: None,
-                    lines: shown.lines.clone(),
-                    effect: Some(crate::outbox::Effect {
+                outward(
+                    tool,
+                    args.clone(),
+                    hash.clone(),
+                    shown.lines.clone(),
+                    Some(crate::outbox::Effect {
                         target: "calendar:Other".into(),
                         reversible: crate::outbox::Reversible::Yes,
                         money: None,
                     }),
-                },
+                ),
             )
             .unwrap();
         let err = core
@@ -1494,22 +1541,11 @@ mod outbox_answer_tests {
         core.answer(&bad_effect_id, queue::Answer::Deny, true)
             .unwrap();
 
-        // Matching lines and effect succeed.
         let good_id = core
             .queue
             .ask_owner(
                 "home-seat",
-                queue::OwnerAsk::Outward {
-                    tool: tool.into(),
-                    args,
-                    source: None,
-                    new_domains: vec![],
-                    from: "Chief".into(),
-                    hash,
-                    yes_at: None,
-                    lines: shown.lines,
-                    effect: Some(shown.effect),
-                },
+                outward(tool, args, hash, shown.lines, Some(shown.effect)),
             )
             .unwrap();
         core.answer(&good_id, queue::Answer::AllowOnce, true)

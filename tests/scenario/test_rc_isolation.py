@@ -68,16 +68,23 @@ class RcIsolation(unittest.TestCase):
 class VerifyStep(unittest.TestCase):
     """build-rc.sh --verify APP: the checks every RC build runs on its app, here on a fake bundle in a temp dir."""
 
-    def bundle(self, name="Nunchiro RC", ident=RC_ID, window=RC_ID.encode(), cli=True):
+    def bundle(self, name="Nunchiro RC", ident=RC_ID, window=RC_ID.encode(), cli=True, helper=f"{RC_ID}.hands", extra_plist=None):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         app = Path(d.name) / "Nunchiro RC.app"
         (app / "Contents/MacOS").mkdir(parents=True)
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": ident, "CFBundleName": name}))
+        plist = {"CFBundleIdentifier": ident, "CFBundleName": name}
+        if extra_plist:
+            plist.update(extra_plist)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(plist))
         (app / "Contents/MacOS/nunchiro-app").write_bytes(b"\0bin\0" + window + b"\0")
         if cli:
             (app / "Contents/MacOS/nunchiro").write_text("#!/bin/sh\n")
             (app / "Contents/MacOS/nunchiro").chmod(0o755)
+        if helper is not None:
+            helper_dir = app / "Contents/Helpers/Nunchiro Hands.app/Contents"
+            helper_dir.mkdir(parents=True)
+            (helper_dir / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": helper}))
         return app
 
     def verify(self, app):
@@ -94,6 +101,9 @@ class VerifyStep(unittest.TestCase):
             ("identifier", {"ident": OWNER_ID}, f"the bundle id is {OWNER_ID}, not {RC_ID}"),
             ("compiled identifier", {"window": OWNER_ID.encode()}, f"the window binary does not carry {RC_ID}"),
             ("cli", {"cli": False}, "no CLI next to the window"),
+            ("missing helper", {"helper": None}, "missing nested RC helper"),
+            ("wrong helper id", {"helper": f"{OWNER_ID}.hands"}, f"nested helper bundle id is {OWNER_ID}.hands, not {RC_ID}.hands"),
+            ("outer tcc key", {"extra_plist": {"NSCalendarsFullAccessUsageDescription": "bad"}}, "outer Info.plist must not contain Calendar, Reminders, or AppleEvents usage keys"),
         ]:
             with self.subTest(case):
                 p = self.verify(self.bundle(**kw))

@@ -17,6 +17,7 @@ pub use nunchiro_wire::{
     HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq,
 };
 use serde_json::{Value, json};
+use sha2::Digest;
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,11 +34,19 @@ pub enum Channel {
 pub struct HandsCaller {
     pub owner: bool,
     pub under_holder: bool,
+    pub core_under_holder: bool,
     pub session_id: Option<String>,
     pub reach: Option<Reach>,
+    pub binding_epoch: u64,
     pub outside_token: bool,
     pub peer_sig_ok: bool,
     pub peer_sig_err: Option<String>,
+}
+
+impl HandsCaller {
+    pub fn caller_key(&self) -> &str {
+        self.session_id.as_deref().unwrap_or("owner")
+    }
 }
 
 /// Staged effect metadata returned by `stage_effect_only`.
@@ -47,6 +56,49 @@ pub struct StagedEffect {
     pub resource: String,
     pub op: String,
     pub args_hash: String,
+    pub binding_hash: String,
+}
+
+/// Card metadata returned by `OutboxBridge::stage_card`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedCard {
+    pub card_id: String,
+    pub effect_id: String,
+    pub reused: bool,
+}
+
+/// Bridge between `hands::handle_request` and the core's `Sessions` Outbox queue.
+pub trait OutboxBridge {
+    fn stage_card(
+        &self,
+        op: &str,
+        args: &Value,
+        source: Option<&str>,
+        effect_id: &str,
+    ) -> Result<StagedCard, String>;
+    fn rollback_card(&self, card_id: &str);
+    fn spend_card(
+        &self,
+        effect_id: &str,
+        op: &str,
+        args_hash: &str,
+        now_ms: u64,
+    ) -> Result<String, String>;
+}
+
+/// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
+/// operation, and canonical argument hash.
+pub fn effect_binding_hash(caller_key: &str, card_id: &str, op: &str, args_hash: &str) -> String {
+    let mut h = sha2::Sha256::new();
+    h.update(b"hands-effect-v1\0");
+    h.update(caller_key.as_bytes());
+    h.update([0]);
+    h.update(card_id.as_bytes());
+    h.update([0]);
+    h.update(op.as_bytes());
+    h.update([0]);
+    h.update(args_hash.as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Fail-closed `private` Reach check for session callers performing Layer 1 bridge reads/writes.
@@ -88,6 +140,10 @@ fn check_bridge_caller(caller: &HandsCaller) -> Result<(), String> {
 }
 
 fn check_verified_helper(caller: &HandsCaller) -> Result<(), String> {
+    if caller.core_under_holder {
+        return Err(HandsRefusalCode::PermissionDenied
+            .format("core running under a Nunchiro holder cannot accept helper connections"));
+    }
     check_owner_not_under_holder(caller)?;
     if !caller.peer_sig_ok {
         return Err(caller.peer_sig_err.clone().unwrap_or_else(|| {
@@ -97,7 +153,14 @@ fn check_verified_helper(caller: &HandsCaller) -> Result<(), String> {
     Ok(())
 }
 
-fn shortcut_preflight(home: &Path, args: &Value, now_ms: u64) -> Result<(), String> {
+/// Read-only preflight: checks owner allowlist membership & pinned hash WITHOUT ever revoking
+/// the owner's pin on caller-supplied mismatches (M6).
+fn shortcut_preflight(home: &Path, args: &Value) -> Result<(), String> {
+    let key = args
+        .get("identifier")
+        .and_then(Value::as_str)
+        .or_else(|| args.get("name").and_then(Value::as_str))
+        .ok_or_else(|| "shortcut_run requires `name`".to_string())?;
     let name = args
         .get("name")
         .and_then(Value::as_str)
@@ -106,8 +169,13 @@ fn shortcut_preflight(home: &Path, args: &Value, now_ms: u64) -> Result<(), Stri
         .get("content_sha256")
         .and_then(Value::as_str)
         .ok_or_else(|| "shortcut_run requires `content_sha256`".to_string())?;
-    let mut store = shortcuts::ShortcutStore::open(home)?;
-    store.verify_or_revoke(name, sha, now_ms)
+    shortcuts::ShortcutStore::with_lock(home, |store| {
+        if store.verify_pinned(key, sha).is_ok() {
+            Ok(())
+        } else {
+            store.verify_pinned(name, sha)
+        }
+    })
 }
 
 /// Validates a Layer 1 write op (`outbox::check`) and stages a `Pending` record in `EffectStore`.
@@ -124,47 +192,55 @@ pub fn stage_effect_only(
     }
     let shown = crate::outbox::check(op, args)?;
     if op == "shortcut_run" {
-        shortcut_preflight(home, args, now_ms)?;
+        shortcut_preflight(home, args)?;
     }
     let args_hash = crate::approval::outward_call_hash(op, args);
     let effect_id = format!("eff-{}", crate::store::new_id()?);
-    let mut store = EffectStore::open(home)?;
-    store.stage(
-        effect_id.clone(),
-        shown.effect.target.clone(),
-        op.to_string(),
-        args_hash.clone(),
-        args_hash.clone(),
-        1,
-        now_ms,
-    )?;
+    let binding_hash = effect_binding_hash("owner", &effect_id, op, &args_hash);
+    EffectStore::with_lock(home, |store| {
+        store.stage(
+            effect_id.clone(),
+            shown.effect.target.clone(),
+            op.to_string(),
+            args_hash.clone(),
+            binding_hash.clone(),
+            1,
+            now_ms,
+        )
+    })?;
     Ok(StagedEffect {
         effect_id,
         resource: shown.effect.target,
         op: op.to_string(),
         args_hash,
+        binding_hash,
     })
 }
 
-/// Helper for integration tests and owner approval wiring: marks a staged effect approved & ready.
+/// Test-only helper (never exposed in non-test builds): marks a staged effect approved & ready.
+#[cfg(test)]
 pub fn approve_and_ready_effect_for_test(
     home: &Path,
     effect_id: &str,
     yes_at: u64,
 ) -> Result<(), String> {
-    let mut store = EffectStore::open(home)?;
-    store.approve(effect_id, yes_at)?;
-    store.tick(yes_at.saturating_add(crate::outbox::UNDO_MS))?;
-    Ok(())
+    EffectStore::with_lock(home, |store| {
+        store.approve(effect_id, yes_at)?;
+        store.tick(yes_at.saturating_add(crate::outbox::UNDO_MS))?;
+        Ok(())
+    })
 }
 
 /// Executes a `Ready` effect through the Effect State Machine (`Executing` persisted BEFORE
 /// dispatching to `Nunchiro Hands.app`, transitioning to `Applied | Refused | Unknown`).
+#[allow(clippy::too_many_arguments)]
 pub fn execute_staged_effect(
     home: &Path,
     effect_id: &str,
     op: &str,
     args: &Value,
+    binding_hash: &str,
+    epoch: u64,
     now_ms: u64,
     wait: Duration,
 ) -> Result<Value, String> {
@@ -175,71 +251,104 @@ pub fn execute_staged_effect(
     }
     crate::outbox::check(op, args)?;
     if op == "shortcut_run" {
-        shortcut_preflight(home, args, now_ms)?;
+        shortcut_preflight(home, args)?;
     }
     let args_hash = crate::approval::outward_call_hash(op, args);
-    let mut store = EffectStore::open(home)?;
-    let _ = store.tick(now_ms)?;
-    let permit = store
-        .claim_for_dispatch(effect_id, &args_hash, 1, now_ms)
-        .map_err(|e| HandsRefusalCode::EffectBlocked.format(&e))?;
-    if permit.op != op || permit.args_hash != args_hash {
-        let _ = store.finish_refused(effect_id, now_ms, "op_or_args_mismatch");
-        return Err(
-            HandsRefusalCode::EffectBlocked.format("staged effect op/args mismatch; refused")
-        );
-    }
-    // Lock/store dropped before off-lock I/O to helper (`Executing` is already durable on disk).
-    drop(store);
+    let permit = EffectStore::with_lock(home, |store| {
+        let _ = store.tick(now_ms)?;
+        let permit = store
+            .claim_for_dispatch(effect_id, binding_hash, epoch, now_ms)
+            .map_err(|e| HandsRefusalCode::EffectBlocked.format(&e))?;
+        if permit.op != op || permit.args_hash != args_hash {
+            let _ = store.finish_refused(effect_id, now_ms, "op_or_args_mismatch");
+            return Err(
+                HandsRefusalCode::EffectBlocked.format("staged effect op/args mismatch; refused")
+            );
+        }
+        Ok(permit)
+    })?;
+    let _ = permit;
 
+    // Off-lock helper I/O (`Executing` is already durable on disk; lock released above).
+    stage::ensure_helper_running(home);
     let (started, outcome) = broker::for_home(home).run_detailed(op, args.clone(), wait);
     let finish_ms = crate::queue::now_ms().max(now_ms);
-    let mut store = EffectStore::open(home)?;
+    finish_effect_outcome(home, effect_id, op, args, started, outcome, finish_ms)
+}
+
+fn finish_effect_outcome(
+    home: &Path,
+    effect_id: &str,
+    op: &str,
+    args: &Value,
+    started: bool,
+    outcome: Result<Value, String>,
+    finish_ms: u64,
+) -> Result<Value, String> {
     match outcome {
         Ok(val) => {
-            store.finish_applied(effect_id, finish_ms)?;
+            EffectStore::with_lock(home, |store| store.finish_applied(effect_id, finish_ms))?;
             Ok(val)
         }
         Err(err) => {
             if op == "shortcut_run" && err.contains("shortcut_hash_mismatch") {
-                if let Some(name) = args.get("name").and_then(Value::as_str)
-                    && let Ok(mut sc) = shortcuts::ShortcutStore::open(home)
-                {
-                    let _ = sc.revoke(name, "content_changed", finish_ms);
-                }
-                store.finish_refused(effect_id, finish_ms, "shortcut_hash_mismatch")?;
+                revoke_shortcut_from_helper(home, args, finish_ms);
+                EffectStore::with_lock(home, |store| {
+                    store.finish_refused(effect_id, finish_ms, "shortcut_hash_mismatch")
+                })?;
                 return Err(HandsRefusalCode::ShortcutRevoked.format(&err));
             }
             if started && err == broker::MAY_HAVE_RUN {
-                store.finish_unknown(effect_id, finish_ms, "helper_timeout_after_dispatch")?;
+                EffectStore::with_lock(home, |store| {
+                    store.finish_unknown(effect_id, finish_ms, "helper_timeout_after_dispatch")
+                })?;
                 return Err(HandsRefusalCode::EffectBlocked.format(&err));
             }
-            store.finish_refused(effect_id, finish_ms, &err)?;
+            EffectStore::with_lock(home, |store| {
+                store.finish_refused(effect_id, finish_ms, &err)
+            })?;
             Err(err)
         }
     }
+}
+
+fn revoke_shortcut_from_helper(home: &Path, args: &Value, now_ms: u64) {
+    let _ = shortcuts::ShortcutStore::with_lock(home, |sc| {
+        if let Some(id) = args.get("identifier").and_then(Value::as_str) {
+            let _ = sc.revoke(id, "content_changed", now_ms);
+        }
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            let _ = sc.revoke(name, "content_changed", now_ms);
+        }
+        Ok(())
+    });
 }
 
 fn sync_shortcut_list_hashes(home: &Path, data: &Value, now_ms: u64) {
     let Some(rows) = data.get("shortcuts").and_then(Value::as_array) else {
         return;
     };
-    let live: Vec<(String, String)> = rows
-        .iter()
-        .filter_map(|r| {
-            let name = r.get("name")?.as_str()?.to_string();
-            let sha = r.get("content_sha256")?.as_str()?.to_string();
-            Some((name, sha))
-        })
-        .collect();
-    if !live.is_empty()
-        && let Ok(mut store) = shortcuts::ShortcutStore::open(home)
-    {
-        let _ = store.sync_live_hashes(&live, now_ms);
+    let mut live: Vec<(String, String)> = Vec::new();
+    for r in rows {
+        let Some(sha) = r.get("content_sha256").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(id) = r.get("identifier").and_then(Value::as_str) {
+            live.push((id.to_string(), sha.to_string()));
+        }
+        if let Some(name) = r.get("name").and_then(Value::as_str) {
+            live.push((name.to_string(), sha.to_string()));
+        }
+    }
+    if !live.is_empty() {
+        let _ = shortcuts::ShortcutStore::with_lock(home, |store| {
+            store.sync_live_hashes(&live, now_ms).map(|_| ())
+        });
     }
 }
 
 fn run_bridge_read(home: &Path, op: &str, args: Value, now_ms: u64) -> Result<HandsReply, String> {
+    stage::ensure_helper_running(home);
     let data = broker::for_home(home).run(op, args, broker::BRIDGE_WAIT)?;
     if op == "shortcut_list" {
         sync_shortcut_list_hashes(home, &data, now_ms);
@@ -250,27 +359,65 @@ fn run_bridge_read(home: &Path, op: &str, args: Value, now_ms: u64) -> Result<Ha
     })
 }
 
-fn handle_bridge_write<F>(
+fn handle_bridge_stage(
+    home: &Path,
+    caller: &HandsCaller,
+    op: String,
+    args: Value,
+    source: Option<String>,
+    now_ms: u64,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    check_bridge_caller(caller)?;
+    if !crate::outbox::is_helper_op(&op) {
+        return Err(
+            HandsRefusalCode::UnsupportedOp.format(&format!("not a Layer 1 write op: {op}"))
+        );
+    }
+    let shown = crate::outbox::check(&op, &args)?;
+    if op == "shortcut_run" {
+        shortcut_preflight(home, &args)?;
+    }
+    let args_hash = crate::approval::outward_call_hash(&op, &args);
+    let candidate_id = format!("eff-{}", crate::store::new_id()?);
+    let staged_card = outbox.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
+    if !staged_card.reused {
+        let binding_hash =
+            effect_binding_hash(caller.caller_key(), &staged_card.card_id, &op, &args_hash);
+        let res = EffectStore::with_lock(home, |store| {
+            store.stage(
+                staged_card.effect_id.clone(),
+                shown.effect.target.clone(),
+                op.clone(),
+                args_hash.clone(),
+                binding_hash,
+                caller.binding_epoch.max(1),
+                now_ms,
+            )
+        });
+        if let Err(e) = res {
+            outbox.rollback_card(&staged_card.card_id);
+            return Err(e);
+        }
+    }
+    Ok(HandsReply::BridgeStaged {
+        card_id: staged_card.card_id,
+        effect_id: staged_card.effect_id,
+        op,
+        args_hash,
+    })
+}
+
+fn handle_bridge_write(
     home: &Path,
     caller: &HandsCaller,
     req: HandsReq,
     now_ms: u64,
-    stage_owner_card: F,
-) -> Result<HandsReply, String>
-where
-    F: FnOnce(&str, &Value, Option<&str>) -> Result<String, String>,
-{
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
     match req {
         HandsReq::BridgeStage { op, args, source } => {
-            check_bridge_caller(caller)?;
-            let staged = stage_effect_only(home, &op, &args, now_ms)?;
-            let card_id = stage_owner_card(&op, &args, source.as_deref())?;
-            Ok(HandsReply::BridgeStaged {
-                card_id,
-                effect_id: staged.effect_id,
-                op: staged.op,
-                args_hash: staged.args_hash,
-            })
+            handle_bridge_stage(home, caller, op, args, source, now_ms, outbox)
         }
         HandsReq::BridgeExecute {
             effect_id,
@@ -278,19 +425,39 @@ where
             args,
         } => {
             check_bridge_caller(caller)?;
-            let data =
-                execute_staged_effect(home, &effect_id, &op, &args, now_ms, broker::BRIDGE_WAIT)?;
+            if !crate::outbox::is_helper_op(&op) {
+                return Err(HandsRefusalCode::UnsupportedOp
+                    .format(&format!("not a Layer 1 write op: {op}")));
+            }
+            crate::outbox::check(&op, &args)?;
+            if op == "shortcut_run" {
+                shortcut_preflight(home, &args)?;
+            }
+            let args_hash = crate::approval::outward_call_hash(&op, &args);
+            let card_id = outbox.spend_card(&effect_id, &op, &args_hash, now_ms)?;
+            let binding_hash = effect_binding_hash(caller.caller_key(), &card_id, &op, &args_hash);
+            let data = execute_staged_effect(
+                home,
+                &effect_id,
+                &op,
+                &args,
+                &binding_hash,
+                caller.binding_epoch.max(1),
+                now_ms,
+                broker::BRIDGE_WRITE_WAIT,
+            )?;
             Ok(HandsReply::BridgeResult { op, data })
         }
         HandsReq::BridgeReconcile { effect_id, applied } => {
             check_owner_not_under_holder(caller)?;
-            let mut store = EffectStore::open(home)?;
             let outcome = if applied {
                 ReconcileOutcome::Applied
             } else {
                 ReconcileOutcome::Refused
             };
-            store.reconcile_unknown(&effect_id, outcome, now_ms)?;
+            EffectStore::with_lock(home, |store| {
+                store.reconcile_unknown(&effect_id, outcome, now_ms)
+            })?;
             Ok(HandsReply::Ack)
         }
         HandsReq::ShortcutAllow {
@@ -298,40 +465,40 @@ where
             content_sha256,
         } => {
             check_owner_not_under_holder(caller)?;
-            let mut store = shortcuts::ShortcutStore::open(home)?;
-            store.allow(&name, &content_sha256, now_ms)?;
+            shortcuts::ShortcutStore::with_lock(home, |store| {
+                store.allow(&name, &content_sha256, now_ms)
+            })?;
             Ok(HandsReply::Ack)
         }
         HandsReq::ShortcutRevoke { name } => {
             check_owner_not_under_holder(caller)?;
-            let mut store = shortcuts::ShortcutStore::open(home)?;
-            store.revoke(&name, "owner_revoked", now_ms)?;
+            shortcuts::ShortcutStore::with_lock(home, |store| {
+                store.revoke(&name, "owner_revoked", now_ms).map(|_| ())
+            })?;
             Ok(HandsReply::Ack)
         }
         HandsReq::ShortcutAllowlist => {
             check_owner_not_under_holder(caller)?;
-            let store = shortcuts::ShortcutStore::open(home)?;
-            let entries = store
-                .entries()
-                .iter()
-                .filter_map(|e| serde_json::to_value(e).ok())
-                .collect();
+            let entries = shortcuts::ShortcutStore::with_lock(home, |store| {
+                Ok(store
+                    .entries()
+                    .iter()
+                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .collect())
+            })?;
             Ok(HandsReply::ShortcutAllowlist { entries })
         }
         _ => Err(HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),
     }
 }
 
-fn handle_bridge_op<F>(
+fn handle_bridge_op(
     home: &Path,
     caller: &HandsCaller,
     req: HandsReq,
     now_ms: u64,
-    stage_owner_card: F,
-) -> Result<HandsReply, String>
-where
-    F: FnOnce(&str, &Value, Option<&str>) -> Result<String, String>,
-{
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
     match req {
         HandsReq::CalendarList { from, to, calendar } => {
             check_bridge_caller(caller)?;
@@ -380,20 +547,17 @@ where
             check_bridge_caller(caller)?;
             run_bridge_read(home, "shortcut_list", json!({}), now_ms)
         }
-        other => handle_bridge_write(home, caller, other, now_ms, stage_owner_card),
+        other => handle_bridge_write(home, caller, other, now_ms, outbox),
     }
 }
 
 /// Dispatches one authenticated `HandsReq` on the local core.
-pub fn handle_request<F>(
+pub fn handle_request(
     home: &Path,
     caller: &HandsCaller,
     req: HandsReq,
-    stage_owner_card: F,
-) -> Result<HandsReply, String>
-where
-    F: FnOnce(&str, &Value, Option<&str>) -> Result<String, String>,
-{
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
     let now_ms = crate::queue::now_ms();
     match req {
         HandsReq::Ping => {
@@ -464,6 +628,6 @@ where
             broker::for_home(home).done(id, outcome)?;
             Ok(HandsReply::Ack)
         }
-        other => handle_bridge_op(home, caller, other, now_ms, stage_owner_card),
+        other => handle_bridge_op(home, caller, other, now_ms, outbox),
     }
 }

@@ -74,6 +74,11 @@ sign_inside_out() {
   fi
   codesign --force --options runtime -s "$signer" "$app" || return 1
   codesign --verify --deep --strict "$app" || return 1
+  outer_ent=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
+  [ -z "$outer_ent" ] || die "refused: outer $app carries unexpected entitlements"
+  if grep -Eq 'NS(Calendars|Reminders|AppleEvents)' "$app/Contents/Info.plist"; then
+    die "refused: outer Info.plist must not contain Calendar, Reminders, or AppleEvents usage keys"
+  fi
 }
 
 sign() {

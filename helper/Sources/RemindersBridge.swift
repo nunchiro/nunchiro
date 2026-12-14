@@ -17,12 +17,17 @@ enum RemindersBridge {
     static func list(args: [String: Any]) async throws -> [String: Any] {
         let store = EKEventStore()
         try await ensureAccess(store: store)
-        let listName = args["list"] as? String
         let includeCompleted = (args["include_completed"] as? Bool) ?? false
-        let lists = store.calendars(for: .reminder).filter { cal in
-            listName == nil || cal.title == listName
+        let targetLists: [EKCalendar]?
+        if let listName = args["list"] as? String {
+            let matched = store.calendars(for: .reminder).filter { $0.title == listName }
+            guard !matched.isEmpty else {
+                throw HelperError.message("reminders_list: list not found: \(listName)")
+            }
+            targetLists = matched
+        } else {
+            targetLists = nil
         }
-        let targetLists: [EKCalendar]? = listName == nil ? nil : lists
         let pred = includeCompleted
             ? store.predicateForReminders(in: targetLists)
             : store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: targetLists)
@@ -72,6 +77,21 @@ enum RemindersBridge {
         }
         guard let reminder = store.calendarItem(withIdentifier: reminderId) as? EKReminder else {
             throw HelperError.message("reminder_complete: reminder not found")
+        }
+        // Exact-card pre-mutation verification of title and list.
+        if let expectedTitle = args["title"] as? String {
+            guard (reminder.title ?? "") == expectedTitle else {
+                throw HelperError.message(
+                    "reminder_complete: title mismatch (expected `\(expectedTitle)`, found `\(reminder.title ?? "")`)"
+                )
+            }
+        }
+        if let expectedList = args["list"] as? String {
+            guard reminder.calendar.title == expectedList else {
+                throw HelperError.message(
+                    "reminder_complete: list mismatch (expected `\(expectedList)`, found `\(reminder.calendar.title)`)"
+                )
+            }
         }
         reminder.isCompleted = true
         reminder.completionDate = Date()

@@ -4,11 +4,60 @@
 //! and `store::write_capped`. Any observed live hash drift immediately revokes the entry on disk.
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const SHORTCUTS_FILE: &str = "hands-shortcuts.json";
+const SHORTCUTS_LOCK_FILE: &str = ".hands-shortcuts.lock";
 pub const SHORTCUTS_VERSION: u64 = 1;
 const NAME_MAX: usize = 300;
+
+fn lock_for_home(home: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let mut map = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(key).or_default().clone()
+}
+
+struct FileFlock(std::fs::File);
+
+impl Drop for FileFlock {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an open lock file owned by this guard.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+fn acquire_flock(home: &Path) -> Result<FileFlock, String> {
+    let lock_path = home.join(SHORTCUTS_LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(|e| format!("shortcut store lock open failed: {e}"))?;
+    loop {
+        // SAFETY: `file` is a valid fd opened exclusively for locking.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc == 0 {
+            return Ok(FileFlock(file));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        return Err(format!("shortcut store flock failed: {err}"));
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutEntry {
@@ -59,6 +108,19 @@ fn validate_sha256(sha: &str) -> Result<(), String> {
 }
 
 impl ShortcutStore {
+    /// Serializes a read-modify-write transaction on `<home>/hands-shortcuts.json` under both
+    /// an in-process per-home mutex and an OS `flock(LOCK_EX)` on `.hands-shortcuts.lock`.
+    pub fn with_lock<T>(
+        home: &Path,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mem = lock_for_home(home);
+        let _mem_guard = mem.lock().unwrap_or_else(|e| e.into_inner());
+        let _file_guard = acquire_flock(home)?;
+        let mut store = Self::open(home)?;
+        f(&mut store)
+    }
+
     pub fn open(home: &Path) -> Result<Self, String> {
         let path = home.join(SHORTCUTS_FILE);
         let bytes = match crate::store::read_regular(&path) {
@@ -120,7 +182,32 @@ impl ShortcutStore {
         Ok(true)
     }
 
-    /// Verifies that `name` is allowlisted, unrevoked, and matches `live_sha256`.
+    /// Read-only preflight check for caller-supplied `expected_sha256`.
+    ///
+    /// Refuses unlisted, revoked, or mismatched hashes WITHOUT revoking the owner's pin — only
+    /// helper-observed hashes (`verify_or_revoke`, `sync_live_hashes`, `revoke`) may revoke a pin.
+    pub fn verify_pinned(&self, name: &str, expected_sha256: &str) -> Result<(), String> {
+        validate_name(name)?;
+        validate_sha256(expected_sha256)?;
+        let Some(entry) = self.entries.iter().find(|e| e.name == name) else {
+            return Err(HandsRefusalCode::PermissionDenied
+                .format(&format!("shortcut `{name}` is not on the owner allowlist")));
+        };
+        if entry.revoked {
+            let why = entry.revoked_reason.as_deref().unwrap_or("revoked");
+            return Err(HandsRefusalCode::ShortcutRevoked.format(&format!(
+                "shortcut `{name}` is revoked ({why}); re-allow it after reviewing changes"
+            )));
+        }
+        if entry.content_sha256 != expected_sha256 {
+            return Err(HandsRefusalCode::PermissionDenied.format(&format!(
+                "shortcut `{name}` content_sha256 does not match owner-pinned hash"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Verifies that `name` is allowlisted, unrevoked, and matches helper-observed `live_sha256`.
     /// If `live_sha256` differs from the pinned hash, automatically revokes on disk and refuses.
     pub fn verify_or_revoke(
         &mut self,

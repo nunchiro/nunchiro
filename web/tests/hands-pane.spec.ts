@@ -108,7 +108,7 @@ test('hands_pane_displays_lease_witness_ring_outline_log_and_triggers_kill_switc
                 width: 800,
                 height: 600,
                 ring: { x: 100, y: 120, w: 160, h: 40, window_w: 800, window_h: 600 },
-                ts_ms: now,
+                ts_ms: now + 3500,
               },
               log: [
                 {
@@ -287,6 +287,15 @@ test('hands_pane_clears_stale_png_on_newer_handoff_and_uses_distinct_icon', asyn
                   status: 'handoff',
                   summary: 'handoff: pixel_witness_unavailable',
                 },
+                {
+                  id: 2,
+                  ts_ms: now + 3000,
+                  session_id: 'sess-1',
+                  bundle_id: 'com.apple.TextEdit',
+                  verb: 'snapshot',
+                  status: 'ok',
+                  summary: 'snapshot Draft.txt',
+                },
               ]
             : [],
         };
@@ -326,6 +335,129 @@ test('hands_pane_clears_stale_png_on_newer_handoff_and_uses_distinct_icon', asyn
   expect(handsIcon).toBe('hands-control');
   expect(decisionsIcon).toBe('hand');
   expect(handsIcon).not.toBe(decisionsIcon);
+});
+
+test('hands_pane_pick_window_button_invokes_witness_pick_and_renders_png', async ({ app, core }) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), handsZoneLayout());
+
+  let picked = false;
+  let pickBundle = '';
+  const now = Date.now();
+  const PICKED_SHA = 'b'.repeat(64);
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      let msg: { id?: number; request?: { op?: string; bundle_id?: string; sha?: string } } | null = null;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        // pass through
+      }
+      const op = msg?.request?.op;
+      if (op === 'hands_pane_state' && typeof msg?.id === 'number') {
+        const reply = {
+          type: 'hands_pane_state',
+          available: true,
+          kill_switch_ready: true,
+          hotkey: '⌃⌥⌘.',
+          leases: [
+            {
+              lease_id: 'lease-pick-1',
+              session_id: 'sess-1',
+              bundle_id: 'com.apple.TextEdit',
+              team_id: 'APPLE',
+              generation: 1,
+              ops_left: 20,
+              expires_at_ms: now + 5 * 60 * 1000,
+            },
+          ],
+          ax_outline: null,
+          latest_witness: picked
+            ? {
+                png_sha256: PICKED_SHA,
+                bundle_id: 'com.apple.TextEdit',
+                window_title: 'Picked.txt',
+                width: 800,
+                height: 600,
+                ring: null,
+                ts_ms: now + 5000,
+              }
+            : null,
+          log: picked
+            ? [
+                {
+                  id: 1,
+                  ts_ms: now + 5000,
+                  session_id: null,
+                  bundle_id: 'com.apple.TextEdit',
+                  verb: 'witness_pick',
+                  status: 'ok',
+                  summary: 'witness_pick Picked.txt',
+                  ring_png_id: PICKED_SHA,
+                  ring: null,
+                },
+              ]
+            : [],
+        };
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: reply } }));
+        return;
+      }
+      if (op === 'hands_witness_pick' && typeof msg?.id === 'number') {
+        pickBundle = msg.request?.bundle_id ?? '';
+        picked = true;
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_witness_pick',
+                bundle_id: pickBundle,
+                window_title: 'Picked.txt',
+                png_sha256: PICKED_SHA,
+                png_b64: ONE_PX_PNG_B64,
+                content_type: 'image/png',
+                width: 800,
+                height: 600,
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_witness_shot' && typeof msg?.id === 'number') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_witness_shot',
+                png_b64: ONE_PX_PNG_B64,
+                content_type: 'image/png',
+              },
+            },
+          }),
+        );
+        return;
+      }
+      server.send(raw);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+  await expect(pane).toBeVisible();
+  await expect(pane.locator('[data-witness-empty]')).toBeVisible();
+
+  const pickBtn = pane.locator('[data-act="witness-pick"][data-bundle-id="com.apple.TextEdit"]');
+  await expect(pickBtn).toBeVisible();
+  await pickBtn.click();
+
+  await expect.poll(() => pickBundle).toBe('com.apple.TextEdit');
+  await expect(pane.locator('[data-witness-stage] img.hp-shot')).toBeVisible();
+  await expect(pane.locator('[data-witness-stage]')).toContainText('Picked.txt');
 });
 
 test('hands_pane_css_uses_design_tokens_only', () => {

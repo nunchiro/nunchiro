@@ -670,10 +670,22 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
             )
     };
     crate::browser::step::end(queue.home(), id);
-    let revoked_hands = crate::hands::lease::for_home(queue.home()).revoke_session(id);
-    crate::hands::step::end_session(queue.home(), id);
-    if revoked_hands > 0 {
-        crate::hands::lease::disarm_if_idle(queue.home());
+    let home = queue.home();
+    let leases = crate::hands::lease::for_home(home);
+    let revoked_bundles = leases.revoke_session(id);
+    crate::hands::step::end_session(home, id);
+    if !revoked_bundles.is_empty() {
+        let now_ms = crate::queue::now_ms();
+        let broker = crate::hands::broker::for_home(home);
+        let step_log = crate::hands::log::for_home(home);
+        for bid in revoked_bundles {
+            if !leases.has_any_lease_for_bundle(&bid, now_ms) {
+                crate::hands::witness::clear_bundle(home, &bid);
+                step_log.clear_outline_for_bundle(&bid);
+                broker.request_witness_evict(&bid);
+            }
+        }
+        crate::hands::lease::disarm_if_idle(home);
     }
     let gone: Vec<queue::Decision> = queue
         .owner_items()

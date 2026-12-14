@@ -248,6 +248,26 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 sha: "a".repeat(64),
             },
         ),
+        (
+            HandsReq::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: Some(42),
+            },
+            HandsReqMirror::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: Some(42),
+            },
+        ),
+        (
+            HandsReq::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+            HandsReqMirror::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+        ),
     ];
     for (real, mirror) in req_pairs {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
@@ -419,6 +439,26 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReplyMirror::WitnessShot {
                 png_b64: "iVBORw0KGgo=".into(),
                 content_type: "image/png".into(),
+            },
+        ),
+        (
+            HandsReply::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                png_sha256: "a".repeat(64),
+                png_b64: "iVBORw0KGgo=".into(),
+                content_type: "image/png".into(),
+                width: 800,
+                height: 600,
+            },
+            HandsReplyMirror::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                png_sha256: "a".repeat(64),
+                png_b64: "iVBORw0KGgo=".into(),
+                content_type: "image/png".into(),
+                width: 800,
+                height: 600,
             },
         ),
     ];

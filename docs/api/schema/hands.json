@@ -566,6 +566,50 @@
             "content_type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "content_type": {
+              "type": "string"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "png_b64": {
+              "type": "string"
+            },
+            "png_sha256": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_witness_pick",
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window_title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bundle_id",
+            "window_title",
+            "png_sha256",
+            "png_b64",
+            "content_type",
+            "width",
+            "height"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1143,6 +1187,31 @@
           "required": [
             "op",
             "sha"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_witness_pick",
+              "type": "string"
+            },
+            "window_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id"
           ],
           "type": "object"
         }

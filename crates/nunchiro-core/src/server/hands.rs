@@ -150,6 +150,7 @@ fn resolve_caller(
     };
     Ok(HandsCaller {
         owner,
+        owner_window: false,
         under_holder,
         core_under_holder,
         session_id,
@@ -350,6 +351,10 @@ pub(super) fn handle_connection(
         } else {
             env.request
         };
+        if matches!(req, HandsReq::WitnessPick { .. }) {
+            return Err(HandsRefusalCode::PermissionDenied
+                .format("hands_witness_pick is only allowed from the owner window"));
+        }
         let needs_sig = matches!(
             req,
             HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
@@ -390,7 +395,8 @@ pub(crate) fn answer_owner_off_lock(
 }
 
 /// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
-/// Explicitly restricted to Hands Control Pane operations (`PaneState`, `KillSwitch`, `WitnessShot`).
+/// Explicitly restricted to Hands Control Pane operations (`PaneState`, `KillSwitch`,
+/// `WitnessShot`, `WitnessPick`).
 pub(crate) fn handle_owner_window_hands(
     sessions: &Registry,
     home: &Path,
@@ -398,15 +404,19 @@ pub(crate) fn handle_owner_window_hands(
 ) -> WireResponse<HandsReply> {
     if !matches!(
         req,
-        HandsReq::PaneState | HandsReq::KillSwitch { .. } | HandsReq::WitnessShot { .. }
+        HandsReq::PaneState
+            | HandsReq::KillSwitch { .. }
+            | HandsReq::WitnessShot { .. }
+            | HandsReq::WitnessPick { .. }
     ) {
         return Err(HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands_pane_state, hands_kill_switch, and hands_witness_shot",
+            "owner window websocket only allows hands_pane_state, hands_kill_switch, hands_witness_shot, and hands_witness_pick",
         ));
     }
     let under = crate::peer::self_under_holder().unwrap_or(true);
     let caller = HandsCaller {
         owner: true,
+        owner_window: true,
         under_holder: under,
         core_under_holder: under,
         session_id: None,

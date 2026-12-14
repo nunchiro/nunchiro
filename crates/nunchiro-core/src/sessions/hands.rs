@@ -16,7 +16,7 @@ pub(crate) fn pending_hands_approval_for_request(
     let crate::api::Request::Answer {
         item,
         answer: Answer::AllowOnce,
-        ..
+        confirmed: true,
     } = request
     else {
         return None;
@@ -147,13 +147,16 @@ fn apply_hands_answer(
                 ..
             },
             false,
-        ) => Ok(Some((
-            space.clone(),
-            format!(
-                "The owner said no to your Hands lease for {}. Do not act in that app.",
-                target.display_name()
-            ),
-        ))),
+        ) => {
+            crate::hands::lease::disarm_if_idle(home);
+            Ok(Some((
+                space.clone(),
+                format!(
+                    "The owner said no to your Hands lease for {}. Do not act in that app.",
+                    target.display_name()
+                ),
+            )))
+        }
         (
             OwnerAsk::Step {
                 space,
@@ -347,6 +350,7 @@ pub(crate) fn answer_hands_card(
                 && let Some((space, _, app)) = hands_card_target(ask)
             {
                 let space = space.to_string();
+                let is_lease = matches!(ask, OwnerAsk::Lease { hands: Some(_), .. });
                 let _ = sessions.queue.answer_owner(|i| i.id == id);
                 let _ = sessions.memory_line(
                     &space,
@@ -354,6 +358,9 @@ pub(crate) fn answer_hands_card(
                         "Access to {app} is no longer allowed, so your pending Hands request was closed."
                     ),
                 );
+                if is_lease {
+                    crate::hands::lease::disarm_if_idle(&home);
+                }
             }
             return Err(err);
         }
@@ -384,6 +391,7 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
         Ok(gone) => gone,
         Err(e) => return eprintln!("hands step: expired cards not dropped: {e}"),
     };
+    let mut expired_lease = false;
     for item in gone {
         let Some(ask) = item.owner.as_ref() else {
             continue;
@@ -405,16 +413,22 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
                 space,
                 hands: Some(target),
                 ..
-            } => (
-                space.as_str(),
-                format!(
-                    "The owner did not answer your Hands lease for {} within 30 minutes: it counts as No.",
-                    target.display_name()
-                ),
-            ),
+            } => {
+                expired_lease = true;
+                (
+                    space.as_str(),
+                    format!(
+                        "The owner did not answer your Hands lease for {} within 30 minutes: it counts as No.",
+                        target.display_name()
+                    ),
+                )
+            }
             _ => continue,
         };
         let _ = sessions.memory_line(space, said);
+    }
+    if expired_lease {
+        crate::hands::lease::disarm_if_idle(sessions.home());
     }
 }
 

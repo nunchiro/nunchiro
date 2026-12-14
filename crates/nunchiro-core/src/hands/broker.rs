@@ -80,9 +80,6 @@ pub fn process_start_stamp(pid: i32) -> Option<(u64, u64)> {
 }
 
 fn is_mutating_queued_job(job: &HandsJob) -> bool {
-    if crate::outbox::is_helper_op(&job.op) {
-        return true;
-    }
     if job.op != "hands_verb" {
         return false;
     }
@@ -105,12 +102,15 @@ struct State {
     polled: Option<Instant>,
     saw_helper: bool,
     kill_switch_exit_pending: Option<Instant>,
+    kill_switch_exit_target: Option<HelperProcIdentity>,
     kill_switch_disarm_pending: bool,
     witness_evict_bundles: VecDeque<String>,
     helper_proc: Option<HelperProcIdentity>,
     helper_version: Option<String>,
     helper_protocol_version: u32,
     granted_apps: Vec<String>,
+    #[cfg(test)]
+    active_pollers: usize,
 }
 
 #[derive(Default)]
@@ -138,6 +138,7 @@ fn reap_stale(s: &mut State, now: Instant) {
         && now.saturating_duration_since(at) >= KILL_SWITCH_EXIT_TTL
     {
         s.kill_switch_exit_pending = None;
+        s.kill_switch_exit_target = None;
     }
 }
 
@@ -207,16 +208,34 @@ impl Broker {
 
     /// Records the verified helper process `(pid, start_stamp)` on `HelperNext` so a core-initiated
     /// kill-switch can preempt it with `SIGTERM` after re-verifying its start timestamp.
+    /// If a genuinely new `HelperProcIdentity` (different pid or start timestamp) attaches, clears
+    /// any stale `kill_switch_exit_pending` left over from a previous dead helper.
     pub fn record_helper_pid(&self, pid: i32) {
         let Some((start_sec, start_usec)) = process_start_stamp(pid) else {
             return;
         };
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.helper_proc = Some(HelperProcIdentity {
+        let incoming = HelperProcIdentity {
             pid,
             start_sec,
             start_usec,
-        });
+        };
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let is_new_proc = s
+            .kill_switch_exit_target
+            .is_some_and(|prev| prev != incoming)
+            || s.helper_proc.is_some_and(|prev| prev != incoming);
+        if is_new_proc {
+            s.kill_switch_exit_pending = None;
+            s.kill_switch_exit_target = None;
+        }
+        s.helper_proc = Some(incoming);
+    }
+
+    /// Cancels any stale pending `kill_switch_disarm` so a queued disarm can never preempt an
+    /// incoming `kill_switch_arm`.
+    pub fn cancel_pending_disarm(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.kill_switch_disarm_pending = false;
     }
 
     /// Signals an attached helper to disarm its global hotkey cleanly (e.g. when the last lease ends).
@@ -319,8 +338,10 @@ impl Broker {
         if from_helper {
             s.polled = None;
             s.kill_switch_exit_pending = None;
+            s.kill_switch_exit_target = None;
         } else if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
             s.kill_switch_exit_pending = Some(now);
+            s.kill_switch_exit_target = target_proc;
         }
         self.wake.notify_all();
         drop(s);
@@ -330,8 +351,13 @@ impl Broker {
             && proc.pid != std::process::id() as i32
             && process_start_stamp(proc.pid) == Some((proc.start_sec, proc.start_usec))
         {
-            unsafe {
-                libc::kill(proc.pid, libc::SIGTERM);
+            let rc = unsafe { libc::kill(proc.pid, libc::SIGTERM) };
+            if rc == 0 {
+                let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if s.helper_proc.is_none() {
+                    s.polled = None;
+                    s.helper_proc = None;
+                }
             }
         }
         (in_flight_aborted, queued_dropped)
@@ -359,7 +385,22 @@ impl Broker {
         control_only: bool,
         wait: Duration,
     ) -> Option<HandsJob> {
+        #[cfg(test)]
+        let _poller_guard = {
+            struct PollerGuard<'a>(&'a Broker);
+            impl Drop for PollerGuard<'_> {
+                fn drop(&mut self) {
+                    let mut st = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.active_pollers = st.active_pollers.saturating_sub(1);
+                }
+            }
+            PollerGuard(self)
+        };
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        {
+            s.active_pollers = s.active_pollers.saturating_add(1);
+        }
         let now = Instant::now();
         reap_stale(&mut s, now);
         let poller_proto = protocol_version.unwrap_or(1);
@@ -378,6 +419,7 @@ impl Broker {
             let check_now = Instant::now();
             reap_stale(&mut s, check_now);
             if s.kill_switch_exit_pending.take().is_some() {
+                s.kill_switch_exit_target = None;
                 s.polled = None;
                 return Some(HandsJob {
                     id: 0,
@@ -431,6 +473,28 @@ impl Broker {
         }
     }
 
+    /// Deterministically waits until at least `min_pollers` threads are blocked inside `next_with_options`.
+    #[cfg(test)]
+    pub fn wait_for_poller_for_test(&self, min_pollers: usize, wait: Duration) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (s, _) = self
+            .wake
+            .wait_timeout_while(s, wait, |st| st.active_pollers < min_pollers)
+            .unwrap_or_else(|e| e.into_inner());
+        s.active_pollers >= min_pollers
+    }
+
+    /// Deterministically waits until at least `min_jobs` jobs are waiting in `queue`.
+    #[cfg(test)]
+    pub fn wait_for_queued_job_for_test(&self, min_jobs: usize, wait: Duration) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (s, _) = self
+            .wake
+            .wait_timeout_while(s, wait, |st| st.queue.len() < min_jobs)
+            .unwrap_or_else(|e| e.into_inner());
+        s.queue.len() >= min_jobs
+    }
+
     /// Helper completion report for job `id`.
     pub fn done(&self, id: u64, result: Result<Value, String>) -> Result<(), String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -482,6 +546,10 @@ impl Broker {
                 false,
                 Err(HandsRefusalCode::EffectBlocked.format("Nunchiro Hands queue is busy")),
             );
+        }
+        if op == "kill_switch_arm" {
+            // Atomically cancel any stale pending disarm so it can never preempt this incoming arm.
+            s.kill_switch_disarm_pending = false;
         }
         s.next_id += 1;
         let id = s.next_id;

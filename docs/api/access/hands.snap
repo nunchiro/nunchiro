@@ -29,4 +29,5 @@ ShortcutRevoke | owner=any agent=deny token=never home_lock=deny browser=deny pe
 Status | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 TccCheck | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Verb | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+WitnessPick | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 WitnessShot | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false

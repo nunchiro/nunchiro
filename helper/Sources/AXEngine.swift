@@ -273,6 +273,95 @@ final class AXEngine: @unchecked Sendable {
         return data.count + 1 <= CoreClient.maxFrameBytes
     }
 
+    /// Executes an owner-consented `witness_pick` job (presents streamless `SCContentSharingPicker`
+    /// ONLY when `allow_picker == true`, verifies live code-signed app + macOS 15.2+ window identity,
+    /// caches the `SCContentFilter` for the active lease, and captures a still PNG).
+    func executeWitnessPick(args: [String: Any]) async throws -> [String: Any] {
+        guard args["allow_picker"] as? Bool == true else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "detail": "window sharing picker requires explicit owner consent",
+            ]
+        }
+        let prep: [String: Any] = try await withCheckedThrowingContinuation { cont in
+            workerQueue.async {
+                do {
+                    if let handoff = self.preflightActiveDisplay() {
+                        cont.resume(returning: [
+                            "handoff": true,
+                            "reason": "pixel_witness_unavailable",
+                            "detail": handoff["detail"] ?? "No active display detected.",
+                        ])
+                        return
+                    }
+                    let spec = try self.parseTargetSpec(args: args)
+                    let proc = try HandsPolicy.findAndVerifyApp(
+                        bundleId: spec.bundleId,
+                        expectedTeamId: spec.teamId,
+                        electronHint: spec.electron,
+                        allowBrowser: spec.allowBrowser
+                    )
+                    cont.resume(returning: [
+                        "bundle_id": proc.bundleId,
+                        "pid": Int32(proc.pid),
+                    ])
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        if prep["handoff"] as? Bool == true {
+            return prep
+        }
+        guard let bundleId = prep["bundle_id"] as? String,
+              let pidVal = prep["pid"] as? Int32
+        else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "detail": "unable to verify target app process",
+            ]
+        }
+        let expectedWindowID: CGWindowID?
+        if let wid = args["window_id"] as? UInt32 {
+            expectedWindowID = CGWindowID(wid)
+        } else if let wid = args["window_id"] as? Int, wid > 0, wid <= Int(UInt32.max) {
+            expectedWindowID = CGWindowID(UInt32(wid))
+        } else {
+            expectedWindowID = nil
+        }
+        let picked = await MainActor.run {
+            Task {
+                await WitnessCapture.shared.pickAndCaptureWindowPNG(
+                    bundleId: bundleId,
+                    expectedPid: pid_t(pidVal),
+                    expectedWindowID: expectedWindowID
+                )
+            }
+        }.value
+        switch picked {
+        case let .captured(pngData, sha, w, h, wid, winTitle):
+            return [
+                "ok": true,
+                "bundle_id": bundleId,
+                "window_id": UInt32(wid),
+                "window": winTitle,
+                "window_title": winTitle,
+                "png_b64": pngData.base64EncodedString(),
+                "png_sha256": sha,
+                "width": w,
+                "height": h,
+            ]
+        case let .unavailable(reason, detail):
+            return [
+                "handoff": true,
+                "reason": reason,
+                "detail": detail,
+            ]
+        }
+    }
+
     private func executeScreenshot(args: [String: Any], verbObj: [String: Any]) async throws -> [String: Any] {
         let windowQuery = verbObj["window"] as? String ?? ""
         let allowPicker = args["allow_picker"] as? Bool ?? false
@@ -1275,20 +1364,22 @@ final class AXEngine: @unchecked Sendable {
         if isKilled {
             return ["handoff": true, "reason": "may_have_run"]
         }
+        // Record the process key BEFORE mutating AXManualAccessibility so a kill-switch firing
+        // mid-call still restores it; roll back immediately if the AX attribute write fails.
+        manualAXLock.withLock { _ = enabledManualAX.insert(key) }
         let err = AXUIElementSetAttributeValue(
             appElement,
             "AXManualAccessibility" as CFString,
             kCFBooleanTrue
         )
-        if err == .success {
-            manualAXLock.withLock { _ = enabledManualAX.insert(key) }
-            if waitForTree {
-                for _ in 0..<electronPopulateMaxAttempts {
-                    if hasPopulatedElectronTree(appElement, expectedPid: proc.pid) {
-                        break
-                    }
-                    Thread.sleep(forTimeInterval: electronPopulatePollInterval)
+        if err != .success {
+            manualAXLock.withLock { _ = enabledManualAX.remove(key) }
+        } else if waitForTree {
+            for _ in 0..<electronPopulateMaxAttempts {
+                if isKilled || hasPopulatedElectronTree(appElement, expectedPid: proc.pid) {
+                    break
                 }
+                Thread.sleep(forTimeInterval: electronPopulatePollInterval)
             }
         }
         return nil

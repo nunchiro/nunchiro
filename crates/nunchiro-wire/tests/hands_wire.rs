@@ -72,6 +72,7 @@ export type HandsReq =
       readonly granted_apps: readonly string[];
       readonly protocol_version?: number | null;
       readonly kill_switch_ready?: boolean | null;
+      readonly control_only?: boolean;
     }}
   | {{
       readonly op: 'hands_done';
@@ -160,6 +161,11 @@ export type HandsReq =
   | {{
       readonly op: 'hands_witness_shot';
       readonly sha: string;
+    }}
+  | {{
+      readonly op: 'hands_witness_pick';
+      readonly bundle_id: string;
+      readonly window_id?: number | null;
     }};
 
 export type KnownHandsReplyType =
@@ -178,7 +184,8 @@ export type KnownHandsReplyType =
   | 'hands_lease_list'
   | 'hands_pane_state'
   | 'hands_kill_switch'
-  | 'hands_witness_shot';
+  | 'hands_witness_shot'
+  | 'hands_witness_pick';
 
 export type KnownHandsReply =
   | {{
@@ -264,6 +271,16 @@ export type KnownHandsReply =
       readonly type: 'hands_witness_shot';
       readonly png_b64: string;
       readonly content_type: string;
+    }}
+  | {{
+      readonly type: 'hands_witness_pick';
+      readonly bundle_id: string;
+      readonly window_title: string;
+      readonly png_sha256: string;
+      readonly png_b64: string;
+      readonly content_type: string;
+      readonly width: number;
+      readonly height: number;
     }};
 
 declare const unknownHandsReplyType: unique symbol;
@@ -391,6 +408,14 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReq::KillSwitch { reason: None },
         HandsReq::WitnessShot {
             sha: "a".repeat(64),
+        },
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: Some(42),
+        },
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
         },
     ];
     for req in &reqs {
@@ -548,6 +573,15 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReply::WitnessShot {
             png_b64: "iVBORw0KGgo=".into(),
             content_type: "image/png".into(),
+        },
+        HandsReply::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "Draft.txt".into(),
+            png_sha256: "a".repeat(64),
+            png_b64: "iVBORw0KGgo=".into(),
+            content_type: "image/png".into(),
+            width: 800,
+            height: 600,
         },
     ];
     for reply in &replies {
@@ -743,6 +777,7 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         "hands_pane_state",
         "hands_kill_switch",
         "hands_witness_shot",
+        "hands_witness_pick",
     ] {
         let spoof = HandsReply::Unknown(UnknownVariant {
             kind: known_kind.into(),
@@ -918,6 +953,13 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 sha: "a".repeat(64),
             },
         ),
+        (
+            "WitnessPick",
+            HandsReq::WitnessPick {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+        ),
     ]
 }
 
@@ -989,11 +1031,25 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         HandsReq::WitnessShot {
             sha: "a".repeat(64),
         },
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
     ] {
         let row = req.access();
         assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");
         assert_eq!(row.home_locked, HomeLockedAccess::Deny, "{req:?}");
     }
+
+    assert_eq!(
+        HandsReq::WitnessPick {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        }
+        .access()
+        .owner,
+        OwnerAccess::WindowOnly
+    );
 
     assert_eq!(
         HandsReq::HelperNext {

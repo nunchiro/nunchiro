@@ -255,6 +255,14 @@ pub fn latest(home: &Path, now_ms: u64) -> Option<LatestWitness> {
     st.latest.clone()
 }
 
+/// Clears `latest` witness metadata so a stale PNG never reappears after a
+/// `pixel_witness_unavailable` handoff (preserves existing Step-card PNG files until expiry/revoke).
+pub fn clear_latest(home: &Path) {
+    let arc = store(home);
+    let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
+    st.latest = None;
+}
+
 /// Evicts all witness PNGs belonging to `bundle_id` (called on `AppRevoke` or targeted `LeaseRevoke`).
 pub fn clear_bundle(home: &Path, bundle_id: &str) {
     let needle = bundle_id.trim();

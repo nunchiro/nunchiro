@@ -68,6 +68,7 @@ impl OutboxBridge for NoopOutbox {
 fn owner_caller() -> HandsCaller {
     HandsCaller {
         owner: true,
+        owner_window: false,
         under_holder: false,
         core_under_holder: false,
         session_id: None,
@@ -83,6 +84,7 @@ fn owner_caller() -> HandsCaller {
 fn session_caller(hands: bool) -> HandsCaller {
     HandsCaller {
         owner: false,
+        owner_window: false,
         under_holder: false,
         core_under_holder: false,
         session_id: Some("sess-1".into()),

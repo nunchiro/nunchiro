@@ -39,6 +39,7 @@ pub enum Channel {
 #[derive(Debug, Clone)]
 pub struct HandsCaller {
     pub owner: bool,
+    pub owner_window: bool,
     pub under_holder: bool,
     pub core_under_holder: bool,
     pub session_id: Option<String>,
@@ -755,8 +756,146 @@ fn handle_verb_or_allowlist(
                 content_type: "image/png".into(),
             })
         }
+        HandsReq::WitnessPick {
+            bundle_id,
+            window_id,
+        } => handle_witness_pick(home, caller, bundle_id, window_id),
         _ => Err(HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),
     }
+}
+
+fn handle_witness_pick(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: String,
+    window_id: Option<u32>,
+) -> Result<HandsReply, String> {
+    check_owner_not_under_holder(caller)?;
+    if !caller.owner_window {
+        return Err(HandsRefusalCode::PermissionDenied
+            .format("hands_witness_pick is only allowed from the owner window"));
+    }
+    lease::refresh_kill_switch_from_broker(home);
+    let (permit, allow_browser) = verbs::mint_target_permit(home, &bundle_id)?;
+    let verified_bundle = permit.bundle_id().to_string();
+    let verified_team = permit.team_id().to_string();
+    let electron = permit.electron();
+    drop(permit);
+    let now_ms = crate::queue::now_ms();
+    if !lease::for_home(home).has_any_lease_for_bundle(&verified_bundle, now_ms) {
+        return Err(HandsRefusalCode::AppDenied
+            .format("hands_witness_pick requires an active Hands lease for this app"));
+    }
+    let broker = broker::for_home(home);
+    if !broker.status().available {
+        stage::ensure_helper_running(home);
+    }
+    let mut payload = json!({
+        "expected_bundle_id": verified_bundle,
+        "expected_team_id": verified_team,
+        "electron": electron,
+        "allow_browser": allow_browser,
+        "allow_picker": true,
+    });
+    if let Some(wid) = window_id {
+        payload["window_id"] = json!(wid);
+    }
+    let data = broker.run_with_min_protocol(
+        "witness_pick",
+        payload,
+        HANDS_PROTOCOL_VERSION,
+        broker::BRIDGE_WAIT,
+    )?;
+    store_picked_witness(home, &verified_bundle, &data)
+}
+
+fn store_picked_witness(
+    home: &Path,
+    verified_bundle: &str,
+    data: &Value,
+) -> Result<HandsReply, String> {
+    if data.get("handoff").and_then(Value::as_bool) == Some(true) {
+        witness::clear_latest(home);
+        let detail = data
+            .get("detail")
+            .and_then(Value::as_str)
+            .unwrap_or("pixel_witness_unavailable");
+        log::for_home(home).record(log::NewStepLog {
+            ts_ms: crate::queue::now_ms(),
+            session_id: None,
+            bundle_id: verified_bundle.to_string(),
+            verb: "witness_pick".into(),
+            status: log::StepLogStatus::Handoff,
+            summary: format!("handoff: pixel_witness_unavailable ({detail})"),
+            ring_png_id: None,
+            ring: None,
+        });
+        return Err(
+            HandsRefusalCode::Handoff.format(&format!("pixel_witness_unavailable: {detail}"))
+        );
+    }
+    let finish_ms = crate::queue::now_ms();
+    if !lease::for_home(home).has_any_lease_for_bundle(verified_bundle, finish_ms) {
+        broker::for_home(home).request_witness_evict(verified_bundle);
+        return Err(
+            HandsRefusalCode::AppDenied.format("Hands lease ended while window picker was open")
+        );
+    }
+    let png_b64 = data
+        .get("png_b64")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            witness::clear_latest(home);
+            HandsRefusalCode::Handoff.format("pixel_witness_unavailable: helper returned no PNG")
+        })?;
+    let claimed_sha = data
+        .get("png_sha256")
+        .and_then(Value::as_str)
+        .or_else(|| data.get("sha256").and_then(Value::as_str));
+    let window_title = data
+        .get("window_title")
+        .or_else(|| data.get("window"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let width = data.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let height = data.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let stored = witness::store_png_b64(
+        home,
+        png_b64,
+        claimed_sha,
+        verified_bundle,
+        &window_title,
+        width,
+        height,
+        None,
+        finish_ms,
+    )
+    .map_err(|e| {
+        witness::clear_latest(home);
+        HandsRefusalCode::Handoff.format(&format!("pixel_witness_unavailable: {e}"))
+    })?;
+    let verified_b64 = witness::read_png_b64(home, &stored.png_sha256, finish_ms)?;
+    log::for_home(home).record(log::NewStepLog {
+        ts_ms: finish_ms,
+        session_id: None,
+        bundle_id: stored.bundle_id.clone(),
+        verb: "witness_pick".into(),
+        status: log::StepLogStatus::Ok,
+        summary: format!("witness_pick {}", stored.window_title),
+        ring_png_id: Some(stored.png_sha256.clone()),
+        ring: None,
+    });
+    Ok(HandsReply::WitnessPick {
+        bundle_id: stored.bundle_id,
+        window_title: stored.window_title,
+        png_sha256: stored.png_sha256,
+        png_b64: verified_b64,
+        content_type: "image/png".into(),
+        width: stored.width,
+        height: stored.height,
+    })
 }
 
 fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
@@ -804,16 +943,17 @@ fn handle_kill_switch(
         check_owner_not_under_holder(caller)?;
     }
     let from_helper = caller.peer_sig_ok;
+    // Preempt helper jobs + SIGTERM FIRST before acquiring the Sessions registry lock.
+    let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     let leases = lease::for_home(home);
     let leases_ended = leases.revoke(None).len() as u32;
     leases.disarm_kill_switch();
     step::revoke_all(home);
-    let cards_retired = outbox.retire_all_hands_cards("kill_switch");
-    let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
-    let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
     witness::clear_all(home);
     let step_log = log::for_home(home);
     step_log.clear_all();
+    let cards_retired = outbox.retire_all_hands_cards("kill_switch");
+    let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
     let why = reason
         .as_deref()
         .map(str::trim)
@@ -912,19 +1052,20 @@ fn handle_helper_next(
     if let Some(pid) = caller.peer_pid {
         broker.record_helper_pid(pid);
     }
-    // HelperNext MUST NEVER flip kill_switch_ready false -> true; any unarmed poll disarms
-    // fail-closed, bumps arm_epoch, revokes active leases + approvals, and aborts queued mutating jobs.
+    // HelperNext MUST NEVER flip kill_switch_ready false -> true. On an unarmed poll, ONLY a real
+    // armed/leased -> unarmed transition bumps arm_epoch, revokes StepBook, and retires Hands cards.
+    // Idle unarmed polls with 0 leases never wipe pending 30-min cards or sabotage kill_switch_arm.
     if !kill_switch_ready.unwrap_or(false) {
         let leases = lease::for_home(home);
-        leases.disarm_kill_switch();
-        let revoked = leases.revoke(None);
-        step::revoke_all(home);
-        let _ = outbox.retire_all_hands_cards("kill_switch");
-        let _ = broker.abort_queued_mutating_jobs();
-        if !revoked.is_empty() {
-            witness::clear_all(home);
-            log::for_home(home).clear_all();
+        if let Some(revoked) = leases.handle_passive_unarmed_poll() {
+            step::revoke_all(home);
+            let _ = outbox.retire_all_hands_cards("kill_switch");
+            if !revoked.is_empty() {
+                witness::clear_all(home);
+                log::for_home(home).clear_all();
+            }
         }
+        let _ = broker.abort_queued_mutating_jobs();
     }
     let wait = if control_only {
         broker::CONTROL_POLL_WAIT

@@ -371,12 +371,15 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private static let maxConsecutiveArmedPollFailures = 10
+
     private func pollLoop(
         homePath: String,
         socketPath: String,
         tokenPath: String,
         idleSeconds: Double
     ) async {
+        var consecutivePollFailures = 0
         while true {
             let killSwitchReady = await MainActor.run { KillSwitch.shared.isArmed }
             // Never idle-exit while the global kill-switch is armed for an active lease.
@@ -388,6 +391,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 try Self.verifySecureHomeDirectory(homePath)
                 token = try Self.readSecureToken(at: tokenPath)
             } catch {
+                consecutivePollFailures += 1
+                if killSwitchReady && consecutivePollFailures >= Self.maxConsecutiveArmedPollFailures {
+                    Self.logError("core unreachable for \(consecutivePollFailures) consecutive polls while armed; disarming and exiting")
+                    return
+                }
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 continue
             }
@@ -401,6 +409,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             ]
             do {
                 let reply = try client.send(request: pollReq, timeoutSeconds: 15)
+                consecutivePollFailures = 0
                 if let job = reply["job"] as? [String: Any],
                    let id = job["id"] as? UInt64 ?? (job["id"] as? Int).map({ UInt64($0) }),
                    let op = job["op"] as? String {
@@ -439,7 +448,12 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                     lastActivity = Date()
                 }
             } catch {
+                consecutivePollFailures += 1
                 Self.logError("poll failed: \(error.localizedDescription)")
+                if killSwitchReady && consecutivePollFailures >= Self.maxConsecutiveArmedPollFailures {
+                    Self.logError("core unreachable for \(consecutivePollFailures) consecutive polls while armed; disarming and exiting")
+                    return
+                }
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
@@ -473,6 +487,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try ShortcutsBridge.run(args: args)
             case "hands_verb":
                 result = try await AXEngine.shared.execute(args: args)
+            case "witness_pick":
+                result = try await AXEngine.shared.executeWitnessPick(args: args)
             case "kill_switch_arm":
                 let armed = await MainActor.run { KillSwitch.shared.arm() }
                 var out: [String: Any] = [

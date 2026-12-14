@@ -210,6 +210,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const [state, setState] = useState<HandsPaneStateReply | null>(null);
   const [tab, setTab] = useState<'log' | 'outline'>('log');
   const [stopping, setStopping] = useState(false);
+  const [pickingBundle, setPickingBundle] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [nowMs, setNowMs] = useState(Date.now);
   const reqSeq = useRef(0);
@@ -269,15 +270,31 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     }
   };
 
+  const onWitnessPick = async (bundleId: string) => {
+    setPickingBundle(bundleId);
+    setError('');
+    try {
+      await sendHands(core, 'hands_witness_pick', { bundle_id: bundleId });
+      await refresh();
+    } catch (e) {
+      setError(rawError(e));
+      await refresh();
+    } finally {
+      if (mounted.current) {
+        setPickingBundle(null);
+      }
+    }
+  };
+
   const hotkey = state?.hotkey || '⌃⌥⌘.';
   const logEntries = [...(state?.log ?? [])].reverse();
   const outlineNodes = state?.ax_outline?.nodes ?? [];
-  const latestLog = logEntries[0];
   const latestWitness = state?.latest_witness;
-  const lastHandoffUnavailable = Boolean(
-    latestLog?.status === 'handoff' &&
-      latestLog.summary.includes('pixel_witness_unavailable') &&
-      (!latestWitness || latestLog.ts_ms >= latestWitness.ts_ms),
+  const lastHandoffUnavailable = logEntries.some(
+    (entry) =>
+      entry.status === 'handoff' &&
+      entry.summary.includes('pixel_witness_unavailable') &&
+      (!latestWitness || entry.ts_ms >= latestWitness.ts_ms),
   );
 
   return (
@@ -333,6 +350,16 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
                     {formatCountdown(lease.expires_at_ms, nowMs)}
                   </span>
                   <span data-lease-ops>{t('hands.pane.opsLeft', { n: lease.ops_left })}</span>
+                  <button
+                    type="button"
+                    className="hp-pick"
+                    data-act="witness-pick"
+                    data-bundle-id={lease.bundle_id}
+                    disabled={pickingBundle !== null || !state?.available}
+                    onClick={() => void onWitnessPick(lease.bundle_id)}
+                  >
+                    {pickingBundle === lease.bundle_id ? t('hands.pane.pickingWindow') : t('hands.pane.pickWindow')}
+                  </button>
                 </span>
               </div>
             ))}

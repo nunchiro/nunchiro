@@ -32,6 +32,11 @@ enum WitnessCaptureOutcome {
     case unavailable(reason: String, detail: String)
 }
 
+enum WitnessPickOutcome {
+    case captured(pngData: Data, sha256: String, width: Int, height: Int, windowID: CGWindowID, windowTitle: String)
+    case unavailable(reason: String, detail: String)
+}
+
 /// Streamless on-demand PNG witness capture using `SCContentSharingPicker` (`stream: nil`) ->
 /// `SCContentFilter` -> `SCScreenshotManager.captureImage`.
 ///
@@ -160,8 +165,104 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
             else {
                 return false
             }
+            return true
+        } else {
+            // Fail closed on macOS < 15.2 where `SCContentFilter.includedWindows` is unavailable;
+            // never accept a size-only match without OS-verified (bundleId, CGWindowID) identity.
+            return false
         }
-        return true
+    }
+
+    /// Owner-consented streamless picker flow: presents `SCContentSharingPicker` (ZERO `SCStream`),
+    /// strictly verifies OS window identity (`includedWindows` on macOS 15.2+; fails closed on older
+    /// macOS), caches the filter for `(bundleId, windowID)` for the active lease lifetime, and
+    /// captures an on-demand PNG via `SCScreenshotManager.captureImage`.
+    func pickAndCaptureWindowPNG(
+        bundleId: String,
+        expectedPid: pid_t,
+        expectedWindowID: CGWindowID?
+    ) async -> WitnessPickOutcome {
+        var displayCount: UInt32 = 0
+        let dispErr = CGGetActiveDisplayList(0, nil, &displayCount)
+        if dispErr != .success || displayCount == 0 {
+            return .unavailable(
+                reason: "pixel_witness_unavailable",
+                detail: "no active display detected (headless Mac)"
+            )
+        }
+        guard #available(macOS 15.2, *) else {
+            return .unavailable(
+                reason: "pixel_witness_unavailable",
+                detail: "macOS 15.2 or newer is required to verify SCContentFilter window identity"
+            )
+        }
+        if let targetWid = expectedWindowID, targetWid == kCGNullWindowID {
+            return .unavailable(
+                reason: "pixel_witness_unavailable",
+                detail: "invalid target window_id"
+            )
+        }
+        let pickerOutcome = await presentStreamlessPicker()
+        switch pickerOutcome {
+        case .selected(let filter):
+            let rect = filter.contentRect
+            guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0 else {
+                return .unavailable(
+                    reason: "pixel_witness_unavailable",
+                    detail: "selected window filter reported empty bounds"
+                )
+            }
+            let windows = filter.includedWindows
+            guard windows.count == 1, let win = windows.first, win.windowID != kCGNullWindowID else {
+                return .unavailable(
+                    reason: "pixel_witness_unavailable",
+                    detail: "selected content filter must target exactly one window"
+                )
+            }
+            guard let ownerApp = win.owningApplication,
+                  !ownerApp.bundleIdentifier.isEmpty,
+                  HandsPolicy.asciiEqualIgnoreCase(ownerApp.bundleIdentifier, bundleId),
+                  ownerApp.processID == expectedPid
+            else {
+                return .unavailable(
+                    reason: "pixel_witness_unavailable",
+                    detail: "selected window does not belong to the leased target app"
+                )
+            }
+            if let targetWid = expectedWindowID, win.windowID != targetWid {
+                return .unavailable(
+                    reason: "pixel_witness_unavailable",
+                    detail: "selected window did not match requested window_id"
+                )
+            }
+            let exactKey = Self.filterKey(bundleId: bundleId, windowID: win.windowID)
+            filtersByKey[exactKey] = filter
+            let shot = await capturePNG(filter: filter)
+            switch shot {
+            case let .captured(pngData, sha256, width, height):
+                return .captured(
+                    pngData: pngData,
+                    sha256: sha256,
+                    width: width,
+                    height: height,
+                    windowID: win.windowID,
+                    windowTitle: win.title ?? ""
+                )
+            case let .unavailable(reason, detail):
+                filtersByKey.removeValue(forKey: exactKey)
+                return .unavailable(reason: reason, detail: detail)
+            }
+        case .cancelled:
+            return .unavailable(
+                reason: "pixel_witness_unavailable",
+                detail: "owner cancelled window sharing picker"
+            )
+        case .failed(let msg):
+            return .unavailable(
+                reason: "pixel_witness_unavailable",
+                detail: msg
+            )
+        }
     }
 
     /// Captures one single-window PNG on demand via a strictly window-bound cached `SCContentFilter`

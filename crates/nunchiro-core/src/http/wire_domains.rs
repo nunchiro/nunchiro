@@ -102,7 +102,8 @@ pub(crate) fn try_handle_window_frame(
             let response: WireResponse<HandsReply> = match frame.request {
                 req @ (HandsReq::PaneState
                 | HandsReq::KillSwitch { .. }
-                | HandsReq::WitnessShot { .. }) => authorize(req, CallerClass::OwnerWindow)
+                | HandsReq::WitnessShot { .. }
+                | HandsReq::WitnessPick { .. }) => authorize(req, CallerClass::OwnerWindow)
                     .map_err(|e| e.to_string())
                     .and_then(|authed| {
                         crate::server::hands::handle_owner_window_hands(
@@ -112,7 +113,7 @@ pub(crate) fn try_handle_window_frame(
                         )
                     }),
                 _ => Err(nunchiro_wire::HandsRefusalCode::PermissionDenied.format(
-                    "owner window websocket only allows hands_pane_state, hands_kill_switch, and hands_witness_shot",
+                    "owner window websocket only allows hands_pane_state, hands_kill_switch, hands_witness_shot, and hands_witness_pick",
                 )),
             };
             Some(serde_json::json!({ "id": frame.id, "response": response }))

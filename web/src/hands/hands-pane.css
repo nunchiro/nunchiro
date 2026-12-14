@@ -175,6 +175,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-8);
+  flex-wrap: wrap;
   padding: var(--sp-8);
   border: 1px solid var(--line);
   border-radius: var(--r-8);
@@ -200,6 +201,35 @@
   font-size: var(--fs-kbd);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+
+.hp-pick {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+  padding: 0 var(--btn-pad-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--btn-r);
+  background: var(--tint-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-kbd);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hp-pick:hover:not(:disabled) {
+  background: var(--tint-2);
+}
+
+.hp-pick:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.hp-pick:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .hp-clock {

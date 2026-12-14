@@ -14,6 +14,8 @@ declare module '../index' {
     'hands.pane.leasesHeading': true;
     'hands.pane.noLeases': true;
     'hands.pane.opsLeft': true;
+    'hands.pane.pickWindow': true;
+    'hands.pane.pickingWindow': true;
     'hands.pane.witnessHeading': true;
     'hands.pane.witnessEmpty': true;
     'hands.pane.witnessHandoff': true;
@@ -43,6 +45,8 @@ export const en = {
   'hands.pane.leasesHeading': 'Active leases',
   'hands.pane.noLeases': 'No active app leases.',
   'hands.pane.opsLeft': '{n} ops left',
+  'hands.pane.pickWindow': 'Pick window',
+  'hands.pane.pickingWindow': 'Picking…',
   'hands.pane.witnessHeading': 'Target witness',
   'hands.pane.witnessEmpty': 'No window screenshot captured yet.',
   'hands.pane.witnessHandoff': 'Pixel witness unavailable: handed off to you.',
@@ -71,6 +75,8 @@ export const ko = {
   'hands.pane.leasesHeading': '활성 리스',
   'hands.pane.noLeases': '활성 앱 리스가 없습니다.',
   'hands.pane.opsLeft': '{n}회 남음',
+  'hands.pane.pickWindow': '창 선택',
+  'hands.pane.pickingWindow': '선택 중…',
   'hands.pane.witnessHeading': '대상 화면 증빙',
   'hands.pane.witnessEmpty': '아직 캡처된 창 스크린샷이 없습니다.',
   'hands.pane.witnessHandoff': '화면 증빙을 사용할 수 없어 직접 처리로 넘겼습니다.',
@@ -99,6 +105,8 @@ export const ja = {
   'hands.pane.leasesHeading': '有効なリース',
   'hands.pane.noLeases': '有効なアプリリースはありません。',
   'hands.pane.opsLeft': '残り {n} 回',
+  'hands.pane.pickWindow': 'ウィンドウ選択',
+  'hands.pane.pickingWindow': '選択中…',
   'hands.pane.witnessHeading': '対象ウィンドウ証跡',
   'hands.pane.witnessEmpty': 'ウィンドウのスクリーンショットはまだありません。',
   'hands.pane.witnessHandoff': '画面証跡を取得できないため手動操作に引き継ぎました。',
@@ -127,6 +135,8 @@ export const zhHans = {
   'hands.pane.leasesHeading': '当前租约',
   'hands.pane.noLeases': '暂无生效的应用租约。',
   'hands.pane.opsLeft': '剩余 {n} 次操作',
+  'hands.pane.pickWindow': '选择窗口',
+  'hands.pane.pickingWindow': '选择中…',
   'hands.pane.witnessHeading': '目标画面凭证',
   'hands.pane.witnessEmpty': '尚未捕获窗口截图。',
   'hands.pane.witnessHandoff': '无法获取画面凭证，已移交给你处理。',
@@ -155,6 +165,8 @@ export const zhHant = {
   'hands.pane.leasesHeading': '有效租約',
   'hands.pane.noLeases': '目前沒有生效的應用程式租約。',
   'hands.pane.opsLeft': '剩餘 {n} 次操作',
+  'hands.pane.pickWindow': '選擇視窗',
+  'hands.pane.pickingWindow': '選擇中…',
   'hands.pane.witnessHeading': '目標畫面憑證',
   'hands.pane.witnessEmpty': '尚未擷取視窗截圖。',
   'hands.pane.witnessHandoff': '無法取得畫面憑證，已移交給你處理。',
@@ -183,6 +195,8 @@ export const es = {
   'hands.pane.leasesHeading': 'Permisos activos',
   'hands.pane.noLeases': 'No hay permisos activos.',
   'hands.pane.opsLeft': '{n} acciones restantes',
+  'hands.pane.pickWindow': 'Elegir ventana',
+  'hands.pane.pickingWindow': 'Eligiendo…',
   'hands.pane.witnessHeading': 'Testigo de ventana',
   'hands.pane.witnessEmpty': 'Aún no se ha capturado ninguna ventana.',
   'hands.pane.witnessHandoff': 'Testigo visual no disponible: entregado a tu control.',
@@ -211,6 +225,8 @@ export const fr = {
   'hands.pane.leasesHeading': 'Autorisations actives',
   'hands.pane.noLeases': 'Aucune autorisation active.',
   'hands.pane.opsLeft': '{n} actions restantes',
+  'hands.pane.pickWindow': 'Choisir fenêtre',
+  'hands.pane.pickingWindow': 'Sélection…',
   'hands.pane.witnessHeading': 'Témoin de fenêtre',
   'hands.pane.witnessEmpty': 'Aucune capture de fenêtre enregistrée.',
   'hands.pane.witnessHandoff': 'Témoin visuel indisponible : relais passé à votre contrôle.',
@@ -239,6 +255,8 @@ export const pt = {
   'hands.pane.leasesHeading': 'Concessões ativas',
   'hands.pane.noLeases': 'Nenhuma concessão ativa.',
   'hands.pane.opsLeft': '{n} ações restantes',
+  'hands.pane.pickWindow': 'Escolher janela',
+  'hands.pane.pickingWindow': 'Escolhendo…',
   'hands.pane.witnessHeading': 'Testemunha da janela',
   'hands.pane.witnessEmpty': 'Nenhuma captura de janela registrada.',
   'hands.pane.witnessHandoff': 'Testemunha visual indisponível: devolvido ao seu controle.',

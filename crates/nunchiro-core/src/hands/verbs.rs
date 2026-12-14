@@ -418,7 +418,8 @@ fn record_verb_outcome(
     });
 }
 
-fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
+fn screenshot_handoff(home: &Path, window: &str, detail: &str) -> HandsReply {
+    witness::clear_latest(home);
     HandsReply::VerbResult {
         verb: "screenshot".to_string(),
         data: json!({
@@ -430,14 +431,18 @@ fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
     }
 }
 
-fn cleanup_after_lease_exhaustion(home: &Path, verified_bundle: &str) {
+/// Evicts witness PNGs/outline/helper filter when the exhausted op was the last lease for
+/// `verified_bundle` (or disarms if idle). Returns `true` when `verified_bundle`'s PNGs were evicted.
+fn cleanup_after_lease_exhaustion(home: &Path, verified_bundle: &str) -> bool {
     let now_ms = crate::queue::now_ms();
-    if !lease::for_home(home).has_any_lease_for_bundle(verified_bundle, now_ms) {
+    let evicted = !lease::for_home(home).has_any_lease_for_bundle(verified_bundle, now_ms);
+    if evicted {
         witness::clear_bundle(home, verified_bundle);
         log::for_home(home).clear_outline_for_bundle(verified_bundle);
         broker::for_home(home).request_witness_evict(verified_bundle);
     }
     lease::disarm_if_idle(home);
+    evicted
 }
 
 fn handle_screenshot(
@@ -448,6 +453,7 @@ fn handle_screenshot(
 ) -> Result<HandsReply, String> {
     let Some(t) = target.filter(|s| !s.trim().is_empty()) else {
         return Ok(screenshot_handoff(
+            home,
             window,
             "target bundle_id required for pixel witness screenshot",
         ));
@@ -475,6 +481,7 @@ fn handle_screenshot(
     if !broker::for_home(home).status().available {
         drop(permit);
         return Ok(screenshot_handoff(
+            home,
             window,
             "Nunchiro Hands helper is offline; pixel witness unavailable",
         ));
@@ -500,11 +507,12 @@ fn handle_screenshot(
         Err(e) if e == broker::MAY_HAVE_RUN || e.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN) => {
             return Err(e);
         }
-        Err(e) => return Ok(screenshot_handoff(window, &e)),
+        Err(e) => return Ok(screenshot_handoff(home, window, &e)),
     };
     // Witness integrity rule: missing/cancelled/expired pixel witness MUST become Handoff,
     // never silently substituted with an AX outline.
     if data.get("handoff").and_then(Value::as_bool) == Some(true) {
+        witness::clear_latest(home);
         if let Some(obj) = data.as_object_mut() {
             obj.remove("png_b64");
             obj.remove("png_sha256");
@@ -521,6 +529,7 @@ fn handle_screenshot(
     let now_ms = crate::queue::now_ms();
     let Some((sha, _)) = ingest_witness_png(home, &verified_bundle, &mut data, None, now_ms) else {
         return Ok(screenshot_handoff(
+            home,
             window,
             "required pixel witness PNG was missing or invalid; AX outline never substitutes for pixel witness",
         ));
@@ -607,8 +616,11 @@ fn execute_witnessed_verb(
         None,
         crate::queue::now_ms(),
     );
-    if exhausted {
-        cleanup_after_lease_exhaustion(home, verified_bundle);
+    if exhausted
+        && cleanup_after_lease_exhaustion(home, verified_bundle)
+        && let Some(obj) = data.as_object_mut()
+    {
+        obj.remove("png_sha256");
     }
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
@@ -750,8 +762,11 @@ fn dispatch_scroll_verb(
         None,
         crate::queue::now_ms(),
     );
-    if exhausted {
-        cleanup_after_lease_exhaustion(home, &verified_bundle);
+    if exhausted
+        && cleanup_after_lease_exhaustion(home, &verified_bundle)
+        && let Some(obj) = data.as_object_mut()
+    {
+        obj.remove("png_sha256");
     }
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),

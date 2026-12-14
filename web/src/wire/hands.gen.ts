@@ -33,9 +33,10 @@ export const HANDS_OPS = [
   'hands_pane_state',
   'hands_kill_switch',
   'hands_witness_shot',
+  'hands_witness_pick',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_witness_shot';
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_witness_shot' | 'hands_witness_pick';
 
 export type HandVerb =
   | { readonly verb: 'apps' }
@@ -60,6 +61,7 @@ export type HandsReq =
       readonly granted_apps: readonly string[];
       readonly protocol_version?: number | null;
       readonly kill_switch_ready?: boolean | null;
+      readonly control_only?: boolean;
     }
   | {
       readonly op: 'hands_done';
@@ -148,6 +150,11 @@ export type HandsReq =
   | {
       readonly op: 'hands_witness_shot';
       readonly sha: string;
+    }
+  | {
+      readonly op: 'hands_witness_pick';
+      readonly bundle_id: string;
+      readonly window_id?: number | null;
     };
 
 export type KnownHandsReplyType =
@@ -166,7 +173,8 @@ export type KnownHandsReplyType =
   | 'hands_lease_list'
   | 'hands_pane_state'
   | 'hands_kill_switch'
-  | 'hands_witness_shot';
+  | 'hands_witness_shot'
+  | 'hands_witness_pick';
 
 export type KnownHandsReply =
   | {
@@ -252,6 +260,16 @@ export type KnownHandsReply =
       readonly type: 'hands_witness_shot';
       readonly png_b64: string;
       readonly content_type: string;
+    }
+  | {
+      readonly type: 'hands_witness_pick';
+      readonly bundle_id: string;
+      readonly window_title: string;
+      readonly png_sha256: string;
+      readonly png_b64: string;
+      readonly content_type: string;
+      readonly width: number;
+      readonly height: number;
     };
 
 declare const unknownHandsReplyType: unique symbol;

@@ -421,6 +421,7 @@ fn core_under_holder_refuses_helper_next_and_helper_done() {
     let home = TestDir::new("core-holder");
     let caller = hands::HandsCaller {
         owner: true,
+        owner_window: false,
         under_holder: false,
         core_under_holder: true,
         session_id: None,
@@ -2299,6 +2300,7 @@ fn bridge_stage_reuse_accepts_same_binding_and_refuses_mismatched_binding() {
 
     let make_caller = |sid: &str| hands::HandsCaller {
         owner: false,
+        owner_window: false,
         under_holder: false,
         core_under_holder: false,
         session_id: Some(sid.into()),

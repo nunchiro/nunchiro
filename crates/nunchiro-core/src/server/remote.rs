@@ -170,13 +170,6 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
             caller,
             mut request,
         } => {
-            if let Some(start) = crate::sessions::placement::inner_start_session(&request)
-                && let Err(e) = lock().and_then(|s| {
-                    crate::sessions::placement::check_remote_destination_start(&s, home, start)
-                })
-            {
-                return ControlFlow::Break(Err(e));
-            }
             if let Err(e) = check_request(home, Asker::Agent, "", &mut request, true) {
                 return ControlFlow::Break(Err(e));
             }

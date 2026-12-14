@@ -308,7 +308,6 @@ pub(crate) struct StartFlags {
     pub machine: Option<MachineAccess>,
     pub admit_cap: Option<u32>,
     pub from_admit: bool,
-    pub from_relay: bool,
     pub explicit_local: bool,
 }
 
@@ -416,7 +415,6 @@ pub(crate) fn unwrap_start_envelope(
             machine,
             admit_cap,
             from_admit,
-            from_relay: false,
             explicit_local,
         },
     ))

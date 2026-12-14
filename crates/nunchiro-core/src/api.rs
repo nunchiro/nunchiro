@@ -10,9 +10,9 @@ pub use nunchiro_vocab::{
 pub use nunchiro_wire::refusal;
 pub use nunchiro_wire::refusal::RefusalCode;
 pub use nunchiro_wire::session::{
-    AcpModeOption, Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, HANDS_ARG,
-    KEEP_OPEN_ARG, ModeState, ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG,
-    SessionLimit, StartSession,
+    AcpModeOption, Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, KEEP_OPEN_ARG,
+    ModeState, ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG, SessionLimit,
+    StartSession,
 };
 pub use nunchiro_wire::settings::{
     KNOWN_FEATURES, LifetimePatch, LifetimeSettings, OrchestrationPatch, OrchestrationSettings,

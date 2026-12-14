@@ -797,7 +797,11 @@ impl Sessions {
         modes: Option<Modes>,
     ) -> Response {
         let meta = self.entry(id)?.meta.clone();
-        let name = restart_agent_name(meta.kind);
+        let name = if meta.kind == AgentKind::Codex {
+            "Codex"
+        } else {
+            "Claude"
+        };
         let agent = crate::accounts::agent_of(meta.kind).ok_or("only Claude and Codex restart")?;
         // Ticket 358: a restart runs what is approved now, and a refusal comes before the agent is stopped. An agent's
         // child never gets approved arguments (`Launch::prepare`).
@@ -890,8 +894,6 @@ impl Sessions {
             read_only: self.launched_read_only(id)
                 || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()]),
             keep_open: self.grants.keep_open.contains(id),
-            hands_requested: false,
-            hands_carried: meta.reach.is_some_and(|r| r.hands),
             permission,
             command,
             approved_args,
@@ -981,14 +983,6 @@ impl Sessions {
             .map_err(|e| {
                 format!("{name} stopped and did not restart ({e}); resume it from the session")
             })
-    }
-}
-
-fn restart_agent_name(kind: AgentKind) -> &'static str {
-    if kind == AgentKind::Codex {
-        "Codex"
-    } else {
-        "Claude"
     }
 }
 

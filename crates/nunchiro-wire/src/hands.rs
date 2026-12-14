@@ -37,10 +37,6 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_shortcut_allow",
     "hands_shortcut_revoke",
     "hands_shortcut_allowlist",
-    "hands_verb",
-    "hands_app_allow",
-    "hands_app_revoke",
-    "hands_app_allowlist",
 ];
 
 /// Exact list of known `type` discriminator values for `HandsReply`.
@@ -54,156 +50,7 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_bridge_result",
     "hands_bridge_staged",
     "hands_shortcut_allowlist",
-    "hands_verb_result",
-    "hands_app_allowlist",
 ];
-
-/// Exact list of valid `verb` discriminator values for `HandVerb`.
-const HAND_VERBS: &[&str] = &[
-    "apps",
-    "windows",
-    "snapshot",
-    "press",
-    "set_value",
-    "select",
-    "menu",
-    "scroll",
-    "screenshot",
-    "handoff",
-];
-
-/// Closed Layer 2 `AXUIElement` verb set (zero raw coordinates, zero keystroke synthesis,
-/// zero `CGVirtualDisplay`, zero foreground pointer hijack).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
-pub enum HandVerb {
-    Apps,
-    Windows {
-        app: String,
-    },
-    Snapshot {
-        window: String,
-        #[serde(default)]
-        tree: bool,
-    },
-    Press {
-        index: u32,
-    },
-    SetValue {
-        index: u32,
-        text: String,
-    },
-    Select {
-        index: u32,
-        option: String,
-    },
-    Menu {
-        path: Vec<String>,
-    },
-    Scroll {
-        down: bool,
-    },
-    Screenshot {
-        window: String,
-    },
-    Handoff {
-        reason: String,
-    },
-}
-
-impl<'de> Deserialize<'de> for HandVerb {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct HandVerbVisitor;
-
-        impl<'de> Visitor<'de> for HandVerbVisitor {
-            type Value = HandVerb;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a closed HandVerb JSON object with a `verb` tag")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                let (verb, mut fields) = read_unique_map(map, "verb")?;
-                match verb.as_str() {
-                    "apps" => {
-                        reject_extra(&fields, &["verb"])?;
-                        Ok(HandVerb::Apps)
-                    }
-                    "windows" => {
-                        let app = take_typed(&mut fields, "app")?;
-                        reject_extra(&fields, &["verb", "app"])?;
-                        Ok(HandVerb::Windows { app })
-                    }
-                    "snapshot" => {
-                        let window = take_typed(&mut fields, "window")?;
-                        let tree = take_opt_typed(&mut fields, "tree")?.unwrap_or(false);
-                        reject_extra(&fields, &["verb", "window", "tree"])?;
-                        Ok(HandVerb::Snapshot { window, tree })
-                    }
-                    "press" => {
-                        let index = take_typed(&mut fields, "index")?;
-                        reject_extra(&fields, &["verb", "index"])?;
-                        Ok(HandVerb::Press { index })
-                    }
-                    "set_value" => {
-                        let index = take_typed(&mut fields, "index")?;
-                        let text = take_typed(&mut fields, "text")?;
-                        reject_extra(&fields, &["verb", "index", "text"])?;
-                        Ok(HandVerb::SetValue { index, text })
-                    }
-                    "select" => {
-                        let index = take_typed(&mut fields, "index")?;
-                        let option = take_typed(&mut fields, "option")?;
-                        reject_extra(&fields, &["verb", "index", "option"])?;
-                        Ok(HandVerb::Select { index, option })
-                    }
-                    "menu" => {
-                        let path = take_typed(&mut fields, "path")?;
-                        reject_extra(&fields, &["verb", "path"])?;
-                        Ok(HandVerb::Menu { path })
-                    }
-                    "scroll" => {
-                        let down = take_typed(&mut fields, "down")?;
-                        reject_extra(&fields, &["verb", "down"])?;
-                        Ok(HandVerb::Scroll { down })
-                    }
-                    "screenshot" => {
-                        let window = take_typed(&mut fields, "window")?;
-                        reject_extra(&fields, &["verb", "window"])?;
-                        Ok(HandVerb::Screenshot { window })
-                    }
-                    "handoff" => {
-                        let reason = take_typed(&mut fields, "reason")?;
-                        reject_extra(&fields, &["verb", "reason"])?;
-                        Ok(HandVerb::Handoff { reason })
-                    }
-                    other => Err(de::Error::unknown_variant(other, HAND_VERBS)),
-                }
-            }
-        }
-
-        deserializer.deserialize_map(HandVerbVisitor)
-    }
-}
-
-impl HandVerb {
-    /// Canonical snake_case verb name matching the wire `verb` tag.
-    pub const fn verb_name(&self) -> &'static str {
-        match self {
-            Self::Apps => "apps",
-            Self::Windows { .. } => "windows",
-            Self::Snapshot { .. } => "snapshot",
-            Self::Press { .. } => "press",
-            Self::SetValue { .. } => "set_value",
-            Self::Select { .. } => "select",
-            Self::Menu { .. } => "menu",
-            Self::Scroll { .. } => "scroll",
-            Self::Screenshot { .. } => "screenshot",
-            Self::Handoff { .. } => "handoff",
-        }
-    }
-}
 
 /// Local-only request sub-enum for the hands helper and Layer 1 bridges.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,23 +120,6 @@ pub enum HandsReq {
     ShortcutRevoke { name: String },
     /// Owner-only: list allowlisted and revoked Shortcut pins.
     ShortcutAllowlist,
-    /// Execute one closed Layer 2 `HandVerb` on an allowlisted Mac app via `Nunchiro Hands.app`.
-    Verb {
-        target: Option<String>,
-        snapshot_id: Option<String>,
-        verb: HandVerb,
-    },
-    /// Owner-only: allowlist a Mac app by verified code-sign `(bundle_id, team_id)` pair.
-    AppAllow {
-        bundle_id: String,
-        team_id: String,
-        electron: bool,
-        allow_browser: bool,
-    },
-    /// Owner-only: revoke a Mac app from the Hands allowlist.
-    AppRevoke { bundle_id: String },
-    /// Owner-only: list allowlisted and revoked Mac app entries.
-    AppAllowlist,
 }
 
 const OWNER_IDLE_READ: AccessRow = AccessRow {
@@ -351,15 +181,6 @@ const BRIDGE_EXECUTE: AccessRow = AccessRow {
     ..HUMAN_ONLY
 };
 
-const HANDS_VERB: AccessRow = AccessRow {
-    agent_session: AgentAccess::AllowWithCheck,
-    home_locked: HomeLockedAccess::AllowWithCheck,
-    lock_kind: LockKind::OffLock,
-    idle_read: false,
-    holds_active: true,
-    ..HUMAN_ONLY
-};
-
 impl HandsReq {
     /// Exhaustive flat-wire `op` tag for this request variant.
     pub const fn op_name(&self) -> &'static str {
@@ -382,10 +203,6 @@ impl HandsReq {
             Self::ShortcutAllow { .. } => "hands_shortcut_allow",
             Self::ShortcutRevoke { .. } => "hands_shortcut_revoke",
             Self::ShortcutAllowlist => "hands_shortcut_allowlist",
-            Self::Verb { .. } => "hands_verb",
-            Self::AppAllow { .. } => "hands_app_allow",
-            Self::AppRevoke { .. } => "hands_app_revoke",
-            Self::AppAllowlist => "hands_app_allowlist",
         }
     }
 
@@ -399,7 +216,7 @@ impl HandsReq {
             Self::Ping | Self::Status | Self::Capabilities { .. } | Self::TccCheck => {
                 OWNER_IDLE_READ
             }
-            Self::ShortcutAllowlist | Self::AppAllowlist => OWNER_IDLE_READ,
+            Self::ShortcutAllowlist => OWNER_IDLE_READ,
             Self::HelperNext { .. } => HELPER_POLL,
             Self::HelperDone { .. } => HELPER_DONE,
             Self::CalendarList { .. }
@@ -410,12 +227,9 @@ impl HandsReq {
             | Self::ShortcutList => PRIVATE_READ,
             Self::BridgeStage { .. } => BRIDGE_STAGE,
             Self::BridgeExecute { .. } => BRIDGE_EXECUTE,
-            Self::Verb { .. } => HANDS_VERB,
             Self::BridgeReconcile { .. }
             | Self::ShortcutAllow { .. }
-            | Self::ShortcutRevoke { .. }
-            | Self::AppAllow { .. }
-            | Self::AppRevoke { .. } => OWNER_OFFLOCK_WRITE,
+            | Self::ShortcutRevoke { .. } => OWNER_OFFLOCK_WRITE,
         }
     }
 }
@@ -512,52 +326,6 @@ fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<
             map.serialize_entry("name", name)?;
             map.end()
         }
-        other => serialize_verb_and_app_req(other, serializer),
-    }
-}
-
-fn serialize_verb_and_app_req<S: Serializer>(
-    req: &HandsReq,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    match req {
-        HandsReq::Verb {
-            target,
-            snapshot_id,
-            verb,
-        } => {
-            let len = 2 + usize::from(target.is_some()) + usize::from(snapshot_id.is_some());
-            let mut map = serializer.serialize_map(Some(len))?;
-            map.serialize_entry("op", "hands_verb")?;
-            if let Some(t) = target {
-                map.serialize_entry("target", t)?;
-            }
-            if let Some(s) = snapshot_id {
-                map.serialize_entry("snapshot_id", s)?;
-            }
-            map.serialize_entry("verb", verb)?;
-            map.end()
-        }
-        HandsReq::AppAllow {
-            bundle_id,
-            team_id,
-            electron,
-            allow_browser,
-        } => {
-            let mut map = serializer.serialize_map(Some(5))?;
-            map.serialize_entry("op", "hands_app_allow")?;
-            map.serialize_entry("bundle_id", bundle_id)?;
-            map.serialize_entry("team_id", team_id)?;
-            map.serialize_entry("electron", electron)?;
-            map.serialize_entry("allow_browser", allow_browser)?;
-            map.end()
-        }
-        HandsReq::AppRevoke { bundle_id } => {
-            let mut map = serializer.serialize_map(Some(2))?;
-            map.serialize_entry("op", "hands_app_revoke")?;
-            map.serialize_entry("bundle_id", bundle_id)?;
-            map.end()
-        }
         _ => unreachable!(),
     }
 }
@@ -570,7 +338,6 @@ impl Serialize for HandsReq {
             Self::TccCheck => serialize_unit_op("hands_tcc_check", serializer),
             Self::ShortcutList => serialize_unit_op("hands_shortcut_list", serializer),
             Self::ShortcutAllowlist => serialize_unit_op("hands_shortcut_allowlist", serializer),
-            Self::AppAllowlist => serialize_unit_op("hands_app_allowlist", serializer),
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -754,38 +521,6 @@ fn decode_bridge_write<E: de::Error>(
             reject_extra(fields, &["op", "name"])?;
             Ok(HandsReq::ShortcutRevoke { name })
         }
-        "hands_verb" => {
-            let target = take_opt_string(fields, "target")?;
-            let snapshot_id = take_opt_string(fields, "snapshot_id")?;
-            let verb = take_typed(fields, "verb")?;
-            reject_extra(fields, &["op", "target", "snapshot_id", "verb"])?;
-            Ok(HandsReq::Verb {
-                target,
-                snapshot_id,
-                verb,
-            })
-        }
-        "hands_app_allow" => {
-            let bundle_id = take_typed(fields, "bundle_id")?;
-            let team_id = take_typed(fields, "team_id")?;
-            let electron = take_opt_typed(fields, "electron")?.unwrap_or(false);
-            let allow_browser = take_opt_typed(fields, "allow_browser")?.unwrap_or(false);
-            reject_extra(
-                fields,
-                &["op", "bundle_id", "team_id", "electron", "allow_browser"],
-            )?;
-            Ok(HandsReq::AppAllow {
-                bundle_id,
-                team_id,
-                electron,
-                allow_browser,
-            })
-        }
-        "hands_app_revoke" => {
-            let bundle_id = take_typed(fields, "bundle_id")?;
-            reject_extra(fields, &["op", "bundle_id"])?;
-            Ok(HandsReq::AppRevoke { bundle_id })
-        }
         other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
     }
 }
@@ -891,10 +626,6 @@ impl<'de> Deserialize<'de> for HandsReq {
                         reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::ShortcutAllowlist)
                     }
-                    "hands_app_allowlist" => {
-                        reject_extra(&fields, &["op"])?;
-                        Ok(HandsReq::AppAllowlist)
-                    }
                     "hands_capabilities" => {
                         let target = take_opt_string(&mut fields, "target")?;
                         reject_extra(&fields, &["op", "target"])?;
@@ -946,13 +677,6 @@ pub enum HandsReply {
         args_hash: String,
     },
     ShortcutAllowlist {
-        entries: Vec<Value>,
-    },
-    VerbResult {
-        verb: String,
-        data: Value,
-    },
-    AppAllowlist {
         entries: Vec<Value>,
     },
     Unknown(UnknownVariant),
@@ -1041,19 +765,6 @@ fn serialize_bridge_reply<S: Serializer>(
         HandsReply::ShortcutAllowlist { entries } => {
             let mut map = serializer.serialize_map(Some(2))?;
             map.serialize_entry("type", "hands_shortcut_allowlist")?;
-            map.serialize_entry("entries", entries)?;
-            map.end()
-        }
-        HandsReply::VerbResult { verb, data } => {
-            let mut map = serializer.serialize_map(Some(3))?;
-            map.serialize_entry("type", "hands_verb_result")?;
-            map.serialize_entry("verb", verb)?;
-            map.serialize_entry("data", data)?;
-            map.end()
-        }
-        HandsReply::AppAllowlist { entries } => {
-            let mut map = serializer.serialize_map(Some(2))?;
-            map.serialize_entry("type", "hands_app_allowlist")?;
             map.serialize_entry("entries", entries)?;
             map.end()
         }
@@ -1161,13 +872,6 @@ impl<'de> Deserialize<'de> for HandsReply {
                     "hands_shortcut_allowlist" => Ok(HandsReply::ShortcutAllowlist {
                         entries: take_typed(&mut fields, "entries")?,
                     }),
-                    "hands_verb_result" => Ok(HandsReply::VerbResult {
-                        verb: take_typed(&mut fields, "verb")?,
-                        data: take_typed(&mut fields, "data")?,
-                    }),
-                    "hands_app_allowlist" => Ok(HandsReply::AppAllowlist {
-                        entries: take_typed(&mut fields, "entries")?,
-                    }),
                     _ => {
                         let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);
                         raw_obj.insert("type".into(), Value::String(kind.clone()));
@@ -1198,8 +902,6 @@ pub enum HandsRefusalCode {
     ShortcutRevoked,
     EffectBlocked,
     PeerUntrusted,
-    AppDenied,
-    Handoff,
     Unknown { kind: String, raw: Value },
 }
 
@@ -1214,8 +916,6 @@ impl HandsRefusalCode {
         "hands_shortcut_revoked",
         "hands_effect_blocked",
         "hands_peer_untrusted",
-        "hands_app_denied",
-        "hands_handoff",
     ];
 
     pub fn as_str(&self) -> &str {
@@ -1229,8 +929,6 @@ impl HandsRefusalCode {
             Self::ShortcutRevoked => "hands_shortcut_revoked",
             Self::EffectBlocked => "hands_effect_blocked",
             Self::PeerUntrusted => "hands_peer_untrusted",
-            Self::AppDenied => "hands_app_denied",
-            Self::Handoff => "hands_handoff",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -1257,8 +955,6 @@ impl HandsRefusalCode {
             ("hands_shortcut_revoked", Self::ShortcutRevoked),
             ("hands_effect_blocked", Self::EffectBlocked),
             ("hands_peer_untrusted", Self::PeerUntrusted),
-            ("hands_app_denied", Self::AppDenied),
-            ("hands_handoff", Self::Handoff),
         ];
         for (prefix, code) in candidates {
             if err.starts_with(prefix) && err[prefix.len()..].starts_with(": ") {
@@ -1279,8 +975,6 @@ impl HandsRefusalCode {
             "hands_shortcut_revoked" => Some(Self::ShortcutRevoked),
             "hands_effect_blocked" => Some(Self::EffectBlocked),
             "hands_peer_untrusted" => Some(Self::PeerUntrusted),
-            "hands_app_denied" => Some(Self::AppDenied),
-            "hands_handoff" => Some(Self::Handoff),
             _ => None,
         }
     }
@@ -1354,7 +1048,7 @@ impl<'de> Deserialize<'de> for HandsRefusalCode {
 
 #[cfg(feature = "schema")]
 mod schema_impl {
-    use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
+    use super::{HandsRefusalCode, HandsReply, HandsReq};
     use schemars::{JsonSchema, Schema, SchemaGenerator};
     use serde::Serialize;
     use serde_json::Value;
@@ -1445,25 +1139,6 @@ mod schema_impl {
         ShortcutRevoke { name: String },
         #[serde(rename = "hands_shortcut_allowlist")]
         ShortcutAllowlist,
-        #[serde(rename = "hands_verb")]
-        Verb {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            target: Option<String>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            snapshot_id: Option<String>,
-            verb: HandVerb,
-        },
-        #[serde(rename = "hands_app_allow")]
-        AppAllow {
-            bundle_id: String,
-            team_id: String,
-            electron: bool,
-            allow_browser: bool,
-        },
-        #[serde(rename = "hands_app_revoke")]
-        AppRevoke { bundle_id: String },
-        #[serde(rename = "hands_app_allowlist")]
-        AppAllowlist,
     }
 
     #[derive(Serialize, JsonSchema)]
@@ -1511,10 +1186,6 @@ mod schema_impl {
         },
         #[serde(rename = "hands_shortcut_allowlist")]
         ShortcutAllowlist { entries: Vec<Value> },
-        #[serde(rename = "hands_verb_result")]
-        VerbResult { verb: String, data: Value },
-        #[serde(rename = "hands_app_allowlist")]
-        AppAllowlist { entries: Vec<Value> },
     }
 
     #[derive(Serialize, JsonSchema)]
@@ -1538,10 +1209,6 @@ mod schema_impl {
         EffectBlocked,
         #[serde(rename = "hands_peer_untrusted")]
         PeerUntrusted,
-        #[serde(rename = "hands_app_denied")]
-        AppDenied,
-        #[serde(rename = "hands_handoff")]
-        Handoff,
     }
 
     impl JsonSchema for HandsReq {

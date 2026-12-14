@@ -79,9 +79,6 @@ impl Sessions {
                 launch.teammate = meta.teammate.clone();
                 super::start::carry_grants_from_meta(self, &mut launch, &meta);
                 launch.no_mcp |= meta.no_mcp;
-                launch.hands_requested = false;
-                launch.hands_carried |=
-                    meta.reach.is_some_and(|r| r.hands) && e.meta.reach.is_none_or(|r| r.hands);
                 return Ok((conversation, Err(Box::new(launch))));
             }
         }
@@ -109,8 +106,6 @@ impl Sessions {
         launch.teammate = meta.teammate.clone();
         super::start::carry_grants_from_meta(self, &mut launch, &meta);
         launch.no_mcp |= meta.no_mcp;
-        launch.hands_requested = false;
-        launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
         // The same folder or worktree as the session handed off from.
         launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
         Ok((conversation, Err(Box::new(launch))))

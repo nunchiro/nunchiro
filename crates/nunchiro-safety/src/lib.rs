@@ -21,7 +21,6 @@ extern crate alloc;
 pub mod authorize;
 pub mod caps;
 pub mod grants;
-pub mod hands;
 pub mod home_lock;
 pub mod outward;
 pub mod step;
@@ -37,11 +36,6 @@ pub use caps::{
 };
 pub use grants::{
     GrantsRefusal, LaunchGrantsInput, ResolvedLaunchGrants, attenuate_grants, resolve_launch_grants,
-};
-pub use hands::{
-    APPLE_PLATFORM_TEAM_ID, AllowedAppEntry, AppIdentity, DenyCategory, HandsAppPermit,
-    HandsPolicyRefusal, check_hard_denylist, decide_target_app, is_personal_browser,
-    is_valid_bundle_id, is_valid_team_id, validate_allowlist_entry,
 };
 pub use home_lock::{
     ALLOW_HOME_CONNECTORS_FLAG, ASK_SHELL, Decision as HomeLockDecision, HomeLockFacts,

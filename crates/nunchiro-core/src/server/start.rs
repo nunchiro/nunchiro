@@ -7,19 +7,12 @@ pub(super) fn handle_start<'a>(
     registry: &'a Mutex<Sessions>,
     sessions: std::sync::MutexGuard<'a, Sessions>,
     ctx: (&Path, &str, Option<&crate::grants::Caller>, &AtomicBool),
-    peer: &std::io::Result<crate::peer::Peer>,
     mut flags: crate::machines::admission::StartFlags,
     req: crate::machines::admission::StartRequest,
 ) -> Response {
     let (home, req_token, caller, stopping) = ctx;
     if req.anyway {
         flags.anyway = true;
-    }
-    if caller.is_none() && crate::peer::maybe_relay(peer) {
-        flags.from_relay = true;
-    }
-    if flags.from_admit || flags.machine.is_some() || flags.from_relay {
-        crate::sessions::placement::check_remote_destination_start(&sessions, home, &req.session)?;
     }
     let home_origin = !flags.from_admit && flags.machine.is_none();
     if home_origin && (req.from_place_start || flags.explicit_local || caller.is_some()) {
@@ -88,9 +81,6 @@ fn run_local_start<'a>(
         req.env.clone(),
         req.receipt.clone(),
     );
-    if flags.from_admit || flags.machine.is_some() || flags.from_relay {
-        crate::sessions::placement::check_remote_destination_start(&sessions, home, &session)?;
-    }
     sessions = crate::machines::admission::check_start_plugin(
         registry,
         sessions,
@@ -332,31 +322,4 @@ pub(super) fn drop_and_wake(
     let changed = sessions.revision() != mark.0 || sessions.queue.hidden_len() != mark.1;
     drop(sessions);
     cadence::note_post_request(fast, holds, changed);
-}
-
-#[cfg(test)]
-pub(crate) fn dispatch_destination_start_for_test(
-    registry: &Mutex<Sessions>,
-    home: &Path,
-    request: Request,
-) -> Response {
-    let stopping = AtomicBool::new(false);
-    let (a, _b) = std::os::unix::net::UnixStream::pair().expect("unix stream pair");
-    let peer = crate::peer::of(&a);
-    let (inner, flags) =
-        crate::machines::admission::unwrap_start_envelope(registry, home, request, true)?;
-    let std::ops::ControlFlow::Break(start_req) =
-        crate::machines::admission::split_start_request(inner, true)?
-    else {
-        panic!("expected start request");
-    };
-    let sessions = registry.lock().expect("session registry unavailable");
-    handle_start(
-        registry,
-        sessions,
-        (home, "", None, &stopping),
-        &peer,
-        flags,
-        start_req,
-    )
 }

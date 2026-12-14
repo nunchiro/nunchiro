@@ -6,17 +6,15 @@
 //! - `private` Reach for all Layer 1 free reads (`check_private_reach`).
 //! - Exact-card Outbox + Effect State Machine (`outbox::effect`) for all 5 Layer 1 writes.
 //! - Shortcut owner allowlist + SHA-256 content-hash pinning with automatic revocation (`shortcuts`).
-pub mod allowlist;
 pub mod broker;
 pub mod peer_sig;
 pub mod shortcuts;
 pub mod stage;
-pub mod verbs;
 
 use crate::caps::Reach;
 use crate::outbox::effect::{EffectStore, ReconcileOutcome};
 pub use nunchiro_wire::{
-    HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply, HandsReq,
+    HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq,
 };
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -584,59 +582,6 @@ fn handle_bridge_write(
             })?;
             Ok(HandsReply::ShortcutAllowlist { entries })
         }
-        other => handle_verb_or_allowlist(home, caller, other),
-    }
-}
-
-fn handle_verb_or_allowlist(
-    home: &Path,
-    caller: &HandsCaller,
-    req: HandsReq,
-) -> Result<HandsReply, String> {
-    match req {
-        HandsReq::Verb {
-            target,
-            snapshot_id,
-            verb,
-        } => verbs::handle_verb(home, caller, target, snapshot_id, verb),
-        HandsReq::AppAllow {
-            bundle_id,
-            team_id,
-            electron,
-            allow_browser,
-        } => {
-            check_owner_not_under_holder(caller)?;
-            allowlist::AllowlistStore::with_lock(home, |store| {
-                store
-                    .allow(
-                        &bundle_id,
-                        &team_id,
-                        electron,
-                        allow_browser,
-                        crate::queue::now_ms(),
-                    )
-                    .map(|_| ())
-            })?;
-            Ok(HandsReply::Ack)
-        }
-        HandsReq::AppRevoke { bundle_id } => {
-            check_owner_not_under_holder(caller)?;
-            allowlist::AllowlistStore::with_lock(home, |store| {
-                store.revoke(&bundle_id, crate::queue::now_ms()).map(|_| ())
-            })?;
-            Ok(HandsReply::Ack)
-        }
-        HandsReq::AppAllowlist => {
-            check_owner_not_under_holder(caller)?;
-            let entries = allowlist::AllowlistStore::with_lock(home, |store| {
-                Ok(store
-                    .entries()
-                    .iter()
-                    .filter_map(|e| serde_json::to_value(e).ok())
-                    .collect())
-            })?;
-            Ok(HandsReply::AppAllowlist { entries })
-        }
         _ => Err(HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),
     }
 }
@@ -722,22 +667,13 @@ pub fn handle_request(
             check_owner_not_under_holder(caller)?;
             let ops = HANDS_ALL_OPS.iter().map(|s| (*s).to_string()).collect();
             let supported = target.as_deref().is_none_or(|t| {
-                let t = t.trim();
-                let probe = nunchiro_safety::AppIdentity {
-                    bundle_id: Some(t),
-                    ..nunchiro_safety::AppIdentity::default()
-                };
-                if nunchiro_safety::check_hard_denylist(&probe).is_some() {
-                    return false;
-                }
                 matches!(
                     t,
                     "com.apple.iCal"
                         | "com.apple.reminders"
                         | "com.apple.Notes"
                         | "com.apple.shortcuts"
-                ) || allowlist::AllowlistStore::with_lock(home, |s| Ok(s.lookup_active(t).is_ok()))
-                    .unwrap_or(false)
+                )
             });
             Ok(HandsReply::Capabilities {
                 protocol_version: HANDS_PROTOCOL_VERSION,

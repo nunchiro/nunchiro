@@ -667,9 +667,6 @@ impl Sessions {
         // The other Mac's core enforces this machine's access and cap on the owner's starts there.
         match request {
             Request::Start { session, .. } => {
-                crate::sessions::placement::check_start_may_remote(
-                    self, &self.home, None, session,
-                )?;
                 crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
                 Ok(Request::Admit {
                     cap: alias_cap,
@@ -681,9 +678,6 @@ impl Sessions {
             }
             Request::StartAnyway { start } => {
                 if let Request::Start { session, .. } = &**start {
-                    crate::sessions::placement::check_start_may_remote(
-                        self, &self.home, None, session,
-                    )?;
                     crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
                 }
                 Ok(Request::Admit {
@@ -757,20 +751,11 @@ impl Sessions {
         let Some(caller) = caller else {
             return self.remote_authorize_owner(access, alias_cap, request);
         };
-        crate::sessions::placement::check_caller_may_remote(self, &self.home, &caller.id)?;
         if matches!(
             request,
             Request::Health | Request::Links | Request::FolderProbe { .. }
         ) {
             return Ok(request.clone());
-        }
-        if let Some(start) = crate::sessions::placement::inner_start_session(request) {
-            crate::sessions::placement::check_start_may_remote(
-                self,
-                &self.home,
-                Some(caller),
-                start,
-            )?;
         }
         let allow_full = crate::machines::policy::allow_full_access_unlocked(&self.home);
         let eff_access = if !allow_full && access == crate::machines::MachineAccess::FullAccess {

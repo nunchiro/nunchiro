@@ -191,8 +191,6 @@ impl Sessions {
         super::start::carry_grants_from_meta(self, &mut launch, meta);
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
-        launch.hands_requested = false;
-        launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
         if meta.home_lock {
             if !launch.grant_source_ids.iter().any(|s| s == id) {
                 launch.grant_source_ids.push(id.to_string());

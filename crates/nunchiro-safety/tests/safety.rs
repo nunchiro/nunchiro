@@ -1563,20 +1563,18 @@ fn audit_source_file_purity(
     label: &str,
     forbid_token_ranges: &[(usize, usize)],
 ) -> Result<(), String> {
-    const ALLOWED_LIB_MODS: [&str; 7] = [
+    const ALLOWED_LIB_MODS: [&str; 6] = [
         "authorize",
         "caps",
         "grants",
-        "hands",
         "home_lock",
         "outward",
         "step",
     ];
-    const ALLOWED_LIB_MOD_LINES: [&str; 7] = [
+    const ALLOWED_LIB_MOD_LINES: [&str; 6] = [
         "pub mod authorize;",
         "pub mod caps;",
         "pub mod grants;",
-        "pub mod hands;",
         "pub mod home_lock;",
         "pub mod outward;",
         "pub mod step;",

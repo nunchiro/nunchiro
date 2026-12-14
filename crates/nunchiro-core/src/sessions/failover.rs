@@ -608,8 +608,6 @@ pub(super) fn build_failover_launch(
     launch.no_mcp = meta.no_mcp;
     launch.read_only = read_only;
     launch.keep_open = keep_open;
-    launch.hands_requested = false;
-    launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
     launch.home_lock = meta.home_lock;
     launch.without_hooks = meta.without_hooks;
     launch.teammate = meta.teammate.clone();

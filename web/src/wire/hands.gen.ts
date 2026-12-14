@@ -23,25 +23,9 @@ export const HANDS_OPS = [
   'hands_shortcut_allow',
   'hands_shortcut_revoke',
   'hands_shortcut_allowlist',
-  'hands_verb',
-  'hands_app_allow',
-  'hands_app_revoke',
-  'hands_app_allowlist',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist';
-
-export type HandVerb =
-  | { readonly verb: 'apps' }
-  | { readonly verb: 'windows'; readonly app: string }
-  | { readonly verb: 'snapshot'; readonly window: string; readonly tree?: boolean }
-  | { readonly verb: 'press'; readonly index: number }
-  | { readonly verb: 'set_value'; readonly index: number; readonly text: string }
-  | { readonly verb: 'select'; readonly index: number; readonly option: string }
-  | { readonly verb: 'menu'; readonly path: readonly string[] }
-  | { readonly verb: 'scroll'; readonly down: boolean }
-  | { readonly verb: 'screenshot'; readonly window: string }
-  | { readonly verb: 'handoff'; readonly reason: string };
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist';
 
 export type HandsReq =
   | { readonly op: 'hands_ping' }
@@ -106,22 +90,7 @@ export type HandsReq =
       readonly content_sha256: string;
     }
   | { readonly op: 'hands_shortcut_revoke'; readonly name: string }
-  | { readonly op: 'hands_shortcut_allowlist' }
-  | {
-      readonly op: 'hands_verb';
-      readonly target?: string | null;
-      readonly snapshot_id?: string | null;
-      readonly verb: HandVerb;
-    }
-  | {
-      readonly op: 'hands_app_allow';
-      readonly bundle_id: string;
-      readonly team_id: string;
-      readonly electron: boolean;
-      readonly allow_browser: boolean;
-    }
-  | { readonly op: 'hands_app_revoke'; readonly bundle_id: string }
-  | { readonly op: 'hands_app_allowlist' };
+  | { readonly op: 'hands_shortcut_allowlist' };
 
 export type KnownHandsReplyType =
   | 'hands_pong'
@@ -132,9 +101,7 @@ export type KnownHandsReplyType =
   | 'hands_ack'
   | 'hands_bridge_result'
   | 'hands_bridge_staged'
-  | 'hands_shortcut_allowlist'
-  | 'hands_verb_result'
-  | 'hands_app_allowlist';
+  | 'hands_shortcut_allowlist';
 
 export type KnownHandsReply =
   | {
@@ -180,15 +147,6 @@ export type KnownHandsReply =
   | {
       readonly type: 'hands_shortcut_allowlist';
       readonly entries: readonly unknown[];
-    }
-  | {
-      readonly type: 'hands_verb_result';
-      readonly verb: string;
-      readonly data: unknown;
-    }
-  | {
-      readonly type: 'hands_app_allowlist';
-      readonly entries: readonly unknown[];
     };
 
 declare const unknownHandsReplyType: unique symbol;
@@ -209,8 +167,6 @@ export type KnownHandsRefusalCode =
   | 'hands_reach_denied'
   | 'hands_shortcut_revoked'
   | 'hands_effect_blocked'
-  | 'hands_peer_untrusted'
-  | 'hands_app_denied'
-  | 'hands_handoff';
+  | 'hands_peer_untrusted';
 
 export type HandsRefusalCode = KnownHandsRefusalCode | (string & {});

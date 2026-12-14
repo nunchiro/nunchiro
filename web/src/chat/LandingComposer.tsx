@@ -5,7 +5,6 @@ import { ChromeIcon } from '../chrome/icons';
 import type { CoreClient } from '../api';
 import type { Note } from '../errors';
 import type { T } from '../i18n';
-import { Icon } from '../icons/Icon';
 import { askAddProject, knownProjects, type QuickKind } from '../NewSession';
 import { PLAIN } from '../plainText';
 import { AGENTS_OFF, agentOff, leadAgent } from '../settings/agents/newDefaults';
@@ -13,7 +12,8 @@ import { DEFAULT_AGENT } from '../settings/onboarding/state';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { basename } from '../tree';
 import type { Session } from '../types';
-import { setLanding, startFromLanding, useLandingBusy, useLandingDraft } from './landing';
+import { AgentChip, ModeChip, ProjectChip, useLandingMode, WorktreeChip } from './LandingChips';
+import { setLanding, startFromLanding, useLandingBusy, useLandingDraft, useLandingPicks } from './landing';
 
 /** What the window knows that the start screen needs. `projects` are this Mac's: a start runs here. */
 export type Landing = {
@@ -22,6 +22,8 @@ export type Landing = {
   projects: string[];
   selected: string | null;
   ordered: Session[];
+  /** A worktree a start here made: its setup ask opens the sheet, as New tab's does. */
+  onWorktree: (path: string) => void;
   open: (s: Session) => void;
   close: (ids: string[]) => void;
 };
@@ -35,14 +37,23 @@ export function LandingComposer({ first, landing, core, t, connected, composer, 
   const box = useRef<HTMLTextAreaElement | null>(null);
   const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
   useFeatureSetting(AGENTS_OFF); // drawn again when an agent is turned off or on
-  const project = selected && projects.includes(selected) ? selected : (knownProjects(ordered).find((p) => projects.includes(p)) ?? projects[0]);
+  const picks = useLandingPicks();
+  const picked = picks.project?.over === selected && projects.includes(picks.project.path) ? picks.project.path : undefined;
+  const project = picked ?? (selected && projects.includes(selected) ? selected : (knownProjects(ordered).find((p) => projects.includes(p)) ?? projects[0]));
   // The agent New tab puts first (its default, else the one used last); with neither, the first one that is on.
-  const kind = (leadAgent(defaultAgent, ordered) ?? (agentOff('claude') ? 'codex' : 'claude')) as QuickKind;
+  const kind = picks.kind && !agentOff(picks.kind) ? picks.kind : ((leadAgent(defaultAgent, ordered) ?? (agentOff('claude') ? 'codex' : 'claude')) as QuickKind);
+  // A model, level or mode picked for an agent since turned off is not the next agent's.
+  const mine = picks.kind && picks.kind !== kind ? { ...picks, model: undefined, effort: undefined, mode: undefined } : picks;
+  const mode = useLandingMode(core, connected, kind === 'claude', project, mine.mode);
+  // A folder a session showed to be under no repository has no worktree to start in.
+  const canWorktree = !!project && !ordered.some((s) => s.project === project && !s.machine && s.start_commit?.kind === 'not_git');
+  const worktree = canWorktree && !!picks.worktree;
   const live = connected && ready;
   const submit = () => {
     if (!live) return;
     if (!project) return askAddProject();
-    void startFromLanding({ core, ordered, kind, open, setNote: setPaneNote, t }, project);
+    const { model, effort } = mine;
+    void startFromLanding({ core, ordered, kind, picked: { model, effort, args: mode.args }, worktree, onWorktree: landing.onWorktree, open, setNote: setPaneNote, t }, project);
   };
   useLayoutEffect(() => {
     const el = box.current;
@@ -82,9 +93,10 @@ export function LandingComposer({ first, landing, core, t, connected, composer, 
         />
         <div className="chips">
           {project ? (
-            <span className="chip" title={project}>
-              <Icon name="project" size={12} /> <span className="chip-t">{basename(project)}</span>
-            </span>
+            <>
+              <ProjectChip t={t} projects={projects} project={project} selected={selected} disabled={busy} />
+              {canWorktree && <WorktreeChip t={t} on={worktree} disabled={busy} />}
+            </>
           ) : (
             ready && (
               <button type="button" className="btn" onClick={askAddProject}>
@@ -93,7 +105,9 @@ export function LandingComposer({ first, landing, core, t, connected, composer, 
             )
           )}
           <span className="sp" />
+          {project && <AgentChip core={core} connected={connected} t={t} ordered={ordered} project={project} kind={kind} picks={mine} disabled={!live || busy} />}
           <span className="tail">
+            {project && kind === 'claude' && <ModeChip t={t} state={mode} disabled={!live || busy} />}
             <button type="button" className="send" aria-label={t('composer.send')} disabled={!live || busy || (!!project && !text.trim())} onClick={submit}>
               <ChromeIcon name="arrow-up" size={16} />
             </button>

@@ -128,6 +128,12 @@ declare module '../index' {
     "composer.landing.noProject": true;
     "composer.landing.lost": true;
     "composer.landing.unsent": true;
+    "composer.landing.project": true;
+    "composer.landing.addFolder": true;
+    "composer.landing.agentMenu": true;
+    "composer.landing.agent": true;
+    "composer.landing.effort": true;
+    "composer.landing.worktree": true;
   }
 }
 
@@ -257,6 +263,12 @@ export const en = {
   "composer.landing.noProject": "Add a project to start a session",
   "composer.landing.lost": "The session ended before it got your message: your text is back on the start screen",
   "composer.landing.unsent": "{name} did not take your message: your text is back in its box",
+  "composer.landing.project": "Project folder",
+  "composer.landing.addFolder": "Add folder",
+  "composer.landing.agentMenu": "Agent, model and effort",
+  "composer.landing.agent": "Agent",
+  "composer.landing.effort": "Effort",
+  "composer.landing.worktree": "Worktree",
 };
 
 export const ko = {
@@ -384,6 +396,12 @@ export const ko = {
   "composer.landing.noProject": "프로젝트를 추가하면 세션을 시작할 수 있습니다",
   "composer.landing.lost": "메시지를 받기 전에 세션이 끝났습니다. 입력한 글은 시작 화면에 다시 넣었습니다",
   "composer.landing.unsent": "{name}에서 메시지를 받지 못했습니다. 입력한 글은 해당 세션의 입력창에 다시 넣었습니다",
+  "composer.landing.project": "프로젝트 폴더",
+  "composer.landing.addFolder": "폴더 추가",
+  "composer.landing.agentMenu": "에이전트, 모델, 생각 수준",
+  "composer.landing.agent": "에이전트",
+  "composer.landing.effort": "생각 수준",
+  "composer.landing.worktree": "워크트리",
 };
 
 export const ja = {
@@ -511,6 +529,12 @@ export const ja = {
   "composer.landing.noProject": "プロジェクトを追加するとセッションを開始できます",
   "composer.landing.lost": "メッセージを受け取る前にセッションが終了しました。入力した文は開始画面に戻しました",
   "composer.landing.unsent": "{name} はメッセージを受け取れませんでした。入力した文はそのセッションの入力欄に戻しました",
+  "composer.landing.project": "プロジェクトフォルダー",
+  "composer.landing.addFolder": "フォルダーを追加",
+  "composer.landing.agentMenu": "エージェント、モデル、思考レベル",
+  "composer.landing.agent": "エージェント",
+  "composer.landing.effort": "思考レベル",
+  "composer.landing.worktree": "ワークツリー",
 };
 
 export const zhHans = {
@@ -638,6 +662,12 @@ export const zhHans = {
   "composer.landing.noProject": "添加项目后即可开始会话",
   "composer.landing.lost": "会话在收到消息前已结束，你输入的内容已放回开始界面",
   "composer.landing.unsent": "{name} 未收到你的消息，你输入的内容已放回它的输入框",
+  "composer.landing.project": "项目文件夹",
+  "composer.landing.addFolder": "添加文件夹",
+  "composer.landing.agentMenu": "代理、模型和思考程度",
+  "composer.landing.agent": "代理",
+  "composer.landing.effort": "思考程度",
+  "composer.landing.worktree": "工作树",
 };
 
 export const zhHant = {
@@ -765,6 +795,12 @@ export const zhHant = {
   "composer.landing.noProject": "新增專案後即可開始工作階段",
   "composer.landing.lost": "工作階段在收到訊息前已結束，你輸入的內容已放回開始畫面",
   "composer.landing.unsent": "{name} 未收到你的訊息，你輸入的內容已放回它的輸入框",
+  "composer.landing.project": "專案資料夾",
+  "composer.landing.addFolder": "新增資料夾",
+  "composer.landing.agentMenu": "代理、模型與思考程度",
+  "composer.landing.agent": "代理",
+  "composer.landing.effort": "思考程度",
+  "composer.landing.worktree": "工作樹",
 };
 
 export const es = {
@@ -892,6 +928,12 @@ export const es = {
   "composer.landing.noProject": "Añade un proyecto para iniciar una sesión",
   "composer.landing.lost": "La sesión terminó antes de recibir tu mensaje: el texto está de nuevo en la pantalla de inicio",
   "composer.landing.unsent": "{name} no recibió tu mensaje: el texto está de nuevo en su cuadro",
+  "composer.landing.project": "Carpeta del proyecto",
+  "composer.landing.addFolder": "Añadir carpeta",
+  "composer.landing.agentMenu": "Agente, modelo y esfuerzo",
+  "composer.landing.agent": "Agente",
+  "composer.landing.effort": "Esfuerzo",
+  "composer.landing.worktree": "Árbol de trabajo",
 };
 
 export const fr = {
@@ -1019,6 +1061,12 @@ export const fr = {
   "composer.landing.noProject": "Ajoutez un projet pour démarrer une session",
   "composer.landing.lost": "La session s’est terminée avant de recevoir votre message : le texte est revenu sur l’écran de départ",
   "composer.landing.unsent": "{name} n’a pas reçu votre message : le texte est revenu dans sa zone de saisie",
+  "composer.landing.project": "Dossier du projet",
+  "composer.landing.addFolder": "Ajouter un dossier",
+  "composer.landing.agentMenu": "Agent, modèle et effort",
+  "composer.landing.agent": "Agent",
+  "composer.landing.effort": "Effort",
+  "composer.landing.worktree": "Arbre de travail",
 };
 
 export const pt = {
@@ -1146,6 +1194,12 @@ export const pt = {
   "composer.landing.noProject": "Adicione um projeto para iniciar uma sessão",
   "composer.landing.lost": "A sessão terminou antes de receber sua mensagem: o texto voltou para a tela inicial",
   "composer.landing.unsent": "{name} não recebeu sua mensagem: o texto voltou para a caixa da sessão",
+  "composer.landing.project": "Pasta do projeto",
+  "composer.landing.addFolder": "Adicionar pasta",
+  "composer.landing.agentMenu": "Agente, modelo e esforço",
+  "composer.landing.agent": "Agente",
+  "composer.landing.effort": "Esforço",
+  "composer.landing.worktree": "Árvore de trabalho",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

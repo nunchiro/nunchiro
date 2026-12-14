@@ -5,7 +5,7 @@
 // agent asks once first.
 import { PLAIN } from './plainText';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode, useLayoutEffect } from 'react';
-import { accountName, CoreRefusal, type Account, type AcpRow, type CoreClient } from './api';
+import { accountName, type Account, type AcpRow, type CoreClient } from './api';
 import { basename, isAccountTab, TREE_SET } from './tree';
 import { chordOf, label, merge, type Bindings } from './keys';
 import { pickFolder } from './pickFolder';
@@ -17,7 +17,7 @@ import { sessionName } from './Sidebar';
 import type { AgentKind, Session } from './types';
 import { setPendingStart, startText, takePendingStart } from './board/startFromCard';
 import { setDraft } from './composer-drafts';
-import { setupGate } from './tree/setupGate';
+import { makeWorktree, setupGate } from './tree/setupGate';
 import { listDir } from './files/api';
 import { openFileAt } from './files/open';
 import { openBrowserTab } from './pane/browser/view/centreTab'; // ticket 997 L1
@@ -33,6 +33,7 @@ import { useClosed } from './chrome/closedTabs';
 import { defineSetting, useFeatureSetting } from './settings/useFeatureSetting';
 import { DEFAULT_AGENT } from './settings/onboarding/state';
 import { acpNewDefaults, AGENTS_OFF, agentOff, leadAgent } from './settings/agents/newDefaults';
+import { efforts, type Pick } from './picker/catalog';
 import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
@@ -82,21 +83,37 @@ const isAcp = (k: QuickKind): k is `acp:${string}` => k.startsWith('acp:');
 /** An ACP agent's model and level the owner stored; the core applies them once the agent has listed its options. */
 const acpLike = (name: string) => ({ model: acpNewDefaults(name).model ?? null, effort: acpNewDefaults(name).effort ?? null });
 
-export async function quickStart(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project = current?.project, anyway = false, wait = false) {
+/** What a start was asked to be over the defaults (the start screen's chips): absent keeps the default, a null model or
+ *  effort is the agent's own "Default", `args` states the permission and `folder` is a worktree made for the start. */
+export type StartPicks = { model?: Pick; effort?: Pick; args?: string[]; folder?: string };
+
+/** The model, effort and arguments an agent's session starts with: the defaults (`likeNew`), else what was picked. */
+export function startChoice(ordered: Session[], current: Session | null, kind: QuickKind, project: string, picked: StartPicks = {}): { model: Pick; effort: Pick; args?: string[] } {
+  const like: { model: Pick; effort: Pick; args?: string[] } = isAcp(kind) ? acpLike(kind.slice(4)) : kind === 'shell' ? { model: null, effort: null } : likeNew(current, ordered, kind, project);
+  const model = picked.model === undefined ? like.model : picked.model;
+  // An effort that came with the default model may not exist on the picked one.
+  const fits = model === like.model || isAcp(kind) || (kind !== 'shell' && efforts(kind, model).some((e) => e.value === like.effort));
+  const effort = picked.effort === undefined ? (fits ? like.effort : null) : picked.effort;
+  const args = picked.args ?? like.args;
+  return { model, effort, ...(args ? { args } : {}) };
+}
+
+export async function quickStart(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project = current?.project, anyway = false, wait = false, picked: StartPicks = {}) {
   if (agentOff(kind) || !project) return; // ticket 358: its key does nothing and says nothing
   if (isAcp(kind)) {
     const name = kind.slice(4);
     // A default whose agent is no longer approved opens New tab: never a start the core refuses.
     const ready = await core.acpAgents().then((r) => r.acp.some((x) => x.name === name && x.acp && x.state === 'approved'), () => false);
     if (!ready) return void askNew(project);
-    const reply = (await core.request(startOp({ op: 'start', session: { kind: 'acp', project, args: [name], ...acpLike(name), resume: null } }, anyway, wait))) as { session?: Session };
+    const { model, effort } = startChoice(ordered, current, kind, project, picked); // an ACP start's one argument is its name
+    const reply = (await core.request(startOp({ op: 'start', session: { kind: 'acp', project, args: [name], model, effort, resume: null }, ...(picked.folder ? { folder: picked.folder } : {}) }, anyway, wait))) as { session?: Session };
     return reply.session;
   }
   const agent = kind !== 'shell';
   const accounts = agent ? await core.accounts().then((r) => r.accounts, () => [] as Account[]) : [];
   const account = agent ? lastAccount(ordered, kind, project, accounts) : null;
-  const like = agent ? likeNew(current, ordered, kind, project) : { model: null, effort: null };
-  const folder = agent ? null : shellIn(current, project);
+  const like = startChoice(ordered, current, kind, project, picked);
+  const folder = picked.folder ?? (agent ? null : shellIn(current, project));
   const reply = (await core.request(startOp({ op: 'start', session: { kind, project, ...like, resume: null, ...(account ? { account } : {}) }, ...(folder ? { folder } : {}) }, anyway, wait))) as { session?: Session };
   return reply.session;
 }
@@ -363,9 +380,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
    *  the branch after the session's first prompt, only while it was never pushed (docs/areas/tree.md). */
   const newWorktree = async (project: string): Promise<string | null> => {
     if (made.current?.project !== project) {
-      const r = await core.worktree({ operation: 'create', project, from: '', branch: null, base: '' });
-      const at = r.worktrees?.at(-1)?.path;
-      if (!at) throw new CoreRefusal('worktree create returned no worktree');
+      const at = await makeWorktree(core, project);
       made.current = { project, path: at };
       onWorktree?.(at);
     }

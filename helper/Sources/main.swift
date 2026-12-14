@@ -7,6 +7,7 @@ import Foundation
 final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     private let args: [String]
     private var lastActivity = Date()
+    private var sigtermSource: DispatchSourceSignal?
 
     init(args: [String]) {
         self.args = args
@@ -25,13 +26,29 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         let sockPath = (homePath as NSString).appendingPathComponent("core.sock")
         let tokenPath = (homePath as NSString).appendingPathComponent("core.token")
 
+        // Handle core-initiated SIGTERM preemption on pane-stop with time-bounded manual-AX restore.
+        signal(SIGTERM, SIG_IGN)
+        let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: DispatchQueue.global(qos: .userInteractive))
+        termSrc.setEventHandler {
+            Self.performEmergencyKillSwitchExit(
+                homePath: homePath,
+                socketPath: sockPath,
+                tokenPath: tokenPath,
+                reason: "sigterm",
+                notifyCore: false
+            )
+        }
+        termSrc.resume()
+        self.sigtermSource = termSrc
+
         MainActor.assumeIsolated {
             KillSwitch.shared.onTriggered = { reason in
                 Self.performEmergencyKillSwitchExit(
                     homePath: homePath,
                     socketPath: sockPath,
                     tokenPath: tokenPath,
-                    reason: reason
+                    reason: reason,
+                    notifyCore: true
                 )
             }
         }
@@ -57,37 +74,57 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             KillSwitch.shared.disarm()
             WitnessCapture.shared.clearFilters()
         }
-        AXEngine.shared.emergencyRestoreManualAX()
+        AXEngine.shared.emergencyRestoreManualAX(timeoutSeconds: 1.5)
     }
 
-    /// Runs off `AXEngine.workerQueue` when `⌃⌥⌘.` or the menu bar Stop item fires: notifies
-    /// core immediately (bounded 1.5s wait), restores `AXManualAccessibility`, clears witness
-    /// filters, and exits the helper process via `_exit(0)` so a stuck AX verb cannot block it.
+    /// Runs off `AXEngine.workerQueue` when `⌃⌥⌘.`, menu bar Stop, `kill_switch_exit`, or `SIGTERM`
+    /// fires: sets the atomic kill flag immediately, dispatches core notification (when triggered
+    /// locally) and `AXManualAccessibility` restoration onto a detached background queue bounded
+    /// by ONE hard 1.5s deadline so `@MainActor` never stalls against a hung Electron app, then
+    /// exits via `Darwin._exit(0)`.
     private static func performEmergencyKillSwitchExit(
         homePath: String,
         socketPath: String,
         tokenPath: String,
-        reason: String
+        reason: String,
+        notifyCore: Bool
     ) {
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInteractive).async {
-            defer { done.signal() }
-            if (try? Self.verifySecureHomeDirectory(homePath)) != nil,
-               let token = try? Self.readSecureToken(at: tokenPath)
-            {
-                let client = CoreClient(socketPath: socketPath, token: token)
-                _ = try? client.send(
-                    request: ["op": "hands_kill_switch", "reason": reason],
-                    timeoutSeconds: 2
-                )
+        AXEngine.shared.markKilled()
+        let group = DispatchGroup()
+
+        if notifyCore {
+            group.enter()
+            DispatchQueue.global(qos: .userInteractive).async {
+                defer { group.leave() }
+                if (try? Self.verifySecureHomeDirectory(homePath)) != nil,
+                   let token = try? Self.readSecureToken(at: tokenPath)
+                {
+                    let client = CoreClient(socketPath: socketPath, token: token)
+                    _ = try? client.send(
+                        request: ["op": "hands_kill_switch", "reason": reason],
+                        timeoutSeconds: 2
+                    )
+                }
             }
         }
-        MainActor.assumeIsolated {
-            KillSwitch.shared.disarm()
-            WitnessCapture.shared.clearFilters()
+
+        AXEngine.shared.dispatchEmergencyRestoreManualAX(into: group)
+
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                KillSwitch.shared.disarm()
+                WitnessCapture.shared.clearFilters()
+            }
+        } else {
+            group.enter()
+            DispatchQueue.main.async {
+                defer { group.leave() }
+                KillSwitch.shared.disarm()
+                WitnessCapture.shared.clearFilters()
+            }
         }
-        AXEngine.shared.emergencyRestoreManualAX()
-        _ = done.wait(timeout: .now() + 1.5)
+
+        _ = group.wait(timeout: .now() + 1.5)
         Darwin._exit(0)
     }
 
@@ -273,6 +310,67 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         ]
     }
 
+    /// Lightweight concurrent control poller (`control_only: true`) active while a job executes on
+    /// `workerQueue` so pane-stop `kill_switch_exit` / `kill_switch_disarm` / `witness_evict`
+    /// preempts immediately without stealing normal queued jobs.
+    private func controlPollLoop(
+        homePath: String,
+        socketPath: String,
+        tokenPath: String
+    ) async {
+        while !Task.isCancelled {
+            let token: String
+            do {
+                try Self.verifySecureHomeDirectory(homePath)
+                token = try Self.readSecureToken(at: tokenPath)
+            } catch {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                continue
+            }
+            if Task.isCancelled { return }
+            let client = CoreClient(socketPath: socketPath, token: token)
+            let killSwitchReady = await MainActor.run { KillSwitch.shared.isArmed }
+            let pollReq: [String: Any] = [
+                "op": "hands_next",
+                "granted_apps": [] as [String],
+                "protocol_version": CoreClient.handsProtocolVersion,
+                "kill_switch_ready": killSwitchReady,
+                "control_only": true,
+            ]
+            do {
+                let reply = try client.send(request: pollReq, timeoutSeconds: 5)
+                if let job = reply["job"] as? [String: Any],
+                   let op = job["op"] as? String
+                {
+                    let jobArgs = job["args"] as? [String: Any] ?? [:]
+                    if op == "kill_switch_exit" {
+                        Self.performEmergencyKillSwitchExit(
+                            homePath: homePath,
+                            socketPath: socketPath,
+                            tokenPath: tokenPath,
+                            reason: "pane_stop",
+                            notifyCore: false
+                        )
+                    } else if op == "kill_switch_disarm" {
+                        await MainActor.run {
+                            KillSwitch.shared.disarm()
+                            WitnessCapture.shared.clearFilters()
+                        }
+                    } else if op == "witness_evict",
+                              let bundleId = jobArgs["bundle_id"] as? String
+                    {
+                        await MainActor.run {
+                            WitnessCapture.shared.evictFilters(forBundleId: bundleId)
+                        }
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
     private func pollLoop(
         homePath: String,
         socketPath: String,
@@ -280,7 +378,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         idleSeconds: Double
     ) async {
         while true {
-            if Date().timeIntervalSince(lastActivity) >= idleSeconds {
+            let killSwitchReady = await MainActor.run { KillSwitch.shared.isArmed }
+            // Never idle-exit while the global kill-switch is armed for an active lease.
+            if !killSwitchReady && Date().timeIntervalSince(lastActivity) >= idleSeconds {
                 return
             }
             let token: String
@@ -292,7 +392,6 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 continue
             }
             let client = CoreClient(socketPath: socketPath, token: token)
-            let killSwitchReady = await MainActor.run { KillSwitch.shared.isArmed }
             let pollReq: [String: Any] = [
                 "op": "hands_next",
                 "helper_version": currentVersion(),
@@ -307,15 +406,28 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                    let op = job["op"] as? String {
                     lastActivity = Date()
                     if op == "kill_switch_exit" {
-                        await MainActor.run {
-                            KillSwitch.shared.disarm()
-                            WitnessCapture.shared.clearFilters()
-                        }
-                        AXEngine.shared.emergencyRestoreManualAX()
-                        Darwin._exit(0)
+                        Self.performEmergencyKillSwitchExit(
+                            homePath: homePath,
+                            socketPath: socketPath,
+                            tokenPath: tokenPath,
+                            reason: "pane_stop",
+                            notifyCore: false
+                        )
                     }
                     let jobArgs = job["args"] as? [String: Any] ?? [:]
+                    let controlWatcher: Task<Void, Never>? = (op != "kill_switch_arm"
+                        && op != "kill_switch_disarm"
+                        && op != "witness_evict")
+                        ? Task.detached { [self] in
+                            await self.controlPollLoop(
+                                homePath: homePath,
+                                socketPath: socketPath,
+                                tokenPath: tokenPath
+                            )
+                        }
+                        : nil
                     let rawDone = await executeJob(id: id, op: op, args: jobArgs)
+                    controlWatcher?.cancel()
                     let doneReq = Self.boundedDoneRequest(id: id, request: rawDone)
                     if id != 0 {
                         do {
@@ -378,6 +490,13 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                     WitnessCapture.shared.clearFilters()
                 }
                 result = ["armed": false]
+            case "witness_evict":
+                if let bundleId = args["bundle_id"] as? String {
+                    await MainActor.run {
+                        WitnessCapture.shared.evictFilters(forBundleId: bundleId)
+                    }
+                }
+                result = ["evicted": true]
             default:
                 throw HelperError.message("hands_unsupported_op: unsupported bridge op `\(op)`")
             }

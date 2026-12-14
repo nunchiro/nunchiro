@@ -51,7 +51,7 @@ pub(crate) use answer::start_like_window;
 mod deadline;
 mod echo;
 mod jobs;
-mod wire_domains;
+pub(crate) mod wire_domains;
 use answer::answer;
 #[cfg(test)]
 pub(crate) use deadline::output_counts;

@@ -429,6 +429,7 @@ fn core_under_holder_refuses_helper_next_and_helper_done() {
         outside_token: false,
         peer_sig_ok: true,
         peer_sig_err: None,
+        peer_pid: None,
     };
     let err_next = hands::handle_request(
         &home,
@@ -438,6 +439,7 @@ fn core_under_holder_refuses_helper_next_and_helper_done() {
             granted_apps: vec![],
             protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
             kill_switch_ready: None,
+            control_only: false,
         },
         &NoopOutbox,
     )
@@ -1470,6 +1472,7 @@ fn real_unix_socket_routes_hands_requests_and_enforces_peer_signature_and_token_
             granted_apps: vec![],
             protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
             kill_switch_ready: None,
+            control_only: false,
         },
     )
     .unwrap_err();
@@ -2308,6 +2311,7 @@ fn bridge_stage_reuse_accepts_same_binding_and_refuses_mismatched_binding() {
         outside_token: false,
         peer_sig_ok: false,
         peer_sig_err: None,
+        peer_pid: None,
     };
 
     let bridge = ReuseBridge {

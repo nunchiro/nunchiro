@@ -11,12 +11,15 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const POLL_WAIT: Duration = Duration::from_secs(10);
+pub const CONTROL_POLL_WAIT: Duration = Duration::from_secs(2);
 /// Consent-aware bridge read timeout (allows first-use macOS TCC dialogs).
 pub const BRIDGE_WAIT: Duration = Duration::from_secs(45);
 /// Consent-aware bridge write timeout (allows first-use macOS TCC dialogs without premature Unknown).
 pub const BRIDGE_WRITE_WAIT: Duration = Duration::from_secs(60);
 const ATTACHED: Duration = Duration::from_secs(15);
+const KILL_SWITCH_EXIT_TTL: Duration = Duration::from_secs(15);
 const QUEUE_MAX: usize = 8;
+const EVICT_QUEUE_MAX: usize = 32;
 const DONE_TTL: Duration = Duration::from_secs(30);
 const TAKEN_DEFAULT_TTL: Duration = Duration::from_secs(65);
 
@@ -46,6 +49,52 @@ pub struct HelperStatus {
     pub granted_apps: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelperProcIdentity {
+    pub pid: i32,
+    pub start_sec: u64,
+    pub start_usec: u64,
+}
+
+/// Reads the kernel process start timestamp `(tv_sec, tv_usec)` for `pid` to defeat PID reuse.
+pub fn process_start_stamp(pid: i32) -> Option<(u64, u64)> {
+    if pid <= 1 {
+        return None;
+    }
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let rc = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    if rc == size {
+        Some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+    } else {
+        None
+    }
+}
+
+fn is_mutating_queued_job(job: &HandsJob) -> bool {
+    if crate::outbox::is_helper_op(&job.op) {
+        return true;
+    }
+    if job.op != "hands_verb" {
+        return false;
+    }
+    matches!(
+        job.args
+            .get("verb")
+            .and_then(|v| v.get("verb"))
+            .and_then(Value::as_str),
+        Some("press" | "set_value" | "select" | "menu" | "scroll")
+    )
+}
+
 #[derive(Default)]
 struct State {
     next_id: u64,
@@ -55,8 +104,10 @@ struct State {
     done: HashMap<u64, (Instant, Result<Value, String>)>,
     polled: Option<Instant>,
     saw_helper: bool,
-    kill_switch_exit_pending: bool,
+    kill_switch_exit_pending: Option<Instant>,
     kill_switch_disarm_pending: bool,
+    witness_evict_bundles: VecDeque<String>,
+    helper_proc: Option<HelperProcIdentity>,
     helper_version: Option<String>,
     helper_protocol_version: u32,
     granted_apps: Vec<String>,
@@ -83,6 +134,11 @@ fn reap_stale(s: &mut State, now: Instant) {
     s.done.retain(|id, (at, _)| {
         s.waiting.contains(id) && now.saturating_duration_since(*at) < DONE_TTL
     });
+    if let Some(at) = s.kill_switch_exit_pending
+        && now.saturating_duration_since(at) >= KILL_SWITCH_EXIT_TTL
+    {
+        s.kill_switch_exit_pending = None;
+    }
 }
 
 impl Broker {
@@ -149,6 +205,20 @@ impl Broker {
         s.saw_helper && !s.polled.is_some_and(|t| t.elapsed() < ATTACHED)
     }
 
+    /// Records the verified helper process `(pid, start_stamp)` on `HelperNext` so a core-initiated
+    /// kill-switch can preempt it with `SIGTERM` after re-verifying its start timestamp.
+    pub fn record_helper_pid(&self, pid: i32) {
+        let Some((start_sec, start_usec)) = process_start_stamp(pid) else {
+            return;
+        };
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.helper_proc = Some(HelperProcIdentity {
+            pid,
+            start_sec,
+            start_usec,
+        });
+    }
+
     /// Signals an attached helper to disarm its global hotkey cleanly (e.g. when the last lease ends).
     pub fn request_disarm(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,23 +228,80 @@ impl Broker {
         }
     }
 
-    /// Immediately aborts all in-flight helper jobs as `MAY_HAVE_RUN` (`hands_handoff: may_have_run`),
-    /// drops queued jobs, wakes all waiting callers without delay, and instructs any polling helper
-    /// to exit when triggered from the core/pane.
-    pub fn kill_switch_abort(&self, from_helper: bool) -> u32 {
+    /// Signals an attached helper to evict cached `SCContentFilter` handles for `bundle_id`.
+    pub fn request_witness_evict(&self, bundle_id: &str) {
+        let trimmed = bundle_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            return;
+        }
+        if !s
+            .witness_evict_bundles
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(trimmed))
+        {
+            if s.witness_evict_bundles.len() >= EVICT_QUEUE_MAX {
+                s.witness_evict_bundles.pop_front();
+            }
+            s.witness_evict_bundles.push_back(trimmed.to_string());
+        }
+        self.wake.notify_all();
+    }
+
+    /// Aborts all queued mutating jobs (without dropping `kill_switch_arm` or read-only jobs) when
+    /// the kill-switch becomes unarmed or the helper disconnects.
+    pub fn abort_queued_mutating_jobs(&self) -> u32 {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let mut aborted = 0u32;
+        let mut kept = VecDeque::with_capacity(s.queue.len());
+        while let Some(queued) = s.queue.pop_front() {
+            if is_mutating_queued_job(&queued.job) {
+                aborted = aborted.saturating_add(1);
+                if s.waiting.contains(&queued.job.id) {
+                    s.done.insert(
+                        queued.job.id,
+                        (
+                            now,
+                            Err(HandsRefusalCode::AppDenied.format(
+                                "hands kill-switch is not ready; queued mutating job aborted fail-closed",
+                            )),
+                        ),
+                    );
+                }
+            } else {
+                kept.push_back(queued);
+            }
+        }
+        s.queue = kept;
+        if aborted > 0 {
+            self.wake.notify_all();
+        }
+        aborted
+    }
+
+    /// Immediately aborts all in-flight helper jobs as `MAY_HAVE_RUN` (`hands_handoff: may_have_run`),
+    /// drops queued jobs, wakes all waiting callers without delay, instructs any polling helper to
+    /// exit (with a strict 15s TTL), and sends `SIGTERM` to the verified helper process when
+    /// triggered from the core/pane. Returns `(in_flight_aborted, queued_dropped)`.
+    pub fn kill_switch_abort(&self, from_helper: bool) -> (u32, u32) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let mut in_flight_aborted = 0u32;
+        let mut queued_dropped = 0u32;
         let taken_ids: Vec<u64> = s.taken.drain().map(|(id, _)| id).collect();
         for id in taken_ids {
-            aborted = aborted.saturating_add(1);
+            in_flight_aborted = in_flight_aborted.saturating_add(1);
             if s.waiting.contains(&id) {
                 s.done
                     .insert(id, (now, Err(KILL_SWITCH_MAY_HAVE_RUN.to_string())));
             }
         }
         while let Some(queued) = s.queue.pop_front() {
-            aborted = aborted.saturating_add(1);
+            queued_dropped = queued_dropped.saturating_add(1);
             if s.waiting.contains(&queued.job.id) {
                 s.done.insert(
                     queued.job.id,
@@ -187,14 +314,27 @@ impl Broker {
             }
         }
         s.kill_switch_disarm_pending = false;
+        s.witness_evict_bundles.clear();
+        let target_proc = s.helper_proc.take();
         if from_helper {
             s.polled = None;
-            s.kill_switch_exit_pending = false;
+            s.kill_switch_exit_pending = None;
         } else if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
-            s.kill_switch_exit_pending = true;
+            s.kill_switch_exit_pending = Some(now);
         }
         self.wake.notify_all();
-        aborted
+        drop(s);
+        if !from_helper
+            && let Some(proc) = target_proc
+            && proc.pid > 1
+            && proc.pid != std::process::id() as i32
+            && process_start_stamp(proc.pid) == Some((proc.start_sec, proc.start_usec))
+        {
+            unsafe {
+                libc::kill(proc.pid, libc::SIGTERM);
+            }
+        }
+        (in_flight_aborted, queued_dropped)
     }
 
     /// Helper long-poll recording the helper's wire `protocol_version` (`None` defaults to v1).
@@ -206,23 +346,38 @@ impl Broker {
         protocol_version: Option<u32>,
         wait: Duration,
     ) -> Option<HandsJob> {
+        self.next_with_options(helper_version, granted_apps, protocol_version, false, wait)
+    }
+
+    /// Helper long-poll supporting `control_only: true` (wakes ONLY on `kill_switch_exit`,
+    /// `kill_switch_disarm`, or `witness_evict` and NEVER steals normal queued jobs).
+    pub fn next_with_options(
+        &self,
+        helper_version: Option<String>,
+        granted_apps: Vec<String>,
+        protocol_version: Option<u32>,
+        control_only: bool,
+        wait: Duration,
+    ) -> Option<HandsJob> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
         let poller_proto = protocol_version.unwrap_or(1);
         s.polled = Some(now);
         s.saw_helper = true;
-        if helper_version.is_some() {
-            s.helper_version = helper_version;
+        if !control_only {
+            if helper_version.is_some() {
+                s.helper_version = helper_version;
+            }
+            s.helper_protocol_version = poller_proto;
+            s.granted_apps = granted_apps;
         }
-        s.helper_protocol_version = poller_proto;
-        s.granted_apps = granted_apps;
-        // Wake anyone waiting in `wait_until_attached`.
         self.wake.notify_all();
         let deadline = now + wait;
         loop {
-            if s.kill_switch_exit_pending {
-                s.kill_switch_exit_pending = false;
+            let check_now = Instant::now();
+            reap_stale(&mut s, check_now);
+            if s.kill_switch_exit_pending.take().is_some() {
                 s.polled = None;
                 return Some(HandsJob {
                     id: 0,
@@ -238,7 +393,16 @@ impl Broker {
                     args: serde_json::json!({}),
                 });
             }
-            if let Some(pos) = s.queue.iter().position(|q| q.min_protocol <= poller_proto) {
+            if let Some(bundle_id) = s.witness_evict_bundles.pop_front() {
+                return Some(HandsJob {
+                    id: 0,
+                    op: "witness_evict".into(),
+                    args: serde_json::json!({ "bundle_id": bundle_id }),
+                });
+            }
+            if !control_only
+                && let Some(pos) = s.queue.iter().position(|q| q.min_protocol <= poller_proto)
+            {
                 let queued = s.queue.remove(pos)?;
                 s.taken
                     .insert(queued.job.id, Instant::now() + TAKEN_DEFAULT_TTL);
@@ -253,6 +417,17 @@ impl Broker {
                 .wait_timeout(s, left)
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
+        }
+    }
+
+    /// Backdates a pending `kill_switch_exit` timestamp for deterministic 15s TTL tests.
+    #[cfg(test)]
+    pub fn backdate_kill_switch_exit_for_test(&self, age: Duration) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = s.kill_switch_exit_pending
+            && let Some(earlier) = at.checked_sub(age)
+        {
+            s.kill_switch_exit_pending = Some(earlier);
         }
     }
 

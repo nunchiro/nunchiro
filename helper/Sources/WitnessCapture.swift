@@ -88,17 +88,39 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
         )
     }
 
-    private static func filterKey(bundleId: String, windowTitle: String) -> String {
-        "\(HandsPolicy.asciiLower(bundleId))\u{1f}\(windowTitle)"
+    /// Verifies that `filter.contentRect` matches the target AX window frame size within `tolerance`.
+    nonisolated static func contentRectMatchesWindowFrame(
+        contentRect: CGRect,
+        windowFrame: CGRect,
+        tolerance: CGFloat = 4.0
+    ) -> Bool {
+        guard contentRect.width.isFinite, contentRect.height.isFinite,
+              windowFrame.width.isFinite, windowFrame.height.isFinite,
+              contentRect.width > 0, contentRect.height > 0,
+              windowFrame.width > 0, windowFrame.height > 0
+        else {
+            return false
+        }
+        return abs(contentRect.width - windowFrame.width) <= tolerance
+            && abs(contentRect.height - windowFrame.height) <= tolerance
     }
 
-    private static func bundleFallbackKey(bundleId: String) -> String {
-        HandsPolicy.asciiLower(bundleId)
+    private static func filterKey(bundleId: String, windowID: CGWindowID) -> String {
+        "\(HandsPolicy.asciiLower(bundleId))\u{1f}\(windowID)"
     }
 
-    func hasCachedFilter(bundleId: String, windowTitle: String) -> Bool {
-        filtersByKey[Self.filterKey(bundleId: bundleId, windowTitle: windowTitle)] != nil
-            || filtersByKey[Self.bundleFallbackKey(bundleId: bundleId)] != nil
+    func hasCachedFilter(bundleId: String, windowID: CGWindowID) -> Bool {
+        guard windowID != kCGNullWindowID else { return false }
+        return filtersByKey[Self.filterKey(bundleId: bundleId, windowID: windowID)] != nil
+    }
+
+    /// Evicts cached `SCContentFilter` handles belonging to `bundleId` (e.g. on AppRevoke/LeaseRevoke).
+    func evictFilters(forBundleId bundleId: String) {
+        let prefix = "\(HandsPolicy.asciiLower(bundleId.trimmingCharacters(in: .whitespacesAndNewlines)))\u{1f}"
+        guard prefix.count > 1 else { return }
+        for key in filtersByKey.keys where key.hasPrefix(prefix) {
+            filtersByKey.removeValue(forKey: key)
+        }
     }
 
     /// Drops all cached `SCContentFilter` handles (called on disarm, lease end, or kill-switch).
@@ -109,12 +131,46 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
         SCContentSharingPicker.shared.remove(self)
     }
 
-    /// Captures one single-window PNG on demand via a cached `SCContentFilter` or (when
-    /// `allowPicker` is `true`) the streamless `SCContentSharingPicker` (`stream: nil`).
+    /// Verifies that `filter` strictly matches the target `(bundleId, targetWindowID, windowFrame)`.
+    private func verifyFilter(
+        _ filter: SCContentFilter,
+        bundleId: String,
+        targetWindowID: CGWindowID,
+        windowFrame: CGRect
+    ) -> Bool {
+        guard targetWindowID != kCGNullWindowID else { return false }
+        guard Self.contentRectMatchesWindowFrame(
+            contentRect: filter.contentRect,
+            windowFrame: windowFrame,
+            tolerance: 4.0
+        ) else {
+            return false
+        }
+        if #available(macOS 15.2, *) {
+            let windows = filter.includedWindows
+            guard windows.count == 1, let win = windows.first else {
+                return false
+            }
+            guard win.windowID == targetWindowID else {
+                return false
+            }
+            guard let ownerBundle = win.owningApplication?.bundleIdentifier,
+                  !ownerBundle.isEmpty,
+                  HandsPolicy.asciiEqualIgnoreCase(ownerBundle, bundleId)
+            else {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Captures one single-window PNG on demand via a strictly window-bound cached `SCContentFilter`
+    /// or (ONLY when `allowPicker` is explicitly `true`) the streamless `SCContentSharingPicker`.
     func captureWindowPNG(
         bundleId: String,
-        windowTitle: String,
-        allowPicker: Bool
+        windowID: CGWindowID,
+        windowFrame: CGRect,
+        allowPicker: Bool = false
     ) async -> WitnessCaptureOutcome {
         var displayCount: UInt32 = 0
         let dispErr = CGGetActiveDisplayList(0, nil, &displayCount)
@@ -124,22 +180,31 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
                 detail: "no active display detected (headless Mac)"
             )
         }
+        guard windowID != kCGNullWindowID,
+              windowFrame.width > 0, windowFrame.height > 0,
+              windowFrame.width.isFinite, windowFrame.height.isFinite
+        else {
+            return .unavailable(
+                reason: "pixel_witness_unavailable",
+                detail: "target window CGWindowID or bounds could not be verified"
+            )
+        }
 
-        let exactKey = Self.filterKey(bundleId: bundleId, windowTitle: windowTitle)
-        let fallbackKey = Self.bundleFallbackKey(bundleId: bundleId)
+        let exactKey = Self.filterKey(bundleId: bundleId, windowID: windowID)
 
-        if let cached = filtersByKey[exactKey] ?? filtersByKey[fallbackKey] {
-            let outcome = await capturePNG(filter: cached)
-            if case .captured = outcome {
-                return outcome
+        if let cached = filtersByKey[exactKey] {
+            if verifyFilter(cached, bundleId: bundleId, targetWindowID: windowID, windowFrame: windowFrame) {
+                let outcome = await capturePNG(filter: cached)
+                if case .captured = outcome {
+                    return outcome
+                }
             }
-            // Cached filter expired or window closed: evict and fail closed (or re-pick if allowed).
+            // Cached filter mismatched, expired, or window closed: evict and fail closed.
             filtersByKey.removeValue(forKey: exactKey)
-            filtersByKey.removeValue(forKey: fallbackKey)
             if !allowPicker {
                 return .unavailable(
                     reason: "pixel_witness_unavailable",
-                    detail: "cached window filter expired or target window closed"
+                    detail: "cached window filter expired or no longer matches target window"
                 )
             }
         }
@@ -154,8 +219,13 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
         let pickerOutcome = await presentStreamlessPicker()
         switch pickerOutcome {
         case .selected(let filter):
+            guard verifyFilter(filter, bundleId: bundleId, targetWindowID: windowID, windowFrame: windowFrame) else {
+                return .unavailable(
+                    reason: "pixel_witness_unavailable",
+                    detail: "selected window filter did not match target app window"
+                )
+            }
             filtersByKey[exactKey] = filter
-            filtersByKey[fallbackKey] = filter
             return await capturePNG(filter: filter)
         case .cancelled:
             return .unavailable(
@@ -171,10 +241,15 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     private func presentStreamlessPicker() async -> PickerOutcome {
+        // Never overwrite an active continuation without resuming it cleanly first.
+        if pendingContinuation != nil {
+            finishPicker(.cancelled)
+        }
         let picker = SCContentSharingPicker.shared
         var cfg = SCContentSharingPickerConfiguration()
         cfg.allowedPickerModes = [.singleWindow]
         cfg.allowsChangingSelectedContent = true
+        cfg.excludedBundleIDs = HandsPolicy.hardDeniedBundleIdsForPicker
         picker.defaultConfiguration = cfg
         picker.add(self)
         picker.isActive = true

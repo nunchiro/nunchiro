@@ -158,6 +158,7 @@ fn resolve_caller(
         outside_token,
         peer_sig_ok,
         peer_sig_err,
+        peer_pid: peer.as_ref().ok().map(|p| p.pid),
     })
 }
 
@@ -365,22 +366,56 @@ pub(super) fn handle_connection(
     stream.write_all(&bytes).map_err(|e| e.to_string())
 }
 
+/// Runs an owner `Request::Answer` off the session registry lock: briefly checks whether the card
+/// is a Hands `Lease`/`Step` approval, drops the lock, launches/arms the helper kill-switch
+/// strictly off-lock, and delegates to `templates::dispatch::answer_owner_off_lock`.
+pub(crate) fn answer_owner_off_lock(
+    registry: &<Registry as std::ops::Deref>::Target,
+    stopping: &std::sync::atomic::AtomicBool,
+    request: crate::api::Request,
+) -> crate::api::Response {
+    if stopping.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("core is stopping".into());
+    }
+    let target = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        crate::sessions::hands::pending_hands_approval_for_request(&sessions, &request)
+    };
+    if let Some((home, bundle_id, team_id)) = target {
+        crate::sessions::hands::arm_hands_approval_off_lock(&home, &bundle_id, &team_id)?;
+    }
+    crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
+}
+
 /// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
+/// Explicitly restricted to Hands Control Pane operations (`PaneState`, `KillSwitch`, `WitnessShot`).
 pub(crate) fn handle_owner_window_hands(
     sessions: &Registry,
     home: &Path,
     req: HandsReq,
 ) -> WireResponse<HandsReply> {
+    if !matches!(
+        req,
+        HandsReq::PaneState | HandsReq::KillSwitch { .. } | HandsReq::WitnessShot { .. }
+    ) {
+        return Err(HandsRefusalCode::PermissionDenied.format(
+            "owner window websocket only allows hands_pane_state, hands_kill_switch, and hands_witness_shot",
+        ));
+    }
+    let under = crate::peer::self_under_holder().unwrap_or(true);
     let caller = HandsCaller {
         owner: true,
-        under_holder: false,
-        core_under_holder: false,
+        under_holder: under,
+        core_under_holder: under,
         session_id: None,
         reach: None,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
         peer_sig_err: None,
+        peer_pid: None,
     };
     let outbox = RegistryOutbox {
         sessions,

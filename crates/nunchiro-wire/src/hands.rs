@@ -233,6 +233,7 @@ pub enum HandsReq {
         granted_apps: Vec<String>,
         protocol_version: Option<u32>,
         kill_switch_ready: Option<bool>,
+        control_only: bool,
     },
     /// Helper-only completion report for one queued bridge job (requires verified peer signature).
     HelperDone {
@@ -497,11 +498,13 @@ fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<
             granted_apps,
             protocol_version,
             kill_switch_ready,
+            control_only,
         } => {
             let len = 2
                 + usize::from(helper_version.is_some())
                 + usize::from(protocol_version.is_some())
-                + usize::from(kill_switch_ready.is_some());
+                + usize::from(kill_switch_ready.is_some())
+                + usize::from(*control_only);
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("op", "hands_next")?;
             if let Some(v) = helper_version {
@@ -513,6 +516,9 @@ fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<
             }
             if let Some(ks) = kill_switch_ready {
                 map.serialize_entry("kill_switch_ready", ks)?;
+            }
+            if *control_only {
+                map.serialize_entry("control_only", control_only)?;
             }
             map.end()
         }
@@ -935,6 +941,7 @@ fn decode_bridge_req<E: de::Error>(
             let granted_apps = take_opt_typed(fields, "granted_apps")?.unwrap_or_default();
             let protocol_version = take_opt_typed(fields, "protocol_version")?;
             let kill_switch_ready = take_opt_typed(fields, "kill_switch_ready")?;
+            let control_only = take_opt_typed(fields, "control_only")?.unwrap_or(false);
             reject_extra(
                 fields,
                 &[
@@ -943,6 +950,7 @@ fn decode_bridge_req<E: de::Error>(
                     "granted_apps",
                     "protocol_version",
                     "kill_switch_ready",
+                    "control_only",
                 ],
             )?;
             Ok(HandsReq::HelperNext {
@@ -950,6 +958,7 @@ fn decode_bridge_req<E: de::Error>(
                 granted_apps,
                 protocol_version,
                 kill_switch_ready,
+                control_only,
             })
         }
         "hands_done" => {
@@ -1681,6 +1690,8 @@ mod schema_impl {
             protocol_version: Option<u32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             kill_switch_ready: Option<bool>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            control_only: bool,
         },
         #[serde(rename = "hands_done")]
         HelperDone {

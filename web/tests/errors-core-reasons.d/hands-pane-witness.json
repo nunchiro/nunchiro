@@ -1,6 +1,7 @@
 {
   "hands witness png failed base64 decoding": "internal: validation error when ingesting a helper-supplied PNG witness; Screenshot converts it into a structured pixel_witness_unavailable Handoff",
   "hands witness payload is not a valid PNG within size bounds": "internal: PNG signature/size bound check when ingesting a helper-supplied PNG witness; Screenshot converts it into a structured pixel_witness_unavailable Handoff",
+  "hands witness missing valid 64-hex sha256": "guard: integrity check requiring a non-empty 64-hex SHA-256 digest when ingesting a helper-supplied PNG witness; Screenshot converts it into a structured pixel_witness_unavailable Handoff",
   "hands witness sha256 mismatch": "guard: integrity check comparing helper-reported witness SHA-256 against decoded PNG bytes; Screenshot converts it into a structured pixel_witness_unavailable Handoff",
   "no such hands witness picture": "guard: returned on hands_witness_shot when a requested witness SHA-256 is malformed, expired, or evicted; HandsPane handles it silently by showing the honest empty/handoff placeholder"
 }

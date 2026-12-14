@@ -51,8 +51,6 @@ pub struct StepLogEntry {
     pub ring_png_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring: Option<ElementRing>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ax_outline: Option<Vec<AxOutlineNode>>,
 }
 
 #[derive(Default)]
@@ -125,7 +123,6 @@ pub struct NewStepLog {
     pub summary: String,
     pub ring_png_id: Option<String>,
     pub ring: Option<ElementRing>,
-    pub ax_outline: Option<Vec<AxOutlineNode>>,
 }
 
 impl HandsStepLog {
@@ -136,13 +133,12 @@ impl HandsStepLog {
             id: s.next_id,
             ts_ms: input.ts_ms,
             session_id: input.session_id,
-            bundle_id: input.bundle_id,
-            verb: input.verb,
+            bundle_id: super::step::clean_line(&input.bundle_id, 128),
+            verb: super::step::clean_line(&input.verb, 64),
             status: input.status,
             summary: super::step::clean_line(&input.summary, 200),
             ring_png_id: input.ring_png_id,
             ring: input.ring,
-            ax_outline: input.ax_outline,
         };
         if s.entries.len() >= MAX_LOG_ENTRIES {
             s.entries.pop_front();
@@ -160,11 +156,30 @@ impl HandsStepLog {
     ) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.latest_ax_outline = Some(LatestAxOutline {
-            bundle_id,
+            bundle_id: super::step::clean_line(&bundle_id, 128),
             window_title: super::step::clean_line(&window_title, 160),
             ts_ms,
             nodes,
         });
+    }
+
+    /// Clears the cached AX outline and step log entries (called on Kill-Switch and last-lease end).
+    pub fn clear_all(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.entries.clear();
+        s.latest_ax_outline = None;
+    }
+
+    /// Clears the cached AX outline only when it belongs to `bundle_id`.
+    pub fn clear_outline_for_bundle(&self, bundle_id: &str) {
+        let needle = bundle_id.trim();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.latest_ax_outline
+            .as_ref()
+            .is_some_and(|o| o.bundle_id.eq_ignore_ascii_case(needle))
+        {
+            s.latest_ax_outline = None;
+        }
     }
 
     pub fn latest_ax_outline(&self) -> Option<LatestAxOutline> {

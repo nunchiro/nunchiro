@@ -52,7 +52,7 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
 
 /// Dispatches an inline owner-window WebSocket frame (`EditFrame` or migrated `BrowserReq`,
 /// `StepReq`, `PageReq`). Returns `None` when `text` belongs to legacy `Frame`.
-pub(super) fn try_handle_window_frame(
+pub(crate) fn try_handle_window_frame(
     text: &str,
     registry: &Arc<Mutex<Sessions>>,
     home: &Path,
@@ -99,8 +99,10 @@ pub(super) fn try_handle_window_frame(
         }
         Domain::Hands => {
             let frame = serde_json::from_str::<WindowWireFrame<HandsReq>>(text).ok()?;
-            let response: WireResponse<HandsReply> =
-                authorize(frame.request, CallerClass::OwnerWindow)
+            let response: WireResponse<HandsReply> = match frame.request {
+                req @ (HandsReq::PaneState
+                | HandsReq::KillSwitch { .. }
+                | HandsReq::WitnessShot { .. }) => authorize(req, CallerClass::OwnerWindow)
                     .map_err(|e| e.to_string())
                     .and_then(|authed| {
                         crate::server::hands::handle_owner_window_hands(
@@ -108,7 +110,11 @@ pub(super) fn try_handle_window_frame(
                             home,
                             authed.into_request(),
                         )
-                    });
+                    }),
+                _ => Err(nunchiro_wire::HandsRefusalCode::PermissionDenied.format(
+                    "owner window websocket only allows hands_pane_state, hands_kill_switch, and hands_witness_shot",
+                )),
+            };
             Some(serde_json::json!({ "id": frame.id, "response": response }))
         }
     }

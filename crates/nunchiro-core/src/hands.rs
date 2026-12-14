@@ -47,6 +47,7 @@ pub struct HandsCaller {
     pub outside_token: bool,
     pub peer_sig_ok: bool,
     pub peer_sig_err: Option<String>,
+    pub peer_pid: Option<i32>,
 }
 
 impl HandsCaller {
@@ -642,6 +643,36 @@ fn handle_lease_request(
     })
 }
 
+fn handle_lease_revoke(
+    home: &Path,
+    caller: &HandsCaller,
+    lease_id: Option<String>,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    check_owner_not_under_holder(caller)?;
+    let now_ms = crate::queue::now_ms();
+    let leases = lease::for_home(home);
+    let revoked = leases.revoke(lease_id.as_deref());
+    if lease_id.is_none() {
+        step::revoke_all(home);
+        let _ = outbox.retire_all_hands_cards("lease_revoked");
+        witness::clear_all(home);
+        log::for_home(home).clear_all();
+    } else {
+        for (sid, bid) in revoked {
+            step::invalidate_for(home, &sid, &bid);
+            let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
+            if !leases.has_any_lease_for_bundle(&bid, now_ms) {
+                witness::clear_bundle(home, &bid);
+                log::for_home(home).clear_outline_for_bundle(&bid);
+                broker::for_home(home).request_witness_evict(&bid);
+            }
+        }
+    }
+    lease::disarm_if_idle(home);
+    Ok(HandsReply::Ack)
+}
+
 fn handle_verb_or_allowlist(
     home: &Path,
     caller: &HandsCaller,
@@ -682,6 +713,10 @@ fn handle_verb_or_allowlist(
             lease::for_home(home).revoke_bundle(&bundle_id);
             step::revoke_bundle(home, &bundle_id);
             outbox.retire_hands_cards_for_bundle(&bundle_id);
+            witness::clear_bundle(home, &bundle_id);
+            log::for_home(home).clear_outline_for_bundle(&bundle_id);
+            broker::for_home(home).request_witness_evict(&bundle_id);
+            lease::disarm_if_idle(home);
             Ok(HandsReply::Ack)
         }
         HandsReq::AppAllowlist => {
@@ -700,6 +735,7 @@ fn handle_verb_or_allowlist(
         }
         HandsReq::LeaseList => {
             verbs::check_hands_caller(caller)?;
+            lease::refresh_kill_switch_from_broker(home);
             let scope = caller.session_id.as_deref();
             let leases = lease::for_home(home)
                 .list(scope, crate::queue::now_ms())
@@ -708,21 +744,7 @@ fn handle_verb_or_allowlist(
                 .collect();
             Ok(HandsReply::LeaseList { leases })
         }
-        HandsReq::LeaseRevoke { lease_id } => {
-            check_owner_not_under_holder(caller)?;
-            let revoked = lease::for_home(home).revoke(lease_id.as_deref());
-            if lease_id.is_none() {
-                step::revoke_all(home);
-                let _ = outbox.retire_all_hands_cards("lease_revoked");
-            } else {
-                for (sid, bid) in revoked {
-                    step::invalidate_for(home, &sid, &bid);
-                    let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
-                }
-            }
-            lease::disarm_if_idle(home);
-            Ok(HandsReply::Ack)
-        }
+        HandsReq::LeaseRevoke { lease_id } => handle_lease_revoke(home, caller, lease_id, outbox),
         HandsReq::PaneState => handle_pane_state(home, caller),
         HandsReq::KillSwitch { reason } => handle_kill_switch(home, caller, reason, outbox),
         HandsReq::WitnessShot { sha } => {
@@ -739,12 +761,10 @@ fn handle_verb_or_allowlist(
 
 fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
     check_owner_not_under_holder(caller)?;
+    lease::refresh_kill_switch_from_broker(home);
     let now_ms = crate::queue::now_ms();
     let broker = broker::for_home(home);
     let leases = lease::for_home(home);
-    if broker.helper_disconnected_since_attach() {
-        leases.set_kill_switch_ready(false);
-    }
     let st = broker.status();
     let active_leases: Vec<Value> = leases
         .list(None, now_ms)
@@ -786,32 +806,34 @@ fn handle_kill_switch(
     let from_helper = caller.peer_sig_ok;
     let leases = lease::for_home(home);
     let leases_ended = leases.revoke(None).len() as u32;
-    leases.set_kill_switch_ready(false);
+    leases.disarm_kill_switch();
     step::revoke_all(home);
     let cards_retired = outbox.retire_all_hands_cards("kill_switch");
-    let jobs_aborted = broker::for_home(home).kill_switch_abort(from_helper);
+    let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
+    let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
     witness::clear_all(home);
+    let step_log = log::for_home(home);
+    step_log.clear_all();
     let why = reason
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
-    log::for_home(home).record(log::NewStepLog {
+    step_log.record(log::NewStepLog {
         ts_ms: crate::queue::now_ms(),
         session_id: None,
         bundle_id: "*".into(),
         verb: "kill_switch".into(),
-        status: if jobs_aborted > 0 {
+        status: if in_flight_aborted > 0 {
             log::StepLogStatus::MayHaveRun
         } else {
             log::StepLogStatus::Handoff
         },
         summary: format!(
-            "kill-switch ({why}): ended {leases_ended} lease(s), aborted {jobs_aborted} in-flight job(s)"
+            "kill-switch ({why}): ended {leases_ended} lease(s), aborted {in_flight_aborted} in-flight / {queued_dropped} queued job(s)"
         ),
         ring_png_id: None,
         ring: None,
-        ax_outline: None,
     });
     Ok(HandsReply::KillSwitch {
         leases_ended,
@@ -872,6 +894,53 @@ fn handle_bridge_op(
         }
         other => handle_bridge_write(home, caller, other, outbox),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_helper_next(
+    home: &Path,
+    caller: &HandsCaller,
+    helper_version: Option<String>,
+    granted_apps: Vec<String>,
+    protocol_version: Option<u32>,
+    kill_switch_ready: Option<bool>,
+    control_only: bool,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    check_verified_helper(caller)?;
+    let broker = broker::for_home(home);
+    if let Some(pid) = caller.peer_pid {
+        broker.record_helper_pid(pid);
+    }
+    // HelperNext MUST NEVER flip kill_switch_ready false -> true; any unarmed poll disarms
+    // fail-closed, bumps arm_epoch, revokes active leases + approvals, and aborts queued mutating jobs.
+    if !kill_switch_ready.unwrap_or(false) {
+        let leases = lease::for_home(home);
+        leases.disarm_kill_switch();
+        let revoked = leases.revoke(None);
+        step::revoke_all(home);
+        let _ = outbox.retire_all_hands_cards("kill_switch");
+        let _ = broker.abort_queued_mutating_jobs();
+        if !revoked.is_empty() {
+            witness::clear_all(home);
+            log::for_home(home).clear_all();
+        }
+    }
+    let wait = if control_only {
+        broker::CONTROL_POLL_WAIT
+    } else {
+        broker::POLL_WAIT
+    };
+    let job = broker
+        .next_with_options(
+            helper_version,
+            granted_apps,
+            protocol_version,
+            control_only,
+            wait,
+        )
+        .and_then(|j| serde_json::to_value(j).ok());
+    Ok(HandsReply::HelperJob { job })
 }
 
 /// Dispatches one authenticated `HandsReq` on the local core.
@@ -939,21 +1008,17 @@ pub fn handle_request(
             granted_apps,
             protocol_version,
             kill_switch_ready,
-        } => {
-            check_verified_helper(caller)?;
-            if let Some(ready) = kill_switch_ready {
-                lease::for_home(home).set_kill_switch_ready(ready);
-            }
-            let job = broker::for_home(home)
-                .next_with_protocol(
-                    helper_version,
-                    granted_apps,
-                    protocol_version,
-                    broker::POLL_WAIT,
-                )
-                .and_then(|j| serde_json::to_value(j).ok());
-            Ok(HandsReply::HelperJob { job })
-        }
+            control_only,
+        } => handle_helper_next(
+            home,
+            caller,
+            helper_version,
+            granted_apps,
+            protocol_version,
+            kill_switch_ready,
+            control_only,
+            outbox,
+        ),
         HandsReq::HelperDone {
             id,
             ok,

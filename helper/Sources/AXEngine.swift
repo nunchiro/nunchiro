@@ -114,6 +114,32 @@ final class AXEngine: @unchecked Sendable {
     // `AXManualAccessibility = false` immediately even while an AX verb is stuck on `workerQueue`.
     private let manualAXLock = NSLock()
     private var enabledManualAX: Set<ProcessKey> = []
+    // Set immediately when KillSwitch fires (from hotkey, menu bar, control poller, or SIGTERM)
+    // and checked right before every AXUIElementPerformAction / AXUIElementSetAttributeValue.
+    private let killedLock = NSLock()
+    private var killed = false
+
+    private static let witnessAttachVerbs: Set<String> = [
+        "press",
+        "set_value",
+        "select",
+        "menu",
+        "scroll",
+    ]
+
+    var isKilled: Bool {
+        killedLock.withLock { killed }
+    }
+
+    func markKilled() {
+        killedLock.withLock { killed = true }
+    }
+
+    private func ensureNotKilled() throws {
+        if isKilled {
+            throw HelperError.message("hands_handoff: may_have_run: kill-switch active")
+        }
+    }
 
     private static let interactiveRoles: Set<String> = [
         "AXButton",
@@ -169,10 +195,9 @@ final class AXEngine: @unchecked Sendable {
 
     /// Executes one closed `hands_verb` job asynchronously on the dedicated AX worker queue.
     func execute(args: [String: Any]) async throws -> [String: Any] {
-        if let verbObj = args["verb"] as? [String: Any],
-           let verbName = verbObj["verb"] as? String,
-           verbName == "screenshot"
-        {
+        let verbObj = args["verb"] as? [String: Any]
+        let verbName = verbObj?["verb"] as? String ?? ""
+        if let verbObj, verbName == "screenshot" {
             return try await executeScreenshot(args: args, verbObj: verbObj)
         }
         var result: [String: Any] = try await withCheckedThrowingContinuation { cont in
@@ -185,33 +210,72 @@ final class AXEngine: @unchecked Sendable {
                 }
             }
         }
-        // Opportunistically attach on-demand PNG witness from any cached SCContentFilter (never pops picker).
-        if result["handoff"] as? Bool != true,
+        let targetWindowID = result.removeValue(forKey: "_witness_window_id") as? UInt32
+        let targetWindowFrame = (result.removeValue(forKey: "_witness_window_frame") as? [Double])
+            .flatMap { arr -> CGRect? in
+                guard arr.count == 4 else { return nil }
+                return CGRect(x: arr[0], y: arr[1], width: arr[2], height: arr[3])
+            }
+        // Opportunistically attach on-demand PNG witness ONLY for targeted mutating/precheck verbs
+        // (NEVER snapshot, windows, or apps), bound strictly to verified (bundleId, CGWindowID),
+        // and only when the full serialized frame stays within CoreClient.maxFrameBytes (480 KiB).
+        if Self.witnessAttachVerbs.contains(verbName),
+           result["handoff"] as? Bool != true,
+           !isKilled,
            let bundleId = result["bundle_id"] as? String,
-           !bundleId.isEmpty
+           !bundleId.isEmpty,
+           let winID = targetWindowID,
+           winID != kCGNullWindowID,
+           let winFrame = targetWindowFrame
         {
-            let winTitle = (result["window_title"] as? String) ?? (result["window"] as? String) ?? ""
             let hasFilter = await MainActor.run {
-                WitnessCapture.shared.hasCachedFilter(bundleId: bundleId, windowTitle: winTitle)
+                WitnessCapture.shared.hasCachedFilter(bundleId: bundleId, windowID: winID)
             }
             if hasFilter {
                 let cap = await MainActor.run {
-                    Task { await WitnessCapture.shared.captureWindowPNG(bundleId: bundleId, windowTitle: winTitle, allowPicker: false) }
+                    Task {
+                        await WitnessCapture.shared.captureWindowPNG(
+                            bundleId: bundleId,
+                            windowID: winID,
+                            windowFrame: winFrame,
+                            allowPicker: false
+                        )
+                    }
                 }.value
                 if case let .captured(pngData, sha, w, h) = cap {
-                    result["png_b64"] = pngData.base64EncodedString()
-                    result["png_sha256"] = sha
-                    result["width"] = w
-                    result["height"] = h
+                    var candidate = result
+                    candidate["png_b64"] = pngData.base64EncodedString()
+                    candidate["png_sha256"] = sha
+                    candidate["width"] = w
+                    candidate["height"] = h
+                    if Self.fitsDoneFrameBudget(candidate) {
+                        result = candidate
+                    }
                 }
             }
         }
         return result
     }
 
+    private static func fitsDoneFrameBudget(_ result: [String: Any]) -> Bool {
+        let probe: [String: Any] = [
+            "token": String(repeating: "x", count: 128),
+            "request": [
+                "op": "hands_done",
+                "id": UInt64.max,
+                "ok": true,
+                "result": result,
+            ],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: probe, options: []) else {
+            return false
+        }
+        return data.count + 1 <= CoreClient.maxFrameBytes
+    }
+
     private func executeScreenshot(args: [String: Any], verbObj: [String: Any]) async throws -> [String: Any] {
         let windowQuery = verbObj["window"] as? String ?? ""
-        let allowPicker = args["allow_picker"] as? Bool ?? true
+        let allowPicker = args["allow_picker"] as? Bool ?? false
         let prep: [String: Any] = try await withCheckedThrowingContinuation { cont in
             workerQueue.async {
                 do {
@@ -227,8 +291,28 @@ final class AXEngine: @unchecked Sendable {
         }
         let bundleId = prep["bundle_id"] as? String ?? ""
         let windowTitle = prep["window_title"] as? String ?? windowQuery
+        guard let winID = prep["window_id"] as? UInt32,
+              winID != kCGNullWindowID,
+              let frameArr = prep["window_frame"] as? [Double],
+              frameArr.count == 4
+        else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "window": windowTitle,
+                "detail": "unable to verify target window CGWindowID",
+            ]
+        }
+        let windowFrame = CGRect(x: frameArr[0], y: frameArr[1], width: frameArr[2], height: frameArr[3])
         let cap = await MainActor.run {
-            Task { await WitnessCapture.shared.captureWindowPNG(bundleId: bundleId, windowTitle: windowTitle, allowPicker: allowPicker) }
+            Task {
+                await WitnessCapture.shared.captureWindowPNG(
+                    bundleId: bundleId,
+                    windowID: winID,
+                    windowFrame: windowFrame,
+                    allowPicker: allowPicker
+                )
+            }
         }.value
         switch cap {
         case let .captured(pngData, sha, w, h):
@@ -268,40 +352,156 @@ final class AXEngine: @unchecked Sendable {
             electronHint: spec.electron,
             allowBrowser: spec.allowBrowser
         )
-        var resolvedTitle = windowQuery
-        if AXIsProcessTrusted() {
-            let appEl = AXUIElementCreateApplication(proc.pid)
-            setAXTimeout(appEl)
-            if let (winEl, title) = findWindow(appElement: appEl, expectedPid: proc.pid, query: windowQuery) {
-                if isWindowMinimizedFailClosed(winEl) {
-                    return [
-                        "handoff": true,
-                        "reason": "pixel_witness_unavailable",
-                        "window": title,
-                        "detail": "Target window is minimized; pixel witness unavailable.",
-                    ]
-                }
-                resolvedTitle = title
-            }
+        guard AXIsProcessTrusted() else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "window": windowQuery,
+                "detail": "Accessibility permission required to verify target window bounds",
+            ]
+        }
+        let appEl = AXUIElementCreateApplication(proc.pid)
+        setAXTimeout(appEl)
+        guard let (winEl, title) = findWindow(appElement: appEl, expectedPid: proc.pid, query: windowQuery) else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "window": windowQuery,
+                "detail": "target window not found",
+            ]
+        }
+        if isWindowMinimizedFailClosed(winEl) {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "window": title,
+                "detail": "Target window is minimized; pixel witness unavailable.",
+            ]
+        }
+        guard let (windowID, windowFrame) = resolveWindowID(
+            pid: proc.pid,
+            windowElement: winEl,
+            windowTitle: title
+        ) else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "window": title,
+                "detail": "unable to uniquely bind target window CGWindowID",
+            ]
         }
         return [
             "bundle_id": proc.bundleId,
-            "window_title": resolvedTitle,
+            "window_title": title,
+            "window_id": UInt32(windowID),
+            "window_frame": [
+                Double(windowFrame.origin.x),
+                Double(windowFrame.origin.y),
+                Double(windowFrame.size.width),
+                Double(windowFrame.size.height),
+            ],
         ]
     }
 
-    /// Restores `AXManualAccessibility = false` for any Electron targets we transitioned
-    /// `false -> true`, WITHOUT waiting on `workerQueue` (safe to call from KillSwitch even when
-    /// an AX verb is permanently hung on the worker thread).
-    func emergencyRestoreManualAX() {
+    /// Resolves a verified `(CGWindowID, CGRect)` for an AX window owned by `pid` using public
+    /// `CGWindowListCopyWindowInfo` (matching owner PID, layer 0, and frame within 4px tolerance).
+    private func resolveWindowID(
+        pid: pid_t,
+        windowElement: AXUIElement,
+        windowTitle: String
+    ) -> (CGWindowID, CGRect)? {
+        guard let frame = axFrame(windowElement),
+              frame.width > 0, frame.height > 0,
+              frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.width.isFinite, frame.height.isFinite
+        else {
+            return nil
+        }
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]]
+        else {
+            return nil
+        }
+        let tolerance: CGFloat = 4.0
+        var matches: [(CGWindowID, String?)] = []
+        for entry in list {
+            guard let ownerPid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  ownerPid == pid
+            else {
+                continue
+            }
+            let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            guard layer == 0 else { continue }
+            guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  let widNum = entry[kCGWindowNumber as String] as? NSNumber
+            else {
+                continue
+            }
+            let wid = CGWindowID(widNum.uint32Value)
+            guard wid != kCGNullWindowID else { continue }
+            if abs(bounds.origin.x - frame.origin.x) <= tolerance
+                && abs(bounds.origin.y - frame.origin.y) <= tolerance
+                && abs(bounds.width - frame.width) <= tolerance
+                && abs(bounds.height - frame.height) <= tolerance
+            {
+                let name = entry[kCGWindowName as String] as? String
+                matches.append((wid, name))
+            }
+        }
+        if matches.count == 1 {
+            return (matches[0].0, frame)
+        }
+        if matches.count > 1, !windowTitle.isEmpty {
+            let titled = matches.filter { $0.1 == windowTitle }
+            if titled.count == 1 {
+                return (titled[0].0, frame)
+            }
+        }
+        return nil
+    }
+
+    private func attachWitnessWindowHint(
+        _ payload: inout [String: Any],
+        pid: pid_t,
+        windowElement: AXUIElement,
+        windowTitle: String
+    ) {
+        if let (wid, frame) = resolveWindowID(pid: pid, windowElement: windowElement, windowTitle: windowTitle) {
+            payload["_witness_window_id"] = UInt32(wid)
+            payload["_witness_window_frame"] = [
+                Double(frame.origin.x),
+                Double(frame.origin.y),
+                Double(frame.size.width),
+                Double(frame.size.height),
+            ]
+        }
+    }
+
+    /// Dispatches `AXManualAccessibility = false` restoration onto a detached background queue
+    /// tracked by `group` so `@MainActor` never stalls against a hung Electron app.
+    func dispatchEmergencyRestoreManualAX(into group: DispatchGroup) {
+        markKilled()
         let tracked: Set<ProcessKey> = manualAXLock.withLock {
             let copy = enabledManualAX
             enabledManualAX.removeAll()
             return copy
         }
         for key in tracked {
-            restoreManualAXIfAlive(for: key)
+            group.enter()
+            DispatchQueue.global(qos: .userInteractive).async {
+                defer { group.leave() }
+                self.restoreManualAXIfAlive(for: key)
+            }
         }
+    }
+
+    /// Time-bounded non-blocking restoration of `AXManualAccessibility = false` for any Electron
+    /// targets we transitioned `false -> true`, bounded by a hard `timeoutSeconds` deadline.
+    func emergencyRestoreManualAX(timeoutSeconds: Double = 1.5) {
+        let group = DispatchGroup()
+        dispatchEmergencyRestoreManualAX(into: group)
+        _ = group.wait(timeout: .now() + timeoutSeconds)
     }
 
     /// Restores `AXManualAccessibility = false` for any Electron targets we transitioned
@@ -697,8 +897,9 @@ final class AXEngine: @unchecked Sendable {
             combinedPay ? "1" : "0",
             combinedTrunc ? "1" : "0",
         ].joined(separator: "\0")
+        let mergedFields = Array((sheet.fields + parent.fields).prefix(20))
         return WindowContextSummary(
-            fields: sheet.fields,
+            fields: mergedFields,
             windowStateHash: sha256Hex(combinedSpec),
             payContext: combinedPay,
             truncated: combinedTrunc
@@ -836,15 +1037,6 @@ final class AXEngine: @unchecked Sendable {
             case "handoff":
                 let reason = verbObj["reason"] as? String ?? "handoff_requested"
                 return ["handoff": true, "reason": reason]
-
-            case "screenshot":
-                let window = verbObj["window"] as? String ?? ""
-                return [
-                    "handoff": true,
-                    "reason": "pixel_witness_unavailable",
-                    "window": window,
-                    "detail": "Streamless screenshot witness is not enabled yet; hand off to owner.",
-                ]
 
             case "apps":
                 return try runApps(args: args)
@@ -1080,6 +1272,9 @@ final class AXEngine: @unchecked Sendable {
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) {
             return yield
         }
+        if isKilled {
+            return ["handoff": true, "reason": "may_have_run"]
+        }
         let err = AXUIElementSetAttributeValue(
             appElement,
             "AXManualAccessibility" as CFString,
@@ -1123,11 +1318,14 @@ final class AXEngine: @unchecked Sendable {
         restoreManualAXIfAlive(for: key)
     }
 
-    private func axAttribute(_ element: AXUIElement, _ attr: String) -> CFTypeRef? {
+    private func axAttributeWithStatus(_ element: AXUIElement, _ attr: String) -> (CFTypeRef?, AXError) {
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(element, attr as CFString, &value)
-        guard err == .success else { return nil }
-        return value
+        return (err == .success ? value : nil, err)
+    }
+
+    private func axAttribute(_ element: AXUIElement, _ attr: String) -> CFTypeRef? {
+        axAttributeWithStatus(element, attr).0
     }
 
     private func axString(_ element: AXUIElement, _ attr: String) -> String? {
@@ -1293,6 +1491,18 @@ final class AXEngine: @unchecked Sendable {
         let maxNodes = 400
         let maxChildrenPerNode = 128
 
+        func isTruncatingAXError(_ err: AXError) -> Bool {
+            err != .success && err != .noValue && err != .attributeUnsupported
+        }
+
+        func readStringTracked(_ el: AXUIElement, _ attr: String) -> String {
+            let (raw, err) = axAttributeWithStatus(el, attr)
+            if isTruncatingAXError(err) {
+                truncated = true
+            }
+            return raw as? String ?? ""
+        }
+
         func walk(_ el: AXUIElement, depth: Int) {
             if depth > maxTreeDepth {
                 truncated = true
@@ -1302,18 +1512,21 @@ final class AXEngine: @unchecked Sendable {
                 truncated = true
                 return
             }
-            guard elementBelongsToPid(el, expectedPid) else { return }
+            guard elementBelongsToPid(el, expectedPid) else {
+                truncated = true
+                return
+            }
             visited += 1
             setAXTimeout(el)
             if isSingleSecureElement(el) {
                 return
             }
-            let role = axString(el, kAXRoleAttribute) ?? ""
-            let subrole = axString(el, kAXSubroleAttribute) ?? ""
-            let rawTitle = axString(el, kAXTitleAttribute) ?? ""
-            let description = axString(el, kAXDescriptionAttribute) ?? ""
-            let help = axString(el, kAXHelpAttribute) ?? ""
-            let identifier = axString(el, kAXIdentifierAttribute) ?? ""
+            let role = readStringTracked(el, kAXRoleAttribute)
+            let subrole = readStringTracked(el, kAXSubroleAttribute)
+            let rawTitle = readStringTracked(el, kAXTitleAttribute)
+            let description = readStringTracked(el, kAXDescriptionAttribute)
+            let help = readStringTracked(el, kAXHelpAttribute)
+            let identifier = readStringTracked(el, kAXIdentifierAttribute)
             let title = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : identifier)
             let label = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : (!help.isEmpty ? help : identifier))
 
@@ -1321,7 +1534,16 @@ final class AXEngine: @unchecked Sendable {
                 .contains(where: { Self.hasPaymentFieldHint($0) })
             let shouldReadValue = !metaPaymentHint
                 && (Self.valueFieldRoles.contains(role) || Self.staticTextRoles.contains(role))
-            let val = shouldReadValue ? axDisplayValue(el, role: role) : nil
+            let val: String?
+            if shouldReadValue {
+                let (_, valErr) = axAttributeWithStatus(el, kAXValueAttribute)
+                if isTruncatingAXError(valErr) {
+                    truncated = true
+                }
+                val = axDisplayValue(el, role: role)
+            } else {
+                val = nil
+            }
 
             nodes.append(WindowContextNode(
                 role: role,
@@ -1334,7 +1556,11 @@ final class AXEngine: @unchecked Sendable {
                 isSecure: false
             ))
 
-            if let children = axAttribute(el, kAXChildrenAttribute) as? [AXUIElement] {
+            let (childrenRaw, childErr) = axAttributeWithStatus(el, kAXChildrenAttribute)
+            if isTruncatingAXError(childErr) {
+                truncated = true
+            }
+            if let children = childrenRaw as? [AXUIElement] {
                 if children.count > maxChildrenPerNode {
                     truncated = true
                 }
@@ -1435,6 +1661,7 @@ final class AXEngine: @unchecked Sendable {
             payload["option_identifier"] = opt.identifier
             payload["option_frame_hash"] = opt.frameHash
         }
+        attachWitnessWindowHint(&payload, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
         return payload
     }
 
@@ -1971,11 +2198,7 @@ final class AXEngine: @unchecked Sendable {
                 windowCtx: windowCtx
             )
         }
-        let ring = axFrame(item.element).flatMap { ef in
-            axFrame(stored.windowElement).flatMap { wf in
-                WitnessCapture.computeElementRing(elementFrame: ef, windowFrame: wf)
-            }
-        }
+        try ensureNotKilled()
         let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
         if err != .success {
             return [
@@ -1992,7 +2215,7 @@ final class AXEngine: @unchecked Sendable {
             "bundle_id": proc.bundleId,
             "window_title": liveWindowTitle,
         ]
-        if let ring { out["element_ring"] = ring.toDict() }
+        attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
         return out
     }
 
@@ -2058,11 +2281,7 @@ final class AXEngine: @unchecked Sendable {
                 windowCtx: windowCtx
             )
         }
-        let ring = axFrame(item.element).flatMap { ef in
-            axFrame(stored.windowElement).flatMap { wf in
-                WitnessCapture.computeElementRing(elementFrame: ef, windowFrame: wf)
-            }
-        }
+        try ensureNotKilled()
         let err = AXUIElementSetAttributeValue(
             item.element,
             kAXValueAttribute as CFString,
@@ -2082,7 +2301,7 @@ final class AXEngine: @unchecked Sendable {
             "bundle_id": proc.bundleId,
             "window_title": liveWindowTitle,
         ]
-        if let ring { out["element_ring"] = ring.toDict() }
+        attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
         return out
     }
 
@@ -2186,17 +2405,13 @@ final class AXEngine: @unchecked Sendable {
                 optionWitness: matchedChildWitness
             )
         }
-        let ring = axFrame(item.element).flatMap { ef in
-            axFrame(stored.windowElement).flatMap { wf in
-                WitnessCapture.computeElementRing(elementFrame: ef, windowFrame: wf)
-            }
-        }
         if let child = matchedChild {
             guard elementBelongsToPid(child, proc.pid),
                   !isSecureElementOrDescendant(child),
                   HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
+            try ensureNotKilled()
             let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
             if pressErr == .success {
                 var out: [String: Any] = [
@@ -2206,7 +2421,7 @@ final class AXEngine: @unchecked Sendable {
                     "bundle_id": proc.bundleId,
                     "window_title": liveWindowTitle,
                 ]
-                if let ring { out["element_ring"] = ring.toDict() }
+                attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
                 return out
             }
             if item.witness.role != "AXComboBox" {
@@ -2227,13 +2442,22 @@ final class AXEngine: @unchecked Sendable {
             guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
+            try ensureNotKilled()
             let setErr = AXUIElementSetAttributeValue(
                 item.element,
                 kAXValueAttribute as CFString,
                 option as CFString
             )
             if setErr == .success {
-                return ["ok": true, "index": Int(index), "option": option]
+                var out: [String: Any] = [
+                    "ok": true,
+                    "index": Int(index),
+                    "option": option,
+                    "bundle_id": proc.bundleId,
+                    "window_title": liveWindowTitle,
+                ]
+                attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
+                return out
             }
             return [
                 "handoff": true,
@@ -2409,7 +2633,7 @@ final class AXEngine: @unchecked Sendable {
             ]
         }
         if precheck {
-            return [
+            var out: [String: Any] = [
                 "inspect": true,
                 "bundle_id": proc.bundleId,
                 "team_id": proc.teamId,
@@ -2429,7 +2653,12 @@ final class AXEngine: @unchecked Sendable {
                 "truncated": windowCtx.truncated,
                 "witness_hash": menuHash,
             ]
+            if let win = activeWindow {
+                attachWitnessWindowHint(&out, pid: proc.pid, windowElement: win, windowTitle: liveWindowTitle)
+            }
+            return out
         }
+        try ensureNotKilled()
         let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
         if err != .success {
             return [
@@ -2439,7 +2668,11 @@ final class AXEngine: @unchecked Sendable {
                 "path": path,
             ]
         }
-        return ["ok": true, "path": path]
+        var out: [String: Any] = ["ok": true, "path": path, "bundle_id": proc.bundleId, "window_title": liveWindowTitle]
+        if let win = activeWindow {
+            attachWitnessWindowHint(&out, pid: proc.pid, windowElement: win, windowTitle: liveWindowTitle)
+        }
+        return out
     }
 
     private func findVerticalScrollBar(
@@ -2549,12 +2782,16 @@ final class AXEngine: @unchecked Sendable {
               HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale"]
         }
+        try ensureNotKilled()
         let action = (down ? kAXIncrementAction : kAXDecrementAction) as CFString
         let err = AXUIElementPerformAction(scrollBar, action)
         if err != .success {
             return ["handoff": true, "reason": "needs_front", "ax_error": Int(err.rawValue)]
         }
-        return ["ok": true, "down": down]
+        let winTitle = axString(targetWindow, kAXTitleAttribute) ?? ""
+        var out: [String: Any] = ["ok": true, "down": down, "bundle_id": proc.bundleId, "window_title": winTitle]
+        attachWitnessWindowHint(&out, pid: proc.pid, windowElement: targetWindow, windowTitle: winTitle)
+        return out
     }
 }
 

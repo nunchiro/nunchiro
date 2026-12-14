@@ -92,6 +92,7 @@ pub struct LiveElementWitness {
     pub option_identifier: String,
     pub helper_witness_hash: Option<String>,
     pub element_ring: Option<super::witness::ElementRing>,
+    pub ring_png_id: Option<String>,
 }
 
 impl LiveElementWitness {
@@ -192,6 +193,7 @@ impl LiveElementWitness {
             element_ring: data
                 .get("element_ring")
                 .and_then(super::witness::ElementRing::from_json),
+            ring_png_id: None,
         }
     }
 
@@ -406,6 +408,25 @@ pub fn take_approval(
     matched
 }
 
+/// Returns `true` when `(session_id, bundle_id, team_id)` currently holds a non-expired
+/// single-use Step approval (used before off-lock kill-switch re-arming).
+pub fn has_live_approval(
+    home: &Path,
+    session_id: &str,
+    bundle_id: &str,
+    team_id: &str,
+    now_ms: u64,
+) -> bool {
+    let arc = book(home);
+    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
+    purge_book(&mut b, now_ms);
+    b.approvals.iter().any(|a| {
+        a.session_id == session_id
+            && a.bundle_id.eq_ignore_ascii_case(bundle_id)
+            && a.team_id == team_id
+    })
+}
+
 /// Immediately invalidates all unspent Step approvals for `(session_id, bundle_id)`.
 pub fn invalidate_for(home: &Path, session_id: &str, bundle_id: &str) {
     let arc = book(home);
@@ -491,7 +512,7 @@ pub fn build_step_card(
         role: (!witness.role.is_empty()).then(|| witness.role.clone()),
         identifier: (!witness.identifier.is_empty()).then(|| witness.identifier.clone()),
         frame_hash: (!witness.frame_hash.is_empty()).then(|| witness.frame_hash.clone()),
-        ring_png_id: None,
+        ring_png_id: witness.ring_png_id.clone(),
     };
     // App is rendered once in StepCard's header line (`step.app`), so omit duplicate `App` row here.
     let mut fields: Vec<Field> = Vec::new();

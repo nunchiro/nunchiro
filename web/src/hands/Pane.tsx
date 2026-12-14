@@ -2,7 +2,7 @@
 // Displays active leases with live countdown clocks, global kill-switch control (⌃⌥⌘.),
 // on-demand per-verb target window PNG with highlighted element ring (or honest Handoff state),
 // indexed AX outline, and chronological step log.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { rawError } from '../errors';
 import type { T } from '../i18n';
@@ -81,6 +81,29 @@ export interface HandsPaneStateReply {
 }
 
 const POLL_MS = 2000;
+const HEX_SHA256 = /^[0-9a-f]{64}$/i;
+const VALID_B64 = /^[A-Za-z0-9+/=\s]+$/;
+
+function clampRing(ring: ElementRing | null | undefined): ElementRing | null {
+  if (!ring) return null;
+  const { x, y, w, h, window_w, window_h } = ring;
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(w) ||
+    !Number.isFinite(h) ||
+    !Number.isFinite(window_w) ||
+    !Number.isFinite(window_h)
+  ) {
+    return null;
+  }
+  if (window_w <= 0 || window_h <= 0 || x < 0 || y < 0 || w <= 0 || h <= 0) return null;
+  if (x >= window_w || y >= window_h) return null;
+  const clampedW = Math.min(w, window_w - x);
+  const clampedH = Math.min(h, window_h - y);
+  if (clampedW <= 0 || clampedH <= 0) return null;
+  return { x, y, w: clampedW, h: clampedH, window_w, window_h };
+}
 
 function formatCountdown(expiresAtMs: number, nowMs: number): string {
   const leftSec = Math.max(0, Math.floor((expiresAtMs - nowMs) / 1000));
@@ -111,34 +134,46 @@ function WitnessView({
   lastHandoffUnavailable: boolean;
   t: T;
 }) {
-  const [pngUrl, setPngUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const sha = witness?.png_sha256 ?? '';
+  const [shot, setShot] = useState<{ sha: string; url: string } | null>(null);
+  const [failedSha, setFailedSha] = useState<string | null>(null);
+  const rawSha = !lastHandoffUnavailable ? (witness?.png_sha256 ?? '') : '';
+  const sha = HEX_SHA256.test(rawSha) ? rawSha.toLowerCase() : '';
 
   useEffect(() => {
     if (!sha) {
-      setPngUrl(null);
-      setFailed(false);
+      setShot(null);
+      setFailedSha(null);
       return;
     }
     let live = true;
-    setFailed(false);
+    setFailedSha(null);
     sendHands(core, 'hands_witness_shot', { sha })
       .then((res) => {
         if (!live) return;
-        const r = res as { png_b64?: string };
-        if (r?.png_b64) setPngUrl(`data:image/png;base64,${r.png_b64}`);
-        else setFailed(true);
+        const r = res as { png_b64?: unknown };
+        const b64 = typeof r?.png_b64 === 'string' ? r.png_b64.trim() : '';
+        if (b64 && VALID_B64.test(b64)) {
+          setShot({ sha, url: `data:image/png;base64,${b64}` });
+        } else {
+          setShot(null);
+          setFailedSha(sha);
+        }
       })
       .catch(() => {
-        if (live) setFailed(true);
+        if (live) {
+          setShot(null);
+          setFailedSha(sha);
+        }
       });
     return () => {
       live = false;
     };
   }, [core, sha]);
 
-  if (!witness || failed || !pngUrl) {
+  const activeUrl = shot && shot.sha === sha ? shot.url : null;
+  const failed = Boolean(sha && failedSha === sha) || Boolean(witness && !lastHandoffUnavailable && !sha);
+
+  if (lastHandoffUnavailable || !witness || failed || !activeUrl) {
     return (
       <p className="hp-empty" data-witness-empty data-tone={lastHandoffUnavailable || failed ? 'warn' : undefined}>
         {lastHandoffUnavailable || failed ? t('hands.pane.witnessHandoff') : t('hands.pane.witnessEmpty')}
@@ -146,9 +181,8 @@ function WitnessView({
     );
   }
 
-  const ring = witness.ring;
-  const hasRing = Boolean(ring && ring.window_w > 0 && ring.window_h > 0 && ring.w > 0 && ring.h > 0);
-  const ringStyle = hasRing && ring
+  const ring = clampRing(witness.ring);
+  const ringStyle = ring
     ? {
         left: `${(ring.x / ring.window_w) * 100}%`,
         top: `${(ring.y / ring.window_h) * 100}%`,
@@ -159,7 +193,7 @@ function WitnessView({
 
   return (
     <div className="hp-stage" data-witness-stage>
-      <img className="hp-shot" src={pngUrl} alt={t('hands.pane.witnessAlt')} />
+      <img className="hp-shot" src={activeUrl} alt={t('hands.pane.witnessAlt')} />
       {ringStyle && <div className="hp-ring" data-element-ring style={ringStyle} aria-hidden="true" />}
       <div className="hp-caption">
         <span className="hp-caption-mono">
@@ -178,15 +212,27 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [nowMs, setNowMs] = useState(Date.now);
+  const reqSeq = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++reqSeq.current;
     try {
       const reply = (await sendHands(core, 'hands_pane_state')) as HandsPaneStateReply;
+      if (!mounted.current || seq !== reqSeq.current) return;
       if (reply && reply.type === 'hands_pane_state') {
         setState(reply);
         setError('');
       }
     } catch (e) {
+      if (!mounted.current || seq !== reqSeq.current) return;
       setError(rawError(e));
     }
   }, [core]);
@@ -201,10 +247,14 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     };
   }, [core, refresh]);
 
+  const leases = state?.leases ?? [];
+  const hasLeases = leases.length > 0;
   useEffect(() => {
+    if (!hasLeases) return;
+    setNowMs(Date.now());
     const tick = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(tick);
-  }, []);
+  }, [hasLeases]);
 
   const onKillSwitch = async () => {
     setStopping(true);
@@ -220,10 +270,15 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   };
 
   const hotkey = state?.hotkey || '⌃⌥⌘.';
-  const leases = state?.leases ?? [];
   const logEntries = [...(state?.log ?? [])].reverse();
   const outlineNodes = state?.ax_outline?.nodes ?? [];
-  const lastHandoffUnavailable = logEntries[0]?.status === 'handoff' && logEntries[0]?.summary.includes('pixel_witness_unavailable');
+  const latestLog = logEntries[0];
+  const latestWitness = state?.latest_witness;
+  const lastHandoffUnavailable = Boolean(
+    latestLog?.status === 'handoff' &&
+      latestLog.summary.includes('pixel_witness_unavailable') &&
+      (!latestWitness || latestLog.ts_ms >= latestWitness.ts_ms),
+  );
 
   return (
     <div className="hpane" data-hands-pane role="region" aria-label={t('shell.widget.hands')}>

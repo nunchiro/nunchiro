@@ -242,6 +242,92 @@ test('hands_pane_displays_lease_witness_ring_outline_log_and_triggers_kill_switc
   await expect(pane.locator('[data-kill-switch-ready="false"]')).toBeVisible();
 });
 
+test('hands_pane_clears_stale_png_on_newer_handoff_and_uses_distinct_icon', async ({ app, core }) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), handsZoneLayout());
+
+  let handoffArrived = false;
+  const now = Date.now();
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      let msg: { id?: number; request?: { op?: string; sha?: string } } | null = null;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        // pass through
+      }
+      const op = msg?.request?.op;
+      if (op === 'hands_pane_state' && typeof msg?.id === 'number') {
+        const reply = {
+          type: 'hands_pane_state',
+          available: true,
+          kill_switch_ready: true,
+          hotkey: '⌃⌥⌘.',
+          leases: [],
+          ax_outline: null,
+          latest_witness: {
+            png_sha256: SAMPLE_SHA,
+            bundle_id: 'com.apple.TextEdit',
+            window_title: 'Draft.txt',
+            width: 800,
+            height: 600,
+            ring: { x: 750, y: 550, w: 300, h: 300, window_w: 800, window_h: 600 },
+            ts_ms: now,
+          },
+          log: handoffArrived
+            ? [
+                {
+                  id: 1,
+                  ts_ms: now + 2000,
+                  session_id: 'sess-1',
+                  bundle_id: 'com.apple.TextEdit',
+                  verb: 'screenshot',
+                  status: 'handoff',
+                  summary: 'handoff: pixel_witness_unavailable',
+                },
+              ]
+            : [],
+        };
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: reply } }));
+        return;
+      }
+      if (op === 'hands_witness_shot' && typeof msg?.id === 'number') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: { Ok: { type: 'hands_witness_shot', png_b64: ONE_PX_PNG_B64, content_type: 'image/png' } },
+          }),
+        );
+        return;
+      }
+      server.send(raw);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+  await expect(pane.locator('[data-witness-stage] img.hp-shot')).toBeVisible();
+  // Clamped ring stays within 100% of window width/height (x=750, window_w=800 -> w clamped to 50 -> 6.25%).
+  const ringStyle = await pane.locator('[data-element-ring]').getAttribute('style');
+  expect(ringStyle).toContain('width: 6.25%');
+
+  // Newer pixel_witness_unavailable handoff clears stale PNG and displays honest warning state.
+  handoffArrived = true;
+  await expect(pane.locator('[data-witness-empty][data-tone="warn"]')).toBeVisible({ timeout: 6000 });
+  await expect(pane.locator('[data-witness-stage]')).toHaveCount(0);
+
+  // Hands icon is distinct from Decisions icon.
+  await app.locator('nav[data-bar="right"] .lay').click();
+  const handsIcon = await app.locator('.lib .lcard[data-card="hands"] svg.oi').getAttribute('data-icon');
+  const decisionsIcon = await app.locator('.lib .lcard[data-card="decisions"] svg.oi').getAttribute('data-icon');
+  expect(handsIcon).toBe('hands-control');
+  expect(decisionsIcon).toBe('hand');
+  expect(handsIcon).not.toBe(decisionsIcon);
+});
+
 test('hands_pane_css_uses_design_tokens_only', () => {
   const css = fs.readFileSync(path.join(REPO, 'web/src/hands/hands-pane.css'), 'utf8');
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');

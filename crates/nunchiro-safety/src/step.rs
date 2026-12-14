@@ -800,6 +800,9 @@ pub fn classify_hands_action(facts: &HandsControlFacts<'_>) -> HandsActionClass 
     }
     let in_pay_context = facts.pay_context || facts.truncated || has_pay_signal(facts.window_title);
     if facts.verb == HandsVerbKind::SetValue {
+        if facts.truncated {
+            return HandsActionClass::Pay;
+        }
         if [
             facts.title,
             facts.label,

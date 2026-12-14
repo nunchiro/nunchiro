@@ -786,11 +786,7 @@ fn connection(
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);
-            return crate::templates::dispatch::answer_owner_off_lock(
-                registry,
-                stopping,
-                env.request,
-            );
+            return crate::server::hands::answer_owner_off_lock(registry, stopping, env.request);
         }
         let hook_event = match &env.request {
             Request::Hook { event, payload, .. } if event == "PermissionRequest" => {

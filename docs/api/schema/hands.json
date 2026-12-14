@@ -632,6 +632,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "control_only": {
+              "type": "boolean"
+            },
             "granted_apps": {
               "items": {
                 "type": "string"

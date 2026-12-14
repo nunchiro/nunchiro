@@ -917,4 +917,18 @@ fn hands_classifier_hardening_unicode_fullwidth_diacritics_roles_negations_and_p
         }),
         HandsActionClass::Pay
     );
+    // Plain non-newline SetValue on a truncated AX walk also fails closed to Pay.
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role: "AXTextField",
+            title: "Search",
+            label: "Search",
+            value_text: Some("plain query"),
+            pay_context: false,
+            truncated: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
 }

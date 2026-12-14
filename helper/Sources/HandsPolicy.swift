@@ -137,6 +137,42 @@ enum HandsPolicy {
         "io.tailscale.ipn.macos",
     ]
 
+    /// Bundle IDs excluded from `SCContentSharingPickerConfiguration.excludedBundleIDs`
+    /// (hard-denied apps + Nunchiro app & Hands helper bundles, including canonical macOS casing).
+    static var hardDeniedBundleIdsForPicker: [String] {
+        var ids = Set<String>([
+            "dev.nunchiro.app",
+            "dev.nunchiro.app.rc",
+            "dev.nunchiro.app.hands",
+            "dev.nunchiro.app.rc.hands",
+            "com.apple.Terminal",
+            "com.apple.Passwords",
+            "com.apple.SecurityAgent",
+            "com.apple.UserNotificationCenter",
+            "com.apple.SystemPreferences",
+            "com.apple.SystemSettings",
+            "com.1password.1password",
+            "com.googlecode.iterm2",
+        ])
+        if let selfId = Bundle.main.bundleIdentifier, !selfId.isEmpty {
+            ids.insert(selfId)
+        }
+        for group in [
+            nunchiroBundles,
+            passwordBundles,
+            keychainBundles,
+            settingsBundles,
+            terminalBundles,
+            systemDialogBundles,
+            tailscaleBundles,
+        ] {
+            for b in group {
+                ids.insert(b)
+            }
+        }
+        return ids.sorted()
+    }
+
     private static let nunchiroNames: Set<String> = [
         "nunchiro", "nunchiro rc", "nunchiro hands", "nunchiro-hands", "nunchiro-app",
     ]

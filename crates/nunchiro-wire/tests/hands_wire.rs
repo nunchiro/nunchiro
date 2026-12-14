@@ -298,6 +298,14 @@ fn hands_req_and_reply_round_trip_every_variant() {
             granted_apps: vec!["com.apple.Notes".into()],
             protocol_version: Some(HANDS_PROTOCOL_VERSION),
             kill_switch_ready: Some(true),
+            control_only: false,
+        },
+        HandsReq::HelperNext {
+            helper_version: None,
+            granted_apps: vec![],
+            protocol_version: Some(HANDS_PROTOCOL_VERSION),
+            kill_switch_ready: Some(true),
+            control_only: true,
         },
         HandsReq::HelperDone {
             id: 7,
@@ -786,6 +794,7 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 granted_apps: vec![],
                 protocol_version: None,
                 kill_switch_ready: None,
+                control_only: false,
             },
         ),
         (
@@ -946,6 +955,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             granted_apps: vec![],
             protocol_version: None,
             kill_switch_ready: None,
+            control_only: false,
         },
         HandsReq::HelperDone {
             id: 1,
@@ -991,6 +1001,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             granted_apps: vec![],
             protocol_version: None,
             kill_switch_ready: None,
+            control_only: false,
         }
         .access()
         .owner,

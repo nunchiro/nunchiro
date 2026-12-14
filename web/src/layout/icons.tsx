@@ -36,10 +36,18 @@ export function Icon({ kind, size = 16 }: { kind: string; size?: number }) {
         <path d="M2 12h20M12 2a15 15 0 0 1 0 20a15 15 0 0 1 0-20" />
       </svg>
     );
-  if (kind === 'decisions' || kind === 'hands')
+  if (kind === 'decisions')
     return (
       <svg className="oi" data-icon="hand" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
         <path d={HAND} />
+      </svg>
+    );
+  if (kind === 'hands')
+    return (
+      <svg className="oi" data-icon="hands-control" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
+        <rect x="3" y="4" width="18" height="14" rx="2" />
+        <path d="M3 9h18" />
+        <path d="M10 13l5 2.5-2.2.8-.8 2.2z" />
       </svg>
     );
   // Ledger w14-room-icon: the split chooser's Room entry drew the fallback glyph; it is the Room tab's bubble.

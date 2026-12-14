@@ -4,7 +4,58 @@ use super::Sessions;
 use crate::api::Reply;
 use crate::browser::step::{PAY_NO_YES, STEP_EXPIRE_MS, STEP_NO_TEXT};
 use crate::queue::{Answer, OwnerAsk};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Extracts `(home, bundle_id, team_id)` when `request` is an `AllowOnce` answer targeting a
+/// waiting Hands `Lease` or `Step` card so transports can launch and arm the helper kill-switch
+/// strictly OFF `Mutex<Sessions>`.
+pub(crate) fn pending_hands_approval_for_request(
+    sessions: &Sessions,
+    request: &crate::api::Request,
+) -> Option<(PathBuf, String, String)> {
+    let crate::api::Request::Answer {
+        item,
+        answer: Answer::AllowOnce,
+        ..
+    } = request
+    else {
+        return None;
+    };
+    let decision = sessions.queue.owner_decision(item)?;
+    let home = sessions.home().to_path_buf();
+    match decision.owner.as_ref() {
+        Some(OwnerAsk::Lease {
+            hands: Some(target),
+            ..
+        }) => Some((home, target.bundle_id.clone(), target.team_id.clone())),
+        Some(OwnerAsk::Step {
+            hands: Some(witness),
+            ..
+        }) => Some((home, witness.bundle_id.clone(), witness.team_id.clone())),
+        _ => None,
+    }
+}
+
+/// Launches the helper if needed and arms the global kill-switch strictly OFF `Mutex<Sessions>`
+/// for a pending Hands `Lease` or `Step` approval.
+pub(crate) fn arm_hands_approval_off_lock(
+    home: &Path,
+    bundle_id: &str,
+    team_id: &str,
+) -> Result<(), String> {
+    // If the app was revoked or team_id changed while the card was open, let locked
+    // `answer_hands_card` observe `AppNotAllowed` and retire the card cleanly.
+    let Ok((permit, _)) = crate::hands::verbs::mint_target_permit(home, bundle_id) else {
+        return Ok(());
+    };
+    let team_matches = permit.team_id() == team_id;
+    drop(permit);
+    if !team_matches {
+        return Ok(());
+    }
+    crate::hands::stage::ensure_helper_running(home);
+    crate::hands::lease::ensure_kill_switch_armed(home)
+}
 
 fn approve_hands_lease(
     home: &Path,
@@ -18,7 +69,9 @@ fn approve_hands_lease(
             .format("app team_id changed while Lease card was open; lease refused fail-closed"));
     }
     drop(permit);
-    crate::hands::lease::ensure_kill_switch_armed(home)?;
+    // Instant in-memory check only under `Mutex<Sessions>` (off-lock arming runs before lock).
+    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
+    crate::hands::lease::for_home(home).check_kill_switch_ready()?;
     let lease = crate::hands::lease::for_home(home).grant(
         space,
         &target.bundle_id,
@@ -50,6 +103,7 @@ fn approve_hands_step(
         ));
     }
     drop(permit);
+    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
     crate::hands::lease::for_home(home).check_kill_switch_ready()?;
     crate::hands::step::approve_step(
         home,

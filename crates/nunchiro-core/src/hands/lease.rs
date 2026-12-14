@@ -73,6 +73,11 @@ struct LeaseState {
     /// Readiness seam for the helper-owned Carbon `⌃⌥⌘.` global kill-switch ("No kill-switch, no
     /// lease"): defaults to `false` (fail-closed) until the verified helper registers the hotkey.
     kill_switch_ready: bool,
+    /// Monotonic epoch bumped on every KillSwitch, disarm, helper disconnect, or unarmed poll so a
+    /// stale in-flight `kill_switch_arm` reply can never re-arm across a concurrent stop/disarm.
+    arm_epoch: u64,
+    /// Set when `purge_stale` transitions the active lease set from non-empty to empty.
+    expired_to_empty: bool,
     leases: Vec<LeaseRecord>,
 }
 
@@ -94,6 +99,7 @@ pub fn for_home(home: &Path) -> Arc<LeaseManager> {
 }
 
 fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
+    let had_leases = !state.leases.is_empty();
     if now_ms < state.last_wall_ms {
         // Backward wall-clock jump: expire all live leases fail-closed.
         for lease in &mut state.leases {
@@ -101,20 +107,91 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
         }
         state.leases.clear();
         state.last_wall_ms = now_ms;
+        if had_leases {
+            state.expired_to_empty = true;
+        }
         return;
     }
     state.last_wall_ms = now_ms;
     state.leases.retain(|l| l.is_live(now_mono, now_ms));
+    if had_leases && state.leases.is_empty() {
+        state.expired_to_empty = true;
+    }
 }
 
 impl LeaseManager {
+    /// Returns the current monotonic kill-switch arm epoch.
+    pub fn arm_epoch(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .arm_epoch
+    }
+
+    /// Disarms the kill-switch fail-closed and bumps `arm_epoch`.
+    pub fn disarm_kill_switch(&self) -> u64 {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.kill_switch_ready = false;
+        s.arm_epoch = s.arm_epoch.saturating_add(1);
+        s.arm_epoch
+    }
+
+    /// Arms `kill_switch_ready = true` ONLY if `arm_epoch` is unchanged since `expected_epoch`.
+    pub fn try_arm_kill_switch_at_epoch(&self, expected_epoch: u64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.arm_epoch != expected_epoch {
+            return false;
+        }
+        s.kill_switch_ready = true;
+        true
+    }
+
     /// Sets whether the helper-owned global kill-switch is registered and ready.
     ///
-    /// Future kill-switch wiring drives this from live Carbon `RegisterEventHotKey` registration
-    /// status to enforce *"No kill-switch, no lease"* fail-closed.
+    /// Disarming (`false`) always bumps `arm_epoch` so stale in-flight arms cannot overwrite it.
     pub fn set_kill_switch_ready(&self, ready: bool) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.kill_switch_ready = ready;
+        if !ready {
+            s.arm_epoch = s.arm_epoch.saturating_add(1);
+        }
+    }
+
+    /// Returns `true` when `(session_id, bundle_id, team_id)` currently holds a non-expired,
+    /// non-revoked lease in memory (independent of `kill_switch_ready`, for off-lock re-arming).
+    pub fn has_live_lease(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        now_ms: u64,
+    ) -> bool {
+        let now_mono = Instant::now();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, now_mono, now_ms);
+        s.leases.iter().any(|l| {
+            l.is_live(now_mono, now_ms)
+                && l.session_id == session_id
+                && l.bundle_id.eq_ignore_ascii_case(bundle_id)
+                && l.team_id == team_id
+        })
+    }
+
+    /// Returns `true` if any active non-expired lease targets `bundle_id`.
+    pub fn has_any_lease_for_bundle(&self, bundle_id: &str, now_ms: u64) -> bool {
+        let now_mono = Instant::now();
+        let needle = bundle_id.trim();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, now_mono, now_ms);
+        s.leases
+            .iter()
+            .any(|l| l.is_live(now_mono, now_ms) && l.bundle_id.eq_ignore_ascii_case(needle))
+    }
+
+    /// Consumes and returns whether a prior staleness sweep transitioned leases from non-empty to empty.
+    pub fn take_expired_to_empty(&self) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut s.expired_to_empty)
     }
 
     pub fn is_kill_switch_ready(&self) -> bool {
@@ -342,25 +419,56 @@ impl LeaseManager {
     }
 }
 
-/// Enforces *"No kill-switch, no lease"* before granting or requesting a lease:
-/// - Resets `kill_switch_ready = false` if a previously attached helper disconnected.
-/// - If already armed, succeeds.
-/// - If a verified helper is attached and not yet armed, asks it to register Carbon `⌃⌥⌘.`
-///   (`kill_switch_arm`) and refuses fail-closed when registration fails.
-pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
+/// Synchronizes kill-switch readiness with live helper attachment and last-lease expiry:
+/// - If a previously attached helper disconnected/went stale, disarms (`kill_switch_ready = false`,
+///   bumps `arm_epoch`), revokes active leases + pending Step approvals, and aborts queued mutating jobs.
+/// - If the last active lease expired naturally, disarms and purges ephemeral witness/outline state.
+pub fn refresh_kill_switch_from_broker(home: &Path) {
+    refresh_kill_switch_from_broker_at(home, crate::queue::now_ms());
+}
+
+/// Same as `refresh_kill_switch_from_broker` using a caller-supplied wall timestamp so callers
+/// that already sampled `now_ms` never observe out-of-order timestamps across `purge_stale`.
+pub fn refresh_kill_switch_from_broker_at(home: &Path, now_ms: u64) {
     let leases = for_home(home);
     let broker = super::broker::for_home(home);
     if broker.helper_disconnected_since_attach() {
-        leases.set_kill_switch_ready(false);
+        leases.disarm_kill_switch();
+        let revoked = leases.revoke(None);
+        super::step::revoke_all(home);
+        let _ = broker.abort_queued_mutating_jobs();
+        if !revoked.is_empty() {
+            super::witness::clear_all(home);
+            super::log::for_home(home).clear_all();
+        }
     }
+    let remaining = leases.list(None, now_ms);
+    if remaining.is_empty() && leases.take_expired_to_empty() {
+        disarm_if_idle(home);
+    }
+}
+
+/// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):
+/// - Syncs disconnect/expiry state via `refresh_kill_switch_from_broker`.
+/// - Launches the staged helper if offline (`stage::ensure_helper_running`).
+/// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
+///   if `arm_epoch` is unchanged when `kill_switch_arm` returns `armed == true`.
+pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
+    refresh_kill_switch_from_broker(home);
+    let leases = for_home(home);
     if leases.is_kill_switch_ready() {
         return Ok(());
+    }
+    let broker = super::broker::for_home(home);
+    if !broker.status().available {
+        super::stage::ensure_helper_running(home);
     }
     if !broker.status().available {
         return Err(HandsRefusalCode::AppDenied.format(
             "kill_switch_unavailable: Nunchiro Hands kill-switch is not ready; leases are refused fail-closed",
         ));
     }
+    let epoch_before = leases.arm_epoch();
     let reply = broker
         .run_with_min_protocol(
             "kill_switch_arm",
@@ -369,7 +477,7 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
             KILL_SWITCH_ARM_WAIT,
         )
         .map_err(|e| {
-            leases.set_kill_switch_ready(false);
+            leases.disarm_kill_switch();
             HandsRefusalCode::AppDenied.format(&format!(
                 "kill_switch_unavailable: failed to arm global hotkey ({e})"
             ))
@@ -379,10 +487,16 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     if armed {
-        leases.set_kill_switch_ready(true);
-        Ok(())
+        if leases.try_arm_kill_switch_at_epoch(epoch_before) {
+            Ok(())
+        } else {
+            broker.request_disarm();
+            Err(HandsRefusalCode::AppDenied.format(
+                "kill_switch_unavailable: kill-switch state changed while arming; lease refused fail-closed",
+            ))
+        }
     } else {
-        leases.set_kill_switch_ready(false);
+        leases.disarm_kill_switch();
         let detail = reply
             .get("reason")
             .and_then(serde_json::Value::as_str)
@@ -393,19 +507,17 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
     }
 }
 
-/// Disarms the helper hotkey and clears ephemeral witness frames when no active leases remain
-/// and a live helper is attached.
+/// Unconditionally disarms the kill-switch, requests helper disarm if attached, and clears
+/// ephemeral witness frames + live pane state when no active leases remain.
 pub fn disarm_if_idle(home: &Path) {
     let leases = for_home(home);
     if !leases.list(None, crate::queue::now_ms()).is_empty() {
         return;
     }
-    let broker = super::broker::for_home(home);
-    if broker.status().available {
-        leases.set_kill_switch_ready(false);
-        broker.request_disarm();
-        super::witness::clear_all(home);
-    }
+    leases.disarm_kill_switch();
+    super::broker::for_home(home).request_disarm();
+    super::witness::clear_all(home);
+    super::log::for_home(home).clear_all();
 }
 
 /// Core-authored sentence displayed on a Mac-app Hands Lease card.

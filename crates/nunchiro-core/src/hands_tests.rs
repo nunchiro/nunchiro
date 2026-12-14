@@ -76,6 +76,7 @@ fn owner_caller() -> HandsCaller {
         outside_token: false,
         peer_sig_ok: false,
         peer_sig_err: None,
+        peer_pid: None,
     }
 }
 
@@ -94,6 +95,7 @@ fn session_caller(hands: bool) -> HandsCaller {
         outside_token: false,
         peer_sig_ok: false,
         peer_sig_err: None,
+        peer_pid: None,
     }
 }
 
@@ -372,9 +374,10 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .unwrap();
         // Job 3: Snapshot from `with_hands` agent session -> allowed read-only verb.
         let j3 = b_helper
-            .next(
-                Some("0.1.0".into()),
+            .next_with_protocol(
+                Some("0.2.0".into()),
                 vec!["accessibility".into()],
+                Some(HANDS_PROTOCOL_VERSION),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");
@@ -387,9 +390,10 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .unwrap();
         // Job 4: Owner Press -> returns ref_stale handoff and carries caller_key = "owner".
         let j4 = b_helper
-            .next(
-                Some("0.1.0".into()),
+            .next_with_protocol(
+                Some("0.2.0".into()),
                 vec!["accessibility".into()],
+                Some(HANDS_PROTOCOL_VERSION),
                 Duration::from_secs(3),
             )
             .expect("expected press job");

@@ -26,12 +26,30 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 granted_apps: vec!["com.apple.Notes".into()],
                 protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
                 kill_switch_ready: Some(true),
+                control_only: false,
             },
             HandsReqMirror::HelperNext {
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["com.apple.Notes".into()],
                 protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
                 kill_switch_ready: Some(true),
+                control_only: false,
+            },
+        ),
+        (
+            HandsReq::HelperNext {
+                helper_version: None,
+                granted_apps: vec![],
+                protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: Some(true),
+                control_only: true,
+            },
+            HandsReqMirror::HelperNext {
+                helper_version: None,
+                granted_apps: vec![],
+                protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
+                kill_switch_ready: Some(true),
+                control_only: true,
             },
         ),
         (

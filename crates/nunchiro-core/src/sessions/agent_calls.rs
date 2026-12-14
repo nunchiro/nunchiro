@@ -207,6 +207,8 @@ impl Sessions {
             Request::Remote { .. } | Request::PlaceStart { .. } => {
                 check_locked_remote(self, caller, request, refused)
             }
+            // `Browser` is authorized pre-lock by `authorize_browser_caller`; refuse if it reaches `check_locked`.
+            Request::Browser { .. } => refused(),
             _ if crate::access::access_row(request).home_locked
                 == crate::access::HomeLockedAccess::Deny =>
             {

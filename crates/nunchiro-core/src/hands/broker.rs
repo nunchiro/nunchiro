@@ -162,7 +162,12 @@ impl Broker {
     /// Queues a bridge job and waits up to `wait` for the helper's reply.
     /// Returns `(started, Result)` so callers (Effect State Machine) can distinguish
     /// `NOT_STARTED` (clean refusal) from `MAY_HAVE_RUN` (`Unknown`, hold resource blocked).
-    fn run_detailed(&self, op: &str, args: Value, wait: Duration) -> (bool, Result<Value, String>) {
+    pub fn run_detailed(
+        &self,
+        op: &str,
+        args: Value,
+        wait: Duration,
+    ) -> (bool, Result<Value, String>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
@@ -215,45 +220,6 @@ impl Broker {
     }
 
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
-        if crate::outbox::is_helper_op(op) {
-            return Err(HandsRefusalCode::EffectBlocked.format(&format!(
-                "Layer 1 write op {op:?} requires an owner-approved OutwardPermit via run_outbox_with_permit"
-            )));
-        }
         self.run_detailed(op, args, wait).1
-    }
-
-    /// Consumes a target-bound, owner-approved `OutwardPermit` at the `OutboxEmit` sink,
-    /// re-verifying sink kind, approval status, and exact payload fingerprint before dispatching.
-    pub fn run_outbox_with_permit(
-        &self,
-        permit: nunchiro_safety::OutwardPermit,
-        args: Value,
-        wait: Duration,
-    ) -> (bool, Result<Value, String>) {
-        if permit.approval() != nunchiro_safety::OutwardApproval::OwnerApproved {
-            return (
-                false,
-                Err(HandsRefusalCode::EffectBlocked
-                    .format("outbox emit permit lacks owner approval")),
-            );
-        }
-        let target = permit.consume();
-        if target.sink != nunchiro_safety::OutwardSink::OutboxEmit {
-            return (
-                false,
-                Err(HandsRefusalCode::EffectBlocked
-                    .format("outbox emit requires an OutboxEmit permit")),
-            );
-        }
-        let actual_hash = crate::approval::outward_call_hash(&target.target_id, &args);
-        if target.target_id.trim().is_empty() || actual_hash != target.payload_fingerprint {
-            return (
-                false,
-                Err(HandsRefusalCode::EffectBlocked
-                    .format("outbox emit payload does not match permit fingerprint")),
-            );
-        }
-        self.run_detailed(&target.target_id, args, wait)
     }
 }

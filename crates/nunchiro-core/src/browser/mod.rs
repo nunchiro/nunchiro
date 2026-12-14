@@ -11,8 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::api::{Reply, Response};
-pub use nunchiro_wire::{BrowserReq, Verb};
+use crate::api::{Reply, Request, Response};
 
 mod profiles;
 pub mod step;
@@ -46,6 +45,62 @@ const ATTACHED: Duration = Duration::from_secs(15);
 const PENDING_MAX: usize = 4;
 pub const TOTAL_MAX: usize = 8;
 pub const BUSY: &str = "The browser is busy with earlier commands; wait for them, then try again";
+
+/// The closed verb set (C4). No variant names a space, a session or a grant, and no variant carries script (Q1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Verb {
+    /// A new tab in the caller's space, which becomes the current tab.
+    Open {
+        url: String,
+    },
+    Goto {
+        url: String,
+    },
+    /// Indexed actionable elements plus visible text, viewport only; `tree` gives the role tree, `full` the whole page.
+    Snapshot {
+        #[serde(default)]
+        tree: bool,
+        #[serde(default)]
+        full: bool,
+    },
+    /// A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to its own file
+    /// (`<home>/browser-shots/<space>.png`) and answers with the path, so no image crosses the socket.
+    Screenshot {
+        #[serde(default)]
+        full: bool,
+    },
+    Click {
+        index: u32,
+    },
+    Fill {
+        index: u32,
+        text: String,
+    },
+    Select {
+        index: u32,
+        option: String,
+    },
+    Press {
+        key: String,
+    },
+    Scroll {
+        down: bool,
+    },
+    Tabs {},
+    Tab {
+        tab: u32,
+    },
+    /// The agent needs the owner (a password, a captcha): the app tells the window; the agent stops.
+    Handoff {
+        reason: String,
+    },
+    /// Asks the owner for a Lease on `host` (`step`): answered by the core with a card, never sent to the app.
+    Lease {
+        host: String,
+    },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -325,16 +380,26 @@ fn check_space_reach(home: &Path, space: &str) -> Result<(), String> {
     check_reach(true, reach)
 }
 
+fn is_browser(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Browser { .. }
+            | Request::BrowserNext
+            | Request::BrowserDone { .. }
+            | Request::BrowserTaken { .. }
+    )
+}
+
 /// The owner socket's browser requests, answered off the registry lock. `caller` resolves a session token to
 /// `(space, Option<ProfileRef>)` and already enforces authoritative in-memory Reach and bot profile bindings.
 /// `ask` raises an owner card for the space's session (a Step, a Lease, a pay hand-off) and gives its id.
 pub(crate) fn serve_checked(
     home: &Path,
     owner: bool,
-    request: &BrowserReq,
+    request: &Request,
     caller: impl FnOnce() -> Result<(String, Option<ProfileRef>), String>,
     ask: impl FnOnce(&str, crate::queue::OwnerAsk) -> Result<String, String>,
-) -> Response {
+) -> Option<Response> {
     serve_inner(home, owner, request, false, caller, ask)
 }
 
@@ -344,9 +409,9 @@ pub(crate) fn serve_checked(
 pub(crate) fn serve(
     home: &Path,
     owner: bool,
-    request: &BrowserReq,
+    request: &Request,
     caller: impl FnOnce() -> Result<String, String>,
-) -> Response {
+) -> Option<Response> {
     serve_inner(
         home,
         owner,
@@ -360,17 +425,23 @@ pub(crate) fn serve(
 fn serve_inner(
     home: &Path,
     owner: bool,
-    request: &BrowserReq,
+    request: &Request,
     check_disk_reach: bool,
     caller: impl FnOnce() -> Result<(String, Option<ProfileRef>), String>,
     ask: impl FnOnce(&str, crate::queue::OwnerAsk) -> Result<String, String>,
-) -> Response {
-    match request {
-        BrowserReq::Browser { .. } if owner => Err(
+) -> Option<Response> {
+    Some(match request {
+        // Never forwarded to or from another machine: a space is a web view in this Mac's app.
+        Request::Remote { request, .. } | Request::Forwarded { request, .. }
+            if is_browser(request) =>
+        {
+            Err("browser verbs are local to this Mac".into())
+        }
+        Request::Browser { .. } if owner => Err(
             "browser verbs run from inside an agent session; the owner drives the browser in the window"
                 .into(),
         ),
-        BrowserReq::Browser { verb, note } => caller().and_then(|(space, profile)| {
+        Request::Browser { verb, note } => caller().and_then(|(space, profile)| {
             if check_disk_reach {
                 check_space_reach(home, &space)?;
             }
@@ -403,25 +474,22 @@ fn serve_inner(
                 result: step::told(&card, &id),
             })
         }),
-        BrowserReq::BrowserTaken { space } => {
-            if owner {
-                step::end(home, space);
-                Ok(Reply::Ack)
-            } else {
-                Err("operation not granted".into())
-            }
+        Request::BrowserTaken { space } if owner => {
+            step::end(home, space);
+            Ok(Reply::Ack)
         }
-        BrowserReq::BrowserNext | BrowserReq::BrowserDone { .. } if !owner => {
+        Request::BrowserNext | Request::BrowserDone { .. } | Request::BrowserTaken { .. } if !owner => {
             Err("operation not granted".into())
         }
-        BrowserReq::BrowserNext => Ok(Reply::BrowserJob {
+        Request::BrowserNext => Ok(Reply::BrowserJob {
             job: next(home, POLL),
         }),
-        BrowserReq::BrowserDone { id, result } => {
+        Request::BrowserDone { id, result } => {
             finish(home, *id, result.clone());
             Ok(Reply::Ack)
         }
-    }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -724,8 +792,8 @@ mod tests {
             "browser_close_legacy_agent_views",
             "browser_sync_profile_bindings",
         ] {
-            let f = serde_json::json!({"op": op, "profile": "default"});
-            assert!(serde_json::from_value::<BrowserReq>(f).is_err(), "{op}");
+            let frame = serde_json::json!({"op": op, "profile": "default"});
+            assert!(serde_json::from_value::<Request>(frame).is_err(), "{op}");
         }
         let bridge = include_str!("../../../../web/src/webwidgets/bridge.ts");
         assert!(
@@ -767,7 +835,7 @@ mod tests {
         for key in ["browser.profiles", "browser.space_profiles"] {
             let patch = serde_json::from_value(serde_json::json!({"features": {key: []}})).unwrap();
             assert_eq!(
-                core.handle_agent(&caller, crate::api::Request::QuitSettings { patch })
+                core.handle_agent(&caller, Request::QuitSettings { patch })
                     .unwrap_err(),
                 "operation not granted",
                 "{key}"

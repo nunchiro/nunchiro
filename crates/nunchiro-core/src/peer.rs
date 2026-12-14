@@ -445,51 +445,6 @@ pub(crate) fn maybe_relay(peer: &std::io::Result<Peer>) -> bool {
     });
     relay_argv || descends_from_sshd(peer)
 }
-/// Checks whether `peer` or any same-UID ancestor runs an executable whose path satisfies
-/// `matches_path`. Fails closed (`Err`) if the peer exited, its PID was reused, or the process
-/// tree changed during the walk; live processes whose bundle was renamed (`ENOENT`) are skipped
-/// rather than errored so updates never false-positive.
-pub(crate) fn exe_path_or_ancestor_matches(
-    peer: &Peer,
-    matches_path: impl Fn(&[u8]) -> bool,
-) -> io::Result<bool> {
-    let mut p = read(peer.pid)?;
-    if p.version != peer.version {
-        return Err(io::Error::other("peer exited before its check"));
-    }
-    let me = unsafe { libc::geteuid() };
-    let path_hits = |proc: Process| -> io::Result<bool> {
-        match path(proc.pid) {
-            Ok(exe) => {
-                let again = read(proc.pid)?;
-                if again.id != proc.id {
-                    return Err(io::Error::other("process changed during check"));
-                }
-                Ok(matches_path(&exe))
-            }
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(false),
-            Err(e) => Err(e),
-        }
-    };
-    if p.uid == me && path_hits(p)? {
-        return Ok(true);
-    }
-    for _ in 0..256 {
-        if p.ppid <= 1 {
-            return Ok(false);
-        }
-        let parent = read(p.ppid)?;
-        let again = read(p.pid)?;
-        if again.id != p.id || again.ppid != p.ppid {
-            return Err(io::Error::other("process tree changed during check"));
-        }
-        if parent.uid == me && path_hits(parent)? {
-            return Ok(true);
-        }
-        p = parent;
-    }
-    Err(io::Error::other("process tree too deep"))
-}
 #[cfg(test)]
 #[path = "peer_tests.rs"]
 pub(crate) mod peer_tests;

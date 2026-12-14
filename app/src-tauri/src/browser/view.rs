@@ -1,7 +1,7 @@
 //! V2.5-19 (WP1): the pure parts of the browser view. A space is one agent session's browser; its child webview label
 //! is derived from the space id, its WKWebsiteDataStore (cookies, storage) from the profile it uses (ticket 264, needs 198).
 use std::{
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::Mutex,
 };
 
@@ -290,6 +290,7 @@ impl Prefs {
 const PROFILES_MAX: usize = 16;
 const PROFILE_HOSTS_MAX: usize = 64;
 const BOT_PROFILES_MAX: usize = 64;
+const HOST_MAX: usize = 253;
 const PROFILE_NAME_MAX: usize = 40;
 /// `browser.space_profiles` stays under this, inside the core's 4096-byte limit for one value.
 const PICKS_BYTES: usize = 4000;
@@ -701,8 +702,157 @@ pub fn allowed(url: &Url) -> Result<(), String> {
     )
 }
 
-/// Validates and normalizes one allowed host entry (shared with `nunchiro-vocab`).
-pub use nunchiro_vocab::normalize_host;
+/// Validates and normalizes one allowed host entry (mirrors `nunchiro_core::browser::normalize_host`).
+pub fn normalize_host(raw: &str) -> Result<String, String> {
+    if raw.is_empty() || raw.len() > HOST_MAX {
+        return Err("invalid profile host".into());
+    }
+    if !raw.is_ascii()
+        || raw.bytes().any(|b| {
+            b.is_ascii_whitespace()
+                || b.is_ascii_control()
+                || matches!(b, b'*' | b'/' | b'\\' | b'?' | b'#' | b'@' | b'%')
+        })
+    {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains(':') {
+        let inner = if let Some(rest) = lower.strip_prefix('[') {
+            rest.strip_suffix(']')
+                .ok_or_else(|| format!("invalid profile host {raw:?}"))?
+        } else if lower.contains('[') || lower.contains(']') {
+            return Err(format!("invalid profile host {raw:?}"));
+        } else {
+            lower.as_str()
+        };
+        let addr: Ipv6Addr = inner
+            .parse()
+            .map_err(|_| format!("invalid profile host {raw:?}"))?;
+        return Ok(format_ipv6(addr));
+    }
+    if lower.contains('[') || lower.contains(']') {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    let stripped = lower.strip_suffix('.').unwrap_or(&lower);
+    if stripped.is_empty() || stripped.starts_with('.') || stripped.ends_with('.') {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    if let Ok(v4) = stripped.parse::<Ipv4Addr>() {
+        if lower.ends_with('.') {
+            return Err(format!("invalid profile host {raw:?}"));
+        }
+        return Ok(v4.to_string());
+    }
+    if stripped == "localhost" {
+        return Ok("localhost".into());
+    }
+    let labels: Vec<&str> = stripped.split('.').collect();
+    if labels.len() < 2 {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(format!("invalid profile host {raw:?}"));
+        }
+    }
+    if !labels[labels.len() - 1]
+        .bytes()
+        .any(|b| b.is_ascii_lowercase())
+    {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    if PUBLIC_SUFFIXES.contains(&stripped) {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    Ok(stripped.to_string())
+}
+
+const PUBLIC_SUFFIXES: &[&str] = &[
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "gov.uk",
+    "com.au",
+    "net.au",
+    "org.au",
+    "co.jp",
+    "ne.jp",
+    "or.jp",
+    "co.kr",
+    "or.kr",
+    "com.cn",
+    "com.tw",
+    "com.br",
+    "co.nz",
+    "co.in",
+    "github.io",
+    "pages.dev",
+    "netlify.app",
+    "vercel.app",
+    "herokuapp.com",
+    "appspot.com",
+    "cloudfront.net",
+    "amazonaws.com",
+    "web.app",
+    "firebaseapp.com",
+    "blogspot.com",
+    "workers.dev",
+    "azurewebsites.net",
+    "s3.amazonaws.com",
+    "fly.dev",
+    "onrender.com",
+    "railway.app",
+    "supabase.co",
+    "glitch.me",
+    "replit.dev",
+];
+
+fn format_ipv6(addr: Ipv6Addr) -> String {
+    let segs = addr.segments();
+    let (mut best_start, mut best_len) = (0usize, 0usize);
+    let mut i = 0;
+    while i < 8 {
+        if segs[i] == 0 {
+            let start = i;
+            while i < 8 && segs[i] == 0 {
+                i += 1;
+            }
+            if i - start > best_len {
+                best_start = start;
+                best_len = i - start;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let compress = best_len >= 2;
+    let mut out = String::with_capacity(42);
+    out.push('[');
+    let mut idx = 0;
+    while idx < 8 {
+        if compress && idx == best_start {
+            out.push_str("::");
+            idx += best_len;
+            continue;
+        }
+        if idx > 0 && !(compress && idx == best_start + best_len) {
+            out.push(':');
+        }
+        use std::fmt::Write;
+        let _ = write!(out, "{:x}", segs[idx]);
+        idx += 1;
+    }
+    out.push(']');
+    out
+}
 
 /// Checks whether WHATWG-normalized `url_host` matches normalized allowlist entry `allowed`.
 /// IPv4, bracketed IPv6, and `localhost` require exact equality; DNS names match exact or dot-boundary subdomains.

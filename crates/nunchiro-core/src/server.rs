@@ -27,10 +27,7 @@ mod listen;
 #[cfg(test)]
 use client::Until;
 pub(crate) use client::call_with_token;
-pub use client::{
-    call, call_browser, call_by, call_hands, call_hands_with_token, call_local, call_page,
-    call_value,
-};
+pub use client::{call, call_by, call_hands, call_hands_with_token, call_local, call_value};
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
 use listen::{exit_on_signal, flock_failure, serve_locked};
@@ -46,7 +43,6 @@ mod reply;
 mod start;
 use start::{drop_and_wake, handle_start};
 mod start_record;
-mod wire_domains;
 pub(crate) use cadence::FastWindow;
 #[cfg(test)]
 pub(crate) use cadence::holds_active;
@@ -97,32 +93,6 @@ fn read_connection_line(stream: &mut UnixStream) -> Result<Option<String>, Strin
     Ok(Some(line))
 }
 
-/// Parses a legacy `Envelope` line and refuses connecting `Nunchiro Hands.app` peers via
-/// `nunchiro_safety::authorize(..., CallerClass::Hands)` before any legacy handler runs.
-fn parse_legacy_envelope(
-    stream: &UnixStream,
-    peer: &std::io::Result<crate::peer::Peer>,
-    line: &str,
-) -> Result<Envelope, String> {
-    if !line.ends_with('\n') {
-        return Err("incomplete or oversized request".into());
-    }
-    let mut env: Envelope = serde_json::from_str(line).map_err(|e| e.to_string())?;
-    let is_hands_peer = match peer {
-        Ok(p) => crate::hands::peer_sig::is_hands_helper_peer(stream, p),
-        Err(e) => {
-            eprintln!("hands peer identity unavailable; failing closed as Hands: {e}");
-            true
-        }
-    };
-    if is_hands_peer {
-        env.request = nunchiro_safety::authorize(env.request, nunchiro_safety::CallerClass::Hands)
-            .map_err(|e| e.to_string())?
-            .into_request();
-    }
-    Ok(env)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
@@ -147,18 +117,16 @@ fn connection(
     if hands::is_hands_line(&line) {
         return hands::handle_connection(stream, &peer, &line, token, sessions, home);
     }
-    if let Some(res) = wire_domains::try_handle_connection(
-        stream, &peer, &line, token, sessions, stopping, quitting, home, fast,
-    ) {
-        return res;
-    }
     let mut outside = false; // ticket 573 round 3: an outside token's request
     let mut presented = None; // round 6: a non-owner credential, resolved for the redaction below
     let peer_fd = std::os::fd::AsRawFd::as_raw_fd(stream);
     let mut post_holds = false;
     let mut post_noted = false;
     let response: Response = (|| {
-        let mut env = parse_legacy_envelope(stream, &peer, &line)?;
+        if !line.ends_with('\n') {
+            return Err("incomplete or oversized request".into());
+        }
+        let mut env: Envelope = serde_json::from_str(&line).map_err(|e| e.to_string())?;
         outside = env.token.starts_with(crate::tokens::SECRET_PREFIX);
         // v1a-06: network I/O never holds the local session registry.
         let mut owner = token_equal(env.token.as_bytes(), token.as_bytes());
@@ -186,6 +154,29 @@ fn connection(
             } else {
                 Err("operation not granted".into())
             };
+        }
+        // V2.5-20: browser verbs wait for the app off the registry lock; the space is the session the token resolves to.
+        let raise = |space: &str, ask: crate::queue::OwnerAsk| {
+            sessions
+                .lock()
+                .map_err(|_| "session registry unavailable")?
+                .queue
+                .ask_owner(space, ask)
+        };
+        if let Some(reply) = crate::browser::serve_checked(
+            home,
+            owner,
+            &env.request,
+            || {
+                let sessions = sessions
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                let caller = sessions.agent_caller(&env.token)?;
+                sessions.authorize_browser_caller(&caller)
+            },
+            raise,
+        ) {
+            return reply;
         }
         // v2-10c: the library cache, read by the owner only (the app's `serve`); never a session or remote caller.
         // Unlocked: a resolve hashes stored files and never waits on the network.
@@ -762,7 +753,7 @@ fn connection(
             cadence::note_post_request(fast, post_holds, reply.is_ok());
             return reply;
         }
-        let mut sessions = match crate::templates::dispatch::try_off_lock(
+        let mut sessions = match crate::pages::dispatch::try_off_lock(
             sessions,
             home,
             registry,

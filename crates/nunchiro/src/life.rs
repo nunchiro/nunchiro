@@ -1,6 +1,7 @@
 //! `nunchiro life`: Layer 1 structured bridges (Calendar, Reminders, Notes, Shortcuts) and
 //! `Nunchiro Hands.app` status & main-app TCC warning inspection.
 use nunchiro_core::hands::{HandsReply, HandsReq};
+use nunchiro_core::server;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -326,8 +327,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let (req, json_out) = parse(args)?;
     super::ensure_core(home)?;
     if matches!(req, HandsReq::Status) {
-        let status = super::call_hands(home, HandsReq::Status)?;
-        let tcc = super::call_hands(home, HandsReq::TccCheck)?;
+        let status = server::call_hands(home, HandsReq::Status)?;
+        let tcc = server::call_hands(home, HandsReq::TccCheck)?;
         if json_out {
             println!(
                 "{}",
@@ -376,7 +377,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let reply = super::call_hands(home, req)?;
+    let reply = server::call_hands(home, req)?;
     if json_out {
         println!(
             "{}",

@@ -10487,7 +10487,6 @@
       "type": "object"
     },
     "PageChanges": {
-      "description": "Diff summary counts computed by the core on each page update.",
       "properties": {
         "changed": {
           "format": "uint",
@@ -10514,7 +10513,6 @@
     },
     "PageData": {
       "additionalProperties": false,
-      "description": "Schema-checked payload body written by a bot for a Page.",
       "properties": {
         "items": {
           "default": [],
@@ -10534,7 +10532,6 @@
     },
     "PageItem": {
       "additionalProperties": false,
-      "description": "One keyed row inside a Page's `data.items`.",
       "properties": {
         "amount": {
           "type": [
@@ -10596,7 +10593,6 @@
       "type": "object"
     },
     "PageMeta": {
-      "description": "Stored metadata header for one built-in Page.",
       "properties": {
         "bot": {
           "type": "string"
@@ -10638,7 +10634,6 @@
       "type": "object"
     },
     "PageTemplate": {
-      "description": "Layout template for a built-in bot Page.",
       "enum": [
         "brief",
         "loops",
@@ -20443,7 +20438,106 @@
           "x-stability": "window"
         },
         {
-          "description": "V2.5-20: one `nunchiro browser` verb, run in the calling session's own space (session callers only).\nV2.5-15 (ticket 154): the wizard's folder, a new Git repository; owner and window only.",
+          "description": "V2.5-20: one `nunchiro browser` verb, run in the calling session's own space (session callers only).",
+          "properties": {
+            "note": {
+              "description": "The agent's one line for a card this verb may raise (a Step, a Lease): shown apart from what the app saw.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "browser",
+              "type": "string"
+            },
+            "verb": {
+              "$ref": "#/$defs/Verb"
+            }
+          },
+          "required": [
+            "op",
+            "verb"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner took control of browser space `space` (the app, owner only): its lease ends now (`browser::step`).",
+          "properties": {
+            "op": {
+              "const": "browser_taken",
+              "type": "string"
+            },
+            "space": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "space"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A Step card's picture (`OwnerAsk::Step` `shot`), as base64, for the owner's window. Reply: `StepShot`.",
+          "properties": {
+            "op": {
+              "const": "step_shot",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "sha"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "V2.5-20: the app takes the next browser job (owner only; waits up to `browser::POLL`).",
+          "properties": {
+            "op": {
+              "const": "browser_next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "V2.5-20: the app's answer to job `id` (owner only).",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "browser_done",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_AnyValue_or_string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "result"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "V2.5-15 (ticket 154): the wizard's folder, a new Git repository; owner and window only.",
           "properties": {
             "name": {
               "type": "string"
@@ -21225,7 +21319,88 @@
           "x-stability": "window"
         },
         {
-          "description": "Built-in pages (`pages.rs`): the list and one page (with the core's own numbers) for the owner and agents.\nA bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;\n`topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the\nline) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside\ncontent (mail, web, another MCP server) an add waits as a proposal. Refused to every caller that is no bot's\nseat. Reply: `Text`.",
+          "description": "Built-in pages (`pages.rs`): the list and one page (with the core's own numbers) for the owner and agents.",
+          "properties": {
+            "op": {
+              "const": "page_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A bot's seat writes its page (`template`: brief, loops, spend, list, report or fleet; `data`: plain text and\nkeyed items, checked by the core). The first put makes the page that bot's; later puts come from that bot or\nthe owner. Reply: `Page`.",
+          "properties": {
+            "data": true,
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_put",
+              "type": "string"
+            },
+            "template": {
+              "$ref": "#/$defs/PageTemplate"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "template",
+            "title",
+            "data"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner's explicit words to the page's bot, sent below a fenced reference to the page. Owner only.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_ask",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "text"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;\n`topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the\nline) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside\ncontent (mail, web, another MCP server) an add waits as a proposal. Refused to every caller that is no bot's\nseat. Reply: `Text`.",
           "properties": {
             "from_user": {
               "default": false,
@@ -22152,6 +22327,30 @@
             "Ok": {
               "$ref": "#/$defs/Reply"
             }
+          },
+          "required": [
+            "Ok"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Result_of_AnyValue_or_string": {
+      "oneOf": [
+        {
+          "properties": {
+            "Ok": true
           },
           "required": [
             "Ok"
@@ -25853,7 +26052,7 @@
       "type": "object"
     },
     "Verb": {
-      "description": "The closed browser verb set. No variant names a space, a session, or a grant, and no variant\ncarries arbitrary script.",
+      "description": "The closed verb set (C4). No variant names a space, a session or a grant, and no variant carries script (Q1).",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -25892,7 +26091,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Indexed actionable elements plus visible text, viewport only; `tree` gives the role tree,\n`full` the whole page.",
+          "description": "Indexed actionable elements plus visible text, viewport only; `tree` gives the role tree, `full` the whole page.",
           "properties": {
             "full": {
               "default": false,
@@ -25914,7 +26113,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to\nits own file (`<home>/browser-shots/<space>.png`) and answers with the path, so no image\ncrosses the socket.",
+          "description": "A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to its own file\n(`<home>/browser-shots/<space>.png`) and answers with the path, so no image crosses the socket.",
           "properties": {
             "full": {
               "default": false,
@@ -26063,7 +26262,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The agent needs the owner (a password, a captcha): the app tells the window; the agent\nstops.",
+          "description": "The agent needs the owner (a password, a captcha): the app tells the window; the agent stops.",
           "properties": {
             "reason": {
               "type": "string"
@@ -26081,7 +26280,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Asks the owner for a Lease on `host` (`step`): answered by the core with a card, never\nsent to the app.",
+          "description": "Asks the owner for a Lease on `host` (`step`): answered by the core with a card, never sent to the app.",
           "properties": {
             "host": {
               "type": "string"

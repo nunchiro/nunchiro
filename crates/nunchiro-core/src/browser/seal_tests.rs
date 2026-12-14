@@ -1,5 +1,4 @@
 use super::*;
-use crate::api::Request;
 
 fn temp_home(name: &str) -> PathBuf {
     let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

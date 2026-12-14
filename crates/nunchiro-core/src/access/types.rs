@@ -5,6 +5,6 @@
 
 #[allow(unused_imports)]
 pub(crate) use nunchiro_vocab::access::{
-    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind,
-    NestedCheck, OwnerAccess, PeerAccess, ResponseFilter, RouteKind, TokenAccess,
+    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, NestedCheck,
+    OwnerAccess, PeerAccess, ResponseFilter, RouteKind, TokenAccess,
 };

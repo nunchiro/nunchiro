@@ -1,10 +1,7 @@
 //! V2.5-20 (WP2): `nunchiro browser <verb>` drives the calling session's own browser space in the Nunchiro app
 //! (CLI -> core -> app -> web view). Everything the page wrote is printed between fixed fence lines as untrusted data
 //! (threat model A1); there is no verb that runs script (owner answer Q1).
-use nunchiro_core::{
-    api::Reply,
-    browser::{BrowserReq, Verb},
-};
+use nunchiro_core::{api::*, browser::Verb};
 use std::path::Path;
 
 pub const USAGE: &str = "usage: nunchiro browser open <url> | goto <url> | snapshot [--tree] [--full] | screenshot [--full] [--out FILE] | click <n> [--note TEXT] | fill <n> <text> | select <n> <option> | press <key> [--note TEXT] | scroll up|down | tabs | tab <n> | handoff <reason> | lease <host> [--note TEXT]";
@@ -23,9 +20,9 @@ pub fn run(
     let verb = parse(&args)?;
     ensure_core(home)?;
     // Q9 es-J21-1: an app refusal can quote the page (an element's label), so it is fenced like page text.
-    let Reply::Browser { mut result } = super::call_browser(
+    let Reply::Browser { mut result } = super::call(
         home,
-        BrowserReq::Browser {
+        Request::Browser {
             verb: verb.clone(),
             note: note.clone(),
         },

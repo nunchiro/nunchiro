@@ -235,12 +235,13 @@ fn browser_reach_uses_live_memory_and_fails_closed_on_corrupt_settings() {
 
     // Corrupt settings.json must FAIL CLOSED in standalone browser::serve.
     fs::write(home.join("settings.json"), b"{not-valid-json").unwrap();
-    let req = nunchiro_wire::BrowserReq::Browser {
+    let req = Request::Browser {
         verb: crate::browser::Verb::Tabs {},
         note: None,
     };
-    let corrupt_err =
-        crate::browser::serve(&home, false, &req, || Ok("live-sealed".into())).unwrap_err();
+    let corrupt_err = crate::browser::serve(&home, false, &req, || Ok("live-sealed".into()))
+        .unwrap()
+        .unwrap_err();
     assert!(corrupt_err.starts_with("reach_denied:"), "{corrupt_err}");
 }
 

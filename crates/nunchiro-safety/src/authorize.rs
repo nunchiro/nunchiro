@@ -2,8 +2,8 @@
 use alloc::string::{String, ToString};
 use core::fmt;
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, BrowserAccess, ClassifiedRequest, HandsAccess, HomeLockedAccess,
-    OwnerAccess, PeerAccess, SeatClass, TokenAccess,
+    AccessRow, AgentAccess, BrowserAccess, ClassifiedRequest, HomeLockedAccess, OwnerAccess,
+    PeerAccess, SeatClass, TokenAccess,
 };
 
 /// Outside-token scope for static request authorization.
@@ -45,8 +45,6 @@ pub enum CallerClass {
     PairedBrowser { role: BrowserRole },
     /// Peer machine forwarding caller over a read-only or writable link.
     PeerMachine { read_only: bool },
-    /// Verified local `Nunchiro Hands.app` helper peer.
-    Hands,
 }
 
 /// Typed refusal returned by `authorize()` and `check_access()`.
@@ -64,7 +62,6 @@ pub enum AuthRefusal {
     HomeLockedDenied,
     BrowserDenied,
     PeerReadOnlyDenied,
-    HandsDenied,
 }
 
 impl AuthRefusal {
@@ -82,7 +79,6 @@ impl AuthRefusal {
             Self::HomeLockedDenied => "home_locked_denied",
             Self::BrowserDenied => "browser_denied",
             Self::PeerReadOnlyDenied => "read_only_link",
-            Self::HandsDenied => "hands_denied",
         }
     }
 
@@ -100,7 +96,6 @@ impl AuthRefusal {
             Self::HomeLockedDenied => "operation not granted for a Home-locked seat",
             Self::BrowserDenied => "operation not granted for this paired browser role",
             Self::PeerReadOnlyDenied => "this link is read only and cannot run mutating requests",
-            Self::HandsDenied => "operation not granted for the hands helper",
         }
     }
 }
@@ -246,10 +241,6 @@ pub fn check_access(row: AccessRow, caller: CallerClass) -> Result<(), AuthRefus
             PeerAccess::LocalOnly => Err(AuthRefusal::LocalOnly),
             PeerAccess::WritableOnly if read_only => Err(AuthRefusal::PeerReadOnlyDenied),
             PeerAccess::ReadOnly | PeerAccess::WritableOnly => Ok(()),
-        },
-        CallerClass::Hands => match row.hands {
-            HandsAccess::Allow => Ok(()),
-            HandsAccess::Deny => Err(AuthRefusal::HandsDenied),
         },
     }
 }

@@ -280,7 +280,7 @@ pub struct Sessions {
     pub(crate) queue: Queue,
     entries: BTreeMap<String, Entry>,
     recovery_warnings: usize,
-    pub(crate) grants: crate::grants::Grants,
+    grants: crate::grants::Grants,
     delivery_inflight: BTreeMap<String, u64>,
     // Ticket 159: per worker, the (state, turn) wakes already sent or dropped (in memory, like `grants`).
     wakes: BTreeMap<String, std::collections::BTreeSet<(wake::Reached, u64)>>,
@@ -549,7 +549,9 @@ impl Sessions {
             Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. } | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } | Request::MachinePolicy { .. } | Req::PlaceExplain { .. } | Req::PlaceStart { .. } => Err("transport requires owner dispatch".into()),
             // v1a-13: answered by the socket server after its owner peer check.
             Request::WindowAuth => Err("window auth requires owner dispatch".into()),
-            // V2.5-20: Browser/Step requests are handled as typed nunchiro_wire envelopes before dispatch.
+            // V2.5-20: only the owner socket serves these (`browser::serve`); the window drives its view directly.
+            Request::Browser { .. } | Request::BrowserNext | Request::BrowserDone { .. } => Err("browser verbs run only on the owner socket".into()),
+            Request::BrowserTaken { .. } | Request::StepShot { .. } => Err("served before dispatch".into()),
             Request::ChatPage { .. } => Err("chat requires unlocked transport dispatch".into()), // v1b-02
             Request::HandoffPreview { .. } | Request::HandoffSend { .. } => {
                 Err("handoff requires unlocked transport dispatch".into())
@@ -914,7 +916,8 @@ impl Sessions {
                 };
                 let before = self.queue.attention(&id);
                 // v25-sendkeys: these bytes may have landed partway; the window must not type the text again.
-                crate::pty::write_seat_text(self.live(&id)?, &id, text.as_bytes())
+                self.live(&id)?
+                    .write(text.as_bytes())
                     .map_err(|error| typed_error(error, uncertain))?;
                 if text.ends_with('\r') && hand_edits(self.entry(&id)?.meta.kind) {
                     self.entry(&id)?.input = Default::default();
@@ -999,11 +1002,9 @@ impl Sessions {
                             ));
                         }
                         // A hook can queue a request before its dialog draws; it may draw after this screen check.
-                        crate::pty::write_seat_text(self.live(&id)?, &id, b"\x15").map_err(
-                            |error| {
-                                format!("{reason}; current line could not be cleared: {error}")
-                            },
-                        )?;
+                        self.live(&id)?.write(b"\x15").map_err(|error| {
+                            format!("{reason}; current line could not be cleared: {error}")
+                        })?;
                         // Ctrl+U clears only the cursor line, so earlier pasted lines can remain.
                         self.entry(&id)?.input.mark_uncertain();
                         return Err(format!("{reason}; current line cleared"));
@@ -1032,8 +1033,7 @@ impl Sessions {
                 };
                 let before = self.queue.attention(&id);
                 // v25-sendkeys: see SendText.
-                crate::pty::write_seat_text(self.live(&id)?, &id, &data)
-                    .map_err(|error| typed_error(error, uncertain))?;
+                self.live(&id)?.write(&data).map_err(|error| typed_error(error, uncertain))?;
                 if interrupt_key(&keys) {
                     self.interrupted(&id)?;
                 }
@@ -1160,6 +1160,7 @@ impl Sessions {
                 schedules::schedule_from_a_lead()
             }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
+            Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } => Err("pages run off the registry lock".into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::SkillPropose { .. } | Request::SkillUndo { .. } => {
                 crate::team::skills::handle_owner(self, request)

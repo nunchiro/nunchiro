@@ -235,7 +235,8 @@ fn oracle_read_only_link_matches_legacy_is_read_on_all_variants() {
     }
 }
 
-/// 3. Differential oracle: peer forwarding local-only gate (`server/remote.rs::remote_from_owner`).
+/// 3. Differential oracle: peer forwarding local-only gate (`server/remote.rs::remote_from_owner`
+/// + `browser::serve_checked` for `Remote { Browser* }`).
 #[test]
 fn oracle_peer_local_only_matches_legacy_remote_from_owner_on_all_variants() {
     let home = TempHome::new("peer-local");
@@ -245,17 +246,47 @@ fn oracle_peer_local_only_matches_legacy_remote_from_owner_on_all_variants() {
     for (label, req) in all_corpus() {
         let row = access_row(&req);
 
-        let legacy_local_only = if let Request::Forwarded { request: inner, .. } = &req {
-            let res = crate::server::remote_from_owner(
-                &sessions,
+        // First check `browser::serve_checked` interception of `Remote { Browser* }` / `Forwarded { Browser* }`.
+        let wrapped_remote = Request::Remote {
+            machine: "no-such-peer".into(),
+            request: Box::new(req.clone()),
+        };
+        let browser_refused = crate::browser::serve_checked(
+            &home.path,
+            true,
+            &wrapped_remote,
+            || Err("unused".into()),
+            |_, _| Err("unused".into()),
+        )
+        .is_some_and(|r| r.is_err());
+
+        let legacy_local_only = if browser_refused {
+            true
+        } else if let Request::Forwarded { request: inner, .. } = &req {
+            // `browser::serve_checked` checks `Forwarded { Browser* }` directly on arrival, and
+            // forwarding any `LocalOnly` inner request is refused by `remote_from_owner`.
+            let browser_inner_refused = crate::browser::serve_checked(
                 &home.path,
-                "owner-tok",
-                "no-such-peer".into(),
-                (**inner).clone(),
-                &stopping,
-            );
-            res.err().as_deref()
-                == Some("operation is local owner-only; remote forwarding is not permitted")
+                true,
+                &req,
+                || Err("unused".into()),
+                |_, _| Err("unused".into()),
+            )
+            .is_some_and(|r| r.is_err());
+            if browser_inner_refused {
+                true
+            } else {
+                let res = crate::server::remote_from_owner(
+                    &sessions,
+                    &home.path,
+                    "owner-tok",
+                    "no-such-peer".into(),
+                    (**inner).clone(),
+                    &stopping,
+                );
+                res.err().as_deref()
+                    == Some("operation is local owner-only; remote forwarding is not permitted")
+            }
         } else {
             let res = crate::server::remote_from_owner(
                 &sessions,
@@ -337,6 +368,7 @@ enum ServerAgentBypass {
     PreLockPlaceExplain,
     PreLockMachineList,
     PreLockFolderProbe,
+    PreLockBrowser,
     UnderLockTranscriptRead,
     UnderLockChatRecall,
     UnderLockEvents,
@@ -356,6 +388,7 @@ fn classify_server_agent_bypass(req: &Request) -> Option<ServerAgentBypass> {
         Request::PlaceExplain { .. } => Some(ServerAgentBypass::PreLockPlaceExplain),
         Request::MachineList => Some(ServerAgentBypass::PreLockMachineList),
         Request::FolderProbe { .. } => Some(ServerAgentBypass::PreLockFolderProbe),
+        Request::Browser { .. } => Some(ServerAgentBypass::PreLockBrowser),
         Request::AgentRead { source, .. } if source == "transcript" => {
             Some(ServerAgentBypass::UnderLockTranscriptRead)
         }
@@ -823,6 +856,17 @@ fn oracle_home_locked_matches_legacy_check_locked_on_all_variants() {
         let row = access_row(&req);
         let legacy_locked = core.check_locked(&caller, &req);
 
+        // `Browser` is handled pre-lock by `authorize_browser_caller` (which has its own
+        // Home-locked Reach + Named Bot Profile check); direct `check_locked` fails closed.
+        if matches!(&req, Request::Browser { .. }) {
+            assert_eq!(row.home_locked, HomeLockedAccess::AllowWithCheck);
+            assert!(
+                legacy_locked.as_ref().is_err_and(|msg| msg
+                    .ends_with(": not for the chief of staff's seat (ticket 1002 seat lock)")),
+                "Browser reaching check_locked directly must fail closed: {legacy_locked:?}"
+            );
+            continue;
+        }
         // `Start`, `PlaceStart`, and session-targeted ops (`AgentSend`, `AgentPrompt`, `SteerNow`,
         // `CancelSend`, `AgentRead`, `AgentGet`, `Read`) have dynamic checks in `check_locked`
         // (target must equal caller or be a locked child, and `Start` must be plain Claude in Home).

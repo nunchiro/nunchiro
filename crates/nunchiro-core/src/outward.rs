@@ -11,9 +11,6 @@ use serde_json::Value;
 #[cfg(test)]
 #[path = "outward_home_tests.rs"]
 mod outward_home_tests;
-#[cfg(test)]
-#[path = "outward_sinks_tests.rs"]
-mod outward_sinks_tests;
 
 pub use nunchiro_safety::outward::{CALENDAR, Kind, MAIL, publishes_in_home};
 #[allow(unused_imports)]

@@ -880,67 +880,8 @@ impl Queue {
         }
         Ok(gone)
     }
-    /// Returns `(outbox_id, approved_hash)` for an unspent, unexpired approved card matching
-    /// `(session, tool, hash)` without spending it yet, so callers can mint an `OutwardPermit`
-    /// bound to the exact card before consuming it in `outbox_spend_with_permit`.
-    pub fn peek_outbox_approved(
-        &self,
-        session: &str,
-        tool: &str,
-        hash: &str,
-        now: u64,
-    ) -> Option<(String, String)> {
-        self.outbox_approved
-            .iter()
-            .find(|a| {
-                a.tool == tool
-                    && a.session == session
-                    && crate::schedule::same(&a.hash, hash)
-                    && now < a.until
-            })
-            .map(|a| (a.id.clone(), a.hash.clone()))
-    }
-    /// Consumes a target-bound, owner-approved `OutwardPermit` (`OutwardSink::OutboxEmit`) and
-    /// atomically spends the exact matching approved card (`target_id == card.id` and
-    /// `payload_fingerprint == card.hash`).
-    pub fn outbox_spend_with_permit(
-        &mut self,
-        session: &str,
-        tool: &str,
-        permit: nunchiro_safety::OutwardPermit,
-        now: u64,
-    ) -> Result<Approved, String> {
-        if permit.approval() != nunchiro_safety::OutwardApproval::OwnerApproved {
-            return Err(
-                "outward_approval_required: outbox spend permit lacks owner approval".into(),
-            );
-        }
-        let target = permit.consume();
-        if target.sink != nunchiro_safety::OutwardSink::OutboxEmit {
-            return Err("outward_sink_mismatch: outbox spend requires an OutboxEmit permit".into());
-        }
-        if target.target_id.trim().is_empty() || target.payload_fingerprint.trim().is_empty() {
-            return Err("outward_target_mismatch: outbox spend permit target is empty".into());
-        }
-        let at = self
-            .outbox_approved
-            .iter()
-            .position(|a| {
-                a.id == target.target_id
-                    && a.tool == tool
-                    && a.session == session
-                    && crate::schedule::same(&a.hash, &target.payload_fingerprint)
-                    && now < a.until
-            })
-            .ok_or_else(|| {
-                "no approved Outbox card of this session has exactly this call: it must not run"
-                    .to_string()
-            })?;
-        Ok(self.outbox_approved.remove(at))
-    }
     /// Ticket 1002 lane 2: spends, in one step, the approved card whose call is exactly `tool` with `hash` and that
     /// `session` staged: it is gone after this. `None`: no such card, another session's, or it lapsed.
-    #[cfg(test)]
     pub fn outbox_spend(
         &mut self,
         session: &str,

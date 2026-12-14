@@ -23,8 +23,8 @@ impl nunchiro_vocab::ClassifiedRequest for crate::api::Request {
 pub(crate) use table::variant_name;
 #[allow(unused_imports)]
 pub(crate) use types::{
-    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind,
-    NestedCheck, OwnerAccess, PeerAccess, ResponseFilter, RouteKind, TokenAccess,
+    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, NestedCheck,
+    OwnerAccess, PeerAccess, ResponseFilter, RouteKind, TokenAccess,
 };
 
 #[cfg(test)]

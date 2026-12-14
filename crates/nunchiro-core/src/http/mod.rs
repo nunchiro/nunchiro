@@ -51,7 +51,6 @@ pub(crate) use answer::start_like_window;
 mod deadline;
 mod echo;
 mod jobs;
-mod wire_domains;
 use answer::answer;
 #[cfg(test)]
 pub(crate) use deadline::output_counts;
@@ -953,10 +952,15 @@ fn serve(
                     }
                     continue;
                 }
-                // v1a-38b + ADR 0004: inline owner-window frames (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`).
-                if let Some(out) = wire_domains::try_handle_window_frame(&text, registry, home) {
-                    ws.send(Message::Text(out.to_string().into()))
-                        .map_err(|e| e.to_string())?;
+                // v1a-38b: a file write and a PTY spawn, like `Start`: inline, one at a time per window.
+                if let Ok(frame) = serde_json::from_str::<EditFrame>(&text) {
+                    let response = crate::scrollback_edit::run(home, registry, frame.request);
+                    ws.send(Message::Text(
+                        serde_json::json!({"id":frame.id,"response":response})
+                            .to_string()
+                            .into(),
+                    ))
+                    .map_err(|e| e.to_string())?;
                     continue;
                 }
                 let out = match serde_json::from_str::<Frame>(&text) {

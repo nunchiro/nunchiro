@@ -151,7 +151,7 @@ impl Sessions {
         .map_err(|e| e.to_string())?;
         store::atomic_write(&aside(&self.home, id), &file)?;
         // Two Ctrl+U per row and one more (`clear_box_first`): the line, then the break before it.
-        crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(3))?;
+        self.live(id)?.write(&b"\x15".repeat(3))?;
         self.submitted.remove(id);
         self.homing.insert(
             id.into(),
@@ -222,7 +222,7 @@ impl Sessions {
         } else {
             words.into_bytes()
         };
-        crate::pty::write_seat_text(self.live(id)?, id, &bytes)?;
+        self.live(id)?.write(&bytes)?;
         self.entry(id)?.input.mark_uncertain(); // his words are in the box again
         self.touch_input(id);
         Ok(Reply::Ack)
@@ -311,7 +311,7 @@ impl Sessions {
             _ => 1,
         }
         .max(1);
-        crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
+        self.live(id)?.write(&b"\x15".repeat(2 * rows + 1))?;
         self.left_typed.remove(id);
         self.copy_gone(id);
         self.submitted.remove(id);

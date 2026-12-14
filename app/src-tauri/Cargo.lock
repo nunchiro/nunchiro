@@ -2207,9 +2207,6 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "libc",
- "nunchiro-safety",
- "nunchiro-vocab",
- "nunchiro-wire",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -2228,29 +2225,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tokio",
-]
-
-[[package]]
-name = "nunchiro-safety"
-version = "0.1.101"
-dependencies = [
- "nunchiro-vocab",
-]
-
-[[package]]
-name = "nunchiro-vocab"
-version = "0.1.101"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "nunchiro-wire"
-version = "0.1.101"
-dependencies = [
- "nunchiro-vocab",
- "serde",
- "serde_json",
 ]
 
 [[package]]

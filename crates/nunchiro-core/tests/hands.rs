@@ -824,7 +824,9 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
         std::thread::sleep(Duration::from_millis(10));
     }
     for _ in 0..8 {
-        let res = broker.run("calendar_list", json!({}), Duration::from_millis(40));
+        let (started, res) =
+            broker.run_detailed("calendar_list", json!({}), Duration::from_millis(40));
+        assert!(started);
         assert_eq!(res.unwrap_err(), hands::broker::MAY_HAVE_RUN);
     }
     assert_eq!(took.load(Ordering::SeqCst), 8);

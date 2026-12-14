@@ -877,37 +877,16 @@ pub(crate) fn call_local(home: &Path, request: Request) -> Response {
 pub(crate) fn call_value(home: &Path, request: Request) -> Result<serde_json::Value, String> {
     call_retrying(home, request, server::call_value)
 }
-/// Typed domain wire clients that share the same exit wind-down retry rule as `call`.
-pub(crate) fn call_browser(home: &Path, request: nunchiro_core::browser::BrowserReq) -> Response {
-    call_retrying_typed(home, request, true, server::call_browser)
-}
-pub(crate) fn call_page(home: &Path, request: nunchiro_core::pages::PageReq) -> Response {
-    call_retrying_typed(home, request, true, server::call_page)
-}
-pub(crate) fn call_hands(
-    home: &Path,
-    request: nunchiro_core::hands::HandsReq,
-) -> Result<nunchiro_core::hands::HandsReply, String> {
-    call_retrying_typed(home, request, true, server::call_hands)
-}
 fn call_retrying<T>(
     home: &Path,
     request: Request,
     send: fn(&Path, Request) -> Result<T, String>,
 ) -> Result<T, String> {
-    let retryable = !matches!(
+    let retry = (!matches!(
         request,
         Request::Stop | Request::Exit | Request::ExitIfIdle { .. }
-    );
-    call_retrying_typed(home, request, retryable, send)
-}
-fn call_retrying_typed<Req: Clone, T>(
-    home: &Path,
-    request: Req,
-    retryable: bool,
-    send: fn(&Path, Req) -> Result<T, String>,
-) -> Result<T, String> {
-    let retry = retryable.then(|| request.clone());
+    ))
+    .then(|| request.clone());
     match (send(home, request), retry) {
         (Err(e), Some(request)) if e == server::NOT_SERVED => {
             // A remote core's refusal: the local socket stays open, so retry at once.

@@ -285,7 +285,7 @@ fn a_commit_raises_a_card_and_returns_at_once_so_the_seat_rests() {
     assert!(super::super::next(&home, Duration::ZERO).is_none()); // the app is attached
     let fake = app(home.clone(), 1, step_answer(2));
     let mut raised = None;
-    let request = nunchiro_wire::BrowserReq::Browser {
+    let request = Request::Browser {
         verb: Verb::Click { index: 5 },
         note: Some("send it".into()),
     };
@@ -300,6 +300,7 @@ fn a_commit_raises_a_card_and_returns_at_once_so_the_seat_rests() {
             Ok("card-1".into())
         },
     )
+    .unwrap()
     .unwrap();
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -336,7 +337,7 @@ fn after_a_yes_the_same_verb_carries_the_state_hash_to_the_app_once() {
         crate::queue::now_ms(),
     );
     let fake = app(home.clone(), 2, json!({"done": "clicked [5] Send"}));
-    let request = nunchiro_wire::BrowserReq::Browser {
+    let request = Request::Browser {
         verb: Verb::Click { index: 5 },
         note: None,
     };
@@ -348,6 +349,7 @@ fn after_a_yes_the_same_verb_carries_the_state_hash_to_the_app_once() {
             || Ok(("s1".into(), None)),
             |_, _| panic!("no card for a verb that ran"),
         )
+        .unwrap()
         .unwrap();
     }
     let jobs = fake.join().unwrap();
@@ -360,14 +362,22 @@ fn after_a_yes_the_same_verb_carries_the_state_hash_to_the_app_once() {
 fn only_the_app_ends_a_lease_on_take_control() {
     let home = temp("taken");
     lease(&home, "s1", "example.com", crate::queue::now_ms());
-    let taken = nunchiro_wire::BrowserReq::BrowserTaken { space: "s1".into() };
+    let taken = Request::BrowserTaken { space: "s1".into() };
     let none = |_: &str, _: OwnerAsk| -> Result<String, String> { unreachable!() };
-    assert!(super::super::serve_checked(&home, false, &taken, || unreachable!(), none).is_err());
+    assert!(
+        super::super::serve_checked(&home, false, &taken, || unreachable!(), none)
+            .unwrap()
+            .is_err()
+    );
     assert!(
         lease_of(&home, "s1", crate::queue::now_ms()).is_some(),
         "a session cannot end it"
     );
-    assert!(super::super::serve_checked(&home, true, &taken, || unreachable!(), none).is_ok());
+    assert!(
+        super::super::serve_checked(&home, true, &taken, || unreachable!(), none)
+            .unwrap()
+            .is_ok()
+    );
     assert!(lease_of(&home, "s1", crate::queue::now_ms()).is_none());
 }
 
@@ -545,10 +555,11 @@ fn serve(home: &Path, verb: Verb) -> crate::api::Response {
     super::super::serve_checked(
         home,
         false,
-        &nunchiro_wire::BrowserReq::Browser { verb, note: None },
+        &Request::Browser { verb, note: None },
         || Ok(("s1".into(), Some(bound(&["example.com"])))),
         |_, _| Ok("card-1".into()),
     )
+    .unwrap()
 }
 
 /// A lease action is used only when a non-commit acting verb ran: a commit that raised a Step, a refusal (off the
@@ -748,76 +759,35 @@ fn step_pictures_and_take_control_are_the_owner_s_only() {
         id: format!("{}{}", crate::tokens::CALLER, created.id),
         project: home.clone(),
     };
-    let step_req = nunchiro_wire::StepReq::StepShot {
-        sha: "0".repeat(64),
-    };
-    let taken_req = nunchiro_wire::BrowserReq::BrowserTaken {
-        space: caller.id.clone(),
-    };
-    assert_eq!(
-        nunchiro_safety::authorize(
-            step_req.clone(),
-            nunchiro_safety::CallerClass::SessionAgent { home_locked: false }
-        )
-        .unwrap_err(),
-        nunchiro_safety::AuthRefusal::AgentDenied
-    );
-    assert_eq!(
-        nunchiro_safety::authorize(
-            step_req.clone(),
-            nunchiro_safety::CallerClass::OutsideToken {
-                scope: nunchiro_safety::TokenScope::Full
-            }
-        )
-        .unwrap_err(),
-        nunchiro_safety::AuthRefusal::TokenDenied
-    );
-    assert_eq!(
-        step_req.access().paired_browser,
-        crate::access::BrowserAccess::Deny
-    );
-    assert_eq!(
-        nunchiro_safety::authorize(
-            taken_req.clone(),
-            nunchiro_safety::CallerClass::SessionAgent { home_locked: false }
-        )
-        .unwrap_err(),
-        nunchiro_safety::AuthRefusal::AgentDenied
-    );
-    assert_eq!(
-        nunchiro_safety::authorize(
-            taken_req.clone(),
-            nunchiro_safety::CallerClass::OutsideToken {
-                scope: nunchiro_safety::TokenScope::Full
-            }
-        )
-        .unwrap_err(),
-        nunchiro_safety::AuthRefusal::TokenDenied
-    );
-    assert_eq!(
-        taken_req.access().paired_browser,
-        crate::access::BrowserAccess::Deny
-    );
-    assert!(
-        super::super::serve_checked(
-            &home,
-            false,
-            &taken_req,
-            || unreachable!(),
-            |_, _| unreachable!()
-        )
-        .is_err()
-    );
-    for frame in [
-        serde_json::json!({ "id": 1, "request": &step_req }).to_string(),
-        serde_json::json!({ "id": 1, "request": &taken_req }).to_string(),
+    for request in [
+        Request::StepShot {
+            sha: "0".repeat(64),
+        },
+        Request::BrowserTaken {
+            space: caller.id.clone(),
+        },
     ] {
+        let err = core.handle_agent(&caller, request.clone()).unwrap_err();
+        assert!(
+            err.starts_with("operation not granted"),
+            "session: {request:?}: {err}"
+        );
+        let err = core.check_token(&token, &request).unwrap_err();
+        assert!(
+            err.starts_with("operation not granted"),
+            "token: {request:?}: {err}"
+        );
+        assert_eq!(
+            crate::access::access_row(&request).paired_browser,
+            crate::access::BrowserAccess::Deny,
+            "paired browser: {request:?}"
+        );
+        let frame = serde_json::json!({ "id": 1, "request": &request }).to_string();
         assert!(
             crate::http::browser::allowed(&frame).is_err(),
-            "paired browser live gate: {frame}"
+            "paired browser live gate: {request:?}"
         );
     }
-    let _ = &token;
     let _ = core.handle(Request::Stop);
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -808,12 +808,18 @@ fn agent_wrapper_drops_input_written_before_the_core_saw_the_end() {
     let (_, marker, mut core, launch, id) = wrapper_session("wrapdrain");
     // Still unanswered: the wrapper waits, the bytes sit in the terminal's input.
     std::thread::sleep(std::time::Duration::from_millis(300));
-    crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo leaked-$((40+2))\r").unwrap();
+    core.live(&id)
+        .unwrap()
+        .write(b"echo leaked-$((40+2))\r")
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(200));
     fs::write(&marker, "seen 3\n").unwrap();
     // The drain ends after a quiet second; the user's line after it runs.
     std::thread::sleep(std::time::Duration::from_millis(2500));
-    crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo shell-$((1+1))\r").unwrap();
+    core.live(&id)
+        .unwrap()
+        .write(b"echo shell-$((1+1))\r")
+        .unwrap();
     let mut seen = String::new();
     wait_for("the shell answers", &mut || {
         seen = screen_of(&core, &id);
@@ -831,7 +837,10 @@ fn agent_wrapper_drops_input_written_before_the_core_saw_the_end() {
 fn a_line_typed_at_agent_end_shows_once() {
     let (_, marker, mut core, launch, id) = wrapper_session("wrapecho");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo typed-at-end\r").unwrap();
+    core.live(&id)
+        .unwrap()
+        .write(b"echo typed-at-end\r")
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(200));
     fs::write(&marker, "seen 3\n").unwrap();
     let mut seen = String::new();
@@ -936,7 +945,7 @@ fn ctrl_c_during_the_drain_prints_nothing() {
         fs::write(&marker, "seen 3\n").unwrap();
         // Past the wrapper's 50 ms poll and into the drain's quiet second.
         std::thread::sleep(std::time::Duration::from_millis(400));
-        crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"\x03").unwrap();
+        core.live(&id).unwrap().write(b"\x03").unwrap();
         let mut seen = String::new();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !prompt(&seen) {
@@ -966,7 +975,7 @@ fn the_drain_ends_while_keys_keep_coming() {
             asked.elapsed() < std::time::Duration::from_secs(8),
             "the drain did not end while keys came"
         );
-        crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"x").unwrap();
+        core.live(&id).unwrap().write(b"x").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     end(core, launch);

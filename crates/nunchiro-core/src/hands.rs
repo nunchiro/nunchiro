@@ -294,33 +294,11 @@ fn execute_staged_effect_inner(
         }
         Ok(permit)
     })?;
-    let outward_permit =
-        nunchiro_safety::outward::decide_outward(&nunchiro_safety::outward::OutwardFacts {
-            tool: op,
-            command: None,
-            in_home: false,
-            target: nunchiro_safety::outward::OutwardTarget {
-                sink: nunchiro_safety::outward::OutwardSink::OutboxEmit,
-                target_id: permit.op.clone(),
-                payload_fingerprint: args_hash.clone(),
-            },
-            owner_approved_fingerprint: Some(&permit.args_hash),
-        })
-        .map_err(|e| {
-            let _ = EffectStore::with_lock(home, |store| {
-                store.finish_refused(
-                    effect_id,
-                    explicit_now.unwrap_or_else(crate::queue::now_ms),
-                    "outward_permit_refused",
-                )
-            });
-            HandsRefusalCode::EffectBlocked.format(&e.to_string())
-        })?;
+    let _ = permit;
 
     // Off-lock helper I/O (`Executing` is already durable on disk; lock released above).
     stage::ensure_helper_running(home);
-    let (started, outcome) =
-        broker::for_home(home).run_outbox_with_permit(outward_permit, args.clone(), wait);
+    let (started, outcome) = broker::for_home(home).run_detailed(op, args.clone(), wait);
     finish_effect_outcome(home, effect_id, op, args, started, outcome, explicit_now)
 }
 

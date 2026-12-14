@@ -593,7 +593,7 @@ impl Sessions {
         if rows == 0 {
             return Ok(());
         }
-        crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
+        self.live(id)?.write(&b"\x15".repeat(2 * rows + 1))?;
         self.copy_gone(id); // Ticket 1094 r5: a dropped copy left in the box is gone
         self.entry(id)?.input = Default::default();
         Ok(())
@@ -781,9 +781,9 @@ impl Sessions {
             let bytes = [b"\x1b[200~", &bytes[..], b"\x1b[201~"].concat();
             let pty = self.live(id)?;
             let offset = pty.end();
-            if let Err(error) = crate::pty::write_seat_text(pty, id, &bytes) {
+            if let Err(error) = pty.write(&bytes) {
                 // A partial write must not leave the agent inside the paste; best effort, the send fails anyway.
-                let _ = crate::pty::write_seat_text(pty, id, b"\x1b[201~");
+                let _ = pty.write(b"\x1b[201~");
                 self.entry(id)?.input.mark_uncertain();
                 return Err(error);
             }
@@ -808,7 +808,7 @@ impl Sessions {
         }
         // Ticket 1137: read before the write, whose echo is output too.
         let waiting = self.live(id)?.end() == 0;
-        if let Err(error) = crate::pty::write_seat_text(self.live(id)?, id, &bytes) {
+        if let Err(error) = self.live(id)?.write(&bytes) {
             self.entry(id)?.input.mark_uncertain();
             return Err(error);
         }

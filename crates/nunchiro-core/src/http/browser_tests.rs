@@ -561,31 +561,23 @@ fn browser_role_allowlist_table() {
         "SendText",
         "BotFaceGet",
     ];
-    let snaps = [
-        include_str!("../../../../docs/api/access/requests.snap"),
-        include_str!("../../../../docs/api/access/browser.snap"),
-        include_str!("../../../../docs/api/access/step.snap"),
-        include_str!("../../../../docs/api/access/page.snap"),
-        include_str!("../../../../docs/api/access/hands.snap"),
-    ];
+    let snap = include_str!("../../../../docs/api/access/requests.snap");
+    let canonical = snap
+        .split("# Dynamic")
+        .next()
+        .expect("canonical section in requests.snap");
     let mut yes = Vec::new();
     let mut no = Vec::new();
-    for snap in snaps {
-        let canonical = snap
-            .split("# Dynamic")
-            .next()
-            .expect("canonical section in access snapshot");
-        for line in canonical.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let (variant, cols) = line.split_once(" | ").expect("valid snapshot row");
-            if cols.contains("browser=deny") {
-                no.push(variant.to_string());
-            } else {
-                yes.push(variant.to_string());
-            }
+    for line in canonical.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (variant, cols) = line.split_once(" | ").expect("valid snapshot row");
+        if cols.contains("browser=deny") {
+            no.push(variant.to_string());
+        } else {
+            yes.push(variant.to_string());
         }
     }
     let mut want: Vec<String> = watch_and_answer.iter().map(|s| s.to_string()).collect();

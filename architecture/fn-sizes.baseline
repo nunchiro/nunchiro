@@ -1,17 +1,17 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
-871 crates/nunchiro-core/src/http/mod.rs::serve
-799 crates/nunchiro-core/src/server.rs::connection
+876 crates/nunchiro-core/src/http/mod.rs::serve
+819 crates/nunchiro-core/src/server.rs::connection
 800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
-681 crates/nunchiro-core/src/sessions.rs::Sessions::handle
+682 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 583 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 363 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 344 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 266 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
-257 crates/nunchiro-core/src/http/answer.rs::answer
+260 crates/nunchiro-core/src/http/answer.rs::answer
 257 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 257 crates/nunchiro-core/src/team.rs::open_seat
 248 crates/nunchiro-core/src/server/listen.rs::serve_locked
@@ -70,10 +70,11 @@
 110 crates/nunchiro-core/src/problems.rs::ended
 110 crates/nunchiro-core/src/sandbox/mod.rs::execute
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
-105 crates/nunchiro-core/src/sessions/model_mode.rs::Sessions::advance_switches
+107 crates/nunchiro-core/src/sessions/model_mode.rs::Sessions::advance_switches
 107 crates/nunchiro-core/src/widgets/act.rs::web_act
 104 crates/nunchiro-core/src/tree.rs::Tree::edited
 104 crates/nunchiro/src/board.rs::run
 103 crates/nunchiro-core/src/approval/manifest.rs::parse
 103 crates/nunchiro-core/src/holder/mod.rs::own
 102 crates/nunchiro-core/src/queue/risk.rs::command_risky
+102 crates/nunchiro-core/src/sessions/folders.rs::Sessions::advance_grant

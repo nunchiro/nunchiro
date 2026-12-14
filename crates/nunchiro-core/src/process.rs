@@ -1,7 +1,4 @@
 //! Bounded subprocess output for launch preparation, outside the session registry lock.
-mod permit;
-#[cfg_attr(not(test), allow(unused_imports))]
-pub(crate) use permit::{command_fingerprint, mint_spawn_permit, spawn_with_permit};
 use std::{
     ffi::OsStr,
     io::Read,
@@ -576,11 +573,11 @@ fn run_capped(
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    let permit = mint_spawn_permit(&command)?;
-    let mut child = spawn_with_permit(
-        command.stdout(Stdio::piped()).stderr(Stdio::piped()),
-        permit,
-    )?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
     let forget = || {
         if let Some(spawned) = spawned {
             spawned(None);

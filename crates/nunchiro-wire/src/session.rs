@@ -10,6 +10,9 @@ pub const SIDE_CHAT_ARG: &str = "--nunchiro-side-chat";
 pub const NO_MCP_ARG: &str = "--nunchiro-no-mcp";
 pub const READ_ONLY_ARG: &str = "--nunchiro-read-only";
 pub const KEEP_OPEN_ARG: &str = "--nunchiro-keep-open";
+/// Internal launch directive: marks a Hands-capable seat registered under `local_only(hands)`.
+/// Consumed by `Launch::prepare`, never passed to an agent.
+pub const HANDS_ARG: &str = "--nunchiro-hands";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

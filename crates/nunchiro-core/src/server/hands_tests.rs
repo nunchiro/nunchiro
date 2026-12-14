@@ -133,6 +133,21 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
             content_sha256: "a".repeat(64),
         },
         HandsReq::ShortcutRevoke { name: "s".into() },
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: nunchiro_wire::HandVerb::Apps,
+        },
+        HandsReq::AppAllow {
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            electron: false,
+            allow_browser: false,
+        },
+        HandsReq::AppRevoke {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::AppAllowlist,
     ] {
         let err = authorize_verified_helper_request(denied.clone())
             .expect_err("non-helper HandsReq must be denied to CallerClass::Hands");
@@ -141,4 +156,65 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
             "expected hands_denied for {denied:?}, got: {err}"
         );
     }
+}
+
+#[test]
+fn resolve_live_reach_intersects_hands_across_lineage_and_bot_revocation() {
+    let home = scratch_home("hands-reach-intersect");
+    let mut parent = make_session(&home, "p-1", None, true);
+    parent.reach = Some(Reach {
+        private: true,
+        web: WebReach::None,
+        hands: false,
+    });
+    let mut child = make_session(&home, "c-1", Some("p-1"), true);
+    child.reach = Some(Reach {
+        private: true,
+        web: WebReach::None,
+        hands: true,
+    });
+    let mut solo = make_session(&home, "solo-1", None, true);
+    solo.teammate = Some("hands-bot".into());
+    solo.reach = Some(Reach {
+        private: true,
+        web: WebReach::None,
+        hands: true,
+    });
+    crate::team::reach::save(
+        &home,
+        "hands-bot",
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: true,
+        },
+    )
+    .unwrap();
+    let reg = open_with_reach_sessions(&home, vec![parent, child, solo]);
+    // Child whose parent lacks `hands` must resolve with `hands = false`.
+    assert_eq!(
+        resolve_live_reach(&reg, &home, "c-1").map(|r| r.hands),
+        Some(false)
+    );
+    // Solo bot with live `hands: true` resolves `hands = true`.
+    assert_eq!(
+        resolve_live_reach(&reg, &home, "solo-1").map(|r| r.hands),
+        Some(true)
+    );
+    // Revoking `hands` in live `<home>/team/hands-bot/reach.json` takes effect immediately.
+    crate::team::reach::save(
+        &home,
+        "hands-bot",
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_live_reach(&reg, &home, "solo-1").map(|r| r.hands),
+        Some(false)
+    );
+    let _ = std::fs::remove_dir_all(&home);
 }

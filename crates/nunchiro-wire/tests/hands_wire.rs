@@ -5,8 +5,8 @@ use nunchiro_vocab::{
     OwnerAccess, PeerAccess, RouteKind, TokenAccess,
 };
 use nunchiro_wire::{
-    HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq, UnknownVariant,
-    WireEnvelope, WireResponse,
+    HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply, HandsReq,
+    UnknownVariant, WireEnvelope, WireResponse,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -48,6 +48,18 @@ export const HANDS_OPS = [
 ] as const;
 
 export type HandsOp = {ops_union};
+
+export type HandVerb =
+  | {{ readonly verb: 'apps' }}
+  | {{ readonly verb: 'windows'; readonly app: string }}
+  | {{ readonly verb: 'snapshot'; readonly window: string; readonly tree?: boolean }}
+  | {{ readonly verb: 'press'; readonly index: number }}
+  | {{ readonly verb: 'set_value'; readonly index: number; readonly text: string }}
+  | {{ readonly verb: 'select'; readonly index: number; readonly option: string }}
+  | {{ readonly verb: 'menu'; readonly path: readonly string[] }}
+  | {{ readonly verb: 'scroll'; readonly down: boolean }}
+  | {{ readonly verb: 'screenshot'; readonly window: string }}
+  | {{ readonly verb: 'handoff'; readonly reason: string }};
 
 export type HandsReq =
   | {{ readonly op: 'hands_ping' }}
@@ -112,7 +124,22 @@ export type HandsReq =
       readonly content_sha256: string;
     }}
   | {{ readonly op: 'hands_shortcut_revoke'; readonly name: string }}
-  | {{ readonly op: 'hands_shortcut_allowlist' }};
+  | {{ readonly op: 'hands_shortcut_allowlist' }}
+  | {{
+      readonly op: 'hands_verb';
+      readonly target?: string | null;
+      readonly snapshot_id?: string | null;
+      readonly verb: HandVerb;
+    }}
+  | {{
+      readonly op: 'hands_app_allow';
+      readonly bundle_id: string;
+      readonly team_id: string;
+      readonly electron: boolean;
+      readonly allow_browser: boolean;
+    }}
+  | {{ readonly op: 'hands_app_revoke'; readonly bundle_id: string }}
+  | {{ readonly op: 'hands_app_allowlist' }};
 
 export type KnownHandsReplyType =
   | 'hands_pong'
@@ -123,7 +150,9 @@ export type KnownHandsReplyType =
   | 'hands_ack'
   | 'hands_bridge_result'
   | 'hands_bridge_staged'
-  | 'hands_shortcut_allowlist';
+  | 'hands_shortcut_allowlist'
+  | 'hands_verb_result'
+  | 'hands_app_allowlist';
 
 export type KnownHandsReply =
   | {{
@@ -168,6 +197,15 @@ export type KnownHandsReply =
     }}
   | {{
       readonly type: 'hands_shortcut_allowlist';
+      readonly entries: readonly unknown[];
+    }}
+  | {{
+      readonly type: 'hands_verb_result';
+      readonly verb: string;
+      readonly data: unknown;
+    }}
+  | {{
+      readonly type: 'hands_app_allowlist';
       readonly entries: readonly unknown[];
     }};
 
@@ -251,6 +289,21 @@ fn hands_req_and_reply_round_trip_every_variant() {
             name: "Daily Note".into(),
         },
         HandsReq::ShortcutAllowlist,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        HandsReq::AppAllow {
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            electron: false,
+            allow_browser: false,
+        },
+        HandsReq::AppRevoke {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::AppAllowlist,
     ];
     for req in &reqs {
         let encoded = serde_json::to_string(req).expect("serialize HandsReq");
@@ -258,6 +311,56 @@ fn hands_req_and_reply_round_trip_every_variant() {
         assert_eq!(&decoded, req);
         let val: Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(val["op"].as_str(), Some(req.op_name()));
+    }
+    for verb in [
+        HandVerb::Apps,
+        HandVerb::Windows {
+            app: "com.apple.TextEdit".into(),
+        },
+        HandVerb::Snapshot {
+            window: "Untitled".into(),
+            tree: true,
+        },
+        HandVerb::Press { index: 3 },
+        HandVerb::SetValue {
+            index: 4,
+            text: "hello".into(),
+        },
+        HandVerb::Select {
+            index: 5,
+            option: "UTF-8".into(),
+        },
+        HandVerb::Menu {
+            path: vec!["File".into(), "New".into()],
+        },
+        HandVerb::Scroll { down: true },
+        HandVerb::Screenshot {
+            window: "Untitled".into(),
+        },
+        HandVerb::Handoff {
+            reason: "secure_input_enabled".into(),
+        },
+    ] {
+        let req = HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb,
+        };
+        let encoded = serde_json::to_string(&req).unwrap();
+        let decoded: HandsReq = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, req);
+    }
+    for forbidden in [
+        r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"apps","x":1}}"#,
+        r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"press","index":0,"x":10,"y":20}}"#,
+        r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"keystroke","key":"a"}}"#,
+        r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"click_xy","x":100,"y":200}}"#,
+        r#"{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"virtual_display"}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<HandsReq>(forbidden).is_err(),
+            "forbidden non-closed verb or raw coordinate payload must fail closed: {forbidden}"
+        );
     }
     assert_eq!(
         serde_json::to_value(HandsReq::Ping).unwrap(),
@@ -507,6 +610,8 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         "hands_bridge_result",
         "hands_bridge_staged",
         "hands_shortcut_allowlist",
+        "hands_verb_result",
+        "hands_app_allowlist",
     ] {
         let spoof = HandsReply::Unknown(UnknownVariant {
             kind: known_kind.into(),
@@ -638,6 +743,30 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             HandsReq::ShortcutRevoke { name: "s".into() },
         ),
         ("ShortcutAllowlist", HandsReq::ShortcutAllowlist),
+        (
+            "Verb",
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: None,
+                verb: HandVerb::Apps,
+            },
+        ),
+        (
+            "AppAllow",
+            HandsReq::AppAllow {
+                bundle_id: "com.apple.TextEdit".into(),
+                team_id: "APPLE".into(),
+                electron: false,
+                allow_browser: false,
+            },
+        ),
+        (
+            "AppRevoke",
+            HandsReq::AppRevoke {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        ("AppAllowlist", HandsReq::AppAllowlist),
     ]
 }
 
@@ -688,6 +817,16 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         },
         HandsReq::ShortcutRevoke { name: "s".into() },
         HandsReq::ShortcutAllowlist,
+        HandsReq::AppAllow {
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            electron: false,
+            allow_browser: false,
+        },
+        HandsReq::AppRevoke {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::AppAllowlist,
     ] {
         let row = req.access();
         assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");

@@ -102,6 +102,10 @@ pub struct Launch {
     pub(super) no_mcp: bool,
     pub(crate) read_only: bool,
     pub(super) keep_open: bool,
+    /// Explicit `HANDS_ARG` (`--nunchiro-hands`) requested on this start (or resumed Hands run).
+    pub(super) hands_requested: bool,
+    /// `hands` carried from an existing local seat across restart, failover, or handoff.
+    pub(super) hands_carried: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
     pub(super) ran_mode: Option<String>,
@@ -296,7 +300,7 @@ impl Launch {
     }
     /// An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in at `settle_no_mcp`, once its account
     /// folder is known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
-    pub(super) fn take_no_mcp_arg(&mut self) {
+    pub(crate) fn take_no_mcp_arg(&mut self) {
         let asked = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
         // Or kept from the session this resume or restart continues (`Sessions::launch`).
@@ -322,6 +326,14 @@ impl Launch {
             .args
             .retain(|arg| arg != crate::api::KEEP_OPEN_ARG);
         self.keep_open |= self.start.args.len() != ko_before;
+        let hands_before = self.start.args.len();
+        self.start.args.retain(|arg| arg != crate::api::HANDS_ARG);
+        self.hands_requested |= self.start.args.len() != hands_before;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_args(&self) -> &[String] {
+        &self.start.args
     }
     /// Synced `Allow Full access` master unlock, honoring `settings.json` first and legacy `machine-meta.v2.json`.
     fn allow_full_access(&self) -> bool {

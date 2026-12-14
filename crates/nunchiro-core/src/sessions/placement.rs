@@ -122,6 +122,9 @@ pub(crate) fn classify_start_seat(
     caller: Option<&Caller>,
     start: &StartSession,
 ) -> SeatClass {
+    if start.args.iter().any(|a| a == crate::api::HANDS_ARG) {
+        return SeatClass::Hands;
+    }
     if crate::home_lock::in_home(home, &start.project) {
         if caller.is_some_and(|c| sessions.locked(&c.id)) {
             return SeatClass::ChiefOfStaff;
@@ -195,6 +198,26 @@ pub(crate) fn check_start_may_remote(
     let class = classify_start_seat(sessions, home, caller, start);
     if local_only(class) {
         return Err(local_only_refusal(class));
+    }
+    Ok(())
+}
+
+/// Destination-side enforcement for remote-origin starts (`Admit`, `MachineStart`, `Forwarded`,
+/// or SSH-relayed start): refuses with `local_only_refusal(SeatClass::Hands)` when the start
+/// carries `HANDS_ARG` or resumes a local session that `classify_session` rates as `Hands`.
+pub(crate) fn check_remote_destination_start(
+    sessions: &Sessions,
+    home: &Path,
+    start: &StartSession,
+) -> Result<(), String> {
+    if start.args.iter().any(|a| a == crate::api::HANDS_ARG) {
+        return Err(local_only_refusal(SeatClass::Hands));
+    }
+    if let Some(resume_id) = start.resume.as_deref()
+        && let Some(prior) = find_session_by_id_or_agent(sessions, resume_id)
+        && classify_session(sessions, home, prior) == SeatClass::Hands
+    {
+        return Err(local_only_refusal(SeatClass::Hands));
     }
     Ok(())
 }

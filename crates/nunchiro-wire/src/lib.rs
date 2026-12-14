@@ -17,7 +17,9 @@ pub mod worktree;
 
 pub use browser::{BROWSER_ALL_OPS, BrowserReq, Verb};
 pub use envelope::{UnknownVariant, WireEnvelope, WireResponse};
-pub use hands::{HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq};
+pub use hands::{
+    HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply, HandsReq,
+};
 pub use nunchiro_vocab::{
     self, AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice,
     RemoveStep, SessionState, SkipPermissions,
@@ -25,8 +27,8 @@ pub use nunchiro_vocab::{
 pub use page::{PAGE_ALL_OPS, PageChanges, PageData, PageItem, PageMeta, PageReq, PageTemplate};
 pub use refusal::RefusalCode;
 pub use session::{
-    Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, KEEP_OPEN_ARG, ModeState, ModeWalk,
-    Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG, SessionLimit, StartSession,
+    Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, HANDS_ARG, KEEP_OPEN_ARG, ModeState,
+    ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG, SessionLimit, StartSession,
 };
 pub use settings::{
     KNOWN_FEATURES, LifetimePatch, LifetimeSettings, OrchestrationPatch, OrchestrationSettings,

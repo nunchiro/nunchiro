@@ -47,3 +47,533 @@ fn ambiguous_shortcut_stderr_with_hash_mismatch_stays_unknown_without_revoking_p
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+struct NoopOutbox;
+
+impl OutboxBridge for NoopOutbox {
+    fn with_stage_tx<T>(
+        &self,
+        _f: impl FnOnce(&mut dyn OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String> {
+        Err("unused in verb test".into())
+    }
+    fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
+        Err("unused in verb test".into())
+    }
+}
+
+fn owner_caller() -> HandsCaller {
+    HandsCaller {
+        owner: true,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+    }
+}
+
+fn session_caller(hands: bool) -> HandsCaller {
+    HandsCaller {
+        owner: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: Some("sess-1".into()),
+        reach: Some(Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands,
+        }),
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+    }
+}
+
+#[test]
+fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roundtrip() {
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-hands-verbs-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let owner = owner_caller();
+
+    // 1. Hard-denied apps cannot be allowlisted or targeted.
+    for denied in [
+        ("dev.nunchiro.app", "3HTF267XHK"),
+        ("dev.nunchiro.app.hands", "3HTF267XHK"),
+        ("com.apple.Terminal", "APPLE"),
+        ("com.apple.Passwords", "APPLE"),
+        ("com.1password.1password", "2BUA8C4S2C"),
+        ("com.apple.keychainaccess", "APPLE"),
+        ("com.apple.systempreferences", "APPLE"),
+        ("com.apple.SecurityAgent", "APPLE"),
+        ("io.tailscale.ipn.macsys", "W5364U7YZB"),
+    ] {
+        let err = handle_request(
+            &dir,
+            &owner,
+            HandsReq::AppAllow {
+                bundle_id: denied.0.into(),
+                team_id: denied.1.into(),
+                electron: false,
+                allow_browser: true,
+            },
+            &NoopOutbox,
+        )
+        .unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::AppDenied),
+            "expected AppDenied for {}, got: {err}",
+            denied.0
+        );
+    }
+
+    // 2. Empty or wildcard team_id is refused.
+    for bad_team in ["", "*", "abc", "123456789*"] {
+        let err = handle_request(
+            &dir,
+            &owner,
+            HandsReq::AppAllow {
+                bundle_id: "com.apple.TextEdit".into(),
+                team_id: bad_team.into(),
+                electron: false,
+                allow_browser: false,
+            },
+            &NoopOutbox,
+        )
+        .unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::AppNotAllowed),
+            "bad team `{bad_team}` must be refused, got: {err}"
+        );
+    }
+
+    // 3. Personal browser fails closed without allow_browser=true.
+    let browser_err = handle_request(
+        &dir,
+        &owner,
+        HandsReq::AppAllow {
+            bundle_id: "com.apple.Safari".into(),
+            team_id: "APPLE".into(),
+            electron: false,
+            allow_browser: false,
+        },
+        &NoopOutbox,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&browser_err),
+        Some(HandsRefusalCode::AppNotAllowed)
+    );
+
+    // 4. Valid (bundle_id, team_id) allowlist add, list, capabilities, and revoke.
+    handle_request(
+        &dir,
+        &owner,
+        HandsReq::AppAllow {
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            electron: false,
+            allow_browser: false,
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    let list_reply = handle_request(&dir, &owner, HandsReq::AppAllowlist, &NoopOutbox).unwrap();
+    match list_reply {
+        HandsReply::AppAllowlist { entries } => assert_eq!(entries.len(), 1),
+        other => panic!("expected AppAllowlist, got {other:?}"),
+    }
+
+    // 5. Screenshot verb returns honest pixel_witness_unavailable handoff stub.
+    let shot = handle_request(
+        &dir,
+        &owner,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Untitled".into(),
+            },
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    match shot {
+        HandsReply::VerbResult { verb, data } => {
+            assert_eq!(verb, "screenshot");
+            assert_eq!(data["handoff"], json!(true));
+            assert_eq!(data["reason"], json!("pixel_witness_unavailable"));
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+
+    // 6. Session caller without `reach.hands == true` is refused; with `reach.hands == true` allowed.
+    let no_hands = session_caller(false);
+    let reach_err = handle_request(
+        &dir,
+        &no_hands,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Handoff {
+                reason: "done".into(),
+            },
+        },
+        &NoopOutbox,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&reach_err),
+        Some(HandsRefusalCode::ReachDenied)
+    );
+    let with_hands = session_caller(true);
+    let handoff_ok = handle_request(
+        &dir,
+        &with_hands,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Handoff {
+                reason: "done".into(),
+            },
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    assert!(matches!(handoff_ok, HandsReply::VerbResult { .. }));
+
+    // 6b. An agent session with `reach.hands == true` is refused on ALL mutating verbs
+    //     (`Press`, `SetValue`, `Select`, `Menu`, `Scroll`) until interactive leases & kill-switch land.
+    for mutating in [
+        HandVerb::Press { index: 0 },
+        HandVerb::SetValue {
+            index: 0,
+            text: "hi".into(),
+        },
+        HandVerb::Select {
+            index: 0,
+            option: "UTF-8".into(),
+        },
+        HandVerb::Menu {
+            path: vec!["File".into(), "New".into()],
+        },
+        HandVerb::Scroll { down: true },
+    ] {
+        let err = handle_request(
+            &dir,
+            &with_hands,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: Some("snap-1".into()),
+                verb: mutating.clone(),
+            },
+            &NoopOutbox,
+        )
+        .unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::AppDenied),
+            "mutating verb {mutating:?} must be owner-only for agent session, got: {err}"
+        );
+    }
+
+    // 6c. Press, SetValue, and Select require a non-empty snapshot_id even for owner.
+    for (verb, bad_snap) in [
+        (HandVerb::Press { index: 0 }, None),
+        (
+            HandVerb::SetValue {
+                index: 0,
+                text: "a".into(),
+            },
+            Some(String::new()),
+        ),
+        (
+            HandVerb::Select {
+                index: 0,
+                option: "b".into(),
+            },
+            Some("   ".into()),
+        ),
+    ] {
+        let err = handle_request(
+            &dir,
+            &owner,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: bad_snap,
+                verb: verb.clone(),
+            },
+            &NoopOutbox,
+        )
+        .unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::UnsupportedOp),
+            "missing/empty snapshot_id on {verb:?} must be refused, got: {err}"
+        );
+    }
+
+    // 7. Broker round-trip: `Apps` post-filters hard-denied / non-allowlisted apps even if helper returns them,
+    //    `Windows` / `Snapshot` work for `reach.hands` agent sessions and carry `caller_key`,
+    //    and owner `Press` carries verified (expected_bundle_id, expected_team_id, caller_key) and relays `ref_stale`.
+    let b = broker::for_home(&dir);
+    let b_helper = b.clone();
+    let helper_thread = std::thread::spawn(move || {
+        // Job 1: Apps (simulate a buggy helper returning both allowed TextEdit and denied Terminal).
+        let j1 = b_helper
+            .next(
+                Some("0.1.0".into()),
+                vec!["accessibility".into()],
+                Duration::from_secs(3),
+            )
+            .expect("expected apps job");
+        assert_eq!(j1.op, "hands_verb");
+        b_helper
+            .done(
+                j1.id,
+                Ok(json!({
+                    "apps": [
+                        {"bundle_id": "com.apple.TextEdit", "is_apple_platform": true, "name": "TextEdit"},
+                        {"bundle_id": "com.apple.Terminal", "is_apple_platform": true, "name": "Terminal"},
+                        {"bundle_id": "com.unknown.App", "team_id": "1234567890", "name": "Unknown"}
+                    ]
+                })),
+            )
+            .unwrap();
+        // Job 2: Windows from `with_hands` agent session -> verifies caller_key propagation.
+        let j2 = b_helper
+            .next(
+                Some("0.1.0".into()),
+                vec!["accessibility".into()],
+                Duration::from_secs(3),
+            )
+            .expect("expected windows job");
+        assert_eq!(j2.args["expected_bundle_id"], json!("com.apple.TextEdit"));
+        assert_eq!(j2.args["expected_team_id"], json!("APPLE"));
+        assert_eq!(j2.args["caller_key"], json!("sess-1"));
+        b_helper
+            .done(
+                j2.id,
+                Ok(json!({"bundle_id": "com.apple.TextEdit", "windows": []})),
+            )
+            .unwrap();
+        // Job 3: Snapshot from `with_hands` agent session -> allowed read-only verb.
+        let j3 = b_helper
+            .next(
+                Some("0.1.0".into()),
+                vec!["accessibility".into()],
+                Duration::from_secs(3),
+            )
+            .expect("expected snapshot job");
+        assert_eq!(j3.args["caller_key"], json!("sess-1"));
+        b_helper
+            .done(
+                j3.id,
+                Ok(json!({"snapshot_id": "snap-agent-1", "elements": []})),
+            )
+            .unwrap();
+        // Job 4: Owner Press -> returns ref_stale handoff and carries caller_key = "owner".
+        let j4 = b_helper
+            .next(
+                Some("0.1.0".into()),
+                vec!["accessibility".into()],
+                Duration::from_secs(3),
+            )
+            .expect("expected press job");
+        assert_eq!(j4.args["expected_bundle_id"], json!("com.apple.TextEdit"));
+        assert_eq!(j4.args["expected_team_id"], json!("APPLE"));
+        assert_eq!(j4.args["caller_key"], json!("owner"));
+        b_helper
+            .done(
+                j4.id,
+                Ok(json!({"handoff": true, "reason": "ref_stale", "index": 0})),
+            )
+            .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    let apps_reply = handle_request(
+        &dir,
+        &with_hands,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Apps,
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    match apps_reply {
+        HandsReply::VerbResult { verb, data } => {
+            assert_eq!(verb, "apps");
+            let list = data["apps"].as_array().unwrap();
+            assert_eq!(
+                list.len(),
+                1,
+                "only allowlisted TextEdit may survive post-filter: {list:?}"
+            );
+            assert_eq!(list[0]["bundle_id"], json!("com.apple.TextEdit"));
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+
+    let win_reply = handle_request(
+        &dir,
+        &with_hands,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Windows {
+                app: "com.apple.TextEdit".into(),
+            },
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    assert!(matches!(win_reply, HandsReply::VerbResult { ref verb, .. } if verb == "windows"));
+
+    let snap_reply = handle_request(
+        &dir,
+        &with_hands,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: String::new(),
+                tree: false,
+            },
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    assert!(matches!(snap_reply, HandsReply::VerbResult { ref verb, .. } if verb == "snapshot"));
+
+    let press_reply = handle_request(
+        &dir,
+        &owner,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-stale".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    match press_reply {
+        HandsReply::VerbResult { verb, data } => {
+            assert_eq!(verb, "press");
+            assert_eq!(data["reason"], json!("ref_stale"));
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+    helper_thread.join().unwrap();
+
+    // 8. Revoking TextEdit immediately refuses subsequent verbs.
+    handle_request(
+        &dir,
+        &owner,
+        HandsReq::AppRevoke {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    let revoked_err = handle_request(
+        &dir,
+        &with_hands,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Windows {
+                app: "com.apple.TextEdit".into(),
+            },
+        },
+        &NoopOutbox,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&revoked_err),
+        Some(HandsRefusalCode::AppNotAllowed)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn allowlist_store_revokes_all_duplicates_dedups_on_allow_and_enforces_file_hardening() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-hands-allowlist-hard-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(allowlist::APPS_FILE);
+
+    // 1. Seed a file with two case-differing duplicate entries (`0o600`): revoke() must revoke ALL matches.
+    let dup_json = serde_json::json!({
+        "version": allowlist::APPS_VERSION,
+        "entries": [
+            {"bundle_id": "com.apple.TextEdit", "team_id": "APPLE", "electron": false, "allow_browser": false, "added_at_ms": 1, "revoked": false},
+            {"bundle_id": "COM.APPLE.TEXTEDIT", "team_id": "APPLE", "electron": false, "allow_browser": false, "added_at_ms": 2, "revoked": false}
+        ]
+    });
+    crate::store::atomic_write(&path, &serde_json::to_vec_pretty(&dup_json).unwrap()).unwrap();
+    allowlist::AllowlistStore::with_lock(&dir, |store| {
+        assert!(store.revoke("com.apple.textedit", 100)?);
+        assert!(store.entries().iter().all(|e| e.revoked));
+        assert!(store.lookup_active("com.apple.TextEdit").is_err());
+        // allow() collapses all case-insensitive duplicates into a single fresh entry.
+        store.allow("com.apple.TextEdit", "APPLE", false, false, 200)?;
+        assert_eq!(store.entries().len(), 1);
+        assert!(store.lookup_active("com.apple.TextEdit").is_ok());
+        Ok(())
+    })
+    .unwrap();
+
+    // 2. Group/world readable permissions (`0o644`) fail closed on open.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let perm_err = allowlist::AllowlistStore::open(&dir)
+        .err()
+        .expect("0o644 allowlist must fail closed");
+    assert_eq!(
+        HandsRefusalCode::parse(&perm_err),
+        Some(HandsRefusalCode::EffectBlocked)
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // 3. Hardlinked `hands-apps.json` (`nlink > 1`) fails closed on open.
+    let hardlink = dir.join("hands-apps-hardlink.json");
+    std::fs::hard_link(&path, &hardlink).unwrap();
+    let link_err = allowlist::AllowlistStore::open(&dir)
+        .err()
+        .expect("hardlinked allowlist must fail closed");
+    assert_eq!(
+        HandsRefusalCode::parse(&link_err),
+        Some(HandsRefusalCode::EffectBlocked)
+    );
+    std::fs::remove_file(&hardlink).unwrap();
+
+    // 4. Symlinked home dir fails closed.
+    let sym_home = dir.join("sym-home");
+    std::os::unix::fs::symlink(&dir, &sym_home).unwrap();
+    let sym_err = allowlist::AllowlistStore::with_lock(&sym_home, |_| Ok(()))
+        .expect_err("symlinked home dir must fail closed");
+    assert_eq!(
+        HandsRefusalCode::parse(&sym_err),
+        Some(HandsRefusalCode::EffectBlocked)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

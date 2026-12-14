@@ -1,5 +1,5 @@
 use super::schema_impl::{HandsRefusalCodeMirror, HandsReplyMirror, HandsReqMirror};
-use super::{HandsRefusalCode, HandsReply, HandsReq};
+use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
 use serde_json::{json, to_string};
 
 #[test]
@@ -151,6 +151,41 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReq::ShortcutAllowlist,
             HandsReqMirror::ShortcutAllowlist,
         ),
+        (
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: Some("snap-1".into()),
+                verb: HandVerb::Press { index: 2 },
+            },
+            HandsReqMirror::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: Some("snap-1".into()),
+                verb: HandVerb::Press { index: 2 },
+            },
+        ),
+        (
+            HandsReq::AppAllow {
+                bundle_id: "com.apple.TextEdit".into(),
+                team_id: "APPLE".into(),
+                electron: false,
+                allow_browser: false,
+            },
+            HandsReqMirror::AppAllow {
+                bundle_id: "com.apple.TextEdit".into(),
+                team_id: "APPLE".into(),
+                electron: false,
+                allow_browser: false,
+            },
+        ),
+        (
+            HandsReq::AppRevoke {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+            HandsReqMirror::AppRevoke {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (HandsReq::AppAllowlist, HandsReqMirror::AppAllowlist),
     ];
     for (real, mirror) in req_pairs {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
@@ -244,6 +279,24 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 entries: vec![json!({"name": "Brief"})],
             },
         ),
+        (
+            HandsReply::VerbResult {
+                verb: "apps".into(),
+                data: json!({"apps": []}),
+            },
+            HandsReplyMirror::VerbResult {
+                verb: "apps".into(),
+                data: json!({"apps": []}),
+            },
+        ),
+        (
+            HandsReply::AppAllowlist {
+                entries: vec![json!({"bundle_id": "com.apple.TextEdit", "team_id": "APPLE"})],
+            },
+            HandsReplyMirror::AppAllowlist {
+                entries: vec![json!({"bundle_id": "com.apple.TextEdit", "team_id": "APPLE"})],
+            },
+        ),
     ];
     for (real, mirror) in reply_pairs {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
@@ -286,6 +339,11 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsRefusalCode::PeerUntrusted,
             HandsRefusalCodeMirror::PeerUntrusted,
         ),
+        (
+            HandsRefusalCode::AppDenied,
+            HandsRefusalCodeMirror::AppDenied,
+        ),
+        (HandsRefusalCode::Handoff, HandsRefusalCodeMirror::Handoff),
     ];
     for (real, mirror) in codes {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());

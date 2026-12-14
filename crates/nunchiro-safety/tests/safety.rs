@@ -17,10 +17,13 @@ use nunchiro_safety::outward::{
     CALENDAR, Kind, MAIL, OutwardApproval, OutwardFacts, OutwardRefusal, OutwardSink,
     OutwardTarget, classify_tool, classify_tool_in_home, decide_outward, publishes_in_home,
 };
+use nunchiro_safety::step::{
+    STEP_STALE, StepDecision, StepWitnessFacts, decide_step, host_matches_lease, url_query_acts,
+};
 use nunchiro_vocab::{
     AccessRow, AgentAccess, AgentKind, BrowserAccess, ClassifiedRequest, EffectiveGrants,
-    HUMAN_ONLY, HomeLockedAccess, NativeMcp, OwnerAccess, PeerAccess, PermissionChoice, SeatClass,
-    TokenAccess,
+    HUMAN_ONLY, HandsAccess, HomeLockedAccess, NativeMcp, OwnerAccess, PeerAccess,
+    PermissionChoice, SeatClass, TokenAccess,
 };
 use std::path::{Path, PathBuf};
 
@@ -101,6 +104,102 @@ fn authorize_enforces_human_only_default_deny_and_mints_witness() {
         check_access(HUMAN_ONLY, CallerClass::PeerMachine { read_only: false }),
         Err(AuthRefusal::LocalOnly)
     );
+    assert_eq!(
+        check_access(HUMAN_ONLY, CallerClass::Hands),
+        Err(AuthRefusal::HandsDenied)
+    );
+    assert_eq!(AuthRefusal::HandsDenied.code(), "hands_denied");
+    let hands_allowed = AccessRow {
+        hands: HandsAccess::Allow,
+        ..HUMAN_ONLY
+    };
+    assert_eq!(check_access(hands_allowed, CallerClass::Hands), Ok(()));
+}
+
+#[test]
+fn pure_step_classifier_handles_covered_pay_witness_and_leases() {
+    let base = StepWitnessFacts {
+        covered: None,
+        point: Some((12.5, 34.0)),
+        commit: false,
+        pay: false,
+        state_hash: "abcd",
+        owner_witness: None,
+    };
+    assert_eq!(decide_step(&base), StepDecision::Press(Some((12.5, 34.0))));
+
+    // Covered control always refuses and strips control chars.
+    let covered = StepWitnessFacts {
+        covered: Some("overlay\x07\nbadge"),
+        ..base
+    };
+    match decide_step(&covered) {
+        StepDecision::Refuse(msg) => {
+            assert!(msg.starts_with("covered: the control is under overlaybadge now;"));
+        }
+        other => panic!("expected covered refusal, got {other:?}"),
+    }
+
+    // Non-commit with stale witness refuses step_stale.
+    let no_longer_commits = StepWitnessFacts {
+        owner_witness: Some("abcd"),
+        ..base
+    };
+    match decide_step(&no_longer_commits) {
+        StepDecision::Refuse(msg) => assert!(msg.starts_with(STEP_STALE), "{msg}"),
+        other => panic!("expected step_stale refusal, got {other:?}"),
+    }
+
+    // Pay always hands off to owner, even if an owner_witness matches.
+    let pay = StepWitnessFacts {
+        commit: true,
+        pay: true,
+        owner_witness: Some("abcd"),
+        ..base
+    };
+    assert_eq!(decide_step(&pay), StepDecision::Pay);
+
+    // Commit without witness raises Step; matching witness presses; mismatched refuses step_stale.
+    let commit = StepWitnessFacts {
+        commit: true,
+        ..base
+    };
+    assert_eq!(decide_step(&commit), StepDecision::Step("abcd".into()));
+    assert_eq!(
+        decide_step(&StepWitnessFacts {
+            owner_witness: Some("abcd"),
+            ..commit
+        }),
+        StepDecision::Press(Some((12.5, 34.0)))
+    );
+    match decide_step(&StepWitnessFacts {
+        owner_witness: Some("different"),
+        ..commit
+    }) {
+        StepDecision::Refuse(msg) => assert!(msg.starts_with(STEP_STALE), "{msg}"),
+        other => panic!("expected step_stale refusal, got {other:?}"),
+    }
+
+    // Empty state_hash fails closed.
+    match decide_step(&StepWitnessFacts {
+        state_hash: "",
+        ..commit
+    }) {
+        StepDecision::Refuse(msg) => assert!(msg.starts_with(STEP_STALE), "{msg}"),
+        other => panic!("expected fail-closed refusal on empty hash, got {other:?}"),
+    }
+
+    // Exact host lease matching (never subdomains, never empty).
+    assert!(host_matches_lease("example.com", Some("example.com")));
+    assert!(host_matches_lease("Example.COM.", Some("example.com")));
+    assert!(!host_matches_lease("sub.example.com", Some("example.com")));
+    assert!(!host_matches_lease("", Some("")));
+    assert!(!host_matches_lease("example.com", None));
+
+    // Query strings (including in fragment routes) act.
+    assert!(url_query_acts("https://example.com/do?ok=1"));
+    assert!(url_query_acts("https://example.com/#/confirm?id=1"));
+    assert!(!url_query_acts("https://example.com/home"));
 }
 
 #[test]
@@ -1464,13 +1563,21 @@ fn audit_source_file_purity(
     label: &str,
     forbid_token_ranges: &[(usize, usize)],
 ) -> Result<(), String> {
-    const ALLOWED_LIB_MODS: [&str; 5] = ["authorize", "caps", "grants", "home_lock", "outward"];
-    const ALLOWED_LIB_MOD_LINES: [&str; 5] = [
+    const ALLOWED_LIB_MODS: [&str; 6] = [
+        "authorize",
+        "caps",
+        "grants",
+        "home_lock",
+        "outward",
+        "step",
+    ];
+    const ALLOWED_LIB_MOD_LINES: [&str; 6] = [
         "pub mod authorize;",
         "pub mod caps;",
         "pub mod grants;",
         "pub mod home_lock;",
         "pub mod outward;",
+        "pub mod step;",
     ];
 
     let code = strip_and_validate_ascii_code(text, label)?;
@@ -1521,7 +1628,7 @@ fn audit_source_file_purity(
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut extern_alloc_count = 0usize;
-    let mut seen_lib_mods = [false; 5];
+    let mut seen_lib_mods = [false; ALLOWED_LIB_MODS.len()];
     for (pos, tok) in toks.iter().enumerate() {
         match tok {
             Tok::Punct('(') => paren_depth += 1,
@@ -2081,8 +2188,8 @@ fn purity_proof_bans_unsafe_and_io() {
         }
     }
     assert!(
-        checked >= 5,
-        "expected to audit at least 5 source files in nunchiro-safety/src/, audited {checked}"
+        checked >= 6,
+        "expected to audit at least 6 source files in nunchiro-safety/src/, audited {checked}"
     );
 
     // Also audit nunchiro-vocab/src/ so cross-crate `#[macro_export] macro_rules!` cannot inject

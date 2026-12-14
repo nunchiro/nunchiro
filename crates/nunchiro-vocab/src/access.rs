@@ -291,6 +291,27 @@ impl ResponseFilter {
     }
 }
 
+/// Verified local `Nunchiro Hands.app` helper caller access (`server/hands.rs`).
+///
+/// Default-deny (`HandsAccess::Deny` in `HUMAN_ONLY`): ONLY `HandsReq::HelperNext` and
+/// `HandsReq::HelperDone` set `HandsAccess::Allow`. Intentionally does NOT implement `Default`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HandsAccess {
+    /// Allowed for a verified local `Nunchiro Hands.app` helper peer.
+    Allow,
+    /// Refused for the hands helper peer.
+    Deny,
+}
+
+impl HandsAccess {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
+}
+
 /// Complete static authority and routing row for one `Request`.
 ///
 /// Caller columns combine with **logical AND** whenever multiple caller dimensions apply to one
@@ -309,6 +330,7 @@ pub struct AccessRow {
     pub home_locked: HomeLockedAccess,
     pub paired_browser: BrowserAccess,
     pub peer_machine: PeerAccess,
+    pub hands: HandsAccess,
     pub route: RouteKind,
     pub lock_kind: LockKind,
     pub nested_check: NestedCheck,
@@ -319,7 +341,7 @@ pub struct AccessRow {
 
 /// Default-deny scaffold for any future `Request` variant (ADR 0002):
 /// owner-only, local-only, refused to agents, tokens, Home-locked seats, paired browsers,
-/// and peer machines.
+/// peer machines, and the hands helper.
 pub const HUMAN_ONLY: AccessRow = AccessRow {
     owner: OwnerAccess::Any,
     agent_session: AgentAccess::Deny,
@@ -327,6 +349,7 @@ pub const HUMAN_ONLY: AccessRow = AccessRow {
     home_locked: HomeLockedAccess::Deny,
     paired_browser: BrowserAccess::Deny,
     peer_machine: PeerAccess::LocalOnly,
+    hands: HandsAccess::Deny,
     route: RouteKind::LocalOnly,
     lock_kind: LockKind::Locked,
     nested_check: NestedCheck::None,
@@ -336,16 +359,17 @@ pub const HUMAN_ONLY: AccessRow = AccessRow {
 };
 
 impl AccessRow {
-    /// Deterministic single-line snapshot representation for `docs/api/access/requests.snap`.
+    /// Deterministic single-line snapshot representation for `docs/api/access/*.snap`.
     pub fn format_snapshot(&self, label: &str) -> String {
         format!(
-            "{label} | owner={} agent={} token={} home_lock={} browser={} peer={} route={} lock={} nested={} filter={} idle_read={} holds_active={}",
+            "{label} | owner={} agent={} token={} home_lock={} browser={} peer={} hands={} route={} lock={} nested={} filter={} idle_read={} holds_active={}",
             self.owner.as_str(),
             self.agent_session.as_str(),
             self.token_session.as_str(),
             self.home_locked.as_str(),
             self.paired_browser.as_str(),
             self.peer_machine.as_str(),
+            self.hands.as_str(),
             self.route.as_str(),
             self.lock_kind.as_str(),
             self.nested_check.as_str(),

@@ -596,12 +596,17 @@ pub fn start(app: AppHandle) {
             move |job: Value| {
                 let (id, result) = answer(&app, &job);
                 if let Some(id) = id {
-                    core(json!({"op": "browser_done", "id": id, "result": result}));
+                    let payload =
+                        serde_json::to_value(nunchiro_wire::BrowserReq::BrowserDone { id, result })
+                            .expect("BrowserReq::BrowserDone serializes");
+                    core(payload);
                 }
             }
         };
+        let next_payload = serde_json::to_value(nunchiro_wire::BrowserReq::BrowserNext)
+            .expect("BrowserReq::BrowserNext serializes");
         loop {
-            let reply = core(json!({"op": "browser_next"}));
+            let reply = core(next_payload.clone());
             let mut list = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
             prune(&mut list, Instant::now());
             let Some(mut reply) = reply else {
@@ -623,7 +628,12 @@ pub fn start(app: AppHandle) {
             if let Err(job) = hand(&mut list, &space, job, Instant::now(), &run) {
                 drop(list);
                 if let Some(id) = job["id"].as_u64() {
-                    core(json!({"op": "browser_done", "id": id, "result": {"Err": WORKERS_BUSY}}));
+                    let payload = serde_json::to_value(nunchiro_wire::BrowserReq::BrowserDone {
+                        id,
+                        result: Err(WORKERS_BUSY.into()),
+                    })
+                    .expect("BrowserReq::BrowserDone serializes");
+                    core(payload);
                 }
             }
         }

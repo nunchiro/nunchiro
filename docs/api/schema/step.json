@@ -1,0 +1,77 @@
+{
+  "$defs": {
+    "Field": {
+      "description": "One plain field the app read on the page: its label and value as shown.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
+    "HandoffReason": {
+      "description": "Why the owner's hand is on the page.",
+      "enum": [
+        "pay"
+      ],
+      "type": "string"
+    },
+    "StepReq": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "step_shot",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "sha"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/schema/step.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/StepReq"
+        }
+      ],
+      "title": "request"
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Field"
+        }
+      ],
+      "title": "field"
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HandoffReason"
+        }
+      ],
+      "title": "handoff_reason"
+    }
+  ],
+  "title": "Nunchiro step domain wire contract"
+}

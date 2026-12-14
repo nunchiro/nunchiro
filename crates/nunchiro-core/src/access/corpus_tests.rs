@@ -535,22 +535,6 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         ("BotTemplates", Request::BotTemplates),
         (
-            "Browser",
-            Request::Browser {
-                verb: crate::browser::Verb::Tabs {},
-                note: None,
-            },
-        ),
-        (
-            "BrowserDone",
-            Request::BrowserDone {
-                id: 1,
-                result: Ok(serde_json::json!({})),
-            },
-        ),
-        ("BrowserNext", Request::BrowserNext),
-        ("BrowserTaken", Request::BrowserTaken { space: "s1".into() }),
-        (
             "CancelSend",
             Request::CancelSend {
                 id: "s1".into(),
@@ -947,24 +931,6 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 tool: "gmail_send".into(),
                 args: serde_json::json!({}),
                 source: None,
-            },
-        ),
-        (
-            "PageAsk",
-            Request::PageAsk {
-                id: "p1".into(),
-                text: "update".into(),
-            },
-        ),
-        ("PageGet", Request::PageGet { id: "p1".into() }),
-        ("PageList", Request::PageList),
-        (
-            "PagePut",
-            Request::PagePut {
-                id: "p1".into(),
-                template: crate::pages::PageTemplate::Brief,
-                title: "Brief".into(),
-                data: serde_json::json!({}),
             },
         ),
         (
@@ -1380,12 +1346,6 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 seen: vec![],
             },
         ),
-        (
-            "StepShot",
-            Request::StepShot {
-                sha: "deadbeef".into(),
-            },
-        ),
         ("Stop", Request::Stop),
         (
             "Subagents",
@@ -1655,16 +1615,6 @@ pub(super) fn dynamic_corpus() -> Vec<(&'static str, Request)> {
             },
         ),
         (
-            "Forwarded[Browser]",
-            Request::Forwarded {
-                caller: sample_remote_caller(),
-                request: Box::new(Request::Browser {
-                    verb: crate::browser::Verb::Tabs {},
-                    note: None,
-                }),
-            },
-        ),
-        (
             "Forwarded[Start]",
             Request::Forwarded {
                 caller: sample_remote_caller(),
@@ -1838,7 +1788,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
     //    wildcard arm, so adding a variant fails to compile until classified.
     // 2. The loop above verifies every `canonical_corpus` entry maps to a unique `variant_name`.
     // 3. `seen.len()` must match both the generated JSON Schema `Request.oneOf` count and the
-    //    pinned 242 variant count so no variant can silently slip out of corpus and schema.
+    //    pinned 233 legacy variant count so no variant can silently slip out of corpus and schema.
     let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/api/nunchiro-api.schema.json"
@@ -1854,7 +1804,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         "corpus variant count ({}) must equal schema Request.oneOf count ({schema_variants})",
         seen.len()
     );
-    assert_eq!(seen.len(), 242, "expected 242 Request variants");
+    assert_eq!(seen.len(), 233, "expected 233 legacy Request variants");
 
     // Verify dynamic sub-cases are sorted and round-trip cleanly too.
     let mut prev_dyn: Option<&str> = None;

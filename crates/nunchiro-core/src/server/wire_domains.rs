@@ -1,0 +1,248 @@
+//! Unix socket routing for `nunchiro_wire` domain sub-enums (`BrowserReq`, `StepReq`, `PageReq`)
+//! without adding variants to the frozen legacy flat `api::Request` enum (R2 Finish Rule).
+use super::{FastWindow, Registry, cadence, inside_token, reply, token_equal};
+use crate::api::{Reply, Response};
+use nunchiro_safety::authorize::{CallerClass, authorize};
+use nunchiro_wire::{
+    BROWSER_ALL_OPS, BrowserReq, PAGE_ALL_OPS, PageReq, STEP_ALL_OPS, StepReq, WireEnvelope,
+};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::Mutex;
+
+#[derive(Clone, Copy)]
+enum Domain {
+    Browser,
+    Step,
+    Page,
+    RefuseLocalOnly(&'static str),
+}
+
+fn peek_domain(line: &str) -> Option<Domain> {
+    #[derive(serde::Deserialize)]
+    struct PeekInner {
+        op: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct PeekReq {
+        op: Option<String>,
+        request: Option<PeekInner>,
+    }
+    #[derive(serde::Deserialize)]
+    struct PeekEnv {
+        request: Option<PeekReq>,
+    }
+    let req = serde_json::from_str::<PeekEnv>(line).ok()?.request?;
+    let op = req.op?;
+    if matches!(op.as_str(), "remote" | "forwarded")
+        && let Some(inner_op) = req.request.and_then(|r| r.op)
+    {
+        if BROWSER_ALL_OPS.contains(&inner_op.as_str()) {
+            return Some(Domain::RefuseLocalOnly(
+                "browser verbs are local to this Mac",
+            ));
+        }
+        if STEP_ALL_OPS.contains(&inner_op.as_str()) || PAGE_ALL_OPS.contains(&inner_op.as_str()) {
+            return Some(Domain::RefuseLocalOnly(
+                "operation is local owner-only; remote forwarding is not permitted",
+            ));
+        }
+    }
+    if BROWSER_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::Browser)
+    } else if STEP_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::Step)
+    } else if PAGE_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::Page)
+    } else {
+        None
+    }
+}
+
+struct ResolvedToken {
+    outside: bool,
+    owner: bool,
+    effective: String,
+    presented: Option<String>,
+}
+
+fn resolve_token(
+    presented_token: &str,
+    owner_token: &str,
+    peer: &std::io::Result<crate::peer::Peer>,
+    sessions: &Registry,
+) -> Result<ResolvedToken, String> {
+    let outside = presented_token.starts_with(crate::tokens::SECRET_PREFIX);
+    let mut owner = token_equal(presented_token.as_bytes(), owner_token.as_bytes());
+    let mut effective = presented_token.to_string();
+    if owner && let Some(session_token) = inside_token(peer, sessions)? {
+        effective = session_token;
+        owner = false;
+    }
+    let presented = (!owner).then(|| effective.clone());
+    Ok(ResolvedToken {
+        outside,
+        owner,
+        effective,
+        presented,
+    })
+}
+
+fn dispatch_browser(
+    line: &str,
+    peer: &std::io::Result<crate::peer::Peer>,
+    token: &str,
+    sessions: &Registry,
+    home: &Path,
+) -> (Response, bool, bool, Option<String>) {
+    let mut outside = false;
+    let mut presented = None;
+    let mut holds = true;
+    let response: Response = (|| {
+        if !line.ends_with('\n') {
+            return Err("incomplete or oversized request".into());
+        }
+        let env: WireEnvelope<BrowserReq> =
+            serde_json::from_str(line).map_err(|e| e.to_string())?;
+        holds = env.request.access().holds_active;
+        let auth = resolve_token(&env.token, token, peer, sessions)?;
+        outside = auth.outside;
+        presented = auth.presented;
+        if auth.outside {
+            return Err("operation not granted".into());
+        }
+        let raise = |space: &str, ask: crate::queue::OwnerAsk| {
+            sessions
+                .lock()
+                .map_err(|_| "session registry unavailable")?
+                .queue
+                .ask_owner(space, ask)
+        };
+        crate::browser::serve_checked(
+            home,
+            auth.owner,
+            &env.request,
+            || {
+                let reg = sessions
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                let caller = reg.agent_caller(&auth.effective)?;
+                reg.authorize_browser_caller(&caller)
+            },
+            raise,
+        )
+    })();
+    (response, holds, outside, presented)
+}
+
+fn dispatch_step(
+    line: &str,
+    peer: &std::io::Result<crate::peer::Peer>,
+    token: &str,
+    sessions: &Registry,
+    home: &Path,
+) -> (Response, bool, bool, Option<String>) {
+    let mut outside = false;
+    let mut presented = None;
+    let mut holds = true;
+    let response: Response = (|| {
+        if !line.ends_with('\n') {
+            return Err("incomplete or oversized request".into());
+        }
+        let env: WireEnvelope<StepReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        holds = env.request.access().holds_active;
+        let auth = resolve_token(&env.token, token, peer, sessions)?;
+        outside = auth.outside;
+        presented = auth.presented;
+        if auth.outside || !auth.owner {
+            return Err("operation not granted".into());
+        }
+        let authed = authorize(env.request, CallerClass::OwnerSocket)
+            .map_err(|_| "operation not granted".to_string())?;
+        match authed.into_request() {
+            StepReq::StepShot { sha } => crate::browser::step::shot_b64(home, &sha)
+                .map(|png_b64| Reply::StepShot { png_b64 }),
+        }
+    })();
+    (response, holds, outside, presented)
+}
+
+fn dispatch_page(
+    line: &str,
+    peer: &std::io::Result<crate::peer::Peer>,
+    token: &str,
+    sessions: &Registry,
+    home: &Path,
+) -> (Response, bool, bool, Option<String>) {
+    let mut outside = false;
+    let mut presented = None;
+    let mut holds = true;
+    let response: Response = (|| {
+        if !line.ends_with('\n') {
+            return Err("incomplete or oversized request".into());
+        }
+        let env: WireEnvelope<PageReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        holds = env.request.access().holds_active;
+        let auth = resolve_token(&env.token, token, peer, sessions)?;
+        outside = auth.outside;
+        presented = auth.presented;
+        if auth.outside {
+            return Err("operation not granted".into());
+        }
+        if auth.owner {
+            let authed = authorize(env.request, CallerClass::OwnerSocket)
+                .map_err(|_| "operation not granted".to_string())?;
+            return crate::pages::dispatch::run(sessions, home, None, authed.into_request());
+        }
+        let (caller, home_locked) = {
+            let reg = sessions
+                .lock()
+                .map_err(|_| "session registry unavailable")?;
+            let caller = reg.agent_caller(&auth.effective)?;
+            if reg.token_of(&caller).is_some() {
+                return Err("operation not granted".into());
+            }
+            let home_locked = reg.locked(&caller.id);
+            (caller, home_locked)
+        };
+        let authed = authorize(env.request, CallerClass::SessionAgent { home_locked })
+            .map_err(|_| "operation not granted".to_string())?;
+        crate::pages::dispatch::run(sessions, home, Some(&caller), authed.into_request())
+    })();
+    (response, holds, outside, presented)
+}
+
+/// If `line` carries a `BrowserReq`, `StepReq`, or `PageReq`, handles it and writes the wire reply.
+/// Returns `None` when `line` belongs to legacy `api::Request`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn try_handle_connection(
+    stream: &mut UnixStream,
+    peer: &std::io::Result<crate::peer::Peer>,
+    line: &str,
+    token: &str,
+    sessions: &Registry,
+    home: &Path,
+    fast: Option<&Mutex<FastWindow>>,
+) -> Option<Result<(), String>> {
+    let domain = peek_domain(line)?;
+    let (response, holds, mut outside, presented) = match domain {
+        Domain::Browser => dispatch_browser(line, peer, token, sessions, home),
+        Domain::Step => dispatch_step(line, peer, token, sessions, home),
+        Domain::Page => dispatch_page(line, peer, token, sessions, home),
+        Domain::RefuseLocalOnly(msg) => (Err(msg.into()), false, false, None),
+    };
+    if holds {
+        cadence::note_post_request(fast, true, response.is_ok());
+    }
+    if !outside && let Some(presented) = &presented {
+        outside = sessions.lock().is_ok_and(|s| {
+            s.agent_caller(presented)
+                .is_ok_and(|c| s.token_of(&c).is_some())
+        });
+    }
+    let redact = (outside && !token.is_empty()).then_some(token);
+    Some(match reply::write(&mut *stream, &response, redact) {
+        Ok(()) => Ok(()),
+        Err(reply::WriteError::Encode(e)) | Err(reply::WriteError::Io(e)) => Err(e),
+    })
+}

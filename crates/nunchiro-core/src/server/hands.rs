@@ -285,6 +285,14 @@ impl OutboxBridge for RegistryOutbox<'_> {
     }
 }
 
+/// Authorizes a verified `Nunchiro Hands.app` helper call through `nunchiro_safety::authorize`.
+pub(crate) fn authorize_verified_helper_request(
+    req: HandsReq,
+) -> Result<nunchiro_safety::Authorized<HandsReq>, String> {
+    nunchiro_safety::authorize(req, nunchiro_safety::CallerClass::Hands)
+        .map_err(|e| HandsRefusalCode::PermissionDenied.format(&e.to_string()))
+}
+
 /// Handles one `WireEnvelope<HandsReq>` connection on `core.sock` and writes `WireResponse<HandsReply>`.
 pub(super) fn handle_connection(
     stream: &mut UnixStream,
@@ -304,11 +312,16 @@ pub(super) fn handle_connection(
             HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
         );
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
+        let req = if caller.peer_sig_ok {
+            authorize_verified_helper_request(env.request)?.into_request()
+        } else {
+            env.request
+        };
         let outbox = RegistryOutbox {
             sessions,
             caller_key: caller.caller_key().to_string(),
         };
-        crate::hands::handle_request(home, &caller, env.request, &outbox)
+        crate::hands::handle_request(home, &caller, req, &outbox)
     })();
     let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
     bytes.push(b'\n');

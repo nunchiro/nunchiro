@@ -1,7 +1,7 @@
 //! `nunchiro page`: a bot's built-in pages. The core checks every put; this only reads the file and prints replies.
 
-use nunchiro_core::api::{Reply, Request};
-use nunchiro_core::pages::{PageMeta, PageTemplate, PageView};
+use nunchiro_core::api::Reply;
+use nunchiro_core::pages::{PageMeta, PageReq, PageTemplate, PageView};
 use std::io::Read;
 use std::path::Path;
 
@@ -71,7 +71,7 @@ fn read_data(path: &str) -> Result<serde_json::Value, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{path} is not JSON: {e}"))
 }
 
-fn parse_put(id: &str, rest: &[String]) -> Result<Request, String> {
+fn parse_put(id: &str, rest: &[String]) -> Result<PageReq, String> {
     let (mut template, mut title, mut file) = (None, None, None);
     let mut iter = rest.iter();
     while let Some(flag) = iter.next() {
@@ -86,7 +86,7 @@ fn parse_put(id: &str, rest: &[String]) -> Result<Request, String> {
     let (Some(template), Some(title), Some(file)) = (template, title, file) else {
         return Err(USAGE.into());
     };
-    Ok(Request::PagePut {
+    Ok(PageReq::PagePut {
         id: id.into(),
         template,
         title,
@@ -97,15 +97,15 @@ fn parse_put(id: &str, rest: &[String]) -> Result<Request, String> {
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let (request, json) = match words.as_slice() {
-        ["list"] => (Request::PageList, false),
-        ["list", "--json"] => (Request::PageList, true),
-        ["show", id] => (Request::PageGet { id: (*id).into() }, false),
-        ["show", id, "--json"] => (Request::PageGet { id: (*id).into() }, true),
+        ["list"] => (PageReq::PageList, false),
+        ["list", "--json"] => (PageReq::PageList, true),
+        ["show", id] => (PageReq::PageGet { id: (*id).into() }, false),
+        ["show", id, "--json"] => (PageReq::PageGet { id: (*id).into() }, true),
         ["put", id, ..] => (parse_put(id, &args[2..])?, false),
         _ => return Err(USAGE.into()),
     };
     super::ensure_core(home)?;
-    match super::call(home, request)? {
+    match nunchiro_core::server::call_page(home, request)? {
         Reply::Pages { pages } if !json => {
             if pages.is_empty() {
                 println!("No page.");

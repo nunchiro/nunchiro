@@ -502,13 +502,11 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     let mut launch = core.launch(mk_start(&proj));
     launch.cwd = proj.clone();
     assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
-    let req = Request::Browser {
+    let req = nunchiro_wire::BrowserReq::Browser {
         verb: crate::browser::Verb::Tabs {},
         note: None,
     };
-    let off_err = crate::browser::serve(&home, false, &req, || Ok("s-private".into()))
-        .unwrap()
-        .unwrap_err();
+    let off_err = crate::browser::serve(&home, false, &req, || Ok("s-private".into())).unwrap_err();
     assert!(!off_err.starts_with("reach_denied:"), "{off_err}");
 
     // Turn life.reach on.
@@ -566,9 +564,7 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     );
 
     // browser::serve refuses a web=None seat with `reach_denied:` when life.reach is on.
-    let err = crate::browser::serve(&home, false, &req, || Ok("s-private".into()))
-        .unwrap()
-        .unwrap_err();
+    let err = crate::browser::serve(&home, false, &req, || Ok("s-private".into())).unwrap_err();
     assert!(err.starts_with("reach_denied:"), "{err}");
 
     // Global browser.profiles.default does NOT grant Named web to a private Home seat.

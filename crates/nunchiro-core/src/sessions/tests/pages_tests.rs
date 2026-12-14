@@ -1,7 +1,7 @@
 //! Pages through their requests (`pages::dispatch`): who writes a page, who asks its bot, and whose numbers a brief
 //! shows.
 use super::*;
-use crate::pages::{PageTemplate, dispatch};
+use crate::pages::{PageReq, PageTemplate, dispatch};
 use serde_json::json;
 use std::sync::Mutex;
 
@@ -16,7 +16,7 @@ fn put(
     data: serde_json::Value,
 ) -> Response {
     let home = registry.lock().unwrap().home.clone();
-    let request = Request::PagePut {
+    let request = PageReq::PagePut {
         id: "today".into(),
         template,
         title: "Today".into(),
@@ -121,7 +121,7 @@ fn brief_numbers_come_from_core() {
         "items": [{"key": "waiting_decisions", "title": "waiting_decisions", "amount": "999", "text": "999"}]
     });
     put(&registry, Some(&seat), PageTemplate::Brief, fake).unwrap();
-    let request = Request::PageGet { id: "today".into() };
+    let request = PageReq::PageGet { id: "today".into() };
     let brief = page(dispatch::run(&registry, &home, None, request.clone()))
         .brief
         .unwrap();
@@ -167,7 +167,7 @@ fn page_reads_are_scoped_to_the_bot() {
     let registry = Mutex::new(core);
     for (caller, id) in [(&seat, "mine"), (&other_seat, "theirs")] {
         let data = json!({"items": []});
-        let request = Request::PagePut {
+        let request = PageReq::PagePut {
             id: id.into(),
             template: PageTemplate::List,
             title: "Notes".into(),
@@ -179,7 +179,7 @@ fn page_reads_are_scoped_to_the_bot() {
         &registry,
         &home,
         caller,
-        Request::PageList,
+        PageReq::PageList,
     ) {
         Ok(Reply::Pages { pages }) => {
             let mut ids: Vec<String> = pages.into_iter().map(|p| p.id).collect();
@@ -189,7 +189,7 @@ fn page_reads_are_scoped_to_the_bot() {
         other => panic!("{other:?}"),
     };
     let get = |caller: Option<&crate::grants::Caller>, id: &str| {
-        dispatch::run(&registry, &home, caller, Request::PageGet { id: id.into() })
+        dispatch::run(&registry, &home, caller, PageReq::PageGet { id: id.into() })
     };
     // A bot's seat lists and reads its own bot's pages only; another bot's page reads as absent.
     assert_eq!(list(Some(&seat)), ["mine"]);
@@ -306,7 +306,7 @@ fn page_place_is_stored_as_canonical_path_not_folder_name() {
     let card_two = card_in(&mut core, &other_seat, &two);
     let registry = Mutex::new(core);
     let put_as = |caller: Option<&crate::grants::Caller>, id: &str, data: serde_json::Value| {
-        let request = Request::PagePut {
+        let request = PageReq::PagePut {
             id: id.into(),
             template: PageTemplate::List,
             title: "Notes".into(),
@@ -344,7 +344,7 @@ fn get_page_of_another_bot_always_says_no_page() {
     bot_seat(&mut core, &other_seat, "bot-b");
     let home = core.home.clone();
     let registry = Mutex::new(core);
-    let request = Request::PagePut {
+    let request = PageReq::PagePut {
         id: "theirs".into(),
         template: PageTemplate::List,
         title: "Notes".into(),
@@ -356,7 +356,7 @@ fn get_page_of_another_bot_always_says_no_page() {
             &registry,
             &home,
             Some(&seat),
-            Request::PageGet { id: id.into() },
+            PageReq::PageGet { id: id.into() },
         )
         .unwrap_err()
     };
@@ -445,7 +445,7 @@ fn own_damaged_page_shows_its_own_error() {
     bot_seat(&mut core, &other_seat, "bot-b");
     let home = core.home.clone();
     let registry = Mutex::new(core);
-    let request = Request::PagePut {
+    let request = PageReq::PagePut {
         id: "mine".into(),
         template: PageTemplate::List,
         title: "Notes".into(),
@@ -457,7 +457,7 @@ fn own_damaged_page_shows_its_own_error() {
             &registry,
             &home,
             Some(caller),
-            Request::PageGet { id: "mine".into() },
+            PageReq::PageGet { id: "mine".into() },
         )
         .unwrap_err()
     };
@@ -489,14 +489,18 @@ fn own_damaged_page_shows_its_own_error() {
 fn page_ask_is_owner_only() {
     let (mut core, launches, [seat, ..]) = family("page-ask-owner");
     bot_seat(&mut core, &seat, "bot-a");
-    let ask = Request::PageAsk {
+    let ask = PageReq::PageAsk {
         id: "today".into(),
         text: "What changed?".into(),
     };
-    // The agent check refuses it first, and the page's dispatch again.
+    // Static access authorization refuses it first, and the page's dispatch again.
     assert_eq!(
-        core.check_agent(&seat, &ask).unwrap_err(),
-        "operation not granted"
+        nunchiro_safety::authorize(
+            ask.clone(),
+            nunchiro_safety::CallerClass::SessionAgent { home_locked: false }
+        )
+        .unwrap_err(),
+        nunchiro_safety::AuthRefusal::AgentDenied
     );
     let home = core.home.clone();
     let registry = Mutex::new(core);
@@ -558,7 +562,7 @@ fn page_ask_reaches_the_bot_with_the_fenced_reference() {
         PageTemplate::List,
         json!({"items": []}),
     ));
-    let ask = Request::PageAsk {
+    let ask = PageReq::PageAsk {
         id: "today".into(),
         text: "What changed overnight?".into(),
     };

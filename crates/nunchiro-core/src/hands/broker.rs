@@ -222,4 +222,38 @@ impl Broker {
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
         self.run_detailed(op, args, wait).1
     }
+
+    /// Consumes a target-bound, owner-approved `OutwardPermit` at the `OutboxEmit` sink,
+    /// re-verifying sink kind, approval status, and exact payload fingerprint before dispatching.
+    pub fn run_outbox_with_permit(
+        &self,
+        permit: nunchiro_safety::OutwardPermit,
+        args: Value,
+        wait: Duration,
+    ) -> (bool, Result<Value, String>) {
+        if permit.approval() != nunchiro_safety::OutwardApproval::OwnerApproved {
+            return (
+                false,
+                Err(HandsRefusalCode::EffectBlocked
+                    .format("outbox emit permit lacks owner approval")),
+            );
+        }
+        let target = permit.consume();
+        if target.sink != nunchiro_safety::OutwardSink::OutboxEmit {
+            return (
+                false,
+                Err(HandsRefusalCode::EffectBlocked
+                    .format("outbox emit requires an OutboxEmit permit")),
+            );
+        }
+        let actual_hash = crate::approval::outward_call_hash(&target.target_id, &args);
+        if target.target_id.trim().is_empty() || actual_hash != target.payload_fingerprint {
+            return (
+                false,
+                Err(HandsRefusalCode::EffectBlocked
+                    .format("outbox emit payload does not match permit fingerprint")),
+            );
+        }
+        self.run_detailed(&target.target_id, args, wait)
+    }
 }

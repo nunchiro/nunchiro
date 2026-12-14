@@ -5,7 +5,9 @@
 //! `serde::de::Error::unknown_variant(op, HANDS_ALL_OPS)` wording, and forward-compatible
 //! `Unknown` decoding on client-read enums.
 use crate::envelope::UnknownVariant;
-use nunchiro_vocab::{AccessRow, AgentAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, OwnerAccess};
+use nunchiro_vocab::{
+    AccessRow, AgentAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind, OwnerAccess,
+};
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -136,6 +138,7 @@ const OWNER_OFFLOCK_WRITE: AccessRow = AccessRow {
 
 const HELPER_POLL: AccessRow = AccessRow {
     owner: OwnerAccess::SocketOnly,
+    hands: HandsAccess::Allow,
     lock_kind: LockKind::PreLock,
     idle_read: true,
     holds_active: false,
@@ -144,6 +147,7 @@ const HELPER_POLL: AccessRow = AccessRow {
 
 const HELPER_DONE: AccessRow = AccessRow {
     owner: OwnerAccess::SocketOnly,
+    hands: HandsAccess::Allow,
     lock_kind: LockKind::PreLock,
     idle_read: false,
     holds_active: false,

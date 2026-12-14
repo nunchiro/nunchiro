@@ -78,8 +78,35 @@ pub fn call_hands_with_token(
     token: &str,
     request: nunchiro_wire::HandsReq,
 ) -> nunchiro_wire::WireResponse<nunchiro_wire::HandsReply> {
+    call_wire_raw(home, token, request, Duration::from_secs(70))
+}
+/// Local-only typed client for `nunchiro_wire::BrowserReq` over `core.sock`.
+pub fn call_browser(home: &Path, request: nunchiro_wire::BrowserReq) -> Response {
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err("browser verbs are local to this Mac".into());
+    }
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+}
+/// Local-only typed client for `nunchiro_wire::PageReq` over `core.sock`.
+pub fn call_page(home: &Path, request: nunchiro_wire::PageReq) -> Response {
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err("pages are local to this Mac".into());
+    }
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+}
+fn call_wire_raw<Req: serde::Serialize, Res: serde::de::DeserializeOwned>(
+    home: &Path,
+    token: &str,
+    request: Req,
+    wait: Duration,
+) -> Result<Res, String> {
     let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
-    let wait = Duration::from_secs(70);
     let _ = stream.set_read_timeout(Some(wait));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let env = nunchiro_wire::WireEnvelope {

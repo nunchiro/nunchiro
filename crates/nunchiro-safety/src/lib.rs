@@ -23,6 +23,7 @@ pub mod caps;
 pub mod grants;
 pub mod home_lock;
 pub mod outward;
+pub mod step;
 
 pub use authorize::{
     AuthRefusal, Authorized, BrowserRole, CallerClass, TokenScope, authorize, check_access,
@@ -46,4 +47,7 @@ pub use outward::{
     CALENDAR, Kind as OutwardKind, MAIL, OutwardApproval, OutwardFacts, OutwardPermit,
     OutwardRefusal, OutwardSink, OutwardTarget, classify_tool, classify_tool_in_home,
     decide_outward, publishes_in_home,
+};
+pub use step::{
+    STEP_STALE, StepDecision, StepWitnessFacts, decide_step, host_matches_lease, url_query_acts,
 };

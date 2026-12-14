@@ -27,7 +27,10 @@ mod listen;
 #[cfg(test)]
 use client::Until;
 pub(crate) use client::call_with_token;
-pub use client::{call, call_by, call_hands, call_hands_with_token, call_local, call_value};
+pub use client::{
+    call, call_browser, call_by, call_hands, call_hands_with_token, call_local, call_page,
+    call_value,
+};
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
 use listen::{exit_on_signal, flock_failure, serve_locked};
@@ -43,6 +46,7 @@ mod reply;
 mod start;
 use start::{drop_and_wake, handle_start};
 mod start_record;
+mod wire_domains;
 pub(crate) use cadence::FastWindow;
 #[cfg(test)]
 pub(crate) use cadence::holds_active;
@@ -117,6 +121,11 @@ fn connection(
     if hands::is_hands_line(&line) {
         return hands::handle_connection(stream, &peer, &line, token, sessions, home);
     }
+    if let Some(res) =
+        wire_domains::try_handle_connection(stream, &peer, &line, token, sessions, home, fast)
+    {
+        return res;
+    }
     let mut outside = false; // ticket 573 round 3: an outside token's request
     let mut presented = None; // round 6: a non-owner credential, resolved for the redaction below
     let peer_fd = std::os::fd::AsRawFd::as_raw_fd(stream);
@@ -154,29 +163,6 @@ fn connection(
             } else {
                 Err("operation not granted".into())
             };
-        }
-        // V2.5-20: browser verbs wait for the app off the registry lock; the space is the session the token resolves to.
-        let raise = |space: &str, ask: crate::queue::OwnerAsk| {
-            sessions
-                .lock()
-                .map_err(|_| "session registry unavailable")?
-                .queue
-                .ask_owner(space, ask)
-        };
-        if let Some(reply) = crate::browser::serve_checked(
-            home,
-            owner,
-            &env.request,
-            || {
-                let sessions = sessions
-                    .lock()
-                    .map_err(|_| "session registry unavailable")?;
-                let caller = sessions.agent_caller(&env.token)?;
-                sessions.authorize_browser_caller(&caller)
-            },
-            raise,
-        ) {
-            return reply;
         }
         // v2-10c: the library cache, read by the owner only (the app's `serve`); never a session or remote caller.
         // Unlocked: a resolve hashes stored files and never waits on the network.
@@ -753,7 +739,7 @@ fn connection(
             cadence::note_post_request(fast, post_holds, reply.is_ok());
             return reply;
         }
-        let mut sessions = match crate::pages::dispatch::try_off_lock(
+        let mut sessions = match crate::templates::dispatch::try_off_lock(
             sessions,
             home,
             registry,

@@ -17,7 +17,7 @@
 //! the expiry.
 use super::{ProfileRef, Verb};
 use crate::queue::OwnerAsk;
-use serde::{Deserialize, Serialize};
+pub use nunchiro_wire::step::{Field, HandoffReason};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,29 +42,13 @@ const URL_MAX: usize = 1000;
 const SHOTS: &str = "browser-steps";
 
 /// The refusal of a yes that no longer fits the page (the app's words start with it too).
-pub const STEP_STALE: &str = "step_stale";
+pub use nunchiro_safety::step::STEP_STALE;
 pub const PAY_NO_YES: &str =
     "a payment has no yes in Nunchiro: pay by hand on the page, then close this card";
 /// A No with words on a Step, Lease or pay card: its words would reach no one, so it is refused, not dropped.
 pub const STEP_NO_TEXT: &str =
     "this card's No takes no words: press its No, then tell the bot in its chat";
 pub const LEASE_UNBOUND: &str = "lease_not_needed: this seat's browser has no bound profile, so it acts without a lease; a commit still asks the owner";
-
-/// One plain field the app read on the page: its label and value as shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Field {
-    pub label: String,
-    pub value: String,
-}
-
-/// Why the owner's hand is on the page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum HandoffReason {
-    Pay,
-}
 
 struct Yes {
     space: String,
@@ -107,7 +91,7 @@ fn with_book<T>(home: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
 pub fn acts(verb: &Verb) -> bool {
     match verb {
         Verb::Click { .. } | Verb::Fill { .. } | Verb::Select { .. } | Verb::Press { .. } => true,
-        Verb::Open { url } | Verb::Goto { url } => url.contains('?'),
+        Verb::Open { url } | Verb::Goto { url } => nunchiro_safety::step::url_query_acts(url),
         _ => false,
     }
 }

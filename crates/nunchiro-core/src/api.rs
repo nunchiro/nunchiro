@@ -1352,27 +1352,6 @@ pub enum Request {
         sha256: String,
     },
     /// V2.5-20: one `nunchiro browser` verb, run in the calling session's own space (session callers only).
-    Browser {
-        verb: crate::browser::Verb,
-        /// The agent's one line for a card this verb may raise (a Step, a Lease): shown apart from what the app saw.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        note: Option<String>,
-    },
-    /// The owner took control of browser space `space` (the app, owner only): its lease ends now (`browser::step`).
-    BrowserTaken {
-        space: String,
-    },
-    /// A Step card's picture (`OwnerAsk::Step` `shot`), as base64, for the owner's window. Reply: `StepShot`.
-    StepShot {
-        sha: String,
-    },
-    /// V2.5-20: the app takes the next browser job (owner only; waits up to `browser::POLL`).
-    BrowserNext,
-    /// V2.5-20: the app's answer to job `id` (owner only).
-    BrowserDone {
-        id: u64,
-        result: Result<serde_json::Value, String>,
-    },
     /// V2.5-15 (ticket 154): the wizard's folder, a new Git repository; owner and window only.
     ProjectCreate {
         name: String,
@@ -1582,24 +1561,6 @@ pub enum Request {
         with_memory: bool,
     },
     /// Built-in pages (`pages.rs`): the list and one page (with the core's own numbers) for the owner and agents.
-    PageList,
-    PageGet {
-        id: String,
-    },
-    /// A bot's seat writes its page (`template`: brief, loops, spend, list, report or fleet; `data`: plain text and
-    /// keyed items, checked by the core). The first put makes the page that bot's; later puts come from that bot or
-    /// the owner. Reply: `Page`.
-    PagePut {
-        id: String,
-        template: crate::pages::PageTemplate,
-        title: String,
-        data: serde_json::Value,
-    },
-    /// The owner's explicit words to the page's bot, sent below a fenced reference to the page. Owner only.
-    PageAsk {
-        id: String,
-        text: String,
-    },
     /// A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;
     /// `topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the
     /// line) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside

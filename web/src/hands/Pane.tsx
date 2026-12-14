@@ -7,6 +7,7 @@ import type { CoreClient } from '../api';
 import { rawError } from '../errors';
 import type { T } from '../i18n';
 import type { HandsOp } from '../wire/hands.gen';
+import { LiveView } from './LiveView';
 import './hands-pane.css';
 
 function sendHands(core: CoreClient, op: HandsOp, payload?: Record<string, unknown>) {
@@ -211,17 +212,30 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const [tab, setTab] = useState<'log' | 'outline'>('log');
   const [stopping, setStopping] = useState(false);
   const [pickingBundle, setPickingBundle] = useState<string | null>(null);
+  const [pickedBundles, setPickedBundles] = useState<Record<string, boolean>>({});
+  const [liveBundle, setLiveBundle] = useState<string | null>(null);
+  const [liveBusyBundle, setLiveBusyBundle] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [nowMs, setNowMs] = useState(Date.now);
   const reqSeq = useRef(0);
   const mounted = useRef(true);
+  const liveBundleRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    liveBundleRef.current = liveBundle;
+  }, [liveBundle]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      const active = liveBundleRef.current;
+      if (active) {
+        liveBundleRef.current = null;
+        void sendHands(core, 'hands_live_stream_stop', { bundle_id: active }).catch(() => {});
+      }
     };
-  }, []);
+  }, [core]);
 
   const refresh = useCallback(async () => {
     const seq = ++reqSeq.current;
@@ -257,9 +271,30 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     return () => clearInterval(tick);
   }, [hasLeases]);
 
+  // Auto-stop Live View if its lease disappears, kill-switch disarms, or helper goes offline.
+  useEffect(() => {
+    if (!liveBundle || !state) return;
+    const stillLeased = state.leases.some((l) => l.bundle_id === liveBundle);
+    if (!stillLeased || !state.available || !state.kill_switch_ready) {
+      const target = liveBundle;
+      liveBundleRef.current = null;
+      setLiveBundle(null);
+      void sendHands(core, 'hands_live_stream_stop', { bundle_id: target }).catch(() => {});
+    }
+  }, [core, liveBundle, state]);
+
+  const handleStreamEnded = useCallback(() => {
+    liveBundleRef.current = null;
+    if (mounted.current) {
+      setLiveBundle(null);
+    }
+  }, []);
+
   const onKillSwitch = async () => {
     setStopping(true);
     setError('');
+    liveBundleRef.current = null;
+    setLiveBundle(null);
     try {
       await sendHands(core, 'hands_kill_switch', { reason: 'pane_stop' });
       await refresh();
@@ -275,6 +310,9 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     setError('');
     try {
       await sendHands(core, 'hands_witness_pick', { bundle_id: bundleId });
+      if (mounted.current) {
+        setPickedBundles((prev) => ({ ...prev, [bundleId]: true }));
+      }
       await refresh();
     } catch (e) {
       await refresh();
@@ -284,6 +322,37 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     } finally {
       if (mounted.current) {
         setPickingBundle(null);
+      }
+    }
+  };
+
+  const onLiveToggle = async (bundleId: string) => {
+    setLiveBusyBundle(bundleId);
+    setError('');
+    try {
+      if (liveBundle === bundleId) {
+        liveBundleRef.current = null;
+        setLiveBundle(null);
+        await sendHands(core, 'hands_live_stream_stop', { bundle_id: bundleId });
+      } else {
+        if (liveBundle) {
+          await sendHands(core, 'hands_live_stream_stop', { bundle_id: liveBundle }).catch(() => {});
+        }
+        await sendHands(core, 'hands_live_stream_start', { bundle_id: bundleId });
+        if (mounted.current) {
+          liveBundleRef.current = bundleId;
+          setLiveBundle(bundleId);
+        }
+      }
+    } catch (e) {
+      if (mounted.current) {
+        liveBundleRef.current = null;
+        setLiveBundle(null);
+        setError(rawError(e));
+      }
+    } finally {
+      if (mounted.current) {
+        setLiveBusyBundle(null);
       }
     }
   };
@@ -342,36 +411,68 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
           </p>
         ) : (
           <div className="hp-leases" data-leases-list>
-            {leases.map((lease) => (
-              <div className="hp-lease" key={lease.lease_id} data-lease-id={lease.lease_id}>
-                <span className="hp-lease-app" title={lease.bundle_id}>
-                  {lease.bundle_id}
-                </span>
-                <span className="hp-lease-stats">
-                  <span className="hp-clock" data-lease-clock>
-                    {formatCountdown(lease.expires_at_ms, nowMs)}
+            {leases.map((lease) => {
+              const isLive = liveBundle === lease.bundle_id;
+              const isBusy = liveBusyBundle === lease.bundle_id;
+              const hasPicked = Boolean(
+                pickedBundles[lease.bundle_id] ||
+                  latestWitness?.bundle_id === lease.bundle_id ||
+                  isLive,
+              );
+              return (
+                <div className="hp-lease" key={lease.lease_id} data-lease-id={lease.lease_id}>
+                  <span className="hp-lease-app" title={lease.bundle_id}>
+                    {lease.bundle_id}
                   </span>
-                  <span data-lease-ops>{t('hands.pane.opsLeft', { n: lease.ops_left })}</span>
-                  <button
-                    type="button"
-                    className="hp-pick"
-                    data-act="witness-pick"
-                    data-bundle-id={lease.bundle_id}
-                    disabled={pickingBundle !== null || !state?.available}
-                    onClick={() => void onWitnessPick(lease.bundle_id)}
-                  >
-                    {pickingBundle === lease.bundle_id ? t('hands.pane.pickingWindow') : t('hands.pane.pickWindow')}
-                  </button>
-                </span>
-              </div>
-            ))}
+                  <span className="hp-lease-stats">
+                    <span className="hp-clock" data-lease-clock>
+                      {formatCountdown(lease.expires_at_ms, nowMs)}
+                    </span>
+                    <span data-lease-ops>{t('hands.pane.opsLeft', { n: lease.ops_left })}</span>
+                    <button
+                      type="button"
+                      className="hp-pick"
+                      data-act="witness-pick"
+                      data-bundle-id={lease.bundle_id}
+                      disabled={pickingBundle !== null || !state?.available}
+                      onClick={() => void onWitnessPick(lease.bundle_id)}
+                    >
+                      {pickingBundle === lease.bundle_id ? t('hands.pane.pickingWindow') : t('hands.pane.pickWindow')}
+                    </button>
+                    <button
+                      type="button"
+                      className="hp-live-btn"
+                      data-act="live-toggle"
+                      data-bundle-id={lease.bundle_id}
+                      data-live-state={isLive ? 'live' : 'still'}
+                      aria-pressed={isLive}
+                      title={!hasPicked ? t('hands.pane.livePickFirst') : undefined}
+                      disabled={liveBusyBundle !== null || !state?.available || (!isLive && !hasPicked)}
+                      onClick={() => void onLiveToggle(lease.bundle_id)}
+                    >
+                      {isBusy
+                        ? isLive
+                          ? t('hands.pane.liveStopping')
+                          : t('hands.pane.liveStarting')
+                        : isLive
+                          ? t('hands.pane.liveOn')
+                          : t('hands.pane.liveOff')}
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
 
       <section className="hp-sec" aria-label={t('hands.pane.witnessHeading')}>
         <h3 className="hp-sec-title">{t('hands.pane.witnessHeading')}</h3>
-        <WitnessView core={core} witness={state?.latest_witness} lastHandoffUnavailable={lastHandoffUnavailable} t={t} />
+        {liveBundle ? (
+          <LiveView core={core} bundleId={liveBundle} onStreamEnded={handleStreamEnded} t={t} />
+        ) : (
+          <WitnessView core={core} witness={state?.latest_witness} lastHandoffUnavailable={lastHandoffUnavailable} t={t} />
+        )}
       </section>
 
       <section className="hp-sec" aria-label={t('hands.pane.tabLog')}>

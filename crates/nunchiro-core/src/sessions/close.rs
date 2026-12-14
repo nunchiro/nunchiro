@@ -681,8 +681,12 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
         for bid in revoked_bundles {
             if !leases.has_any_lease_for_bundle(&bid, now_ms) {
                 crate::hands::witness::clear_bundle(home, &bid);
+                let had_live = crate::hands::live::for_home(home).clear_bundle(&bid);
                 step_log.clear_outline_for_bundle(&bid);
                 broker.request_witness_evict(&bid);
+                if had_live {
+                    broker.request_live_stream_stop(Some(&bid));
+                }
             }
         }
         crate::hands::lease::disarm_if_idle(home);

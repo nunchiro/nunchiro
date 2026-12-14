@@ -216,6 +216,18 @@ final class AXEngine: @unchecked Sendable {
                 guard arr.count == 4 else { return nil }
                 return CGRect(x: arr[0], y: arr[1], width: arr[2], height: arr[3])
             }
+        if !isKilled,
+           result["handoff"] as? Bool != true,
+           let winFrame = targetWindowFrame,
+           let ring = result["element_ring"] as? [String: Double],
+           let rx = ring["x"], let ry = ring["y"], let rw = ring["w"], let rh = ring["h"]
+        {
+            let center = CGPoint(x: winFrame.minX + rx + rw / 2.0, y: winFrame.minY + ry + rh / 2.0)
+            let elLabel = (result["label"] as? String) ?? (result["title"] as? String)
+            await MainActor.run {
+                BotCursorOverlay.shared.show(screenPointQuartz: center, verb: verbName, label: elLabel)
+            }
+        }
         // Opportunistically attach on-demand PNG witness ONLY for targeted mutating/precheck verbs
         // (NEVER snapshot, windows, or apps), bound strictly to verified (bundleId, CGWindowID),
         // and only when the full serialized frame stays within CoreClient.maxFrameBytes (480 KiB).
@@ -271,6 +283,84 @@ final class AXEngine: @unchecked Sendable {
             return false
         }
         return data.count + 1 <= CoreClient.maxFrameBytes
+    }
+
+    /// Starts a throttled single-window `SCStream` reusing ONLY a previously owner-picked,
+    /// `(bundleId, pid, CGWindowID)`-verified `SCContentFilter` (never pops a picker).
+    func executeLiveStreamStart(
+        args: [String: Any],
+        homePath: String,
+        socketPath: String,
+        tokenPath: String
+    ) async throws -> [String: Any] {
+        let prep: [String: Any] = try await withCheckedThrowingContinuation { cont in
+            workerQueue.async {
+                do {
+                    if let handoff = self.preflightActiveDisplay() {
+                        cont.resume(returning: [
+                            "handoff": true,
+                            "reason": "pixel_witness_unavailable",
+                            "detail": handoff["detail"] ?? "No active display detected.",
+                        ])
+                        return
+                    }
+                    let spec = try self.parseTargetSpec(args: args)
+                    let proc = try HandsPolicy.findAndVerifyApp(
+                        bundleId: spec.bundleId,
+                        expectedTeamId: spec.teamId,
+                        electronHint: spec.electron,
+                        allowBrowser: spec.allowBrowser
+                    )
+                    cont.resume(returning: [
+                        "bundle_id": proc.bundleId,
+                        "pid": Int32(proc.pid),
+                    ])
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        if prep["handoff"] as? Bool == true {
+            return prep
+        }
+        guard let bundleId = prep["bundle_id"] as? String,
+              let pidVal = prep["pid"] as? Int32
+        else {
+            return [
+                "handoff": true,
+                "reason": "pixel_witness_unavailable",
+                "detail": "unable to verify target app process",
+            ]
+        }
+        let expectedWindowID: CGWindowID?
+        if let wid = args["window_id"] as? UInt32 {
+            expectedWindowID = CGWindowID(wid)
+        } else if let wid = args["window_id"] as? Int, wid > 0, wid <= Int(UInt32.max) {
+            expectedWindowID = CGWindowID(UInt32(wid))
+        } else {
+            expectedWindowID = nil
+        }
+        return await MainActor.run {
+            Task {
+                guard let verified = WitnessCapture.shared.verifiedCachedFilter(
+                    bundleId: bundleId,
+                    expectedPid: pid_t(pidVal),
+                    expectedWindowID: expectedWindowID
+                ) else {
+                    return [
+                        "handoff": true,
+                        "reason": "pixel_witness_unavailable",
+                        "detail": "no verified owner-picked window filter for this lease; pick a window first",
+                    ] as [String: Any]
+                }
+                return await LiveStream.shared.start(
+                    verified: verified,
+                    homePath: homePath,
+                    socketPath: socketPath,
+                    tokenPath: tokenPath
+                )
+            }
+        }.value
     }
 
     /// Executes an owner-consented `witness_pick` job (presents streamless `SCContentSharingPicker`

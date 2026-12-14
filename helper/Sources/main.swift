@@ -61,6 +61,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 idleSeconds: idleSeconds
             )
             await MainActor.run {
+                LiveStream.shared.emergencyStopSync()
+                BotCursorOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -71,6 +73,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            LiveStream.shared.emergencyStopSync()
+            BotCursorOverlay.shared.hide()
             KillSwitch.shared.disarm()
             WitnessCapture.shared.clearFilters()
         }
@@ -112,6 +116,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                LiveStream.shared.emergencyStopSync()
+                BotCursorOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -119,6 +125,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             group.enter()
             DispatchQueue.main.async {
                 defer { group.leave() }
+                LiveStream.shared.emergencyStopSync()
+                BotCursorOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -183,7 +191,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Verifies `homePath` is `0700`, owned by `getuid()`, and has zero symlinks on its path.
-    private static func verifySecureHomeDirectory(_ path: String) throws {
+    static func verifySecureHomeDirectory(_ path: String) throws {
         // Walk every ancestor prefix and reject any symlink component.
         let nsPath = path as NSString
         let components = nsPath.pathComponents
@@ -218,7 +226,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Reads `core.token` strictly via `O_NOFOLLOW` regular-file check owned by `getuid()`.
-    private static func readSecureToken(at tokenPath: String) throws -> String {
+    static func readSecureToken(at tokenPath: String) throws -> String {
         let fd = open(tokenPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else {
             throw HelperError.message("core.token open failed errno=\(errno)")
@@ -353,6 +361,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                         )
                     } else if op == "kill_switch_disarm" {
                         await MainActor.run {
+                            LiveStream.shared.emergencyStopSync()
+                            BotCursorOverlay.shared.hide()
                             KillSwitch.shared.disarm()
                             WitnessCapture.shared.clearFilters()
                         }
@@ -360,7 +370,15 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                               let bundleId = jobArgs["bundle_id"] as? String
                     {
                         await MainActor.run {
+                            Task { await LiveStream.shared.stop(bundleId: bundleId) }
+                            BotCursorOverlay.shared.hide()
                             WitnessCapture.shared.evictFilters(forBundleId: bundleId)
+                        }
+                    } else if op == "live_stream_stop" {
+                        let bundleId = jobArgs["bundle_id"] as? String
+                        await MainActor.run {
+                            Task { await LiveStream.shared.stop(bundleId: bundleId) }
+                            BotCursorOverlay.shared.hide()
                         }
                     }
                 }
@@ -381,9 +399,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     ) async {
         var consecutivePollFailures = 0
         while true {
-            let killSwitchReady = await MainActor.run { KillSwitch.shared.isArmed }
-            // Never idle-exit while the global kill-switch is armed for an active lease.
-            if !killSwitchReady && Date().timeIntervalSince(lastActivity) >= idleSeconds {
+            let (killSwitchReady, streamActive) = await MainActor.run {
+                (KillSwitch.shared.isArmed, LiveStream.shared.isActive)
+            }
+            // Never idle-exit while the global kill-switch is armed or a live stream is active.
+            if !killSwitchReady && !streamActive && Date().timeIntervalSince(lastActivity) >= idleSeconds {
                 return
             }
             let token: String
@@ -426,7 +446,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                     let jobArgs = job["args"] as? [String: Any] ?? [:]
                     let controlWatcher: Task<Void, Never>? = (op != "kill_switch_arm"
                         && op != "kill_switch_disarm"
-                        && op != "witness_evict")
+                        && op != "witness_evict"
+                        && op != "live_stream_stop")
                         ? Task.detached { [self] in
                             await self.controlPollLoop(
                                 homePath: homePath,
@@ -435,7 +456,14 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                             )
                         }
                         : nil
-                    let rawDone = await executeJob(id: id, op: op, args: jobArgs)
+                    let rawDone = await executeJob(
+                        id: id,
+                        op: op,
+                        args: jobArgs,
+                        homePath: homePath,
+                        socketPath: socketPath,
+                        tokenPath: tokenPath
+                    )
                     controlWatcher?.cancel()
                     let doneReq = Self.boundedDoneRequest(id: id, request: rawDone)
                     if id != 0 {
@@ -459,7 +487,14 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func executeJob(id: UInt64, op: String, args: [String: Any]) async -> [String: Any] {
+    private func executeJob(
+        id: UInt64,
+        op: String,
+        args: [String: Any],
+        homePath: String,
+        socketPath: String,
+        tokenPath: String
+    ) async -> [String: Any] {
         do {
             let result: [String: Any]
             switch op {
@@ -489,6 +524,20 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try await AXEngine.shared.execute(args: args)
             case "witness_pick":
                 result = try await AXEngine.shared.executeWitnessPick(args: args)
+            case "live_stream_start":
+                result = try await AXEngine.shared.executeLiveStreamStart(
+                    args: args,
+                    homePath: homePath,
+                    socketPath: socketPath,
+                    tokenPath: tokenPath
+                )
+            case "live_stream_stop":
+                let bundleId = args["bundle_id"] as? String
+                await MainActor.run {
+                    Task { await LiveStream.shared.stop(bundleId: bundleId) }
+                    BotCursorOverlay.shared.hide()
+                }
+                result = ["active": false]
             case "kill_switch_arm":
                 let armed = await MainActor.run { KillSwitch.shared.arm() }
                 var out: [String: Any] = [
@@ -502,6 +551,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = out
             case "kill_switch_disarm":
                 await MainActor.run {
+                    LiveStream.shared.emergencyStopSync()
+                    BotCursorOverlay.shared.hide()
                     KillSwitch.shared.disarm()
                     WitnessCapture.shared.clearFilters()
                 }
@@ -509,6 +560,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             case "witness_evict":
                 if let bundleId = args["bundle_id"] as? String {
                     await MainActor.run {
+                        Task { await LiveStream.shared.stop(bundleId: bundleId) }
+                        BotCursorOverlay.shared.hide()
                         WitnessCapture.shared.evictFilters(forBundleId: bundleId)
                     }
                 }
@@ -530,6 +583,35 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 "error": error.localizedDescription,
             ]
         }
+    }
+}
+
+if CommandLine.arguments.contains("--self-test") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    do {
+        try MainActor.assumeIsolated {
+            try LiveStream.runSelfTest()
+            try BotCursorOverlay.runSelfTest()
+            let ring = WitnessCapture.computeElementRing(
+                elementFrame: CGRect(x: 50, y: 60, width: 100, height: 40),
+                windowFrame: CGRect(x: 10, y: 20, width: 200, height: 150)
+            )
+            guard let ring, ring.x == 40, ring.y == 40, ring.w == 100, ring.h == 40 else {
+                throw HelperError.message("WitnessCapture.computeElementRing self-test failed")
+            }
+            guard WitnessCapture.contentRectMatchesWindowFrame(
+                contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                windowFrame: CGRect(x: 100, y: 100, width: 802, height: 598)
+            ) else {
+                throw HelperError.message("WitnessCapture.contentRectMatchesWindowFrame self-test failed")
+            }
+        }
+        print("nunchiro-hands self-test: ok")
+        exit(0)
+    } catch {
+        fputs("nunchiro-hands self-test failed: \(error.localizedDescription)\n", stderr)
+        exit(1)
     }
 }
 

@@ -351,13 +351,23 @@ pub(super) fn handle_connection(
         } else {
             env.request
         };
-        if matches!(req, HandsReq::WitnessPick { .. }) {
-            return Err(HandsRefusalCode::PermissionDenied
-                .format("hands_witness_pick is only allowed from the owner window"));
+        if matches!(
+            req,
+            HandsReq::WitnessPick { .. }
+                | HandsReq::LiveStreamStart { .. }
+                | HandsReq::LiveStreamStop { .. }
+                | HandsReq::LiveFrame { .. }
+        ) {
+            return Err(HandsRefusalCode::PermissionDenied.format(&format!(
+                "{} is only allowed from the owner window",
+                req.op_name()
+            )));
         }
         let needs_sig = matches!(
             req,
-            HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
+            HandsReq::HelperNext { .. }
+                | HandsReq::HelperDone { .. }
+                | HandsReq::LiveFramePush { .. }
         ) || (is_hands_peer && matches!(req, HandsReq::KillSwitch { .. }));
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
@@ -396,7 +406,7 @@ pub(crate) fn answer_owner_off_lock(
 
 /// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
 /// Explicitly restricted to Hands Control Pane operations (`PaneState`, `KillSwitch`,
-/// `WitnessShot`, `WitnessPick`).
+/// `WitnessShot`, `WitnessPick`, `LiveStreamStart`, `LiveStreamStop`, `LiveFrame`).
 pub(crate) fn handle_owner_window_hands(
     sessions: &Registry,
     home: &Path,
@@ -408,9 +418,12 @@ pub(crate) fn handle_owner_window_hands(
             | HandsReq::KillSwitch { .. }
             | HandsReq::WitnessShot { .. }
             | HandsReq::WitnessPick { .. }
+            | HandsReq::LiveStreamStart { .. }
+            | HandsReq::LiveStreamStop { .. }
+            | HandsReq::LiveFrame { .. }
     ) {
         return Err(HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands_pane_state, hands_kill_switch, hands_witness_shot, and hands_witness_pick",
+            "owner window websocket only allows hands pane, kill switch, witness, and live stream control ops",
         ));
     }
     let under = crate::peer::self_under_holder().unwrap_or(true);

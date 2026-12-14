@@ -326,7 +326,7 @@ fn send_raw(
     // A private stdin file avoids putting prompts or delegation metadata in SSH's argv.
     let result = (|| {
         let bytes = serde_json::to_vec(
-            &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL,"request":request}),
+            &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL,"request":&request}),
         )
         .map_err(|e| SendError::Local(e.to_string()))?;
         let file = request_file(&path, &bytes).map_err(|e| SendError::Local(e.to_string()))?;
@@ -346,7 +346,7 @@ fn send_raw(
             .env_remove("NUNCHIRO_MACHINE")
             .stdin(Stdio::from(file));
         let stdout = run_ssh_transport(alias, command, limit).map_err(SendError::Transport)?;
-        chat_relay::decode_remote_reply(alias, &stdout)
+        chat_relay::decode_remote_reply(alias, &request, &stdout)
     })();
     let _ = fs::remove_file(path);
     result
@@ -719,7 +719,7 @@ fn finish_dispatch(
     {
         *mark = channel::Mark::Sent;
     }
-    let mut reply = sent?;
+    let mut reply = chat_relay::reject_unknown_start_reply(alias, request, sent)?;
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;

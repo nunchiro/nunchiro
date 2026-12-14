@@ -181,7 +181,7 @@ export class CoreRefusal extends Error {
   readonly hasExplicitRefusal: boolean;
   constructor(
     message: string,
-    meta?: { code?: WireRefusalCode | null; params?: Record<string, unknown>; raw?: string; hasExplicitRefusal?: boolean },
+    meta?: { code?: WireRefusalCode | null; params?: Record<string, unknown>; hasExplicitRefusal?: boolean },
   ) {
     super(message);
     const explicit = meta !== undefined;
@@ -835,7 +835,7 @@ export class CoreClient {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
       const msg = raw as Record<string, unknown>;
       if (msg.event === 'snapshot' && Array.isArray(msg.sessions)) {
-        if (Array.isArray(msg.asks)) setAsks(msg.asks as AskView[]); // queue/view.rs: every ask, projected for this device
+        setAsks(Array.isArray(msg.asks) ? (msg.asks as AskView[]) : []); // queue/view.rs: every ask, projected for this device (omitted when empty)
         const l = this.last = {
           s: share(this.last.s, msg.sessions as Session[]),
           b: share(this.last.b, Array.isArray(msg.board_decisions) ? (msg.board_decisions as BoardDecision[]) : []),
@@ -867,7 +867,6 @@ export class CoreClient {
             new CoreRefusal(refusalText(parsed.raw, parsed.code), {
               code: parsed.code,
               params: parsed.params,
-              raw: parsed.raw,
               hasExplicitRefusal: parsed.hasExplicitRefusal,
             }),
           );

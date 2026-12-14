@@ -6364,6 +6364,12 @@
             "null"
           ]
         },
+        "ring_png_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "role": {
           "type": [
             "string",

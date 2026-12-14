@@ -449,8 +449,8 @@ p.machine-probe {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--sp-10);
-  margin: var(--sp-8) 0 var(--sp-10);
+  gap: var(--sp-12);
+  margin: var(--sp-8) 0 var(--sp-12);
 }
 .machine-meta-field {
   display: flex;

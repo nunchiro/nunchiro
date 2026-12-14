@@ -1,6 +1,4 @@
 {
-  "skipped: item state changed before alert": "internal: a liveness live-watch TOCTOU recheck logged to the core log only; no window request calls it",
-  "skipped: seat moved or held before alert": "internal: a liveness live-watch TOCTOU recheck logged to the core log only; no window request calls it",
   "failover launch missing": "internal: impossible invariant guard inside sessions/failover.rs after build_plan returns Account; never returned to the window",
   "failover runs on the session's own machine": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
   "account failover is supported for Claude and Codex sessions": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",

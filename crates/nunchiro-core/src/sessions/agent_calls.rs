@@ -819,7 +819,7 @@ impl Sessions {
             )
             .and_then(WorktreePlan::execute);
         match listed {
-            Err(e) if e == WORKTREE_BUSY => Err(e),
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::WorktreeBusy) => Err(e),
             listed => Ok(listed.is_ok_and(|(worktrees, _)| {
                 worktrees.iter().any(|w| {
                     w.path == project && !w.missing && w.creator.as_deref() == Some(&caller.id)
@@ -841,13 +841,17 @@ impl Sessions {
                 .map_err(|_| "session registry unavailable")?;
             match f(&mut sessions) {
                 Err(e)
-                    if (e == WORKTREE_BUSY || e == SCREEN_REDRAWING)
-                        && std::time::Instant::now() < until =>
+                    if matches!(
+                        CoreRefusalCode::parse(&e),
+                        Some(CoreRefusalCode::WorktreeBusy | CoreRefusalCode::ScreenRedrawing)
+                    ) && std::time::Instant::now() < until =>
                 {
                     drop(sessions);
                     std::thread::sleep(std::time::Duration::from_millis(25));
                 }
-                Err(e) if e == SCREEN_REDRAWING => return Err(NOT_ON_SCREEN.into()),
+                Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::ScreenRedrawing) => {
+                    return Err(NOT_ON_SCREEN.into());
+                }
                 result => return result.map(|t| (sessions, t)),
             }
         }

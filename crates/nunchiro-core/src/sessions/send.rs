@@ -339,7 +339,10 @@ impl Sessions {
             }
             match self.send("user", &id, CONTINUE_TEXT.into(), vec![], true) {
                 // Q9 pin-J5-3: the observer behind at the reset tick passes; armed again, the next tick sends.
-                Err(error) if error == "screen not current, try again" => {
+                Err(error)
+                    if CoreRefusalCode::parse(&error)
+                        == Some(CoreRefusalCode::ScreenNotCurrent) =>
+                {
                     self.limit_resumes.insert(id, at);
                 }
                 Err(error) => eprintln!("resume at reset not sent: {error}"),

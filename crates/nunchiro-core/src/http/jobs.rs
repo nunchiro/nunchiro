@@ -64,7 +64,7 @@ impl Jobs {
     ) -> Option<serde_json::Value> {
         if self.open >= self.cap {
             let response: Response = Err("too many requests in flight; try again".into());
-            return Some(serde_json::json!({"id":id,"response":response}));
+            return Some(super::refusal::reply_frame(id, &response));
         }
         let tx = self.tx.clone();
         let lease = self.lease.clone();
@@ -73,12 +73,12 @@ impl Jobs {
             // A panicking job still answers, so its slot is freed.
             let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
                 .unwrap_or_else(|_| Err("request failed".into()));
-            let _ = tx.send(serde_json::json!({"id":id,"response":response}));
+            let _ = tx.send(super::refusal::reply_frame(id, &response));
             crate::pty::wake_windows(); // S9: the loop sends it now, not at its next timed check
         });
         if started.is_err() {
             let response: Response = Err("could not start the request; try again".into());
-            return Some(serde_json::json!({"id":id,"response":response}));
+            return Some(super::refusal::reply_frame(id, &response));
         }
         self.open += 1;
         None
@@ -116,7 +116,7 @@ impl KidReads {
                     }))
                     .unwrap_or_else(|_| Err("request failed".into()));
                     if done
-                        .send(serde_json::json!({"id":frame,"response":response}))
+                        .send(super::refusal::reply_frame(frame, &response))
                         .is_err()
                     {
                         break;
@@ -136,7 +136,7 @@ impl KidReads {
     ) -> Option<serde_json::Value> {
         let response: Response = Err("too many requests in flight; try again".into());
         (self.tx.try_send((frame, id, open)).is_err())
-            .then(|| serde_json::json!({"id":frame,"response":response}))
+            .then(|| super::refusal::reply_frame(frame, &response))
     }
     pub(super) fn ready(&self) -> Option<serde_json::Value> {
         self.rx.try_recv().ok()

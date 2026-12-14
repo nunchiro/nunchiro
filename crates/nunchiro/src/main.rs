@@ -68,17 +68,19 @@ fn main() {
             .take_while(|a| a != "--")
             .any(|a| a == "--json")
         {
-            let code = RefusalCode::parse(&e).map(RefusalCode::as_str);
+            let code = WireRefusalCode::parse(&e).map(|c| c.as_str().to_string());
             eprintln!("{}", serde_json::json!({ "error": e, "code": code }));
         } else {
             eprintln!("nunchiro: {e}");
         }
         // Ticket 573 slice 2 (T3): 2 says the agent waits on a question or permission, so a script can answer it.
-        std::process::exit(if e.starts_with(agent::NEEDS_ANSWER) {
-            2
-        } else {
-            1
-        });
+        std::process::exit(
+            if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::AgentBlocked) {
+                2
+            } else {
+                1
+            },
+        );
     }
 }
 fn home() -> Result<PathBuf, String> {
@@ -678,16 +680,16 @@ fn update_core(home: &Path, build: Option<&str>, me: &Path) -> Result<&'static s
                 start_after_exit(home, None, old.as_deref())?;
                 "replaced"
             }
-            Err(e) if e == server::EXIT_BUSY => "kept",
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::CoreBusy) => "kept",
             // Ticket 1110: a core already winding down (another `serve update`'s exit; the app runs one at each page
             // load) ran nothing. Wait for it to go and for the next core, as after an exit of our own.
-            Err(e) if e == server::NOT_SERVED => {
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::CoreStopping) => {
                 start_after_exit(home, None, old.as_deref())?;
                 "replaced"
             }
             // shortcut: a core from before `exit_if_idle` can only be judged from what it left on disk, with a moment
             // between the read and the exit. It goes away with the first update past this build.
-            Err(e) if e.contains("unknown variant") => {
+            Err(e) if nunchiro_core::api::refusal::is_unknown_variant_error(&e) => {
                 let store = read_json(&home.join("sessions.json"))?;
                 if swap_blockers(&store) + running_records(home) > 0 {
                     "kept"
@@ -909,7 +911,9 @@ fn call_retrying_typed<Req: Clone, T>(
 ) -> Result<T, String> {
     let retry = retryable.then(|| request.clone());
     match (send(home, request), retry) {
-        (Err(e), Some(request)) if e == server::NOT_SERVED => {
+        (Err(e), Some(request))
+            if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::CoreStopping) =>
+        {
             // A remote core's refusal: the local socket stays open, so retry at once.
             let until = Instant::now() + Duration::from_secs(10);
             while env::var_os("NUNCHIRO_MACHINE").is_none()

@@ -7,7 +7,7 @@ import { accountName } from '../api';
 import { DecisionCard } from '../chat/DecisionCard';
 import { plain } from '../chat/pending';
 import { whoOf, type Answer } from '../queue/answer';
-import { asks, waitingCount } from '../tree/decisions';
+import { asks, isUnknownOwnerAsk, waitingCount } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
 import { age, basename } from '../tree';
 import { withResumed, type Decision, type Session } from '../types';
@@ -228,6 +228,37 @@ function MachinePolicyCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   );
 }
 
+/** Forward-compatible fail-closed card for an unrecognized future `OwnerAsk` variant (ADR 0004):
+ *  preserves identity and text while disabling all mutating/approval actions (dismiss only). */
+function UnknownOwnerCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
+  const [done, setDone] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const kind = d.owner?.type ?? 'unknown';
+  const dismiss = () => {
+    const p = onAnswer(d, { type: 'deny' });
+    if (!p) return;
+    setDone(true);
+    setErr(null);
+    p.then(
+      () => {},
+      (e: unknown) => (setErr(e), setDone(false)),
+    );
+  };
+  return (
+    <div className="deccard hosted" role="group" aria-label={d.text} data-unknown-owner-kind={kind}>
+      <div className="dc-item" data-item={d.id}>
+        <p className="dc-what">{d.text}</p>
+        <ErrorLine t={t} error={err} className="dc-hint err" />
+        <div className="dc-btns">
+          <button type="button" className="b d" data-act="deny" disabled={done} onClick={dismiss}>
+            {t('own.ans.dismiss')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const projected = useAsks();
@@ -260,6 +291,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff');
   const machinePolicies = owner.filter((d) => d.owner?.type === 'machine_policy');
+  const unknownAsks = owner.filter(isUnknownOwnerAsk);
   const count = waitingCount(sessions, owner);
   // Every owner card says what its session read from outside first ("after reading: web").
   const read = (d: Decision, card: ReactElement) => (
@@ -381,6 +413,12 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
             read(
               d,
               <SetupCard d={d} core={core} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {unknownAsks.map((d) =>
+            read(
+              d,
+              <UnknownOwnerCard d={d} onAnswer={onAnswer} t={t} />,
             ),
           )}
           {waiting.map((s) => (

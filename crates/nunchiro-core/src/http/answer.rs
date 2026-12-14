@@ -301,7 +301,7 @@ pub(super) fn answer(
             }
         }
     })();
-    serde_json::json!({ "id": frame.id, "response": response })
+    super::refusal::reply_frame(frame.id, &response)
 }
 
 /// The window's start past its memory check: as the owner socket's.

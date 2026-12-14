@@ -509,7 +509,9 @@ impl Sessions {
             }
             return match self.resolve_browser_dispatch(&caller.id) {
                 Ok(Some(profile)) => Ok((caller.id.clone(), Some(profile))),
-                Err(e) if e.starts_with(crate::browser::PROFILE_REVOKED_PREFIX) => Err(e),
+                Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::ProfileRevoked) => {
+                    Err(e)
+                }
                 _ => Err("the chief of staff's seat has no browser in v1".into()),
             };
         }

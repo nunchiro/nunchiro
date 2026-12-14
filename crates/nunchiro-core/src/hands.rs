@@ -370,8 +370,8 @@ fn finish_effect_outcome(
         }
         Err(err) => {
             if started
-                && (err == broker::MAY_HAVE_RUN
-                    || err.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN))
+                && nunchiro_wire::CoreRefusalCode::parse(&err)
+                    == Some(nunchiro_wire::CoreRefusalCode::MayHaveRun)
             {
                 EffectStore::with_lock(home, |store| {
                     store.finish_unknown(effect_id, sample_now(), "helper_timeout_after_dispatch")

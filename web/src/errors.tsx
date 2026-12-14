@@ -3,6 +3,7 @@
 // (src/renderer/src/components/settings/accounts-pane-action-errors.ts, MIT License, Copyright (c) 2026 Lovecast Inc.;
 // idea only, no code taken).
 import { useEffect, useState } from 'react';
+import { CoreRefusal, type KnownRefusalCode } from './api';
 import { makeT, type Key, type Language } from './i18n';
 import { GROUP_ROWS } from './errors-groups';
 import { copyText } from './terminal/clipboard';
@@ -338,11 +339,41 @@ export const errorNote = (text: string, e: unknown, session?: string): Note => (
 export const heldNote = (t: T, e: unknown, agent: string, again: () => void): Note | null =>
   isHeld(e) ? { text: isLowMemory(e) ? t('err.lowMemory.agent', { agent }) : rawError(e), details: rawError(e), action: { label: t('err.startAnyway'), tip: t(isLowMemory(e) ? 'err.startAnyway.tip' : 'plugins.startAnyway.tip'), run: again } } : null;
 
+/** Typed refusal codes with direct 1:1 i18n mappings, checked before regex fallback when a
+ *  `CoreRefusal` carries a structured WebSocket `refusal.code` (ADR 0004). */
+export const CODE_MAP: Partial<Record<KnownRefusalCode, [Key, Key?]>> = {
+  too_many_requests: ['settings.err.busy'],
+  session_not_found: ['err.session', 'err.session.todo'],
+  screen_not_current: ['err.g.answerRetry'],
+  caps_escalation_denied: ['err.c.capsCeiling'],
+  step_stale: ['step.err.stale'],
+  hands_app_not_allowed: ['step.err.handsAppNotAllowed'],
+  hands_app_denied: ['step.err.handsAppDenied'],
+  trust_window_only: ['machinesAccess.err.trustWindowOnly'],
+  core_stopping: ['settings.err.core'],
+  core_quitting: ['settings.err.core'],
+};
+
 /** What happened, what to do, and the raw text for Details. `foreign`: the text comes from another program (SSH), so it is
  *  never matched to a sentence about Nunchiro. Anything not listed gets the generic line and keeps its words in Details. */
 export function explainError(t: T, e: unknown, foreign = false): Explained {
   const details = rawError(e);
   if (e instanceof OwnWords) return { what: details, todo: '', details: '', known: true };
+  if (!foreign && e instanceof CoreRefusal && e.wireCode) {
+    if (!e.knownCode) {
+      // Unknown future refusal code (ADR 0004): display the message cleanly and never imply retry or approval.
+      return { what: t('err.failed'), todo: t('err.failed.todo'), details, known: false };
+    }
+    const mapped = CODE_MAP[e.knownCode];
+    if (mapped) {
+      return {
+        what: t(mapped[0]),
+        todo: mapped[1] ? t(mapped[1]) : '',
+        details: SAYS_ALL.includes(mapped[0]) ? '' : details,
+        known: true,
+      };
+    }
+  }
   const known = foreign ? undefined : KNOWN.find(([re]) => re.test(details));
   if (!known) return { what: t('err.failed'), todo: t('err.failed.todo'), details, known: false };
   const groups = known[0].exec(details)?.groups;

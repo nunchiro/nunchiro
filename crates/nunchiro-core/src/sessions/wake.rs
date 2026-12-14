@@ -277,7 +277,10 @@ impl Sessions {
                     false
                 }
                 Err(e) => {
-                    let retry = e == "agent_blocked" || e == "screen not current, try again";
+                    let retry = matches!(
+                        CoreRefusalCode::parse(&e),
+                        Some(CoreRefusalCode::AgentBlocked | CoreRefusalCode::ScreenNotCurrent)
+                    );
                     if !retry {
                         eprintln!("session {parent} wake line from {child} refused: {e}");
                     }

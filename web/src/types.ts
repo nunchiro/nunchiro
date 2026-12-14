@@ -449,6 +449,9 @@ export const kindKey: Record<DecisionKind, Key> = {
   owner: 'walk8.kind.owner', // v1a-23
 };
 
+/** Forward-compatible label key lookup for `Decision.kind` (never returns undefined for future kinds). */
+export const safeKindKey = (kind: string): Key => (kindKey as Record<string, Key>)[kind] ?? 'walk8.kind.owner';
+
 /** V2-9a: tree.toml as the core serves it (groups in creation order, pinned project paths, fold keys). */
 export interface TreeState {
   groups: { name: string; projects: string[] }[];

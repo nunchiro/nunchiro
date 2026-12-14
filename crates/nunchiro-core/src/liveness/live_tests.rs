@@ -316,7 +316,7 @@ fn liveness_u_mf_11_a2_sanitizes_name_toctou_checks_seq_wait_and_rolls_back_epis
         100,
     )
     .unwrap_err();
-    assert!(err_seq.starts_with("skipped:"), "{err_seq}");
+    assert!(matches!(err_seq, DeliverErr::Skipped(_)), "{err_seq:?}");
 
     // Non-skipped error rolls back MEMORY.episodes to prev_episode.
     let prev = Episode {

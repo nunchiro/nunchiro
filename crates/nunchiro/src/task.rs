@@ -270,7 +270,9 @@ fn print_task_reply(
                 nunchiro_core::ledger::seat_up(staff, prompt, &mut |r| super::call(home, r))
                     .map_err(|e| {
                         // Ticket 1120: a lead that names another account before the user set it for the place.
-                        if e.contains("only on its own account") {
+                        if nunchiro_core::api::CoreRefusalCode::parse(&e)
+                            == Some(nunchiro_core::api::CoreRefusalCode::OwnAccountOnly)
+                        {
                             format!("{e}; ask the user to set the place's account with `nunchiro task account <label> --project DIR`")
                         } else {
                             e

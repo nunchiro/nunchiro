@@ -5,10 +5,10 @@ use std::path::PathBuf;
 // across `nunchiro-core`, `nunchiro`, and tests compile unchanged with byte-identical JSON.
 pub use nunchiro_vocab::{
     AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
-    PermissionChoice, RemoveStep, SessionState, SkipPermissions,
+    PermissionChoice, Refusal, RemoveStep, SessionState, SkipPermissions,
 };
 pub use nunchiro_wire::refusal;
-pub use nunchiro_wire::refusal::RefusalCode;
+pub use nunchiro_wire::refusal::{CoreRefusalCode, RefusalCode, WireRefusalCode, WsRefusal};
 pub use nunchiro_wire::session::{
     AcpModeOption, Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, HANDS_ARG,
     KEEP_OPEN_ARG, ModeState, ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG,
@@ -21,7 +21,7 @@ pub use nunchiro_wire::worktree::{
     BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss,
 };
 mod reply;
-pub use reply::{Envelope, Reply, Response};
+pub use reply::{Envelope, Reply, Response, decode_response};
 mod session_types;
 pub use session_types::BoardTaskRequest;
 // The published wire schema, written by a test (docs/api.md).

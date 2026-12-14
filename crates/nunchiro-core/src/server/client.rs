@@ -14,7 +14,7 @@ pub fn call(home: &Path, request: Request) -> Response {
 /// Like `call`, always talking to the local Home core even when `NUNCHIRO_MACHINE` is set.
 pub fn call_local(home: &Path, request: Request) -> Response {
     let line = call_line_by_mode(home, request, None, false)?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())?
+    decode_response(&line)?
 }
 /// Like `call`, but returns the raw JSON reply without strict `Reply` enum deserialization, so an older CLI can
 /// inspect a newer core's reply even when that core emits newly added enum variants (e.g. a new `OwnerAsk`).
@@ -26,7 +26,7 @@ pub fn call_value(home: &Path, request: Request) -> Result<serde_json::Value, St
 /// renews each 15 s read, so only this bounds the time.
 pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Response {
     let line = call_line_by(home, request, until)?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())?
+    decode_response(&line)?
 }
 fn call_line_by(home: &Path, request: Request, until: Option<Instant>) -> Result<String, String> {
     call_line_by_mode(home, request, until, true)
@@ -88,7 +88,8 @@ pub fn call_browser(home: &Path, request: nunchiro_wire::BrowserReq) -> Response
     let token = std::env::var("NUNCHIRO_TOKEN")
         .or_else(|_| fs::read_to_string(home.join("core.token")))
         .map_err(|e| e.to_string())?;
-    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+    let line = call_wire_line(home, &token, request, super::wait::REPLY_WAIT)?;
+    decode_response(&line)?
 }
 /// Local-only typed client for `nunchiro_wire::PageReq` over `core.sock`.
 pub fn call_page(home: &Path, request: nunchiro_wire::PageReq) -> Response {
@@ -98,7 +99,8 @@ pub fn call_page(home: &Path, request: nunchiro_wire::PageReq) -> Response {
     let token = std::env::var("NUNCHIRO_TOKEN")
         .or_else(|_| fs::read_to_string(home.join("core.token")))
         .map_err(|e| e.to_string())?;
-    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+    let line = call_wire_line(home, &token, request, super::wait::REPLY_WAIT)?;
+    decode_response(&line)?
 }
 fn call_wire_raw<Req: serde::Serialize, Res: serde::de::DeserializeOwned>(
     home: &Path,
@@ -106,6 +108,15 @@ fn call_wire_raw<Req: serde::Serialize, Res: serde::de::DeserializeOwned>(
     request: Req,
     wait: Duration,
 ) -> Result<Res, String> {
+    let line = call_wire_line(home, token, request, wait)?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
+fn call_wire_line<Req: serde::Serialize>(
+    home: &Path,
+    token: &str,
+    request: Req,
+    wait: Duration,
+) -> Result<String, String> {
     let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
     type TimeoutSetter = fn(&UnixStream, Option<Duration>) -> std::io::Result<()>;
     let set: [(TimeoutSetter, _); 2] = [
@@ -145,7 +156,7 @@ fn call_wire_raw<Req: serde::Serialize, Res: serde::de::DeserializeOwned>(
         return Err(e.to_string());
     }
     read.map_err(|e| e.to_string())?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())?
+    Ok(line)
 }
 /// One request and its reply over a connected socket (apart from `connect`, so a test can let the core answer and
 /// close before the first call here).
@@ -156,7 +167,7 @@ pub(super) fn call_on(
     until: Option<Instant>,
 ) -> Response {
     let line = call_line_on(stream, token, request, until)?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())?
+    decode_response(&line)?
 }
 fn call_line_on(
     mut stream: UnixStream,

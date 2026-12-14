@@ -720,7 +720,12 @@ pub fn search_imported(
                 hits,
                 more,
             }),
-            Err(e) if e == "search canceled" => return Err(e),
+            Err(e)
+                if crate::api::CoreRefusalCode::parse(&e)
+                    == Some(crate::api::CoreRefusalCode::SearchCanceled) =>
+            {
+                return Err(e);
+            }
             Err(e) => results.push(search::Found {
                 session: item.id,
                 status: "error".into(),

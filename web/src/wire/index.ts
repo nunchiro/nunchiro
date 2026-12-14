@@ -28,6 +28,20 @@ export {
   type WirePageTemplate,
 } from './page.gen';
 export {
+  REMOTE_REFUSAL_CODES,
+  isKnownRefusalCode,
+  isRemoteRefusalCode,
+  parseWireRefusalCode,
+  parseWsRefusalSibling,
+  parseWsResponse,
+  type CoreRefusalCode,
+  type KnownRefusalCode,
+  type ParsedWsResponse,
+  type RemoteRefusalCode,
+  type WireRefusalCode,
+  type WsRefusal,
+} from './refusal';
+export {
   STEP_OPS,
   type HandoffReason,
   type StepField,

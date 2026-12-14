@@ -24,7 +24,7 @@ import sessions 1
 keep_awake sessions 1
 ledger sessions 53
 liveness sessions 8
-machines server 4
+machines server 3
 machines sessions 7
 notes sessions 1
 pages sessions 1

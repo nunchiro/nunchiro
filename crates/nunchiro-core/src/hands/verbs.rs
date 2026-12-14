@@ -396,8 +396,8 @@ fn record_verb_outcome(
             ring_hint.cloned(),
         ),
         Err(err) => {
-            let st = if err == broker::MAY_HAVE_RUN
-                || err.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN)
+            let st = if nunchiro_wire::CoreRefusalCode::parse(err)
+                == Some(nunchiro_wire::CoreRefusalCode::MayHaveRun)
             {
                 StepLogStatus::MayHaveRun
             } else {
@@ -544,7 +544,10 @@ fn handle_screenshot(
         },
     ) {
         Ok(d) => d,
-        Err(e) if e == broker::MAY_HAVE_RUN || e.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN) => {
+        Err(e)
+            if nunchiro_wire::CoreRefusalCode::parse(&e)
+                == Some(nunchiro_wire::CoreRefusalCode::MayHaveRun) =>
+        {
             return Err(e);
         }
         Err(e) => {

@@ -1275,9 +1275,15 @@ impl Sessions {
     /// and goes in once the agent takes input, as the window's held message does.
     pub(crate) fn prompt_as_user(&mut self, id: &str, text: String) -> Result<(), String> {
         match self.send("user", id, text.clone(), vec![], true) {
-            Err(e) if e == "agent_blocked" || e == "screen not current, try again" => self
-                .begin_send("user", id, text, vec![], true, "queued")
-                .map(|_| ()),
+            Err(e)
+                if matches!(
+                    CoreRefusalCode::parse(&e),
+                    Some(CoreRefusalCode::AgentBlocked | CoreRefusalCode::ScreenNotCurrent)
+                ) =>
+            {
+                self.begin_send("user", id, text, vec![], true, "queued")
+                    .map(|_| ())
+            }
             sent => sent.map(|_| ()),
         }
     }

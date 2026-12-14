@@ -1,30 +1,33 @@
 // Window side of the loopback API (crates/nunchiro-core/src/http/mod.rs).
 // The token arrives at launch in window.__NUNCHIRO__ (Tauri page-load script, or the test harness)
 // and travels only in the WebSocket subprotocol header, never in a URL or a log line.
-/** Typed remote/delegation refusal codes (`crates/nunchiro-core/src/api/refusal.rs`). */
-export type RefusalCode =
-  | 'offline'
-  | 'unsupported_version'
-  | 'project_not_allowed'
-  | 'approval_required'
-  | 'capacity_full'
-  | 'read_only_link'
-  | 'local_only'
-  | 'no_ready_machine'
-  | 'needs_unmet'
-  | 'start_outcome_unknown';
-const REFUSAL_CODES: readonly RefusalCode[] = [
-  'offline',
-  'unsupported_version',
-  'project_not_allowed',
-  'approval_required',
-  'capacity_full',
-  'read_only_link',
-  'local_only',
-  'no_ready_machine',
-  'needs_unmet',
-  'start_outcome_unknown',
-];
+import {
+  REMOTE_REFUSAL_CODES,
+  isKnownRefusalCode,
+  isRemoteRefusalCode,
+  parseWireRefusalCode,
+  parseWsRefusalSibling,
+  parseWsResponse,
+  type CoreRefusalCode,
+  type KnownRefusalCode,
+  type RemoteRefusalCode,
+  type WireRefusalCode,
+  type WsRefusal,
+} from './wire/refusal';
+export {
+  isKnownRefusalCode,
+  isRemoteRefusalCode,
+  parseWireRefusalCode,
+  parseWsRefusalSibling,
+  parseWsResponse,
+  type CoreRefusalCode,
+  type KnownRefusalCode,
+  type WireRefusalCode,
+  type WsRefusal,
+};
+/** Typed remote/delegation refusal codes (`crates/nunchiro-wire/src/refusal.rs`). */
+export type RefusalCode = RemoteRefusalCode;
+const REFUSAL_CODES: readonly RefusalCode[] = REMOTE_REFUSAL_CODES;
 
 export interface TriedAttempt {
   machine: string;
@@ -172,11 +175,31 @@ export class ScopeCancelledError extends Error {
 
 export class CoreRefusal extends Error {
   readonly code: RefusalCode | null;
-  constructor(message: string) {
+  readonly wireCode: WireRefusalCode | null;
+  readonly knownCode: KnownRefusalCode | null;
+  readonly params: Record<string, unknown>;
+  constructor(
+    message: string,
+    meta?: { code?: WireRefusalCode | null; params?: Record<string, unknown>; raw?: string },
+  ) {
     super(message);
-    this.code = parseRefusalCode(message);
+    const source = meta?.raw ?? message;
+    const wireCode = meta?.code ?? parseWireRefusalCode(source);
+    this.wireCode = wireCode;
+    this.knownCode = wireCode && isKnownRefusalCode(wireCode) ? wireCode : null;
+    this.code = parseRefusalCode(source) ?? (wireCode && isRemoteRefusalCode(wireCode) ? wireCode : null);
+    this.params = meta?.params ? { ...meta.params } : {};
   }
 }
+
+/** Check whether an error carries a specific structured refusal code (preferring WebSocket
+ *  `refusal.code`, with clean fallback to string prefix parsing for older cores). */
+export function hasRefusalCode(error: unknown, code: KnownRefusalCode): boolean {
+  if (error instanceof CoreRefusal && error.wireCode !== null) return error.wireCode === code;
+  const raw = String(error instanceof Error ? error.message : error).trim();
+  return parseWireRefusalCode(raw) === code;
+}
+
 /** The core refuses a request past its in-flight cap (MAX_JOBS, http/mod.rs) while a burst (the window's connect, a
  *  settings page's reads) still runs: retry that refusal only, 3 tries over ~0.9 s. */
 export async function busyRetry<R>(send: () => Promise<R>): Promise<R> {
@@ -184,7 +207,7 @@ export async function busyRetry<R>(send: () => Promise<R>): Promise<R> {
     try {
       return await send();
     } catch (e) {
-      if (tried >= 3 || !(e instanceof CoreRefusal) || !e.message.includes('too many requests in flight')) throw e;
+      if (tried >= 3 || !(e instanceof CoreRefusal) || e.wireCode !== 'too_many_requests') throw e;
       await new Promise((r) => setTimeout(r, 300 * tried));
     }
   }
@@ -205,8 +228,10 @@ import { makeT, type Language } from './i18n';
 
 /** F24: the one place a core's refusal becomes window text. `malformed request` is the core's fixed answer to an op or
  *  field it does not know (http/mod.rs), so it can only mean this window is newer than the core. */
-const refusalText = (error: string) =>
-  error === 'malformed request' ? makeT((document.documentElement.lang || 'en') as Language, navigator.language)('core.tooOld') : error;
+const refusalText = (error: string, code?: WireRefusalCode | null) =>
+  code === 'malformed_request' || error === 'malformed request'
+    ? makeT((typeof document === 'undefined' ? 'en' : document.documentElement.lang || 'en') as Language, typeof navigator === 'undefined' ? 'en' : navigator.language)('core.tooOld')
+    : error;
 
 export interface Boot {
   port: number;
@@ -798,31 +823,47 @@ export class CoreClient {
     };
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return this.binary(new Uint8Array(ev.data as ArrayBuffer));
-      const msg = JSON.parse(ev.data);
+      let raw: unknown;
+      try {
+        raw = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+      const msg = raw as Record<string, unknown>;
       if (msg.event === 'snapshot') {
         setAsks((msg.asks ?? []) as AskView[]); // queue/view.rs: every ask, projected for this device
-        const l = this.last = { s: share(this.last.s, msg.sessions as Session[]), b: share(this.last.b, (msg.board_decisions ?? []) as BoardDecision[]), o: share(this.last.o, (msg.owner_decisions ?? []) as Decision[]) };
+        const l = this.last = { s: share(this.last.s, (msg.sessions ?? []) as Session[]), b: share(this.last.b, (msg.board_decisions ?? []) as BoardDecision[]), o: share(this.last.o, (msg.owner_decisions ?? []) as Decision[]) };
         this.onSnapshot(l.s, l.b, l.o); // v1b-18; v1a-23
         for (const f of this.snaps) f();
       }
       if (msg.event === 'snapshot') this.snapped = this.opened; // 392: after onSnapshot, so the render it causes sees it
-      if (msg.event === 'layout') this.onLayout({ layout: msg.layout, error: msg.error });
-      if (msg.event === 'layout_command') this.onLayoutCommand(msg.seq, msg.args, msg.file);
+      if (msg.event === 'layout') this.onLayout({ layout: msg.layout as Layout | null, error: msg.error as string | null });
+      if (msg.event === 'layout_command') this.onLayoutCommand(msg.seq as number, msg.args as string[], msg.file as { layout: Layout | null; error: string | null });
       if (msg.event === 'room') for (const f of this.rooms) f(); // ticket 592
       if (msg.event === 'schedules') for (const f of this.schedules) f();
       if (msg.event === 'memory_wait') {
-        this.memoryWait = { entries: msg.entries ?? [], notes: msg.notes ?? [] };
+        this.memoryWait = { entries: (msg.entries ?? []) as MemoryWaitEntry[], notes: (msg.notes ?? []) as MemoryWaitNote[] };
         for (const f of this.waits) f(this.memoryWait);
       }
       if (msg.event === 'browser') this.onBrowser(msg.pending as PairRequest[], msg.notices as BrowserNotice[]); // V2.5-15
       // V1A-53: the core refused an ack (our count drifted from its own): watch afresh from what we have, so both count again.
-      if (msg.event === 'ack_refused' && this.outputs.has(msg.session)) this.watchFrame(msg.session, this.cursors.get(msg.session) ?? 0);
+      if (msg.event === 'ack_refused' && typeof msg.session === 'string' && this.outputs.has(msg.session)) this.watchFrame(msg.session, this.cursors.get(msg.session) ?? 0);
       if (typeof msg.id === 'number') {
         const p = this.pending.get(msg.id);
         this.pending.delete(msg.id);
         if (!p) return;
-        if ('Ok' in msg.response) p.resolve(msg.response.Ok);
-        else p.reject(new CoreRefusal(refusalText(String(msg.response.Err))));
+        const parsed = parseWsResponse(msg);
+        if (parsed.kind === 'ok') p.resolve(parsed.value);
+        else if (parsed.kind === 'err')
+          p.reject(
+            new CoreRefusal(refusalText(parsed.raw, parsed.code), {
+              code: parsed.code,
+              params: parsed.params,
+              raw: parsed.raw,
+            }),
+          );
+        else p.reject(new CoreRefusal('unexpected response', { code: 'malformed_request' }));
       }
     };
     this.ws = ws;

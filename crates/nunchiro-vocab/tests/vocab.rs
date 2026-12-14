@@ -1,8 +1,8 @@
 use nunchiro_vocab::{
     AccessRow, AgentAccess, AgentKind, BlockedReason, BrowserAccess, HUMAN_ONLY, HandsAccess,
     HolderStatus, HomeLockedAccess, Lifetime, LockKind, NestedCheck, OwnerAccess, PeerAccess,
-    PermissionChoice, RemoveStep, ResponseFilter, RouteKind, SessionState, SkipPermissions,
-    TokenAccess, normalize_host,
+    PermissionChoice, Refusal, RemoveStep, ResponseFilter, RouteKind, SessionState,
+    SkipPermissions, TokenAccess, normalize_host,
 };
 use serde::de::value::{Error as DeError, StrDeserializer};
 
@@ -63,4 +63,27 @@ fn normalize_host_handles_dns_ip_and_rejections() {
     assert!(normalize_host("*.example.com").is_err());
     assert!(normalize_host("https://example.com").is_err());
     assert!(normalize_host("").is_err());
+}
+
+#[test]
+fn refusal_value_formats_idempotently_and_accepts_string_conversions() {
+    let coded = Refusal::coded("offline", "host unreachable").with_param("machine", "studio");
+    assert_eq!(coded.code(), Some("offline"));
+    assert_eq!(
+        coded.params.get("machine").map(String::as_str),
+        Some("studio")
+    );
+    assert_eq!(coded.to_wire_string(), "offline: host unreachable");
+    assert_eq!(coded.to_string(), "offline: host unreachable");
+
+    let already = Refusal::coded("offline", "offline: host unreachable");
+    assert_eq!(already.to_wire_string(), "offline: host unreachable");
+
+    let from_str: Refusal = "plain prose error".into();
+    assert_eq!(from_str.code(), None);
+    assert_eq!(from_str.to_wire_string(), "plain prose error");
+
+    let from_string: Refusal = String::from("owned error").into();
+    let wire: String = from_string.into();
+    assert_eq!(wire, "owned error");
 }

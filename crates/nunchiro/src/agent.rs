@@ -80,7 +80,9 @@ fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     };
     let reply = if can_direct_id(name) {
         match call_read(name.into()) {
-            Err(e) if e == "session not found" => call_read(resolve(home, name)?.id)?,
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
+                call_read(resolve(home, name)?.id)?
+            }
             other => other?,
         }
     } else {
@@ -118,7 +120,7 @@ fn dispatch_prompt(
             },
         ) {
             Ok(reply) => Ok((name.to_string(), reply)),
-            Err(e) if e == "session not found" => {
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
                 let id = resolve(home, name)?.id;
                 let reply = super::call(
                     home,
@@ -157,7 +159,9 @@ fn first_wait_session(home: &Path, name: &str) -> Result<Session, String> {
     if can_direct_id(name) {
         match get(home, name) {
             Ok(s) => Ok(s),
-            Err(e) if e == "session not found" => resolve(home, name),
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
+                resolve(home, name)
+            }
             Err(e) => Err(e),
         }
     } else {
@@ -425,7 +429,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     // Ticket 573: exit 2 always prints the agent (its `pending` names what it asks), also when the core refused the
     // verb before any delivery.
     if let Err(e) = &result
-        && e.starts_with(NEEDS_ANSWER)
+        && CoreRefusalCode::parse(e) == Some(CoreRefusalCode::AgentBlocked)
         && let Some(session) = args.get(1).and_then(|name| resolve(home, name).ok())
     {
         output(&session)?;
@@ -716,7 +720,7 @@ fn close_agent(home: &Path, name: &str) -> Result<(), String> {
     let call_close = |id: String| super::call(home, Request::Close { id });
     if can_direct_id(name) {
         match call_close(name.into()) {
-            Err(e) if e == "session not found" => {
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
                 call_close(resolve(home, name)?.id)?;
             }
             other => {
@@ -968,7 +972,9 @@ fn failover_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> 
     };
     let reply = if can_direct_id(name) {
         match call_failover(name.into()) {
-            Err(e) if e == "session not found" => call_failover(resolve(home, name)?.id)?,
+            Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
+                call_failover(resolve(home, name)?.id)?
+            }
             other => other?,
         }
     } else {

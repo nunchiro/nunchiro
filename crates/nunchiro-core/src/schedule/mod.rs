@@ -616,7 +616,9 @@ impl Schedules {
                     Err(e) => {
                         let old = kept
                             .filter(|old| {
-                                old.teammate == run.teammate && e.starts_with("no teammate ")
+                                old.teammate == run.teammate
+                                    && crate::api::CoreRefusalCode::parse(&e)
+                                        == Some(crate::api::CoreRefusalCode::NoTeammate)
                             })
                             .ok_or(e)?;
                         run = Run {
@@ -1449,9 +1451,13 @@ pub(crate) fn start(
         )
         .map(|opened| opened.session.id)
         // Ticket 993: the list shows this line; the id alone says nothing to the user.
-        .map_err(|e| match e.starts_with("no teammate ") {
-            true => format!("{} is no longer a teammate", run.label),
-            false => e,
+        .map_err(|e| {
+            match crate::api::CoreRefusalCode::parse(&e)
+                == Some(crate::api::CoreRefusalCode::NoTeammate)
+            {
+                true => format!("{} is no longer a teammate", run.label),
+                false => e,
+            }
         });
     }
     // A model retired since the entry was made is this run's failure, not the whole file's (`check_stored`).

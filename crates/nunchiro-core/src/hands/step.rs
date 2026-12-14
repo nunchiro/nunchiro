@@ -2,7 +2,7 @@
 //!
 //! Lives in L2 (`domains`) with zero imports from `sessions` (L3): `sessions` calls down into
 //! this module to apply owner answers, expire 30-minute cards, and clear state on session close.
-use crate::browser::step::{Field, HandoffReason, STEP_EXPIRE_MS, STEP_SPEND_MS};
+use crate::browser::step::{FIELDS_MAX, Field, HandoffReason, STEP_EXPIRE_MS, STEP_SPEND_MS};
 use crate::queue::OwnerAsk;
 use nunchiro_wire::HandVerb;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,13 @@ pub struct LiveElementWitness {
     pub identifier: String,
     pub frame_hash: String,
     pub is_default_button: bool,
+    pub pay_context: bool,
+    pub window_state_hash: String,
+    pub fields: Vec<Field>,
+    pub option_title: String,
+    pub option_label: String,
+    pub option_description: String,
+    pub option_identifier: String,
     pub helper_witness_hash: Option<String>,
 }
 
@@ -119,6 +126,37 @@ impl LiveElementWitness {
             .map(str::trim)
             .filter(|h| !h.is_empty())
             .map(String::from);
+        let fields = data
+            .get("fields")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|row| {
+                        let lbl = row
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(|v| clean_line(v, TEXT_MAX))
+                            .unwrap_or_default();
+                        let val = row
+                            .get("value")
+                            .and_then(Value::as_str)
+                            .map(|v| clean_line(v, TEXT_MAX))
+                            .unwrap_or_default();
+                        if lbl.is_empty() && val.is_empty() {
+                            return None;
+                        }
+                        if nunchiro_safety::step::has_payment_field_hint(&lbl) {
+                            return None;
+                        }
+                        Some(Field {
+                            label: lbl,
+                            value: val,
+                        })
+                    })
+                    .take(FIELDS_MAX)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             app_name,
             window_title,
@@ -132,6 +170,16 @@ impl LiveElementWitness {
                 .get("is_default_button")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            pay_context: data
+                .get("pay_context")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            window_state_hash: s("window_state_hash"),
+            fields,
+            option_title: s("option_title"),
+            option_label: s("option_label"),
+            option_description: s("option_description"),
+            option_identifier: s("option_identifier"),
             helper_witness_hash,
         }
     }
@@ -173,7 +221,7 @@ pub fn witness_state_hash(
 ) -> String {
     let verb_json = serde_json::to_string(verb).unwrap_or_default();
     let mut h = Sha256::new();
-    h.update(b"hands-step-v1\0");
+    h.update(b"hands-step-v2\0");
     for part in [
         bundle_id.trim().to_ascii_lowercase().as_str(),
         team_id.trim(),
@@ -187,6 +235,12 @@ pub fn witness_state_hash(
         witness.frame_hash.as_str(),
         witness.window_title.as_str(),
         if witness.is_default_button { "1" } else { "0" },
+        if witness.pay_context { "1" } else { "0" },
+        witness.window_state_hash.as_str(),
+        witness.option_title.as_str(),
+        witness.option_label.as_str(),
+        witness.option_description.as_str(),
+        witness.option_identifier.as_str(),
         witness.helper_witness_hash.as_deref().unwrap_or(""),
     ] {
         h.update(part.as_bytes());
@@ -309,7 +363,8 @@ pub fn approve_step(
 }
 
 /// Atomically consumes a matching single-use Step approval for `(session_id, bundle_id, team_id,
-/// snapshot_id, verb)`. Returns the approved `state_hash` once and never replays it.
+/// snapshot_id, verb)` AND invalidates any other unspent approval for `(session_id, bundle_id)`
+/// (mirroring `browser::step::grant` so any intervening mutating verb voids prior approvals).
 pub fn take_approval(
     home: &Path,
     session_id: &str,
@@ -322,14 +377,30 @@ pub fn take_approval(
     let arc = book(home);
     let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
     purge_book(&mut b, now_ms);
-    let pos = b.approvals.iter().position(|a| {
-        a.session_id == session_id
-            && a.bundle_id.eq_ignore_ascii_case(bundle_id)
-            && a.team_id == team_id
-            && a.snapshot_id.as_deref() == snapshot_id
-            && a.verb == *verb
-    })?;
-    Some(b.approvals.remove(pos).state_hash)
+    let matched = b
+        .approvals
+        .iter()
+        .position(|a| {
+            a.session_id == session_id
+                && a.bundle_id.eq_ignore_ascii_case(bundle_id)
+                && a.team_id == team_id
+                && a.snapshot_id.as_deref() == snapshot_id
+                && a.verb == *verb
+        })
+        .map(|pos| b.approvals.remove(pos).state_hash);
+    // Invalidate all remaining unspent approvals for (session_id, bundle_id).
+    b.approvals
+        .retain(|a| !(a.session_id == session_id && a.bundle_id.eq_ignore_ascii_case(bundle_id)));
+    matched
+}
+
+/// Immediately invalidates all unspent Step approvals for `(session_id, bundle_id)`.
+pub fn invalidate_for(home: &Path, session_id: &str, bundle_id: &str) {
+    let arc = book(home);
+    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
+    b.approvals.retain(|a| {
+        !(a.session_id == session_id && a.bundle_id.eq_ignore_ascii_case(bundle_id.trim()))
+    });
 }
 
 /// Clears any unspent Step approvals for `session_id` (called on session close).
@@ -409,10 +480,8 @@ pub fn build_step_card(
         identifier: (!witness.identifier.is_empty()).then(|| witness.identifier.clone()),
         frame_hash: (!witness.frame_hash.is_empty()).then(|| witness.frame_hash.clone()),
     };
-    let mut fields = vec![Field {
-        label: "App".into(),
-        value: hands_witness.display_app(),
-    }];
+    // App is rendered once in StepCard's header line (`step.app`), so omit duplicate `App` row here.
+    let mut fields: Vec<Field> = Vec::new();
     if let Some(win) = &hands_witness.window_title {
         fields.push(Field {
             label: "Window".into(),
@@ -440,6 +509,21 @@ pub fn build_step_card(
                 .collect::<Vec<_>>()
                 .join(" ▸ "),
         });
+    }
+    if let HandVerb::SetValue { text, .. } = verb {
+        fields.push(Field {
+            label: "Value".into(),
+            value: clean_line(text, TEXT_MAX),
+        });
+    }
+    for f in &witness.fields {
+        if fields.len() >= FIELDS_MAX {
+            break;
+        }
+        if nunchiro_safety::step::has_payment_field_hint(&f.label) {
+            continue;
+        }
+        fields.push(f.clone());
     }
     let url = hands_witness
         .window_title

@@ -2,7 +2,7 @@
 // Source: crates/nunchiro-wire/src/hands.rs
 // Regenerate: NUNCHIRO_UPDATE_WIRE_TS=1 cargo test -p nunchiro-wire hands_ts_is_current
 
-export const HANDS_PROTOCOL_VERSION = 1 as const;
+export const HANDS_PROTOCOL_VERSION = 2 as const;
 
 export const HANDS_OPS = [
   'hands_ping',
@@ -55,6 +55,7 @@ export type HandsReq =
       readonly op: 'hands_next';
       readonly helper_version?: string | null;
       readonly granted_apps: readonly string[];
+      readonly protocol_version?: number | null;
     }
   | {
       readonly op: 'hands_done';

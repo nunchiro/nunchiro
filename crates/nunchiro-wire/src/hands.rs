@@ -15,7 +15,7 @@ use serde_json::{Map as JsonMap, Value};
 use std::fmt;
 
 /// Protocol version spoken by the hands wire contract.
-pub const HANDS_PROTOCOL_VERSION: u32 = 1;
+pub const HANDS_PROTOCOL_VERSION: u32 = 2;
 
 /// Exact list of valid `op` discriminator values for `HandsReq`.
 pub const HANDS_ALL_OPS: &[&str] = &[
@@ -225,6 +225,7 @@ pub enum HandsReq {
     HelperNext {
         helper_version: Option<String>,
         granted_apps: Vec<String>,
+        protocol_version: Option<u32>,
     },
     /// Helper-only completion report for one queued bridge job (requires verified peer signature).
     HelperDone {
@@ -465,14 +466,19 @@ fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<
         HandsReq::HelperNext {
             helper_version,
             granted_apps,
+            protocol_version,
         } => {
-            let len = 2 + usize::from(helper_version.is_some());
+            let len =
+                2 + usize::from(helper_version.is_some()) + usize::from(protocol_version.is_some());
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("op", "hands_next")?;
             if let Some(v) = helper_version {
                 map.serialize_entry("helper_version", v)?;
             }
             map.serialize_entry("granted_apps", granted_apps)?;
+            if let Some(pv) = protocol_version {
+                map.serialize_entry("protocol_version", pv)?;
+            }
             map.end()
         }
         HandsReq::HelperDone {
@@ -857,10 +863,15 @@ fn decode_bridge_req<E: de::Error>(
         "hands_next" => {
             let helper_version = take_opt_string(fields, "helper_version")?;
             let granted_apps = take_opt_typed(fields, "granted_apps")?.unwrap_or_default();
-            reject_extra(fields, &["op", "helper_version", "granted_apps"])?;
+            let protocol_version = take_opt_typed(fields, "protocol_version")?;
+            reject_extra(
+                fields,
+                &["op", "helper_version", "granted_apps", "protocol_version"],
+            )?;
             Ok(HandsReq::HelperNext {
                 helper_version,
                 granted_apps,
+                protocol_version,
             })
         }
         "hands_done" => {
@@ -1477,6 +1488,8 @@ mod schema_impl {
             #[serde(skip_serializing_if = "Option::is_none")]
             helper_version: Option<String>,
             granted_apps: Vec<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            protocol_version: Option<u32>,
         },
         #[serde(rename = "hands_done")]
         HelperDone {

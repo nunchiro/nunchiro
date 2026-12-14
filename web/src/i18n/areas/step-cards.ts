@@ -10,6 +10,12 @@ declare module '../index' {
     'step.page': true;
     'step.app': true;
     'step.fields': true;
+    'step.fieldsHands': true;
+    'step.field.window': true;
+    'step.field.control': true;
+    'step.field.option': true;
+    'step.field.menu': true;
+    'step.field.value': true;
     'step.shotAlt': true;
     'step.shotMissing': true;
     'step.botSays': true;
@@ -39,6 +45,8 @@ declare module '../index' {
     'step.err.noPicture': true;
     'step.err.noText': true;
     'step.err.stale': true;
+    'step.err.handsAppNotAllowed': true;
+    'step.err.handsAppDenied': true;
   }
 }
 
@@ -51,6 +59,12 @@ export const en = {
   'step.page': 'Page: {url}',
   'step.app': 'App: {app}',
   'step.fields': 'Fields on the page',
+  'step.fieldsHands': 'Fields in this window',
+  'step.field.window': 'Window',
+  'step.field.control': 'Control',
+  'step.field.option': 'Option',
+  'step.field.menu': 'Menu',
+  'step.field.value': 'Value',
   'step.shotAlt': 'The control on the page, as the app pictured it',
   'step.shotMissing': 'The picture could not be read.',
   'step.botSays': 'The bot says: {note}',
@@ -80,6 +94,8 @@ export const en = {
   'step.err.noPicture': 'The picture of this step is no longer kept.',
   'step.err.noText': 'This card’s No takes no words. Press its No, then tell the bot in its chat.',
   'step.err.stale': 'The page changed after the Yes, so nothing was pressed.',
+  'step.err.handsAppNotAllowed': 'This Mac app is no longer allowed in Nunchiro Hands, so nothing was granted.',
+  'step.err.handsAppDenied': 'Nunchiro Hands refused this action right now; check that the kill-switch and lease are active.',
 };
 
 export const ko = {
@@ -91,6 +107,12 @@ export const ko = {
   'step.page': '페이지: {url}',
   'step.app': '앱: {app}',
   'step.fields': '페이지의 입력란',
+  'step.fieldsHands': '이 창의 입력란',
+  'step.field.window': '창',
+  'step.field.control': '컨트롤',
+  'step.field.option': '옵션',
+  'step.field.menu': '메뉴',
+  'step.field.value': '값',
   'step.shotAlt': '앱이 찍은 페이지의 컨트롤',
   'step.shotMissing': '그림을 읽을 수 없습니다.',
   'step.botSays': '봇의 말: {note}',
@@ -120,6 +142,8 @@ export const ko = {
   'step.err.noPicture': '이 단계의 그림이 더 이상 남아 있지 않습니다.',
   'step.err.noText': '이 카드의 거절에는 글을 붙일 수 없습니다. 거절을 누른 뒤 봇의 채팅에서 알리세요.',
   'step.err.stale': '허용한 뒤 페이지가 바뀌어 아무것도 누르지 않았습니다.',
+  'step.err.handsAppNotAllowed': '이 Mac 앱은 더 이상 Nunchiro Hands에서 허용되지 않아 승인하지 않았습니다.',
+  'step.err.handsAppDenied': '지금은 Nunchiro Hands가 이 동작을 거절했습니다. 비상 중지 단축키와 임시 허가 상태를 확인하세요.',
 };
 
 export const ja = {
@@ -131,6 +155,12 @@ export const ja = {
   'step.page': 'ページ：{url}',
   'step.app': 'アプリ：{app}',
   'step.fields': 'ページの入力欄',
+  'step.fieldsHands': 'このウィンドウの項目',
+  'step.field.window': 'ウィンドウ',
+  'step.field.control': 'コントロール',
+  'step.field.option': '選択肢',
+  'step.field.menu': 'メニュー',
+  'step.field.value': '値',
   'step.shotAlt': 'アプリが撮影したページ上のコントロール',
   'step.shotMissing': '画像を読み込めませんでした。',
   'step.botSays': 'ボットの説明：{note}',
@@ -160,6 +190,8 @@ export const ja = {
   'step.err.noPicture': 'このステップの画像はもう保存されていません。',
   'step.err.noText': 'このカードの「いいえ」には文章を付けられません。「いいえ」を押してから、ボットのチャットで伝えてください。',
   'step.err.stale': '「はい」の後にページが変わったため、何も押していません。',
+  'step.err.handsAppNotAllowed': 'この Mac アプリは Nunchiro Hands で許可されなくなったため、承認されませんでした。',
+  'step.err.handsAppDenied': '現在 Nunchiro Hands がこの操作を拒否しました。緊急停止キーと一時許可を確認してください。',
 };
 
 export const zhHans = {
@@ -171,6 +203,12 @@ export const zhHans = {
   'step.page': '页面：{url}',
   'step.app': '应用：{app}',
   'step.fields': '页面上的字段',
+  'step.fieldsHands': '此窗口中的字段',
+  'step.field.window': '窗口',
+  'step.field.control': '控件',
+  'step.field.option': '选项',
+  'step.field.menu': '菜单',
+  'step.field.value': '值',
   'step.shotAlt': '应用拍下的页面控件',
   'step.shotMissing': '无法读取图片。',
   'step.botSays': '机器人说：{note}',
@@ -200,6 +238,8 @@ export const zhHans = {
   'step.err.noPicture': '此步骤的图片已不再保留。',
   'step.err.noText': '此卡片的拒绝不能附带文字。请按拒绝，然后在机器人的聊天中告诉它。',
   'step.err.stale': '允许之后页面已变化，因此没有按下任何内容。',
+  'step.err.handsAppNotAllowed': '此 Mac 应用已不再受 Nunchiro Hands 允许，因此未予批准。',
+  'step.err.handsAppDenied': 'Nunchiro Hands 当前拒绝了此操作，请检查紧急停止开关与临时许可状态。',
 };
 
 export const zhHant = {
@@ -211,6 +251,12 @@ export const zhHant = {
   'step.page': '頁面：{url}',
   'step.app': '應用程式：{app}',
   'step.fields': '頁面上的欄位',
+  'step.fieldsHands': '此視窗中的欄位',
+  'step.field.window': '視窗',
+  'step.field.control': '控制項',
+  'step.field.option': '選項',
+  'step.field.menu': '選單',
+  'step.field.value': '值',
   'step.shotAlt': '應用程式拍下的頁面控制項',
   'step.shotMissing': '無法讀取圖片。',
   'step.botSays': '機器人說：{note}',
@@ -240,6 +286,8 @@ export const zhHant = {
   'step.err.noPicture': '此步驟的圖片已不再保留。',
   'step.err.noText': '此卡片的拒絕不能附帶文字。請按拒絕，然後在機器人的聊天中告訴它。',
   'step.err.stale': '允許之後頁面已變化，因此沒有按下任何內容。',
+  'step.err.handsAppNotAllowed': '此 Mac 應用程式已不再受 Nunchiro Hands 允許，因此未予核准。',
+  'step.err.handsAppDenied': 'Nunchiro Hands 目前拒絕了此操作，請檢查緊急停止開關與臨時許可狀態。',
 };
 
 export const es = {
@@ -251,6 +299,12 @@ export const es = {
   'step.page': 'Página: {url}',
   'step.app': 'App: {app}',
   'step.fields': 'Campos de la página',
+  'step.fieldsHands': 'Campos de esta ventana',
+  'step.field.window': 'Ventana',
+  'step.field.control': 'Control',
+  'step.field.option': 'Opción',
+  'step.field.menu': 'Menú',
+  'step.field.value': 'Valor',
   'step.shotAlt': 'El control en la página, tal como lo captó la app',
   'step.shotMissing': 'No se pudo leer la imagen.',
   'step.botSays': 'El bot dice: {note}',
@@ -280,6 +334,8 @@ export const es = {
   'step.err.noPicture': 'La imagen de este paso ya no se guarda.',
   'step.err.noText': 'El No de esta tarjeta no lleva texto. Pulsa su No y luego díselo al bot en su chat.',
   'step.err.stale': 'La página cambió después del Sí, así que no se pulsó nada.',
+  'step.err.handsAppNotAllowed': 'Esta app de Mac ya no está permitida en Nunchiro Hands, así que no se concedió nada.',
+  'step.err.handsAppDenied': 'Nunchiro Hands rechazó esta acción en este momento; comprueba el interruptor de parada y el permiso temporal.',
 };
 
 export const fr = {
@@ -291,6 +347,12 @@ export const fr = {
   'step.page': 'Page : {url}',
   'step.app': 'App : {app}',
   'step.fields': 'Champs de la page',
+  'step.fieldsHands': 'Champs de cette fenêtre',
+  'step.field.window': 'Fenêtre',
+  'step.field.control': 'Contrôle',
+  'step.field.option': 'Option',
+  'step.field.menu': 'Menu',
+  'step.field.value': 'Valeur',
   'step.shotAlt': 'Le contrôle sur la page, tel que l’app l’a capturé',
   'step.shotMissing': 'L’image n’a pas pu être lue.',
   'step.botSays': 'Le bot dit : {note}',
@@ -320,6 +382,8 @@ export const fr = {
   'step.err.noPicture': 'L’image de cette étape n’est plus conservée.',
   'step.err.noText': 'Le Non de cette carte ne prend pas de texte. Appuyez sur son Non, puis dites-le au bot dans sa conversation.',
   'step.err.stale': 'La page a changé après le Oui, donc rien n’a été pressé.',
+  'step.err.handsAppNotAllowed': 'Cette app Mac n’est plus autorisée dans Nunchiro Hands, donc rien n’a été accordé.',
+  'step.err.handsAppDenied': 'Nunchiro Hands a refusé cette action pour le moment ; vérifiez l’arrêt d’urgence et l’autorisation temporaire.',
 };
 
 export const pt = {
@@ -331,6 +395,12 @@ export const pt = {
   'step.page': 'Página: {url}',
   'step.app': 'App: {app}',
   'step.fields': 'Campos da página',
+  'step.fieldsHands': 'Campos nesta janela',
+  'step.field.window': 'Janela',
+  'step.field.control': 'Controle',
+  'step.field.option': 'Opção',
+  'step.field.menu': 'Menu',
+  'step.field.value': 'Valor',
   'step.shotAlt': 'O controle na página, como o app o capturou',
   'step.shotMissing': 'Não foi possível ler a imagem.',
   'step.botSays': 'O bot diz: {note}',
@@ -360,4 +430,6 @@ export const pt = {
   'step.err.noPicture': 'A imagem desta etapa não está mais guardada.',
   'step.err.noText': 'O Não deste cartão não aceita texto. Pressione o Não e depois diga ao bot na conversa dele.',
   'step.err.stale': 'A página mudou depois do Sim, então nada foi pressionado.',
+  'step.err.handsAppNotAllowed': 'Este app do Mac não é mais permitido no Nunchiro Hands, então nada foi concedido.',
+  'step.err.handsAppDenied': 'O Nunchiro Hands recusou esta ação agora; verifique o atalho de parada e a permissão temporária.',
 };

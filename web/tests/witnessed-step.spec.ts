@@ -343,47 +343,64 @@ test('step_card_held_yes_is_300_ms_and_stops_on_cancel_or_blur', async ({ app })
 
 test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) => {
   const hStep = owner('hs1', {
-    type: 'step', space: 'hands:com.apple.TextEdit', verb: { verb: 'click', index: 2 }, label: 'Send', url: 'com.apple.TextEdit',
-    fields: [{ label: 'Window', value: 'Draft.txt' }, { label: 'Control', value: 'Send (AXButton)' }],
+    type: 'step', space: 'sess-hands', verb: { verb: 'snapshot', full: false, tree: false }, label: 'Send', url: 'Draft.txt',
+    fields: [
+      { label: 'Window', value: 'Draft.txt' },
+      { label: 'Control', value: 'Send (AXButton)' },
+      { label: 'To', value: 'mina@example.com' },
+    ],
     shot: '', state: 'ef'.repeat(32),
     hands: {
-      bundle_id: 'com.apple.TextEdit', team_id: 'APPLE_PLATFORM', app_name: 'TextEdit',
-      verb_summary: 'press “Send”', window_title: 'Draft.txt', element_role: 'AXButton',
-      element_label: 'Send', witness_hash: 'aa'.repeat(32),
+      bundle_id: 'com.apple.TextEdit', team_id: 'APPLE', app_name: 'TextEdit',
+      window_title: 'Draft.txt', snapshot_id: 'snap-1',
+      verb: { verb: 'press', index: 2 },
+      verb_summary: 'press “Send” [2]',
+      role: 'AXButton', identifier: 'send-btn', frame_hash: 'aaaa1111',
     },
-  }, 'let the bot press "Send" in TextEdit', 'mail');
+  }, 'let the bot press “Send” [2] in TextEdit (com.apple.TextEdit)', 'tool');
   const hLease = owner('hl1', {
-    type: 'lease', space: 'hands:com.apple.Notes', host: 'com.apple.Notes', note: 'organizing meeting notes',
-    hands: { bundle_id: 'com.apple.Notes', team_id: 'APPLE_PLATFORM' },
-  }, 'let the bot act in com.apple.Notes for up to 10 minutes and at most 20 non-commit actions (sending, posting, deleting, quitting and paying still ask or hand off to you)');
+    type: 'lease', space: 'sess-hands', host: 'com.apple.Notes', note: 'organizing meeting notes',
+    hands: { bundle_id: 'com.apple.Notes', team_id: 'APPLE' },
+  }, 'act in com.apple.Notes for up to 10 minutes and at most 20 non-commit actions, without sending, posting, deleting or paying (every commit still asks you; payments always hand off); ends when revoked or closed');
   const hPay = owner('hp1', {
-    type: 'handoff', space: 'hands:com.example.Shop', reason: 'pay', label: 'Pay $49.99', host: 'Shop',
+    type: 'handoff', space: 'sess-hands', reason: 'pay', label: 'Pay $49.99', host: 'Shop (com.example.Shop)',
     hands: { bundle_id: 'com.example.Shop', team_id: 'TEAM123456', app_name: 'Shop' },
   }, 'pay by hand', 'web');
   const st = await wire(app, [hStep, hLease, hPay]);
   await openWindow(app);
   await icon(app, 'right', 'Decisions').click();
 
-  const step = app.locator('[data-step="hands:com.apple.TextEdit"]');
-  await expect(step).toContainText('Step · press “Send”');
+  const step = app.locator('[data-step="sess-hands"]');
+  await expect(step).toContainText('Step · press “Send” [2]');
   await expect(step.locator('.sc-seen')).toContainText('App: TextEdit (com.apple.TextEdit)');
-  await expect(step.locator('.sc-seen')).toContainText('Draft.txt');
-  await expect(step).toContainText('after reading: mail');
+  await expect(step.locator('.sc-fields')).toHaveAttribute('aria-label', 'Fields in this window');
+  await expect(step.locator('.sc-fields')).toContainText('Draft.txt');
+  await expect(step.locator('.sc-fields')).toContainText('mina@example.com');
+  await expect(step.locator('.sc-fields dt', { hasText: /^App$/ })).toHaveCount(0);
+  await expect(step).toContainText('after reading: a tool');
   const hold = step.locator('[data-act="hold-yes"]');
   await expect(hold).toBeEnabled();
+  // Window blur (e.g. Cmd+Tab mid-hold on WebKit) cancels the hold cleanly.
+  await hold.hover();
+  await app.mouse.down();
+  await app.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await app.waitForTimeout(500);
+  await app.mouse.up();
+  expect(st.answers).toEqual([]);
+  // Completing the hold sends allow_once + confirmed.
   await hold.hover();
   await app.mouse.down();
   await expect.poll(() => st.answers.length, { timeout: 4000 }).toBe(1);
   await app.mouse.up();
   expect(st.answers[0]).toMatchObject({ item: 'hs1', answer: { type: 'allow_once' }, confirmed: true });
 
-  const lease = app.locator('[data-lease="hands:com.apple.Notes"]');
+  const lease = app.locator('[data-lease="sess-hands"]');
   await expect(lease).toContainText('Lease · com.apple.Notes');
   await expect(lease.locator('[data-act="yes"]')).toHaveText('Allow for 10 minutes');
   await expect(lease.locator('.sc-bot')).toHaveText('The bot says: organizing meeting notes');
 
   const pay = app.locator('[data-handoff="pay"][data-hands="com.example.Shop"]');
-  await expect(pay).toContainText('Pay by hand · Shop');
+  await expect(pay).toContainText('Pay by hand · Shop (com.example.Shop)');
   await expect(pay).toContainText('Handle payment yourself in the app.');
   await expect(pay).toContainText('after reading: web');
   await expect(pay.getByRole('button')).toHaveText(['Close']);

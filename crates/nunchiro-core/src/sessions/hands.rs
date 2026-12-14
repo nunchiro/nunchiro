@@ -6,6 +6,70 @@ use crate::browser::step::{PAY_NO_YES, STEP_EXPIRE_MS, STEP_NO_TEXT};
 use crate::queue::{Answer, OwnerAsk};
 use std::path::Path;
 
+fn approve_hands_lease(
+    home: &Path,
+    space: &str,
+    target: &crate::hands::step::HandsLeaseTarget,
+    now: u64,
+) -> Result<(String, String), String> {
+    let (permit, _) = crate::hands::verbs::mint_target_permit(home, &target.bundle_id)?;
+    if permit.team_id() != target.team_id {
+        return Err(nunchiro_wire::HandsRefusalCode::AppNotAllowed
+            .format("app team_id changed while Lease card was open; lease refused fail-closed"));
+    }
+    drop(permit);
+    let lease = crate::hands::lease::for_home(home).grant(
+        space,
+        &target.bundle_id,
+        &target.team_id,
+        now,
+    )?;
+    let sentence = crate::hands::lease::lease_sentence(target);
+    Ok((
+        space.to_string(),
+        format!(
+            "The owner gave you a Hands lease ({}) for {}: {sentence}.",
+            lease.lease_id,
+            target.display_name()
+        ),
+    ))
+}
+
+fn approve_hands_step(
+    home: &Path,
+    space: &str,
+    state: &str,
+    witness: &crate::hands::step::HandsStepWitness,
+    now: u64,
+) -> Result<(String, String), String> {
+    let (permit, _) = crate::hands::verbs::mint_target_permit(home, &witness.bundle_id)?;
+    if permit.team_id() != witness.team_id {
+        return Err(nunchiro_wire::HandsRefusalCode::AppNotAllowed.format(
+            "app team_id changed while Step card was open; step approval refused fail-closed",
+        ));
+    }
+    drop(permit);
+    crate::hands::lease::for_home(home).check_kill_switch_ready()?;
+    crate::hands::step::approve_step(
+        home,
+        space,
+        &witness.bundle_id,
+        &witness.team_id,
+        witness.snapshot_id.as_deref(),
+        &witness.verb,
+        state,
+        now,
+    );
+    Ok((
+        space.to_string(),
+        format!(
+            "The owner said yes to your Hands Step ({}) in {}. Run that same verb again once now while the UI is unchanged (else ref_stale; take a fresh snapshot and ask again).",
+            witness.verb_summary,
+            witness.display_app()
+        ),
+    ))
+}
+
 fn apply_hands_answer(
     home: &Path,
     ask: &OwnerAsk,
@@ -20,30 +84,7 @@ fn apply_hands_answer(
                 ..
             },
             true,
-        ) => {
-            let (permit, _) = crate::hands::verbs::mint_target_permit(home, &target.bundle_id)?;
-            if permit.team_id() != target.team_id {
-                return Err(nunchiro_wire::HandsRefusalCode::AppNotAllowed.format(
-                    "app team_id changed while Lease card was open; lease refused fail-closed",
-                ));
-            }
-            drop(permit);
-            let lease = crate::hands::lease::for_home(home).grant(
-                space,
-                &target.bundle_id,
-                &target.team_id,
-                now,
-            )?;
-            let sentence = crate::hands::lease::lease_sentence(target);
-            Ok(Some((
-                space.clone(),
-                format!(
-                    "The owner gave you a Hands lease ({}) for {}: {sentence}.",
-                    lease.lease_id,
-                    target.display_name()
-                ),
-            )))
-        }
+        ) => approve_hands_lease(home, space, target, now).map(Some),
         (
             OwnerAsk::Lease {
                 space,
@@ -66,34 +107,7 @@ fn apply_hands_answer(
                 ..
             },
             true,
-        ) => {
-            let (permit, _) = crate::hands::verbs::mint_target_permit(home, &witness.bundle_id)?;
-            if permit.team_id() != witness.team_id {
-                return Err(nunchiro_wire::HandsRefusalCode::AppNotAllowed.format(
-                    "app team_id changed while Step card was open; step approval refused fail-closed",
-                ));
-            }
-            drop(permit);
-            crate::hands::lease::for_home(home).check_kill_switch_ready()?;
-            crate::hands::step::approve_step(
-                home,
-                space,
-                &witness.bundle_id,
-                &witness.team_id,
-                witness.snapshot_id.as_deref(),
-                &witness.verb,
-                state,
-                now,
-            );
-            Ok(Some((
-                space.clone(),
-                format!(
-                    "The owner said yes to your Hands Step ({}) in {}. Run that same verb again once now while the UI is unchanged (else ref_stale; take a fresh snapshot and ask again).",
-                    witness.verb_summary,
-                    witness.display_app()
-                ),
-            )))
-        }
+        ) => approve_hands_step(home, space, state, witness, now).map(Some),
         (
             OwnerAsk::Step {
                 space,
@@ -127,6 +141,55 @@ fn apply_hands_answer(
     }
 }
 
+fn hands_card_target(ask: &OwnerAsk) -> Option<(&str, &str, String)> {
+    match ask {
+        OwnerAsk::Lease {
+            space,
+            hands: Some(t),
+            ..
+        }
+        | OwnerAsk::Handoff {
+            space,
+            hands: Some(t),
+            ..
+        } => Some((space.as_str(), t.bundle_id.as_str(), t.display_name())),
+        OwnerAsk::Step {
+            space,
+            hands: Some(w),
+            ..
+        } => Some((space.as_str(), w.bundle_id.as_str(), w.display_app())),
+        _ => None,
+    }
+}
+
+/// Immediately retires all pending Hands cards targeting `bundle_id` (e.g., on `AppRevoke`)
+/// and wakes each waiting seat so revoked cards never stay stuck in `Needs you`.
+pub(crate) fn retire_bundle_cards(sessions: &mut Sessions, bundle_id: &str) {
+    let needle = bundle_id.trim();
+    if needle.is_empty() {
+        return;
+    }
+    let matching: Vec<(String, String, String)> = sessions
+        .queue
+        .owner_items()
+        .into_iter()
+        .filter_map(|item| {
+            let ask = item.owner.as_ref()?;
+            let (space, bid, app) = hands_card_target(ask)?;
+            bid.eq_ignore_ascii_case(needle)
+                .then(|| (item.id, space.to_string(), app))
+        })
+        .collect();
+    for (card_id, space, app) in matching {
+        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+            let _ = sessions.memory_line(
+                &space,
+                format!("Access to {app} was revoked, so your pending Hands request was closed."),
+            );
+        }
+    }
+}
+
 /// Applies the owner's Mac-only answer to a Hands `Lease`, `Step`, or `Pay` `Handoff` card,
 /// waking the waiting seat with the outcome. Returns `Ok(None)` for non-Hands cards.
 pub(crate) fn answer_hands_card(
@@ -155,9 +218,29 @@ pub(crate) fn answer_hands_card(
         return Err(PAY_NO_YES.into());
     }
     let home = sessions.home().to_path_buf();
-    let Some((space, said)) = apply_hands_answer(&home, ask, yes, now)? else {
-        return Ok(None);
+    let outcome = match apply_hands_answer(&home, ask, yes, now) {
+        Ok(Some(v)) => v,
+        Ok(None) => return Ok(None),
+        Err(err) => {
+            // If the app was revoked or its team_id changed while the card was open, retire the
+            // card immediately so it never stays stuck in Needs you.
+            if nunchiro_wire::HandsRefusalCode::parse(&err)
+                == Some(nunchiro_wire::HandsRefusalCode::AppNotAllowed)
+                && let Some((space, _, app)) = hands_card_target(ask)
+            {
+                let space = space.to_string();
+                let _ = sessions.queue.answer_owner(|i| i.id == id);
+                let _ = sessions.memory_line(
+                    &space,
+                    format!(
+                        "Access to {app} is no longer allowed, so your pending Hands request was closed."
+                    ),
+                );
+            }
+            return Err(err);
+        }
     };
+    let (space, said) = outcome;
     sessions.queue.answer_owner(|i| i.id == id)?;
     if let Err(e) = sessions.memory_line(&space, said) {
         eprintln!("hands step: the seat did not hear the answer: {e}");

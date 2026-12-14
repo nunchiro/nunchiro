@@ -138,6 +138,11 @@ struct HelperVerbOpts<'a> {
     snapshot_id: Option<&'a str>,
     precheck: bool,
     expected_witness_hash: Option<&'a str>,
+    min_protocol: u32,
+}
+
+fn is_valid_witness_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn run_helper_verb(
@@ -166,7 +171,12 @@ fn run_helper_verb(
     }
     drop(permit);
     stage::ensure_helper_running(home);
-    broker::for_home(home).run("hands_verb", payload, broker::BRIDGE_WAIT)
+    broker::for_home(home).run_with_min_protocol(
+        "hands_verb",
+        payload,
+        opts.min_protocol,
+        broker::BRIDGE_WAIT,
+    )
 }
 
 fn dispatch_targeted_verb(
@@ -199,26 +209,100 @@ fn control_facts<'a>(
     witness: &'a step::LiveElementWitness,
     menu_refs: &'a [&'a str],
 ) -> HandsControlFacts<'a> {
-    let (kind, option) = match verb {
-        HandVerb::Press { .. } => (HandsVerbKind::Press, None),
-        HandVerb::SetValue { .. } => (HandsVerbKind::SetValue, None),
-        HandVerb::Select { option, .. } => (HandsVerbKind::Select, Some(option.as_str())),
-        HandVerb::Menu { .. } => (HandsVerbKind::Menu, None),
-        HandVerb::Scroll { .. } => (HandsVerbKind::Scroll, None),
-        _ => (HandsVerbKind::Press, None),
+    let (kind, value_text, option) = match verb {
+        HandVerb::Press { .. } => (HandsVerbKind::Press, None, None),
+        HandVerb::SetValue { text, .. } => (HandsVerbKind::SetValue, Some(text.as_str()), None),
+        HandVerb::Select { option, .. } => (HandsVerbKind::Select, None, Some(option.as_str())),
+        HandVerb::Menu { .. } => (HandsVerbKind::Menu, None, None),
+        HandVerb::Scroll { .. } => (HandsVerbKind::Scroll, None, None),
+        _ => (HandsVerbKind::Press, None, None),
+    };
+    let option_attrs = [
+        witness.option_title.as_str(),
+        witness.option_label.as_str(),
+        witness.option_description.as_str(),
+        witness.option_identifier.as_str(),
+    ];
+    let option_pay = option_attrs
+        .into_iter()
+        .any(nunchiro_safety::step::has_pay_signal);
+    let description = if nunchiro_safety::step::has_commit_signal(&witness.description) {
+        witness.description.as_str()
+    } else {
+        option_attrs
+            .into_iter()
+            .find(|s| nunchiro_safety::step::has_commit_signal(s))
+            .unwrap_or(witness.description.as_str())
     };
     HandsControlFacts {
         verb: kind,
         role: &witness.role,
         title: &witness.title,
         label: &witness.label,
-        description: &witness.description,
+        description,
         identifier: &witness.identifier,
         window_title: &witness.window_title,
         is_default_button: witness.is_default_button,
+        pay_context: witness.pay_context || option_pay,
+        value_text,
         option,
         menu_path: menu_refs,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_witnessed_verb(
+    home: &Path,
+    caller: &HandsCaller,
+    session_id: &str,
+    verified_bundle: &str,
+    verified_team: &str,
+    snapshot_id: Option<&str>,
+    verb: &HandVerb,
+    witness: &step::LiveElementWitness,
+    approved: bool,
+) -> Result<HandsReply, String> {
+    let expected_hash = witness
+        .helper_witness_hash
+        .as_deref()
+        .filter(|h| is_valid_witness_hash(h))
+        .ok_or_else(|| {
+            HandsRefusalCode::EffectBlocked.format(
+                "helper precheck witness_hash missing or invalid; mutating verb refused fail-closed",
+            )
+        })?;
+    let exec_now = crate::queue::now_ms();
+    let leases = lease::for_home(home);
+    let (exec_permit, exec_allow_browser) = mint_target_permit(home, verified_bundle)?;
+    if exec_permit.team_id() != verified_team {
+        return Err(HandsRefusalCode::AppNotAllowed
+            .format("app team_id changed between precheck and execution; refused fail-closed"));
+    }
+    if !approved {
+        leases.consume_op(session_id, verified_bundle, verified_team, exec_now)?;
+    } else {
+        // Approved single-use Step within STEP_SPEND_MS executes with live permit +
+        // kill-switch ready even if the 10-min non-commit lease or 20-op budget elapsed
+        // while waiting on the owner's Yes.
+        leases.check_kill_switch_ready()?;
+    }
+    let data = run_helper_verb(
+        home,
+        caller,
+        exec_permit,
+        exec_allow_browser,
+        verb,
+        HelperVerbOpts {
+            snapshot_id,
+            precheck: false,
+            expected_witness_hash: Some(expected_hash),
+            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+        },
+    )?;
+    Ok(HandsReply::VerbResult {
+        verb: verb.verb_name().to_string(),
+        data,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -295,32 +379,17 @@ fn apply_step_decision(
                 "detail": detail,
             }),
         }),
-        StepDecision::Press(_) => {
-            let exec_now = crate::queue::now_ms();
-            let leases = lease::for_home(home);
-            let (exec_permit, exec_allow_browser) = mint_target_permit(home, verified_bundle)?;
-            if !approved {
-                leases.consume_op(session_id, verified_bundle, verified_team, exec_now)?;
-            } else {
-                leases.check_active(session_id, verified_bundle, verified_team, exec_now)?;
-            }
-            let data = run_helper_verb(
-                home,
-                caller,
-                exec_permit,
-                exec_allow_browser,
-                verb,
-                HelperVerbOpts {
-                    snapshot_id: snapshot_id.as_deref(),
-                    precheck: false,
-                    expected_witness_hash: witness.helper_witness_hash.as_deref(),
-                },
-            )?;
-            Ok(HandsReply::VerbResult {
-                verb: verb.verb_name().to_string(),
-                data,
-            })
-        }
+        StepDecision::Press(_) => execute_witnessed_verb(
+            home,
+            caller,
+            session_id,
+            verified_bundle,
+            verified_team,
+            snapshot_id.as_deref(),
+            verb,
+            witness,
+            approved,
+        ),
     }
 }
 
@@ -338,9 +407,10 @@ fn dispatch_agent_mutating_verb(
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
     let leases = lease::for_home(home);
-    leases.check_active(session_id, &verified_bundle, &verified_team, now_ms)?;
+    leases.check_kill_switch_ready()?;
 
     if matches!(verb, HandVerb::Scroll { .. }) {
+        step::invalidate_for(home, session_id, &verified_bundle);
         leases.consume_op(session_id, &verified_bundle, &verified_team, now_ms)?;
         let data = run_helper_verb(
             home,
@@ -359,7 +429,23 @@ fn dispatch_agent_mutating_verb(
         });
     }
 
-    // Phase 1: read-only helper pre-check BEFORE any mutating verb runs (never execute first).
+    // Consume any matching single-use Step approval AND invalidate all other unspent approvals for
+    // (session_id, verified_bundle) on any intervening mutating verb.
+    let approved_state = step::take_approval(
+        home,
+        session_id,
+        &verified_bundle,
+        &verified_team,
+        snapshot_id.as_deref(),
+        verb,
+        now_ms,
+    );
+    if approved_state.is_none() {
+        leases.check_active(session_id, &verified_bundle, &verified_team, now_ms)?;
+    }
+
+    // Phase 1: read-only helper pre-check BEFORE any mutating verb runs (never execute first),
+    // requiring helper protocol >= HANDS_PROTOCOL_VERSION so older helpers never receive precheck.
     let inspect = run_helper_verb(
         home,
         caller,
@@ -370,6 +456,7 @@ fn dispatch_agent_mutating_verb(
             snapshot_id: snapshot_id.as_deref(),
             precheck: true,
             expected_witness_hash: None,
+            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
         },
     )?;
     if inspect.get("handoff").and_then(Value::as_bool) == Some(true) {
@@ -378,8 +465,21 @@ fn dispatch_agent_mutating_verb(
             data: inspect,
         });
     }
+    if inspect.get("inspect").and_then(Value::as_bool) != Some(true) {
+        return Err(HandsRefusalCode::EffectBlocked
+            .format("helper precheck reply did not confirm inspect=true; refused fail-closed"));
+    }
 
     let witness = step::LiveElementWitness::from_helper_json(&inspect);
+    if !witness
+        .helper_witness_hash
+        .as_deref()
+        .is_some_and(is_valid_witness_hash)
+    {
+        return Err(HandsRefusalCode::EffectBlocked.format(
+            "helper precheck reply missing valid 64-hex witness_hash; refused fail-closed",
+        ));
+    }
     let state_hash = step::witness_state_hash(
         &verified_bundle,
         &verified_team,
@@ -392,15 +492,6 @@ fn dispatch_agent_mutating_verb(
         _ => Vec::new(),
     };
     let facts = control_facts(verb, &witness, &menu_refs);
-    let approved_state = step::take_approval(
-        home,
-        session_id,
-        &verified_bundle,
-        &verified_team,
-        snapshot_id.as_deref(),
-        verb,
-        crate::queue::now_ms(),
-    );
     let decision = decide_hands_step(&facts, &state_hash, approved_state.as_deref());
     apply_step_decision(
         home,
@@ -457,6 +548,15 @@ pub fn handle_verb(
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     check_hands_caller(caller)?;
+    if !matches!(verb, HandVerb::Handoff { .. })
+        && let Some(sid) = caller.session_id.as_deref()
+    {
+        crate::team::mark_outside(home, sid, crate::team::Source::Tool).map_err(|e| {
+            HandsRefusalCode::EffectBlocked.format(&format!(
+                "the seat's Hands read was not marked, so nothing ran: {e}"
+            ))
+        })?;
+    }
     match &verb {
         HandVerb::Handoff { reason } => Ok(HandsReply::VerbResult {
             verb: verb.verb_name().to_string(),
@@ -529,7 +629,14 @@ pub fn handle_verb(
             let bundle_id = require_target(target.as_deref())?;
             dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
         }
-        HandVerb::Snapshot { .. } | HandVerb::Scroll { .. } => {
+        HandVerb::Snapshot { .. } => {
+            let bundle_id = require_target(target.as_deref())?;
+            if let Some(sid) = caller.session_id.as_deref() {
+                step::invalidate_for(home, sid, bundle_id);
+            }
+            dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
+        }
+        HandVerb::Scroll { .. } => {
             let bundle_id = require_target(target.as_deref())?;
             dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
         }

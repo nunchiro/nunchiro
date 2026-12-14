@@ -210,7 +210,8 @@ fn whole_text_words_outside(text: &str) -> Option<Source> {
         .filter(|w| !w.is_empty())
         .map(|w| w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase())
         .collect();
-    let (mut seen_browser, mut seen_git_fetch) = (false, false);
+    let (mut seen_browser, mut seen_hands, mut seen_git_fetch) = (false, false, false);
+    let mut found: Option<Source> = None;
     for w in words.iter().rev() {
         if matches!(w.as_str(), "curl" | "wget" | "gh")
             || (w == "nunchiro" && seen_browser)
@@ -218,8 +219,14 @@ fn whole_text_words_outside(text: &str) -> Option<Source> {
         {
             return Some(Source::Web);
         }
+        if w == "nunchiro" && seen_hands {
+            found = found.max(Some(Source::Tool));
+        }
         if w == "browser" {
             seen_browser = true;
+        }
+        if w == "hands" {
+            seen_hands = true;
         }
         if matches!(
             w.as_str(),
@@ -228,7 +235,7 @@ fn whole_text_words_outside(text: &str) -> Option<Source> {
             seen_git_fetch = true;
         }
     }
-    None
+    found
 }
 
 /// Whole-text fallback scan used whenever shell tokenization fails or a dynamic wrapper (`xargs`, `eval`,
@@ -792,12 +799,21 @@ fn nunchiro_outside(args: &[String]) -> Option<Source> {
             continue;
         }
         if a.starts_with('-') {
-            let risky = args[i + 1..]
+            let web = args[i + 1..]
                 .iter()
                 .any(|x| x.eq_ignore_ascii_case("browser") || has_shell_glob(x));
-            return risky.then_some(Source::Web);
+            if web {
+                return Some(Source::Web);
+            }
+            let hands = args[i + 1..]
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case("hands"));
+            return hands.then_some(Source::Tool);
         }
-        return a.eq_ignore_ascii_case("browser").then_some(Source::Web);
+        if a.eq_ignore_ascii_case("browser") {
+            return Some(Source::Web);
+        }
+        return a.eq_ignore_ascii_case("hands").then_some(Source::Tool);
     }
     None
 }

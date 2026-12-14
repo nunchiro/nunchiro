@@ -70,6 +70,7 @@ export type HandsReq =
       readonly op: 'hands_next';
       readonly helper_version?: string | null;
       readonly granted_apps: readonly string[];
+      readonly protocol_version?: number | null;
     }}
   | {{
       readonly op: 'hands_done';
@@ -261,6 +262,7 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReq::HelperNext {
             helper_version: Some("0.1.0".into()),
             granted_apps: vec!["com.apple.Notes".into()],
+            protocol_version: Some(HANDS_PROTOCOL_VERSION),
         },
         HandsReq::HelperDone {
             id: 7,
@@ -718,6 +720,7 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             HandsReq::HelperNext {
                 helper_version: None,
                 granted_apps: vec![],
+                protocol_version: None,
             },
         ),
         (
@@ -866,6 +869,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         HandsReq::HelperNext {
             helper_version: None,
             granted_apps: vec![],
+            protocol_version: None,
         },
         HandsReq::HelperDone {
             id: 1,
@@ -904,6 +908,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         HandsReq::HelperNext {
             helper_version: None,
             granted_apps: vec![],
+            protocol_version: None,
         }
         .access()
         .owner,

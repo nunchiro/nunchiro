@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
+import type { Key } from '../i18n';
 import type { Answer } from '../queue/answer';
 import { age } from '../tree';
 import type { OnAnswer, T } from '../tree/DecisionLine';
@@ -58,6 +59,11 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
     setOn(false);
   };
   useEffect(() => stop, []);
+  useEffect(() => {
+    if (!on) return;
+    window.addEventListener('blur', stop);
+    return () => window.removeEventListener('blur', stop);
+  }, [on]);
   const key = (e: KeyboardEvent, down: boolean) => {
     if (e.key !== ' ') return;
     e.preventDefault();
@@ -112,6 +118,14 @@ function Shot({ core, sha, t, onShown }: { core: CoreClient; sha: string; t: T; 
   return url ? <img className="sc-shot" src={url} alt={t('step.shotAlt')} onLoad={onShown} onError={() => setFailed(true)} /> : null;
 }
 
+const HANDS_FIELD_LABELS: Record<string, Key> = {
+  Window: 'step.field.window',
+  Control: 'step.field.control',
+  Option: 'step.field.option',
+  Menu: 'step.field.menu',
+  Value: 'step.field.value',
+};
+
 export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   const hands = d.owner?.type === 'step' ? d.owner.hands : undefined;
@@ -142,13 +156,16 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
         {hasShot && <Shot core={core} sha={shot} t={t} onShown={() => setShown(true)} />}
         <p className="sc-url">{hands ? t('step.app', { app: appDisplay }) : t('step.page', { url: plain(url) })}</p>
         {fields.length > 0 && (
-          <dl className="sc-fields" aria-label={t('step.fields')}>
-            {fields.map((f, i) => (
-              <div key={i}>
-                <dt>{plain(f.label)}</dt>
-                <dd>{plain(f.value)}</dd>
-              </div>
-            ))}
+          <dl className="sc-fields" aria-label={hands ? t('step.fieldsHands') : t('step.fields')}>
+            {fields.map((f, i) => {
+              const labelKey = hands ? HANDS_FIELD_LABELS[f.label] : undefined;
+              return (
+                <div key={i}>
+                  <dt>{labelKey ? t(labelKey) : plain(f.label)}</dt>
+                  <dd>{plain(f.value)}</dd>
+                </div>
+              );
+            })}
           </dl>
         )}
       </section>

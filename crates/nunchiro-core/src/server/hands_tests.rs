@@ -89,6 +89,7 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
     let next = authorize_verified_helper_request(HandsReq::HelperNext {
         helper_version: Some("0.1.0".into()),
         granted_apps: vec![],
+        protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
     })
     .expect("HelperNext must be authorized for CallerClass::Hands");
     assert_eq!(next.caller(), nunchiro_safety::CallerClass::Hands);

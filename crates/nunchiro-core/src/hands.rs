@@ -93,6 +93,8 @@ pub trait OutboxBridge {
     fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String>;
     /// Raises a Hands `OwnerAsk::{Lease, Step, Handoff}` card in the owner queue and returns its id.
     fn ask_hands_card(&self, ask: crate::queue::OwnerAsk) -> Result<String, String>;
+    /// Retires any open Hands owner cards targeting `bundle_id` (called on `AppRevoke`).
+    fn retire_hands_cards_for_bundle(&self, _bundle_id: &str) {}
 }
 
 /// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
@@ -600,6 +602,11 @@ fn handle_lease_request(
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     verbs::check_hands_caller(caller)?;
+    let Some(session_id) = caller.session_id.as_deref() else {
+        return Err(HandsRefusalCode::UnsupportedOp.format(
+            "hands_lease_request must be called from an agent session; the owner does not need a lease",
+        ));
+    };
     // Fail-closed kill-switch seam check before raising any lease request.
     lease::for_home(home).check_kill_switch_ready()?;
     let (permit, _) = verbs::mint_target_permit(home, &bundle_id)?;
@@ -607,7 +614,7 @@ fn handle_lease_request(
     let verified_team = permit.team_id().to_string();
     drop(permit);
     let card = step::build_lease_card(
-        caller.caller_key(),
+        session_id,
         &verified_bundle,
         &verified_team,
         None,
@@ -661,6 +668,7 @@ fn handle_verb_or_allowlist(
             })?;
             lease::for_home(home).revoke_bundle(&bundle_id);
             step::revoke_bundle(home, &bundle_id);
+            outbox.retire_hands_cards_for_bundle(&bundle_id);
             Ok(HandsReply::Ack)
         }
         HandsReq::AppAllowlist => {
@@ -689,9 +697,13 @@ fn handle_verb_or_allowlist(
         }
         HandsReq::LeaseRevoke { lease_id } => {
             check_owner_not_under_holder(caller)?;
-            lease::for_home(home).revoke(lease_id.as_deref());
+            let revoked = lease::for_home(home).revoke(lease_id.as_deref());
             if lease_id.is_none() {
                 step::revoke_all(home);
+            } else {
+                for (sid, bid) in revoked {
+                    step::invalidate_for(home, &sid, &bid);
+                }
             }
             Ok(HandsReply::Ack)
         }
@@ -816,10 +828,16 @@ pub fn handle_request(
         HandsReq::HelperNext {
             helper_version,
             granted_apps,
+            protocol_version,
         } => {
             check_verified_helper(caller)?;
             let job = broker::for_home(home)
-                .next(helper_version, granted_apps, broker::POLL_WAIT)
+                .next_with_protocol(
+                    helper_version,
+                    granted_apps,
+                    protocol_version,
+                    broker::POLL_WAIT,
+                )
                 .and_then(|j| serde_json::to_value(j).ok());
             Ok(HandsReply::HelperJob { job })
         }

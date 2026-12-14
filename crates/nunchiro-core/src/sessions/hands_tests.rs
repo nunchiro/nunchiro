@@ -56,6 +56,11 @@ impl OutboxBridge for LiveQueueBridge {
             .queue
             .ask_owner(&self.caller_key, ask)
     }
+    fn retire_hands_cards_for_bundle(&self, bundle_id: &str) {
+        if let Ok(mut reg) = self.sessions.lock() {
+            retire_bundle_cards(&mut reg, bundle_id);
+        }
+    }
 }
 
 fn owner_caller() -> HandsCaller {
@@ -97,6 +102,12 @@ fn allow_apps(home: &Path) {
         Ok(())
     })
     .unwrap();
+    // Explicit test-only arming of the kill-switch seam (production default is fail-closed `false`).
+    lease::for_home(home).set_kill_switch_ready(true);
+}
+
+fn hex_hash(ch: char) -> String {
+    std::iter::repeat_n(ch, 64).collect()
 }
 
 #[test]
@@ -365,12 +376,19 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
 
     let b = broker::for_home(&home.0);
     let b_helper = b.clone();
+    let w_safe = hex_hash('1');
+    let w_send = hex_hash('2');
+    let w_drifted = hex_hash('3');
+    let w_sel = hex_hash('4');
+    let w_menu = hex_hash('5');
+    let w_pay = hex_hash('6');
     let helper = std::thread::spawn(move || {
         let next_job = || {
             b_helper
-                .next(
+                .next_with_protocol(
                     Some("0.1.0".into()),
                     vec!["accessibility".into()],
+                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
                     Duration::from_secs(5),
                 )
                 .expect("expected hands_verb job")
@@ -386,13 +404,13 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Draft.txt",
                     "role": "AXButton", "title": "Show more", "label": "Show more",
                     "description": "", "identifier": "more-btn", "frame_hash": "aaaa1111",
-                    "is_default_button": false, "witness_hash": "w-safe-1"
+                    "is_default_button": false, "witness_hash": w_safe
                 })),
             )
             .unwrap();
         let j2 = next_job();
         assert!(j2.args.get("precheck").is_none());
-        assert_eq!(j2.args["expected_witness_hash"], json!("w-safe-1"));
+        assert_eq!(j2.args["expected_witness_hash"], json!(w_safe));
         b_helper
             .done(j2.id, Ok(json!({"ok": true, "index": 1})))
             .unwrap();
@@ -407,7 +425,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "bbbb2222",
-                    "is_default_button": false, "witness_hash": "w-send-1"
+                    "is_default_button": false, "witness_hash": w_send
                 })),
             )
             .unwrap();
@@ -422,13 +440,13 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "bbbb2222",
-                    "is_default_button": false, "witness_hash": "w-send-1"
+                    "is_default_button": false, "witness_hash": w_send
                 })),
             )
             .unwrap();
         let j5 = next_job();
         assert!(j5.args.get("precheck").is_none());
-        assert_eq!(j5.args["expected_witness_hash"], json!("w-send-1"));
+        assert_eq!(j5.args["expected_witness_hash"], json!(w_send));
         b_helper
             .done(j5.id, Ok(json!({"ok": true, "index": 2})))
             .unwrap();
@@ -443,7 +461,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "bbbb2222",
-                    "is_default_button": false, "witness_hash": "w-send-1"
+                    "is_default_button": false, "witness_hash": w_send
                 })),
             )
             .unwrap();
@@ -458,7 +476,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "DRIFTED99",
-                    "is_default_button": false, "witness_hash": "w-send-drifted"
+                    "is_default_button": false, "witness_hash": w_drifted
                 })),
             )
             .unwrap();
@@ -473,7 +491,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Docs",
                     "role": "AXPopUpButton", "title": "Action", "label": "Action",
                     "description": "", "identifier": "act-sel", "frame_hash": "cccc3333",
-                    "is_default_button": false, "witness_hash": "w-sel-1"
+                    "is_default_button": false, "witness_hash": w_sel
                 })),
             )
             .unwrap();
@@ -488,7 +506,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Docs",
                     "role": "AXMenuItem", "title": "Export…", "label": "Export…",
                     "description": "", "identifier": "export-menu", "frame_hash": "none",
-                    "is_default_button": false, "witness_hash": "w-menu-1"
+                    "is_default_button": false, "witness_hash": w_menu
                 })),
             )
             .unwrap();
@@ -503,7 +521,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Store",
                     "role": "AXButton", "title": "Buy Now $49.99", "label": "Buy Now $49.99",
                     "description": "", "identifier": "buy-btn", "frame_hash": "dddd4444",
-                    "is_default_button": false, "witness_hash": "w-pay-1"
+                    "is_default_button": false, "witness_hash": w_pay
                 })),
             )
             .unwrap();
@@ -897,4 +915,1054 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
             .list(Some("sess-fc"), crate::queue::now_ms())
             .is_empty()
     );
+    // Card was also retired from Needs you on AppNotAllowed so it never sticks.
+    assert!(core.queue.owner_items().is_empty());
+}
+
+#[test]
+fn fresh_lease_manager_defaults_kill_switch_ready_false_fail_closed() {
+    let mgr = lease::LeaseManager::default();
+    assert!(!mgr.is_kill_switch_ready());
+    let now_mono = Instant::now();
+    let now_ms = 1_700_000_000_000u64;
+    assert_eq!(
+        HandsRefusalCode::parse(
+            &mgr.grant_at("sess-1", "com.apple.TextEdit", "APPLE", now_mono, now_ms)
+                .unwrap_err()
+        ),
+        Some(HandsRefusalCode::AppDenied)
+    );
+    assert_eq!(
+        HandsRefusalCode::parse(
+            &mgr.check_active_at("sess-1", "com.apple.TextEdit", "APPLE", now_mono, now_ms)
+                .unwrap_err()
+        ),
+        Some(HandsRefusalCode::AppDenied)
+    );
+    assert_eq!(
+        HandsRefusalCode::parse(
+            &mgr.consume_op_at("sess-1", "com.apple.TextEdit", "APPLE", now_mono, now_ms)
+                .unwrap_err()
+        ),
+        Some(HandsRefusalCode::AppDenied)
+    );
+
+    // Also verify a fresh home's LeaseRequest fails closed before arming kill-switch.
+    let home = TempHome::new("fresh-ks-false");
+    AllowlistStore::with_lock(&home.0, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)?;
+        Ok(())
+    })
+    .unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-1".into(),
+    };
+    let err = hands::handle_request(
+        &home.0,
+        &agent_caller("sess-1", true),
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: None,
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::AppDenied)
+    );
+}
+
+#[test]
+fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
+    let home = TempHome::new("intervening-invalidate");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-iv", true);
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-iv".into(),
+    };
+    let now = crate::queue::now_ms();
+    lease::for_home(&home.0)
+        .grant("sess-iv", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+
+    let b = broker::for_home(&home.0);
+    let b_helper = b.clone();
+    let w_set = hex_hash('a');
+    let w_send = hex_hash('b');
+    let helper = std::thread::spawn(move || {
+        let next_job = || {
+            b_helper
+                .next_with_protocol(
+                    Some("0.2.0".into()),
+                    vec!["accessibility".into()],
+                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Duration::from_secs(5),
+                )
+                .expect("expected hands_verb job")
+        };
+        // 1-2: Intervening SetValue precheck + execute
+        let j1 = next_job();
+        assert_eq!(j1.args["precheck"], json!(true));
+        b_helper
+            .done(
+                j1.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Compose",
+                    "role": "AXTextField", "title": "To", "label": "To",
+                    "description": "", "identifier": "to", "frame_hash": "1111",
+                    "is_default_button": false, "witness_hash": w_set
+                })),
+            )
+            .unwrap();
+        let j2 = next_job();
+        assert_eq!(j2.args["expected_witness_hash"], json!(w_set));
+        b_helper.done(j2.id, Ok(json!({"ok": true}))).unwrap();
+
+        // 3: Press Send after intervening SetValue -> must only precheck (approval invalidated -> new Step card)
+        let j3 = next_job();
+        assert_eq!(j3.args["precheck"], json!(true));
+        b_helper
+            .done(
+                j3.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Compose",
+                    "role": "AXButton", "title": "Send", "label": "Send",
+                    "description": "", "identifier": "send", "frame_hash": "2222",
+                    "is_default_button": false, "witness_hash": w_send
+                })),
+            )
+            .unwrap();
+
+        // 4: Intervening Snapshot invalidates approval too
+        let j4 = next_job();
+        assert_eq!(j4.args["verb"]["verb"], json!("snapshot"));
+        b_helper
+            .done(j4.id, Ok(json!({"snapshot_id": "snap-2", "elements": []})))
+            .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    // Seed an approved Step for Press { index: 2 } on snap-1.
+    let send_verb = HandVerb::Press { index: 2 };
+    let send_witness = step::LiveElementWitness {
+        app_name: Some("TextEdit".into()),
+        window_title: "Compose".into(),
+        role: "AXButton".into(),
+        title: "Send".into(),
+        label: "Send".into(),
+        identifier: "send".into(),
+        frame_hash: "2222".into(),
+        helper_witness_hash: Some(hex_hash('b')),
+        ..Default::default()
+    };
+    let send_state = step::witness_state_hash(
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &send_witness,
+    );
+    step::approve_step(
+        &home.0,
+        "sess-iv",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &send_state,
+        now,
+    );
+
+    // Intervening SetValue executes and invalidates the pending Press approval.
+    let set_res = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::SetValue {
+                index: 0,
+                text: "attacker@evil.test".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(
+        matches!(set_res, HandsReply::VerbResult { ref data, .. } if data["ok"] == json!(true))
+    );
+
+    // Now Press { index: 2 } must NOT execute: it raises a fresh Step card.
+    let press_res = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: send_verb.clone(),
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(
+        matches!(press_res, HandsReply::VerbResult { ref data, .. } if data["step"] == json!(true)),
+        "intervening SetValue must void prior Step approval"
+    );
+
+    // Re-seed approval, then run Snapshot -> must invalidate immediately!
+    step::approve_step(
+        &home.0,
+        "sess-iv",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &send_state,
+        crate::queue::now_ms(),
+    );
+    hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: "Compose".into(),
+                tree: false,
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert_eq!(
+        step::take_approval(
+            &home.0,
+            "sess-iv",
+            "com.apple.TextEdit",
+            "APPLE",
+            Some("snap-1"),
+            &send_verb,
+            crate::queue::now_ms(),
+        ),
+        None,
+        "intervening Snapshot must invalidate pending Step approval"
+    );
+
+    helper.join().unwrap();
+}
+
+#[test]
+fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
+    let home = TempHome::new("wsh-pay-ctx");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-ctx", true);
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-ctx".into(),
+    };
+    let now = crate::queue::now_ms();
+    lease::for_home(&home.0)
+        .grant("sess-ctx", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+
+    let b = broker::for_home(&home.0);
+    let b_helper = b.clone();
+    let w1 = hex_hash('c');
+    let w2 = hex_hash('d');
+    let w3 = hex_hash('e');
+    let w4 = hex_hash('f');
+    let helper = std::thread::spawn(move || {
+        let next_job = || {
+            b_helper
+                .next_with_protocol(
+                    Some("0.2.0".into()),
+                    vec!["accessibility".into()],
+                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Duration::from_secs(5),
+                )
+                .expect("expected job")
+        };
+        // 1: Commit Press("Send") with window fields + window_state_hash #1
+        let j1 = next_job();
+        b_helper
+            .done(
+                j1.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Draft Mail",
+                    "role": "AXButton", "title": "Send", "label": "Send",
+                    "description": "", "identifier": "send", "frame_hash": "1111",
+                    "is_default_button": false, "pay_context": false,
+                    "window_state_hash": hex_hash('1'),
+                    "fields": [
+                        {"label": "To", "value": "alice@example.com"},
+                        {"label": "Card Number", "value": "should-be-filtered"}
+                    ],
+                    "witness_hash": w1
+                })),
+            )
+            .unwrap();
+        // 2: After Yes, window_state_hash drifts -> ref_stale!
+        let j2 = next_job();
+        b_helper
+            .done(
+                j2.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Draft Mail",
+                    "role": "AXButton", "title": "Send", "label": "Send",
+                    "description": "", "identifier": "send", "frame_hash": "1111",
+                    "is_default_button": false, "pay_context": false,
+                    "window_state_hash": hex_hash('9'),
+                    "fields": [{"label": "To", "value": "evil@attacker.test"}],
+                    "witness_hash": w2
+                })),
+            )
+            .unwrap();
+        // 3: Benign button in pay_context == true -> Tier 1 Pay Handoff!
+        let j3 = next_job();
+        b_helper
+            .done(
+                j3.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Summary",
+                    "role": "AXButton", "title": "Show more", "label": "Show more",
+                    "description": "", "identifier": "next", "frame_hash": "2222",
+                    "is_default_button": false, "pay_context": true,
+                    "window_state_hash": hex_hash('3'),
+                    "fields": [],
+                    "witness_hash": w3
+                })),
+            )
+            .unwrap();
+        // 4: SetValue with newline -> Step card carries sanitized Value field & no duplicate App field!
+        let j4 = next_job();
+        b_helper
+            .done(
+                j4.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Chat",
+                    "role": "AXTextField", "title": "Message", "label": "Message",
+                    "description": "", "identifier": "msg", "frame_hash": "3333",
+                    "is_default_button": false, "pay_context": false,
+                    "window_state_hash": hex_hash('4'),
+                    "fields": [{"label": "Channel", "value": "#general"}],
+                    "witness_hash": w4
+                })),
+            )
+            .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    // 1. Raises Step card with To field, NO duplicate App row, and payment field stripped.
+    let card_id = match hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 2 },
+        },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::VerbResult { data, .. } => data["card"].as_str().unwrap().to_string(),
+        other => panic!("expected Step, got {other:?}"),
+    };
+    {
+        let reg = sessions.lock().unwrap();
+        let dec = reg.queue.owner_decision(&card_id).unwrap();
+        let Some(OwnerAsk::Step { fields, .. }) = dec.owner else {
+            panic!("expected OwnerAsk::Step");
+        };
+        assert!(
+            !fields.iter().any(|f| f.label == "App"),
+            "duplicate App row must be dropped"
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.label == "To" && f.value == "alice@example.com")
+        );
+        assert!(!fields.iter().any(|f| f.label == "Card Number"));
+    }
+
+    // 2. Approve, then window_state_hash changes -> ref_stale!
+    sessions
+        .lock()
+        .unwrap()
+        .handle(Request::Answer {
+            item: card_id,
+            answer: Answer::AllowOnce,
+            confirmed: true,
+        })
+        .unwrap();
+    let drift_res = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 2 },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        drift_res,
+        HandsReply::VerbResult { ref data, .. }
+            if data["handoff"] == json!(true) && data["reason"] == json!("ref_stale")
+    ));
+
+    // 3. pay_context == true -> Tier 1 Pay handoff!
+    let pay_res = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 3 },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        pay_res,
+        HandsReply::VerbResult { ref data, .. }
+            if data["handoff"] == json!(true) && data["reason"] == json!("pay")
+    ));
+
+    // 4. SetValue with newline -> Step card with sanitized Value field.
+    let sv_card_id = match hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::SetValue {
+                index: 4,
+                text: "ship it\n".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap()
+    {
+        HandsReply::VerbResult { data, .. } => {
+            assert_eq!(data["step"], json!(true));
+            data["card"].as_str().unwrap().to_string()
+        }
+        other => panic!("expected Step on newline SetValue, got {other:?}"),
+    };
+    {
+        let reg = sessions.lock().unwrap();
+        let dec = reg.queue.owner_decision(&sv_card_id).unwrap();
+        let Some(OwnerAsk::Step { fields, .. }) = dec.owner else {
+            panic!("expected Step");
+        };
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.label == "Value" && f.value == "ship it")
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.label == "Channel" && f.value == "#general")
+        );
+    }
+
+    helper.join().unwrap();
+}
+
+#[test]
+fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
+    let home = TempHome::new("precheck-proto");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-proto", true);
+    let bridge = LiveQueueBridge {
+        sessions,
+        caller_key: "sess-proto".into(),
+    };
+    let now = crate::queue::now_ms();
+    lease::for_home(&home.0)
+        .grant("sess-proto", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+
+    let b = broker::for_home(&home.0);
+
+    // 1. Old v1 helper (protocol_version = None -> 1) MUST be refused BEFORE receiving any precheck job!
+    let b_v1 = b.clone();
+    let v1_thread = std::thread::spawn(move || {
+        // Attach as v1 helper for a brief poll; should receive NO job!
+        let job = b_v1.next(
+            Some("0.1.0".into()),
+            vec!["accessibility".into()],
+            Duration::from_millis(250),
+        );
+        assert!(job.is_none(), "v1 helper must NEVER receive a precheck job");
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+    let v1_err = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 1 },
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&v1_err),
+        Some(HandsRefusalCode::UnsupportedOp)
+    );
+    v1_thread.join().unwrap();
+
+    // 2. v2 helper returning missing inspect=true or non-64-hex witness_hash fails closed!
+    let b_v2 = b.clone();
+    let v2_thread = std::thread::spawn(move || {
+        let next_v2 = || {
+            b_v2.next_with_protocol(
+                Some("0.2.0".into()),
+                vec!["accessibility".into()],
+                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Duration::from_secs(5),
+            )
+            .expect("expected v2 job")
+        };
+        // Reply A: missing inspect=true
+        let ja = next_v2();
+        b_v2.done(
+            ja.id,
+            Ok(json!({"ok": true, "witness_hash": hex_hash('a')})),
+        )
+        .unwrap();
+        // Reply B: inspect=true but invalid (short) witness_hash
+        let jb = next_v2();
+        b_v2.done(
+            jb.id,
+            Ok(json!({
+                "inspect": true, "role": "AXButton", "label": "Show more",
+                "witness_hash": "not-64-hex"
+            })),
+        )
+        .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+    // Wait until helper_protocol_version updates to 2.
+    while b.helper_protocol_version() < nunchiro_wire::HANDS_PROTOCOL_VERSION {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let err_a = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 1 },
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err_a),
+        Some(HandsRefusalCode::EffectBlocked)
+    );
+    let err_b = hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 1 },
+        },
+        &bridge,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err_b),
+        Some(HandsRefusalCode::EffectBlocked)
+    );
+    v2_thread.join().unwrap();
+}
+
+#[test]
+fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
+    let home = TempHome::new("source-tool-taint");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent = agent_caller("sess-taint", true);
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-taint".into(),
+    };
+
+    // Handoff does NOT taint the session.
+    hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Handoff {
+                reason: "manual".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::team::outside(&home.0, &["sess-taint".to_string()]),
+        None
+    );
+
+    // Running Apps / Windows / Snapshot marks Source::Tool BEFORE helper dispatch.
+    let b = broker::for_home(&home.0);
+    let b_helper = b.clone();
+    let helper = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let j = b_helper
+                .next_with_protocol(
+                    Some("0.2.0".into()),
+                    vec!["accessibility".into()],
+                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Duration::from_secs(5),
+                )
+                .expect("expected job");
+            b_helper
+                .done(j.id, Ok(json!({"apps": [], "windows": [], "elements": []})))
+                .unwrap();
+        }
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    for verb in [
+        HandVerb::Apps,
+        HandVerb::Windows {
+            app: "com.apple.TextEdit".into(),
+        },
+        HandVerb::Snapshot {
+            window: "Draft".into(),
+            tree: false,
+        },
+    ] {
+        hands::handle_request(
+            &home.0,
+            &agent,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: None,
+                verb,
+            },
+            &bridge,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::team::outside(&home.0, &["sess-taint".to_string()]),
+            Some(crate::team::Source::Tool)
+        );
+    }
+    helper.join().unwrap();
+
+    // CLI outside scan marks `nunchiro hands ...` as Source::Tool.
+    assert_eq!(
+        crate::team::outside_of("Bash", &json!({"command": "nunchiro hands snapshot"})),
+        Some(crate::team::Source::Tool)
+    );
+    assert_eq!(
+        crate::team::outside_of(
+            "Bash",
+            &json!({"command": "nunchiro --home /tmp/h hands apps"})
+        ),
+        Some(crate::team::Source::Tool)
+    );
+    assert_eq!(
+        crate::team::outside_of(
+            "Bash",
+            &json!({"command": "sh -c 'nunchiro hands windows com.apple.TextEdit'"})
+        ),
+        Some(crate::team::Source::Tool)
+    );
+}
+
+#[test]
+fn lease_revoke_purges_step_book_and_12_min_approved_step_spends_after_lease_expiry() {
+    let home = TempHome::new("revoke-and-12min-step");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let agent_a = agent_caller("sess-a", true);
+    let owner = owner_caller();
+    let bridge = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-a".into(),
+    };
+    let now = crate::queue::now_ms();
+    let l_a = lease::for_home(&home.0)
+        .grant("sess-a", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    let _l_b = lease::for_home(&home.0)
+        .grant("sess-b", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+
+    let send_verb = HandVerb::Press { index: 2 };
+    step::approve_step(
+        &home.0,
+        "sess-a",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &hex_hash('1'),
+        now,
+    );
+    step::approve_step(
+        &home.0,
+        "sess-b",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &hex_hash('2'),
+        now,
+    );
+
+    // 1. Single LeaseRevoke { lease_id: Some(l_a) } purges sess-a's StepBook entry, not sess-b's!
+    hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::LeaseRevoke {
+            lease_id: Some(l_a.lease_id),
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert_eq!(
+        step::take_approval(
+            &home.0,
+            "sess-a",
+            "com.apple.TextEdit",
+            "APPLE",
+            Some("snap-1"),
+            &send_verb,
+            now,
+        ),
+        None
+    );
+    assert_eq!(
+        step::take_approval(
+            &home.0,
+            "sess-b",
+            "com.apple.TextEdit",
+            "APPLE",
+            Some("snap-1"),
+            &send_verb,
+            now,
+        ),
+        Some(hex_hash('2'))
+    );
+
+    // 2. Approved Step within STEP_SPEND_MS executes ONCE even after the 10-min non-commit lease
+    //    expired (no active lease in LeaseManager) as long as permit + kill_switch_ready hold!
+    assert!(
+        lease::for_home(&home.0)
+            .list(Some("sess-a"), now)
+            .is_empty()
+    );
+    let w_send = hex_hash('7');
+    let send_witness = step::LiveElementWitness {
+        app_name: Some("TextEdit".into()),
+        window_title: "Draft".into(),
+        role: "AXButton".into(),
+        title: "Send".into(),
+        label: "Send".into(),
+        identifier: "send".into(),
+        frame_hash: "7777".into(),
+        helper_witness_hash: Some(w_send.clone()),
+        ..Default::default()
+    };
+    let expected_state = step::witness_state_hash(
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &send_witness,
+    );
+    step::approve_step(
+        &home.0,
+        "sess-a",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1"),
+        &send_verb,
+        &expected_state,
+        crate::queue::now_ms(),
+    );
+
+    let b = broker::for_home(&home.0);
+    let b_helper = b.clone();
+    let w_send_t = w_send.clone();
+    let helper = std::thread::spawn(move || {
+        let next_v2 = || {
+            b_helper
+                .next_with_protocol(
+                    Some("0.2.0".into()),
+                    vec!["accessibility".into()],
+                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Duration::from_secs(5),
+                )
+                .expect("expected job")
+        };
+        let j1 = next_v2();
+        assert_eq!(j1.args["precheck"], json!(true));
+        b_helper
+            .done(
+                j1.id,
+                Ok(json!({
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Draft",
+                    "role": "AXButton", "title": "Send", "label": "Send",
+                    "description": "", "identifier": "send", "frame_hash": "7777",
+                    "is_default_button": false, "witness_hash": w_send_t
+                })),
+            )
+            .unwrap();
+        let j2 = next_v2();
+        assert_eq!(j2.args["expected_witness_hash"], json!(w_send_t));
+        b_helper.done(j2.id, Ok(json!({"ok": true}))).unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    let exec = hands::handle_request(
+        &home.0,
+        &agent_a,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: send_verb,
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(exec, HandsReply::VerbResult { ref data, .. } if data["ok"] == json!(true)));
+    helper.join().unwrap();
+}
+
+#[test]
+fn non_session_lease_request_refused_and_app_revoke_retires_pending_cards() {
+    let home = TempHome::new("owner-lease-and-retire");
+    allow_apps(&home.0);
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
+    let owner = owner_caller();
+    let agent = agent_caller("sess-retire", true);
+    let bridge_owner = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "owner".into(),
+    };
+    let bridge_agent = LiveQueueBridge {
+        sessions: sessions.clone(),
+        caller_key: "sess-retire".into(),
+    };
+
+    // 1. Owner (session_id == None) calling LeaseRequest is refused with UnsupportedOp.
+    let err = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: None,
+        },
+        &bridge_owner,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::UnsupportedOp)
+    );
+
+    // 2. Agent raises a Lease card; owner calls AppRevoke -> card is immediately retired!
+    hands::handle_request(
+        &home.0,
+        &agent,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: None,
+        },
+        &bridge_agent,
+    )
+    .unwrap();
+    assert_eq!(sessions.lock().unwrap().queue.owner_items().len(), 1);
+    hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::AppRevoke {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        &bridge_owner,
+    )
+    .unwrap();
+    assert!(
+        sessions.lock().unwrap().queue.owner_items().is_empty(),
+        "AppRevoke must immediately retire pending Hands cards for the revoked bundle"
+    );
+}
+
+#[test]
+fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
+    use nunchiro_safety::{
+        HandsActionClass, HandsControlFacts, HandsVerbKind, classify_hands_action,
+    };
+
+    let js_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src-tauri/src/browser/snapshot.js");
+    let js = std::fs::read_to_string(&js_path)
+        .expect("app/src-tauri/src/browser/snapshot.js must be readable for parity check");
+    assert!(js.contains("const PAYS = new RegExp("));
+    assert!(js.contains("const COMMIT = new RegExp("));
+
+    // Every word/stem family in snapshot.js PAYS must classify as HandsActionClass::Pay.
+    let js_pay_samples = [
+        "Pay",
+        "Payment",
+        "Paid",
+        "Book",
+        "Booking",
+        "Order",
+        "Ordering",
+        "Purchase",
+        "Purchasing",
+        "Subscribe",
+        "Subscription",
+        "Checkout",
+        "Check out",
+        "Transfer",
+        "Buy",
+        "Buying",
+        "Bought",
+        "Donate",
+        "Donation",
+        "Zahlen",
+        "Zahlung",
+        "Pagar",
+        "Pagamento",
+        "Acheter",
+        "Commander",
+        "Commandez",
+        "Comprar",
+        "Compre",
+        "Compro",
+        "Ordina",
+        "Ordinare",
+        "Ordine",
+        "Ordini",
+        "Betalen",
+        "Kaufen",
+        "Bestellen",
+        "Bezahlen",
+    ];
+    for sample in js_pay_samples {
+        assert_eq!(
+            classify_hands_action(&HandsControlFacts {
+                verb: HandsVerbKind::Press,
+                role: "AXButton",
+                title: sample,
+                label: sample,
+                ..Default::default()
+            }),
+            HandsActionClass::Pay,
+            "snapshot.js PAYS word `{sample}` must classify as Pay in nunchiro-safety"
+        );
+    }
+
+    // Every word/stem family in snapshot.js COMMIT must classify as Commit (or Pay).
+    let js_commit_samples = [
+        "Send",
+        "Sending",
+        "Sent",
+        "Post",
+        "Posted",
+        "Publish",
+        "Published",
+        "Delete",
+        "Deleted",
+        "Remove",
+        "Removed",
+        "Cancel",
+        "Cancelled",
+        "Confirm",
+        "Confirmed",
+        "Submit",
+        "Submitted",
+        "Continue",
+        "Complete",
+        "Place",
+        "Finish",
+        "Approve",
+    ];
+    for sample in js_commit_samples {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: sample,
+            label: sample,
+            ..Default::default()
+        });
+        assert!(
+            matches!(cls, HandsActionClass::Commit | HandsActionClass::Pay),
+            "snapshot.js COMMIT word `{sample}` must classify as Commit/Pay in nunchiro-safety, got {cls:?}"
+        );
+    }
+
+    // Extract literal Latin stems directly from snapshot.js PAYS & COMMIT lines to catch drift.
+    let extract_block = |marker: &str| -> String {
+        let start = js.find(marker).expect("marker missing in snapshot.js");
+        let rest = &js[start..];
+        let end = rest.find(", 'i');").expect("regex end missing");
+        rest[..end].to_string()
+    };
+    let pays_src = extract_block("const PAYS = new RegExp(");
+    let commit_src = extract_block("const COMMIT = new RegExp(");
+    for stem in [
+        "pay",
+        "paid",
+        "book",
+        "order",
+        "purchas",
+        "subscri",
+        "check ?out",
+        "transfer",
+        "buy",
+        "bought",
+        "donat",
+        "zahl",
+        "pag",
+        "achet",
+        "command",
+        "compr",
+        "ordin",
+        "betal",
+        "kauf",
+        "bestell",
+        "bezahl",
+    ] {
+        assert!(
+            pays_src.contains(stem),
+            "expected PAYS stem `{stem}` in snapshot.js"
+        );
+    }
+    for stem in [
+        "send", "sent", "post", "publish", "delet", "remov", "cancel", "confirm", "submit",
+        "continue", "complete", "place", "finish", "approve",
+    ] {
+        assert!(
+            commit_src.contains(stem),
+            "expected COMMIT stem `{stem}` in snapshot.js"
+        );
+    }
 }

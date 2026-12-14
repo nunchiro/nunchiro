@@ -629,3 +629,245 @@ fn hands_step_classifier_separates_safe_commit_and_pay_across_all_mutating_verbs
         other => panic!("expected step_stale refusal, got {other:?}"),
     }
 }
+
+#[test]
+fn hands_classifier_hardening_unicode_fullwidth_diacritics_roles_negations_and_pay_context() {
+    use nunchiro_safety::{
+        HandsActionClass, HandsControlFacts, HandsVerbKind, classify_hands_action,
+    };
+
+    // 1. Invisible/format codepoints, fullwidth ASCII & fullwidth currency symbols, Latin diacritics.
+    for pay_evasion in [
+        "P\u{200B}ay",
+        "B\u{00AD}uy Now",
+        "Ｐａｙ\u{FEFF} Ｎｏｗ",
+        "￥5000",
+        "￦40,000",
+        "￡19.99",
+        "＄9.99",
+        "P\u{202E}ay",
+        "结账",
+        "Suscribirse",
+        "Suscripción",
+        "Assinar",
+        "Assinatura",
+        "課金する",
+        "購読",
+        "チェックアウト",
+        "청구하기",
+        "충전",
+        "Commandez",
+        "Bezahlung",
+    ] {
+        let facts = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: pay_evasion,
+            label: pay_evasion,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&facts),
+            HandsActionClass::Pay,
+            "evasion `{pay_evasion}` must classify as Pay"
+        );
+    }
+
+    for commit_evasion in [
+        "S\u{200B}end",
+        "Ｓｅｎｄ",
+        "Bestätigen",
+        "Besta\u{0308}tigen",
+        "Löschen",
+        "Éliminer",
+        "Don't Save",
+        "Don’t Save",
+        "Do not save",
+        "Close without saving",
+        "Discard",
+        "Never",
+        "Borrar Page",
+        "삭제 Page",
+    ] {
+        let facts = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: commit_evasion,
+            label: commit_evasion,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&facts),
+            HandsActionClass::Commit,
+            "evasion/mixed label `{commit_evasion}` must classify as Commit"
+        );
+    }
+
+    // 2. Non-root Menu segments are ALL checked (not just leaf).
+    let bad_mid = ["File", "DangerousSubmenu", "Show more"];
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Menu,
+            role: "AXMenuItem",
+            title: "Show more",
+            label: "Show more",
+            menu_path: &bad_mid,
+            ..Default::default()
+        }),
+        HandsActionClass::Commit
+    );
+    let safe_nested = ["View", "Sidebar", "Show more"];
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Menu,
+            role: "AXMenuItem",
+            title: "Show more",
+            label: "Show more",
+            menu_path: &safe_nested,
+            ..Default::default()
+        }),
+        HandsActionClass::Safe
+    );
+
+    // 3. Non-button interactive Press roles and Select fail closed on unknown/empty labels,
+    //    and escalate to Pay under pay_context.
+    for role in [
+        "AXCheckBox",
+        "AXRadioButton",
+        "AXRow",
+        "AXOutlineRow",
+        "AXCell",
+        "AXSegmentedControl",
+        "AXPopUpButton",
+        "AXMenuButton",
+    ] {
+        let unknown = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role,
+            title: "Frobulate",
+            label: "Frobulate",
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&unknown),
+            HandsActionClass::Commit,
+            "role `{role}` with unknown label must default to Commit"
+        );
+        let empty = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&empty),
+            HandsActionClass::Commit,
+            "role `{role}` with empty label must default to Commit"
+        );
+        let unknown_in_pay = HandsControlFacts {
+            pay_context: true,
+            ..unknown
+        };
+        assert_eq!(
+            classify_hands_action(&unknown_in_pay),
+            HandsActionClass::Pay,
+            "role `{role}` with unknown label in pay_context must classify as Pay"
+        );
+    }
+
+    // Select unknown/empty option defaults to Commit; under pay_context always Pay.
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Select,
+            role: "AXPopUpButton",
+            title: "Mode",
+            label: "Mode",
+            option: Some("Frobulate"),
+            ..Default::default()
+        }),
+        HandsActionClass::Commit
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Select,
+            role: "AXPopUpButton",
+            title: "Mode",
+            label: "Mode",
+            option: Some("Show more"),
+            ..Default::default()
+        }),
+        HandsActionClass::Safe
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Select,
+            role: "AXPopUpButton",
+            title: "Mode",
+            label: "Mode",
+            option: Some("Show more"),
+            pay_context: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+
+    // 4. pay_context makes ANY button-like, default-button, commit, select, or menu action Pay.
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: "Show more",
+            label: "Show more",
+            pay_context: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Menu,
+            role: "AXMenuItem",
+            title: "Show Sidebar",
+            label: "Show Sidebar",
+            menu_path: &["View", "Show Sidebar"],
+            pay_context: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+
+    // 5. SetValue with newline classifies as Commit (Pay under pay_context).
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role: "AXTextField",
+            title: "Message",
+            label: "Message",
+            value_text: Some("hello\n"),
+            ..Default::default()
+        }),
+        HandsActionClass::Commit
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role: "AXTextField",
+            title: "Message",
+            label: "Message",
+            value_text: Some("hello\r"),
+            pay_context: true,
+            ..Default::default()
+        }),
+        HandsActionClass::Pay
+    );
+    assert_eq!(
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role: "AXTextField",
+            title: "Message",
+            label: "Message",
+            value_text: Some("plain draft"),
+            ..Default::default()
+        }),
+        HandsActionClass::Safe
+    );
+}

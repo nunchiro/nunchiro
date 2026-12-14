@@ -63,24 +63,14 @@ impl LeaseRecord {
     }
 }
 
+#[derive(Default)]
 struct LeaseState {
     next_generation: u64,
     last_wall_ms: u64,
     /// Readiness seam for the helper-owned Carbon `⌃⌥⌘.` global kill-switch ("No kill-switch, no
-    /// lease"): when `false`, lease grant and leased verb dispatch both fail closed.
+    /// lease"): defaults to `false` (fail-closed) until the verified helper registers the hotkey.
     kill_switch_ready: bool,
     leases: Vec<LeaseRecord>,
-}
-
-impl Default for LeaseState {
-    fn default() -> Self {
-        Self {
-            next_generation: 0,
-            last_wall_ms: 0,
-            kill_switch_ready: true,
-            leases: Vec::new(),
-        }
-    }
 }
 
 /// Per-home in-memory manager for active Hands per-app leases.
@@ -302,18 +292,20 @@ impl LeaseManager {
     }
 
     /// Revokes one lease by `lease_id`, or all active leases when `lease_id` is `None`.
-    pub fn revoke(&self, lease_id: Option<&str>) -> u32 {
+    /// Returns the `(session_id, bundle_id)` pairs of all revoked leases so callers can purge
+    /// matching pending Step approvals.
+    pub fn revoke(&self, lease_id: Option<&str>) -> Vec<(String, String)> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut count = 0u32;
+        let mut revoked = Vec::new();
         s.leases.retain_mut(|l| {
             let hit = lease_id.is_none_or(|id| l.lease_id == id);
             if hit {
                 l.revoked = true;
-                count += 1;
+                revoked.push((l.session_id.clone(), l.bundle_id.clone()));
             }
             !hit
         });
-        count
+        revoked
     }
 
     /// Immediately revokes all active leases targeting `bundle_id` across all sessions.

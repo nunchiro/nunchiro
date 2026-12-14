@@ -132,7 +132,6 @@ declare module '../index' {
     "composer.landing.addFolder": true;
     "composer.landing.agentMenu": true;
     "composer.landing.agent": true;
-    "composer.landing.effort": true;
     "composer.landing.worktree": true;
   }
 }
@@ -267,7 +266,6 @@ export const en = {
   "composer.landing.addFolder": "Add folder",
   "composer.landing.agentMenu": "Agent, model and effort",
   "composer.landing.agent": "Agent",
-  "composer.landing.effort": "Effort",
   "composer.landing.worktree": "Worktree",
 };
 
@@ -400,7 +398,6 @@ export const ko = {
   "composer.landing.addFolder": "폴더 추가",
   "composer.landing.agentMenu": "에이전트, 모델, 생각 수준",
   "composer.landing.agent": "에이전트",
-  "composer.landing.effort": "생각 수준",
   "composer.landing.worktree": "워크트리",
 };
 
@@ -533,7 +530,6 @@ export const ja = {
   "composer.landing.addFolder": "フォルダーを追加",
   "composer.landing.agentMenu": "エージェント、モデル、思考レベル",
   "composer.landing.agent": "エージェント",
-  "composer.landing.effort": "思考レベル",
   "composer.landing.worktree": "ワークツリー",
 };
 
@@ -666,7 +662,6 @@ export const zhHans = {
   "composer.landing.addFolder": "添加文件夹",
   "composer.landing.agentMenu": "代理、模型和思考程度",
   "composer.landing.agent": "代理",
-  "composer.landing.effort": "思考程度",
   "composer.landing.worktree": "工作树",
 };
 
@@ -799,7 +794,6 @@ export const zhHant = {
   "composer.landing.addFolder": "新增資料夾",
   "composer.landing.agentMenu": "代理、模型與思考程度",
   "composer.landing.agent": "代理",
-  "composer.landing.effort": "思考程度",
   "composer.landing.worktree": "工作樹",
 };
 
@@ -932,7 +926,6 @@ export const es = {
   "composer.landing.addFolder": "Añadir carpeta",
   "composer.landing.agentMenu": "Agente, modelo y esfuerzo",
   "composer.landing.agent": "Agente",
-  "composer.landing.effort": "Esfuerzo",
   "composer.landing.worktree": "Árbol de trabajo",
 };
 
@@ -1065,7 +1058,6 @@ export const fr = {
   "composer.landing.addFolder": "Ajouter un dossier",
   "composer.landing.agentMenu": "Agent, modèle et effort",
   "composer.landing.agent": "Agent",
-  "composer.landing.effort": "Effort",
   "composer.landing.worktree": "Arbre de travail",
 };
 
@@ -1198,7 +1190,6 @@ export const pt = {
   "composer.landing.addFolder": "Adicionar pasta",
   "composer.landing.agentMenu": "Agente, modelo e esforço",
   "composer.landing.agent": "Agente",
-  "composer.landing.effort": "Esforço",
   "composer.landing.worktree": "Árvore de trabalho",
 };
 

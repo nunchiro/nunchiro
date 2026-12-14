@@ -68,20 +68,27 @@ export const forgetPrompt = (send: string) => save(load().filter((h) => h.send !
 export type LandingPicks = {
   /** Picked while `over` was the tree's selected project: another selection there takes the start screen with it. */
   project?: { path: string; over: string | null };
+  /** An agent the owner picked. Absent: the default, which Settings may change. */
   kind?: QuickKind;
+  /** The agent `model`, `effort` and `mode` were picked for. */
+  for?: QuickKind;
   model?: Pick;
   effort?: Pick;
   mode?: Mode;
-  worktree?: boolean;
 };
 let picks: LandingPicks = {};
-export const pickLanding = (next: LandingPicks) => ((picks = { ...picks, ...next }), emit());
+export const pickLanding = (next: LandingPicks) => {
+  // A pick for another agent starts over: the last agent's model, level and mode are not this one's.
+  const other = next.for && next.for !== picks.for ? { model: undefined, effort: undefined, mode: undefined } : {};
+  picks = { ...picks, ...other, ...next };
+  emit();
+};
 export const useLandingPicks = () => useSyncExternalStore(subscribe, () => picks);
 
 /** A worktree made for a start that then failed: the next press starts in it instead of making a second one. */
 let made: { project: string; path: string } | undefined;
 
-type Start = { core: CoreClient; ordered: Session[]; kind: QuickKind; picked?: StartPicks; worktree?: boolean; onWorktree?: (path: string) => void; open: (s: Session) => void; setNote: (note: Note) => void; t: T };
+type Start = { core: CoreClient; ordered: Session[]; kind: QuickKind; picked?: StartPicks; /** Read again right before the start; false stops it, with why said. */ check?: () => Promise<boolean>; worktree?: boolean; onWorktree?: (path: string) => void; open: (s: Session) => void; setNote: (note: Note) => void; t: T };
 
 /** The new worktree a start of `project` runs in, once its setup scripts let an agent start; else none, with why said. */
 async function worktreeFor(d: Start, project: string) {
@@ -116,6 +123,7 @@ export async function startFromLanding(d: Start, project: string, anyway = false
   try {
     let s: Session | undefined;
     try {
+      if (d.check && !(await d.check())) return;
       const folder = d.worktree ? await worktreeFor(d, project) : undefined;
       if (d.worktree && !folder) return;
       s = await quickStart(d.core, d.ordered, null, d.kind, project, anyway, false, { ...d.picked, folder });
@@ -126,7 +134,7 @@ export async function startFromLanding(d: Start, project: string, anyway = false
     }
     // Nothing started: with the agent off, New tab says which are (an unapproved ACP default opens it by itself).
     if (!s) return void (agentOff(d.kind) && askNew(project));
-    // The picks were for this start: the next one begins at the defaults again (a worktree and a mode never carry over).
+    // The picks were for this start: the next one begins at the defaults again (a mode never carries over).
     made = undefined;
     picks = {};
     try {

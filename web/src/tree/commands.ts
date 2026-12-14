@@ -53,6 +53,6 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
     { id: 'group.dissolve', title: t('tree.group.dissolve'), enabled: !!shownGroup, why: noGroup, run: () => group && void pt.edit({ op: 'group_dissolve', name: group.name }) },
     { id: 'tree.expand-all', title: t('tree.expandAllCmd'), run: () => window.dispatchEvent(new CustomEvent(EXPAND_ALL, { detail: { deep: false } })) },
     { id: 'projects.pick', title: t('tree.picker.title'), run: () => pt.setPicking(true) },
-    { id: 'project.add', title: t('landing.addProject'), run: askAddProject },
+    { id: 'project.add', title: t('landing.addProject'), run: () => askAddProject() },
   ];
 }

@@ -1006,7 +1006,7 @@ export function Tree(p: Props) {
             />
           )}
           <ViewMenu view={view} set={setView} multi={multi} t={t} />
-          <button className="btn sm addproj" title={t('tree.addProjectHint')} onClick={askAddProject}>
+          <button className="btn sm addproj" title={t('tree.addProjectHint')} onClick={() => askAddProject()}>
             {t('tree.addProject')}
           </button>
           <button className="xall" data-hint-quiet aria-pressed={expanded} title={t('tree.expandAllHint')} onClick={(e) => expandAll.current(e.altKey)}>
@@ -1069,7 +1069,7 @@ export function Tree(p: Props) {
         {shown.length === 0 && (
           <p className="empty">
             {t('tree.empty')}{' '}
-            <button className="btn" onClick={askAddProject}>
+            <button className="btn" onClick={() => askAddProject()}>
               {t('tree.newSessionAction')}
             </button>
           </p>

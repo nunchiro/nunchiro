@@ -321,7 +321,6 @@ const BEFORE: Record<string, string> = {
   'composer.landing.addFolder': 'Add folder',
   'composer.landing.agentMenu': 'Agent, model and effort',
   'composer.landing.agent': 'Agent',
-  'composer.landing.effort': 'Effort',
   'composer.landing.worktree': 'Worktree',
   'chat.remote.olderProtocol': 'Older Nunchiro on {machine} does not support chat yet. Showing raw terminal.',
 };

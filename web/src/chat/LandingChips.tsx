@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import type { AcpRow, CoreClient } from '../api';
 import { Icon } from '../icons/Icon';
+import { rawError } from '../errors';
 import type { T } from '../i18n';
 import { askAddProject, startChoice, type QuickKind } from '../NewSession';
 import { effortLabel, efforts, modelText, type Option, type Pick } from '../picker/catalog';
@@ -40,21 +41,29 @@ function ChipMenu({ wrap, chip, menu, label, menuLabel, title, disabled, onOpen,
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const focusing = useRef(0);
   const items = () => [...(root.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
   // Focus comes back to the chip only when it was in the list: a pointer pick leaves it in the message box.
   const close = () => {
     if (root.current?.contains(document.activeElement)) trigger.current?.focus();
+    clearTimeout(focusing.current);
     setOpen(false);
   };
   const show = (keyboard: boolean) => {
     setOpen(true);
     onOpen?.();
-    if (keyboard) setTimeout(() => (root.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ?? items()[0])?.focus(), 0);
+    if (keyboard) focusing.current = window.setTimeout(() => (root.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ?? items()[0])?.focus(), 0);
   };
+  useEffect(() => () => clearTimeout(focusing.current), []);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.code === 'Escape' && !e.isComposing && (e.preventDefault(), close());
+    const esc = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation(); // this Esc closes the list only, not what is behind it
+      close();
+    };
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', esc);
     return () => {
@@ -107,6 +116,9 @@ function Choice({ checked, onPick, children, data }: { checked: boolean; onPick:
   );
 }
 
+/** Add project from the start screen: the added folder becomes the one it starts in; the draft stays. */
+export const addFolder = (selected: string | null) => askAddProject((path) => pickLanding({ project: { path, over: selected } }));
+
 export function ProjectChip({ t, projects, project, selected, disabled }: { t: T; projects: string[]; project: string; selected: string | null; disabled: boolean }) {
   const name = basename(project);
   return (
@@ -134,7 +146,7 @@ export function ProjectChip({ t, projects, project, selected, disabled }: { t: T
             </Choice>
           ))}
           <div role="separator" className="pk-sep" />
-          <div role="menuitem" tabIndex={-1} onClick={() => (close(), askAddProject())}>
+          <div role="menuitem" tabIndex={-1} onClick={() => (close(), addFolder(selected))}>
             <Icon name="plus" size={12} />
             <span className="pk-lab">{t('composer.landing.addFolder')}</span>
           </div>
@@ -144,12 +156,28 @@ export function ProjectChip({ t, projects, project, selected, disabled }: { t: T
   );
 }
 
-export function WorktreeChip({ t, on, disabled }: { t: T; on: boolean; disabled: boolean }) {
+export function WorktreeChip({ t, on, onToggle, disabled }: { t: T; on: boolean; onToggle: () => void; disabled: boolean }) {
   return (
-    <button type="button" className="chip pk-chip lc-worktree" aria-pressed={on} title={t('newtab.placeWorktreeTip')} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => pickLanding({ worktree: !on })}>
+    <button type="button" className="chip pk-chip lc-worktree" aria-pressed={on} title={t('newtab.placeWorktreeTip')} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onToggle}>
       <Icon name="git-branch" size={12} /> {t('composer.landing.worktree')}
     </button>
   );
+}
+
+/** False once git itself says `project` is under no repository. Any other failure keeps the worktree choice: a start
+ *  must not move into the checkout because a read failed. */
+export function useInRepo(core: CoreClient, connected: boolean, project: string | undefined) {
+  const [no, setNo] = useState<string>();
+  useEffect(() => {
+    if (!connected || !project) return;
+    let live = true;
+    core.worktree({ operation: 'branches', project }).then(
+      () => live && setNo((was) => (was === project ? undefined : was)),
+      (e) => live && /not a git repository/i.test(rawError(e)) && setNo(project),
+    );
+    return () => void (live = false);
+  }, [core, connected, project]);
+  return no !== project;
 }
 
 type AgentProps = { core: CoreClient; connected: boolean; t: T; ordered: Session[]; project: string; kind: QuickKind; picks: LandingPicks; disabled: boolean };
@@ -192,7 +220,7 @@ export function AgentChip(props: AgentProps) {
   const label = (o: Option) => (o.value === null ? t('mw.picker.defaultRow') : o.label);
   const pickModel = (model: Pick) => {
     const keeps = base === 'acp' || base === 'shell' || props.picks.effort === undefined || efforts(base, model).some((o) => o.value === props.picks.effort);
-    pickLanding({ kind, model, ...(keeps ? {} : { effort: undefined }) });
+    pickLanding({ for: kind, model, ...(keeps ? {} : { effort: undefined }) });
   };
   return (
     <ChipMenu
@@ -215,7 +243,7 @@ export function AgentChip(props: AgentProps) {
           <div role="group" aria-label={t('composer.landing.agent')}>
             <div className="pk-group" aria-hidden="true">{t('composer.landing.agent')}</div>
             {agents.map((a) => (
-              <Choice key={a.kind} data={a.kind} checked={a.kind === kind} onPick={() => a.kind !== kind && pickLanding({ kind: a.kind, model: undefined, effort: undefined, mode: undefined })}>
+              <Choice key={a.kind} data={a.kind} checked={a.kind === kind} onPick={() => a.kind !== kind && pickLanding({ kind: a.kind, for: a.kind })}>
                 <AgentLogo kind={a.kind.startsWith('acp:') ? 'acp' : (a.kind as 'claude' | 'codex')} name={a.kind.startsWith('acp:') ? a.label : undefined} />
                 <span className="pk-lab">{a.label}</span>
               </Choice>
@@ -232,10 +260,10 @@ export function AgentChip(props: AgentProps) {
             </div>
           )}
           {levels.length > 0 && (
-            <div role="group" aria-label={t('composer.landing.effort')}>
-              <div className="pk-group" aria-hidden="true">{t('composer.landing.effort')}</div>
+            <div role="group" aria-label={t('agents.new.effort')}>
+              <div className="pk-group" aria-hidden="true">{t('agents.new.effort')}</div>
               {levels.map((o) => (
-                <Choice key={o.value ?? ''} data={o.value ?? ''} checked={o.value === now.effort} onPick={() => pickLanding({ kind, effort: o.value })}>
+                <Choice key={o.value ?? ''} data={o.value ?? ''} checked={o.value === now.effort} onPick={() => pickLanding({ for: kind, effort: o.value })}>
                   <span className="pk-lab">{label(o)}</span>
                 </Choice>
               ))}
@@ -275,7 +303,19 @@ export function useLandingMode(core: CoreClient, connected: boolean, claude: boo
   const stored = legacy === 'plan' ? 'plan' : legacy === 'acceptEdits' ? 'accept edits' : perms ? STORED_MODE[perms.claude] : undefined;
   // A stored Full access that is locked starts in Auto, as the core does.
   const mode = picked ?? (stored === SKIP && locked ? 'auto' : stored);
-  return { mode, own: perms?.claude === 'own', locked, why, args: picked ? MODE_ARGS[picked] : undefined, reload: () => setAsked((n) => n + 1) };
+  // The lock is read on mount and on opening the list, and Settings may have changed it since: a picked Full access is
+  // checked again before its start. Locked (or unreadable, as above): the pick goes and the start waits for another press.
+  const recheck = async (say: (why: 'mode.skipLocked' | 'mode.skipDisabled') => void) => {
+    if (picked !== SKIP) return true;
+    const now = await readPermissions<AgentPermissions>(core).catch(() => null);
+    setPerms(now);
+    const off = !now || now.allow_full_access === false ? ('mode.skipLocked' as const) : now.claude_bypass_disabled ? ('mode.skipDisabled' as const) : undefined;
+    if (!off) return true;
+    pickLanding({ mode: undefined });
+    say(off);
+    return false;
+  };
+  return { mode, own: perms?.claude === 'own', locked, why, recheck, args: picked ? MODE_ARGS[picked] : undefined, reload: () => setAsked((n) => n + 1) };
 }
 
 export function ModeChip({ t, state, disabled }: { t: T; state: ReturnType<typeof useLandingMode>; disabled: boolean }) {
@@ -303,7 +343,7 @@ export function ModeChip({ t, state, disabled }: { t: T; state: ReturnType<typeo
           {MODES.map((m) => {
             const off = m === SKIP && locked;
             return (
-              <div key={m} role="menuitemradio" aria-checked={m === mode} aria-disabled={off || undefined} aria-describedby={off && why ? 'lc-mode-why' : undefined} tabIndex={-1} className={`pi${m === SKIP ? ' skip' : ''}`} data-mode={m} onClick={() => off || (pickLanding({ kind: 'claude', mode: m }), close())}>
+              <div key={m} role="menuitemradio" aria-checked={m === mode} aria-disabled={off || undefined} aria-describedby={off && why ? 'lc-mode-why' : undefined} tabIndex={-1} className={`pi${m === SKIP ? ' skip' : ''}`} data-mode={m} onClick={() => off || (pickLanding({ for: 'claude', mode: m }), close())}>
                 <span className="ck">{m === mode && <Icon name="check" size={14} />}</span>
                 <span className="nm-col">
                   <span className="nm">{name(m)}</span>

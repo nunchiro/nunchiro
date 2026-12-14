@@ -50,7 +50,8 @@ export const ADD_EVENT = 'nunchiro:project.add'; // the Add project chooser: Pro
 /** Look 1117 v7 (S2-2): `worktree` is an existing worktree of `project` (a worktree row's "Create a new session…"): the
  *  popover opens with it chosen and the session starts in its folder. */
 export const askNew = (project?: string, agent?: AgentKind, machine?: string, go?: boolean, worktree?: { path: string; name: string }) => window.dispatchEvent(new CustomEvent(NEW_EVENT, { detail: { project, agent, machine, go, worktree } }));
-export const askAddProject = () => window.dispatchEvent(new Event(ADD_EVENT));
+/** `onAdded`: the opener takes the added folder itself (the start screen), so no New tab opens after the add. */
+export const askAddProject = (onAdded?: (path: string) => void) => window.dispatchEvent(new CustomEvent(ADD_EVENT, { detail: { onAdded } }));
 export const askStop = (id: string) => window.dispatchEvent(new CustomEvent(STOP_EVENT, { detail: { id } }));
 
 /** Projects in session order, newest use first, each once. An account's Login or Logout tab sits in the account's config
@@ -180,11 +181,11 @@ function where(a: HTMLElement | null) {
   return { top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - WIDTH - 8)) };
 }
 
-/** The projects whose last new session started in a new worktree: the popover opens there on New worktree. */
 /** A paired machine as `machine_status` lists it (access and folders are absent from an older core). */
 type RunOn = { machine: string; channel?: { state: string } | null; access?: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access'; projects?: Record<string, string> };
 
-const IN_WORKTREE = defineSetting<string[]>('newtab.in_worktree', [], (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.slice(-200) : undefined));
+/** The projects whose new sessions start in a new worktree: the popover and the start screen share it. */
+export const IN_WORKTREE = defineSetting<string[]>('newtab.in_worktree', [], (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.slice(-200) : undefined));
 
 export function NewSession({ core, ordered, current, project, machine, prefer, go, worktree, soleProject, home, bindings, onStarted, onNote, onClose, onReopen, onWorktree }: { worktree?: { path: string; name: string }; home?: string; onWorktree?: (path: string) => void; core: CoreClient; ordered: Session[]; current: Session | null; project?: string; machine?: string; prefer?: AgentKind; go?: boolean; soleProject?: string; bindings?: Bindings; onStarted: (s: Session, background?: boolean) => void; onNote?: (note: Note) => void; onClose: () => void; onReopen?: () => void }) {
   const t = useHtmlLangT();

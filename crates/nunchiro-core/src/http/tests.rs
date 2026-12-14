@@ -1596,3 +1596,125 @@ fn owner_window_ws_witness_pick_runs_off_loop_and_kill_switch_preempts_it() {
         "unexpected witness_pick abort error: {pick_err}"
     );
 }
+
+#[test]
+fn owner_window_ws_live_stream_start_runs_off_loop_and_kill_switch_preempts_it() {
+    use std::sync::{Arc, Condvar, Mutex};
+
+    let (mut ws, stopping, home) = window("hands-live-start-off-loop");
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+    }
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let leases = crate::hands::lease::for_home(&home);
+    leases.set_kill_switch_ready(true);
+    leases
+        .grant(
+            "sess-ws-live",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+
+    let broker = crate::hands::broker::for_home(&home);
+    let b_helper = broker.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_h = release.clone();
+    let helper = thread::spawn(move || {
+        let _ = b_helper.next_with_protocol(
+            Some("0.2.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = b_helper
+            .next_with_protocol(
+                Some("0.2.0".into()),
+                vec!["accessibility".into()],
+                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Duration::from_secs(5),
+            )
+            .expect("expected live_stream_start job");
+        assert_eq!(job.op, "live_stream_start");
+        started_tx.send(job.id).unwrap();
+        let (lock, cv) = &*release_h;
+        let guard = lock.lock().unwrap();
+        let _ = cv
+            .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done)
+            .unwrap();
+    });
+
+    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let start_frame = serde_json::json!({
+        "id": 201,
+        "request": {
+            "op": "hands_live_stream_start",
+            "bundle_id": "com.apple.TextEdit"
+        }
+    });
+    ws.send(Message::Text(start_frame.to_string().into()))
+        .unwrap();
+    let _job_id = started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // Send KillSwitch on the SAME owner-window WS while LiveStreamStart is blocked in flight.
+    let ks_frame = serde_json::json!({
+        "id": 202,
+        "request": {
+            "op": "hands_kill_switch",
+            "reason": "pane_stop"
+        }
+    });
+    let sent = Instant::now();
+    ws.send(Message::Text(ks_frame.to_string().into())).unwrap();
+
+    let mut got: std::collections::BTreeMap<u64, serde_json::Value> = Default::default();
+    while !(got.contains_key(&201) && got.contains_key(&202)) {
+        if sent.elapsed() >= Duration::from_secs(2) {
+            break;
+        }
+        let Ok(Message::Text(text)) = ws.read() else {
+            continue;
+        };
+        let reply: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if let Some(id) = reply["id"].as_u64() {
+            got.insert(id, reply["response"].clone());
+        }
+    }
+
+    {
+        let (lock, cv) = &*release;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    let _ = broker.kill_switch_abort(false);
+    helper.join().unwrap();
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+
+    let ks = got.get(&202).expect(
+        "hands_kill_switch must complete immediately while hands_live_stream_start is in flight",
+    );
+    assert_eq!(ks["Ok"]["type"], serde_json::json!("hands_kill_switch"));
+    assert_eq!(ks["Ok"]["leases_ended"], serde_json::json!(1));
+    assert!(
+        ks["Ok"]["jobs_aborted"].as_u64().unwrap_or(0) >= 1,
+        "expected kill_switch to abort in-flight live_stream_start, got {ks}"
+    );
+    let start_err = got
+        .get(&201)
+        .and_then(|v| v["Err"].as_str())
+        .expect("in-flight hands_live_stream_start must abort cleanly with Err after kill_switch");
+    assert_eq!(
+        start_err,
+        crate::hands::broker::KILL_SWITCH_MAY_HAVE_RUN,
+        "unexpected live_stream_start abort error: {start_err}"
+    );
+}

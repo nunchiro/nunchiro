@@ -48,6 +48,10 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_kill_switch",
     "hands_witness_shot",
     "hands_witness_pick",
+    "hands_live_stream_start",
+    "hands_live_stream_stop",
+    "hands_live_frame",
+    "hands_live_frame_push",
 ];
 
 /// Exact list of known `type` discriminator values for `HandsReply`.
@@ -69,6 +73,8 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_kill_switch",
     "hands_witness_shot",
     "hands_witness_pick",
+    "hands_live_stream_status",
+    "hands_live_frame",
 ];
 
 /// Exact list of valid `verb` discriminator values for `HandVerb`.
@@ -327,6 +333,27 @@ pub enum HandsReq {
         bundle_id: String,
         window_id: Option<u32>,
     },
+    /// Owner-window-only: start a throttled single-window `SCStream` reusing an already-picked
+    /// verified `SCContentFilter` for an active Hands lease.
+    LiveStreamStart {
+        bundle_id: String,
+        window_id: Option<u32>,
+    },
+    /// Owner-window-only: stop an active single-window `SCStream` and clear in-memory live frames.
+    LiveStreamStop { bundle_id: Option<String> },
+    /// Owner-window-only: read the latest ephemeral in-memory live frame and synthetic bot cursor.
+    LiveFrame { bundle_id: Option<String> },
+    /// Helper-only: push one downscaled single-window live frame (requires verified peer signature).
+    LiveFramePush {
+        bundle_id: String,
+        window_title: String,
+        content_type: String,
+        frame_b64: String,
+        sha256: String,
+        width: u32,
+        height: u32,
+        seq: u64,
+    },
 }
 
 const OWNER_IDLE_READ: AccessRow = AccessRow {
@@ -348,6 +375,14 @@ const OWNER_WINDOW_OFFLOCK_WRITE: AccessRow = AccessRow {
     lock_kind: LockKind::OffLock,
     idle_read: false,
     holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const OWNER_WINDOW_IDLE_READ: AccessRow = AccessRow {
+    owner: OwnerAccess::WindowOnly,
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
     ..HUMAN_ONLY
 };
 
@@ -456,6 +491,10 @@ impl HandsReq {
             Self::KillSwitch { .. } => "hands_kill_switch",
             Self::WitnessShot { .. } => "hands_witness_shot",
             Self::WitnessPick { .. } => "hands_witness_pick",
+            Self::LiveStreamStart { .. } => "hands_live_stream_start",
+            Self::LiveStreamStop { .. } => "hands_live_stream_stop",
+            Self::LiveFrame { .. } => "hands_live_frame",
+            Self::LiveFramePush { .. } => "hands_live_frame_push",
         }
     }
 
@@ -474,7 +513,7 @@ impl HandsReq {
             | Self::WitnessShot { .. } => OWNER_IDLE_READ,
             Self::ShortcutAllowlist | Self::AppAllowlist => OWNER_IDLE_READ,
             Self::HelperNext { .. } => HELPER_POLL,
-            Self::HelperDone { .. } => HELPER_DONE,
+            Self::HelperDone { .. } | Self::LiveFramePush { .. } => HELPER_DONE,
             Self::KillSwitch { .. } => HANDS_KILL_SWITCH,
             Self::CalendarList { .. }
             | Self::CalendarGet { .. }
@@ -492,7 +531,10 @@ impl HandsReq {
             | Self::AppAllow { .. }
             | Self::AppRevoke { .. }
             | Self::LeaseRevoke { .. } => OWNER_OFFLOCK_WRITE,
-            Self::WitnessPick { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
+            Self::WitnessPick { .. }
+            | Self::LiveStreamStart { .. }
+            | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
+            Self::LiveFrame { .. } => OWNER_WINDOW_IDLE_READ,
         }
     }
 }
@@ -698,7 +740,7 @@ fn serialize_verb_and_app_req<S: Serializer>(
             }
             map.end()
         }
-        _ => unreachable!(),
+        other => live_codec::serialize_live_req(other, serializer),
     }
 }
 
@@ -967,7 +1009,7 @@ fn decode_pane_req<E: de::Error>(
                 window_id,
             })
         }
-        other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
+        other => live_codec::decode_live_req(other, fields),
     }
 }
 
@@ -1195,6 +1237,26 @@ pub enum HandsReply {
         width: u32,
         height: u32,
     },
+    LiveStreamStatus {
+        active: bool,
+        bundle_id: Option<String>,
+        window_title: Option<String>,
+        fps: f64,
+    },
+    LiveFrame {
+        active: bool,
+        bundle_id: Option<String>,
+        window_title: Option<String>,
+        content_type: Option<String>,
+        frame_b64: Option<String>,
+        sha256: Option<String>,
+        width: u32,
+        height: u32,
+        seq: u64,
+        ts_ms: u64,
+        fps: f64,
+        cursor: Option<Value>,
+    },
     Unknown(UnknownVariant),
 }
 
@@ -1392,7 +1454,7 @@ fn serialize_pane_reply<S: Serializer>(
             map.end()
         }
         HandsReply::Unknown(u) => serialize_unknown_reply(u, serializer),
-        _ => unreachable!(),
+        other => live_codec::serialize_live_reply(other, serializer),
     }
 }
 
@@ -1481,6 +1543,9 @@ fn decode_pane_or_unknown_reply<E: de::Error>(
             height: take_typed(&mut fields, "height")?,
         }),
         _ => {
+            if let Some(res) = live_codec::decode_live_reply(&kind, &mut fields) {
+                return res;
+            }
             let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);
             raw_obj.insert("type".into(), Value::String(kind.clone()));
             raw_obj.extend(fields);
@@ -1735,6 +1800,8 @@ impl<'de> Deserialize<'de> for HandsRefusalCode {
         deserializer.deserialize_any(HandsRefusalCodeVisitor)
     }
 }
+
+mod live_codec;
 
 #[cfg(feature = "schema")]
 mod schema_impl;

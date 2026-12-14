@@ -9,6 +9,7 @@
 pub mod allowlist;
 pub mod broker;
 pub mod lease;
+pub mod live;
 pub mod log;
 pub mod peer_sig;
 pub mod shortcuts;
@@ -658,6 +659,9 @@ fn handle_lease_revoke(
         step::revoke_all(home);
         let _ = outbox.retire_all_hands_cards("lease_revoked");
         witness::clear_all(home);
+        if live::for_home(home).clear_all() {
+            broker::for_home(home).request_live_stream_stop(None);
+        }
         log::for_home(home).clear_all();
     } else {
         for (sid, bid) in revoked {
@@ -665,8 +669,13 @@ fn handle_lease_revoke(
             let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
             if !leases.has_any_lease_for_bundle(&bid, now_ms) {
                 witness::clear_bundle(home, &bid);
+                let had_live = live::for_home(home).clear_bundle(&bid);
                 log::for_home(home).clear_outline_for_bundle(&bid);
-                broker::for_home(home).request_witness_evict(&bid);
+                let broker = broker::for_home(home);
+                broker.request_witness_evict(&bid);
+                if had_live {
+                    broker.request_live_stream_stop(Some(&bid));
+                }
             }
         }
     }
@@ -715,8 +724,13 @@ fn handle_verb_or_allowlist(
             step::revoke_bundle(home, &bundle_id);
             outbox.retire_hands_cards_for_bundle(&bundle_id);
             witness::clear_bundle(home, &bundle_id);
+            let had_live = live::for_home(home).clear_bundle(&bundle_id);
             log::for_home(home).clear_outline_for_bundle(&bundle_id);
-            broker::for_home(home).request_witness_evict(&bundle_id);
+            let broker = broker::for_home(home);
+            broker.request_witness_evict(&bundle_id);
+            if had_live {
+                broker.request_live_stream_stop(Some(&bundle_id));
+            }
             lease::disarm_if_idle(home);
             Ok(HandsReply::Ack)
         }
@@ -760,7 +774,7 @@ fn handle_verb_or_allowlist(
             bundle_id,
             window_id,
         } => handle_witness_pick(home, caller, bundle_id, window_id),
-        _ => Err(HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),
+        other => live::handle_live_req(home, caller, other),
     }
 }
 
@@ -876,6 +890,7 @@ fn store_picked_witness(
         witness::clear_latest(home);
         HandsRefusalCode::Handoff.format(&format!("pixel_witness_unavailable: {e}"))
     })?;
+    evict_picked_witness_if_lease_ended(home, verified_bundle)?;
     let verified_b64 = witness::read_png_b64(home, &stored.png_sha256, finish_ms)?;
     log::for_home(home).record(log::NewStepLog {
         ts_ms: finish_ms,
@@ -896,6 +911,20 @@ fn store_picked_witness(
         width: stored.width,
         height: stored.height,
     })
+}
+
+fn evict_picked_witness_if_lease_ended(home: &Path, verified_bundle: &str) -> Result<(), String> {
+    if lease::for_home(home).has_any_lease_for_bundle(verified_bundle, crate::queue::now_ms()) {
+        return Ok(());
+    }
+    witness::clear_bundle(home, verified_bundle);
+    let had_live = live::for_home(home).clear_bundle(verified_bundle);
+    let broker = broker::for_home(home);
+    broker.request_witness_evict(verified_bundle);
+    if had_live {
+        broker.request_live_stream_stop(Some(verified_bundle));
+    }
+    Err(HandsRefusalCode::AppDenied.format("Hands lease ended while storing picked witness"))
 }
 
 fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
@@ -951,6 +980,7 @@ fn handle_kill_switch(
     let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);
     witness::clear_all(home);
+    live::for_home(home).clear_all();
     let step_log = log::for_home(home);
     step_log.clear_all();
     let cards_retired = outbox.retire_all_hands_cards("kill_switch");
@@ -1063,6 +1093,7 @@ fn handle_helper_next(
             let _ = outbox.retire_all_hands_cards("kill_switch");
             if !revoked.is_empty() {
                 witness::clear_all(home);
+                live::for_home(home).clear_all();
                 log::for_home(home).clear_all();
             }
         }

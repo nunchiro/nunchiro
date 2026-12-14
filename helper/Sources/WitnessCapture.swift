@@ -37,6 +37,14 @@ enum WitnessPickOutcome {
     case unavailable(reason: String, detail: String)
 }
 
+struct VerifiedWindowFilter {
+    let filter: SCContentFilter
+    let bundleId: String
+    let pid: pid_t
+    let windowID: CGWindowID
+    let windowTitle: String
+}
+
 /// Streamless on-demand PNG witness capture using `SCContentSharingPicker` (`stream: nil`) ->
 /// `SCContentFilter` -> `SCScreenshotManager.captureImage`.
 ///
@@ -58,6 +66,7 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     private var filtersByKey: [String: SCContentFilter] = [:]
+    private var latestWindowIDByBundle: [String: CGWindowID] = [:]
     private var pendingContinuation: CheckedContinuation<PickerOutcome, Never>?
     private var timeoutTask: Task<Void, Never>?
 
@@ -119,18 +128,71 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
         return filtersByKey[Self.filterKey(bundleId: bundleId, windowID: windowID)] != nil
     }
 
+    /// Returns an owner-consented, `(bundleId, pid, CGWindowID)`-verified cached `SCContentFilter`
+    /// for live single-window streaming (macOS 15.2+ `includedWindows` single-window check; fails
+    /// closed on macOS < 15.2, hard-denied apps, or stale/closed windows).
+    func verifiedCachedFilter(
+        bundleId: String,
+        expectedPid: pid_t,
+        expectedWindowID: CGWindowID?
+    ) -> VerifiedWindowFilter? {
+        guard #available(macOS 15.2, *) else {
+            return nil
+        }
+        guard HandsPolicy.hardDenylistCategory(bundleId: bundleId, names: []) == nil else {
+            return nil
+        }
+        let lowerBundle = HandsPolicy.asciiLower(bundleId.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !lowerBundle.isEmpty else { return nil }
+        let targetWid = expectedWindowID ?? latestWindowIDByBundle[lowerBundle]
+        guard let wid = targetWid, wid != kCGNullWindowID else {
+            return nil
+        }
+        let exactKey = Self.filterKey(bundleId: bundleId, windowID: wid)
+        guard let filter = filtersByKey[exactKey] else {
+            return nil
+        }
+        let rect = filter.contentRect
+        guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0 else {
+            filtersByKey.removeValue(forKey: exactKey)
+            return nil
+        }
+        let windows = filter.includedWindows
+        guard windows.count == 1,
+              let win = windows.first,
+              win.windowID == wid,
+              let ownerApp = win.owningApplication,
+              !ownerApp.bundleIdentifier.isEmpty,
+              HandsPolicy.asciiEqualIgnoreCase(ownerApp.bundleIdentifier, bundleId),
+              ownerApp.processID == expectedPid
+        else {
+            filtersByKey.removeValue(forKey: exactKey)
+            return nil
+        }
+        return VerifiedWindowFilter(
+            filter: filter,
+            bundleId: bundleId,
+            pid: expectedPid,
+            windowID: win.windowID,
+            windowTitle: win.title ?? ""
+        )
+    }
+
     /// Evicts cached `SCContentFilter` handles belonging to `bundleId` (e.g. on AppRevoke/LeaseRevoke).
     func evictFilters(forBundleId bundleId: String) {
-        let prefix = "\(HandsPolicy.asciiLower(bundleId.trimmingCharacters(in: .whitespacesAndNewlines)))\u{1f}"
+        let lower = HandsPolicy.asciiLower(bundleId.trimmingCharacters(in: .whitespacesAndNewlines))
+        let prefix = "\(lower)\u{1f}"
         guard prefix.count > 1 else { return }
         for key in filtersByKey.keys where key.hasPrefix(prefix) {
             filtersByKey.removeValue(forKey: key)
         }
+        latestWindowIDByBundle.removeValue(forKey: lower)
     }
 
     /// Drops all cached `SCContentFilter` handles (called on disarm, lease end, or kill-switch).
     func clearFilters() {
         filtersByKey.removeAll()
+        latestWindowIDByBundle.removeAll()
         finishPicker(.cancelled)
         SCContentSharingPicker.shared.isActive = false
         SCContentSharingPicker.shared.remove(self)
@@ -237,6 +299,7 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
             }
             let exactKey = Self.filterKey(bundleId: bundleId, windowID: win.windowID)
             filtersByKey[exactKey] = filter
+            latestWindowIDByBundle[HandsPolicy.asciiLower(bundleId)] = win.windowID
             let shot = await capturePNG(filter: filter)
             switch shot {
             case let .captured(pngData, sha256, width, height):
@@ -327,6 +390,7 @@ final class WitnessCapture: NSObject, SCContentSharingPickerObserver {
                 )
             }
             filtersByKey[exactKey] = filter
+            latestWindowIDByBundle[HandsPolicy.asciiLower(bundleId)] = windowID
             return await capturePNG(filter: filter)
         case .cancelled:
             return .unavailable(

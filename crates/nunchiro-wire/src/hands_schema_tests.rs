@@ -268,6 +268,72 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 window_id: None,
             },
         ),
+        (
+            HandsReq::LiveStreamStart {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: Some(42),
+            },
+            HandsReqMirror::LiveStreamStart {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: Some(42),
+            },
+        ),
+        (
+            HandsReq::LiveStreamStart {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+            HandsReqMirror::LiveStreamStart {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+        ),
+        (
+            HandsReq::LiveStreamStop {
+                bundle_id: Some("com.apple.TextEdit".into()),
+            },
+            HandsReqMirror::LiveStreamStop {
+                bundle_id: Some("com.apple.TextEdit".into()),
+            },
+        ),
+        (
+            HandsReq::LiveStreamStop { bundle_id: None },
+            HandsReqMirror::LiveStreamStop { bundle_id: None },
+        ),
+        (
+            HandsReq::LiveFrame {
+                bundle_id: Some("com.apple.TextEdit".into()),
+            },
+            HandsReqMirror::LiveFrame {
+                bundle_id: Some("com.apple.TextEdit".into()),
+            },
+        ),
+        (
+            HandsReq::LiveFrame { bundle_id: None },
+            HandsReqMirror::LiveFrame { bundle_id: None },
+        ),
+        (
+            HandsReq::LiveFramePush {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                content_type: "image/jpeg".into(),
+                frame_b64: "/9j/4AAQ".into(),
+                sha256: "b".repeat(64),
+                width: 800,
+                height: 600,
+                seq: 3,
+            },
+            HandsReqMirror::LiveFramePush {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                content_type: "image/jpeg".into(),
+                frame_b64: "/9j/4AAQ".into(),
+                sha256: "b".repeat(64),
+                width: 800,
+                height: 600,
+                seq: 3,
+            },
+        ),
     ];
     for (real, mirror) in req_pairs {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
@@ -459,6 +525,50 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 content_type: "image/png".into(),
                 width: 800,
                 height: 600,
+            },
+        ),
+        (
+            HandsReply::LiveStreamStatus {
+                active: true,
+                bundle_id: Some("com.apple.TextEdit".into()),
+                window_title: Some("Draft.txt".into()),
+                fps: 3.0,
+            },
+            HandsReplyMirror::LiveStreamStatus {
+                active: true,
+                bundle_id: Some("com.apple.TextEdit".into()),
+                window_title: Some("Draft.txt".into()),
+                fps: 3.0,
+            },
+        ),
+        (
+            HandsReply::LiveFrame {
+                active: true,
+                bundle_id: Some("com.apple.TextEdit".into()),
+                window_title: Some("Draft.txt".into()),
+                content_type: Some("image/jpeg".into()),
+                frame_b64: Some("/9j/4AAQ".into()),
+                sha256: Some("c".repeat(64)),
+                width: 800,
+                height: 600,
+                seq: 7,
+                ts_ms: 1_700_000_000_000,
+                fps: 2.5,
+                cursor: Some(json!({"x": 120.0, "y": 80.0, "active": true})),
+            },
+            HandsReplyMirror::LiveFrame {
+                active: true,
+                bundle_id: Some("com.apple.TextEdit".into()),
+                window_title: Some("Draft.txt".into()),
+                content_type: Some("image/jpeg".into()),
+                frame_b64: Some("/9j/4AAQ".into()),
+                sha256: Some("c".repeat(64)),
+                width: 800,
+                height: 600,
+                seq: 7,
+                ts_ms: 1_700_000_000_000,
+                fps: 2.5,
+                cursor: Some(json!({"x": 120.0, "y": 80.0, "active": true})),
             },
         ),
     ];

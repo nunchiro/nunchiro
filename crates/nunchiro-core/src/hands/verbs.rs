@@ -406,6 +406,11 @@ fn record_verb_outcome(
             (st, err.clone(), None, ring_hint.cloned())
         }
     };
+    if let Some(ref el_ring) = ring
+        && matches!(status, StepLogStatus::Ok | StepLogStatus::Handoff)
+    {
+        update_live_cursor(home, caller, bundle_id, el_ring, None, verb, now_ms);
+    }
     log::for_home(home).record(NewStepLog {
         ts_ms: now_ms,
         session_id: caller.session_id.clone(),
@@ -416,6 +421,38 @@ fn record_verb_outcome(
         ring_png_id,
         ring,
     });
+}
+
+fn update_live_cursor(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+    ring: &ElementRing,
+    label_hint: Option<&str>,
+    verb: &HandVerb,
+    now_ms: u64,
+) {
+    if bundle_id.is_empty() {
+        return;
+    }
+    let has_lease = caller.session_id.is_none()
+        || lease::for_home(home).has_any_lease_for_bundle(bundle_id, now_ms);
+    if !has_lease {
+        return;
+    }
+    let label = label_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(caller.session_id.as_deref())
+        .unwrap_or("Hands");
+    super::live::for_home(home).update_cursor_from_ring(
+        bundle_id,
+        ring,
+        label,
+        verb.verb_name(),
+        caller.caller_key(),
+        now_ms,
+    );
 }
 
 fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
@@ -437,8 +474,13 @@ fn cleanup_after_lease_exhaustion(home: &Path, verified_bundle: &str) -> bool {
     let evicted = !lease::for_home(home).has_any_lease_for_bundle(verified_bundle, now_ms);
     if evicted {
         witness::clear_bundle(home, verified_bundle);
+        let had_live = super::live::for_home(home).clear_bundle(verified_bundle);
         log::for_home(home).clear_outline_for_bundle(verified_bundle);
-        broker::for_home(home).request_witness_evict(verified_bundle);
+        let broker = broker::for_home(home);
+        broker.request_witness_evict(verified_bundle);
+        if had_live {
+            broker.request_live_stream_stop(Some(verified_bundle));
+        }
     }
     lease::disarm_if_idle(home);
     evicted
@@ -586,6 +628,17 @@ fn execute_witnessed_verb(
         leases.check_kill_switch_ready()?;
         false
     };
+    if let Some(ref el_ring) = witness.element_ring {
+        update_live_cursor(
+            home,
+            caller,
+            verified_bundle,
+            el_ring,
+            Some(witness.label.as_str()),
+            verb,
+            exec_now,
+        );
+    }
     let res = run_helper_verb(
         home,
         caller,

@@ -111,6 +111,19 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
     .expect("KillSwitch must be authorized for CallerClass::Hands");
     assert_eq!(ks.caller(), nunchiro_safety::CallerClass::Hands);
 
+    let push = authorize_verified_helper_request(HandsReq::LiveFramePush {
+        bundle_id: "com.apple.TextEdit".into(),
+        window_title: "Draft.txt".into(),
+        content_type: "image/jpeg".into(),
+        frame_b64: "/9j/4AAQ".into(),
+        sha256: "a".repeat(64),
+        width: 800,
+        height: 600,
+        seq: 1,
+    })
+    .expect("LiveFramePush must be authorized for CallerClass::Hands");
+    assert_eq!(push.caller(), nunchiro_safety::CallerClass::Hands);
+
     for denied in [
         HandsReq::Ping,
         HandsReq::Status,
@@ -167,6 +180,12 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
             bundle_id: "com.apple.TextEdit".into(),
             window_id: None,
         },
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
+        HandsReq::LiveStreamStop { bundle_id: None },
+        HandsReq::LiveFrame { bundle_id: None },
     ] {
         let err = authorize_verified_helper_request(denied.clone())
             .expect_err("non-helper HandsReq must be denied to CallerClass::Hands");
@@ -268,6 +287,7 @@ fn owner_window_ws_hands_allows_only_pane_ops_and_paired_browser_denies_all() {
         r#"{"id":2,"request":{"op":"hands_shortcut_allow","name":"Deploy","content_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#,
         r#"{"id":3,"request":{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"apps"}}}"#,
         r#"{"id":4,"request":{"op":"hands_bridge_stage","bridge_op":"reminder_add","args":{"title":"x"}}}"#,
+        r#"{"id":5,"request":{"op":"hands_live_frame_push","bundle_id":"com.apple.TextEdit","window_title":"Draft","content_type":"image/jpeg","frame_b64":"/9j/4AAQ","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","width":1,"height":1,"seq":1}}"#,
     ] {
         let out = crate::http::wire_domains::try_handle_window_frame(denied, &sessions, &home)
             .expect("Hands domain frame must be handled");
@@ -297,6 +317,18 @@ fn owner_window_ws_hands_allows_only_pane_ops_and_paired_browser_denies_all() {
     assert_eq!(shot["response"]["Ok"]["type"], json!("hands_witness_shot"));
     assert_eq!(shot["response"]["Ok"]["png_b64"], json!(ONE_PX_PNG_B64));
 
+    let live_frame = crate::http::wire_domains::try_handle_window_frame(
+        r#"{"id":13,"request":{"op":"hands_live_frame"}}"#,
+        &sessions,
+        &home,
+    )
+    .unwrap();
+    assert_eq!(
+        live_frame["response"]["Ok"]["type"],
+        json!("hands_live_frame")
+    );
+    assert_eq!(live_frame["response"]["Ok"]["active"], json!(false));
+
     let ks = crate::http::wire_domains::try_handle_window_frame(
         r#"{"id":12,"request":{"op":"hands_kill_switch","reason":"pane_stop"}}"#,
         &sessions,
@@ -313,6 +345,10 @@ fn owner_window_ws_hands_allows_only_pane_ops_and_paired_browser_denies_all() {
         r#"{"id":3,"request":{"op":"hands_app_allow","bundle_id":"com.apple.TextEdit","team_id":"APPLE","electron":false,"allow_browser":false}}"#,
         r#"{"id":4,"request":{"op":"hands_verb","verb":{"verb":"apps"}}}"#,
         r#"{"id":5,"request":{"op":"hands_witness_pick","bundle_id":"com.apple.TextEdit"}}"#,
+        r#"{"id":6,"request":{"op":"hands_live_stream_start","bundle_id":"com.apple.TextEdit"}}"#,
+        r#"{"id":7,"request":{"op":"hands_live_stream_stop"}}"#,
+        r#"{"id":8,"request":{"op":"hands_live_frame"}}"#,
+        r#"{"id":9,"request":{"op":"hands_live_frame_push","bundle_id":"com.apple.TextEdit","window_title":"Draft","content_type":"image/jpeg","frame_b64":"/9j/4AAQ","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","width":1,"height":1,"seq":1}}"#,
     ] {
         assert!(
             crate::http::browser::allowed(browser_frame).is_err(),
@@ -784,5 +820,331 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
     assert!(matches!(reply_2, crate::api::Reply::Ack));
     helper_2.join().unwrap();
     assert!(crate::hands::lease::for_home(&home).is_kill_switch_ready());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn live_stream_acl_eviction_and_kill_switch_cleanup() {
+    use sha2::Digest;
+    let home = scratch_home("live-acl-evict");
+    let sessions = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let outbox = RegistryOutbox {
+        sessions: &sessions,
+        caller_key: "owner".into(),
+    };
+    let jpeg_bytes = vec![
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0xFF, 0xD9,
+    ];
+    let jpeg_b64 = crate::images::encode(&jpeg_bytes);
+    let jpeg_sha: String = sha2::Sha256::digest(&jpeg_bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+
+    // Agent session with hands=true MUST be refused on every live-stream op.
+    let agent_caller = HandsCaller {
+        owner: false,
+        owner_window: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: Some("sess-agent".into()),
+        reach: Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: true,
+        }),
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    for req in [
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
+        HandsReq::LiveStreamStop { bundle_id: None },
+        HandsReq::LiveFrame { bundle_id: None },
+        HandsReq::LiveFramePush {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "Draft.txt".into(),
+            content_type: "image/jpeg".into(),
+            frame_b64: jpeg_b64.clone(),
+            sha256: jpeg_sha.clone(),
+            width: 800,
+            height: 600,
+            seq: 1,
+        },
+    ] {
+        let err = crate::hands::handle_request(&home, &agent_caller, req.clone(), &outbox)
+            .expect_err("agent session must never access live stream RPCs");
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::PermissionDenied),
+            "expected PermissionDenied for {req:?}, got {err}"
+        );
+    }
+
+    // Socket-only owner (owner_window = false) MUST be refused on WindowOnly live ops.
+    let socket_owner = HandsCaller {
+        owner: true,
+        owner_window: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    for req in [
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
+        HandsReq::LiveStreamStop { bundle_id: None },
+        HandsReq::LiveFrame { bundle_id: None },
+    ] {
+        let err = crate::hands::handle_request(&home, &socket_owner, req.clone(), &outbox)
+            .expect_err("non-owner-window caller must be refused");
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::PermissionDenied),
+            "expected PermissionDenied for {req:?}, got {err}"
+        );
+    }
+
+    // Verified helper pushing live frame with NO active lease MUST fail closed and evict.
+    let verified_helper = HandsCaller {
+        owner: true,
+        owner_window: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: true,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    let push_req = HandsReq::LiveFramePush {
+        bundle_id: "com.apple.TextEdit".into(),
+        window_title: "Draft.txt".into(),
+        content_type: "image/jpeg".into(),
+        frame_b64: jpeg_b64.clone(),
+        sha256: jpeg_sha.clone(),
+        width: 800,
+        height: 600,
+        seq: 1,
+    };
+    let err = crate::hands::handle_request(&home, &verified_helper, push_req.clone(), &outbox)
+        .expect_err("helper push without active lease must be rejected");
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::AppDenied)
+    );
+
+    // Grant active lease + start live stream + push valid frame + update cursor -> visible to owner window.
+    let leases = crate::hands::lease::for_home(&home);
+    leases.set_kill_switch_ready(true);
+    let now_ms = crate::queue::now_ms();
+    leases
+        .grant("sess-live", "com.apple.TextEdit", "APPLE", now_ms)
+        .unwrap();
+    let live = crate::hands::live::for_home(&home);
+    live.start_stream("com.apple.TextEdit", "Draft.txt", now_ms);
+    let ring = crate::hands::witness::ElementRing {
+        x: 100.0,
+        y: 80.0,
+        w: 120.0,
+        h: 40.0,
+        window_w: 800.0,
+        window_h: 600.0,
+    };
+    live.update_cursor_from_ring(
+        "com.apple.TextEdit",
+        &ring,
+        "Send",
+        "press",
+        "sess-live",
+        now_ms,
+    );
+    let ack = crate::hands::handle_request(&home, &verified_helper, push_req.clone(), &outbox)
+        .expect("verified helper push with active lease must succeed");
+    assert_eq!(ack, HandsReply::Ack);
+
+    let owner_window = HandsCaller {
+        owner: true,
+        owner_window: true,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    let frame_reply = crate::hands::handle_request(
+        &home,
+        &owner_window,
+        HandsReq::LiveFrame {
+            bundle_id: Some("com.apple.TextEdit".into()),
+        },
+        &outbox,
+    )
+    .unwrap();
+    match frame_reply {
+        HandsReply::LiveFrame {
+            active,
+            frame_b64,
+            sha256,
+            cursor,
+            ..
+        } => {
+            assert!(active);
+            assert_eq!(frame_b64.as_deref(), Some(jpeg_b64.as_str()));
+            assert_eq!(sha256.as_deref(), Some(jpeg_sha.as_str()));
+            assert_eq!(cursor.as_ref().unwrap()["x"], json!(160.0));
+            assert_eq!(cursor.as_ref().unwrap()["y"], json!(100.0));
+        }
+        other => panic!("expected LiveFrame, got {other:?}"),
+    }
+
+    // Kill-Switch immediately clears live frame and cursor, and rejects subsequent pushes.
+    let ks = crate::hands::handle_request(
+        &home,
+        &owner_window,
+        HandsReq::KillSwitch {
+            reason: Some("pane_stop".into()),
+        },
+        &outbox,
+    )
+    .unwrap();
+    assert!(matches!(ks, HandsReply::KillSwitch { .. }));
+    let after = crate::hands::handle_request(
+        &home,
+        &owner_window,
+        HandsReq::LiveFrame {
+            bundle_id: Some("com.apple.TextEdit".into()),
+        },
+        &outbox,
+    )
+    .unwrap();
+    match after {
+        HandsReply::LiveFrame {
+            active,
+            frame_b64,
+            cursor,
+            ..
+        } => {
+            assert!(!active);
+            assert!(frame_b64.is_none());
+            assert!(cursor.is_none());
+        }
+        other => panic!("expected inactive LiveFrame after KillSwitch, got {other:?}"),
+    }
+    assert!(
+        crate::hands::handle_request(&home, &verified_helper, push_req, &outbox).is_err(),
+        "helper push after KillSwitch must be rejected"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
+    use sha2::Digest;
+    use std::time::Duration;
+    const ONE_PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let home = scratch_home("witness-pick-race");
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let leases = crate::hands::lease::for_home(&home);
+    leases.set_kill_switch_ready(true);
+    leases
+        .grant(
+            "sess-race",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+    let sessions = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let broker = crate::hands::broker::for_home(&home);
+    let raw = crate::images::decode(ONE_PX_PNG_B64).unwrap();
+    let sha: String = sha2::Sha256::digest(&raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let b_h = broker.clone();
+    let l_h = leases.clone();
+    let sha_h = sha.clone();
+    let helper = std::thread::spawn(move || {
+        let _ = b_h.next_with_protocol(
+            Some("0.2.0".into()),
+            vec!["accessibility".into()],
+            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Duration::from_millis(5),
+        );
+        ready_tx.send(()).unwrap();
+        let job = b_h
+            .next_with_protocol(
+                Some("0.2.0".into()),
+                vec!["accessibility".into()],
+                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Duration::from_secs(5),
+            )
+            .expect("expected witness_pick job");
+        assert_eq!(job.op, "witness_pick");
+        // Simulate concurrent lease revoke / Kill-Switch right as helper completes witness_pick.
+        l_h.revoke(None);
+        b_h.done(
+            job.id,
+            Ok(json!({
+                "ok": true,
+                "bundle_id": "com.apple.TextEdit",
+                "window_title": "Draft.txt",
+                "png_b64": ONE_PX_PNG_B64,
+                "png_sha256": sha_h,
+                "width": 1,
+                "height": 1,
+            })),
+        )
+        .unwrap();
+    });
+    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let out = crate::http::wire_domains::try_handle_window_frame(
+        r#"{"id":99,"request":{"op":"hands_witness_pick","bundle_id":"com.apple.TextEdit"}}"#,
+        &sessions,
+        &home,
+    )
+    .unwrap();
+    helper.join().unwrap();
+
+    let err = out["response"]["Err"]
+        .as_str()
+        .expect("witness_pick must fail closed when lease ends during capture");
+    assert_eq!(
+        HandsRefusalCode::parse(err),
+        Some(HandsRefusalCode::AppDenied)
+    );
+    assert!(
+        crate::hands::witness::latest(&home, crate::queue::now_ms()).is_none(),
+        "no witness metadata may remain after lease ended during witness_pick"
+    );
+    assert!(
+        crate::hands::witness::read_png_b64(&home, &sha, crate::queue::now_ms()).is_err(),
+        "no witness PNG may remain readable after lease ended during witness_pick"
+    );
     let _ = std::fs::remove_dir_all(&home);
 }

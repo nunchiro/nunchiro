@@ -166,6 +166,30 @@ export type HandsReq =
       readonly op: 'hands_witness_pick';
       readonly bundle_id: string;
       readonly window_id?: number | null;
+    }}
+  | {{
+      readonly op: 'hands_live_stream_start';
+      readonly bundle_id: string;
+      readonly window_id?: number | null;
+    }}
+  | {{
+      readonly op: 'hands_live_stream_stop';
+      readonly bundle_id?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_live_frame';
+      readonly bundle_id?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_live_frame_push';
+      readonly bundle_id: string;
+      readonly window_title: string;
+      readonly content_type: string;
+      readonly frame_b64: string;
+      readonly sha256: string;
+      readonly width: number;
+      readonly height: number;
+      readonly seq: number;
     }};
 
 export type KnownHandsReplyType =
@@ -185,7 +209,9 @@ export type KnownHandsReplyType =
   | 'hands_pane_state'
   | 'hands_kill_switch'
   | 'hands_witness_shot'
-  | 'hands_witness_pick';
+  | 'hands_witness_pick'
+  | 'hands_live_stream_status'
+  | 'hands_live_frame';
 
 export type KnownHandsReply =
   | {{
@@ -281,6 +307,28 @@ export type KnownHandsReply =
       readonly content_type: string;
       readonly width: number;
       readonly height: number;
+    }}
+  | {{
+      readonly type: 'hands_live_stream_status';
+      readonly active: boolean;
+      readonly bundle_id?: string | null;
+      readonly window_title?: string | null;
+      readonly fps: number;
+    }}
+  | {{
+      readonly type: 'hands_live_frame';
+      readonly active: boolean;
+      readonly bundle_id?: string | null;
+      readonly window_title?: string | null;
+      readonly content_type?: string | null;
+      readonly frame_b64?: string | null;
+      readonly sha256?: string | null;
+      readonly width: number;
+      readonly height: number;
+      readonly seq: number;
+      readonly ts_ms: number;
+      readonly fps: number;
+      readonly cursor?: unknown;
     }};
 
 declare const unknownHandsReplyType: unique symbol;
@@ -416,6 +464,32 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReq::WitnessPick {
             bundle_id: "com.apple.TextEdit".into(),
             window_id: None,
+        },
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: Some(42),
+        },
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
+        HandsReq::LiveStreamStop {
+            bundle_id: Some("com.apple.TextEdit".into()),
+        },
+        HandsReq::LiveStreamStop { bundle_id: None },
+        HandsReq::LiveFrame {
+            bundle_id: Some("com.apple.TextEdit".into()),
+        },
+        HandsReq::LiveFrame { bundle_id: None },
+        HandsReq::LiveFramePush {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "Draft.txt".into(),
+            content_type: "image/jpeg".into(),
+            frame_b64: "/9j/4AAQ".into(),
+            sha256: "b".repeat(64),
+            width: 800,
+            height: 600,
+            seq: 3,
         },
     ];
     for req in &reqs {
@@ -582,6 +656,46 @@ fn hands_req_and_reply_round_trip_every_variant() {
             content_type: "image/png".into(),
             width: 800,
             height: 600,
+        },
+        HandsReply::LiveStreamStatus {
+            active: true,
+            bundle_id: Some("com.apple.TextEdit".into()),
+            window_title: Some("Draft.txt".into()),
+            fps: 3.0,
+        },
+        HandsReply::LiveStreamStatus {
+            active: false,
+            bundle_id: None,
+            window_title: None,
+            fps: 0.0,
+        },
+        HandsReply::LiveFrame {
+            active: true,
+            bundle_id: Some("com.apple.TextEdit".into()),
+            window_title: Some("Draft.txt".into()),
+            content_type: Some("image/jpeg".into()),
+            frame_b64: Some("/9j/4AAQ".into()),
+            sha256: Some("c".repeat(64)),
+            width: 800,
+            height: 600,
+            seq: 5,
+            ts_ms: 1_700_000_000_000,
+            fps: 2.8,
+            cursor: Some(json!({"x": 100.0, "y": 50.0, "active": true})),
+        },
+        HandsReply::LiveFrame {
+            active: false,
+            bundle_id: None,
+            window_title: None,
+            content_type: None,
+            frame_b64: None,
+            sha256: None,
+            width: 0,
+            height: 0,
+            seq: 0,
+            ts_ms: 0,
+            fps: 0.0,
+            cursor: None,
         },
     ];
     for reply in &replies {
@@ -960,6 +1074,31 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 window_id: None,
             },
         ),
+        (
+            "LiveStreamStart",
+            HandsReq::LiveStreamStart {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_id: None,
+            },
+        ),
+        (
+            "LiveStreamStop",
+            HandsReq::LiveStreamStop { bundle_id: None },
+        ),
+        ("LiveFrame", HandsReq::LiveFrame { bundle_id: None }),
+        (
+            "LiveFramePush",
+            HandsReq::LiveFramePush {
+                bundle_id: "com.apple.TextEdit".into(),
+                window_title: "Draft.txt".into(),
+                content_type: "image/jpeg".into(),
+                frame_b64: "/9j/4AAQ".into(),
+                sha256: "b".repeat(64),
+                width: 800,
+                height: 600,
+                seq: 1,
+            },
+        ),
     ]
 }
 
@@ -980,6 +1119,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         let expected_hands = match req {
             HandsReq::HelperNext { .. }
             | HandsReq::HelperDone { .. }
+            | HandsReq::LiveFramePush { .. }
             | HandsReq::KillSwitch { .. } => HandsAccess::Allow,
             _ => HandsAccess::Deny,
         };
@@ -1035,20 +1175,57 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             bundle_id: "com.apple.TextEdit".into(),
             window_id: None,
         },
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
+        HandsReq::LiveStreamStop { bundle_id: None },
+        HandsReq::LiveFrame { bundle_id: None },
+        HandsReq::LiveFramePush {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "Draft.txt".into(),
+            content_type: "image/jpeg".into(),
+            frame_b64: "/9j/4AAQ".into(),
+            sha256: "b".repeat(64),
+            width: 800,
+            height: 600,
+            seq: 1,
+        },
     ] {
         let row = req.access();
         assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");
         assert_eq!(row.home_locked, HomeLockedAccess::Deny, "{req:?}");
     }
 
-    assert_eq!(
+    for req in [
         HandsReq::WitnessPick {
             bundle_id: "com.apple.TextEdit".into(),
             window_id: None,
+        },
+        HandsReq::LiveStreamStart {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_id: None,
+        },
+        HandsReq::LiveStreamStop { bundle_id: None },
+        HandsReq::LiveFrame { bundle_id: None },
+    ] {
+        assert_eq!(req.access().owner, OwnerAccess::WindowOnly, "{req:?}");
+    }
+
+    assert_eq!(
+        HandsReq::LiveFramePush {
+            bundle_id: "com.apple.TextEdit".into(),
+            window_title: "Draft.txt".into(),
+            content_type: "image/jpeg".into(),
+            frame_b64: "/9j/4AAQ".into(),
+            sha256: "b".repeat(64),
+            width: 800,
+            height: 600,
+            seq: 1,
         }
         .access()
         .owner,
-        OwnerAccess::WindowOnly
+        OwnerAccess::SocketOnly
     );
 
     assert_eq!(

@@ -105,6 +105,7 @@ struct State {
     kill_switch_exit_target: Option<HelperProcIdentity>,
     kill_switch_disarm_pending: bool,
     witness_evict_bundles: VecDeque<String>,
+    live_stream_stop_bundles: VecDeque<String>,
     helper_proc: Option<HelperProcIdentity>,
     helper_version: Option<String>,
     helper_protocol_version: u32,
@@ -270,6 +271,29 @@ impl Broker {
         self.wake.notify_all();
     }
 
+    /// Signals an attached helper to stop an active `SCStream` for `bundle_id` (or `"*"` for all).
+    pub fn request_live_stream_stop(&self, bundle_id: Option<&str>) {
+        let target = bundle_id
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .unwrap_or("*");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            return;
+        }
+        if !s
+            .live_stream_stop_bundles
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(target))
+        {
+            if s.live_stream_stop_bundles.len() >= EVICT_QUEUE_MAX {
+                s.live_stream_stop_bundles.pop_front();
+            }
+            s.live_stream_stop_bundles.push_back(target.to_string());
+        }
+        self.wake.notify_all();
+    }
+
     /// Aborts all queued mutating jobs (without dropping `kill_switch_arm` or read-only jobs) when
     /// the kill-switch becomes unarmed or the helper disconnects.
     pub fn abort_queued_mutating_jobs(&self) -> u32 {
@@ -334,6 +358,7 @@ impl Broker {
         }
         s.kill_switch_disarm_pending = false;
         s.witness_evict_bundles.clear();
+        s.live_stream_stop_bundles.clear();
         let target_proc = s.helper_proc.take();
         if from_helper {
             s.polled = None;
@@ -440,6 +465,18 @@ impl Broker {
                     id: 0,
                     op: "witness_evict".into(),
                     args: serde_json::json!({ "bundle_id": bundle_id }),
+                });
+            }
+            if let Some(bundle_id) = s.live_stream_stop_bundles.pop_front() {
+                let args = if bundle_id == "*" {
+                    serde_json::json!({})
+                } else {
+                    serde_json::json!({ "bundle_id": bundle_id })
+                };
+                return Some(HandsJob {
+                    id: 0,
+                    op: "live_stream_stop".into(),
+                    args,
                 });
             }
             if !control_only

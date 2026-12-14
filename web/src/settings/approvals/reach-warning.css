@@ -1,12 +1,15 @@
 /* Red warning row on Permissions & Approvals when life.reach is off. */
 .settings[role='region'] .ssec.reach-off-sec > .scard {
-  background: color-mix(in srgb, var(--error) 8%, var(--panel));
+  background: color-mix(in srgb, var(--error) 4%, var(--panel));
   color: var(--error);
-  box-shadow: var(--ring-current);
 }
 .settings[role='region'] .srow.reach-off-row .snm > span:first-child {
   color: var(--error);
 }
 .settings[role='region'] .srow.reach-off-row .sds {
   color: var(--text);
+}
+/* The panel colour under the button text: on the red card it falls below 4.5:1. */
+.settings[role='region'] .reach-off-row .btn.danger {
+  background: var(--panel);
 }

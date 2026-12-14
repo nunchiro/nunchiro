@@ -157,8 +157,8 @@
   padding-bottom: var(--sp-12, 12px);
 }
 .face-studio-sub {
-  font-weight: 600;
-  font-size: var(--fs-13, 13px);
+  font-size: var(--fs-12, 12px);
+  color: var(--muted);
 }
 .face-studio-note {
   margin: 0;
@@ -232,7 +232,7 @@
 }
 .face-preset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
   gap: var(--sp-8, 8px);
 }
 .face-preset-btn {
@@ -406,6 +406,7 @@
 /* One bot. */
 .bot-back {
   align-self: flex-start;
+  min-height: 24px;
   border: 0;
   background: none;
   color: var(--muted);

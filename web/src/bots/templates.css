@@ -7,6 +7,18 @@
   flex-direction: column;
   gap: var(--sp-12);
 }
+/* .newbot pads each child itself; this dialog pads once, so every row shares one left edge. The .newbot prefix
+   outranks those child rules whatever the two files' load order. */
+.newbot.tpl-modal {
+  padding: 14px 18px 18px;
+}
+.newbot.tpl-modal h2,
+.newbot.tpl-modal .nb-foot {
+  padding: 0;
+}
+.newbot.tpl-modal > .conflict {
+  margin: 0;
+}
 .tpl-head {
   display: flex;
   align-items: flex-start;

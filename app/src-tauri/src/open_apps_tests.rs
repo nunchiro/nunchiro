@@ -32,31 +32,43 @@ fn denylist_excludes_nunchiro_hands_credential_and_system_apps() {
     let denied = [
         ("dev.nunchiro.app", "Nunchiro", 10),
         ("dev.nunchiro.app.rc", "Nunchiro RC", 11),
-        ("dev.nunchiro.hands", "Nunchiro Hands", 12),
-        ("dev.nunchiro.hands.helper", "Helper", 13),
-        ("com.apple.Passwords", "Passwords", 14),
-        ("com.apple.keychainaccess", "Keychain Access", 15),
-        ("com.1password.1password", "1Password", 16),
-        ("com.agilebits.onepassword7", "1Password 7", 17),
-        ("com.bitwarden.desktop", "Bitwarden", 18),
-        ("org.keepassxc.keepassxc", "KeePassXC", 19),
-        ("com.dashlane.Dashlane", "Dashlane", 20),
-        ("com.lastpass.LastPass", "LastPass", 21),
-        ("in.sinew.Enpass-Desktop", "Enpass", 22),
-        ("me.proton.pass.electron", "Proton Pass", 23),
-        ("com.apple.SecurityAgent", "SecurityAgent", 24),
-        ("com.apple.CoreServicesUIAgent", "CoreServicesUIAgent", 25),
+        ("dev.nunchiro.app.hands", "Nunchiro Hands", 12),
+        ("dev.nunchiro.app.rc.hands", "Nunchiro RC Hands", 13),
+        ("dev.nunchiro.hands", "Nunchiro Hands", 14),
+        ("dev.nunchiro.hands.helper", "Helper", 15),
+        ("com.apple.Passwords", "Passwords", 16),
+        ("com.apple.keychainaccess", "Keychain Access", 17),
+        ("com.1password.1password", "1Password", 18),
+        ("com.agilebits.onepassword7", "1Password 7", 19),
+        ("com.bitwarden.desktop", "Bitwarden", 20),
+        ("org.keepassxc.keepassxc", "KeePassXC", 21),
+        ("com.dashlane.Dashlane", "Dashlane", 22),
+        ("com.lastpass.LastPass", "LastPass", 23),
+        ("in.sinew.Enpass-Desktop", "Enpass", 24),
+        ("me.proton.pass.electron", "Proton Pass", 25),
+        (
+            "com.keepersecurity.passwordmanager",
+            "Keeper Password Manager",
+            26,
+        ),
+        ("com.nordsec.nordpass", "NordPass", 27),
+        ("com.siber.roboform", "RoboForm", 28),
+        ("com.markmcguill.strongbox", "Strongbox", 29),
+        ("com.hicknhacksoftware.macpass", "MacPass", 30),
+        ("com.keepassium.macos", "KeePassium", 31),
+        ("com.apple.SecurityAgent", "SecurityAgent", 32),
+        ("com.apple.CoreServicesUIAgent", "CoreServicesUIAgent", 33),
         (
             "com.apple.UserNotificationCenter",
             "UserNotificationCenter",
-            26,
+            34,
         ),
-        ("com.apple.loginwindow", "loginwindow", 27),
-        ("com.apple.systemuiserver", "SystemUIServer", 28),
-        ("com.apple.systempreferences", "System Settings", 29),
+        ("com.apple.loginwindow", "loginwindow", 35),
+        ("com.apple.systemuiserver", "SystemUIServer", 36),
+        ("com.apple.systempreferences", "System Settings", 37),
         ("com.example.allowed", "Allowed", self_pid),
-        ("com.example.blank", "   ", 30),
-        ("", "1Password", 31),
+        ("com.example.blank", "   ", 38),
+        ("", "1Password", 39),
     ];
     for (bid, name, pid) in denied {
         assert!(
@@ -137,7 +149,10 @@ fn deterministic_sorting_and_app_cap() {
     let got = build_open_apps(apps, Vec::new(), 1);
     assert_eq!(got.len(), MAX_APPS);
     // Active app is pinned first.
-    assert_eq!(got[0].pid, 1000 + (MAX_APPS + 3) as i32);
+    assert_eq!(
+        got[0].bundle_id,
+        format!("com.example.app{:02}", MAX_APPS + 3)
+    );
     // Remaining apps are strictly sorted alphabetically (case-insensitive).
     for pair in got[1..].windows(2) {
         assert!(
@@ -147,6 +162,36 @@ fn deterministic_sorting_and_app_cap() {
             pair[1].name
         );
     }
+}
+
+#[test]
+fn merges_duplicate_running_copies_of_same_bundle_id() {
+    let apps = vec![
+        raw_app("com.apple.finder", "Finder", 301, false),
+        raw_app("com.brave.Browser", "Brave Browser", 302, false),
+        raw_app("com.brave.browser", "Brave Browser", 303, true),
+    ];
+    let mut windows = vec![
+        raw_win(302, 10, 0, Some("Docs")),
+        raw_win(302, 11, 0, Some("PR #518")),
+        // Duplicate window_id and duplicate title across the second instance must be deduped.
+        raw_win(303, 10, 0, Some("Other title with same id")),
+        raw_win(303, 12, 0, Some("Docs")),
+        raw_win(303, 13, 0, Some("Settings")),
+    ];
+    for i in 0..(MAX_WINDOWS_PER_APP + 3) {
+        windows.push(raw_win(303, 200 + i as u64, 0, Some(&format!("Extra {i}"))));
+    }
+
+    let got = build_open_apps(apps, windows, 999);
+    assert_eq!(got.len(), 2);
+    // Active flag from the second instance pins the merged Brave Browser entry first.
+    assert_eq!(got[0].bundle_id, "com.brave.Browser");
+    assert_eq!(got[0].windows.len(), MAX_WINDOWS_PER_APP);
+    assert_eq!(got[0].windows[0].title, "Docs");
+    assert_eq!(got[0].windows[1].title, "PR #518");
+    assert_eq!(got[0].windows[2].title, "Settings");
+    assert_eq!(got[1].bundle_id, "com.apple.finder");
 }
 
 #[test]
@@ -164,7 +209,6 @@ fn serialization_uses_camel_case_wire_contract() {
         apps: vec![OpenApp {
             bundle_id: "com.brave.Browser".into(),
             name: "Brave Browser".into(),
-            pid: 55,
             icon_data_url: None,
             windows: vec![OpenWindow {
                 window_id: 7,
@@ -176,6 +220,7 @@ fn serialization_uses_camel_case_wire_contract() {
     assert_eq!(json["apps"][0]["bundleId"], "com.brave.Browser");
     assert_eq!(json["apps"][0]["windows"][0]["windowId"], 7);
     assert!(json["apps"][0].get("iconDataUrl").is_none());
+    assert!(json["apps"][0].get("pid").is_none());
 }
 
 fn ipc_app() -> App<MockRuntime> {
@@ -220,6 +265,9 @@ fn invoke_list(webview: Webview<MockRuntime>) -> Result<(), String> {
     rx.recv().unwrap()
 }
 
+/// Note: on macOS, invoking `list_open_apps` on `main` executes read-only `NSWorkspace` /
+/// `CGWindowListCopyWindowInfo` calls on the host desktop (zero TCC prompts; window titles
+/// degrade cleanly to empty lists without Screen Recording).
 #[test]
 fn list_open_apps_command_rejects_child_webview_and_allows_main() {
     let app = ipc_app();

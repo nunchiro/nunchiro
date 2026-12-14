@@ -30,7 +30,6 @@ pub struct OpenAppsReply {
 pub struct OpenApp {
     pub bundle_id: String,
     pub name: String,
-    pub pid: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_data_url: Option<String>,
     pub windows: Vec<OpenWindow>,
@@ -90,6 +89,12 @@ const DENIED_BUNDLE_PREFIX: &[&str] = &[
     "io.enpass.",
     "me.proton.pass",
     "ch.protonmail.pass",
+    "com.keepersecurity.",
+    "com.nordsec.nordpass",
+    "com.siber.roboform",
+    "com.markmcguill.strongbox",
+    "com.hicknhacksoftware.macpass",
+    "com.keepassium.",
 ];
 
 /// Localized app-name denylist fallback (matched case-insensitively) when bundle id is absent or renamed.
@@ -105,6 +110,12 @@ const DENIED_NAMES: &[&str] = &[
     "lastpass",
     "enpass",
     "proton pass",
+    "keeper password manager",
+    "nordpass",
+    "roboform",
+    "strongbox",
+    "macpass",
+    "keepassium",
     "securityagent",
     "coreservicesuiagent",
     "usernotificationcenter",
@@ -166,12 +177,7 @@ pub(crate) fn normalize_title(raw: &str) -> Option<String> {
     }
 }
 
-/// Filters, groups, deduplicates, caps, and deterministically sorts raw apps and windows.
-pub(crate) fn build_open_apps(
-    raw_apps: Vec<RawApp>,
-    raw_windows: Vec<RawWindow>,
-    self_pid: i32,
-) -> Vec<OpenApp> {
+fn group_windows_by_pid(raw_windows: Vec<RawWindow>) -> HashMap<i32, Vec<OpenWindow>> {
     let mut windows_by_pid: HashMap<i32, Vec<OpenWindow>> = HashMap::new();
     let mut seen_win_ids: HashMap<i32, HashSet<u64>> = HashMap::new();
     let mut seen_titles: HashMap<i32, HashSet<String>> = HashMap::new();
@@ -206,9 +212,23 @@ pub(crate) fn build_open_apps(
             title,
         });
     }
+    windows_by_pid
+}
+
+/// Filters, groups, deduplicates, caps, and deterministically sorts raw apps and windows.
+pub(crate) fn build_open_apps(
+    raw_apps: Vec<RawApp>,
+    raw_windows: Vec<RawWindow>,
+    self_pid: i32,
+) -> Vec<OpenApp> {
+    let mut windows_by_pid = group_windows_by_pid(raw_windows);
 
     let mut seen_pids = HashSet::new();
+    let mut merged_idx: HashMap<String, usize> = HashMap::new();
+    let mut merged_win_ids: Vec<HashSet<u64>> = Vec::new();
+    let mut merged_titles: Vec<HashSet<String>> = Vec::new();
     let mut candidates: Vec<(bool, OpenApp)> = Vec::new();
+
     for app in raw_apps {
         if is_denied_app(&app.bundle_id, &app.name, app.pid, self_pid) || !seen_pids.insert(app.pid)
         {
@@ -220,20 +240,43 @@ pub(crate) fn build_open_apps(
         } else {
             app.bundle_id.trim().to_string()
         };
+        let canonical = bundle_id.to_ascii_lowercase();
         let windows = windows_by_pid.remove(&app.pid).unwrap_or_default();
-        candidates.push((
-            app.is_active,
-            OpenApp {
-                bundle_id,
-                name,
-                pid: app.pid,
-                icon_data_url: app.icon_data_url,
-                windows,
-            },
-        ));
+
+        if let Some(&idx) = merged_idx.get(&canonical) {
+            candidates[idx].0 |= app.is_active;
+            let entry = &mut candidates[idx].1;
+            if entry.icon_data_url.is_none() && app.icon_data_url.is_some() {
+                entry.icon_data_url = app.icon_data_url;
+            }
+            for win in windows {
+                if entry.windows.len() >= MAX_WINDOWS_PER_APP {
+                    break;
+                }
+                if merged_win_ids[idx].insert(win.window_id)
+                    && merged_titles[idx].insert(win.title.clone())
+                {
+                    entry.windows.push(win);
+                }
+            }
+        } else {
+            let idx = candidates.len();
+            merged_idx.insert(canonical, idx);
+            merged_win_ids.push(windows.iter().map(|w| w.window_id).collect());
+            merged_titles.push(windows.iter().map(|w| w.title.clone()).collect());
+            candidates.push((
+                app.is_active,
+                OpenApp {
+                    bundle_id,
+                    name,
+                    icon_data_url: app.icon_data_url,
+                    windows,
+                },
+            ));
+        }
     }
 
-    // Active/frontmost app first, then alphabetical by case-insensitive app name, bundle id, pid.
+    // Active/frontmost app first, then alphabetical by case-insensitive app name, bundle id.
     candidates.sort_by(|(a_act, a), (b_act, b)| {
         b_act
             .cmp(a_act)
@@ -244,7 +287,6 @@ pub(crate) fn build_open_apps(
             })
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.bundle_id.cmp(&b.bundle_id))
-            .then_with(|| a.pid.cmp(&b.pid))
     });
 
     candidates
@@ -275,13 +317,15 @@ fn enumerate_platform_apps() -> Vec<OpenApp> {
 #[cfg(target_os = "macos")]
 fn enumerate_platform_apps() -> Vec<OpenApp> {
     let self_pid = std::process::id() as i32;
-    let (raw_apps, raw_windows) = macos::collect(self_pid);
-    build_open_apps(raw_apps, raw_windows, self_pid)
+    macos::enumerate(self_pid)
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{ICON_CACHE_MAX, ICON_SIDE, Mutex, RawApp, RawWindow, is_denied_app};
+    use super::{
+        ICON_CACHE_MAX, ICON_SIDE, Mutex, OpenApp, RawApp, RawWindow, build_open_apps,
+        is_denied_app,
+    };
     use base64::Engine as _;
     use objc2::{
         Encode, Encoding, RefEncode, class, msg_send,
@@ -289,7 +333,7 @@ mod macos {
         runtime::{AnyObject, Bool},
     };
     use std::{
-        collections::HashMap,
+        collections::{HashMap, VecDeque},
         ffi::{CStr, c_char, c_void},
         ptr,
         sync::OnceLock,
@@ -396,13 +440,35 @@ mod macos {
         fn CGImageRelease(image: *mut CGImage);
     }
 
-    fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
-        static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
-        CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    struct IconCache {
+        entries: HashMap<String, String>,
+        order: VecDeque<String>,
     }
 
-    pub(super) fn collect(self_pid: i32) -> (Vec<RawApp>, Vec<RawWindow>) {
-        autoreleasepool(|_| (collect_apps(self_pid), collect_windows()))
+    fn icon_cache() -> &'static Mutex<IconCache> {
+        static CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
+        CACHE.get_or_init(|| {
+            Mutex::new(IconCache {
+                entries: HashMap::new(),
+                order: VecDeque::new(),
+            })
+        })
+    }
+
+    pub(super) fn enumerate(self_pid: i32) -> Vec<OpenApp> {
+        autoreleasepool(|_| {
+            let (raw_apps, icon_sources) = collect_apps(self_pid);
+            let raw_windows = collect_windows();
+            let mut apps = build_open_apps(raw_apps, raw_windows, self_pid);
+            // Encode icons only for the surviving <= MAX_APPS entries (after filtering, merging, and capping).
+            for app in &mut apps {
+                let canonical = app.bundle_id.to_ascii_lowercase();
+                if let Some((cache_key, ns_app)) = icon_sources.get(&canonical) {
+                    app.icon_data_url = cached_icon(cache_key, || encode_app_icon(*ns_app));
+                }
+            }
+            apps
+        })
     }
 
     fn ns_string_to_rust(obj: *mut AnyObject) -> Option<String> {
@@ -423,18 +489,19 @@ mod macos {
         )
     }
 
-    fn collect_apps(self_pid: i32) -> Vec<RawApp> {
+    fn collect_apps(self_pid: i32) -> (Vec<RawApp>, HashMap<String, (String, *mut AnyObject)>) {
         let mut out = Vec::new();
+        let mut icon_sources: HashMap<String, (String, *mut AnyObject)> = HashMap::new();
         // SAFETY: NSWorkspace.sharedWorkspace.runningApplications is thread-safe and requires no TCC.
         let apps: *mut AnyObject = unsafe {
             let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
             if ws.is_null() {
-                return out;
+                return (out, icon_sources);
             }
             msg_send![ws, runningApplications]
         };
         if apps.is_null() {
-            return out;
+            return (out, icon_sources);
         }
         let count: usize = unsafe { msg_send![apps, count] };
         for i in 0..count {
@@ -459,29 +526,36 @@ mod macos {
                 continue;
             }
             let is_active: Bool = unsafe { msg_send![app, isActive] };
-            let bundle_url: *mut AnyObject = unsafe { msg_send![app, bundleURL] };
-            let bundle_path = if bundle_url.is_null() {
-                None
+            let canonical = if bundle_id.trim().is_empty() {
+                format!("pid.{pid}")
             } else {
-                ns_string_to_rust(unsafe { msg_send![bundle_url, path] })
+                bundle_id.trim().to_ascii_lowercase()
             };
-            let cache_key = if !bundle_id.is_empty() {
-                bundle_id.clone()
-            } else if let Some(path) = bundle_path {
-                path
-            } else {
-                format!("pid:{pid}")
-            };
-            let icon_data_url = cached_icon(&cache_key, || encode_app_icon(app));
+            icon_sources.entry(canonical).or_insert_with(|| {
+                let bundle_url: *mut AnyObject = unsafe { msg_send![app, bundleURL] };
+                let bundle_path = if bundle_url.is_null() {
+                    None
+                } else {
+                    ns_string_to_rust(unsafe { msg_send![bundle_url, path] })
+                };
+                let cache_key = if !bundle_id.trim().is_empty() {
+                    bundle_id.trim().to_string()
+                } else if let Some(path) = bundle_path {
+                    path
+                } else {
+                    format!("pid:{pid}")
+                };
+                (cache_key, app)
+            });
             out.push(RawApp {
                 bundle_id,
                 name,
                 pid,
                 is_active: is_active.as_bool(),
-                icon_data_url,
+                icon_data_url: None,
             });
         }
-        out
+        (out, icon_sources)
     }
 
     fn cached_icon(key: &str, load: impl FnOnce() -> Option<String>) -> Option<String> {
@@ -489,19 +563,26 @@ mod macos {
             let guard = icon_cache()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(hit) = guard.get(key) {
-                return hit.clone();
+            if let Some(hit) = guard.entries.get(key) {
+                return Some(hit.clone());
             }
         }
-        let encoded = load();
+        let encoded = load()?;
         let mut guard = icon_cache()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= ICON_CACHE_MAX {
-            guard.clear();
+        if !guard.entries.contains_key(key) {
+            while guard.entries.len() >= ICON_CACHE_MAX {
+                if let Some(oldest) = guard.order.pop_front() {
+                    guard.entries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            guard.order.push_back(key.to_string());
         }
-        guard.insert(key.to_string(), encoded.clone());
-        encoded
+        guard.entries.insert(key.to_string(), encoded.clone());
+        Some(encoded)
     }
 
     /// Renders `NSRunningApplication.icon` into a 32x32 PNG data URL via CoreGraphics + NSBitmapImageRep.

@@ -9,7 +9,6 @@ export type OpenWindow = {
 export type OpenApp = {
   bundleId: string;
   name: string;
-  pid: number;
   iconDataUrl?: string;
   windows: OpenWindow[];
 };
@@ -24,26 +23,29 @@ export function isSafeIconDataUrl(value: unknown): value is string {
   return typeof value === 'string' && SAFE_PNG_DATA_URL.test(value);
 }
 
+function sanitizeText(raw: string): string {
+  return raw.replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function normalizeWindow(raw: unknown): OpenWindow | null {
   if (!raw || typeof raw !== 'object') return null;
   const w = raw as Record<string, unknown>;
   if (typeof w.windowId !== 'number' || !Number.isFinite(w.windowId) || typeof w.title !== 'string') return null;
-  const title = w.title.trim();
+  const title = sanitizeText(w.title);
   return title ? { windowId: w.windowId, title } : null;
 }
 
 function normalizeApp(raw: unknown): OpenApp | null {
   if (!raw || typeof raw !== 'object') return null;
   const a = raw as Record<string, unknown>;
-  if (typeof a.bundleId !== 'string' || typeof a.name !== 'string' || typeof a.pid !== 'number') return null;
-  const name = a.name.trim();
+  if (typeof a.bundleId !== 'string' || typeof a.name !== 'string') return null;
+  const name = sanitizeText(a.name);
   const bundleId = a.bundleId.trim();
   if (!name || !bundleId) return null;
   const windows = Array.isArray(a.windows) ? a.windows.map(normalizeWindow).filter((w): w is OpenWindow => w !== null) : [];
   return {
     bundleId,
     name,
-    pid: a.pid,
     ...(isSafeIconDataUrl(a.iconDataUrl) ? { iconDataUrl: a.iconDataUrl } : {}),
     windows,
   };

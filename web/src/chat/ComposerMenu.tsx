@@ -203,7 +203,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   const q = open?.kind === 'at' ? open.q : null;
   const atOpen = open?.kind === 'at';
   useEffect(() => {
-    if (!atOpen || !session) return;
+    if (!atOpen || !session) return void setOpenApps([]);
     let stale = false;
     void listOpenApps().then((list) => !stale && setOpenApps(list));
     return () => void (stale = true);
@@ -388,7 +388,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   };
 
   if (!session || !kinds.length) return null;
-  const label = open?.kind === 'at' ? t('composer.files') : open?.kind === 'hash' ? t('composer.sec.sessions') : t('composer.commands');
+  const label = open?.kind === 'at' ? t('composer.filesAndApps') : open?.kind === 'hash' ? t('composer.sec.sessions') : t('composer.commands');
   const icon = (it: Item) =>
     it.sec === 'commands' ? <CmdSym /> : it.sec === 'skills' ? <SkillSym /> : it.appRow === 'header' ? <AppIcon iconDataUrl={it.iconDataUrl} size={16} /> : it.kind ? <FileIcon name={it.label} kind={it.kind} /> : it.agent && it.agent.kind !== 'shell' ? <AgentLogo kind={it.agent.kind} name={it.agent.acp_agent ?? undefined} size={14} /> : null;
   let n = -1;

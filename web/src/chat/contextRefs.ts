@@ -1,6 +1,7 @@
 // Removable context chips (design "Variant D"): files (whole, or lines of one), open desktop apps/windows, and sessions
 // attached to one session's next message. The send appends them as text the agent reads (`@path`, `@path:42-61`,
-// `@AppName`, `@AppName — WindowTitle`, `#name (Nunchiro session <id>)`), so nothing new crosses the wire.
+// `app "<name>" (open on this Mac)`, `app "<name>", window "<title>" (open on this Mac)`,
+// `#name (Nunchiro session <id>)`), so nothing new crosses the wire.
 // Window memory only: a reload drops the chips, as it drops image chips.
 import { useSyncExternalStore } from 'react';
 
@@ -59,21 +60,34 @@ export function putRefs(sid: string, list: Ref[]) {
   for (const r of list) addRef(sid, r);
 }
 
+/** Sanitizes untrusted app names / window titles before embedding in prompt context: strips control & format
+ *  characters (including bidi overrides and newlines), `@`, `"`, and leading `/`/`!`/`#` trigger characters. */
+function cleanAppText(raw: string): string {
+  return raw
+    .replace(/\p{C}+/gu, ' ')
+    .replace(/[@"]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[/!#\s]+/, '')
+    .trim();
+}
+
 /** The words the agent gets after the typed text: a slash command stays first, so the chips never go in front of it. */
 export function withRefs(typed: string, list: Ref[]) {
   // Quotes keep a path with a space in one piece: `@"my dir/a.ts:3"`.
   const file = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
-  const clean = (s: string) => s.replace(/[\r\n\t]+/g, ' ').trim();
   const words = list
-    .map((r) =>
-      r.kind === 'file'
-        ? file(r.path + refLines(r))
-        : r.kind === 'app'
-          ? r.windowTitle
-            ? `@${clean(r.name)} — ${clean(r.windowTitle)}`
-            : `@${clean(r.name)}`
-          : `#${r.name} (Nunchiro session ${r.id})`,
-    )
+    .map((r) => {
+      if (r.kind === 'file') return file(r.path + refLines(r));
+      if (r.kind === 'app') {
+        const name = cleanAppText(r.name);
+        if (!name) return '';
+        const win = r.windowTitle ? cleanAppText(r.windowTitle) : '';
+        return win ? `app "${name}", window "${win}" (open on this Mac)` : `app "${name}" (open on this Mac)`;
+      }
+      return `#${r.name} (Nunchiro session ${r.id})`;
+    })
+    .filter(Boolean)
     .join(' ');
   return [typed.replace(/\s+$/, ''), words].filter(Boolean).join(' ');
 }

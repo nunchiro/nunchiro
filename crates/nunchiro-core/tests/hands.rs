@@ -90,9 +90,13 @@ fn peer_signature_check_refuses_untrusted_local_binary_on_real_unix_socket() {
 #[test]
 fn peer_signature_accepts_real_signed_helper_bundle_and_refuses_swapped_adhoc_bundle() {
     let root = TestDir::new("signed-peer");
-    let kc = root.join("test.keychain-db");
+    let iso_home = root.join("h");
+    std::fs::create_dir_all(iso_home.join("Library/Preferences")).unwrap();
+    std::fs::create_dir_all(iso_home.join("Library/Keychains")).unwrap();
+    let kc = iso_home.join("Library/Keychains/test.keychain-db");
     assert!(
         Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
             .args(["create-keychain", "-p", "testpass"])
             .arg(&kc)
             .status()
@@ -101,7 +105,35 @@ fn peer_signature_accepts_real_signed_helper_bundle_and_refuses_swapped_adhoc_bu
     );
     assert!(
         Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
+            .args(["set-keychain-settings", "-lut", "21600"])
+            .arg(&kc)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
             .args(["unlock-keychain", "-p", "testpass"])
+            .arg(&kc)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
+            .args(["list-keychains", "-d", "user", "-s"])
+            .arg(&kc)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
+            .args(["default-keychain", "-d", "user", "-s"])
             .arg(&kc)
             .status()
             .unwrap()
@@ -147,24 +179,16 @@ fn peer_signature_accepts_real_signed_helper_bundle_and_refuses_swapped_adhoc_bu
         .to_ascii_lowercase();
     assert_eq!(sha1.len(), 40);
 
+    let p12 = root.join("id.p12");
     assert!(
-        Command::new("/usr/bin/security")
-            .args(["import"])
+        Command::new("/usr/bin/openssl")
+            .args(["pkcs12", "-export", "-inkey"])
             .arg(&key)
-            .args(["-k"])
-            .arg(&kc)
-            .args(["-t", "priv", "-T", "/usr/bin/codesign"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(
-        Command::new("/usr/bin/security")
-            .args(["import"])
+            .arg("-in")
             .arg(&cert)
-            .args(["-k"])
-            .arg(&kc)
+            .arg("-out")
+            .arg(&p12)
+            .args(["-passout", "pass:testpass"])
             .output()
             .unwrap()
             .status
@@ -172,10 +196,36 @@ fn peer_signature_accepts_real_signed_helper_bundle_and_refuses_swapped_adhoc_bu
     );
     assert!(
         Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
+            .args(["import"])
+            .arg(&p12)
+            .args([
+                "-k",
+            ])
+            .arg(&kc)
+            .args([
+                "-P",
+                "testpass",
+                "-f",
+                "pkcs12",
+                "-A",
+                "-T",
+                "/usr/bin/codesign",
+                "-T",
+                "/usr/bin/security",
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        Command::new("/usr/bin/security")
+            .env("HOME", &iso_home)
             .args([
                 "set-key-partition-list",
                 "-S",
-                "apple-tool:,apple:",
+                "apple-tool:,apple:,codesign:",
                 "-s",
                 "-k",
                 "testpass",
@@ -235,27 +285,32 @@ int main(int argc, char **argv) {
             .unwrap()
             .success()
     );
+    let sha1_upper = sha1.to_ascii_uppercase();
+    let cs1 = Command::new("/usr/bin/codesign")
+        .env("HOME", &iso_home)
+        .args(["--force", "--options", "runtime", "--keychain"])
+        .arg(&kc)
+        .args(["-s", &sha1_upper])
+        .arg(&bin)
+        .output()
+        .unwrap();
     assert!(
-        Command::new("/usr/bin/codesign")
-            .args(["--force", "--options", "runtime", "--keychain"])
-            .arg(&kc)
-            .args(["-s", &sha1])
-            .arg(&bin)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        cs1.status.success(),
+        "codesign bin failed: {}",
+        String::from_utf8_lossy(&cs1.stderr)
     );
+    let cs2 = Command::new("/usr/bin/codesign")
+        .env("HOME", &iso_home)
+        .args(["--force", "--options", "runtime", "--keychain"])
+        .arg(&kc)
+        .args(["-s", &sha1_upper])
+        .arg(&bundle)
+        .output()
+        .unwrap();
     assert!(
-        Command::new("/usr/bin/codesign")
-            .args(["--force", "--options", "runtime", "--keychain"])
-            .arg(&kc)
-            .args(["-s", &sha1])
-            .arg(&bundle)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        cs2.status.success(),
+        "codesign bundle failed: {}",
+        String::from_utf8_lossy(&cs2.stderr)
     );
 
     let sock_path = root.join("peer.sock");
@@ -1489,7 +1544,7 @@ fn real_unix_socket_routes_hands_requests_and_enforces_peer_signature_and_token_
 fn spawn_hands_server(home: &Path) -> std::thread::JoinHandle<()> {
     let serve_home = home.to_path_buf();
     let handle = std::thread::spawn(move || {
-        let _ = nunchiro_core::server::serve(&serve_home);
+        let _ = nunchiro_core::server::serve_recording(&serve_home);
     });
     for _ in 0..250 {
         if home.join("core.sock").exists()

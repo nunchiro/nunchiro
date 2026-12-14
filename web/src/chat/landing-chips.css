@@ -1,0 +1,33 @@
+/* The start screen's chips: the composer's own chip and menu looks (picker.css, perm-chip.css), with what these add. */
+.lc-menu {
+  max-height: min(60vh, 440px);
+  overflow-y: auto;
+}
+.lc-menu.lc-left {
+  right: auto;
+  left: 0;
+}
+.lc-menu [role='menuitem'] svg,
+.lc-menu [role='menuitemradio'] svg {
+  flex: none;
+}
+.lc-menu [role='menuitemradio'] > .pk-tick {
+  margin-left: auto;
+}
+.lc-name {
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer .lc-worktree[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--text);
+}
+.composer .lc-worktree:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.composer .lc-worktree:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

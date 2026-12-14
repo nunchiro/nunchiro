@@ -105,7 +105,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
     super::ensure_core(home)?;
-    match nunchiro_core::server::call_page(home, request)? {
+    match super::call_page(home, request)? {
         Reply::Pages { pages } if !json => {
             if pages.is_empty() {
                 println!("No page.");

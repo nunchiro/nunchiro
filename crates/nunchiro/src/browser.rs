@@ -23,7 +23,7 @@ pub fn run(
     let verb = parse(&args)?;
     ensure_core(home)?;
     // Q9 es-J21-1: an app refusal can quote the page (an element's label), so it is fenced like page text.
-    let Reply::Browser { mut result } = nunchiro_core::server::call_browser(
+    let Reply::Browser { mut result } = super::call_browser(
         home,
         BrowserReq::Browser {
             verb: verb.clone(),

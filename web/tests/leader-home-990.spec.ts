@@ -44,7 +44,7 @@ test('home_group (990 d8): Home teammates sit in a Home group above the projects
   // Above every project, under This Mac.
   const order = await app.locator('.tree .home-grp, .tree .grp[data-project]').evaluateAll((els) => els.map((e) => (e.matches('.home-grp') ? 'Home' : (e as HTMLElement).dataset.project)));
   expect(order[0]).toBe('Home');
-  await expect(group.locator('.row.head')).toContainText('Assistants'); // ticket 1034: the group's name
+  await expect(group.locator('.row.head')).toContainText('Bots');
   // Home view change 3: with a Home lead, resting assistants fold into one line; a press shows them.
   await expect(group.locator('.home-mate')).toHaveCount(1);
   await group.locator('.home-rest .row').click();
@@ -66,20 +66,20 @@ test('home_group (990 d8): Home teammates sit in a Home group above the projects
   // The row grammar: an idle row's slot is its age and the idle mark, where "not running" stood.
   await expect(group.locator('.home-mate[data-mate="mate-inbox"] .rslot')).toHaveAttribute('data-mark', 'idle');
   await expect(group.locator('.home-mate[data-mate="mate-inbox"] .row.wt2')).toHaveAttribute('data-kind', 'idle');
-  await expect(app.locator('.shead .dim').first()).toContainText('Assistants · claude');
+  await expect(app.locator('.shead .dim').first()).toContainText('Bots · claude');
   await expect(app.locator('.shead .dim').first()).not.toContainText('main');
   // Look 1117 v12 Home S3-3: Home is no project in the tree, so the palette's Remove is greyed and says why.
   await app.keyboard.press('Meta+KeyK');
   await app.locator('.palette input').fill('Remove from Nunchiro');
-  await expect(app.locator('#palette-list [data-command="project.remove"] .why')).toHaveText('Assistants is not a project in the tree');
+  await expect(app.locator('#palette-list [data-command="project.remove"] .why')).toHaveText('Bots is not a project in the tree');
   await app.keyboard.press('Escape');
-  // The Home lead's Team view lists the other Home teammates (no worktrees at Home); a press opens one.
+  // The Home lead's Team view lists the other Home bots (no worktrees at Home); a press opens one.
   await group.locator('.home-mate[data-mate="mate-chief"] .row.wt2').first().click();
   await expect(app.locator('.shead .lead-tag')).toHaveText('Lead');
-  await expect(app.locator('.shead')).not.toContainText('Assistants:'); // ticket 1034: the place already says Assistants; no count after it
-  // Home view: the Home lead's view is Projects | Assistants | Room; the assistants are in their own part.
+  await expect(app.locator('.shead')).not.toContainText('Bots:');
+  // Home view: the Home lead's view is Projects | Bots | Room; the bots are in their own part.
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   const band = view.locator('[data-part="assistants"]');
   await expect(band.locator('.lead-row[data-mate]')).toHaveCount(2);
   await expect(band.locator('.lead-row[data-mate="mate-res"] .lead-st')).toHaveText('not running');

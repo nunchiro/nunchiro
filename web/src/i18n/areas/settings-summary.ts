@@ -77,7 +77,7 @@ export const en = {
   'summary.zoom': 'Zoom',
   'summary.viewport': 'Viewport',
   'summary.range': 'Range',
-  'summary.teammates': 'Teammates',
+  'summary.teammates': 'Bots',
   'summary.mode': 'Mode',
   'summary.notes': 'Notes',
   'summary.itemsOn': 'Turned on',

@@ -1,7 +1,6 @@
 // Owner 2026-11-16: Settings > Team (features/team.tsx): teammates with a name, a job and a memory of their own.
 declare module '../index' {
   interface AreaKeys {
-    'field.team': true;
     'field.place': true;
     'team.title': true;
     'team.desc': true;
@@ -39,23 +38,22 @@ declare module '../index' {
 }
 
 export const en = {
-  'field.team': "Team",
   'field.place': "How this place works", // ticket 1099, English only until ticket 1035
   'team.title': "Team",
-  'team.desc': "Saved agents with a name, a job and a memory of their own.",
-  'team.section': "Teammates",
-  'team.none': "No teammates yet. Add one for a job you hand over often.",
-  'team.add': "Add teammate",
+  'team.desc': "Project rules, levels, and worker models.",
+  'team.section': "Bots",
+  'team.none': "No bots yet. Add one for a job you hand over often.",
+  'team.add': "Add bot",
   'team.name': "Name",
   'team.job': "Job",
   'team.required': "required",
   'team.nameMax': "A name has at most 40 characters.",
-  'team.jobHint': "One or two lines: what this teammate is for.",
+  'team.jobHint': "One or two lines: what this bot is for.",
   'team.where': "Works in",
-  'team.whereTip': "A project teammate works in that project and joins its room. Assistants share one folder and one room.",
-  'team.home': "Assistants (no project)",
+  'team.whereTip': "A project bot works in that project and joins its room. Home bots share one folder and one room.",
+  'team.home': "Bots (no project)",
   'team.agent': "Agent",
-  'team.agentTip': "A teammate runs as a session of this agent and uses the agent's own permission mode.",
+  'team.agentTip': "A bot runs as a session of this agent and uses the agent's own permission mode.",
   'team.save': "Save",
   'team.cancel': "Cancel",
   'team.open': "Open",
@@ -70,12 +68,11 @@ export const en = {
   'team.opened': "{name} is open.",
   'team.row': "{where} · {agent}",
   'team.whereGone': "{where} (not in the tree)",
-  'team.form': "Teammate",
+  'team.form': "Bot",
   'team.edit': "Edit",
   'team.remove': "Remove",
 };
 export const ko = {
-  'field.team': "팀",
   'team.title': "팀",
   'team.desc': "이름, 직무, 자기 기억을 가진 저장된 에이전트입니다.",
   'team.section': "팀원",
@@ -111,7 +108,6 @@ export const ko = {
   'field.place': '작업 방식',
 };
 export const ja = {
-  'field.team': "チーム",
   'team.title': "チーム",
   'team.desc': "名前、役割、自分の記憶を持つ、保存されたエージェントです。",
   'team.section': "チームメイト",
@@ -147,7 +143,6 @@ export const ja = {
   'field.place': 'この場の仕組み',
 };
 export const zhHans = {
-  'field.team': "团队",
   'team.title': "团队",
   'team.desc': "已保存的代理，各有自己的名字、职责和记忆。",
   'team.section': "队友",
@@ -183,7 +178,6 @@ export const zhHans = {
   'field.place': '此处的工作方式',
 };
 export const zhHant = {
-  'field.team': "團隊",
   'team.title': "團隊",
   'team.desc': "已儲存的代理，各有自己的名字、職責和記憶。",
   'team.section': "隊友",
@@ -219,7 +213,6 @@ export const zhHant = {
   'field.place': '此處的運作方式',
 };
 export const es = {
-  'field.team': "Equipo",
   'team.title': "Equipo",
   'team.desc': "Agentes guardados, cada uno con su nombre, su tarea y su memoria.",
   'team.section': "Compañeros",
@@ -255,7 +248,6 @@ export const es = {
   'field.place': 'Cómo funciona este lugar',
 };
 export const fr = {
-  'field.team': "Équipe",
   'team.title': "Équipe",
   'team.desc': "Des agents enregistrés, chacun avec son nom, sa mission et sa mémoire.",
   'team.section': "Coéquipiers",
@@ -291,7 +283,6 @@ export const fr = {
   'field.place': 'Fonctionnement de ce lieu',
 };
 export const pt = {
-  'field.team': "Equipe",
   'team.title': "Equipe",
   'team.desc': "Agentes salvos, cada um com seu nome, sua função e sua memória.",
   'team.section': "Colegas",

@@ -62,7 +62,7 @@ export const en = {
   'err.g.updManual': "Nunchiro cannot update this install. Update it the way you installed it.",
   'err.g.notApproved': "That has not been approved, or it changed after you approved it. Review it, then approve it again.",
   'err.g.diffNoBase': "There is no branch to compare with. Check that the project has a main branch, then try again.",
-  'err.nameTaken': "There is already a teammate named {name} here. Pick another name.",
+  'err.nameTaken': "There is already a bot named {name} here. Pick another name.",
   'err.g.notGit': "This folder is not a Git repository. Open a project that uses Git.",
   'err.g.extGone': "That item is not there anymore. Refresh the list.",
   'err.g.extFile': "That file cannot be saved here, and nothing was changed. Pick a plain file.",

@@ -14,16 +14,6 @@ declare module '../index' {
     'assistants.briefs': true;
     'assistants.briefsDesc': true;
     'assistants.openSchedules': true;
-    'assistants.connectors': true;
-    'assistants.mail': true;
-    'assistants.mailDesc': true;
-    'assistants.readDrafts': true;
-    'assistants.calendar': true;
-    'assistants.calendarOff': true;
-    'assistants.calendarDesc': true;
-    'assistants.allowed': true;
-    'assistants.allowedDesc': true;
-    'assistants.fixed': true;
     'assistants.fullShell': true;
     'assistants.fullShellWarn': true;
     // Tickets 1032 and 1034 (mockup docs/design/bot-statusbar-1121/index.html part 3). English only (owner 11-21): the
@@ -42,20 +32,13 @@ declare module '../index' {
     'onboarding.assistant.open': true;
     'onboarding.assistant.rename': true;
     'onboarding.assistant.noClaude': true;
-    // English only until the translation pass.
-    'field.homeConnectors': true;
-    'assistants.accountConnectors': true;
-    'assistants.accountConnectorsDesc': true;
-    'assistants.connectorsOff': true;
-    'assistants.mailOffDesc': true;
-    'assistants.allowedOffDesc': true;
   }
 }
 
 export const en = {
-  "assistants.title": "Assistants",
+  "assistants.title": "Bots",
   "field.homeChief": "Chief of staff mode",
-  "assistants.noLead": "No main assistant yet",
+  "assistants.noLead": "No main bot yet",
   "assistants.editJob": "Edit job…",
   "assistants.claudeOnly": "Mail and calendar locks are for Claude seats in v1",
   "assistants.mode": "Mode",
@@ -65,38 +48,22 @@ export const en = {
   "assistants.briefs": "Brief schedules",
   "assistants.briefsDesc": "Weekdays 08:30 and 18:00. Both arrive paused.",
   "assistants.openSchedules": "Open Schedules",
-  "assistants.connectors": "Connectors",
-  "assistants.mail": "Mail",
-  "assistants.mailDesc": "Your claude.ai Gmail connector. Reads and searches. A reply or a new message comes to you as an Outbox card; your yes sends exactly that text.",
-  "assistants.readDrafts": "Read; sends on your yes",
-  "assistants.calendar": "Calendar",
-  "assistants.calendarOff": "Not available",
-  "assistants.calendarDesc": "The claude.ai calendar connector does not load in Claude Code yet, so v1 has mail only.",
-  "assistants.allowed": "Allowed tools",
-  "assistants.allowedDesc": "Allowed: read and search mail, stage an Outbox card, send what you said yes to. Everything else is off.",
-  "assistants.fixed": "fixed in v1",
   "assistants.fullShell": "Full access, shell included",
   "assistants.fullShellWarn": "In this mode the Outbox card is not enforced: mail text could make it run commands, including sends, without asking.",
   "assistants.defaultName": "Chief",
   "assistants.defaultJob": "Chief of staff. Keep track of what needs me across all my projects.",
   "assistants.setUp": "Set up",
   "assistants.nameDesc": "Shown in the tree and on its seat.",
-  "onboarding.assistant.title": "Name your assistant",
-  "onboarding.assistant.body": "Optional. Your main assistant works for you across all projects.",
+  "onboarding.assistant.title": "Name your bot",
+  "onboarding.assistant.body": "Optional. Your main bot works for you across all projects.",
   "onboarding.assistant.runsOn": "Runs on",
-  "onboarding.assistant.runsOnDesc": "The assistant's seat is a Claude seat.",
+  "onboarding.assistant.runsOnDesc": "The bot's seat is a Claude seat.",
   "onboarding.assistant.save": "Save name",
   "onboarding.assistant.note": "Nothing starts until you open it. You can change the name later on its page in Bots.",
-  "onboarding.assistant.done": "Your assistant is {name}. It is in the tree under Assistants.",
+  "onboarding.assistant.done": "Your bot is {name}. It is in the tree under Bots.",
   "onboarding.assistant.open": "Open {name}",
   "onboarding.assistant.rename": "Rename it on its page in Bots.",
-  "onboarding.assistant.noClaude": "Your main assistant runs on Claude, and Claude was not found on this Mac. Install Claude, then come back, or skip this step.",
-  "field.homeConnectors": "Account connectors",
-  "assistants.accountConnectors": "Account connectors",
-  "assistants.accountConnectorsDesc": "Off: the assistant starts with no tool servers at all, so your claude.ai connectors (mail, calendar and the rest) never load. It still works with files in its folders.",
-  "assistants.connectorsOff": "Off",
-  "assistants.mailOffDesc": "Account connectors are off, so the assistant does not reach your mail.",
-  "assistants.allowedOffDesc": "Allowed: files in its folders, shell commands that ask, stage an Outbox card. No mail, calendar or other tool server.",
+  "onboarding.assistant.noClaude": "Your main bot runs on Claude, and Claude was not found on this Mac. Install Claude, then come back, or skip this step.",
 };
 export const ko = {
   "assistants.title": "비서",
@@ -111,16 +78,6 @@ export const ko = {
   "assistants.briefs": "브리핑 일정",
   "assistants.briefsDesc": "평일 08:30과 18:00. 둘 다 일시 중지 상태로 추가됩니다.",
   "assistants.openSchedules": "예약 열기",
-  "assistants.connectors": "커넥터",
-  "assistants.mail": "메일",
-  "assistants.mailDesc": "내 claude.ai Gmail 커넥터. 메일을 읽고 검색합니다. 답장이나 새 메시지는 보낼 편지함 카드로 오고, 승인하면 그 내용 그대로 보냅니다.",
-  "assistants.readDrafts": "읽기, 승인 시 보내기",
-  "assistants.calendar": "캘린더",
-  "assistants.calendarOff": "사용할 수 없음",
-  "assistants.calendarDesc": "claude.ai 캘린더 커넥터가 아직 Claude Code에서 로드되지 않아 v1은 메일만 지원합니다.",
-  "assistants.allowed": "허용된 도구",
-  "assistants.allowedDesc": "허용: 메일 읽기와 검색, 보낼 편지함 카드 올리기, 승인한 것 보내기. 나머지는 모두 꺼져 있습니다.",
-  "assistants.fixed": "v1에서 고정",
   "assistants.fullShell": "전체 접근, 셸 포함",
   "assistants.fullShellWarn": "이 모드에서는 보낼 편지함 카드가 강제되지 않습니다. 메일 내용 때문에 보내기를 포함한 명령을 묻지 않고 실행할 수 있습니다.",
   "assistants.defaultName": "비서실장",
@@ -137,12 +94,6 @@ export const ko = {
   "onboarding.assistant.open": "{name} 열기",
   "onboarding.assistant.rename": "‘봇’의 해당 페이지에서 이름을 바꾸세요.",
   "onboarding.assistant.noClaude": "기본 비서는 Claude에서 실행되는데, 이 Mac에서 Claude를 찾지 못했습니다. Claude를 설치하고 돌아오거나 이 단계를 건너뛰세요.",
-  "field.homeConnectors": "계정 커넥터",
-  "assistants.accountConnectors": "계정 커넥터",
-  "assistants.accountConnectorsDesc": "끄면 비서가 도구 서버 없이 시작하므로 claude.ai 커넥터(메일, 캘린더 등)를 전혀 불러오지 않습니다. 자기 폴더의 파일로는 계속 일합니다.",
-  "assistants.connectorsOff": "꺼짐",
-  "assistants.mailOffDesc": "계정 커넥터가 꺼져 있어 비서가 내 메일에 접근하지 않습니다.",
-  "assistants.allowedOffDesc": "허용: 자기 폴더의 파일, 묻고 실행하는 셸 명령, 보낼 편지함 카드 올리기. 메일, 캘린더, 다른 도구 서버는 없습니다.",
 };
 export const ja = {
   "assistants.title": "アシスタント",
@@ -157,16 +108,6 @@ export const ja = {
   "assistants.briefs": "ブリーフの予定",
   "assistants.briefsDesc": "平日 08:30 と 18:00。どちらも一時停止の状態で届きます。",
   "assistants.openSchedules": "スケジュールを開く",
-  "assistants.connectors": "コネクタ",
-  "assistants.mail": "メール",
-  "assistants.mailDesc": "claude.ai の Gmail コネクタ。メールを読み取り、検索します。返信や新しいメッセージは送信トレイのカードで届き、承認するとその文面のまま送ります。",
-  "assistants.readDrafts": "読み取り、承認で送信",
-  "assistants.calendar": "カレンダー",
-  "assistants.calendarOff": "利用できません",
-  "assistants.calendarDesc": "claude.ai のカレンダーコネクタはまだ Claude Code で読み込まれないため、v1 はメールだけです。",
-  "assistants.allowed": "許可されたツール",
-  "assistants.allowedDesc": "許可：メールの読み取りと検索、送信トレイのカードの作成、承認したものの送信。それ以外はすべてオフです。",
-  "assistants.fixed": "v1 では固定",
   "assistants.fullShell": "フルアクセス（シェルを含む）",
   "assistants.fullShellWarn": "このモードでは送信トレイのカードは強制されません。メールの文面によって、送信を含むコマンドを確認なしに実行するおそれがあります。",
   "assistants.defaultName": "チーフ",
@@ -183,12 +124,6 @@ export const ja = {
   "onboarding.assistant.open": "{name} を開く",
   "onboarding.assistant.rename": "ボットのそのページで名前を変更できます。",
   "onboarding.assistant.noClaude": "メインのアシスタントは Claude で動きますが、この Mac で Claude が見つかりませんでした。Claude をインストールしてから戻るか、このステップをスキップしてください。",
-  "field.homeConnectors": "アカウントのコネクタ",
-  "assistants.accountConnectors": "アカウントのコネクタ",
-  "assistants.accountConnectorsDesc": "オフ：アシスタントはツールサーバーなしで起動するため、claude.ai のコネクタ（メール、カレンダーなど）は読み込まれません。フォルダー内のファイルでは引き続き作業できます。",
-  "assistants.connectorsOff": "オフ",
-  "assistants.mailOffDesc": "アカウントのコネクタがオフのため、アシスタントはメールにアクセスしません。",
-  "assistants.allowedOffDesc": "許可：フォルダー内のファイル、確認付きのシェルコマンド、送信トレイのカードの作成。メール、カレンダー、その他のツールサーバーはありません。",
 };
 export const zhHans = {
   "assistants.title": "助理",
@@ -203,16 +138,6 @@ export const zhHans = {
   "assistants.briefs": "简报定时任务",
   "assistants.briefsDesc": "工作日 08:30 和 18:00。两者添加时均为暂停状态。",
   "assistants.openSchedules": "打开定时任务",
-  "assistants.connectors": "连接器",
-  "assistants.mail": "邮件",
-  "assistants.mailDesc": "你的 claude.ai Gmail 连接器。读取和搜索。回复或新邮件以发件箱卡片交给你；你同意后按原文发送。",
-  "assistants.readDrafts": "读取；经你同意才发送",
-  "assistants.calendar": "日历",
-  "assistants.calendarOff": "不可用",
-  "assistants.calendarDesc": "claude.ai 日历连接器还不能在 Claude Code 中加载，所以 v1 只有邮件。",
-  "assistants.allowed": "允许的工具",
-  "assistants.allowedDesc": "允许：读取和搜索邮件，提交发件箱卡片，发送你同意的内容。其他全部关闭。",
-  "assistants.fixed": "v1 中固定",
   "assistants.fullShell": "完全访问（含 Shell）",
   "assistants.fullShellWarn": "在此模式下不强制使用发件箱卡片：邮件内容可能让它不经询问就运行命令，包括发送。",
   "assistants.defaultName": "幕僚长",
@@ -229,12 +154,6 @@ export const zhHans = {
   "onboarding.assistant.open": "打开 {name}",
   "onboarding.assistant.rename": "可在“机器人”中它的页面上重命名。",
   "onboarding.assistant.noClaude": "你的主助理运行于 Claude，但这台 Mac 上没有找到 Claude。请安装 Claude 后再回来，或跳过此步骤。",
-  "field.homeConnectors": "账户连接器",
-  "assistants.accountConnectors": "账户连接器",
-  "assistants.accountConnectorsDesc": "关闭：助理启动时不带任何工具服务器，因此你的 claude.ai 连接器（邮件、日历等）都不会加载。它仍可处理自己文件夹中的文件。",
-  "assistants.connectorsOff": "关闭",
-  "assistants.mailOffDesc": "账户连接器已关闭，因此助理无法访问你的邮件。",
-  "assistants.allowedOffDesc": "允许：自己文件夹中的文件、会询问的 Shell 命令、提交发件箱卡片。没有邮件、日历或其他工具服务器。",
 };
 export const zhHant = {
   "assistants.title": "助理",
@@ -249,16 +168,6 @@ export const zhHant = {
   "assistants.briefs": "簡報排程",
   "assistants.briefsDesc": "平日 08:30 和 18:00。兩者建立時皆為暫停狀態。",
   "assistants.openSchedules": "開啟排程",
-  "assistants.connectors": "連接器",
-  "assistants.mail": "郵件",
-  "assistants.mailDesc": "你的 claude.ai Gmail 連接器。可讀取和搜尋。回覆或新郵件會以寄件匣卡片交給你；你同意後才會原文傳送。",
-  "assistants.readDrafts": "讀取；經你同意才傳送",
-  "assistants.calendar": "行事曆",
-  "assistants.calendarOff": "無法使用",
-  "assistants.calendarDesc": "claude.ai 行事曆連接器還無法在 Claude Code 中載入，所以 v1 只有郵件。",
-  "assistants.allowed": "允許的工具",
-  "assistants.allowedDesc": "允許：讀取和搜尋郵件、準備寄件匣卡片、傳送你同意的內容。其他全部關閉。",
-  "assistants.fixed": "v1 中固定",
   "assistants.fullShell": "完整存取（含 shell）",
   "assistants.fullShellWarn": "在此模式下不強制使用寄件匣卡片：郵件內容可能讓它不經詢問就執行指令，包括傳送。",
   "assistants.defaultName": "幕僚長",
@@ -275,12 +184,6 @@ export const zhHant = {
   "onboarding.assistant.open": "開啟 {name}",
   "onboarding.assistant.rename": "可在「機器人」中它的頁面重新命名。",
   "onboarding.assistant.noClaude": "你的主要助理在 Claude 上執行，但這台 Mac 上找不到 Claude。請安裝 Claude 後再回來，或略過此步驟。",
-  "field.homeConnectors": "帳戶連接器",
-  "assistants.accountConnectors": "帳戶連接器",
-  "assistants.accountConnectorsDesc": "關閉：助理啟動時完全沒有工具伺服器，因此你的 claude.ai 連接器（郵件、行事曆等）都不會載入。它仍可處理其資料夾中的檔案。",
-  "assistants.connectorsOff": "關閉",
-  "assistants.mailOffDesc": "帳戶連接器已關閉，因此助理無法存取你的郵件。",
-  "assistants.allowedOffDesc": "允許：其資料夾中的檔案、會詢問的 shell 指令、準備寄件匣卡片。沒有郵件、行事曆或其他工具伺服器。",
 };
 export const es = {
   "assistants.title": "Asistentes",
@@ -295,16 +198,6 @@ export const es = {
   "assistants.briefs": "Programaciones de resumen",
   "assistants.briefsDesc": "Días laborables a las 08:30 y 18:00. Ambos llegan en pausa.",
   "assistants.openSchedules": "Abrir Programaciones",
-  "assistants.connectors": "Conectores",
-  "assistants.mail": "Correo",
-  "assistants.mailDesc": "Tu conector de Gmail de claude.ai. Lee y busca. Una respuesta o un mensaje nuevo te llega como tarjeta de la bandeja de salida; tu sí envía exactamente ese texto.",
-  "assistants.readDrafts": "Lee; envía con tu sí",
-  "assistants.calendar": "Calendario",
-  "assistants.calendarOff": "No disponible",
-  "assistants.calendarDesc": "El conector de calendario de claude.ai aún no carga en Claude Code, así que v1 solo tiene correo.",
-  "assistants.allowed": "Herramientas permitidas",
-  "assistants.allowedDesc": "Permitido: leer y buscar correo, preparar una tarjeta de la bandeja de salida, enviar lo que aprobaste. Todo lo demás está apagado.",
-  "assistants.fixed": "fijo en v1",
   "assistants.fullShell": "Acceso total con shell",
   "assistants.fullShellWarn": "En este modo la tarjeta de la bandeja de salida no se aplica: el texto de un correo podría llevarlo a ejecutar comandos, envíos incluidos, sin preguntar.",
   "assistants.defaultName": "Jefe",
@@ -321,12 +214,6 @@ export const es = {
   "onboarding.assistant.open": "Abrir {name}",
   "onboarding.assistant.rename": "Renómbralo en su página de Bots.",
   "onboarding.assistant.noClaude": "Tu asistente principal se ejecuta en Claude, y Claude no se encontró en este Mac. Instala Claude y vuelve, u omite este paso.",
-  "field.homeConnectors": "Conectores de la cuenta",
-  "assistants.accountConnectors": "Conectores de la cuenta",
-  "assistants.accountConnectorsDesc": "Desactivado: el asistente empieza sin ningún servidor de herramientas, así que tus conectores de claude.ai (correo, calendario y los demás) nunca se cargan. Sigue trabajando con los archivos de sus carpetas.",
-  "assistants.connectorsOff": "Desactivado",
-  "assistants.mailOffDesc": "Los conectores de la cuenta están desactivados, así que el asistente no llega a tu correo.",
-  "assistants.allowedOffDesc": "Permitido: archivos de sus carpetas, comandos de shell que preguntan, preparar una tarjeta de la bandeja de salida. Sin correo, calendario ni otro servidor de herramientas.",
 };
 export const fr = {
   "assistants.title": "Assistants",
@@ -341,16 +228,6 @@ export const fr = {
   "assistants.briefs": "Planifications des points",
   "assistants.briefsDesc": "En semaine à 08:30 et 18:00. Les deux arrivent en pause.",
   "assistants.openSchedules": "Ouvrir Planifications",
-  "assistants.connectors": "Connecteurs",
-  "assistants.mail": "E-mail",
-  "assistants.mailDesc": "Votre connecteur Gmail de claude.ai. Il lit et cherche. Une réponse ou un nouveau message vous arrive en carte de la boîte d’envoi ; votre oui envoie exactement ce texte.",
-  "assistants.readDrafts": "Lecture ; envoi sur votre oui",
-  "assistants.calendar": "Agenda",
-  "assistants.calendarOff": "Non disponible",
-  "assistants.calendarDesc": "Le connecteur d’agenda de claude.ai ne se charge pas encore dans Claude Code : la v1 n’a donc que le courrier.",
-  "assistants.allowed": "Outils autorisés",
-  "assistants.allowedDesc": "Autorisé : lire et chercher le courrier, préparer une carte de la boîte d’envoi, envoyer ce que vous avez accepté. Tout le reste est désactivé.",
-  "assistants.fixed": "fixe en v1",
   "assistants.fullShell": "Accès complet avec le shell",
   "assistants.fullShellWarn": "Dans ce mode, la carte de la boîte d’envoi n’est pas imposée : le texte d’un e-mail pourrait lui faire lancer des commandes, envois compris, sans demander.",
   "assistants.defaultName": "Chef",
@@ -367,12 +244,6 @@ export const fr = {
   "onboarding.assistant.open": "Ouvrir {name}",
   "onboarding.assistant.rename": "Renommez-le sur sa page dans Bots.",
   "onboarding.assistant.noClaude": "Votre assistant principal fonctionne sur Claude, et Claude est introuvable sur ce Mac. Installez Claude puis revenez, ou passez cette étape.",
-  "field.homeConnectors": "Connecteurs du compte",
-  "assistants.accountConnectors": "Connecteurs du compte",
-  "assistants.accountConnectorsDesc": "Désactivé : l’assistant démarre sans aucun serveur d’outils, vos connecteurs claude.ai (courrier, agenda et les autres) ne se chargent donc jamais. Il travaille quand même avec les fichiers de ses dossiers.",
-  "assistants.connectorsOff": "Désactivés",
-  "assistants.mailOffDesc": "Les connecteurs du compte sont désactivés, l’assistant n’accède donc pas à votre courrier.",
-  "assistants.allowedOffDesc": "Autorisé : les fichiers de ses dossiers, les commandes shell qui demandent, préparer une carte de la boîte d’envoi. Ni courrier, ni agenda, ni autre serveur d’outils.",
 };
 export const pt = {
   "assistants.title": "Assistentes",
@@ -387,16 +258,6 @@ export const pt = {
   "assistants.briefs": "Horários de resumo",
   "assistants.briefsDesc": "Dias úteis às 08:30 e 18:00. Ambos chegam pausados.",
   "assistants.openSchedules": "Abrir horários",
-  "assistants.connectors": "Conectores",
-  "assistants.mail": "E-mail",
-  "assistants.mailDesc": "Seu conector do Gmail do claude.ai. Lê e busca. Uma resposta ou mensagem nova chega a você como cartão da caixa de saída; seu sim envia exatamente esse texto.",
-  "assistants.readDrafts": "Lê; envia com seu sim",
-  "assistants.calendar": "Agenda",
-  "assistants.calendarOff": "Indisponível",
-  "assistants.calendarDesc": "O conector de agenda do claude.ai ainda não carrega no Claude Code, então a v1 tem só e-mail.",
-  "assistants.allowed": "Ferramentas permitidas",
-  "assistants.allowedDesc": "Permitido: ler e buscar e-mail, preparar um cartão da caixa de saída, enviar o que você aprovou. Todo o resto está desligado.",
-  "assistants.fixed": "fixo na v1",
   "assistants.fullShell": "Acesso total com shell",
   "assistants.fullShellWarn": "Neste modo o cartão da caixa de saída não é imposto: o texto de um e-mail pode levá-lo a executar comandos, envios incluídos, sem perguntar.",
   "assistants.defaultName": "Chefe",
@@ -413,10 +274,4 @@ export const pt = {
   "onboarding.assistant.open": "Abrir {name}",
   "onboarding.assistant.rename": "Renomeie na página dele em Bots.",
   "onboarding.assistant.noClaude": "Seu assistente principal executa no Claude, e o Claude não foi encontrado neste Mac. Instale o Claude e volte, ou pule esta etapa.",
-  "field.homeConnectors": "Conectores da conta",
-  "assistants.accountConnectors": "Conectores da conta",
-  "assistants.accountConnectorsDesc": "Desligado: o assistente começa sem nenhum servidor de ferramentas, então seus conectores do claude.ai (e-mail, agenda e o resto) nunca carregam. Ele ainda trabalha com os arquivos das pastas dele.",
-  "assistants.connectorsOff": "Desligado",
-  "assistants.mailOffDesc": "Os conectores da conta estão desligados, então o assistente não acessa seu e-mail.",
-  "assistants.allowedOffDesc": "Permitido: arquivos das pastas dele, comandos de shell que perguntam, preparar um cartão da caixa de saída. Nenhum servidor de e-mail, agenda ou outra ferramenta.",
 };

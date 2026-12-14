@@ -60,7 +60,7 @@ export const en = {
   "notes.title": "Notes",
   "notes.desc": "Lessons your agents read: the ones you kept on a merge card and the ones you wrote.",
   "notes.section": "Notes your agents read",
-  "notes.lede": "You can edit or remove each line. A teammate (Settings > Team) reads three kinds of notes: for its project, for its role, and about you.",
+  "notes.lede": "You can edit or remove each line. A bot (Bots) reads three kinds of notes: for its project, for its role, and about you.",
   "notes.none": "No notes yet. A note is a lesson you accepted on a merge card; agents never add one by themselves.",
   "notes.add": "Add a note",
   "notes.form": "Note",

@@ -354,7 +354,7 @@ test('schedule_form_teammate: teammates are offered by place; a teammate needs a
   const who = form.getByRole('combobox', { name: 'Who' });
   // Grouped by place, Home first, then "New session…"; the form starts on the first teammate that leads no place.
   expect(await who.locator('optgroup').evaluateAll((gs) => gs.map((g) => [(g as HTMLOptGroupElement).label, ...[...g.querySelectorAll('option')].map((o) => o.textContent)]))).toEqual([
-    ['Assistants (no project)', 'Chief', 'Inbox', 'Writer'],
+    ['Bots (no project)', 'Chief', 'Inbox', 'Writer'],
     ['demo', 'Builder'],
   ]);
   await expect(who.locator(':scope > option')).toHaveText(['New session…']);
@@ -460,7 +460,7 @@ test('schedule_folders_C3_C4_C13: a linked typed folder is taken; the Home folde
   await openWindow(app);
   let form = await addForm(app);
   const picker = form.getByRole('combobox', { name: 'Project folder' });
-  await expect(picker.locator('option')).toContainText(['demo', 'Assistants (no project)', 'Other folder…']);
+  await expect(picker.locator('option')).toContainText(['demo', 'Bots (no project)', 'Other folder…']);
   await picker.selectOption({ label: 'Other folder…' });
   await form.getByRole('textbox', { name: 'Folder path' }).fill(link);
   await form.getByRole('textbox', { name: 'Name' }).fill('nightly');
@@ -470,7 +470,7 @@ test('schedule_folders_C3_C4_C13: a linked typed folder is taken; the Home folde
   await expect(app.locator('.schedv').getByRole('alert')).toHaveCount(0);
   expect(listed(core).map((s) => [s.run.label, s.run.project])).toEqual([['nightly', project]]);
   form = await addForm(app);
-  await form.getByRole('combobox', { name: 'Project folder' }).selectOption({ label: 'Assistants (no project)' });
+  await form.getByRole('combobox', { name: 'Project folder' }).selectOption({ label: 'Bots (no project)' });
   await form.getByRole('textbox', { name: 'Name' }).fill('tidy');
   await submit(form).click();
   await expect(form).toHaveCount(0);

@@ -1,0 +1,3 @@
+- English UI copy now uses **Bot** / **Bots** consistently in place of Assistant and Teammate across the tree, onboarding, Home view, schedules, notes, and settings.
+- **Settings › Permissions & Approvals** no longer shows the legacy four-row Home connectors section (per-bot grants replace the global switch); the `life.reach` warning row and chief-of-staff controls remain.
+- **Settings › Team** now focuses on project rules, levels, and worker models, with **Open Bots** in the top bar for managing individual bots.

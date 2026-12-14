@@ -29,7 +29,7 @@ declare module '../index' {
 export const en = {
   // No word "settings" in these: a query for it finds Open settings first (palette-names.spec).
   'coh.cmd.usagePage': 'Open the Usage page',
-  'coh.cmd.teamPage': 'Open the Team page (how this place works, teammates)',
+  'coh.cmd.teamPage': 'Open the Team page (how this place works, bots)',
   'coh.cmd.keysSheet': 'Show every keyboard shortcut',
   'coh.cmd.decisions': 'Open Decisions',
   'coh.cmd.schedules': 'Open Schedules',

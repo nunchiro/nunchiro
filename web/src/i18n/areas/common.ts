@@ -169,7 +169,7 @@ export const en = {
   "palette.why.remoteSessions": "It has sessions on another machine",
   "palette.why.noSession": "Open a session first",
   "palette.why.notEditing": "The layout is not being edited",
-  "palette.why.home": "Assistants is not a project in the tree",
+  "palette.why.home": "Bots is not a project in the tree",
   "palette.why.lastTab": "This is the last tab",
   "palette.goTo": "Go to {name} ({project})",
   "palette.settings": "Settings: {label}",

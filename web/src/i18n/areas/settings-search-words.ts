@@ -122,7 +122,7 @@ declare module '../index' {
 }
 
 export const en = {
-  "searchWords.homeChief": "chief of staff, assistant, assistants, mail, gmail, calendar, permission, mode, outbox, shell",
+  "searchWords.homeChief": "chief of staff, bot, bots, mail, gmail, calendar, permission, mode, outbox, shell",
   "searchWords.followupDefault": "follow-up, queue, steer, interrupt, send while busy",
   "settings.kbd.cmd.settings.search": "Search settings",
   "searchWords.orchEnabled": "orchestration, subagents, multi agent, workers",
@@ -179,8 +179,8 @@ export const en = {
   "searchWords.history": "restore output, keep output, after restart, clear history, delete history",
   "searchWords.maskHistory": "secrets, passwords, tokens, hide keys, privacy",
   "searchWords.livePrStatus": "pull request, github, checks, ci",
-  "searchWords.team": "teammate, bot, standing agent, memory",
-  "searchWords.levels": "level, model per level, effort per level, teammate model",
+  "searchWords.team": "bot, bots, standing agent, memory",
+  "searchWords.levels": "level, model per level, effort per level, bot model",
   "searchWords.place": "way of working, review, strict, seats, auto-advance, writers, one writer per task, safety limit",
   "searchWords.setupScript": "setup script, worktree setup, install on create, bootstrap",
   "searchWords.cleanupScript": "cleanup script, archive script, before remove, teardown",

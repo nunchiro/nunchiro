@@ -1,6 +1,5 @@
-// SET-IA-01 (OD-13): English banned-word lint for the retired Settings nouns. The locked nouns are `Machines`,
-// `Phone & web access`, `Needs you` and `Schedules`. The `Bot` row (`assistant` / `teammate`, BOT-NOUN-01 in SP4a) and the
-// `Lead` row (`Coordinator`, INSPECTOR-01 in SP6b) are added by those tickets, not here.
+// English banned-word lint for retired Settings and Bot nouns. The locked nouns are `Machines`, `Phone & web access`,
+// `Needs you`, `Schedules`, and `Bot` (replacing `assistant` and `teammate`).
 import { expect, test } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,6 +17,8 @@ const RETIRED: { name: string; re: RegExp }[] = [
   { name: 'Scheduled as a noun (now Schedules)', re: /^scheduled$/i },
   { name: 'Edit task (now Edit schedule)', re: /\bedit task\b/i },
   { name: 'Paired machines (Machines is the one machine list)', re: /\bpaired machines\b/i },
+  { name: 'Teammate (now Bot)', re: /\bteammates?\b/i },
+  { name: 'Assistant (now Bot)', re: /\bassistants?\b/i },
 ];
 
 async function loadEnglish(): Promise<{ file: string; key: string; text: string }[]> {

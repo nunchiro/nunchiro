@@ -101,13 +101,13 @@ const FEATURE_FIELDS: { file: string; keys: string[]; tail: (k: string) => strin
   },
   // The font picker's labels: field.* keys the Appearance page reads directly, with no settings row of their own.
   { file: 'settings/appearance/AppearancePage.tsx', keys: ['fontSearch', 'fontMonospace', 'fontAll', 'fontNone'], tail: (k) => `field.${k}` },
-  { file: 'features/team.tsx', keys: ['team', 'levels'], tail: (k) => k }, // owner 2026-11-16: Settings > Team; ticket 992: its Levels table (46a189a3a)
+  { file: 'features/team.tsx', keys: ['levels'], tail: (k) => k }, // Settings > Team: Levels link (bots live in Bots view)
   { file: 'features/notes.tsx', keys: ['notes'], tail: (k) => k }, // ticket 990 slice h: Settings > Notes (21ef73729)
   { file: 'features/setup-scripts.tsx', keys: ['setupScript', 'cleanupScript', 'setupPolicy', 'setupWait'], tail: (k) => `field.${k}` }, // ticket 259
   { file: 'features/cache-timer.tsx', keys: ['cacheTimer', 'cacheTtl'], tail: (k) => `field.${k}` }, // ticket 257 (8705b4d3c)
   { file: 'features/editor.tsx', keys: ['editorApp'], tail: (k) => `field.${k}` }, // 806ffce9b
   { file: 'features/user-env.tsx', keys: ['envInheritShell', 'envNames', 'envStripSecrets', 'envKeepSecrets'], tail: (k) => `field.${k}` }, // ticket 260 (4210e1239); ticket 1008 (bf1143e1b)
-  { file: 'features/approvals.tsx', keys: ['allowFullAccess', 'pauseEverything', 'homeChief', 'homeConnectors'], tail: (k) => k }, // SET-PARITY-01; Home chief: ticket 1002 (38ba57d59)
+  { file: 'features/approvals.tsx', keys: ['allowFullAccess', 'pauseEverything', 'homeChief'], tail: (k) => k }, // Permissions & Approvals; Home chief: ticket 1002 (38ba57d59)
   { file: 'features/wt-files.tsx', keys: ['sharedFiles', 'sparsePreset'], tail: (k) => `field.${k}` }, // ticket 253 (5527d53b6)
   { file: 'features/builtin.ts', keys: ['barsAutohide', 'autoEnqueueGuard', 'staleRetention'], tail: (k) => k }, // ticket 1047: the Layout page's auto-hide row; SET-PARITY-01: the Git page's two
   { file: 'lead/place.tsx', keys: ['place'], tail: (k) => k }, // ticket 1099 A: PLACE_FIELD, registered by features/team.tsx

@@ -9,7 +9,7 @@ import { knownOrRaw, rawError } from '../errors';
 import { Icon } from '../icons/Icon';
 import { failedRunCard, openSchedules, ranOnce, useScheduleList } from '../schedule/schedules';
 import type { T } from '../i18n';
-import { pressSetting } from '../settings/agents/open';
+import { askNewBot } from '../bots/bots';
 import { basename, rowState } from '../tree';
 import { placeOfCard, stateLine, waitingItems, type Waiting } from '../tree/decisions';
 import { sessionName } from '../sessionNames';
@@ -293,8 +293,7 @@ export function AssistantRows({ t, core, mates, sessions, messages, open }: { t:
   // switched off has no next run.
   const plans = useScheduleList() ?? [];
   const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions); // a resumed seat answers to its old ids too (look v10 N10-S2-3)
-  // The page draws after Settings opens: its own Add button opens the form.
-  const add = () => pressSetting('team', 'team', '[data-setting="team"]');
+  const add = () => askNewBot();
   return (
     <div className="lead-grp" role="group" aria-label={t('home.part.assistants')}>
       {!mates.length && <p className="lead-empty">{t('home.mates.none')}</p>}

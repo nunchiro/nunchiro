@@ -17,6 +17,7 @@ import { PageSummary } from '../settings/shell/PageActions';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsPage, type PageContext } from './registry';
 import { BotsMoved } from '../bots/BotsMoved'; // ticket 1168
+import { openBots } from '../bots/bots';
 import { PauseRow } from '../settings/approvals/PauseRow';
 import { ReachOffRow } from '../settings/approvals/ReachOffRow';
 
@@ -49,12 +50,10 @@ function useAllowFull(core: CoreClient) {
   return { on, set, error: writeError || readError, retry: on === null ? () => void load() : undefined };
 }
 
-function ApprovalsPage({ core, t, reveal, closeSettings, sessions }: Pick<PageContext, 'core' | 't' | 'reveal' | 'closeSettings' | 'sessions'>) {
+function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, 'core' | 't' | 'closeSettings' | 'sessions'>) {
   const [mode, setMode, error, , modeRead] = useCoreFeature<string>('home.chief_mode', 'ask');
   const full = useAllowFull(core);
   const allowFull = full.on !== false;
-  // Off (`home.connectors_off`): the seat starts with no MCP server, so the claude.ai connectors never load.
-  const [off, setOff, offError] = useCoreFeature<boolean>('home.connectors_off', false);
   const [team, setTeam] = useState<Team | null>(null);
   const [teamError, setTeamError] = useState('');
   const loadTeam = useCallback(() => {
@@ -107,7 +106,7 @@ function ApprovalsPage({ core, t, reveal, closeSettings, sessions }: Pick<PageCo
             label={t('team.job')}
             desc={lead.job.split('\n')[0]}
             control={
-              <button type="button" className="btn" onClick={() => reveal('team', '[data-setting="team"]')}>
+              <button type="button" className="btn" onClick={() => openBots(lead.id)}>
                 {t('assistants.editJob')}
               </button>
             }
@@ -169,22 +168,6 @@ function ApprovalsPage({ core, t, reveal, closeSettings, sessions }: Pick<PageCo
           }
         />
       </Sec>
-      <Sec id="assistants-connectors" title={t('assistants.connectors')}>
-        <Row label={t('assistants.mail')} chip={claude ? <span className="chip tag">{t(off ? 'assistants.connectorsOff' : 'assistants.readDrafts')}</span> : undefined} desc={t(off ? 'assistants.mailOffDesc' : 'assistants.mailDesc')} />
-        <Row label={t('assistants.calendar')} chip={<span className="chip tag">{t('assistants.calendarOff')}</span>} desc={t('assistants.calendarDesc')} />
-        <Row
-          label={t('assistants.accountConnectors')}
-          desc={
-            <>
-              {t('assistants.accountConnectorsDesc')} {t('assistants.applies')}
-              {offError && <span role="alert"> {offError}</span>}
-            </>
-          }
-          reset={claude && <Reset t={t} label={t('assistants.accountConnectors')} show={off} run={() => void setOff(null)} />}
-          control={claude && <Switch setting="homeConnectors" label={t('assistants.accountConnectors')} checked={!off} onChange={(v) => void setOff(v ? null : true)} />}
-        />
-        <Row label={t('assistants.allowed')} chip={<span className="chip tag">{t('assistants.fixed')}</span>} desc={t(off ? 'assistants.allowedOffDesc' : 'assistants.allowedDesc')} />
-      </Sec>
     </div>
   );
 }
@@ -207,7 +190,6 @@ registerSettingsPage({
     { key: 'allowFullAccess', at: '[data-setting="allowFullAccess"]' },
     { key: 'pauseEverything', at: '[data-setting="pauseEverything"]' },
     { key: 'homeChief', at: '[data-setting="homeChief"]' },
-    { key: 'homeConnectors', at: '[data-setting="homeConnectors"]' },
   ],
-  render: (ctx) => <ApprovalsPage core={ctx.core} t={ctx.t} reveal={ctx.reveal} closeSettings={ctx.closeSettings} sessions={ctx.sessions} />,
+  render: (ctx) => <ApprovalsPage core={ctx.core} t={ctx.t} closeSettings={ctx.closeSettings} sessions={ctx.sessions} />,
 });

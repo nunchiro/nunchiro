@@ -68,7 +68,7 @@ export const en = {
   'err.h.noLimit': "This session shows no usage limit with a reset time right now, so there is nothing to resume. Try again when the limit shows.",
   'err.h.nothingInterrupt': "The agent is idle, so there is nothing to interrupt. Type your message to send it.",
   'err.h.cleanup': "The cleanup script of the worktree failed, so the worktree was kept. Its cleanup tab shows the reason. Fix the script in Settings › Git & worktrees, then remove the worktree again.",
-  'err.h.teamLeft': "The teammate was removed, but something it left could not be stopped or switched off. Details below say what is left to do.",
+  'err.h.teamLeft': "The bot was removed, but something it left could not be stopped or switched off. Details below say what is left to do.",
   'err.h.outboxOpen': "Your mail app or Calendar did not open, so the card is still waiting. Details below say why. Check that app, then press the button again.",
 };
 

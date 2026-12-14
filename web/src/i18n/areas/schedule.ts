@@ -96,7 +96,7 @@ export const en = {
   'schedule.label': "Name",
   'schedule.task': "Task",
   'schedule.taskHint': "What it does when it starts (optional)",
-  'schedule.taskMate': "What the teammate does when it starts",
+  'schedule.taskMate': "What the bot does when it starts",
   'schedule.time': "Time",
   'schedule.date': "Date",
   'schedule.submit': "Add",

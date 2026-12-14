@@ -35,9 +35,9 @@ test.describe('first run, no agent history', () => {
     await expect.poll(() => fs.existsSync(path.join(core.home, 'team/home')), { timeout: 15_000 }).toBe(true);
     const home = fs.realpathSync(path.join(core.home, 'team/home'));
     await expect(folder).toHaveValue(home, { timeout: 15_000 });
-    await expect(folder.locator('option')).toHaveText([`Assistants (${tilde(home)})`, 'Choose folder…']);
-    await expect(quick(app).locator('.ob-sel b')).toHaveText('Assistants');
-    await expect(quick(app).locator('[data-field="home-line"]')).toHaveText('No project yet: this runs in Assistants. Choose folder… to work on code.');
+    await expect(folder.locator('option')).toHaveText([`Bots (${tilde(home)})`, 'Choose folder…']);
+    await expect(quick(app).locator('.ob-sel b')).toHaveText('Bots');
+    await expect(quick(app).locator('[data-field="home-line"]')).toHaveText('No project yet: this runs in Bots. Choose folder… to work on code.');
     await expect(quick(app).locator('[data-field="home-line"]').getByRole('button', { name: 'Choose folder…' })).toBeVisible();
     // Step 1: the prompt field has focus when the page opens; type.
     const prompt = quick(app).getByRole('textbox', { name: 'First prompt' });
@@ -82,7 +82,7 @@ test.describe('first run, no agent history', () => {
     const folder = quick(app).getByRole('combobox', { name: 'Folder' });
     await quick(app).locator('[data-field="home-line"]').getByRole('button', { name: 'Choose folder…' }).click({ timeout: 15_000 });
     await expect(folder).toHaveValue(picked);
-    await expect(folder.locator('option')).toHaveText([`picked (${tilde(picked)})`, /^Assistants \(/, 'Choose folder…']);
+    await expect(folder.locator('option')).toHaveText([`picked (${tilde(picked)})`, /^Bots \(/, 'Choose folder…']);
     await expect(quick(app).locator('[data-field="home-line"]')).toHaveCount(0);
   });
 });

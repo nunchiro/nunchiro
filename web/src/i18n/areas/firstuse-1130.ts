@@ -9,7 +9,7 @@ declare module '../index' {
 
 export const en = {
   // The button between the two parts is "Choose folder…" (firstUse.choose).
-  'firstUse1130.homeLine': 'No project yet: this runs in Assistants.',
+  'firstUse1130.homeLine': 'No project yet: this runs in Bots.',
   'firstUse1130.homeLineEnd': 'to work on code.',
 };
 

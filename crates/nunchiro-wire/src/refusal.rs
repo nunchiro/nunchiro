@@ -273,6 +273,9 @@ impl WireRefusalCode {
 
     /// Parse a wire error string into a known structured refusal code when recognized.
     pub fn parse(err: &str) -> Option<Self> {
+        if err.starts_with("hands_handoff: may_have_run:") {
+            return Some(Self::Core(CoreRefusalCode::MayHaveRun));
+        }
         if let Some(code) = RefusalCode::parse(err) {
             return Some(Self::Remote(code));
         }
@@ -402,8 +405,7 @@ pub fn ws_refusal_frame(id: u64, refusal: &Refusal) -> Value {
 
 /// True when an error string reports an unrecognized wire variant (from an older or newer core).
 pub fn is_unknown_variant_error(err: &str) -> bool {
-    RefusalCode::parse(err) == Some(RefusalCode::UnsupportedVersion)
-        || err.to_ascii_lowercase().contains("unknown variant")
+    err.to_ascii_lowercase().contains("unknown variant")
 }
 
 /// True when an error string reports an unrecognized wire variant for a specific `op` name.
@@ -418,7 +420,9 @@ pub fn is_unsupported_version_error(err: &str) -> bool {
         return true;
     }
     let lower = err.to_ascii_lowercase();
-    is_version_mismatch(&lower) || lower.contains("unknown variant")
+    lower.contains("version mismatch")
+        || lower.contains("unknown variant")
+        || lower.contains("older nunchiro")
 }
 
 /// Classify a transport/wire error from a remote machine into a typed SET-2 refusal when it is not already typed.

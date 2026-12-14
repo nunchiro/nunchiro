@@ -322,6 +322,10 @@ fn decode_wire_response_handles_unknown_future_replies_and_fails_closed_on_malfo
     assert!(is_unknown_variant_error(
         "unknown variant `exit_if_idle`, expected one of `list`"
     ));
+    assert!(
+        !is_unknown_variant_error("unsupported_version: remote studio runs an older Nunchiro"),
+        "is_unknown_variant_error must match only `unknown variant`, not unrelated unsupported_version errors"
+    );
     assert!(is_unknown_variant_of(
         "unknown variant `window_answer`, expected one of `answer`",
         "window_answer"
@@ -333,5 +337,26 @@ fn decode_wire_response_handles_unknown_future_replies_and_fails_closed_on_malfo
     assert!(is_unsupported_version_error(
         "unsupported_version: peer is older"
     ));
+    assert!(is_unsupported_version_error("version mismatch"));
+    assert!(is_unsupported_version_error("peer runs an older Nunchiro"));
+    assert!(
+        !is_unsupported_version_error("malformed request"),
+        "is_unsupported_version_error must not map malformed request to UpdateNeeded"
+    );
     assert!(!is_unsupported_version_error("connection refused"));
+
+    // WireRefusalCode::parse and CoreRefusalCode::parse must agree on kill-switch may_have_run.
+    let kill_switch = "hands_handoff: may_have_run: kill-switch stopped Nunchiro Hands";
+    assert_eq!(
+        CoreRefusalCode::parse(kill_switch),
+        Some(CoreRefusalCode::MayHaveRun)
+    );
+    assert_eq!(
+        WireRefusalCode::parse(kill_switch),
+        Some(WireRefusalCode::Core(CoreRefusalCode::MayHaveRun))
+    );
+    assert_eq!(
+        WireRefusalCode::parse("hands_handoff: user took over"),
+        Some(WireRefusalCode::Hands(HandsRefusalCode::Handoff))
+    );
 }

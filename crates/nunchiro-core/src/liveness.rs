@@ -14,6 +14,31 @@ use std::path::PathBuf;
 pub mod live;
 pub mod shadow;
 
+/// Typed outcome of [`crate::sessions::Sessions::core_may`] / [`crate::sessions::Sessions::core_line`]
+/// distinguishing benign TOCTOU skips (seat stopped, token revoked, auto-advance off) from real
+/// delivery failures so callers never pollute project rooms on a skip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CoreLineErr {
+    Skipped(&'static str),
+    Failed(String),
+}
+impl std::fmt::Display for CoreLineErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Skipped(msg) => f.write_str(msg),
+            Self::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+impl From<CoreLineErr> for String {
+    fn from(err: CoreLineErr) -> Self {
+        match err {
+            CoreLineErr::Skipped(msg) => msg.into(),
+            CoreLineErr::Failed(msg) => msg,
+        }
+    }
+}
+
 /// What the registry knows about one seat's session now (`Sessions::seat_facts`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Facts {

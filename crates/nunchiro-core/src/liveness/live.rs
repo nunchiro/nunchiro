@@ -733,9 +733,10 @@ fn deliver_under_lock(
             ));
         }
     }
-    sessions
-        .core_line(target, prompt)
-        .map_err(DeliverErr::Failed)
+    sessions.core_line(target, prompt).map_err(|e| match e {
+        super::CoreLineErr::Skipped(msg) => DeliverErr::Skipped(msg),
+        super::CoreLineErr::Failed(msg) => DeliverErr::Failed(msg),
+    })
 }
 
 fn persist_watch(

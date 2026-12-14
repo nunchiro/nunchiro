@@ -60,7 +60,7 @@ export const REMOTE_REFUSAL_CODES: readonly RemoteRefusalCode[] = [
   'start_outcome_unknown',
 ];
 
-const HANDS_REFUSAL_CODES: readonly KnownHandsRefusalCode[] = [
+export const HANDS_REFUSAL_CODES: readonly KnownHandsRefusalCode[] = [
   'hands_helper_offline',
   'hands_local_only',
   'hands_permission_denied',
@@ -74,7 +74,7 @@ const HANDS_REFUSAL_CODES: readonly KnownHandsRefusalCode[] = [
   'hands_handoff',
 ];
 
-const CORE_REFUSAL_CODES: readonly CoreRefusalCode[] = [
+export const CORE_REFUSAL_CODES: readonly CoreRefusalCode[] = [
   'uncertain',
   'agent_ended',
   'no_interrupt',
@@ -108,22 +108,22 @@ const KNOWN_CODE_SET = new Set<string>([
 
 const REMOTE_CODE_SET = new Set<string>(REMOTE_REFUSAL_CODES);
 
-const LEGACY_EXACT_MAP: Record<string, CoreRefusalCode> = {
-  agent_blocked: 'agent_blocked',
-  'core is stopping; request not served': 'core_stopping',
-  'core is quitting; request not served': 'core_quitting',
-  'core is busy; not exiting': 'core_busy',
-  'too many requests in flight; try again': 'too_many_requests',
-  'malformed request': 'malformed_request',
-  'session not found': 'session_not_found',
-  'screen not current, try again': 'screen_not_current',
-  'worktree operation in progress': 'worktree_busy',
-  'decision is redrawing after a resize; answer again': 'screen_redrawing',
-  'trust this folder in the Nunchiro window': 'trust_window_only',
-  'a session can start sessions only on its own account': 'own_account_only',
-  'Nunchiro Hands took this job but did not reply in time; outcome is unknown': 'may_have_run',
-  'search canceled': 'search_canceled',
-};
+const LEGACY_EXACT_MAP = new Map<string, CoreRefusalCode>([
+  ['agent_blocked', 'agent_blocked'],
+  ['core is stopping; request not served', 'core_stopping'],
+  ['core is quitting; request not served', 'core_quitting'],
+  ['core is busy; not exiting', 'core_busy'],
+  ['too many requests in flight; try again', 'too_many_requests'],
+  ['malformed request', 'malformed_request'],
+  ['session not found', 'session_not_found'],
+  ['screen not current, try again', 'screen_not_current'],
+  ['worktree operation in progress', 'worktree_busy'],
+  ['decision is redrawing after a resize; answer again', 'screen_redrawing'],
+  ['trust this folder in the Nunchiro window', 'trust_window_only'],
+  ['a session can start sessions only on its own account', 'own_account_only'],
+  ['Nunchiro Hands took this job but did not reply in time; outcome is unknown', 'may_have_run'],
+  ['search canceled', 'search_canceled'],
+]);
 
 export function isRemoteRefusalCode(code: string): code is RemoteRefusalCode {
   return REMOTE_CODE_SET.has(code);
@@ -135,10 +135,11 @@ export function isKnownRefusalCode(code: string): code is KnownRefusalCode {
 
 /** Parse an exact leading `<code>: ` prefix (or canonical legacy wire wording from an older core). */
 export function parseWireRefusalCode(message: string): KnownRefusalCode | null {
+  if (message.startsWith('hands_handoff: may_have_run:')) return 'may_have_run';
   for (const code of KNOWN_CODE_SET) {
     if (message.startsWith(`${code}: `)) return code as KnownRefusalCode;
   }
-  const exact = LEGACY_EXACT_MAP[message];
+  const exact = LEGACY_EXACT_MAP.get(message);
   if (exact) return exact;
   if (message.startsWith('no teammate ')) return 'no_teammate';
   return null;
@@ -165,20 +166,24 @@ export function parseWsRefusalSibling(raw: unknown): WsRefusal | null {
 
 export type ParsedWsResponse =
   | { kind: 'ok'; value: unknown }
-  | { kind: 'err'; raw: string; code: WireRefusalCode | null; params: Record<string, unknown> }
+  | { kind: 'err'; raw: string; code: WireRefusalCode | null; params: Record<string, unknown>; hasExplicitRefusal: boolean }
   | { kind: 'invalid' };
 
-/** Decode a WebSocket reply frame (`{ id, response, refusal? }`): prefers `refusal.code` when present
- *  and falls back cleanly to string prefix / legacy parsing when talking to an older core. */
+/** Decode a WebSocket reply frame (`{ id, response, refusal? }`): when `refusal` is present on the
+ *  frame, trusts it exclusively (failing closed with `code: null` if malformed, never scraping
+ *  `response.Err`); falls back to string prefix / legacy parsing only when `refusal` is absent. */
 export function parseWsResponse(msg: Record<string, unknown>): ParsedWsResponse {
   const response = msg.response;
   if (!isPlainObject(response)) return { kind: 'invalid' };
   if ('Ok' in response) return { kind: 'ok', value: response.Ok };
   if ('Err' in response) {
     const raw = String(response.Err);
-    const sibling = parseWsRefusalSibling(msg.refusal);
-    if (sibling) return { kind: 'err', raw, code: sibling.code, params: sibling.params };
-    return { kind: 'err', raw, code: parseWireRefusalCode(raw), params: {} };
+    if (msg.refusal !== undefined) {
+      const sibling = parseWsRefusalSibling(msg.refusal);
+      if (sibling) return { kind: 'err', raw, code: sibling.code, params: sibling.params, hasExplicitRefusal: true };
+      return { kind: 'err', raw, code: null, params: {}, hasExplicitRefusal: true };
+    }
+    return { kind: 'err', raw, code: parseWireRefusalCode(raw), params: {}, hasExplicitRefusal: false };
   }
   return { kind: 'invalid' };
 }

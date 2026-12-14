@@ -3,9 +3,9 @@
 // writes a number). Assistants: the Home teammates with their job, next scheduled run and last report. The chip's
 // "N projects · M need you" reads the same digest.
 import { useEffect, useState } from 'react';
-import type { CoreClient } from '../api';
+import { hasRefusalCode, type CoreClient } from '../api';
 import { ago } from '../board/WatchGrid';
-import { knownOrRaw, rawError } from '../errors';
+import { knownOrRaw } from '../errors';
 import { Icon } from '../icons/Icon';
 import { failedRunCard, openSchedules, ranOnce, useScheduleList } from '../schedule/schedules';
 import type { T } from '../i18n';
@@ -84,7 +84,7 @@ export function useDigest(core: CoreClient, on: boolean, sessions: Session[], ow
       // Look 1117 v13 (Home S2): the core refuses a read past its in-flight cap (MAX_JOBS) while the window's connect burst
       // runs, a bigger one when something needs you, and only the 15 s tick read again: read again in a second. Any other
       // refusal (a core without the digest) shows nothing new.
-      (e: unknown) => void (live && rawError(e).includes('in flight') && (again = setTimeout(() => live && setRead((n) => n + 1), 1000))),
+      (e: unknown) => void (live && hasRefusalCode(e, 'too_many_requests') && (again = setTimeout(() => live && setRead((n) => n + 1), 1000))),
     );
     return () => void ((live = false), clearTimeout(again));
   }, [core, on, facts, read, since]);

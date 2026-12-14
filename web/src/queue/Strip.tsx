@@ -329,7 +329,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           if (act) e.preventDefault(), send(d, act);
         }}
       >
-        <span className="tg">{t((d.kind in kindKey ? `a11y.chip.${d.kind}` : 'a11y.chip.owner') as Key)}</span>
+        <span className="tg">{t((Object.hasOwn(kindKey, d.kind) ? `a11y.chip.${d.kind}` : 'a11y.chip.owner') as Key)}</span>
         <span className="who" data-lineage={isChild ? 'child' : undefined}>{who}</span>
         <span className="what" title={d.text}>
           {text}

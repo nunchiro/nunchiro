@@ -30,6 +30,7 @@ import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
 import { SkillDiffCard } from './SkillDiffCard';
 import { AfterReading, HandoffCard, LeaseCard, StepCard } from './StepCard';
+import { UnknownOwnerCard } from './UnknownOwnerCard';
 
 /** A jump from a decision row: the session to show first, and a number that changes with each jump. */
 export interface Ask {
@@ -228,37 +229,6 @@ function MachinePolicyCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   );
 }
 
-/** Forward-compatible fail-closed card for an unrecognized future `OwnerAsk` variant (ADR 0004):
- *  preserves identity and text while disabling all mutating/approval actions (dismiss only). */
-function UnknownOwnerCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
-  const [done, setDone] = useState(false);
-  const [err, setErr] = useState<unknown>(null);
-  const kind = d.owner?.type ?? 'unknown';
-  const dismiss = () => {
-    const p = onAnswer(d, { type: 'deny' });
-    if (!p) return;
-    setDone(true);
-    setErr(null);
-    p.then(
-      () => {},
-      (e: unknown) => (setErr(e), setDone(false)),
-    );
-  };
-  return (
-    <div className="deccard hosted" role="group" aria-label={d.text} data-unknown-owner-kind={kind}>
-      <div className="dc-item" data-item={d.id}>
-        <p className="dc-what">{d.text}</p>
-        <ErrorLine t={t} error={err} className="dc-hint err" />
-        <div className="dc-btns">
-          <button type="button" className="b d" data-act="deny" disabled={done} onClick={dismiss}>
-            {t('own.ans.dismiss')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const projected = useAsks();
@@ -418,7 +388,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           {unknownAsks.map((d) =>
             read(
               d,
-              <UnknownOwnerCard d={d} onAnswer={onAnswer} t={t} />,
+              <UnknownOwnerCard d={d} t={t} />,
             ),
           )}
           {waiting.map((s) => (

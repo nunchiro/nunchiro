@@ -13,3 +13,4 @@ card-kinds.spec.ts
 after-reading-calm.spec.ts
 semantic-controls.spec.ts
 design-foundation-lint.spec.ts
+wire-refusals-compat.spec.ts

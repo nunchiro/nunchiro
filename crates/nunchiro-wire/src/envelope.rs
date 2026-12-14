@@ -59,7 +59,7 @@ pub fn decode_tagged_reply<T: serde::de::DeserializeOwned>(
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "reply object missing string `type` tag".to_string())?
         .to_string();
-    match serde_json::from_value::<T>(value.clone()) {
+    match T::deserialize(&value) {
         Ok(known) => Ok(WireReply::Known(known)),
         Err(err) => {
             let probe = serde_json::json!({ "type": &kind });

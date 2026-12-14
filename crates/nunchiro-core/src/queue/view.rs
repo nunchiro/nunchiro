@@ -488,6 +488,12 @@ fn session_shape(d: &Decision) -> (Shape, Tier, &'static str, Vec<Action>) {
             "A session changed state.",
             vec![],
         ),
+        Kind::Unknown => (
+            Shape::Receipt,
+            Tier::MacOnly,
+            crate::queue::owner::UNKNOWN_ASK,
+            vec![],
+        ),
     }
 }
 

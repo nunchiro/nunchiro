@@ -314,7 +314,9 @@ pub fn kept(session: &crate::api::Session) -> Option<Problem> {
 
 /// v1a-06: a remote machine's rows the last refresh could not renew (`error` is the transport's).
 pub fn machine(alias: &str, error: &str) -> Problem {
-    if error.contains("version mismatch") {
+    if crate::api::RefusalCode::parse(error) == Some(crate::api::RefusalCode::UnsupportedVersion)
+        || error.contains("version mismatch")
+    {
         problem(
             Case::VersionMismatch,
             format!("{alias} runs another Nunchiro version."),

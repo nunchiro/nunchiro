@@ -21,6 +21,8 @@ export const isHeld = (e: unknown) => isLowMemory(e) || STOPPED.test(rawError(e)
  *  when held, waits for memory and starts by itself (its reply is `memory_waiting`, the status bar lists it). */
 export const startOp = (start: { op: 'start'; [k: string]: unknown }, anyway = false, wait = false) =>
   anyway ? { op: 'start_anyway', start } : wait ? { op: 'start_or_wait', start } : start;
+export const startSessionOp = (session: Record<string, unknown>, anyway = false, wait = false) =>
+  startOp({ op: 'start', session }, anyway, wait);
 
 // [pattern, what happened, what to do]. The web gets only the core's message string (no code), so patterns are the
 // core's own wording. Order matters: the first match wins. A named group (`(?<name>...)`) fills that placeholder.

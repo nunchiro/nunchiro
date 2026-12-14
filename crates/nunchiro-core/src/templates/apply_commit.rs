@@ -2,10 +2,12 @@
 use super::super::CheckedTemplate;
 use super::io;
 use crate::api::AgentKind;
-use crate::schedule::{MAX_ENTRIES, Run, When, triggers};
+use crate::schedule::{Entry as ScheduleEntry, MAX_ENTRIES, Run, When, triggers};
 use crate::sessions::Sessions;
 use crate::store;
-use crate::team::{Team, Teammate, bot_skills, grants as bot_grants, reach as bot_reach};
+use crate::team::{
+    Team, Teammate, bot_skills, face_presets, grants as bot_grants, reach as bot_reach,
+};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -14,6 +16,8 @@ use std::path::Path;
 pub(super) struct RollbackJournal {
     pub(super) created_bot: Option<String>,
     pub(super) created_schedules: Vec<String>,
+    pub(super) retired_schedules: Vec<ScheduleEntry>,
+    pub(super) retired_presets_key: Option<Option<bool>>,
     pub(super) created_triggers: Vec<String>,
     pub(super) skill_backups: Vec<bot_skills::SkillBackup>,
 }
@@ -63,6 +67,9 @@ impl RollbackJournal {
             if let Err(e) = sessions.schedules.remove(&id) {
                 eprintln!("template rollback: schedule {id} remove failed: {e}");
             }
+        }
+        if let Some(prev_key) = self.retired_presets_key {
+            crate::schedule::restore_seeded_briefs(sessions, self.retired_schedules, prev_key);
         }
         if had_schedules {
             sessions.schedules_changed();
@@ -170,6 +177,7 @@ pub(super) fn write_selected(
     let home = sessions.home().to_path_buf();
     let team = Team::open(&home);
     let target_project = team.place(place);
+    let now = crate::queue::now_ms();
     let mut bot_id = if chosen.contains("bot") {
         let mate = Teammate {
             id: String::new(),
@@ -193,6 +201,7 @@ pub(super) fn write_selected(
         if !checked.manifest.grants.is_empty() {
             bot_grants::save(&home, &bot.id, &checked.manifest.grants.to_bot_grants())?;
         }
+        face_presets::install_bundled_portrait(&home, &bot.id, &checked.manifest.bot.key, now)?;
         Some(bot.id)
     } else {
         team.list()?
@@ -203,14 +212,54 @@ pub(super) fn write_selected(
             })
             .map(|t| t.id)
     };
+    install_routines(
+        sessions,
+        place,
+        checked,
+        chosen,
+        known,
+        bot_id.as_deref(),
+        now,
+        journal,
+    )?;
+    for new in trigger_news {
+        let name = new.name.clone();
+        triggers::add(&home, known, new)?;
+        journal.created_triggers.push(name);
+    }
+    for (name, content) in &checked.skills {
+        if chosen.contains(&format!("skill:{name}")) {
+            let id = bot_id
+                .as_deref()
+                .ok_or_else(|| "skills require an installed bot".to_string())?;
+            let backup = bot_skills::write_skill(&home, id, name, content)?;
+            journal.skill_backups.push(backup);
+        }
+    }
+    if !chosen.contains("bot") {
+        bot_id = None;
+    }
+    Ok(bot_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_routines(
+    sessions: &mut Sessions,
+    place: &Path,
+    checked: &CheckedTemplate,
+    chosen: &BTreeSet<String>,
+    known: &BTreeSet<String>,
+    bot_id: Option<&str>,
+    now: u64,
+    journal: &mut RollbackJournal,
+) -> Result<(), String> {
     let mut added_schedule = false;
-    let now = crate::queue::now_ms();
     for (idx, routine) in checked.manifest.routines.iter().enumerate() {
         if !chosen.contains(&format!("routine:{idx}")) {
             continue;
         }
         let id = bot_id
-            .clone()
+            .map(str::to_string)
             .ok_or_else(|| "routines require an installed bot".to_string())?;
         let run = Run {
             kind: AgentKind::Claude,
@@ -239,27 +288,15 @@ pub(super) fn write_selected(
         }
         added_schedule = true;
     }
+    if added_schedule && checked.manifest.bot.key == "morning-chief" {
+        let (retired, prev_key) = crate::schedule::retire_seeded_morning_brief(sessions)?;
+        journal.retired_schedules = retired;
+        journal.retired_presets_key = Some(prev_key);
+    }
     if added_schedule {
         sessions.schedules_changed();
     }
-    for new in trigger_news {
-        let name = new.name.clone();
-        triggers::add(&home, known, new)?;
-        journal.created_triggers.push(name);
-    }
-    for (name, content) in &checked.skills {
-        if chosen.contains(&format!("skill:{name}")) {
-            let id = bot_id
-                .as_deref()
-                .ok_or_else(|| "skills require an installed bot".to_string())?;
-            let backup = bot_skills::write_skill(&home, id, name, content)?;
-            journal.skill_backups.push(backup);
-        }
-    }
-    if !chosen.contains("bot") {
-        bot_id = None;
-    }
-    Ok(bot_id)
+    Ok(())
 }
 
 #[cfg(test)]

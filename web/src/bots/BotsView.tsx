@@ -3,8 +3,8 @@
 // its schedules, and "Models and limits", closed, holding the controls Settings > Team has today. Workers are not listed
 // (1115: a worker is work). The words Light, Standard and Deep are not on this screen (994).
 // Lane 1 of three: making a bot here (lane 2) and the handover card (lane 3) are not in it; "New bot" opens today's form.
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import type { CoreClient } from '../api';
+import { useEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from 'react';
+import type { AcpRow, CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
@@ -18,6 +18,7 @@ import type { Session } from '../types';
 import { askTemplates, eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
 import { ChiefName } from './ChiefName';
 import { Face } from './Face';
+import { FaceCreator } from './FaceCreator';
 import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { BotDetails, BotRemove } from './BotDetails';
@@ -68,7 +69,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => chat(bot.id)} openSession={open} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
@@ -159,11 +160,13 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
   );
 }
 
-function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, openSession, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => void; openSession: (id: string) => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const [faceErr, setFaceErr] = useState('');
   const [faceBusy, setFaceBusy] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [faceDrag, setFaceDrag] = useState(false);
   const faceInput = useRef<HTMLInputElement>(null);
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
   const seat = bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>;
@@ -180,6 +183,21 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
       setFaceBusy(false);
     }
   };
+  const onFaceDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!faceDrag) setFaceDrag(true);
+  };
+  const onFaceDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setFaceDrag(false);
+  };
+  const onFaceDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setFaceDrag(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void uploadFace(file);
+  };
+  const creatorProject = mate?.project ?? home ?? projects[0] ?? '';
   const clearFace = async () => {
     if (faceBusy) return;
     setFaceErr('');
@@ -200,12 +218,21 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
           ← {t('bots.back')}
         </button>
         <div className="bot-head">
-          <div className="bot-face-ctl">
+          <div
+            className="bot-face-ctl"
+            data-drop-active={faceDrag || undefined}
+            onDragOver={onFaceDragOver}
+            onDragLeave={onFaceDragLeave}
+            onDrop={onFaceDrop}
+          >
             <Face t={t} face={bot.face} name={bot.name} eyes={eyes} size={56} botId={bot.id} sidecar={sidecar} />
             <input ref={faceInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/heic,image/heif" aria-label={t('bots.face.upload')} onChange={(e) => (void uploadFace(e.target.files?.[0]), (e.target.value = ''))} />
             <div className="bot-face-acts">
               <button type="button" className="btn" data-bot-face-upload disabled={faceBusy} aria-busy={faceBusy || undefined} onClick={() => faceInput.current?.click()}>
                 {t('bots.face.upload')}
+              </button>
+              <button type="button" className="btn" data-bot-face-create aria-expanded={studioOpen} onClick={() => setStudioOpen((v) => !v)}>
+                {t('bots.face.create')}
               </button>
               {sidecar && (
                 <button type="button" className="btn" data-bot-face-reset disabled={faceBusy} aria-busy={faceBusy || undefined} onClick={() => void clearFace()}>
@@ -231,6 +258,25 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
             {t('bots.openChat')}
           </button>
         </div>
+        {studioOpen && (
+          <FaceCreator
+            core={core}
+            t={t}
+            bot={bot}
+            job={mate?.job}
+            bots={bots}
+            agents={agents}
+            project={creatorProject}
+            busy={faceBusy}
+            onPickFile={() => faceInput.current?.click()}
+            onUploadFile={uploadFace}
+            onOpenSession={(id) => {
+              setStudioOpen(false);
+              openSession(id);
+            }}
+            onClose={() => setStudioOpen(false)}
+          />
+        )}
         {/* The page's first tabs: Profile is who the bot is and how it runs; Memory is what it keeps (mockup frame 1). */}
         <div className="bot-tabs" role="tablist" aria-label={t('memory.tabs', { name: bot.name })}>
           {(['profile', 'memory'] as const).map((k) => (

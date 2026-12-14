@@ -66,6 +66,15 @@
   flex-wrap: wrap;
   gap: var(--sp-6);
 }
+.tpl-card-avatar {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 27%;
+  image-rendering: pixelated;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
 .tpl-card-desc {
   margin: 0;
   color: var(--muted);

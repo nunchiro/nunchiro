@@ -1518,6 +1518,65 @@ const PRESETS: [(&str, &str); 2] = [
          `nunchiro outbox stage`; never send. End with one line to the user: `nunchiro agent send --to person \"...\"`.",
     ),
 ];
+/// Returns true when `entry` is the seeded 08:30 Home morning-brief preset.
+pub(crate) fn is_seeded_morning_brief(entry: &Entry) -> bool {
+    entry.at == "08:30"
+        && entry.run.task.as_deref().and_then(|t| t.lines().next()) == PRESETS[0].1.lines().next()
+}
+
+/// Retires any seeded 08:30 Home morning-brief presets and marks `PRESETS_KEY` so `seed_presets`
+/// never re-adds them once a dedicated morning-chief bot schedule is installed.
+pub(crate) fn retire_seeded_morning_brief(
+    sessions: &mut Sessions,
+) -> Result<(Vec<Entry>, Option<bool>), String> {
+    let prev_key = sessions.feature::<bool>(PRESETS_KEY);
+    let all = sessions.schedules.list()?;
+    let retired: Vec<Entry> = all.into_iter().filter(is_seeded_morning_brief).collect();
+    for entry in &retired {
+        sessions.schedules.remove(&entry.id)?;
+    }
+    let patch = crate::api::LifetimePatch {
+        features: Some([(PRESETS_KEY.to_string(), true.into())].into()),
+        ..Default::default()
+    };
+    sessions.quit_settings(patch)?;
+    if !retired.is_empty() {
+        sessions.schedules_changed();
+    }
+    Ok((retired, prev_key))
+}
+
+/// Restores retired seeded brief schedules and prior `PRESETS_KEY` state on template install rollback.
+pub(crate) fn restore_seeded_briefs(
+    sessions: &mut Sessions,
+    entries: Vec<Entry>,
+    prev_key: Option<bool>,
+) {
+    let had_entries = !entries.is_empty();
+    if had_entries
+        && let Err(e) = sessions.schedules.edit(|all| {
+            all.extend(entries);
+            Ok(())
+        })
+    {
+        eprintln!("template rollback: seeded brief restore failed: {e}");
+    }
+    let restore_val = match prev_key {
+        Some(flag) => serde_json::Value::Bool(flag),
+        None => serde_json::Value::Null,
+    };
+    let patch = crate::api::LifetimePatch {
+        features: Some([(PRESETS_KEY.to_string(), restore_val)].into()),
+        ..Default::default()
+    };
+    if let Err(e) = sessions.quit_settings(patch) {
+        eprintln!("template rollback: {PRESETS_KEY} restore failed: {e}");
+    }
+    if had_entries {
+        sessions.schedules_changed();
+    }
+}
+
 /// Ticket 1002 lane 3: once the Home lead exists, its morning and evening brief are added once, switched off (the
 /// owner turns them on), and `PRESETS_KEY` is set. A preset already there for the lead (same first line of its task)
 /// is not added twice, so a failed key write only retries the key.
@@ -1532,10 +1591,22 @@ pub(crate) fn seed_presets(sessions: &mut Sessions, now_ms: u64, offset: &dyn Fn
     let known = sessions.known_projects();
     let head = |task: &str| task.lines().next().map(str::to_string);
     let mut added_any = false;
-    for (words, task) in PRESETS {
+    for (idx, (words, task)) in PRESETS.iter().enumerate() {
         let Ok(all) = sessions.schedules.list() else {
             return; // an unreadable file: nothing is added, and the key waits
         };
+        if idx == 0
+            && all.iter().any(|e| {
+                e.run.project == team.home()
+                    && e.run
+                        .task
+                        .as_deref()
+                        .and_then(|t| t.lines().next())
+                        .is_some_and(|l| l.to_ascii_lowercase().contains("morning brief"))
+            })
+        {
+            continue;
+        }
         if all.iter().any(|e| {
             e.run.teammate.as_deref() == Some(lead.id.as_str())
                 && e.run.task.as_deref().and_then(head) == head(task)
@@ -1549,7 +1620,7 @@ pub(crate) fn seed_presets(sessions: &mut Sessions, now_ms: u64, offset: &dyn Fn
             label: lead.name.clone(),
             model: None,
             effort: None,
-            task: Some(task.into()),
+            task: Some((*task).into()),
             teammate: Some(lead.id.clone()),
             level: None,
         };

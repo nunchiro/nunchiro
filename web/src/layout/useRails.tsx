@@ -23,7 +23,7 @@ import { openDiff } from '../diff/Diff';
 import type { OverlayKind } from '../chrome/Overlay';
 import { hasBoard } from '../board/useBoardRail';
 import type { Settings } from '../settings';
-import { docT, tipError } from '../errors';
+import { docT, startSessionOp, tipError } from '../errors';
 import { leadOf, placeOf, roomOfPlace, useTeam } from '../lead/lead'; // ticket 990 (owner 11-17)
 import { focusTeam, showTeamTab, useTeamAt } from '../lead/team';
 import { teamWaiting } from '../tree/decisions';
@@ -307,7 +307,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     const request = { kind: 'shell' as const, project: c.filesSession?.project ?? '', resume: null };
     starting.current = true;
     c.core
-      .request({ op: 'start', session: request })
+      .request(startSessionOp(request))
       .then(
         (r) => (r as { session?: Session }).session && open((r as { session: Session }).session.id),
         (e) => arrange.notify(t('exitWidgets.notStarted', { error: tipError(t, e) })),

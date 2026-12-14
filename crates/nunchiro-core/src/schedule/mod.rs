@@ -1518,40 +1518,52 @@ const PRESETS: [(&str, &str); 2] = [
          `nunchiro outbox stage`; never send. End with one line to the user: `nunchiro agent send --to person \"...\"`.",
     ),
 ];
-/// Returns true when `entry` is the seeded 08:30 Home morning-brief preset.
-pub(crate) fn is_seeded_morning_brief(entry: &Entry) -> bool {
-    entry.at == "08:30"
+/// Returns true when `entry` is the paused seeded 08:30 Home morning-brief preset.
+pub(crate) fn is_seeded_morning_brief(entry: &Entry, home_dir: &Path) -> bool {
+    entry.run.project == home_dir
+        && entry.paused
+        && entry.at == "08:30"
         && entry.run.task.as_deref().and_then(|t| t.lines().next()) == PRESETS[0].1.lines().next()
 }
 
-/// Retires any seeded 08:30 Home morning-brief presets and marks `PRESETS_KEY` so `seed_presets`
-/// never re-adds them once a dedicated morning-chief bot schedule is installed.
-pub(crate) fn retire_seeded_morning_brief(
-    sessions: &mut Sessions,
-) -> Result<(Vec<Entry>, Option<bool>), String> {
-    let prev_key = sessions.feature::<bool>(PRESETS_KEY);
-    let all = sessions.schedules.list()?;
-    let retired: Vec<Entry> = all.into_iter().filter(is_seeded_morning_brief).collect();
-    for entry in &retired {
-        sessions.schedules.remove(&entry.id)?;
+/// Atomically retires any paused seeded 08:30 Home morning-brief presets without touching
+/// `PRESETS_KEY`, so `seed_presets` can still seed the 18:00 evening brief on a fresh home while
+/// skipping 08:30 when a Home morning-brief routine is already present.
+pub(crate) fn retire_seeded_morning_brief(sessions: &mut Sessions) -> Result<Vec<Entry>, String> {
+    let home_dir = crate::team::Team::open(sessions.home()).home();
+    if !sessions
+        .schedules
+        .list()?
+        .iter()
+        .any(|e| is_seeded_morning_brief(e, &home_dir))
+    {
+        return Ok(Vec::new());
     }
-    let patch = crate::api::LifetimePatch {
-        features: Some([(PRESETS_KEY.to_string(), true.into())].into()),
-        ..Default::default()
-    };
-    sessions.quit_settings(patch)?;
+    routine::preflight_schedule_change(sessions.home())?;
+    let retired = sessions.schedules.edit(|all| {
+        let mut removed = Vec::new();
+        all.retain(|e| {
+            if is_seeded_morning_brief(e, &home_dir) {
+                removed.push(e.clone());
+                false
+            } else {
+                true
+            }
+        });
+        Ok(removed)
+    })?;
     if !retired.is_empty() {
+        for entry in &retired {
+            crate::pressure::forget(&waiting_key(&entry.id));
+            routine::on_schedule_remove(sessions.home(), &entry.id);
+        }
         sessions.schedules_changed();
     }
-    Ok((retired, prev_key))
+    Ok(retired)
 }
 
-/// Restores retired seeded brief schedules and prior `PRESETS_KEY` state on template install rollback.
-pub(crate) fn restore_seeded_briefs(
-    sessions: &mut Sessions,
-    entries: Vec<Entry>,
-    prev_key: Option<bool>,
-) {
+/// Restores retired seeded brief schedules on template install rollback.
+pub(crate) fn restore_seeded_briefs(sessions: &mut Sessions, entries: Vec<Entry>) {
     let had_entries = !entries.is_empty();
     if had_entries
         && let Err(e) = sessions.schedules.edit(|all| {
@@ -1560,17 +1572,6 @@ pub(crate) fn restore_seeded_briefs(
         })
     {
         eprintln!("template rollback: seeded brief restore failed: {e}");
-    }
-    let restore_val = match prev_key {
-        Some(flag) => serde_json::Value::Bool(flag),
-        None => serde_json::Value::Null,
-    };
-    let patch = crate::api::LifetimePatch {
-        features: Some([(PRESETS_KEY.to_string(), restore_val)].into()),
-        ..Default::default()
-    };
-    if let Err(e) = sessions.quit_settings(patch) {
-        eprintln!("template rollback: {PRESETS_KEY} restore failed: {e}");
     }
     if had_entries {
         sessions.schedules_changed();

@@ -1,4 +1,4 @@
-// Shipped Sunlit Ghibli PixelBot 256x256 PNG portraits and shared portrait prompt builder.
+// Shipped Sunlit PixelBot 256x256 PNG portraits and shared portrait prompt builder.
 import botDesignerPng from './avatars/bot-designer.png';
 import errandRunnerPng from './avatars/errand-runner.png';
 import kuvisPng from './avatars/kuvis.png';
@@ -35,37 +35,31 @@ export function bundledAvatarFor(slug: string): S01Avatar | undefined {
   return BY_SLUG.get(slug);
 }
 
-/** Builds one shared Sunlit Ghibli PixelBot portrait prompt for user-chosen agents or external generators. */
+/** Builds one shared Sunlit PixelBot portrait prompt for user-chosen agents or external generators. */
 export function buildS01PortraitPrompt(opts: {
   botId: string;
   botName: string;
   botJob?: string;
   otherBots: { name: string; archetype?: string }[];
-  codeOnly: boolean;
 }): string {
   const taken = opts.otherBots.length > 0
     ? opts.otherBots.map((b) => (b.archetype ? `- ${b.name}: ${b.archetype}` : `- ${b.name}`)).join('\n')
     : '- (no other bots on this team yet)';
-  const method = opts.codeOnly
-    ? [
-        'Generation method (code-only session):',
-        '- Write a small Python or Node script that draws a crisp 32x32 pixel-art portrait matrix and upscales it 8x with nearest-neighbor scaling (no smoothing/antialiasing) to a 256x256 PNG (<= 256 KiB).',
-        `- Save the PNG inside the workspace (e.g. ./bot-portrait-${opts.botId}.png) and run: nunchiro bot face propose ${opts.botId} <png-path>`,
-      ].join('\n')
-    : [
-        'Generation method:',
-        '- If you have an image generation tool, generate the 256x256 PNG directly; otherwise draw a 32x32 pixel-art grid in code and upscale 8x nearest-neighbor to 256x256 PNG (<= 256 KiB).',
-        `- Save the PNG locally inside the workspace and run: nunchiro bot face propose ${opts.botId} <png-path>`,
-      ].join('\n');
+  const method = [
+    'Generation method:',
+    '- If you have an image generation tool, generate the 256x256 PNG directly.',
+    '- Otherwise (code-only session), write a small Python or Node script that draws a crisp 32x32 pixel-art portrait matrix and upscales it 8x with nearest-neighbor scaling (no smoothing/antialiasing) to a 256x256 PNG (<= 256 KiB).',
+    `- Save the PNG locally inside the workspace (e.g. ./bot-portrait-${opts.botId}.png) and run: nunchiro bot face propose ${opts.botId} <png-path>`,
+  ].join('\n');
 
   return [
     `Create a profile portrait for the Nunchiro bot "${opts.botName}" (id: ${opts.botId}).`,
     opts.botJob ? `Role / job: ${opts.botJob}` : '',
     '',
-    'Style: Sunlit Ghibli PixelBot',
+    'Style: Sunlit PixelBot',
     '- Coarse chunky 24x24 to 32x32 pixel-art grid, razor-sharp square pixels, zero anti-aliasing, zero blur.',
     '- Warm dark-espresso pixel outline (RGB 43,36,30; never pure black RGB 0,0,0).',
-    '- Warm sunlit Studio Ghibli daylight palette (sky gradient RGB 137,196,223 to 207,232,239 or warm sunrise/twilight matching the role, warm cream highlight RGB 250,240,218) with puffy cream-white pixel clouds along the bottom.',
+    '- Warm sunlit daylight palette (sky gradient RGB 137,196,223 to 207,232,239 or warm sunrise/twilight matching the role, warm cream highlight RGB 250,240,218) with puffy cream-white pixel clouds along the bottom.',
     '- Framing: centered head + tiny neck/collar stub only (~60-65% of the frame). NO arms, NO hands, NO full body, NO text/letters/numbers, NO baked-in frames or borders.',
     '- Output: 256x256 PNG, <= 256 KiB.',
     '',

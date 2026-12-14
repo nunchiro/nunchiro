@@ -1,4 +1,4 @@
-//! Bundled Sunlit Ghibli PixelBot 256x256 PNG portraits for the Home Chief and shipped launch templates.
+//! Bundled Sunlit PixelBot 256x256 PNG portraits for the shipped launch templates.
 use super::face::{FaceSidecar, FaceSource, set_image, sha256_hex, strip_png_metadata};
 use std::path::Path;
 
@@ -9,10 +9,6 @@ pub struct BundledPortrait {
 }
 
 pub const BUNDLED_PORTRAITS: &[BundledPortrait] = &[
-    BundledPortrait {
-        slug: "kuvis",
-        png: include_bytes!("../../../../web/src/bots/avatars/kuvis.png"),
-    },
     BundledPortrait {
         slug: "bot-designer",
         png: include_bytes!("../../../../web/src/bots/avatars/bot-designer.png"),
@@ -47,7 +43,7 @@ pub const BUNDLED_PORTRAITS: &[BundledPortrait] = &[
     },
 ];
 
-/// Returns the embedded 256x256 PNG bytes for a known portrait slug (`kuvis` or one of the 8 launch templates).
+/// Returns the embedded 256x256 PNG bytes for a known portrait slug (one of the 8 launch templates).
 pub fn bundled_png(slug: &str) -> Option<&'static [u8]> {
     BUNDLED_PORTRAITS
         .iter()

@@ -8,6 +8,7 @@ import type { AcpRow, CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
+import { isAllowedFaceImage, readDroppedImageFile, registerBotFaceDrop } from '../images/nativeDrop';
 import { PLAIN } from '../plainText';
 import { draftOf, LevelRule, LevelTable as LevelsTable, MatePicks, saveOp, UpTo, type Draft } from '../features/team';
 import { openSeat, refreshTeam, setTeam, useTeam, type Team, type Teammate } from '../lead/lead';
@@ -170,6 +171,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
   const faceInput = useRef<HTMLInputElement>(null);
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
   const seat = bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>;
+  const uploadFaceRef = useRef<(file: File | undefined) => Promise<void>>(async () => {});
   const uploadFace = async (file: File | undefined) => {
     if (!file || faceBusy) return;
     setFaceErr('');
@@ -183,6 +185,16 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
       setFaceBusy(false);
     }
   };
+  uploadFaceRef.current = uploadFace;
+  useEffect(() => {
+    return registerBotFaceDrop((paths) => {
+      const path = paths[0];
+      if (!path) return;
+      void readDroppedImageFile(path)
+        .then((file) => uploadFaceRef.current(file))
+        .catch((e) => setFaceErr(rawError(e)));
+    });
+  }, [bot.id]);
   const onFaceDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (!faceDrag) setFaceDrag(true);
@@ -195,7 +207,12 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
     e.preventDefault();
     setFaceDrag(false);
     const file = e.dataTransfer?.files?.[0];
-    if (file) void uploadFace(file);
+    if (!file) return;
+    if (!isAllowedFaceImage(file)) {
+      setFaceErr('Portrait must be PNG, JPEG, WebP, or HEIC.');
+      return;
+    }
+    void uploadFace(file);
   };
   const creatorProject = mate?.project ?? home ?? projects[0] ?? '';
   const clearFace = async () => {
@@ -220,6 +237,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
         <div className="bot-head">
           <div
             className="bot-face-ctl"
+            data-bot-face-drop
             data-drop-active={faceDrag || undefined}
             onDragOver={onFaceDragOver}
             onDragLeave={onFaceDragLeave}

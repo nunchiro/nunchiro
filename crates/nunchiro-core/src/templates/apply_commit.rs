@@ -17,7 +17,6 @@ pub(super) struct RollbackJournal {
     pub(super) created_bot: Option<String>,
     pub(super) created_schedules: Vec<String>,
     pub(super) retired_schedules: Vec<ScheduleEntry>,
-    pub(super) retired_presets_key: Option<Option<bool>>,
     pub(super) created_triggers: Vec<String>,
     pub(super) skill_backups: Vec<bot_skills::SkillBackup>,
 }
@@ -68,8 +67,8 @@ impl RollbackJournal {
                 eprintln!("template rollback: schedule {id} remove failed: {e}");
             }
         }
-        if let Some(prev_key) = self.retired_presets_key {
-            crate::schedule::restore_seeded_briefs(sessions, self.retired_schedules, prev_key);
+        if !self.retired_schedules.is_empty() {
+            crate::schedule::restore_seeded_briefs(sessions, self.retired_schedules);
         }
         if had_schedules {
             sessions.schedules_changed();
@@ -289,9 +288,7 @@ fn install_routines(
         added_schedule = true;
     }
     if added_schedule && checked.manifest.bot.key == "morning-chief" {
-        let (retired, prev_key) = crate::schedule::retire_seeded_morning_brief(sessions)?;
-        journal.retired_schedules = retired;
-        journal.retired_presets_key = Some(prev_key);
+        journal.retired_schedules = crate::schedule::retire_seeded_morning_brief(sessions)?;
     }
     if added_schedule {
         sessions.schedules_changed();

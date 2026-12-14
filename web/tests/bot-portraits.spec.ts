@@ -201,6 +201,17 @@ test('bot_portrait_offer_card: preview renders via WS data URI and Use portrait 
 });
 
 test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio supports agent choice, drag-and-drop, and S01 preset commit', async ({ app, core }) => {
+  const prompts: { id: string; text: string }[] = [];
+  app.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      try {
+        const msg = JSON.parse(String(payload)) as { request?: { op?: string; id?: string; text?: string } };
+        if (msg.request?.op === 'agent_prompt' && msg.request.id && msg.request.text) {
+          prompts.push({ id: msg.request.id, text: msg.request.text });
+        }
+      } catch {}
+    });
+  });
   await office(app, core);
   await openBots(app);
 
@@ -229,20 +240,19 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
   const studio = page.locator('[data-bot-face-studio]');
   await expect(studio).toBeVisible();
 
-  // User explicitly chooses an agent (no silent auto-routing); prompt reflects S01 style + team anti-duplicate roster.
+  // User explicitly chooses a connected agent; prompt reflects Sunlit PixelBot style + team anti-duplicate roster.
+  await expect(studio.locator('[data-face-agent-opt="claude"]')).toBeVisible();
   await studio.locator('[data-face-agent-opt="claude"]').click();
   await expect(studio.locator('[data-face-agent-opt="claude"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(studio.locator('[data-face-start-agent]')).toContainText('Claude Code');
   await studio.locator('.face-prompt-fold summary').click();
   const promptText = await studio.locator('[data-face-prompt-text]').textContent();
   expect(promptText).toContain('Ori');
   expect(promptText).toContain('Dalsu');
-  expect(promptText).toContain('Sunlit Ghibli PixelBot');
+  expect(promptText).toContain('Sunlit PixelBot');
+  expect(promptText).not.toContain('Ghibli');
   expect(promptText).toContain('32x32');
   expect(promptText).toContain('nunchiro bot face propose');
-
-  // Switch agent to Codex and confirm the launch button follows the user's explicit selection.
-  await studio.locator('[data-face-agent-opt="codex"]').click();
-  await expect(studio.locator('[data-face-start-agent]')).toContainText('Codex');
   await expect(studio.locator('[data-face-finder-pick]')).toBeVisible();
 
   // Drag-and-drop PNG onto the dropzone commits a 256x256 portrait sidecar.
@@ -266,4 +276,22 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
   await studio.locator('[data-s01-preset="bot-designer"]').click();
   await expectRenderedDataPng(img);
   expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(true);
+
+  // Clicking "Create with Claude Code" starts a session, queues the portrait prompt via agent_prompt, and opens it cleanly.
+  const beforeIds = new Set((core.cli('session', 'list') as { sessions: { id: string }[] }).sessions.map((s) => s.id));
+  await studio.locator('[data-face-start-agent]').click();
+  await expect(studio).toHaveCount(0);
+  let startedId = '';
+  await expect
+    .poll(() => {
+      const sessions = (core.cli('session', 'list') as { sessions: { id: string; kind: string }[] }).sessions;
+      const added = sessions.find((s) => !beforeIds.has(s.id) && s.kind === 'claude');
+      startedId = added?.id ?? '';
+      return startedId;
+    })
+    .not.toBe('');
+  await expect
+    .poll(() => prompts.find((p) => p.id === startedId)?.text ?? '')
+    .toContain('Sunlit PixelBot');
+  expect(prompts.find((p) => p.id === startedId)?.text).toContain('nunchiro bot face propose');
 });

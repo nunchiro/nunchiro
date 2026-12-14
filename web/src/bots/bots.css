@@ -74,7 +74,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  image-rendering: pixelated;
   border-radius: 27%;
   background: var(--face-tile);
   border: 1.5px solid var(--face-tile);
@@ -135,7 +134,7 @@
 }
 .bot-face-ctl[data-drop-active] {
   border-color: var(--accent, var(--ink));
-  background: var(--bg-hover, var(--panel));
+  background: var(--hover, var(--panel));
 }
 .bot-face-acts {
   display: flex;
@@ -180,13 +179,13 @@
   border-radius: var(--r-8);
   border: 1px solid var(--line);
   background: transparent;
-  color: var(--fg);
+  color: var(--text);
   font-size: var(--fs-12, 12px);
   cursor: pointer;
 }
 .face-agent-opt[aria-checked='true'] {
   border-color: var(--accent, var(--ink));
-  background: var(--bg-hover, var(--panel));
+  background: var(--hover, var(--panel));
   font-weight: 600;
 }
 .face-studio-acts {
@@ -207,7 +206,7 @@
   border-radius: var(--r-8);
   border: 1px solid var(--line);
   background: var(--bg);
-  color: var(--fg);
+  color: var(--text);
   font-size: var(--fs-11, 11px);
   line-height: 1.45;
   white-space: pre-wrap;
@@ -228,8 +227,8 @@
 }
 .face-dropzone[data-drop-active] {
   border-color: var(--accent, var(--ink));
-  background: var(--bg-hover, var(--panel));
-  color: var(--fg);
+  background: var(--hover, var(--panel));
+  color: var(--text);
 }
 .face-preset-grid {
   display: grid;
@@ -245,7 +244,7 @@
   border-radius: var(--r-8);
   border: 1px solid var(--line);
   background: transparent;
-  color: var(--fg);
+  color: var(--text);
   font-size: var(--fs-11, 11px);
   cursor: pointer;
 }

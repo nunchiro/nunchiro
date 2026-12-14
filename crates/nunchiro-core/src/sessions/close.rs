@@ -240,7 +240,7 @@ impl Sessions {
         // No folder check here (Q9 en-b-J6-2: under the registry lock; the path came from a session). A full tree is
         // refused: the head then goes as before.
         if let Ok(next) = tree.edited(&add, None)
-            && next.save(&self.home).is_ok()
+            && next.save_and_notify(&self.home).is_ok()
         {
             self.tree = Ok(next);
         }

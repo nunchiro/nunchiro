@@ -8,8 +8,49 @@ use std::{
     fs::{self, OpenOptions},
     io::Read,
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+static TREE_SEQ: AtomicU64 = AtomicU64::new(0);
+static PUBLISHED: Mutex<BTreeMap<PathBuf, (u64, Tree)>> = Mutex::new(BTreeMap::new());
+
+/// Latest global tree broadcast sequence; new WebSocket connections start here so
+/// only edits saved after connect are pushed as live events.
+pub(crate) fn current_seq() -> u64 {
+    TREE_SEQ.load(Ordering::Acquire)
+}
+
+/// Records an updated tree for `home` and wakes all WebSocket window loops.
+pub(crate) fn notify(home: &Path, tree: &Tree) {
+    let mut map = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    let ver = TREE_SEQ.load(Ordering::Relaxed) + 1;
+    map.insert(home.to_path_buf(), (ver, tree.clone()));
+    TREE_SEQ.store(ver, Ordering::Release);
+    drop(map);
+    crate::pty::wake_windows();
+}
+
+/// Returns a serialized `{"event":"tree","tree":...}` payload if `home`'s tree
+/// changed since `*seen`, advancing `*seen`.
+pub(crate) fn next_event(home: &Path, seen: &mut u64) -> Option<String> {
+    let global = TREE_SEQ.load(Ordering::Acquire);
+    if global == *seen {
+        return None;
+    }
+    let prev = *seen;
+    let map = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    let latest = TREE_SEQ.load(Ordering::Acquire);
+    *seen = latest;
+    let (ver, tree) = map.get(home)?;
+    if *ver <= prev {
+        return None;
+    }
+    serde_json::to_string(&serde_json::json!({ "event": "tree", "tree": tree })).ok()
+}
 
 const VERSION: i64 = 1;
 /// Ticket 880: the folder is there but the app may not read it (a removable volume without its macOS access grant).
@@ -625,6 +666,12 @@ impl Tree {
             return Err("tree.toml would exceed its size limit".into());
         }
         store::atomic_write(&path, text.as_bytes())
+    }
+    /// Saves `tree.toml` and broadcasts the new tree to connected WebSocket windows.
+    pub(crate) fn save_and_notify(&self, home: &Path) -> Result<(), String> {
+        self.save(home)?;
+        notify(home, self);
+        Ok(())
     }
 }
 

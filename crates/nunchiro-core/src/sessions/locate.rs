@@ -132,6 +132,7 @@ impl Sessions {
         match self.stores_located(old, new, &next) {
             Ok(settings) => {
                 self.tree = Ok(next.clone());
+                crate::tree::notify(&home, &next);
                 self.settings = settings.unwrap_or_else(|| self.settings.clone());
                 for icon in crate::projects::icon_files(&home, old) {
                     let _ = fs::remove_file(icon); // its copy is at the new name

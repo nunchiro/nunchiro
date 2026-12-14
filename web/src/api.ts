@@ -741,6 +741,7 @@ export class CoreClient {
   onSnapshot: (s: Session[], board: BoardDecision[], owner: Decision[]) => void = () => {}; // v1b-18: board; v1a-23: owner
   onStatus: (connected: boolean) => void = () => {};
   onLayout: (f: LayoutFile) => void = () => {};
+  onTree: (t: TreeState) => void = () => {};
   /** `nunchiro layout ...` forwarded by the core; answer with layoutDone. */
   onLayoutCommand: (seq: number, args: string[], file: LayoutFile) => void = () => {};
   /** Ticket 592: a room changed (a message or a pin); each Room panel reads what is new. Mac window only. */
@@ -846,6 +847,7 @@ export class CoreClient {
         this.snapped = this.opened; // 392: after onSnapshot, so the render it causes sees it
       }
       if (msg.event === 'layout') this.onLayout({ layout: msg.layout as Layout | null, error: msg.error as string | null });
+      if (msg.event === 'tree' && msg.tree) this.onTree(msg.tree as TreeState);
       if (msg.event === 'layout_command') this.onLayoutCommand(msg.seq as number, msg.args as string[], msg.file as { layout: Layout | null; error: string | null });
       if (msg.event === 'room') for (const f of this.rooms) f(); // ticket 592
       if (msg.event === 'schedules') for (const f of this.schedules) f();

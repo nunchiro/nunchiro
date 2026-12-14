@@ -416,6 +416,60 @@
   margin-top: 2px;
 }
 
+.usage4 .u5-prov-quota {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--u-agy-soft);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.usage4 .u5-agy-quota-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-11);
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.usage4 .u5-agy-limits-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--u-accent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.usage4 .u5-agy-limits-link:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+
 .usage4 .u5-share-bar {
   display: flex;
   height: 5px;

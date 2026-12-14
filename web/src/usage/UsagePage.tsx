@@ -823,6 +823,10 @@ export function UsagePage({
   ]);
 
   const accounts = fleetLimits.accounts;
+  const activeAgyLimits: AgyLimits | null = useMemo(() => {
+    if (!isMultiMachine || machineScope === THIS_MAC) return agyLimits;
+    return fleetLimits.agyCards?.[0]?.limits ?? null;
+  }, [isMultiMachine, machineScope, agyLimits, fleetLimits.agyCards]);
   const peerAccountsLoading = useMemo(() => {
     if (!isMultiMachine || machineScope === THIS_MAC) return false;
     if (selectedPeer) return peerAccountOf(selectedPeer).freshness === 'loading';
@@ -1191,8 +1195,10 @@ export function UsagePage({
                 splits={provSplits}
                 isCost={isCost}
                 spot={spot}
+                agyLimits={activeAgyLimits}
                 onToggle={toggleSpot}
                 onClear={() => setSpot(null)}
+                onOpenLimits={() => setMode('limits')}
               />
             </div>
 

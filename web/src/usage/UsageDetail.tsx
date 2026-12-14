@@ -186,26 +186,59 @@ function modelProvider(g: Group): ProviderId {
   return 'claude';
 }
 
+export type AgyQuotaSummary = { h5: number | null; weekly: number | null };
+
+/** Summarizes official Antigravity 5h and weekly remaining % across enabled buckets (never fabricates dollar cost). */
+export function summarizeAgyQuota(limits: AgyLimits | null | undefined): AgyQuotaSummary | null {
+  if (!limits || !Array.isArray(limits.groups) || limits.groups.length === 0) return null;
+  let h5: number | null = null;
+  let weekly: number | null = null;
+  for (const g of limits.groups) {
+    for (const b of g.buckets) {
+      if (b.disabled) continue;
+      const pctVal = Math.max(0, Math.min(100, Math.round(b.left_pct)));
+      if (b.window === '5h') h5 = h5 === null ? pctVal : Math.min(h5, pctVal);
+      else if (b.window === 'weekly') weekly = weekly === null ? pctVal : Math.min(weekly, pctVal);
+    }
+  }
+  return h5 !== null || weekly !== null ? { h5, weekly } : null;
+}
+
+function formatAgyQuota(summary: AgyQuotaSummary | null, t: T): string | null {
+  if (!summary) return null;
+  if (summary.h5 !== null && summary.weekly !== null) {
+    return t('usage.v5.agyQuotaBoth', { h5: summary.h5, w: summary.weekly });
+  }
+  if (summary.h5 !== null) return t('usage.v5.agyQuota5h', { pct: summary.h5 });
+  if (summary.weekly !== null) return t('usage.v5.agyQuota7d', { pct: summary.weekly });
+  return null;
+}
+
 export function ProviderSpotlight({
   t,
   values,
   splits,
   isCost,
   spot,
+  agyLimits,
   onToggle,
   onClear,
+  onOpenLimits,
 }: {
   t: T;
   values: Record<ProviderId, number>;
   splits: Record<ProviderId, SplitTotals>;
   isCost: boolean;
   spot: ProviderId | null;
+  agyLimits?: AgyLimits | null;
   onToggle: (p: ProviderId) => void;
   onClear: () => void;
+  onOpenLimits?: () => void;
 }) {
   const total = values.claude + values.codex + values.antigravity;
   const sum = total || 1;
   const spottedName = PROVIDERS.find((p) => p.id === spot)?.name ?? '';
+  const agyQuotaText = formatAgyQuota(summarizeAgyQuota(agyLimits), t);
 
   return (
     <div className="u5-prov-share">
@@ -244,6 +277,11 @@ export function ProviderSpotlight({
               </div>
               <div className="u5-prov-num">{cell.text}</div>
               <div className="u5-prov-pct">{allUnpriced ? '—' : t('usage.v5.sharePct', { pct: share })}</div>
+              {p.id === 'antigravity' && agyQuotaText && (
+                <div className="u5-prov-quota" data-agy-quota title={t('usage.v5.agyQuotaNote')}>
+                  {agyQuotaText}
+                </div>
+              )}
             </button>
           );
         })}
@@ -255,6 +293,16 @@ export function ProviderSpotlight({
           return <span key={p.id} className={`${p.key}${cls ? ` ${cls}` : ''}`} style={{ width: `${total > 0 ? (100 * val) / sum : 0}%` }} />;
         })}
       </div>
+      {agyQuotaText && (
+        <div className="u5-agy-quota-note" data-agy-quota-note>
+          <span>{t('usage.v5.agyQuotaNote')}</span>
+          {onOpenLimits && (
+            <button type="button" className="u5-agy-limits-link" data-agy-open-limits onClick={onOpenLimits}>
+              {t('usage.v5.agyViewLimits')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -48,9 +48,10 @@ test('usage_page_shows_loading_line_until_first_reply', async ({ app, core }) =>
 test('usage_page_names_unpriced_model_and_linked_folders', async ({ app, core }) => {
   // 5.5 Opus is priced ($4/M input); mystery-1 is not: the cell names it instead of showing a dash.
   jsonl(path.join(core.home, 'claude-home/projects/p/a.jsonl'), claudeLine('m1', 'mystery-1', 1_000_000));
-  // Codex sessions link outside HOME (refused); Claude's projects link is inside HOME elsewhere in the next case.
+  // Codex sessions link to an unsafe world-writable folder (refused); a verified user-owned link is covered in the next case.
   const outside = path.join(core.home, 'elsewhere/sessions');
   jsonl(path.join(outside, '2026/10/24/r.jsonl'), { timestamp: iso(1), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 5 }, last_token_usage: { input_tokens: 5, output_tokens: 0 } } } });
+  fs.chmodSync(outside, 0o777);
   fs.mkdirSync(path.join(core.home, 'codex-home'), { recursive: true });
   fs.symlinkSync(outside, path.join(core.home, 'codex-home/sessions'));
   for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(core.home, 'bin', name), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
@@ -64,7 +65,7 @@ test('usage_page_names_unpriced_model_and_linked_folders', async ({ app, core })
   await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const codex = usage.locator('[data-limit="codex:own"]');
-  await expect(codex).toContainText("Not counted: this account’s folder is a link to a folder outside your user folder");
+  await expect(codex).toContainText('Not counted: this account’s folder is a link to a folder that is not yours, or that other users can change.');
   await expect(codex.locator(`[data-menu="path"][title="${fs.realpathSync(outside)}"]`)).toHaveCount(1); // the path is the tooltip, not the sentence (no longer mono since 9d44ad7ba)
 });
 

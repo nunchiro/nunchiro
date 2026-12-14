@@ -1397,3 +1397,287 @@ fn n5_epoch_parses_rfc3339_offsets() {
     assert_eq!(epoch("2026-10-24T01:00:05"), None);
     assert_eq!(epoch("2026-10-24T01:00:05.Z"), None);
 }
+
+fn set_mtime(path: &Path, unix_secs: i64) {
+    let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(unix_secs.max(0) as u64);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[test]
+fn mtime_pruning_and_per_provider_budget_isolation_prevent_codex_starvation() {
+    let h = home("budget-isolation");
+    let claude_dir = h.join("claude");
+    let codex_dir = h.join("codex");
+    fs::create_dir_all(claude_dir.join("projects/p")).unwrap();
+    fs::create_dir_all(codex_dir.join("sessions/2026/10/28")).unwrap();
+
+    // 1. Seed huge OLD Claude transcripts (mtime 20 days before NOW) exceeding a 4 KiB budget.
+    let pad = "x".repeat(2048);
+    for i in 0..6 {
+        let p = claude_dir.join(format!("projects/p/old-{i}.jsonl"));
+        fs::write(
+            &p,
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-10-08T10:00:00Z","message":{{"id":"old-{i}","model":"claude-opus-5-5","usage":{{"input_tokens":999,"output_tokens":0}}}},"pad":"{pad}"}}"#
+            ) + "\n",
+        )
+        .unwrap();
+        set_mtime(&p, NOW - 20 * DAY);
+    }
+    // Recent Claude and Codex files within the 7-day window.
+    let recent_claude = claude_dir.join("projects/p/recent.jsonl");
+    fs::write(
+        &recent_claude,
+        r#"{"type":"assistant","timestamp":"2026-10-28T11:00:00Z","cwd":"/proj/app","sessionId":"cs1","message":{"id":"c1","model":"claude-opus-5-5","usage":{"input_tokens":500,"output_tokens":100}}}"#
+            .to_string()
+            + "\n",
+    )
+    .unwrap();
+    set_mtime(&recent_claude, NOW - 120);
+
+    let recent_codex = codex_dir.join("sessions/2026/10/28/r.jsonl");
+    fs::write(
+        &recent_codex,
+        concat!(
+            r#"{"timestamp":"2026-10-28T11:10:00Z","type":"session_meta","payload":{"id":"cx1","cwd":"/proj/app"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:10:00Z","type":"turn_context","payload":{"model":"gpt-5"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:15:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":800},"last_token_usage":{"input_tokens":600,"cached_input_tokens":0,"output_tokens":200}}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    set_mtime(&recent_codex, NOW - 60);
+
+    let own = |a: Agent| {
+        Some(if a == Agent::Claude {
+            claude_dir.clone()
+        } else {
+            codex_dir.clone()
+        })
+    };
+
+    // Old Claude files (> 7d + 1d margin) must be pruned by mtime without spending byte budget or setting partial!
+    let mut b7 = Budget::new(1000, 10, 4096);
+    let d7 = detail(&h, &own, NOW, &seoul, 7, &Filter::default(), &mut b7).unwrap();
+    assert!(
+        !d7.partial,
+        "old Claude files must be mtime-pruned without setting partial on a 7-day window"
+    );
+    let c_sum: u64 = d7.series.iter().map(|b| b.claude.tokens).sum();
+    let x_sum: u64 = d7.series.iter().map(|b| b.codex.tokens).sum();
+    assert_eq!(c_sum, 600);
+    assert_eq!(x_sum, 800);
+
+    // 2. Now make huge RECENT Claude files that exhaust Claude's 2 KiB budget, plus an Antigravity ACP ledger turn.
+    for i in 0..4 {
+        let p = claude_dir.join(format!("projects/p/heavy-{i}.jsonl"));
+        fs::write(
+            &p,
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-10-28T09:00:00Z","message":{{"id":"h-{i}","model":"claude-opus-5-5","usage":{{"input_tokens":100,"output_tokens":0}}}},"pad":"{pad}"}}"#
+            ) + "\n",
+        )
+        .unwrap();
+        set_mtime(&p, NOW - 300 - i);
+    }
+    let usage_dir = h.join("usage");
+    fs::create_dir_all(&usage_dir).unwrap();
+    let ledger = usage_dir.join("acp.jsonl");
+    fs::write(
+        &ledger,
+        format!(
+            r#"{{"ts":{ts},"provider":"antigravity","model":"gemini-2.5-pro","project":"/proj/app","session":"agy1","input":300,"output":100}}"#,
+            ts = NOW - 90
+        ) + "\n",
+    )
+    .unwrap();
+    set_mtime(&ledger, NOW - 90);
+
+    let mut tight_rows = Budget::new(1000, 10, 2048);
+    let r = rows(&h, &own, NOW, &seoul, &mut tight_rows).unwrap();
+    let claude_row = r.iter().find(|x| x.agent == Agent::Claude).unwrap();
+    let codex_row = r.iter().find(|x| x.agent == Agent::Codex).unwrap();
+    assert!(claude_row.partial, "Claude should hit its own 2 KiB cap");
+    assert!(
+        !codex_row.partial,
+        "Claude exhausting its budget must NEVER mark Codex partial"
+    );
+    assert_eq!(
+        codex_row.today, 800,
+        "Claude exhausting its budget must NEVER starve Codex"
+    );
+
+    let mut tight_detail = Budget::new(1000, 10, 2048);
+    let d_tight = detail(
+        &h,
+        &own,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut tight_detail,
+    )
+    .unwrap();
+    let x_tight: u64 = d_tight.series.iter().map(|b| b.codex.tokens).sum();
+    let a_tight: u64 = d_tight.series.iter().map(|b| b.antigravity.tokens).sum();
+    assert_eq!(x_tight, 800, "Codex must not be starved in detail()");
+    assert_eq!(
+        a_tight, 400,
+        "Antigravity ACP ledger must not be starved in detail()"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn newest_mtime_first_reads_recent_files_before_older_under_tight_budget() {
+    let h = home("newest-first");
+    let claude_dir = h.join("claude");
+    // Reverse alphabetical order vs recency: "z-old" would win a path sort, but "a-recent" has newer mtime.
+    fs::create_dir_all(claude_dir.join("projects/z-old")).unwrap();
+    fs::create_dir_all(claude_dir.join("projects/a-recent")).unwrap();
+
+    let old_file = claude_dir.join("projects/z-old/old.jsonl");
+    fs::write(
+        &old_file,
+        r#"{"type":"assistant","timestamp":"2026-10-25T10:00:00Z","message":{"id":"m-old","usage":{"input_tokens":111,"output_tokens":0}}}"#
+            .to_string()
+            + "\n",
+    )
+    .unwrap();
+    set_mtime(&old_file, NOW - 3 * DAY);
+
+    let new_file = claude_dir.join("projects/a-recent/recent.jsonl");
+    fs::write(
+        &new_file,
+        r#"{"type":"assistant","timestamp":"2026-10-28T11:30:00Z","message":{"id":"m-new","usage":{"input_tokens":777,"output_tokens":0}}}"#
+            .to_string()
+            + "\n",
+    )
+    .unwrap();
+    set_mtime(&new_file, NOW - 60);
+
+    let mut opened = vec![];
+    let mut budget = Budget::new(1000, 1, u64::MAX);
+    let (totals, _) = scan_with(
+        &claude_dir,
+        Agent::Claude,
+        NOW,
+        &seoul,
+        &mut |p| opened.push(p.to_path_buf()),
+        &mut budget,
+    );
+    assert!(budget.partial);
+    assert_eq!(opened, vec![new_file]);
+    assert_eq!(totals.today, 777);
+    assert_eq!(totals.week, 777);
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn symlinked_codex_sessions_outside_home_reads_cleanly_while_inner_symlinks_refused() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let h = home("symlink-root-home");
+    let external = home("symlink-root-ext");
+    let ext_sessions = external.join("codex/sessions");
+    let secret_dir = external.join("secret");
+    fs::create_dir_all(ext_sessions.join("2026/10/28")).unwrap();
+    fs::create_dir_all(&secret_dir).unwrap();
+    fs::create_dir_all(h.join(".codex")).unwrap();
+
+    // Legitimate Codex rollout inside the user-owned external target.
+    fs::write(
+        ext_sessions.join("2026/10/28/legit.jsonl"),
+        concat!(
+            r#"{"timestamp":"2026-10-28T11:00:00Z","type":"session_meta","payload":{"id":"cx-ext","cwd":"/proj/ext"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:00:00Z","type":"turn_context","payload":{"model":"gpt-5"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:05:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1000},"last_token_usage":{"input_tokens":800,"cached_input_tokens":0,"output_tokens":200}}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+
+    // Untrusted symlinked file AND symlinked directory planted inside sessions/.
+    let secret_file = secret_dir.join("planted.jsonl");
+    fs::write(
+        &secret_file,
+        concat!(
+            r#"{"timestamp":"2026-10-28T11:06:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":5000},"last_token_usage":{"input_tokens":5000,"cached_input_tokens":0,"output_tokens":0}}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    symlink(&secret_file, ext_sessions.join("2026/10/28/evil.jsonl")).unwrap();
+    symlink(&secret_dir, ext_sessions.join("2026/10/evil_dir")).unwrap();
+
+    // Symlink ~/.codex/sessions -> external/codex/sessions (outside fake home, empty link_roots).
+    symlink(&ext_sessions, h.join(".codex/sessions")).unwrap();
+    let own = |a: Agent| (a == Agent::Codex).then(|| h.join(".codex"));
+
+    let r = rows(&h, &own, NOW, &seoul, &mut Budget::request()).unwrap();
+    let codex_row = r.iter().find(|x| x.agent == Agent::Codex).unwrap();
+    assert_eq!(
+        codex_row.today, 1000,
+        "must read legit rollout and ignore planted inner symlinks"
+    );
+    assert_eq!(
+        codex_row.link.as_ref().map(|l| l.status),
+        Some(LinkStatus::Followed)
+    );
+
+    let d = detail(
+        &h,
+        &own,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    assert_eq!(d.total.tokens, 1000);
+
+    // Top-level ~/.codex itself symlinked to external/codex (with regular sessions/ inside) also reads cleanly.
+    let h2 = home("symlink-parent-home");
+    let ext_codex = external.join("codex-parent");
+    fs::create_dir_all(ext_codex.join("sessions/2026/10/28")).unwrap();
+    fs::write(
+        ext_codex.join("sessions/2026/10/28/p.jsonl"),
+        concat!(
+            r#"{"timestamp":"2026-10-28T11:05:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":420},"last_token_usage":{"input_tokens":420,"cached_input_tokens":0,"output_tokens":0}}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    symlink(&ext_codex, h2.join(".codex")).unwrap();
+    let own2 = |a: Agent| (a == Agent::Codex).then(|| h2.join(".codex"));
+    let r2 = rows(&h2, &own2, NOW, &seoul, &mut Budget::request()).unwrap();
+    let codex_row2 = r2.iter().find(|x| x.agent == Agent::Codex).unwrap();
+    assert_eq!(codex_row2.today, 420);
+    assert_eq!(
+        codex_row2.link.as_ref().map(|l| l.status),
+        Some(LinkStatus::Followed)
+    );
+
+    // World-writable symlink target must still be refused as Unsafe.
+    fs::set_permissions(&ext_sessions, fs::Permissions::from_mode(0o777)).unwrap();
+    let r_unsafe = rows(&h, &own, NOW, &seoul, &mut Budget::request()).unwrap();
+    let unsafe_row = r_unsafe.iter().find(|x| x.agent == Agent::Codex).unwrap();
+    assert_eq!(unsafe_row.today, 0);
+    assert_eq!(
+        unsafe_row.link.as_ref().map(|l| l.status),
+        Some(LinkStatus::Unsafe)
+    );
+
+    let _ = fs::remove_dir_all(&h);
+    let _ = fs::remove_dir_all(&h2);
+    let _ = fs::remove_dir_all(&external);
+}

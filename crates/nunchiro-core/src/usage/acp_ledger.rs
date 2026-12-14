@@ -470,12 +470,21 @@ pub(crate) fn scan_ledger(
         return;
     }
     let oldest = now - horizon;
+    let mtime_oldest = oldest - super::DAY;
     let mut buf = Vec::with_capacity(MAX_LINE.min(64 << 10));
-    for name in [LEDGER_PREV, LEDGER_FILE] {
+    for name in [LEDGER_FILE, LEDGER_PREV] {
         let path = dir.join(name);
         let Some((file, meta)) = open_regular(&path) else {
             continue;
         };
+        let fresh = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::SystemTime::UNIX_EPOCH).ok())
+            .is_none_or(|t| t.as_secs() as i64 >= mtime_oldest);
+        if !fresh {
+            continue;
+        }
         let len = meta.len().min(LEDGER_MAX_BYTES * 2);
         if budget.files == 0 || budget.bytes < len {
             budget.partial = true;

@@ -76,6 +76,10 @@ async function openBots(app: Page) {
   await expect(app.locator('[data-bots]')).toBeVisible();
 }
 
+/** Where an element's text starts: its box edge plus its own padding, so a padded heading cannot pass as aligned. */
+const textLeft = (el: Locator) =>
+  el.evaluate((n) => n.getBoundingClientRect().left + parseFloat(getComputedStyle(n).paddingLeft));
+
 async function expectRenderedDataPng(img: Locator) {
   await expect(img).toBeVisible();
   await expect
@@ -212,6 +216,7 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
       } catch {}
     });
   });
+  await app.setViewportSize({ width: 1440, height: 900 });
   await office(app, core);
   await openBots(app);
 
@@ -229,6 +234,21 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
       }),
     )
     .toEqual({ complete: true, width: 256, height: 256 });
+
+  // The dialog pads once: its title, lines and lists share one left edge, and the place select draws one chevron.
+  const padding = await gallery.evaluate((el) => [getComputedStyle(el).paddingLeft, getComputedStyle(el).paddingRight].map(parseFloat));
+  expect(Math.min(...padding)).toBeGreaterThanOrEqual(16);
+  const aligned = async (title: string, others: string[]) => {
+    const left = await textLeft(gallery.locator(title));
+    for (const other of others) {
+      expect(Math.abs((await textLeft(gallery.locator(other))) - left), other).toBeLessThanOrEqual(2);
+    }
+  };
+  await aligned('.tpl-head h2', ['.tpl-subtitle']);
+  await gallery.locator('[data-template-pick="bot-designer"]').click();
+  await aligned('.tpl-sheet-title h2', ['.tpl-desc', '.nb-foot']);
+  await expect(gallery.locator('.ssel select')).toHaveCSS('appearance', 'none');
+  await gallery.locator('[data-template-back]').click();
   await gallery.locator('.tpl-head .nb-btn').click();
   await expect(gallery).toHaveCount(0);
 
@@ -239,6 +259,9 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
   await page.locator('[data-bot-face-create]').click();
   const studio = page.locator('[data-bot-face-studio]');
   await expect(studio).toBeVisible();
+  const presets = studio.locator('.face-preset-grid .face-preset-btn');
+  await expect(presets).toHaveCount(9);
+  expect(await presets.evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size)).toBe(1);
 
   // User explicitly chooses a connected agent; prompt reflects Sunlit PixelBot style + team anti-duplicate roster.
   await expect(studio.locator('[data-face-agent-opt="claude"]')).toBeVisible();

@@ -7,6 +7,18 @@
   flex-direction: column;
   gap: var(--sp-12);
 }
+/* .newbot pads each child itself; this dialog pads once, so every row shares one left edge. The .newbot prefix
+   outranks those child rules whatever the two files' load order. */
+.newbot.tpl-modal {
+  padding: 14px 18px 18px;
+}
+.newbot.tpl-modal h2,
+.newbot.tpl-modal .nb-foot {
+  padding: 0;
+}
+.newbot.tpl-modal > .conflict {
+  margin: 0;
+}
 .tpl-head {
   display: flex;
   align-items: flex-start;
@@ -48,7 +60,7 @@
 .tpl-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--sp-10);
+  gap: var(--sp-12);
 }
 .tpl-card {
   border: 1px solid var(--line);
@@ -127,7 +139,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
-  padding: var(--sp-10);
+  padding: var(--sp-12);
   border: 1px solid var(--line);
   border-radius: var(--r-10);
 }
@@ -151,7 +163,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--sp-8);
-  padding: var(--sp-8) var(--sp-10);
+  padding: var(--sp-8) var(--sp-12);
   border: 1px solid var(--line);
   border-radius: var(--r-8);
   cursor: pointer;
@@ -196,7 +208,7 @@
 .tpl-inspect {
   border: 1px solid var(--line);
   border-radius: var(--r-8);
-  padding: var(--sp-8) var(--sp-10);
+  padding: var(--sp-8) var(--sp-12);
   font-size: var(--fs-12);
 }
 .tpl-inspect summary {
@@ -242,7 +254,7 @@
   flex-direction: column;
   gap: var(--sp-6);
   margin: var(--sp-8) 0;
-  padding: var(--sp-8) var(--sp-10);
+  padding: var(--sp-8) var(--sp-12);
   border: 1px solid var(--warn);
   border-radius: var(--r-8);
 }

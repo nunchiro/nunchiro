@@ -17,6 +17,21 @@ pub fn channel_bundle_id(channel: Channel) -> &'static str {
     }
 }
 
+/// Returns `true` when `bundle_id` is a `Nunchiro Hands.app` helper bundle identifier.
+pub(crate) fn is_hands_bundle_id(bundle_id: &str) -> bool {
+    matches!(
+        bundle_id,
+        "dev.nunchiro.app.hands" | "dev.nunchiro.app.rc.hands"
+    )
+}
+
+/// Returns `true` when `exe_path` points inside a `Nunchiro Hands.app/Contents/MacOS/` bundle.
+pub(crate) fn is_hands_exe_path(exe_path: &[u8]) -> bool {
+    let lower = String::from_utf8_lossy(exe_path).to_ascii_lowercase();
+    lower.contains("/nunchiro hands.app/contents/macos/")
+        || lower.starts_with("nunchiro hands.app/contents/macos/")
+}
+
 /// Policy describing the exact helper code signature accepted for `HelperNext` / `HelperDone`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperIdentityPolicy {
@@ -147,6 +162,10 @@ pub fn verify_stream_peer_signature(
     stream: &UnixStream,
     policy: &HelperIdentityPolicy,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    if test_hooks::forced_verified_sig() {
+        return Ok(());
+    }
     let audit_bytes = peer_audit_token(stream)?;
     macos_sec::verify_audit_token(&audit_bytes, policy)
 }
@@ -158,6 +177,41 @@ pub fn verify_stream_peer_signature(
 ) -> Result<(), String> {
     Err(HandsRefusalCode::PeerUntrusted.format("helper code-signature verification requires macOS"))
 }
+
+/// Fail-closed peer-identity detector identifying a connecting `Nunchiro Hands.app` helper (or
+/// any subprocess spawned by it) from kernel peer identity before any op-level routing runs.
+///
+/// Checks:
+/// 1. macOS `LOCAL_PEERTOKEN` -> `SecCode` guest bundle identifier (`dev.nunchiro.app.hands` or
+///    `dev.nunchiro.app.rc.hands`), OR
+/// 2. peer executable path (and same-UID ancestors) inside `Nunchiro Hands.app/Contents/MacOS/`.
+///
+/// Fails closed (`true`) if the peer exited, its PID was reused, or the process tree changed
+/// during inspection so a connect-write-exit race can never bypass `CallerClass::Hands`.
+pub(crate) fn is_hands_helper_peer(stream: &UnixStream, peer: &crate::peer::Peer) -> bool {
+    #[cfg(test)]
+    if test_hooks::forced_hands_peer() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(audit_bytes) = peer_audit_token(stream)
+        && let Some(bundle_id) = macos_sec::peer_guest_identifier(&audit_bytes)
+        && is_hands_bundle_id(&bundle_id)
+    {
+        return true;
+    }
+    crate::peer::exe_path_or_ancestor_matches(peer, is_hands_exe_path).unwrap_or_else(|e| {
+        eprintln!(
+            "hands peer check failed (pid={}); failing closed as Hands: {e}",
+            peer.pid
+        );
+        true
+    })
+}
+
+#[cfg(test)]
+#[path = "peer_sig_tests.rs"]
+pub(crate) mod test_hooks;
 
 /// Returns the current core's channel from compile-time build markers.
 pub fn current_channel() -> Channel {
@@ -297,6 +351,7 @@ mod macos_sec {
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         static kSecGuestAttributeAudit: CFStringRef;
+        static kSecCodeInfoIdentifier: CFStringRef;
         static kSecCodeInfoTeamIdentifier: CFStringRef;
         static kSecCodeInfoCertificates: CFStringRef;
         fn SecCodeCopySelf(flags: u32, self_code: *mut SecCodeRef) -> i32;
@@ -494,16 +549,9 @@ mod macos_sec {
         }
     }
 
-    pub fn verify_audit_token(
+    fn copy_guest_for_audit_token(
         audit_bytes: &[u8; 32],
-        policy: &HelperIdentityPolicy,
-    ) -> Result<(), String> {
-        let anchor_str = designated_requirement_for(policy)?;
-        let anchor_req = requirement_from_string(&anchor_str)?;
-        let bundle_req = match &policy.bundled_helper {
-            Some(path) => Some(requirement_from_bundle(path, &anchor_req)?),
-            None => None,
-        };
+    ) -> Result<CfOwned<OpaqueSecCode>, String> {
         // SAFETY: `audit_bytes` is a 32-byte `audit_token_t`; all CF objects are managed by `CfOwned`.
         unsafe {
             let token_data = CFDataCreate(std::ptr::null(), audit_bytes.as_ptr(), 32);
@@ -535,15 +583,56 @@ mod macos_sec {
                     "SecCodeCopyGuestWithAttributes refused peer (OSStatus={st})"
                 )));
             }
-            let _guest_guard = CfOwned(guest);
-            let anchor_ok = SecCodeCheckValidity(guest, 0, anchor_req.raw());
+            Ok(CfOwned(guest))
+        }
+    }
+
+    /// Reads the connecting peer's code-signing bundle identifier (`kSecCodeInfoIdentifier`)
+    /// from its kernel `audit_token_t`. Returns `None` if unavailable or unsigned.
+    pub fn peer_guest_identifier(audit_bytes: &[u8; 32]) -> Option<String> {
+        let guest = copy_guest_for_audit_token(audit_bytes).ok()?;
+        // SAFETY: All returned CF objects are owned by `CfOwned` and released on drop.
+        unsafe {
+            let mut static_code: SecStaticCodeRef = std::ptr::null();
+            if SecCodeCopyStaticCode(guest.raw(), 0, &mut static_code) != 0 || static_code.is_null()
+            {
+                return None;
+            }
+            let _sc_guard = CfOwned(static_code);
+            let mut info: CFDictionaryRef = std::ptr::null();
+            if SecCodeCopySigningInformation(static_code, K_SEC_CS_SIGNING_INFORMATION, &mut info)
+                != 0
+                || info.is_null()
+            {
+                return None;
+            }
+            let _info_guard = CfOwned(info);
+            let id_val = CFDictionaryGetValue(info, kSecCodeInfoIdentifier);
+            cf_string_to_rust(id_val)
+        }
+    }
+
+    pub fn verify_audit_token(
+        audit_bytes: &[u8; 32],
+        policy: &HelperIdentityPolicy,
+    ) -> Result<(), String> {
+        let anchor_str = designated_requirement_for(policy)?;
+        let anchor_req = requirement_from_string(&anchor_str)?;
+        let bundle_req = match &policy.bundled_helper {
+            Some(path) => Some(requirement_from_bundle(path, &anchor_req)?),
+            None => None,
+        };
+        let guest = copy_guest_for_audit_token(audit_bytes)?;
+        // SAFETY: `guest`, `anchor_req`, and `bundle_req` are live retained CF objects.
+        unsafe {
+            let anchor_ok = SecCodeCheckValidity(guest.raw(), 0, anchor_req.raw());
             if anchor_ok != 0 {
                 return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
                     "peer code signature does not satisfy Nunchiro Hands authority requirement (OSStatus={anchor_ok})"
                 )));
             }
             if let Some(ref b_req) = bundle_req {
-                let valid = SecCodeCheckValidity(guest, 0, b_req.raw());
+                let valid = SecCodeCheckValidity(guest.raw(), 0, b_req.raw());
                 if valid != 0 {
                     return Err(HandsRefusalCode::PeerUntrusted.format(&format!(
                         "peer code signature does not satisfy bundled Nunchiro Hands requirement (OSStatus={valid})"

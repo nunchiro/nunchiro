@@ -831,6 +831,77 @@ fn layout_feed_with_request_refused() {
     assert_eq!(result, Ok("add board".into()));
 }
 
+/// `browser_taken` is refused over WebSocket (`served before dispatch`) on both normal
+/// owner-window and `layout_feed` connections without ending active leases, and all other
+/// `BrowserReq` verbs return `"browser verbs run only on the owner socket"` without panicking.
+#[test]
+fn ws_browser_taken_is_refused_and_preserves_active_lease() {
+    let (mut ws, stopping, home) = window("ws-browser-taken");
+    // Grant an active browser lease for space "s1".
+    let now = crate::queue::now_ms();
+    crate::browser::step::give_lease_for_test(&home, "s1", "example.com", now);
+    assert!(
+        crate::browser::step::lease_of(&home, "s1", now).is_some(),
+        "precondition: lease must be active"
+    );
+
+    let read_reply = |ws: &mut tungstenite::WebSocket<
+        tungstenite::stream::MaybeTlsStream<std::net::TcpStream>,
+    >,
+                      id: u64| {
+        loop {
+            let Message::Text(text) = ws.read().unwrap() else {
+                continue;
+            };
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if v["id"] == id {
+                return v;
+            }
+        }
+    };
+
+    // 1. Regular owner-window WS: browser_taken must be refused and lease must stay active.
+    ws.send(Message::Text(
+        r#"{"id":10,"request":{"op":"browser_taken","space":"s1"}}"#.into(),
+    ))
+    .unwrap();
+    let r1 = read_reply(&mut ws, 10);
+    assert_eq!(r1["response"]["Err"], "served before dispatch");
+    assert!(
+        crate::browser::step::lease_of(&home, "s1", crate::queue::now_ms()).is_some(),
+        "WS browser_taken must not end an active lease"
+    );
+
+    // 2. Other BrowserReq verbs over WS must return the explicit refusal without panicking.
+    ws.send(Message::Text(
+        r#"{"id":11,"request":{"op":"browser_next"}}"#.into(),
+    ))
+    .unwrap();
+    let r2 = read_reply(&mut ws, 11);
+    assert_eq!(
+        r2["response"]["Err"],
+        "browser verbs run only on the owner socket"
+    );
+
+    // 3. Layout-feed WS connection: browser_taken must still be refused and preserve lease.
+    ws.send(Message::Text(r#"{"id":12,"layout_feed":true}"#.into()))
+        .unwrap();
+    let _ = read_reply(&mut ws, 12);
+    ws.send(Message::Text(
+        r#"{"id":13,"request":{"op":"browser_taken","space":"s1"}}"#.into(),
+    ))
+    .unwrap();
+    let r3 = read_reply(&mut ws, 13);
+    assert_eq!(r3["response"]["Err"], "served before dispatch");
+    assert!(
+        crate::browser::step::lease_of(&home, "s1", crate::queue::now_ms()).is_some(),
+        "layout_feed WS browser_taken must not end an active lease"
+    );
+
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// V2.5-17: the chat feed's socket is the newest, but a layout command still goes to the window that answers.
 #[test]
 fn layout_command_reaches_window() {

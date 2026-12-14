@@ -1,8 +1,8 @@
 //! Hands domain wire tests and deterministic TypeScript / JSON Schema freshness checks
 //! (ADR 0002, ADR 0004).
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, OwnerAccess,
-    PeerAccess, RouteKind, TokenAccess,
+    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind,
+    OwnerAccess, PeerAccess, RouteKind, TokenAccess,
 };
 use nunchiro_wire::{
     HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq, UnknownVariant,
@@ -655,6 +655,11 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         assert_eq!(row.route, RouteKind::LocalOnly, "{label}");
         assert_eq!(row.nested_check, HUMAN_ONLY.nested_check, "{label}");
         assert_eq!(row.response_filter, HUMAN_ONLY.response_filter, "{label}");
+        let expected_hands = match req {
+            HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. } => HandsAccess::Allow,
+            _ => HandsAccess::Deny,
+        };
+        assert_eq!(row.hands, expected_hands, "{label}");
     }
 
     // Helper polling and owner-only ops must always deny agent sessions.

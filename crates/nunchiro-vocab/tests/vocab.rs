@@ -1,8 +1,8 @@
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, AgentKind, BlockedReason, BrowserAccess, HUMAN_ONLY, HolderStatus,
-    HomeLockedAccess, Lifetime, LockKind, NestedCheck, OwnerAccess, PeerAccess, PermissionChoice,
-    RemoveStep, ResponseFilter, RouteKind, SessionState, SkipPermissions, TokenAccess,
-    normalize_host,
+    AccessRow, AgentAccess, AgentKind, BlockedReason, BrowserAccess, HUMAN_ONLY, HandsAccess,
+    HolderStatus, HomeLockedAccess, Lifetime, LockKind, NestedCheck, OwnerAccess, PeerAccess,
+    PermissionChoice, RemoveStep, ResponseFilter, RouteKind, SessionState, SkipPermissions,
+    TokenAccess, normalize_host,
 };
 use serde::de::value::{Error as DeError, StrDeserializer};
 
@@ -15,6 +15,7 @@ fn human_only_scaffold_is_default_deny() {
     assert_eq!(row.home_locked, HomeLockedAccess::Deny);
     assert_eq!(row.paired_browser, BrowserAccess::Deny);
     assert_eq!(row.peer_machine, PeerAccess::LocalOnly);
+    assert_eq!(row.hands, HandsAccess::Deny);
     assert_eq!(row.route, RouteKind::LocalOnly);
     assert_eq!(row.lock_kind, LockKind::Locked);
     assert_eq!(row.nested_check, NestedCheck::None);
@@ -23,7 +24,7 @@ fn human_only_scaffold_is_default_deny() {
     assert!(row.holds_active);
     assert_eq!(
         row.format_snapshot("SampleOp"),
-        "SampleOp | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true"
+        "SampleOp | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true"
     );
 }
 

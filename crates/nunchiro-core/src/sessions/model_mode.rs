@@ -357,7 +357,7 @@ impl Sessions {
             effort.as_deref().unwrap_or("unchanged")
         );
         let send = self.begin_send("user", id, content, vec![], false, "attempting")?;
-        if let Err(error) = self.live(id)?.write(PICKER_OPEN) {
+        if let Err(error) = crate::pty::write_seat_text(self.live(id)?, id, PICKER_OPEN) {
             self.finish_send(id, &send.id, "failed")?;
             return Err(error);
         }
@@ -855,8 +855,8 @@ impl Sessions {
                     if bytes == b"s" {
                         switch.confirming = true;
                     }
-                    if let Err(error) = self.live(&id)?.write(bytes) {
-                        eprintln!("switch write failed: {error}");
+                    if let Err(e) = crate::pty::write_seat_text(self.live(&id)?, &id, bytes) {
+                        eprintln!("switch write failed: {e}");
                     }
                 }
                 Step::Done | Step::Fail(_) => {
@@ -882,10 +882,9 @@ impl Sessions {
                             let typed = composer(&screen, AgentKind::Claude)
                                 .filter(|t| ["p", "s", "ps"].contains(&t.as_str()));
                             if let Ok(pty) = self.live(&id) {
-                                let _ = match typed {
-                                    Some(t) => pty.write(&b"\x7f".repeat(t.len())),
-                                    None => pty.write(b"\x1b"),
-                                };
+                                let keys = typed
+                                    .map_or_else(|| b"\x1b".to_vec(), |t| b"\x7f".repeat(t.len()));
+                                let _ = crate::pty::write_seat_text(pty, &id, &keys);
                             }
                         }
                         format!("failed: {reason}")

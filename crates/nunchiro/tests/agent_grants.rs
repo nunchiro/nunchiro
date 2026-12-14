@@ -2012,6 +2012,10 @@ fn browser_cli_during_an_exit_wind_down_runs_on_the_next_core() {
     );
 }
 #[test]
+fn page_cli_during_an_exit_wind_down_runs_on_the_next_core() {
+    Harness::new().served_by_next_core(&["page", "list"]);
+}
+#[test]
 fn layout_cli_during_an_exit_wind_down_runs_on_the_next_core() {
     let out = Harness::new().cli_during_exit_wind_down(&["layout", "reset"]);
     let stderr = String::from_utf8_lossy(&out.stderr);

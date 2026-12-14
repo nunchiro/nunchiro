@@ -601,7 +601,7 @@ impl Pty {
         let r = self.replay.lock().unwrap_or_else(|e| e.into_inner());
         r.parts().0
     }
-    pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+    fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {
             return Err("terminal input exceeds 64 KiB".into());
         }
@@ -629,6 +629,30 @@ impl Pty {
             Err(_) => {}
         }
         result
+    }
+    /// Consumes a target-bound, non-`Clone` `OutwardPermit` at the `SeatTextWrite` PTY sink,
+    /// verifying sink kind, exact `session_id` target, and SHA-256 payload fingerprint match.
+    pub fn write_with_permit(
+        &mut self,
+        session_id: &str,
+        permit: nunchiro_safety::OutwardPermit,
+        data: &[u8],
+    ) -> Result<(), String> {
+        let target = permit.consume();
+        if target.sink != nunchiro_safety::OutwardSink::SeatTextWrite {
+            return Err("outward_sink_mismatch: pty write requires a SeatTextWrite permit".into());
+        }
+        if target.target_id.trim().is_empty() || target.target_id != session_id {
+            return Err(
+                "outward_target_mismatch: pty session id does not match permit target".into(),
+            );
+        }
+        if target.payload_fingerprint != payload_fingerprint(data) {
+            return Err(
+                "outward_target_mismatch: pty payload does not match permit fingerprint".into(),
+            );
+        }
+        self.write(data)
     }
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
         if cols == 0 || rows == 0 || cols > 500 || rows > 300 {
@@ -678,6 +702,38 @@ impl Pty {
             Err(e) => Err(e),
         }
     }
+}
+
+/// Deterministic SHA-256 hex fingerprint over raw PTY input bytes for `SeatTextWrite` permits.
+pub(crate) fn payload_fingerprint(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"seat-text-write-v1\0");
+    hasher.update(data);
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Mints a target-bound, non-`Clone` `OutwardPermit` for `SeatTextWrite` and consumes it at the
+/// PTY write sink (`Pty::write_with_permit`).
+pub(crate) fn write_seat_text(pty: &mut Pty, id: &str, data: &[u8]) -> Result<(), String> {
+    let permit =
+        nunchiro_safety::outward::decide_outward(&nunchiro_safety::outward::OutwardFacts {
+            tool: "seat_text_write",
+            command: None,
+            in_home: false,
+            target: nunchiro_safety::outward::OutwardTarget {
+                sink: nunchiro_safety::outward::OutwardSink::SeatTextWrite,
+                target_id: id.to_string(),
+                payload_fingerprint: payload_fingerprint(data),
+            },
+            owner_approved_fingerprint: None,
+        })
+        .map_err(|e| e.to_string())?;
+    pty.write_with_permit(id, permit, data)
 }
 
 impl Drop for Pty {

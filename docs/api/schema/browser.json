@@ -1,0 +1,368 @@
+{
+  "$defs": {
+    "BrowserReq": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "browser",
+              "type": "string"
+            },
+            "verb": {
+              "$ref": "#/$defs/Verb"
+            }
+          },
+          "required": [
+            "op",
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "browser_taken",
+              "type": "string"
+            },
+            "space": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "space"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "browser_next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "browser_done",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_AnyValue_or_string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "result"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Result_of_AnyValue_or_string": {
+      "oneOf": [
+        {
+          "properties": {
+            "Ok": true
+          },
+          "required": [
+            "Ok"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Verb": {
+      "description": "The closed browser verb set. No variant names a space, a session, or a grant, and no variant\ncarries arbitrary script.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A new tab in the caller's space, which becomes the current tab.",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "open",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "goto",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Indexed actionable elements plus visible text, viewport only; `tree` gives the role tree,\n`full` the whole page.",
+          "properties": {
+            "full": {
+              "default": false,
+              "type": "boolean"
+            },
+            "tree": {
+              "default": false,
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "snapshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to\nits own file (`<home>/browser-shots/<space>.png`) and answers with the path, so no image\ncrosses the socket.",
+          "properties": {
+            "full": {
+              "default": false,
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "screenshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verb": {
+              "const": "click",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "fill",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "option": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "select",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "press",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "down": {
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "scroll",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "down"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "tabs",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tab": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verb": {
+              "const": "tab",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "tab"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent needs the owner (a password, a captcha): the app tells the window; the agent\nstops.",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Asks the owner for a Lease on `host` (`step`): answered by the core with a card, never\nsent to the app.",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "lease",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "host"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/schema/browser.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/BrowserReq"
+        }
+      ],
+      "title": "request"
+    }
+  ],
+  "title": "Nunchiro browser domain wire contract"
+}

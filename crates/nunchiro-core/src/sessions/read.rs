@@ -119,11 +119,6 @@ impl Sessions {
             drop(sessions);
             return Ok(crate::team::face::handle_request(home, request));
         }
-        if let Request::StepShot { sha } = &request {
-            drop(sessions);
-            return Ok(crate::browser::step::shot_b64(home, sha)
-                .map(|png_b64| Reply::StepShot { png_b64 }));
-        }
         if matches!(request, Request::MachineList) {
             let meta_file = crate::machines::meta::load_or_default(home);
             let snap = crate::machines::list_cached_snapshot(&sessions, &meta_file, None);

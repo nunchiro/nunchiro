@@ -1,4 +1,10 @@
 export {
+  BROWSER_OPS,
+  type BrowserOp,
+  type BrowserReq,
+  type BrowserVerb,
+} from './browser.gen';
+export {
   HANDS_OPS,
   HANDS_PROTOCOL_VERSION,
   type HandsOp,
@@ -10,3 +16,20 @@ export {
   type KnownHandsReplyType,
   type UnknownHandsReply,
 } from './hands.gen';
+export {
+  PAGE_OPS,
+  type PageOp,
+  type PageReq,
+  type WirePageChanges,
+  type WirePageData,
+  type WirePageItem,
+  type WirePageMeta,
+  type WirePageTemplate,
+} from './page.gen';
+export {
+  STEP_OPS,
+  type HandoffReason,
+  type StepField,
+  type StepOp,
+  type StepReq,
+} from './step.gen';

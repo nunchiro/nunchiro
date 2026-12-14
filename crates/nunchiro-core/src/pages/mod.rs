@@ -6,6 +6,7 @@ pub(crate) mod dispatch;
 pub mod store;
 pub mod validate;
 
+pub use nunchiro_wire::page::{PageChanges, PageData, PageItem, PageMeta, PageReq, PageTemplate};
 use serde::{Deserialize, Serialize};
 pub use store::{get_page, list_pages, put_page, read_meta};
 
@@ -14,92 +15,6 @@ pub const DATA_MAX_BYTES: usize = 256 * 1024;
 pub const TEXT_MAX_CHARS: usize = 2_000;
 pub const ITEMS_MAX: usize = 500;
 pub const PAGES_DIR: &str = "pages";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum PageTemplate {
-    Brief,
-    Loops,
-    Spend,
-    List,
-    Report,
-    Fleet,
-}
-
-impl PageTemplate {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "brief" => Ok(Self::Brief),
-            "loops" => Ok(Self::Loops),
-            "spend" => Ok(Self::Spend),
-            "list" => Ok(Self::List),
-            "report" => Ok(Self::Report),
-            "fleet" => Ok(Self::Fleet),
-            other => Err(format!(
-                "unknown page template {other:?}; expected brief, loops, spend, list, report, or fleet"
-            )),
-        }
-    }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Brief => "brief",
-            Self::Loops => "loops",
-            Self::Spend => "spend",
-            Self::List => "list",
-            Self::Report => "report",
-            Self::Fleet => "fleet",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct PageChanges {
-    pub new: usize,
-    pub changed: usize,
-    pub gone: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct PageMeta {
-    pub id: String,
-    pub title: String,
-    pub template: PageTemplate,
-    pub bot: String,
-    pub place: String,
-    pub updated: u64,
-    pub data_hash: String,
-    pub changes: PageChanges,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct PageItem {
-    pub key: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub amount: Option<String>,
-    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
-    pub reference: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_you: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct PageData {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(default)]
-    pub items: Vec<PageItem>,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

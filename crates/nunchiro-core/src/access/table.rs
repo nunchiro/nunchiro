@@ -1,4 +1,4 @@
-//! Exhaustive default-deny request access table over all 242 `Request` variants (ADR 0002).
+//! Exhaustive default-deny request access table over all 233 legacy `Request` variants (ADR 0002).
 //!
 //! Single live authority for session-agent (`sessions/agent_calls.rs`), outside-token
 //! (`sessions/tokens.rs`), Home-lock (`sessions/agent_calls.rs::check_locked`), paired-browser
@@ -36,6 +36,7 @@ const fn row(
         home_locked,
         paired_browser,
         peer_machine,
+        hands: HandsAccess::Deny,
         route,
         lock_kind,
         nested_check,
@@ -831,20 +832,6 @@ const SEAT_LEDGER_LEAD: AccessRow = row(
     false,
     true,
 );
-const SEAT_PAGE_BOT: AccessRow = row(
-    Ow::Any,
-    Ag::AllowWithCheck,
-    Tk::Never,
-    Hl::Allow,
-    Br::Deny,
-    Pr::LocalOnly,
-    Rt::LocalOnly,
-    Lk::OffLock,
-    Nc::None,
-    Rf::BotOwn,
-    false,
-    true,
-);
 const SEAT_SCHEDULE_LIST: AccessRow = row(
     Ow::Any,
     Ag::AllowWithCheck,
@@ -887,21 +874,6 @@ const SEAT_TEAM_OPEN: AccessRow = row(
     false,
     true,
 );
-const SEAT_BROWSER: AccessRow = row(
-    Ow::SessionOnly,
-    Ag::AllowWithCheck,
-    Tk::Never,
-    Hl::AllowWithCheck,
-    Br::Deny,
-    Pr::LocalOnly,
-    Rt::LocalOnly,
-    Lk::PreLock,
-    Nc::None,
-    Rf::None,
-    false,
-    true,
-);
-
 // Machine pre-lock read-only / discovery rows
 const PRELOCK_RO_FULL: AccessRow = row(
     Ow::Any,
@@ -1378,8 +1350,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         BotFaceClear { .. } => OWNER_LOCAL_OFFLOCK, BotFaceGet { id, stage, .. } => row_bot_face_get(id.as_deref(), stage.as_deref()), BotFacePropose { .. } => SEAT_LOCAL_OFFLOCK,
         BotFaceSet { .. } => OWNER_LOCAL_OFFLOCK, BotFaceUpload { .. } => OWNER_LOCAL_OFFLOCK, BotMemory { .. } => SEAT_LOCAL_LOCKED_HOMELOCK,
         BotOffer { .. } => SEAT_LOCAL_LOCKED_HOMELOCK, BotTemplateInstall { item, confirmed, review_all, .. } => row_bot_template_install(item.as_deref(), *confirmed, *review_all), BotTemplates => SEAT_LOCAL_OFFLOCK_HOMELOCK,
-        Browser { .. } => SEAT_BROWSER, BrowserDone { .. } => DENY_TX_LOCAL_PRELOCK, BrowserNext => DENY_TX_LOCAL_PRELOCK,
-        BrowserTaken { .. } => OWNER_LOCAL_PRELOCK, CancelSend { .. } => AGENT_SEND_SUP, ChatPage { .. } => OWNER_RO_WATCH_QUIET_IDLE,
+        CancelSend { .. } => AGENT_SEND_SUP, ChatPage { .. } => OWNER_RO_WATCH_QUIET_IDLE,
         Close { .. } => AGENT_CLOSE_SUP, CloseIdle { .. } => OWNER_LOCAL_LOCKED, CloseUndo { .. } => OWNER_LOCAL_LOCKED,
         CodexResetLog => OWNER_LOCAL_OFFLOCK, CodexResetRead { .. } => OWNER_LOCAL_OFFLOCK, CodexResetUse { account, .. } => row_codex_reset_use(account.as_deref()),
         CommitDraft { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, DiffFile { .. } => OWNER_FWD_WATCH_OFFLOCK, DiffList { .. } => OWNER_FWD_WATCH_OFFLOCK_IDLE,
@@ -1403,8 +1374,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         MachineStart { .. } => ENV_MACHINE_START, MachineStatus { .. } => OWNER_FWD_PRELOCK_QUIET, MachineTrust { .. } => OWNER_LOCAL_OFFLOCK,
         MemoryWaitCancel { .. } => OWNER_LOCAL_OFFLOCK, MemoryWaitGo { .. } => OWNER_LOCAL_OFFLOCK, MemoryWaitList => OWNER_LOCAL_OFFLOCK_QUIET,
         Note { .. } => SEAT_LEDGER_LEAD, OpenInEditor { .. } => OWNER_LOCAL_LOCKED, OutboxSpend { .. } => SEAT_LOCAL_LOCKED_HOMELOCK,
-        OutboxStage { .. } => SEAT_LOCAL_LOCKED_HOMELOCK, PageAsk { .. } => OWNER_LOCAL_OFFLOCK, PageGet { .. } => SEAT_PAGE_BOT,
-        PageList => SEAT_PAGE_BOT, PagePut { .. } => SEAT_LOCAL_OFFLOCK_HOMELOCK, PermissionAnswers { on, .. } => row_permission_answers(*on),
+        OutboxStage { .. } => SEAT_LOCAL_LOCKED_HOMELOCK, PermissionAnswers { on, .. } => row_permission_answers(*on),
         PlaceExplain { .. } => PRELOCK_PLACE_EXPLAIN, PlaceStart { .. } => ENV_PLACE_START, Plugin { .. } => OWNER_LOCAL_OFFLOCK,
         PrBranch { .. } => OWNER_LOCAL_WINDOW_IDLE, PrChip { .. } => OWNER_FWD_WATCH_OFFLOCK, PrCreate { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrDraft { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrFront { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrList { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
@@ -1427,7 +1397,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         SetupGrant { .. } => OWNER_LOCAL_OFFLOCK, SetupStatus { .. } => OWNER_LOCAL_OFFLOCK, SkillPropose { .. } => SEAT_LOCAL_LOCKED,
         SkillUndo { .. } => OWNER_LOCAL_LOCKED, Snapshot => AGENT_SNAPSHOT_RO, Start { .. } => AGENT_START_SUP,
         StartAnyway { .. } => ENV_START_ANYWAY, StartOrWait { .. } => ENV_START_OR_WAIT, SteerNow { .. } => AGENT_STEER,
-        StepShot { .. } => OWNER_LOCAL_OFFLOCK, Stop => AGENT_STOP, Subagents { .. } => OWNER_LOCAL_WINDOW_WATCH,
+        Stop => AGENT_STOP, Subagents { .. } => OWNER_LOCAL_WINDOW_WATCH,
         SwitchModel { .. } => OWNER_FWD_OFFLOCK, TakeBack { .. } => OWNER_LOCAL_LOCKED, Task { .. } => SEAT_LEDGER_LEAD,
         TeamOpen { .. } => SEAT_TEAM_OPEN, TokenCreate { .. } => OWNER_LOCAL_SOCKET, TokenList => OWNER_LOCAL_SOCKET_QUIET,
         TokenRevoke { .. } => OWNER_LOCAL_SOCKET, TreeEdit { .. } => OWNER_FWD_OFFLOCK, TreeGet => OWNER_FWD_WATCH_IDLE,
@@ -1463,8 +1433,7 @@ pub(crate) fn variant_name(req: &Request) -> &'static str {
         BoardSourceStatus { .. } => "BoardSourceStatus", BoardTaskPut { .. } => "BoardTaskPut", BoardUndo { .. } => "BoardUndo", BotExport { .. } => "BotExport",
         BotFaceClear { .. } => "BotFaceClear", BotFaceGet { .. } => "BotFaceGet", BotFacePropose { .. } => "BotFacePropose", BotFaceSet { .. } => "BotFaceSet",
         BotFaceUpload { .. } => "BotFaceUpload", BotMemory { .. } => "BotMemory", BotOffer { .. } => "BotOffer", BotTemplateInstall { .. } => "BotTemplateInstall",
-        BotTemplates => "BotTemplates", Browser { .. } => "Browser", BrowserDone { .. } => "BrowserDone", BrowserNext => "BrowserNext",
-        BrowserTaken { .. } => "BrowserTaken", CancelSend { .. } => "CancelSend", ChatPage { .. } => "ChatPage", Close { .. } => "Close",
+        BotTemplates => "BotTemplates", CancelSend { .. } => "CancelSend", ChatPage { .. } => "ChatPage", Close { .. } => "Close",
         CloseIdle { .. } => "CloseIdle", CloseUndo { .. } => "CloseUndo", CodexResetLog => "CodexResetLog", CodexResetRead { .. } => "CodexResetRead",
         CodexResetUse { .. } => "CodexResetUse", CommitDraft { .. } => "CommitDraft", DiffFile { .. } => "DiffFile", DiffList { .. } => "DiffList",
         Direct { .. } => "Direct", DraftPutBack { .. } => "DraftPutBack", DraftTaken { .. } => "DraftTaken", EditorApps => "EditorApps",
@@ -1482,8 +1451,7 @@ pub(crate) fn variant_name(req: &Request) -> &'static str {
         MachineSet { .. } => "MachineSet", MachineSettings { .. } => "MachineSettings", MachineShare => "MachineShare", MachineStart { .. } => "MachineStart",
         MachineStatus { .. } => "MachineStatus", MachineTrust { .. } => "MachineTrust", MemoryWaitCancel { .. } => "MemoryWaitCancel", MemoryWaitGo { .. } => "MemoryWaitGo",
         MemoryWaitList => "MemoryWaitList", Note { .. } => "Note", OpenInEditor { .. } => "OpenInEditor", OutboxSpend { .. } => "OutboxSpend",
-        OutboxStage { .. } => "OutboxStage", PageAsk { .. } => "PageAsk", PageGet { .. } => "PageGet", PageList => "PageList",
-        PagePut { .. } => "PagePut", PermissionAnswers { .. } => "PermissionAnswers", PlaceExplain { .. } => "PlaceExplain", PlaceStart { .. } => "PlaceStart",
+        OutboxStage { .. } => "OutboxStage", PermissionAnswers { .. } => "PermissionAnswers", PlaceExplain { .. } => "PlaceExplain", PlaceStart { .. } => "PlaceStart",
         Plugin { .. } => "Plugin", PrBranch { .. } => "PrBranch", PrChip { .. } => "PrChip", PrCreate { .. } => "PrCreate",
         PrDraft { .. } => "PrDraft", PrFront { .. } => "PrFront", PrList { .. } => "PrList", PrLive { .. } => "PrLive",
         PrLiveSet { .. } => "PrLiveSet", PrMerge { .. } => "PrMerge", PrView { .. } => "PrView", PrWatch { .. } => "PrWatch",
@@ -1500,7 +1468,7 @@ pub(crate) fn variant_name(req: &Request) -> &'static str {
         SessionContext { .. } => "SessionContext", SessionTidy { .. } => "SessionTidy", SetMode { .. } => "SetMode", SetupGrant { .. } => "SetupGrant",
         SetupStatus { .. } => "SetupStatus", SkillPropose { .. } => "SkillPropose", SkillUndo { .. } => "SkillUndo", Snapshot => "Snapshot",
         Start { .. } => "Start", StartAnyway { .. } => "StartAnyway", StartOrWait { .. } => "StartOrWait", SteerNow { .. } => "SteerNow",
-        StepShot { .. } => "StepShot", Stop => "Stop", Subagents { .. } => "Subagents", SwitchModel { .. } => "SwitchModel",
+        Stop => "Stop", Subagents { .. } => "Subagents", SwitchModel { .. } => "SwitchModel",
         TakeBack { .. } => "TakeBack", Task { .. } => "Task", TeamOpen { .. } => "TeamOpen", TokenCreate { .. } => "TokenCreate",
         TokenList => "TokenList", TokenRevoke { .. } => "TokenRevoke", TreeEdit { .. } => "TreeEdit", TreeGet => "TreeGet",
         Trigger { .. } => "Trigger", TriggerPropose { .. } => "TriggerPropose", Typing { .. } => "Typing", UsageDetail { .. } => "UsageDetail",

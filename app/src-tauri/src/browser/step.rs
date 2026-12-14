@@ -14,7 +14,6 @@ use sha2::{Digest, Sha256};
 const SHOT_MAX: usize = 256 * 1024;
 /// A crop at most this tall and wide (points).
 const CROP_MAX: (f64, f64) = (900.0, 600.0);
-const STEP_STALE: &str = "step_stale";
 /// The chip's reason while the owner pays by hand.
 pub(super) const PAY: &str = "this page asks to pay: pay by hand, Nunchiro presses nothing";
 pub(super) const LEASE_NEEDED: &str = "lease_needed:";
@@ -28,10 +27,9 @@ pub(super) struct Grant {
     pub(super) lease: Option<String>,
 }
 
-/// Whether the lease covers `host`: the exact host it names (both lower-case punycode), never a subdomain.
+/// Whether the lease covers `host`: delegates to `nunchiro_safety::step::host_matches_lease`.
 pub(super) fn leased(host: &str, lease: Option<&str>) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    !host.is_empty() && lease.is_some_and(|l| l.trim_end_matches('.').eq_ignore_ascii_case(&host))
+    nunchiro_safety::step::host_matches_lease(host, lease)
 }
 
 /// In a bound profile's space an acting verb on `host` runs only under the owner's lease on that exact host.
@@ -75,7 +73,7 @@ pub(super) fn lease_for(
     target: &tauri::Url,
     grant: &Grant,
 ) -> Result<(), String> {
-    if target.as_str().contains('?') {
+    if nunchiro_safety::step::url_query_acts(target.as_str()) {
         return need_lease(profile, target.host_str().unwrap_or_default(), grant);
     }
     Ok(())
@@ -139,44 +137,19 @@ pub(super) fn check(
 }
 
 /// What the page's witness `w` and the state hash of the owner's yes (`witness`) say to do.
-#[derive(Debug, PartialEq)]
-pub(super) enum Decide {
-    Press(Option<(f64, f64)>),
-    /// The owner pays by hand; nothing is pressed, whatever yes there is.
-    Pay,
-    /// A Step card, with the page's state hash.
-    Step(String),
-    Refuse(String),
-}
+pub(super) use nunchiro_safety::step::StepDecision as Decide;
 
 pub(super) fn decide(w: &Value, witness: Option<&str>) -> Decide {
-    if let Some(c) = w["covered"].as_str() {
-        let c: String = c.chars().filter(|c| !c.is_control()).take(80).collect();
-        return Decide::Refuse(format!(
-            "covered: the control is under {c} now; nothing was pressed. Take a snapshot"
-        ));
-    }
-    let at = w["x"].as_f64().zip(w["y"].as_f64());
-    let stale = |why: &str| {
-        Decide::Refuse(format!(
-            "{STEP_STALE}: {why} since the owner's yes; nothing was pressed. Take a snapshot; pressing it again asks the owner again"
-        ))
+    let state_hash = hash(w["state"].as_str().unwrap_or_default());
+    let facts = nunchiro_safety::step::StepWitnessFacts {
+        covered: w["covered"].as_str(),
+        point: w["x"].as_f64().zip(w["y"].as_f64()),
+        commit: w["commit"] == true,
+        pay: w["pay"] == true,
+        state_hash: &state_hash,
+        owner_witness: witness,
     };
-    if w["commit"] != true {
-        return match witness {
-            Some(_) => stale("the control no longer commits"),
-            None => Decide::Press(at),
-        };
-    }
-    if w["pay"] == true {
-        return Decide::Pay;
-    }
-    let state = hash(w["state"].as_str().unwrap_or_default());
-    match witness {
-        Some(h) if h == state => Decide::Press(at),
-        Some(_) => stale("the page changed"),
-        None => Decide::Step(state),
-    }
+    nunchiro_safety::step::decide_step(&facts)
 }
 
 /// The SHA-256 of the page's state words, as hex.
@@ -231,9 +204,11 @@ pub(super) fn until_ack(
 /// The core ends `space`'s lease and any yes not yet spent (`browser_taken`), retried until it acknowledges; whether
 /// it did. Hand back waits for this, so a lost note never leaves a lease alive after the owner had the page.
 pub(in crate::browser) fn end_lease(space: &str) -> bool {
-    until_ack(TAKEN_TRIES, TAKEN_PAUSE, || {
-        core(json!({"op": "browser_taken", "space": space}))
+    let payload = serde_json::to_value(nunchiro_wire::BrowserReq::BrowserTaken {
+        space: space.into(),
     })
+    .expect("BrowserReq::BrowserTaken serializes");
+    until_ack(TAKEN_TRIES, TAKEN_PAUSE, || core(payload.clone()))
 }
 
 /// The owner took control of `space`'s page: the core ends its lease now, off this thread.

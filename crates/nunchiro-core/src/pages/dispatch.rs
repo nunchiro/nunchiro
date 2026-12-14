@@ -1,45 +1,16 @@
 //! Page requests, served off the registry lock: `store` reads and writes the page files, and the lock is held only to
 //! name the caller's bot, to count the brief's numbers and to deliver the owner's ask.
 use super::{PageLoops, PageMeta, PageTemplate, PageView};
-use crate::api::{Reply, Request, Response};
+use crate::api::{Reply, Response};
 use crate::grants::Caller;
 use crate::sessions::Sessions;
+use nunchiro_wire::PageReq;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 
 /// One put at a time, so two bots cannot both make the same new page.
 static PUT: Mutex<()> = Mutex::new(());
-
-pub(crate) fn is_page(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::PageList
-            | Request::PageGet { .. }
-            | Request::PagePut { .. }
-            | Request::PageAsk { .. }
-    )
-}
-
-/// The socket's off-lock step (server.rs): a page request runs here, any other goes on to the templates' step.
-#[allow(clippy::result_large_err)]
-pub(crate) fn try_off_lock<'a>(
-    sessions: MutexGuard<'a, Sessions>,
-    home: &Path,
-    registry: &Mutex<Sessions>,
-    stopping: &AtomicBool,
-    caller: Option<&Caller>,
-    request: Request,
-) -> Result<Response, (MutexGuard<'a, Sessions>, Request)> {
-    if !is_page(&request) {
-        return crate::templates::dispatch::try_off_lock(
-            sessions, home, registry, stopping, caller, request,
-        );
-    }
-    drop(sessions);
-    Ok(run(registry, home, caller, request))
-}
 
 fn lock(registry: &Mutex<Sessions>) -> Result<MutexGuard<'_, Sessions>, String> {
     registry
@@ -47,16 +18,16 @@ fn lock(registry: &Mutex<Sessions>) -> Result<MutexGuard<'_, Sessions>, String> 
         .map_err(|_| "session registry unavailable".to_string())
 }
 
-/// One page request. `caller` None is the owner (the window, the owner's socket); `check_agent` already refused a
-/// session's ask, and this refuses it again.
+/// One page request. `caller` None is the owner (the window, the owner's socket); static access
+/// authorization already refused a session's ask, and this refuses it again.
 pub(crate) fn run(
     registry: &Mutex<Sessions>,
     home: &Path,
     caller: Option<&Caller>,
-    request: Request,
+    request: PageReq,
 ) -> Response {
     match request {
-        Request::PageList => {
+        PageReq::PageList => {
             // A bot's seat lists its own bot's pages only; a session that is no bot's seat has none.
             let reader = match caller {
                 Some(caller) => match lock(registry)?.page_author(caller) {
@@ -71,14 +42,14 @@ pub(crate) fn run(
             }
             Ok(Reply::Pages { pages })
         }
-        Request::PageGet { id } => {
+        PageReq::PageGet { id } => {
             let reader = match caller {
                 Some(caller) => Some(lock(registry)?.page_author(caller)?.0),
                 None => None,
             };
             view(registry, home, &id, reader.as_deref()).map(|page| Reply::Page { page })
         }
-        Request::PagePut {
+        PageReq::PagePut {
             id,
             template,
             title,
@@ -95,11 +66,10 @@ pub(crate) fn run(
             let meta = put(home, &id, template, &title, author, &data, &cards)?;
             view(registry, home, &meta.id, reader.as_deref()).map(|page| Reply::Page { page })
         }
-        Request::PageAsk { .. } if caller.is_some() => {
+        PageReq::PageAsk { .. } if caller.is_some() => {
             Err("a page's ask is the owner's own words: only the owner sends one".into())
         }
-        Request::PageAsk { id, text } => ask(registry, home, &id, &text),
-        _ => Err("not a page request".into()),
+        PageReq::PageAsk { id, text } => ask(registry, home, &id, &text),
     }
 }
 

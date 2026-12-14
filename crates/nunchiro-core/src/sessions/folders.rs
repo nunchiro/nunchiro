@@ -286,11 +286,8 @@ impl Sessions {
             // line; the queue is dropped (logged) and the owner's next message offers the path again.
             let entry = self.entry(id)?;
             entry.observer.recheck = true;
-            entry
-                .pty
-                .as_mut()
-                .ok_or("the seat has no terminal")?
-                .write(&keys)?;
+            let pty = entry.pty.as_mut().ok_or("the seat has no terminal")?;
+            crate::pty::write_seat_text(pty, id, &keys)?;
         }
         match done {
             Some((folder, added)) => self.grant_ended(id, folder, added, said_no, paths),

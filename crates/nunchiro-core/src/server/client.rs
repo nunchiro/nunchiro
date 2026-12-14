@@ -78,10 +78,46 @@ pub fn call_hands_with_token(
     token: &str,
     request: nunchiro_wire::HandsReq,
 ) -> nunchiro_wire::WireResponse<nunchiro_wire::HandsReply> {
+    call_wire_raw(home, token, request, Duration::from_secs(70))
+}
+/// Local-only typed client for `nunchiro_wire::BrowserReq` over `core.sock`.
+pub fn call_browser(home: &Path, request: nunchiro_wire::BrowserReq) -> Response {
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err("browser verbs are local to this Mac".into());
+    }
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+}
+/// Local-only typed client for `nunchiro_wire::PageReq` over `core.sock`.
+pub fn call_page(home: &Path, request: nunchiro_wire::PageReq) -> Response {
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err("pages are local to this Mac".into());
+    }
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+}
+fn call_wire_raw<Req: serde::Serialize, Res: serde::de::DeserializeOwned>(
+    home: &Path,
+    token: &str,
+    request: Req,
+    wait: Duration,
+) -> Result<Res, String> {
     let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
-    let wait = Duration::from_secs(70);
-    let _ = stream.set_read_timeout(Some(wait));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    type TimeoutSetter = fn(&UnixStream, Option<Duration>) -> std::io::Result<()>;
+    let set: [(TimeoutSetter, _); 2] = [
+        (UnixStream::set_read_timeout, wait),
+        (UnixStream::set_write_timeout, Duration::from_secs(5)),
+    ];
+    for (set, time) in set {
+        match set(&stream, Some(time)) {
+            Err(e) if e.raw_os_error() != Some(libc::EINVAL) => return Err(e.to_string()),
+            _ => {}
+        }
+    }
     let env = nunchiro_wire::WireEnvelope {
         token: token.into(),
         request,
@@ -91,11 +127,24 @@ pub fn call_hands_with_token(
         return Err("request exceeds frame limit".into());
     }
     bytes.push(b'\n');
-    stream.write_all(&bytes).map_err(|e| e.to_string())?;
+    // Match `call_line_on`: a winding-down core replies NOT_SERVED and closes before reading a late request.
+    let written = stream.write_all(&bytes);
+    if let Err(e) = &written
+        && !matches!(
+            e.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        )
+    {
+        return Err(e.to_string());
+    }
     let mut line = String::new();
-    BufReader::new(stream.take(8 * 1024 * 1024))
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
+    let read = BufReader::new(stream.take(8 * 1024 * 1024)).read_line(&mut line);
+    if let Err(e) = written
+        && line.is_empty()
+    {
+        return Err(e.to_string());
+    }
+    read.map_err(|e| e.to_string())?;
     serde_json::from_str(&line).map_err(|e| e.to_string())?
 }
 /// One request and its reply over a connected socket (apart from `connect`, so a test can let the core answer and

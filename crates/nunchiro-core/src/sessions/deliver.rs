@@ -198,7 +198,7 @@ impl Sessions {
                 )?;
                 continue;
             }
-            if let Err(error) = self.live(&id)?.write(b"\r") {
+            if let Err(error) = crate::pty::write_seat_text(self.live(&id)?, &id, b"\r") {
                 eprintln!("session {id} Enter write failed: {error}");
                 self.entry(&id)?.input.mark_uncertain();
                 self.finish_send(&id, &enter.send, "failed")?;
@@ -573,7 +573,11 @@ impl Sessions {
                 "session {id}: Enter not taken, pressed again ({})",
                 check.tries
             );
-            if self.live(&id).and_then(|pty| pty.write(b"\r")).is_err() {
+            if self
+                .live(&id)
+                .and_then(|pty| crate::pty::write_seat_text(pty, &id, b"\r"))
+                .is_err()
+            {
                 self.submitted.remove(&id);
             } else if let Some(send) = send {
                 touch_contract_last(&self.home, &send, now);

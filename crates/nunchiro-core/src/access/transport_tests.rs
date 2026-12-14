@@ -32,15 +32,6 @@ fn wait_for_socket(home: &Path) {
 
 fn deny_at_transport_cases(home: &Path) -> Vec<(&'static str, Request, &'static str)> {
     vec![
-        ("BrowserNext", Request::BrowserNext, "operation not granted"),
-        (
-            "BrowserDone",
-            Request::BrowserDone {
-                id: 1,
-                result: Ok(serde_json::json!({})),
-            },
-            "operation not granted",
-        ),
         (
             "LibsResolve",
             Request::LibsResolve {
@@ -380,4 +371,153 @@ fn authorize_binds_classified_request_for_core_and_hands_wire_enums() {
         ),
         Err(AuthRefusal::AgentDenied)
     );
+}
+
+#[test]
+fn migrated_browser_step_page_ops_refuse_paired_browsers_and_outside_tokens() {
+    use nunchiro_wire::{BrowserReq, PageReq, PageTemplate, StepReq, Verb};
+    let ops: Vec<(&str, serde_json::Value)> = vec![
+        (
+            "browser",
+            serde_json::to_value(BrowserReq::Browser {
+                verb: Verb::Tabs {},
+                note: None,
+            })
+            .unwrap(),
+        ),
+        (
+            "browser_taken",
+            serde_json::to_value(BrowserReq::BrowserTaken { space: "s1".into() }).unwrap(),
+        ),
+        (
+            "browser_next",
+            serde_json::to_value(BrowserReq::BrowserNext).unwrap(),
+        ),
+        (
+            "browser_done",
+            serde_json::to_value(BrowserReq::BrowserDone {
+                id: 1,
+                result: Ok(serde_json::json!({})),
+            })
+            .unwrap(),
+        ),
+        (
+            "step_shot",
+            serde_json::to_value(StepReq::StepShot {
+                sha: "a".repeat(64),
+            })
+            .unwrap(),
+        ),
+        (
+            "page_list",
+            serde_json::to_value(PageReq::PageList).unwrap(),
+        ),
+        (
+            "page_get",
+            serde_json::to_value(PageReq::PageGet { id: "p1".into() }).unwrap(),
+        ),
+        (
+            "page_put",
+            serde_json::to_value(PageReq::PagePut {
+                id: "p1".into(),
+                template: PageTemplate::Brief,
+                title: "Brief".into(),
+                data: serde_json::json!({}),
+            })
+            .unwrap(),
+        ),
+        (
+            "page_ask",
+            serde_json::to_value(PageReq::PageAsk {
+                id: "p1".into(),
+                text: "hi".into(),
+            })
+            .unwrap(),
+        ),
+    ];
+
+    for (label, req_val) in &ops {
+        let frame = serde_json::json!({ "id": 1, "request": req_val }).to_string();
+        assert_eq!(
+            crate::http::browser::allowed(&frame),
+            Err("not allowed from the browser".into()),
+            "paired browser must be strictly refused on migrated op {label}"
+        );
+    }
+
+    for scope in [
+        TokenScope::Read,
+        TokenScope::Supervised,
+        TokenScope::Full,
+        TokenScope::Trigger,
+    ] {
+        let caller = CallerClass::OutsideToken { scope };
+        assert_eq!(
+            authorize(BrowserReq::BrowserNext, caller),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(
+                BrowserReq::Browser {
+                    verb: Verb::Tabs {},
+                    note: None,
+                },
+                caller
+            ),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(BrowserReq::BrowserTaken { space: "s1".into() }, caller),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(
+                BrowserReq::BrowserDone {
+                    id: 1,
+                    result: Ok(serde_json::json!({})),
+                },
+                caller
+            ),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(
+                StepReq::StepShot {
+                    sha: "a".repeat(64),
+                },
+                caller
+            ),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(PageReq::PageList, caller),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(PageReq::PageGet { id: "p1".into() }, caller),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(
+                PageReq::PagePut {
+                    id: "p1".into(),
+                    template: PageTemplate::Brief,
+                    title: "Brief".into(),
+                    data: serde_json::json!({}),
+                },
+                caller
+            ),
+            Err(AuthRefusal::TokenDenied)
+        );
+        assert_eq!(
+            authorize(
+                PageReq::PageAsk {
+                    id: "p1".into(),
+                    text: "hi".into(),
+                },
+                caller
+            ),
+            Err(AuthRefusal::TokenDenied)
+        );
+    }
 }

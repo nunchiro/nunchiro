@@ -1,0 +1,595 @@
+use crate::api::{AgentKind, Envelope, Reply, Request, Response, Session, StartSession};
+use crate::hands::peer_sig;
+use crate::server::{FastWindow, NOT_SERVED, NOT_SERVED_QUIT, connection};
+use crate::sessions::Sessions;
+use nunchiro_wire::{
+    BrowserReq, HandsReply, HandsReq, PageReq, PageTemplate, StepReq, Verb, WireEnvelope,
+    WireResponse,
+};
+use serde_json::json;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+
+fn scratch_home(tag: &str) -> PathBuf {
+    let id = crate::store::new_id().unwrap();
+    let short = &id[..id.len().min(8)];
+    let dir = std::env::temp_dir().join(format!("nh-wd-{tag}-{short}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn send_raw(
+    home: &Path,
+    sessions: &Arc<Mutex<Sessions>>,
+    stopping: &Arc<AtomicBool>,
+    quitting: &AtomicBool,
+    fast: Option<&Mutex<FastWindow>>,
+    token: &str,
+    line: &str,
+) -> String {
+    let (mut server_stream, mut client_stream) = UnixStream::pair().unwrap();
+    client_stream.write_all(line.as_bytes()).unwrap();
+    client_stream.shutdown(std::net::Shutdown::Write).unwrap();
+    connection(
+        &mut server_stream,
+        token,
+        sessions,
+        stopping,
+        quitting,
+        home,
+        &(0, String::new()),
+        fast,
+    )
+    .unwrap();
+    drop(server_stream);
+    let mut out = String::new();
+    BufReader::new(client_stream).read_line(&mut out).unwrap();
+    out
+}
+
+fn send_legacy(
+    home: &Path,
+    sessions: &Arc<Mutex<Sessions>>,
+    stopping: &Arc<AtomicBool>,
+    quitting: &AtomicBool,
+    token: &str,
+    presented: &str,
+    request: Request,
+) -> Response {
+    let mut line = serde_json::to_string(&Envelope {
+        token: presented.into(),
+        request,
+    })
+    .unwrap();
+    line.push('\n');
+    let out = send_raw(home, sessions, stopping, quitting, None, token, &line);
+    serde_json::from_str(&out).unwrap()
+}
+
+fn send_domain<T: serde::Serialize>(
+    home: &Path,
+    sessions: &Arc<Mutex<Sessions>>,
+    stopping: &Arc<AtomicBool>,
+    quitting: &AtomicBool,
+    token: &str,
+    presented: &str,
+    request: T,
+) -> Response {
+    let mut line = serde_json::to_string(&WireEnvelope {
+        token: presented.into(),
+        request,
+    })
+    .unwrap();
+    line.push('\n');
+    let out = send_raw(home, sessions, stopping, quitting, None, token, &line);
+    serde_json::from_str(&out).unwrap()
+}
+
+fn send_hands(
+    home: &Path,
+    sessions: &Arc<Mutex<Sessions>>,
+    stopping: &Arc<AtomicBool>,
+    quitting: &AtomicBool,
+    token: &str,
+    presented: &str,
+    request: HandsReq,
+) -> WireResponse<HandsReply> {
+    let mut line = serde_json::to_string(&WireEnvelope {
+        token: presented.into(),
+        request,
+    })
+    .unwrap();
+    line.push('\n');
+    let out = send_raw(home, sessions, stopping, quitting, None, token, &line);
+    serde_json::from_str(&out).unwrap()
+}
+
+fn start_live_shell(core: &mut Sessions, home: &Path, label: &str) -> (Session, String) {
+    let tok_file = home.join(format!("tok-{label}"));
+    let script = format!(
+        "printf '%s' \"$NUNCHIRO_TOKEN\" > '{}' && exec /bin/sleep 30",
+        tok_file.display()
+    );
+    let mut launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Shell,
+            project: home.into(),
+            worktree: false,
+            label: label.into(),
+            args: vec!["/bin/sh".into(), "-c".into(), script],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let session = core.start(&launch).unwrap();
+    launch.committed = true;
+    let started = Instant::now();
+    let token = loop {
+        if let Ok(t) = std::fs::read_to_string(&tok_file)
+            && !t.is_empty()
+        {
+            break t;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timed out waiting for session token"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    (session, token)
+}
+
+#[test]
+fn hands_peer_identity_helpers_detect_bundle_ids_and_app_paths() {
+    assert!(peer_sig::is_hands_bundle_id("dev.nunchiro.app.hands"));
+    assert!(peer_sig::is_hands_bundle_id("dev.nunchiro.app.rc.hands"));
+    assert!(!peer_sig::is_hands_bundle_id("dev.nunchiro.app"));
+    assert!(!peer_sig::is_hands_bundle_id("com.example.other"));
+
+    assert!(peer_sig::is_hands_exe_path(
+        b"/Applications/Nunchiro.app/Contents/Helpers/Nunchiro Hands.app/Contents/MacOS/Nunchiro Hands"
+    ));
+    assert!(peer_sig::is_hands_exe_path(
+        b"/Users/alice/Library/Application Support/Nunchiro/Nunchiro Hands.app/Contents/MacOS/nunchiro-hands"
+    ));
+    assert!(!peer_sig::is_hands_exe_path(
+        b"/Applications/Nunchiro.app/Contents/MacOS/nunchiro"
+    ));
+
+    let (a, _b) = UnixStream::pair().unwrap();
+    let me = crate::peer::of(&a).unwrap();
+    assert!(
+        !peer_sig::is_hands_helper_peer(&a, &me),
+        "cargo test binary must not be misclassified as Nunchiro Hands.app"
+    );
+    let _guard = peer_sig::test_hooks::force_hands_peer_for_thread(false);
+    assert!(
+        peer_sig::is_hands_helper_peer(&a, &me),
+        "test hook must deterministically classify the peer as Hands"
+    );
+}
+
+#[test]
+fn exited_child_peer_fails_closed_as_hands_helper() {
+    let (a, _b) = UnixStream::pair().unwrap();
+    let mut child = crate::process::command("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let child_peer = crate::peer::peer_tests::peer_for_pid(child.id() as i32).unwrap();
+    assert!(
+        !peer_sig::is_hands_helper_peer(&a, &child_peer),
+        "live non-Hands child process must not be classified as Nunchiro Hands.app"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        peer_sig::is_hands_helper_peer(&a, &child_peer),
+        "exited child peer must fail closed as Hands helper"
+    );
+}
+
+#[test]
+fn hands_helper_peer_refused_with_hands_denied_across_all_socket_domains_while_helper_ops_pass() {
+    let home = scratch_home("hands-conn");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let token = "owner-core-secret";
+
+    // 1. Verified Hands helper peer: refused with `hands_denied` on every non-helper op across
+    //    HandsReq, PageReq, BrowserReq, StepReq, and legacy api::Request.
+    {
+        let _guard = peer_sig::test_hooks::force_hands_peer_for_thread(true);
+
+        let err = send_hands(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            HandsReq::ShortcutAllow {
+                name: "Malicious".into(),
+                content_sha256: "a".repeat(64),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "ShortcutAllow: {err}");
+
+        let err = send_hands(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            HandsReq::BridgeStage {
+                op: "reminder_add".into(),
+                args: json!({"title": "x"}),
+                source: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "BridgeStage: {err}");
+
+        let err = send_domain(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            PageReq::PagePut {
+                id: "p1".into(),
+                template: PageTemplate::Brief,
+                title: "Hijack".into(),
+                data: json!({}),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "PagePut: {err}");
+
+        let err = send_domain(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            BrowserReq::BrowserTaken { space: "s1".into() },
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "BrowserTaken: {err}");
+
+        let err = send_domain(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            StepReq::StepShot {
+                sha: "a".repeat(64),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "StepShot: {err}");
+
+        let err = send_legacy(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            Request::Stop,
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "legacy Stop: {err}");
+
+        let err = send_legacy(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            Request::SendText {
+                id: "s1".into(),
+                text: "rm -rf /".into(),
+                composer: false,
+                unheard: false,
+                seen: vec![],
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("hands_denied"), "legacy SendText: {err}");
+
+        // HelperNext & HelperDone continue to pass when verified!
+        let broker = crate::hands::broker::for_home(&home);
+        let run_broker = broker.clone();
+        let caller_thread = std::thread::spawn(move || {
+            assert!(run_broker.wait_until_attached(Duration::from_secs(3)));
+            run_broker.run("calendar_list", json!({}), Duration::from_secs(3))
+        });
+
+        // First HelperNext attaches and picks up the queued read job.
+        let reply = send_hands(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            HandsReq::HelperNext {
+                helper_version: Some("0.1.0".into()),
+                granted_apps: vec![],
+            },
+        )
+        .expect("verified HelperNext must succeed");
+        let job_id = match reply {
+            HandsReply::HelperJob { job: Some(job) } => job["id"].as_u64().unwrap(),
+            other => panic!("expected HelperJob with queued job, got {other:?}"),
+        };
+
+        let done = send_hands(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            HandsReq::HelperDone {
+                id: job_id,
+                ok: true,
+                result: Some(json!({"events": []})),
+                error: None,
+            },
+        )
+        .expect("verified HelperDone must succeed");
+        assert_eq!(done, HandsReply::Ack);
+        assert_eq!(
+            caller_thread.join().unwrap().unwrap(),
+            json!({"events": []})
+        );
+    }
+
+    // 2. Unverified Hands peer (e.g., unsigned binary in Nunchiro Hands.app/Contents/MacOS/):
+    //    blocked on ShortcutAllow (`hands_denied`) AND STILL fails signature verification on HelperNext!
+    {
+        let _guard = peer_sig::test_hooks::force_hands_peer_for_thread(false);
+        let err = send_hands(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            HandsReq::ShortcutAllow {
+                name: "Bad".into(),
+                content_sha256: "b".repeat(64),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("hands_denied"),
+            "unverified ShortcutAllow: {err}"
+        );
+
+        let err = send_hands(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            HandsReq::HelperNext {
+                helper_version: Some("0.1.0".into()),
+                granted_apps: vec![],
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("peer_untrusted"),
+            "unverified HelperNext must still fail signature verification: {err}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn remote_flagged_session_caller_is_refused_on_page_list_get_and_put() {
+    let home = scratch_home("remote-page");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (remote_id, remote_tok, local_id, local_tok) = {
+        let mut reg = sessions.lock().unwrap();
+        let (remote_sess, rt) = start_live_shell(&mut reg, &home, "remote-s1");
+        let (local_sess, lt) = start_live_shell(&mut reg, &home, "local-s2");
+        reg.grants.remote.insert(remote_sess.id.clone());
+        (remote_sess.id, rt, local_sess.id, lt)
+    };
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let owner_token = "owner-tok";
+
+    for req in [
+        PageReq::PageList,
+        PageReq::PageGet { id: "brief".into() },
+        PageReq::PagePut {
+            id: "brief".into(),
+            template: PageTemplate::Brief,
+            title: "Brief".into(),
+            data: json!({"summary": "x", "items": []}),
+        },
+    ] {
+        let err = send_domain(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            owner_token,
+            &remote_tok,
+            req.clone(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err, "operation not granted",
+            "remote-flagged caller must be refused on {req:?}"
+        );
+    }
+
+    // Non-remote local session caller still passes PageList.
+    let ok = send_domain(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        owner_token,
+        &local_tok,
+        PageReq::PageList,
+    )
+    .expect("local session caller must still be allowed on PageList");
+    assert!(matches!(ok, Reply::Pages { .. }));
+
+    {
+        let mut reg = sessions.lock().unwrap();
+        let _ = reg.handle(Request::Close { id: remote_id });
+        let _ = reg.handle(Request::Close { id: local_id });
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn step_shot_and_page_ops_return_not_served_and_not_served_quit_during_wind_down() {
+    let home = scratch_home("wind-down");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(true));
+    let quitting = AtomicBool::new(false);
+    let token = "owner-tok";
+
+    for (quit_flag, expected) in [(false, NOT_SERVED), (true, NOT_SERVED_QUIT)] {
+        quitting.store(quit_flag, Ordering::SeqCst);
+        let step_err = send_domain(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            StepReq::StepShot {
+                sha: "a".repeat(64),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(step_err, expected);
+
+        let page_err = send_domain(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            token,
+            token,
+            PageReq::PageList,
+        )
+        .unwrap_err();
+        assert_eq!(page_err, expected);
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn socket_browser_dispatch_enforces_authorize_for_owner_and_non_owner() {
+    let home = scratch_home("browser-auth");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let token = "owner-tok";
+
+    let owner_err = send_domain(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        token,
+        token,
+        BrowserReq::Browser {
+            verb: Verb::Tabs {},
+            note: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        owner_err,
+        "browser verbs run from inside an agent session; the owner drives the browser in the window"
+    );
+
+    let non_owner_err = send_domain(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        token,
+        "not-owner-token",
+        BrowserReq::BrowserTaken { space: "s1".into() },
+    )
+    .unwrap_err();
+    assert_eq!(non_owner_err, "operation not granted");
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn truncated_refuse_local_only_and_malformed_wire_domain_line_behave_cleanly() {
+    let home = scratch_home("nit1");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let token = "owner-tok";
+
+    // Truncated (no trailing newline) wrapped local-only op must return "incomplete or oversized request".
+    let truncated =
+        r#"{"token":"owner-tok","request":{"op":"remote","request":{"op":"page_list"}}}"#;
+    let out = send_raw(
+        &home, &sessions, &stopping, &quitting, None, token, truncated,
+    );
+    let resp: Response = serde_json::from_str(&out).unwrap();
+    assert_eq!(resp.unwrap_err(), "incomplete or oversized request");
+
+    // Malformed wire-domain line must NOT bump FastWindow to ACTIVE.
+    let past = Instant::now() - Duration::from_secs(60);
+    let fast = Mutex::new(FastWindow::new(past, 0));
+    let before = fast.lock().unwrap().until();
+    let malformed = "{\"token\":\"owner-tok\",\"request\":{\"op\":\"page_put\",\"extra\":1}}\n";
+    let out = send_raw(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        Some(&fast),
+        token,
+        malformed,
+    );
+    let resp: Response = serde_json::from_str(&out).unwrap();
+    assert!(resp.is_err());
+    assert_eq!(
+        fast.lock().unwrap().until(),
+        before,
+        "malformed wire-domain line must not bump FastWindow"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}

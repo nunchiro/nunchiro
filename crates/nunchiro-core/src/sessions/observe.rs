@@ -376,7 +376,7 @@ impl Sessions {
                 entry.observer.output_offset = start + data.len() as u64; // v1a-19
             }
             if let (Some(keys), Some(pty)) = (press, entry.pty.as_mut())
-                && let Err(e) = pty.write(keys)
+                && let Err(e) = crate::pty::write_seat_text(pty, id, keys)
             {
                 eprintln!("session {id}: the artifact folder question was not answered: {e}");
             }

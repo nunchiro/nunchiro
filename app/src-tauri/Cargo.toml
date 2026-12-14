@@ -11,6 +11,10 @@ license = "MIT"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Shared pure vocabulary, wire contract, and safety decision kernel (local path deps; 0 new third-party crates).
+nunchiro-vocab = { path = "../../crates/nunchiro-vocab" }
+nunchiro-wire = { path = "../../crates/nunchiro-wire" }
+nunchiro-safety = { path = "../../crates/nunchiro-safety" }
 # v25-19: `unstable` is Tauri's child-webview API (Window::add_child), approved by the coordinator for the browser view.
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl", "tray-icon", "unstable"] } # no "compression": the UI is served as stored, not inflated on each launch
 serde_json = "1"

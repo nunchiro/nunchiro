@@ -308,15 +308,21 @@ fn skill_get_is_scoped_to_current_seats_bot() {
     .unwrap();
 
     let sock = h.join("core.sock");
+    fs::write(h.join("core.token"), "owner-tok").unwrap();
     let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     let server = std::thread::spawn(move || {
-        for _ in 0..3 {
+        // Server ignores NUNCHIRO_SESSION and resolves "self" strictly from authenticated caller
+        // (token or peer PID for ACP).
+        for _ in 0..5 {
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();
             BufReader::new(&stream).read_line(&mut line).unwrap();
             let req: serde_json::Value = serde_json::from_str(&line).unwrap();
             assert_eq!(req["request"]["op"], "agent_get");
-            assert_eq!(req["request"]["id"], "sess-1");
+            assert_eq!(
+                req["request"]["id"], "self",
+                "CLI must request AgentGet id=\"self\", never trusting NUNCHIRO_SESSION"
+            );
             let reply = serde_json::json!({
                 "Ok": {
                     "type": "agent",
@@ -362,6 +368,29 @@ fn skill_get_is_scoped_to_current_seats_bot() {
     let listed = ok(run(&["skill", "list"]));
     assert!(listed.contains("morning-brief"), "{listed}");
     assert!(!listed.contains("secret-skill"), "{listed}");
+
+    // 4) Spoofing NUNCHIRO_SESSION to another bot's session id cannot read Bot B's skill.
+    let spoofed = refused(
+        git_env::scrubbed(bin())
+            .args(["skill", "get", "secret-skill"])
+            .env("NUNCHIRO_HOME", &h)
+            .env("NUNCHIRO_SESSION", "sess-bot-b")
+            .env("NUNCHIRO_TOKEN", "tok-1")
+            .output()
+            .unwrap(),
+    );
+    assert!(spoofed.contains("unknown skill"), "{spoofed}");
+
+    // 5) ACP bot seat has NO NUNCHIRO_SESSION and NO NUNCHIRO_TOKEN (peer-PID auth via core.token):
+    // must still resolve its own bot via AgentGet { id: "self" } and read its skill cleanly.
+    let acp_own = ok(git_env::scrubbed(bin())
+        .args(["skill", "get", "morning-brief"])
+        .env("NUNCHIRO_HOME", &h)
+        .env_remove("NUNCHIRO_SESSION")
+        .env_remove("NUNCHIRO_TOKEN")
+        .output()
+        .unwrap());
+    assert!(acp_own.contains("Read notes first."), "{acp_own}");
 
     server.join().unwrap();
     fs::remove_dir_all(h).unwrap();

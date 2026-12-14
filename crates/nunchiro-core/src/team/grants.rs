@@ -217,23 +217,27 @@ pub fn load(home: &Path, bot_id: &str) -> Result<Option<BotGrants>, String> {
 
 /// One-time, idempotent migration from legacy `home.connectors_off` into per-bot `grants.json`.
 /// Leaves `home.connectors_off` untouched and readable in `settings.json`, never overwrites an
-/// existing `grants.json`, and records a marker under `<home>/team/` so it runs at most once.
+/// existing `grants.json`, and stamps `.grants-migrated-v1` on first open even when
+/// `home.connectors_off` is absent/null so late toggling never retroactively grants `home_connectors`.
 pub fn migrate_home_connectors_off(
     home: &Path,
     features: &BTreeMap<String, Value>,
 ) -> Result<usize, String> {
-    let Some(raw) = features.get(crate::home_lock::CONNECTORS_OFF_KEY) else {
+    let marker = home.join(MIGRATION_MARKER);
+    let legacy_marker = home.join("team").join(MIGRATION_MARKER);
+    if fs::symlink_metadata(&marker).is_ok() || fs::symlink_metadata(&legacy_marker).is_ok() {
+        return Ok(0);
+    }
+    let Some(raw) = features
+        .get(crate::home_lock::CONNECTORS_OFF_KEY)
+        .filter(|v| !v.is_null())
+    else {
+        store::atomic_write(&marker, b"1\n")?;
         return Ok(0);
     };
-    if raw.is_null() {
-        return Ok(0);
-    }
     let team_dir = home.join("team");
     if !fs::symlink_metadata(&team_dir).is_ok_and(|m| m.file_type().is_dir()) {
-        return Ok(0);
-    }
-    let marker = team_dir.join(MIGRATION_MARKER);
-    if fs::symlink_metadata(&marker).is_ok() {
+        store::atomic_write(&marker, b"1\n")?;
         return Ok(0);
     }
     let connectors_off = raw != &Value::Bool(false);
@@ -247,10 +251,11 @@ pub fn migrate_home_connectors_off(
         if load(home, &mate.id)?.is_some() {
             continue;
         }
-        let non_private = bot_reach::load(home, &mate.id)
-            .ok()
-            .flatten()
-            .is_some_and(|r| !r.private);
+        let non_private = match bot_reach::load(home, &mate.id) {
+            Ok(Some(r)) => !r.private,
+            Ok(None) => false,
+            Err(_) => true, // fail-closed on corrupt/unreadable reach.json
+        };
         let grants = if connectors_off || non_private {
             BotGrants {
                 mcp: Vec::new(),

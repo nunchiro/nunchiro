@@ -2495,6 +2495,7 @@ fn launch_grants_resolver_enforces_formula_opt_in_home_and_acp_fail_closed() {
         request_no_mcp: false,
         acp_variant: String::new(),
         acp_isolation_proved: false,
+        parent_grants: None,
     };
     let resolved = resolve_launch_grants(&proj_input).expect("project launch resolves");
     assert_eq!(
@@ -2524,6 +2525,7 @@ fn launch_grants_resolver_enforces_formula_opt_in_home_and_acp_fail_closed() {
         request_no_mcp: false,
         acp_variant: String::new(),
         acp_isolation_proved: false,
+        parent_grants: None,
     };
     let non_priv = resolve_launch_grants(&non_private_home).expect("non-private Home resolves");
     assert_eq!(non_priv.effective.native_mcp, NativeMcp::Off);
@@ -2577,6 +2579,59 @@ fn launch_grants_resolver_enforces_formula_opt_in_home_and_acp_fail_closed() {
     };
     let ok = resolve_launch_grants(&acp_proved).expect("proved ACP variant allowed");
     assert_eq!(ok.effective.native_mcp, NativeMcp::Off);
+
+    // 5. Private Home bot with explicit home_connectors=true, and legacy bot_private=None.
+    let priv_connectors = LaunchGrantsInput {
+        bot_private: Some(true),
+        bot_mcp: vec!["home_cal".into()],
+        bot_native_mcp: None,
+        bot_home_connectors: true,
+        ..non_private_home.clone()
+    };
+    let priv_conn = resolve_launch_grants(&priv_connectors).unwrap();
+    assert!(priv_conn.effective.home_connectors);
+    assert_eq!(priv_conn.effective.native_mcp, NativeMcp::Inherit);
+    assert_eq!(priv_conn.effective.mcp_servers, vec!["home_cal"]);
+
+    let legacy_none_private = LaunchGrantsInput {
+        bot_private: None,
+        bot_mcp: vec!["home_cal".into()],
+        bot_native_mcp: None,
+        bot_home_connectors: false,
+        ..non_private_home.clone()
+    };
+    let legacy_res = resolve_launch_grants(&legacy_none_private).unwrap();
+    assert!(!legacy_res.effective.home_connectors);
+    assert_eq!(legacy_res.effective.native_mcp, NativeMcp::Off);
+    assert_eq!(legacy_res.effective.mcp_servers, vec!["home_cal"]);
+
+    // 6. Monotonic parent attenuation caps child grants and triggers ACP fail-closed if narrowed to Off.
+    let child_capped = LaunchGrantsInput {
+        parent_grants: Some(EffectiveGrants {
+            mcp_servers: vec![],
+            skills: vec![],
+            native_mcp: NativeMcp::Off,
+            home_connectors: false,
+        }),
+        ..priv_connectors.clone()
+    };
+    let capped = resolve_launch_grants(&child_capped).unwrap();
+    assert!(!capped.effective.home_connectors);
+    assert_eq!(capped.effective.native_mcp, NativeMcp::Off);
+    assert!(capped.effective.mcp_servers.is_empty());
+
+    let acp_child_capped = LaunchGrantsInput {
+        kind: AgentKind::Acp,
+        acp_variant: "agy-cli:test".into(),
+        acp_isolation_proved: false,
+        ..child_capped
+    };
+    assert_eq!(
+        resolve_launch_grants(&acp_child_capped),
+        Err(GrantsRefusal::AcpIsolationUnproved {
+            variant: "agy-cli:test".into(),
+        })
+    );
 }
 
 #[test]

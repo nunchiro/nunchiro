@@ -575,11 +575,17 @@ pub fn prepare_seat_codex_home_with_mcp(
     reject_symlink_path(&dir, Some(home), "codex seat home")?;
     ensure_private_chain(home, &dir)?;
     scrub_seat_home(home, key, &dir)?;
+    let managed_accounts = home.join("accounts");
+    let allow_dotfile_symlink = source.is_some_and(|s| !s.starts_with(&managed_accounts));
     for name in SEAT_COPIED_FILES {
         if fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_dir()) {
             return Err(format!("daily sandbox Codex seat {name} is a folder"));
         }
-        copy_private_file(source.map(|s| s.join(name)).as_deref(), &dir.join(name))?;
+        copy_private_file(
+            source.map(|s| s.join(name)).as_deref(),
+            &dir.join(name),
+            allow_dotfile_symlink,
+        )?;
     }
     if strip_mcp {
         strip_codex_mcp_servers(&dir.join("config.toml"))?;
@@ -668,18 +674,38 @@ fn new_seat_trash(home: &Path, key: &str) -> Result<PathBuf, String> {
 }
 
 /// Copies `src` to `dst` as a `0o600` file through a new temporary file and a rename, so a symlink planted at `dst` is
-/// replaced, never followed. `src` is opened without following a symlink and must be a small regular file; when it
-/// is absent, a copy left from an earlier start is removed.
-fn copy_private_file(src: Option<&Path>, dst: &Path) -> Result<(), String> {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
-    let opened = src.map(|src| {
-        fs::OpenOptions::new()
+/// replaced, never followed. For managed account directories (`allow_dotfile_symlink == false`), `src` is opened with
+/// `O_NOFOLLOW`. For user dotfile directories (`~/.codex/config.toml` / `auth.json`), a symlink is allowed ONLY when
+/// its resolved canonical target is a regular file owned by the current UID, not world-writable, and at most 1 MiB.
+fn copy_private_file(
+    src: Option<&Path>,
+    dst: &Path,
+    allow_dotfile_symlink: bool,
+) -> Result<(), String> {
+    use std::{
+        io::Read,
+        os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    };
+    let open_src = |path: &Path| -> std::io::Result<(fs::File, bool)> {
+        match fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(src)
-    });
-    let file = match opened {
-        Some(Ok(file)) => file,
+            .open(path)
+        {
+            Ok(f) => Ok((f, false)),
+            Err(e) if allow_dotfile_symlink && e.raw_os_error() == Some(libc::ELOOP) => {
+                let canon = fs::canonicalize(path)?;
+                let f = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(&canon)?;
+                Ok((f, true))
+            }
+            Err(e) => Err(e),
+        }
+    };
+    let (file, was_symlink) = match src.map(open_src) {
+        Some(Ok(opened)) => opened,
         Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
             let src = src.unwrap_or(dst).display();
             return Err(format!("daily sandbox cannot copy {src}: {e}"));
@@ -693,10 +719,24 @@ fn copy_private_file(src: Option<&Path>, dst: &Path) -> Result<(), String> {
     };
     let src = src.unwrap_or(dst).display();
     let small = |len: u64| len <= SEAT_COPY_MAX;
-    if !file.metadata().is_ok_and(|m| m.is_file() && small(m.len())) {
+    let Ok(meta) = file.metadata() else {
         return Err(format!(
             "daily sandbox {src} must be a regular file of at most 1 MiB"
         ));
+    };
+    if !meta.is_file() || !small(meta.len()) {
+        return Err(format!(
+            "daily sandbox {src} must be a regular file of at most 1 MiB"
+        ));
+    }
+    if was_symlink {
+        let euid = unsafe { libc::geteuid() };
+        let mode = meta.permissions().mode();
+        if meta.uid() != euid || (mode & 0o002) != 0 {
+            return Err(format!(
+                "daily sandbox symlinked {src} must target a non-world-writable regular file owned by current user"
+            ));
+        }
     }
     let mut bytes = Vec::new();
     file.take(SEAT_COPY_MAX + 1)

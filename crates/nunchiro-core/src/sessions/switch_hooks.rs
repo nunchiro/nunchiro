@@ -15,6 +15,136 @@ pub(crate) fn switch_model(registry: &std::sync::Mutex<Sessions>, request: Reque
     switch_model_checked(registry, request, |_| Ok(()))
 }
 
+struct CodexSwitchSnap {
+    cwd: PathBuf,
+    project: PathBuf,
+    config: Option<PathBuf>,
+    settings: Settings,
+    home: PathBuf,
+    home_lock: bool,
+    daily: Option<crate::sandbox::DailyLock>,
+    id: String,
+    folders: Vec<PathBuf>,
+    no_mcp: bool,
+    codex_home: Option<PathBuf>,
+    artifacts: Option<String>,
+    effective_bot: Option<String>,
+    parent_grants: Option<crate::api::EffectiveGrants>,
+}
+
+struct SwitchCodexHome {
+    isolated: Option<PathBuf>,
+    trash: Option<(PathBuf, String)>,
+}
+
+fn snapshot_codex_switch(sessions: &Sessions, id: &str) -> Option<CodexSwitchSnap> {
+    sessions
+        .entries
+        .get(id)
+        .filter(|e| e.meta.kind == AgentKind::Codex)
+        .map(|e| CodexSwitchSnap {
+            cwd: e.meta.cwd.clone(),
+            project: e.meta.project.clone(),
+            config: e.meta.config_dir.clone(),
+            settings: sessions.settings.clone(),
+            home: sessions.home.clone(),
+            home_lock: e.meta.home_lock,
+            daily: e.daily_sandbox.clone(),
+            id: e.meta.id.clone(),
+            folders: e.meta.folders.clone(),
+            no_mcp: e.meta.no_mcp,
+            codex_home: e.meta.codex_home.clone(),
+            artifacts: e.meta.artifacts.clone(),
+            effective_bot: e
+                .meta
+                .teammate
+                .clone()
+                .or_else(|| super::start::lineage_bot_id(sessions, id)),
+            parent_grants: e
+                .meta
+                .parent
+                .as_deref()
+                .and_then(|p| super::start::parent_effective_grants(sessions, p)),
+        })
+}
+
+fn prepare_switch_codex_home(
+    snap: &mut CodexSwitchSnap,
+    locked: bool,
+) -> Result<SwitchCodexHome, String> {
+    if let Some(spec) = snap.daily.as_mut().filter(|spec| spec.codex_home.is_some()) {
+        let key = (spec.codex_home.as_deref())
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let source = super::launch::codex_source_home_for(snap.config.as_deref());
+        // Locked Home Codex seat ALWAYS strips owner `[mcp_servers]`.
+        let made = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
+            &snap.home,
+            &key,
+            source.as_deref(),
+            true,
+        );
+        crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
+        made.map_err(super::launch::home_refusal)?;
+        spec.granted_folders = super::launch::load_granted_folders(
+            &snap.home,
+            std::slice::from_ref(&snap.id),
+            &snap.folders,
+        );
+        let again = (snap.config.as_deref())
+            .map(|folder| {
+                crate::accounts::folder_again(&snap.home, crate::accounts::Agent::Codex, folder)
+            })
+            .transpose();
+        spec.account_dir = again.ok().flatten().map(|(folder, _)| folder);
+        return Ok(SwitchCodexHome {
+            isolated: None,
+            trash: Some((snap.home.clone(), key)),
+        });
+    }
+    if locked {
+        return Ok(SwitchCodexHome {
+            isolated: None,
+            trash: None,
+        });
+    }
+    let isolated = super::launch::codex_restart_needs_isolation(
+        &snap.home,
+        &snap.settings,
+        &snap.project,
+        snap.no_mcp,
+        snap.effective_bot.as_deref(),
+        snap.parent_grants.as_ref(),
+    )?;
+    if !isolated {
+        return Ok(SwitchCodexHome {
+            isolated: None,
+            trash: None,
+        });
+    }
+    let key = snap
+        .codex_home
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .map(String::from)
+        .unwrap_or_else(|| snap.artifacts.clone().unwrap_or_else(|| snap.id.clone()));
+    let source = super::launch::codex_source_home_for(snap.config.as_deref());
+    let made_home = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
+        &snap.home,
+        &key,
+        source.as_deref(),
+        true,
+    )?;
+    crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
+    Ok(SwitchCodexHome {
+        isolated: Some(made_home),
+        trash: Some((snap.home.clone(), key)),
+    })
+}
+
 /// Runs `switch_model` with an extra under-lock TOCTOU check immediately before `sessions.handle` (used by
 /// `failover.rs` `ModelOnly` to re-verify caller authority, liveness, and task custody under lock #3).
 pub(crate) fn switch_model_checked(
@@ -26,71 +156,44 @@ pub(crate) fn switch_model_checked(
     let row = match &request {
         Request::SwitchModel { id, .. } => {
             let sessions = lock()?;
-            (sessions.entries.get(id))
-                .filter(|e| e.meta.kind == AgentKind::Codex)
-                .map(|e| {
-                    (
-                        e.meta.cwd.clone(),
-                        e.meta.project.clone(),
-                        e.meta.config_dir.clone(),
-                        sessions.settings.clone(),
-                        sessions.home.clone(),
-                        e.meta.home_lock,
-                        e.daily_sandbox.clone(),
-                        e.meta.id.clone(),
-                        e.meta.folders.clone(),
-                    )
-                })
+            snapshot_codex_switch(&sessions, id)
         }
         _ => None,
     };
     let mut read = None;
     let mut seat_trash = None;
-    if let Some((cwd, project, config, settings, home, home_lock, mut daily, id, folders)) = row {
+    if let Some(mut snap) = row {
         // The switch's resume rule: the folder it ran in, else the project's.
-        let cwd = if cwd.is_dir() { cwd } else { project.clone() };
-        let locked = home_lock || crate::home_lock::in_home(&home, &cwd);
+        let cwd = if snap.cwd.is_dir() {
+            snap.cwd.clone()
+        } else {
+            snap.project.clone()
+        };
+        let locked = snap.home_lock || crate::home_lock::in_home(&snap.home, &cwd);
         if locked {
             crate::sandbox::daily::require_daily_seatbelt().map_err(super::launch::home_refusal)?;
         }
-        // A confined seat's own Codex home is refreshed before its Codex is asked or restarted: the account's sign-in
-        // and config again, and nothing the seat planted (`prepare_seat_codex_home`). The spec is the one the restart
-        // uses (`restart_resumed`: grants read again, the account folder named again).
-        if let Some(spec) = daily.as_mut().filter(|spec| spec.codex_home.is_some()) {
-            let key = (spec.codex_home.as_deref())
-                .and_then(Path::file_name)
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let source = crate::accounts::config_home(AgentKind::Codex, config.as_deref());
-            let made =
-                crate::sandbox::daily::prepare_seat_codex_home(&home, &key, source.as_deref());
-            crate::sandbox::daily::empty_seat_trash(&home, &key);
-            made.map_err(super::launch::home_refusal)?;
-            seat_trash = Some((home.clone(), key));
-            spec.granted_folders = super::launch::load_granted_folders(&home, &[id], &folders);
-            let again = (config.as_deref())
-                .map(|folder| {
-                    crate::accounts::folder_again(&home, crate::accounts::Agent::Codex, folder)
-                })
-                .transpose();
-            spec.account_dir = again.ok().flatten().map(|(folder, _)| folder);
-        }
-        let seat = daily.as_ref().and_then(|spec| spec.codex_home.as_deref());
-        let clear = codex_hooks_exclusive(&cwd, &project, config.as_deref(), seat);
+        let prep = prepare_switch_codex_home(&mut snap, locked)?;
+        seat_trash = prep.trash;
+        let seat = snap
+            .daily
+            .as_ref()
+            .and_then(|spec| spec.codex_home.as_deref())
+            .or(prep.isolated.as_deref());
+        let clear = codex_hooks_exclusive(&cwd, &snap.project, snap.config.as_deref(), seat);
         // What cannot be read here (an account or a command gone) is `restart_resumed`'s to refuse, in its own words.
         let agent = crate::accounts::Agent::Codex;
-        let account = (config.as_deref())
-            .map(|folder| crate::accounts::folder_again(&home, agent, folder))
+        let account = (snap.config.as_deref())
+            .map(|folder| crate::accounts::folder_again(&snap.home, agent, folder))
             .transpose();
-        let command = crate::approval::check_command(&home, AgentKind::Codex);
+        let command = crate::approval::check_command(&snap.home, AgentKind::Codex);
         if let (Ok(account), Ok(command)) = (account, command) {
             let program = agent_program("codex", command.as_ref());
             let account = account.map(|(folder, _)| (crate::accounts::variable(agent), folder));
             let (kind, env) = (AgentKind::Codex, BTreeMap::new());
             let mut cmd = seat_command(
-                &settings,
-                &home,
+                &snap.settings,
+                &snap.home,
                 &program,
                 kind,
                 locked,
@@ -99,16 +202,16 @@ pub(crate) fn switch_model_checked(
                 &env,
                 &cwd,
             );
-            set_seat_codex_home(&mut cmd, daily.as_ref());
+            set_seat_codex_home_opt(&mut cmd, snap.daily.as_ref(), prep.isolated.as_deref());
             let ask = codex_ask(
                 &cmd,
                 &program,
                 &cwd,
                 locked,
-                daily.as_ref().map(|s| (s, home.as_path())),
+                snap.daily.as_ref().map(|s| (s, snap.home.as_path())),
             )?;
             ask.runs_hook()?;
-            read = Some(((cwd, project, config, locked), clear, ask));
+            read = Some(((cwd, snap.project, snap.config, locked), clear, ask));
         }
     }
     let mut sessions = lock()?;

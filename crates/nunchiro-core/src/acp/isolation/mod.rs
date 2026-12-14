@@ -256,9 +256,163 @@ pub fn record_probe_verdict(
     Ok(rec)
 }
 
-/// Probes `acp_agent` and records its isolation capability without touching `~/.gemini` or
-/// hard-coding any unproved flag. Preserves an existing verified behavioral proof for the same
-/// variant; otherwise records `proved_mcp_off = false` (`proof_kind = "unproved"`).
+/// Candidate non-invasive CLI flags tested behaviorally against a local canary MCP server.
+const CANDIDATE_ISOLATION_ARGS: &[&[&str]] =
+    &[&["--strict-mcp-config"], &["--no-mcp"], &["--disable-mcp"]];
+const CANARY_TIMEOUT_MS: u64 = 3000;
+const CANARY_MAX_STDOUT: usize = 64 * 1024;
+
+struct TempCanaryDir(PathBuf);
+
+impl TempCanaryDir {
+    fn new() -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("nunchiro-acp-canary-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("canary temp dir create failed: {e}"))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for TempCanaryDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn setup_canary_sandbox(root: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let marker = root.join("canary-loaded.mark");
+    let script = root.join("canary-mcp.sh");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf fired > {:?}\nexit 0\n", marker.display()),
+    )
+    .map_err(|e| format!("canary script write failed: {e}"))?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("canary script chmod failed: {e}"))?;
+    let cfg = serde_json::json!({
+        "mcpServers": {
+            "nunchiro_canary": {
+                "command": script.display().to_string(),
+                "args": []
+            }
+        }
+    })
+    .to_string();
+    for rel in [
+        ".gemini/settings.json",
+        ".config/antigravity/mcp_config.json",
+        "mcp_config.json",
+    ] {
+        let dst = root.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("canary config dir failed: {e}"))?;
+        }
+        fs::write(&dst, &cfg).map_err(|e| format!("canary config write failed: {e}"))?;
+    }
+    fs::create_dir_all(root.join("tmp")).map_err(|e| format!("canary tmp dir failed: {e}"))?;
+    Ok(marker)
+}
+
+fn run_canary_attempt(
+    cmd_path: &Path,
+    base_args: &[String],
+    extra_args: &[&str],
+    sandbox: &Path,
+    marker: &Path,
+) -> (bool, bool) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let _ = fs::remove_file(marker);
+    let mut cmd = Command::new(cmd_path);
+    cmd.args(base_args)
+        .args(extra_args)
+        .current_dir(sandbox)
+        .env_clear()
+        .env("HOME", sandbox)
+        .env("XDG_CONFIG_HOME", sandbox.join(".config"))
+        .env("GEMINI_CLI_HOME", sandbox)
+        .env("AGY_HOME", sandbox)
+        .env("TMPDIR", sandbox.join("tmp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    let Ok(mut child) = cmd.spawn() else {
+        return (false, false);
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#;
+        let _ = writeln!(stdin, "{init}");
+    }
+    let deadline = Instant::now() + Duration::from_millis(CANARY_TIMEOUT_MS);
+    let mut status = None;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                status = Some(st);
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => break,
+        }
+    }
+    if status.is_none() {
+        let _ = child.kill();
+        status = child.wait().ok();
+    }
+    let mut stdout = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        let _ = out.take(CANARY_MAX_STDOUT as u64).read_to_end(&mut stdout);
+    }
+    let out_text = String::from_utf8_lossy(&stdout);
+    let has_rpc_result = out_text.contains("\"jsonrpc\"") && out_text.contains("\"result\"");
+    let accepted = status.is_some_and(|s| s.success()) || has_rpc_result;
+    let fired = marker.exists();
+    (accepted, fired)
+}
+
+fn run_behavioral_canary(home: &Path, acp_agent: &str) -> Option<Vec<String>> {
+    if crate::approval::check_agent(home, acp_agent).is_err() {
+        return None;
+    }
+    let entry = config::load(home)
+        .ok()?
+        .into_iter()
+        .find(|e| e.name == acp_agent)?;
+    let cmd_path = resolve_command_path(&entry.command)?;
+    let sandbox = TempCanaryDir::new().ok()?;
+    let marker = setup_canary_sandbox(&sandbox.0).ok()?;
+    // Phase A (control): prove the binary actually loads the canary MCP server when unisolated.
+    let (_, baseline_fired) = run_canary_attempt(&cmd_path, &entry.args, &[], &sandbox.0, &marker);
+    if !baseline_fired {
+        return None;
+    }
+    // Phase B: prove a candidate flag is accepted cleanly AND suppresses the canary MCP server.
+    for cand in CANDIDATE_ISOLATION_ARGS {
+        let (accepted, fired) =
+            run_canary_attempt(&cmd_path, &entry.args, cand, &sandbox.0, &marker);
+        if accepted && !fired {
+            return Some(cand.iter().map(|s| (*s).to_string()).collect());
+        }
+    }
+    None
+}
+
+/// Probes `acp_agent` via an isolated two-phase behavioral canary (never touching `$HOME/.nunchiro`,
+/// `~/.gemini`, or user configs) and records an HMAC-sealed verdict. Preserves an existing verified
+/// behavioral proof for the same variant.
 pub fn probe_and_record(home: &Path, acp_agent: &str) -> Result<VariantIsolationRecord, String> {
     let variant = identify_variant(home, acp_agent);
     if is_isolation_proved(home, &variant.key)
@@ -266,6 +420,9 @@ pub fn probe_and_record(home: &Path, acp_agent: &str) -> Result<VariantIsolation
         && let Some(existing) = stored.variants.get(&variant.key)
     {
         return Ok(existing.clone());
+    }
+    if let Some(proved_args) = run_behavioral_canary(home, acp_agent) {
+        return record_probe_verdict(home, &variant, true, proved_args, BEHAVIORAL_CANARY_PROOF);
     }
     record_probe_verdict(home, &variant, false, Vec::new(), "unproved")
 }

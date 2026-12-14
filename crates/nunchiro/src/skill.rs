@@ -57,11 +57,10 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {
 }
 
 fn seat_bot_id(home: &Path) -> Option<String> {
-    let session_id = std::env::var("NUNCHIRO_SESSION").ok()?;
-    if session_id.is_empty() || std::env::var_os("NUNCHIRO_TOKEN").is_none() {
+    if !home.join("core.sock").exists() {
         return None;
     }
-    match super::call(home, Request::AgentGet { id: session_id }).ok()? {
+    match super::call_local(home, Request::AgentGet { id: "self".into() }).ok()? {
         Reply::Agent { session } => session.teammate,
         _ => None,
     }

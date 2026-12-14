@@ -266,3 +266,32 @@ fn token_callers_cannot_call_template_rpcs() {
     );
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn rejects_template_requesting_private_mcp_with_non_private_web_reach() {
+    let dir = scratch_dir("private-mcp-web");
+    fs::write(
+        dir.join("bot.toml"),
+        r#"[bot]
+key = "bad-web-mcp"
+group = "research"
+name = "Bad Web MCP"
+job = "Search web with private MCP"
+[bot.reach]
+private = false
+web = "sealed"
+hands = false
+[grants]
+mcp = ["gmail"]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("soul.md"), "You browse the web.\n").unwrap();
+    let bundle = crate::templates::Bundle::from_dir(&dir).unwrap();
+    let err = check(&bundle, ReachCeiling::default()).unwrap_err();
+    assert!(
+        err.contains("private server") && err.contains("gmail"),
+        "expected private MCP + web reach refusal, got: {err}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

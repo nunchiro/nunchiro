@@ -23,13 +23,12 @@ thread_local! {
     pub(crate) static CODEX_HOME_IN_TEST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The arguments that start an internal launch (a side chat outside Home, a seat the core staffs outside Home, the
-/// canary turn) with no MCP server of the owner's. Claude: `--strict-mcp-config` with no config. Codex 0.161 has no
-/// switch for all servers (probe 2026-12-01: `-c mcp_servers={}` merges and turns none off), so each server in the
-/// `config.toml` this start's Codex reads (`config_dir`: its account folder) is turned off by name. Codex ends its
-/// start on a name it does not have, so only names read from that same file go in.
-/// shortcut: servers from a project `.codex/config.toml`, a `-p` profile or a Codex plugin, and names a `-c` key cannot
-/// spell (a dot, a quote, a space), stay on; upgrade when Codex has one switch for all servers.
+/// Legacy/fallback arguments for starting an internal launch with no MCP server of the owner's.
+/// Claude uses `--strict-mcp-config`. For Codex, `Launch::prepare` and restarts now enforce
+/// `native_mcp == Off` (and all locked Home Codex seats) by stripping `[mcp_servers]` and
+/// `profiles.*.mcp_servers` inside a per-seat `CODEX_HOME` (`sandbox::daily::prepare_seat_codex_home_with_mcp`),
+/// never mutating `~/.codex/config.toml`. This helper remains as defense-in-depth for callers that
+/// do not allocate a per-seat `CODEX_HOME`, disabling servers read from `config_dir` by name.
 pub(crate) fn no_mcp_args(kind: AgentKind, config_dir: Option<&Path>) -> Vec<String> {
     match kind {
         AgentKind::Claude => vec!["--strict-mcp-config".into()],
@@ -45,10 +44,13 @@ pub(crate) fn no_mcp_args(kind: AgentKind, config_dir: Option<&Path>) -> Vec<Str
 /// (`config_dir` if set, else `$CODEX_HOME` or `~/.codex`).
 pub(crate) fn codex_user_mcp_names(config_dir: Option<&Path>) -> Vec<String> {
     #[cfg(test)]
-    let home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
+    let test_home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
     #[cfg(not(test))]
-    let home = None;
-    let home = home.or_else(|| crate::accounts::config_home(AgentKind::Codex, config_dir));
+    let test_home: Option<PathBuf> = None;
+    let home = config_dir
+        .map(Path::to_path_buf)
+        .or(test_home)
+        .or_else(|| crate::accounts::config_home(AgentKind::Codex, None));
     codex_servers(home.as_deref())
 }
 

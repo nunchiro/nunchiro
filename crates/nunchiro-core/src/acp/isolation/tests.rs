@@ -58,3 +58,82 @@ fn help_text_and_binary_strings_are_refused_as_isolation_proof() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+fn install_mock_acp(home: &Path, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = home.join(format!("bin/{name}"));
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, script).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    let toml = format!(
+        "[[agent]]\nname = {name:?}\ncommand = {:?}\nargs = []\nenv = []\n",
+        bin.display().to_string()
+    );
+    fs::write(home.join("agents.toml"), toml).unwrap();
+    let view = crate::approval::agent_status(home, name).unwrap();
+    crate::approval::grant_agent(home, name, &view.hash).unwrap();
+}
+
+#[test]
+fn behavioral_canary_proves_working_isolation_flag_and_rejects_unisolated_or_noop_binaries() {
+    // 1) Mock ACP binary whose `--no-mcp` flag genuinely suppresses loading the canary MCP server
+    //    from `$HOME/.gemini/settings.json`.
+    let home_ok = scratch("canary-ok");
+    let isolatable = r#"#!/bin/sh
+NO_MCP=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-mcp) NO_MCP=1 ;;
+    --*) echo "unknown flag: $arg" >&2; exit 2 ;;
+  esac
+done
+if [ "$NO_MCP" = "0" ] && [ -f "$HOME/.gemini/settings.json" ]; then
+  CMD=$(sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOME/.gemini/settings.json" | head -n 1)
+  if [ -n "$CMD" ] && [ -x "$CMD" ]; then "$CMD"; fi
+fi
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
+exit 0
+"#;
+    install_mock_acp(&home_ok, "canary-acp", isolatable);
+    let rec = probe_and_record(&home_ok, "canary-acp").unwrap();
+    assert!(
+        rec.proved_mcp_off,
+        "working isolation flag must pass behavioral canary: {rec:?}"
+    );
+    assert_eq!(rec.proof_kind, BEHAVIORAL_CANARY_PROOF);
+    assert_eq!(rec.proved_args, vec!["--no-mcp".to_string()]);
+    let variant = identify_variant(&home_ok, "canary-acp");
+    assert_eq!(
+        proved_isolation_args(&home_ok, &variant.key),
+        Some(vec!["--no-mcp".to_string()])
+    );
+    let _ = fs::remove_dir_all(&home_ok);
+
+    // 2) Mock ACP binary that ALWAYS loads the canary (ignores all flags) -> fails closed.
+    let home_leaky = scratch("canary-leaky");
+    let leaky = r#"#!/bin/sh
+if [ -f "$HOME/.gemini/settings.json" ]; then
+  CMD=$(sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOME/.gemini/settings.json" | head -n 1)
+  if [ -n "$CMD" ] && [ -x "$CMD" ]; then "$CMD"; fi
+fi
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
+exit 0
+"#;
+    install_mock_acp(&home_leaky, "leaky-acp", leaky);
+    let rec = probe_and_record(&home_leaky, "leaky-acp").unwrap();
+    assert!(
+        !rec.proved_mcp_off,
+        "leaky binary must stay unproved: {rec:?}"
+    );
+    let _ = fs::remove_dir_all(&home_leaky);
+
+    // 3) No-op binary that never runs the canary in baseline control -> fails closed (no false positive).
+    let home_noop = scratch("canary-noop");
+    install_mock_acp(&home_noop, "noop-acp", "#!/bin/sh\nexit 0\n");
+    let rec = probe_and_record(&home_noop, "noop-acp").unwrap();
+    assert!(
+        !rec.proved_mcp_off,
+        "no-op binary must not pass behavioral canary: {rec:?}"
+    );
+    let _ = fs::remove_dir_all(&home_noop);
+}

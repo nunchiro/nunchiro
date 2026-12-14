@@ -381,12 +381,18 @@ fn outbox_card_stage_yes_no_and_expiry() {
     // approved call is allowed once, the same call again is denied, another call or no token is denied.
     let hook = |token: Option<&str>, tool: &str, input: &Value| {
         let mut cmd = std::process::Command::new(home::cli::path());
-        cmd.args(["hook", "home-lock", "--mode", "ask"])
-            .env("NUNCHIRO_HOME", &home)
-            .env_remove("NUNCHIRO_TOKEN")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
+        cmd.args([
+            "hook",
+            "home-lock",
+            "--mode",
+            "ask",
+            "--allow-home-connectors",
+        ])
+        .env("NUNCHIRO_HOME", &home)
+        .env_remove("NUNCHIRO_TOKEN")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
         if let Some(t) = token {
             cmd.env("NUNCHIRO_TOKEN", t);
         }
@@ -902,20 +908,26 @@ fn outbox_command_card_runs_exactly_its_line_once() {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         let mut cmd = std::process::Command::new(home::cli::path());
-        cmd.args(["hook", "home-lock", "--mode", "ask"])
-            // The seat's shell finds the CLI the core ships on its PATH, as a real seat does.
-            .env(
-                "PATH",
-                format!(
-                    "{}:/usr/bin:/bin",
-                    home::cli::path().parent().unwrap().display()
-                ),
-            )
-            .env("NUNCHIRO_HOME", &home)
-            .env("NUNCHIRO_TOKEN", &chief_t)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
+        cmd.args([
+            "hook",
+            "home-lock",
+            "--mode",
+            "ask",
+            "--allow-home-connectors",
+        ])
+        // The seat's shell finds the CLI the core ships on its PATH, as a real seat does.
+        .env(
+            "PATH",
+            format!(
+                "{}:/usr/bin:/bin",
+                home::cli::path().parent().unwrap().display()
+            ),
+        )
+        .env("NUNCHIRO_HOME", &home)
+        .env("NUNCHIRO_TOKEN", &chief_t)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
         let mut child = cmd.spawn().unwrap();
         child
             .stdin

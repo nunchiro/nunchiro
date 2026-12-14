@@ -40,6 +40,9 @@ pub struct LaunchGrantsInput {
     /// True only when runtime isolation (`native_mcp == Off`) was behaviorally proved for this
     /// exact ACP runtime variant.
     pub acp_isolation_proved: bool,
+    /// Parent seat's resolved effective grants for monotonic child attenuation (a child can never
+    /// gain `home_connectors`, `native_mcp: Inherit`, or an MCP server / skill its parent lacked).
+    pub parent_grants: Option<EffectiveGrants>,
 }
 
 /// Pure resolved launch grants returned by `resolve_launch_grants`.
@@ -122,7 +125,11 @@ fn resolve_native_mcp(input: &LaunchGrantsInput, home_connectors: bool) -> Nativ
             NativeMcp::Off
         }
     } else if input.request_no_mcp || input.bot_native_mcp == Some(NativeMcp::Off) {
-        NativeMcp::Off
+        if input.kind == AgentKind::Acp && !input.acp_isolation_proved {
+            NativeMcp::Inherit
+        } else {
+            NativeMcp::Off
+        }
     } else {
         NativeMcp::Inherit
     }
@@ -154,15 +161,16 @@ fn resolve_mcp_servers(input: &LaunchGrantsInput) -> Vec<String> {
             }
         }
     } else {
+        if input.request_no_mcp {
+            return out;
+        }
         for name in &input.bot_mcp {
             if is_sealed(&input.sealed_servers, name) {
                 push_unique(&mut out, name);
             }
         }
-        if !input.request_no_mcp {
-            for name in &input.project_servers {
-                push_unique(&mut out, name);
-            }
+        for name in &input.project_servers {
+            push_unique(&mut out, name);
         }
         for name in &input.session_preset_servers {
             if is_sealed(&input.sealed_servers, name) {
@@ -174,33 +182,53 @@ fn resolve_mcp_servers(input: &LaunchGrantsInput) -> Vec<String> {
     out
 }
 
+/// Monotonically attenuates `child` grants so a child session can never exceed its parent's
+/// resolved grants (`home_connectors`, `native_mcp`, `mcp_servers`, or `skills`).
+pub fn attenuate_grants(child: &mut EffectiveGrants, parent: &EffectiveGrants) {
+    child.home_connectors = child.home_connectors && parent.home_connectors;
+    if parent.native_mcp == NativeMcp::Off {
+        child.native_mcp = NativeMcp::Off;
+    }
+    child
+        .mcp_servers
+        .retain(|s| parent.mcp_servers.iter().any(|p| p == s));
+    child
+        .skills
+        .retain(|s| parent.skills.iter().any(|p| p == s));
+}
+
 /// Resolves effective launch grants and enforces fail-closed ACP runtime isolation.
 pub fn resolve_launch_grants(
     input: &LaunchGrantsInput,
 ) -> Result<ResolvedLaunchGrants, GrantsRefusal> {
     let home_connectors = resolve_home_connectors(input);
     let native_mcp = resolve_native_mcp(input, home_connectors);
-    if input.home_lock
-        && input.kind == AgentKind::Acp
-        && native_mcp == NativeMcp::Off
-        && !input.acp_isolation_proved
-    {
-        return Err(GrantsRefusal::AcpIsolationUnproved {
-            variant: input.acp_variant.clone(),
-        });
-    }
     let mcp_servers = resolve_mcp_servers(input);
     let mut skills = Vec::new();
     for skill in &input.skills {
         push_unique(&mut skills, skill);
     }
     skills.sort();
-    Ok(ResolvedLaunchGrants {
-        effective: EffectiveGrants {
-            mcp_servers,
-            skills,
-            native_mcp,
-            home_connectors,
-        },
-    })
+    let mut effective = EffectiveGrants {
+        mcp_servers,
+        skills,
+        native_mcp,
+        home_connectors,
+    };
+    if let Some(parent) = &input.parent_grants {
+        attenuate_grants(&mut effective, parent);
+    }
+    if !input.home_lock && input.kind == AgentKind::Acp && !input.acp_isolation_proved {
+        effective.native_mcp = NativeMcp::Inherit;
+    }
+    if input.home_lock
+        && input.kind == AgentKind::Acp
+        && effective.native_mcp == NativeMcp::Off
+        && !input.acp_isolation_proved
+    {
+        return Err(GrantsRefusal::AcpIsolationUnproved {
+            variant: input.acp_variant.clone(),
+        });
+    }
+    Ok(ResolvedLaunchGrants { effective })
 }

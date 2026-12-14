@@ -27,6 +27,11 @@ impl Sessions {
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());
         let teammate = prior.and_then(|e| e.meta.teammate.clone());
+        let grants_bot = teammate
+            .clone()
+            .or_else(|| prior.and_then(|e| lineage_bot_id(self, &e.meta.id)))
+            .or_else(|| side_parent(&start).and_then(|p| lineage_bot_id(self, &p)));
+        let parent_grants = side_parent(&start).and_then(|p| parent_effective_grants(self, &p));
         let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
         let home_lock = prior
             .into_iter()
@@ -92,6 +97,8 @@ impl Sessions {
             env: BTreeMap::new(),
             origin: None,
             teammate,
+            grants_bot,
+            parent_grants,
             effective_grants: None,
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
@@ -194,6 +201,19 @@ impl Sessions {
         launch.home_lock |= caller
             .and_then(|c| self.entries.get(&c.id))
             .is_some_and(|e| e.meta.home_lock);
+        if let Some(caller) = caller {
+            if launch.grants_bot.is_none() {
+                launch.grants_bot = lineage_bot_id(self, &caller.id);
+            }
+            if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
+                match launch.parent_grants.as_mut() {
+                    Some(existing) => {
+                        nunchiro_safety::grants::attenuate_grants(existing, &caller_grants);
+                    }
+                    None => launch.parent_grants = Some(caller_grants),
+                }
+            }
+        }
         Ok(launch)
     }
     fn check_side_resume(&self, start: &StartSession) -> Result<(), String> {
@@ -1015,6 +1035,51 @@ pub(crate) fn core_user_home(var: Option<std::ffi::OsString>, fallback: &Path) -
         .filter(|p| p.is_absolute())
         .or_else(|| fallback.is_absolute().then(|| fallback.to_path_buf()))
 }
+/// Walks session lineage (`meta.teammate`, else `meta.parent` / `grants.parents`) to find the
+/// nearest governing bot id without claiming teammate-seat ownership.
+pub(super) fn lineage_bot_id(sessions: &Sessions, id: &str) -> Option<String> {
+    let mut cur = id;
+    let mut seen = Vec::new();
+    while seen.len() < 16 && !seen.contains(&cur) {
+        seen.push(cur);
+        if let Some(meta) = sessions.entry_meta(cur) {
+            if let Some(bid) = meta.teammate.as_deref() {
+                return Some(bid.to_string());
+            }
+            if let Some(parent) = meta.parent.as_deref() {
+                cur = parent;
+                continue;
+            }
+        }
+        if let Some(parent) = sessions.grants.parents.get(cur).map(String::as_str) {
+            cur = parent;
+            continue;
+        }
+        break;
+    }
+    None
+}
+
+/// Returns the governing ancestor's resolved `EffectiveGrants` for monotonic child attenuation.
+pub(super) fn parent_effective_grants(
+    sessions: &Sessions,
+    id: &str,
+) -> Option<crate::api::EffectiveGrants> {
+    let meta = sessions.resolve_lineage_meta(id)?;
+    if let Some(grants) = &meta.effective_grants {
+        return Some(grants.clone());
+    }
+    if meta.no_mcp {
+        return Some(crate::api::EffectiveGrants {
+            mcp_servers: Vec::new(),
+            skills: Vec::new(),
+            native_mcp: crate::api::NativeMcp::Off,
+            home_connectors: false,
+        });
+    }
+    None
+}
+
 /// The bot a seat runs as: its own teammate, else the nearest one in its lineage (a resumed or child bot seat).
 fn effective_bot_id<'a>(launch: &'a Launch, lineage: &[&'a Session]) -> Option<&'a str> {
     launch

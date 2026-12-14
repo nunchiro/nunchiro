@@ -146,6 +146,11 @@ pub struct Launch {
     pub(super) seat_home_made: Option<String>,
     /// Teammate (bot) id when this launch opens or resumes a bot seat, used to resolve Named Bot Profile bindings.
     pub(crate) teammate: Option<String>,
+    /// Effective bot id resolved from session lineage (child/side-chat/resumed child of a bot) for
+    /// grants policy without granting teammate-seat ownership.
+    pub(super) grants_bot: Option<String>,
+    /// Parent seat's resolved effective grants for monotonic child attenuation.
+    pub(super) parent_grants: Option<crate::api::EffectiveGrants>,
     /// Resolved read-only launch grants computed by `nunchiro_safety::grants::resolve_launch_grants`.
     pub(crate) effective_grants: Option<crate::api::EffectiveGrants>,
     /// Per-seat isolated `CODEX_HOME` for non-Home Codex seats requiring `native_mcp == Off`.
@@ -576,10 +581,7 @@ impl Launch {
         } else if self.permission.is_empty() && (self.owner || self.machine.is_some()) {
             self.apply_permission(limits)?;
         }
-        if self.start.kind == AgentKind::Acp
-            && self.home_lock
-            && grants.native_mcp == crate::api::NativeMcp::Off
-        {
+        if self.start.kind == AgentKind::Acp && grants.native_mcp == crate::api::NativeMcp::Off {
             for arg in acp_proved_args {
                 if !self.permission.contains(&arg) {
                     self.permission.push(arg);
@@ -588,7 +590,7 @@ impl Launch {
         }
         self.settle_no_mcp(limits, &grants)
     }
-    fn resolve_launch_grants(
+    pub(super) fn resolve_launch_grants(
         &mut self,
     ) -> Result<(crate::api::EffectiveGrants, Vec<String>), String> {
         let legacy_off = self
@@ -597,7 +599,8 @@ impl Launch {
             .get(crate::home_lock::CONNECTORS_OFF_KEY)
             .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
-        let (bot_private, bot_grants, skills) = match self.teammate.as_deref() {
+        let effective_bot = self.teammate.as_deref().or(self.grants_bot.as_deref());
+        let (bot_private, bot_grants, skills) = match effective_bot {
             Some(bid) => {
                 let reach = crate::team::reach::load(&self.home, bid)?;
                 let grants = crate::team::grants::load(&self.home, bid)?.unwrap_or_default();
@@ -615,27 +618,32 @@ impl Launch {
                 Vec::new(),
             )
         } else {
-            (
-                crate::extensions::sealed_non_home_only_names(&self.home),
-                crate::extensions::own_server_names_for(&self.home, &self.project),
-            )
+            let project = fs::canonicalize(&self.project).unwrap_or_else(|_| self.project.clone());
+            let scoped = crate::extensions::own_server_names_for(&self.home, &project);
+            (scoped.clone(), scoped)
         };
-        let (acp_variant, acp_isolation_proved, acp_proved_args) =
-            if self.start.kind == AgentKind::Acp {
-                let name = self.start.args.first().map(String::as_str).unwrap_or("");
-                let variant = crate::acp::isolation::identify_variant(&self.home, name);
-                let proved = crate::acp::isolation::proved_isolation_args(&self.home, &variant.key);
-                if proved.is_none() && self.home_lock && !name.is_empty() {
-                    let _ = crate::acp::isolation::probe_and_record(&self.home, name);
-                }
-                (variant.label, proved.is_some(), proved.unwrap_or_default())
-            } else {
-                (String::new(), false, Vec::new())
-            };
+        let (acp_variant, acp_isolation_proved, acp_proved_args) = if self.start.kind
+            == AgentKind::Acp
+        {
+            let name = self.start.args.first().map(String::as_str).unwrap_or("");
+            let variant = crate::acp::isolation::identify_variant(&self.home, name);
+            let mut proved = crate::acp::isolation::proved_isolation_args(&self.home, &variant.key);
+            if proved.is_none()
+                && self.home_lock
+                && !name.is_empty()
+                && let Ok(rec) = crate::acp::isolation::probe_and_record(&self.home, name)
+                && rec.proved_mcp_off
+            {
+                proved = Some(rec.proved_args);
+            }
+            (variant.label, proved.is_some(), proved.unwrap_or_default())
+        } else {
+            (String::new(), false, Vec::new())
+        };
         let input = nunchiro_safety::grants::LaunchGrantsInput {
             kind: self.start.kind,
             home_lock: self.home_lock,
-            is_bot: self.teammate.is_some(),
+            is_bot: effective_bot.is_some(),
             bot_private,
             bot_mcp: bot_grants.mcp,
             bot_native_mcp: bot_grants.native_mcp,
@@ -648,6 +656,7 @@ impl Launch {
             request_no_mcp: self.no_mcp || (side && !self.home_lock),
             acp_variant,
             acp_isolation_proved,
+            parent_grants: self.parent_grants.clone(),
         };
         let resolved =
             nunchiro_safety::grants::resolve_launch_grants(&input).map_err(|e| e.to_string())?;
@@ -765,20 +774,17 @@ impl Launch {
         if self.start.kind == AgentKind::Codex {
             // Codex opens its SQLite state, installation id and lock folders read-write at its home root, which the
             // lock keeps closed for the shared home: the seat runs on its own copy of the sign-in and config.
-            // When `native_mcp == Off`, `[mcp_servers]` is stripped from the per-seat copy (never touching ~/.codex).
+            // A locked Home Codex seat ALWAYS loses the owner's own Codex MCP servers; only granted sealed servers
+            // are mounted via explicit `-c mcp_servers.*` flags (never touching ~/.codex).
             let key = self.codex_seat_key.as_deref().unwrap_or(&self.id);
             let made = crate::sandbox::daily::seat_codex_home(&self.home, key)
                 .is_some_and(|dir| fs::symlink_metadata(dir).is_err());
             let source = self.codex_source_home(account_dir);
-            let strip_mcp = self
-                .effective_grants
-                .as_ref()
-                .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off);
             let made_home = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
                 &self.home,
                 key,
                 source.as_deref(),
-                strip_mcp,
+                true,
             );
             crate::sandbox::daily::empty_seat_trash(&self.home, key); // off the registry lock
             spec.codex_home = Some(made_home.map_err(home_refusal)?);
@@ -989,10 +995,16 @@ impl Launch {
     ) -> Result<(), String> {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let asked_mode = self.no_mcp;
-        let non_home_off = !self.home_lock
-            && (self.no_mcp || side || grants.native_mcp == crate::api::NativeMcp::Off);
-        self.no_mcp = non_home_off;
-        if non_home_off {
+        let explicit_no_mcp = !self.home_lock
+            && (self.no_mcp || side)
+            && (self.start.kind != AgentKind::Acp
+                || grants.native_mcp == crate::api::NativeMcp::Off);
+        let isolate_native =
+            explicit_no_mcp || (!self.home_lock && grants.native_mcp == crate::api::NativeMcp::Off);
+        // Preserve `Session::no_mcp` strictly for explicit NO_MCP_ARG / non-Home side chat so
+        // bots with `native_mcp: off` + explicit sealed grants keep their grants across restarts.
+        self.no_mcp = explicit_no_mcp;
+        if isolate_native {
             match self.start.kind {
                 AgentKind::Claude => {
                     if !self.permission.iter().any(|a| a == "--strict-mcp-config") {
@@ -1046,14 +1058,7 @@ impl Launch {
         self.apply_locked_fallback(limits)
     }
     pub(super) fn codex_source_home(&self, account_dir: Option<&Path>) -> Option<PathBuf> {
-        #[cfg(test)]
-        if account_dir.is_none()
-            && let Some(test_home) =
-                crate::agent_permission::CODEX_HOME_IN_TEST.with_borrow(Clone::clone)
-        {
-            return Some(test_home);
-        }
-        crate::accounts::config_home(AgentKind::Codex, account_dir)
+        codex_source_home_for(account_dir)
     }
     pub(super) fn prepare_isolated_codex_home(&mut self) -> Result<(), String> {
         if self.effective_codex_home().is_some() {
@@ -1234,6 +1239,65 @@ impl Drop for Launch {
         }
     }
 }
+pub(super) fn codex_source_home_for(account_dir: Option<&Path>) -> Option<PathBuf> {
+    #[cfg(test)]
+    if account_dir.is_none()
+        && let Some(test_home) =
+            crate::agent_permission::CODEX_HOME_IN_TEST.with_borrow(Clone::clone)
+    {
+        return Some(test_home);
+    }
+    crate::accounts::config_home(AgentKind::Codex, account_dir)
+}
+
+/// Resolves whether a non-Home Codex restart requires a per-seat isolated `CODEX_HOME`
+/// (`no_mcp` or live `effective_grants.native_mcp == Off`).
+pub(super) fn codex_restart_needs_isolation(
+    home: &Path,
+    settings: &Settings,
+    project: &Path,
+    no_mcp: bool,
+    effective_bot: Option<&str>,
+    parent_grants: Option<&crate::api::EffectiveGrants>,
+) -> Result<bool, String> {
+    if no_mcp {
+        return Ok(true);
+    }
+    let legacy_off = settings
+        .features
+        .get(crate::home_lock::CONNECTORS_OFF_KEY)
+        .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
+    let (bot_private, bot_grants) = match effective_bot {
+        Some(bid) => {
+            let reach = crate::team::reach::load(home, bid)?;
+            let grants = crate::team::grants::load(home, bid)?.unwrap_or_default();
+            (reach.map(|r| r.private), grants)
+        }
+        None => (None, Default::default()),
+    };
+    let input = nunchiro_safety::grants::LaunchGrantsInput {
+        kind: AgentKind::Codex,
+        home_lock: false,
+        is_bot: effective_bot.is_some(),
+        bot_private,
+        bot_mcp: bot_grants.mcp,
+        bot_native_mcp: bot_grants.native_mcp,
+        bot_home_connectors: bot_grants.home_connectors,
+        sealed_servers: Vec::new(),
+        project_servers: crate::extensions::own_server_names_for(home, project),
+        session_preset_servers: Vec::new(),
+        skills: Vec::new(),
+        legacy_home_connectors_off: legacy_off,
+        request_no_mcp: false,
+        acp_variant: String::new(),
+        acp_isolation_proved: false,
+        parent_grants: parent_grants.cloned(),
+    };
+    let resolved =
+        nunchiro_safety::grants::resolve_launch_grants(&input).map_err(|e| e.to_string())?;
+    Ok(resolved.effective.native_mcp == crate::api::NativeMcp::Off)
+}
+
 /// Ticket 595: what `agent start --env` may set, as an allow list (ticket 573's deny list missed any name nobody thought
 /// of, such as `SSL_CERT_FILE` or `PERL5OPT`). The 11-14 survey found no guide, skill, spec or loop script passing any
 /// name; the list is the task context a lead hands a worker (`TASK_*`, `LANE_*`) and the log, colour, CI and locale
@@ -1512,7 +1576,8 @@ pub(super) fn persist_daily_grants(home: &Path, id: &str, granted: &[PathBuf]) {
 }
 
 /// MCP server names denied on a locked Home seat: Claude's own servers, non-mail/calendar
-/// connectors, and every sealed own server not explicitly allowed in `grants.mcp_servers`.
+/// connectors (plus Mail/Calendar themselves when `!grants.home_connectors`), and every sealed
+/// own server not explicitly allowed in `grants.mcp_servers`.
 fn home_deny_servers_for_grants(home: &Path, grants: &crate::api::EffectiveGrants) -> Vec<String> {
     let user_home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -1528,7 +1593,15 @@ fn home_deny_servers_for_grants(home: &Path, grants: &crate::api::EffectiveGrant
         .map(|s| s.name)
         .chain(sealed)
         .collect();
-    crate::home_lock::deny_servers(user, crate::extensions::claude_connectors(&user_home))
+    let mut denied =
+        crate::home_lock::deny_servers(user, crate::extensions::claude_connectors(&user_home));
+    if !grants.home_connectors {
+        denied.push(crate::home_lock::MAIL.to_string());
+        denied.push(crate::home_lock::CALENDAR.to_string());
+        denied.sort();
+        denied.dedup();
+    }
+    denied
 }
 
 /// True when `args` carry permission-widening flags above `Auto` (matching `machines::admission::mode_from_start`),

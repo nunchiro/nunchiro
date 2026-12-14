@@ -700,7 +700,20 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         });
     meta.codex_home = daily_sandbox
         .as_ref()
-        .and_then(|spec| spec.codex_home.clone());
+        .and_then(|spec| spec.codex_home.clone())
+        .or_else(|| {
+            (meta.kind == AgentKind::Codex
+                && (meta.no_mcp
+                    || meta
+                        .effective_grants
+                        .as_ref()
+                        .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off)))
+            .then(|| {
+                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                crate::sandbox::daily::seat_codex_home(home, key)
+            })
+            .flatten()
+        });
     Entry {
         meta,
         pty: None,

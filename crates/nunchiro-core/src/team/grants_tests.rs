@@ -146,3 +146,90 @@ fn migrate_home_connectors_off_is_one_time_idempotent_and_preserves_existing_gra
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn migrate_home_connectors_off_handles_false_absent_and_corrupt_reach_fail_closed() {
+    // 1) Absent home.connectors_off stamps marker immediately so later toggling to false never
+    //    retroactively grants home_connectors=true to mate.lead.
+    let home_absent = scratch("migrate-absent");
+    let team = Team::open(&home_absent);
+    let lead = team.make(home_bot("Lead", true), None, None).unwrap();
+    let empty_features = BTreeMap::new();
+    assert_eq!(
+        grants::migrate_home_connectors_off(&home_absent, &empty_features).unwrap(),
+        0
+    );
+    assert!(home_absent.join(".grants-migrated-v1").is_file());
+    let mut late_false = BTreeMap::new();
+    late_false.insert(crate::home_lock::CONNECTORS_OFF_KEY.into(), json!(false));
+    assert_eq!(
+        grants::migrate_home_connectors_off(&home_absent, &late_false).unwrap(),
+        0
+    );
+    assert_eq!(grants::load(&home_absent, &lead.id).unwrap(), None);
+    let _ = fs::remove_dir_all(&home_absent);
+
+    // 2) Initial home.connectors_off=false migrates private lead -> home_connectors=true,
+    //    and non-lead helper -> home_connectors=false, native_mcp=Off.
+    let home_false = scratch("migrate-false");
+    let team = Team::open(&home_false);
+    let priv_lead = team.make(home_bot("PrivLead", true), None, None).unwrap();
+    let helper = team.make(home_bot("Helper", false), None, None).unwrap();
+    reach::save(
+        &home_false,
+        &priv_lead.id,
+        crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        },
+    )
+    .unwrap();
+
+    let mut features = BTreeMap::new();
+    features.insert(crate::home_lock::CONNECTORS_OFF_KEY.into(), json!(false));
+    assert_eq!(
+        grants::migrate_home_connectors_off(&home_false, &features).unwrap(),
+        2
+    );
+    assert_eq!(
+        grants::load(&home_false, &priv_lead.id).unwrap(),
+        Some(grants::BotGrants {
+            mcp: vec![],
+            home_connectors: true,
+            native_mcp: Some(NativeMcp::Inherit),
+        })
+    );
+    assert_eq!(
+        grants::load(&home_false, &helper.id).unwrap(),
+        Some(grants::BotGrants {
+            mcp: vec![],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        })
+    );
+    let _ = fs::remove_dir_all(&home_false);
+
+    // 3) Corrupt reach.json on a lead fails closed to home_connectors=false, native_mcp=Off.
+    let home_corrupt = scratch("migrate-corrupt-reach");
+    let team = Team::open(&home_corrupt);
+    let corrupt_lead = team
+        .make(home_bot("CorruptLead", true), None, None)
+        .unwrap();
+    let corrupt_path = reach::path(&home_corrupt, &corrupt_lead.id).unwrap();
+    fs::create_dir_all(corrupt_path.parent().unwrap()).unwrap();
+    fs::write(&corrupt_path, "{not-valid-json").unwrap();
+    assert_eq!(
+        grants::migrate_home_connectors_off(&home_corrupt, &features).unwrap(),
+        1
+    );
+    assert_eq!(
+        grants::load(&home_corrupt, &corrupt_lead.id).unwrap(),
+        Some(grants::BotGrants {
+            mcp: vec![],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        })
+    );
+    let _ = fs::remove_dir_all(&home_corrupt);
+}

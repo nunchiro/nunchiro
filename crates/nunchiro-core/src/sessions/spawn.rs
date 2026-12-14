@@ -140,7 +140,13 @@ impl Sessions {
         effective_grants: Option<&crate::api::EffectiveGrants>,
     ) -> Result<Vec<std::ffi::OsString>, String> {
         if let Some(grants) = effective_grants {
-            return codex_ext_flags_for_grants(&self.home, &self.settings, grants);
+            return codex_ext_flags_for_grants(
+                &self.home,
+                &self.settings,
+                locked,
+                config_dir,
+                grants,
+            );
         }
         let connectors_off = no_mcp
             || self
@@ -520,7 +526,9 @@ impl Sessions {
             } else if start.args.is_empty()
                 && approved.is_empty()
                 && codex_hooks_clear.unwrap_or_else(|| {
-                    let seat = daily_sandbox.and_then(|spec| spec.codex_home.as_deref());
+                    let seat = daily_sandbox
+                        .and_then(|spec| spec.codex_home.as_deref())
+                        .or(isolated_codex_home);
                     codex_hooks_exclusive(cwd, project, config_dir.as_deref(), seat)
                 })
             {
@@ -1478,7 +1486,7 @@ pub(super) fn set_seat_codex_home(
     set_seat_codex_home_opt(cmd, daily_sandbox, None);
 }
 
-fn set_seat_codex_home_opt(
+pub(super) fn set_seat_codex_home_opt(
     cmd: &mut CommandBuilder,
     daily_sandbox: Option<&crate::sandbox::DailyLock>,
     isolated_codex_home: Option<&Path>,
@@ -1518,6 +1526,8 @@ fn claude_ext_flags_for_grants(
 fn codex_ext_flags_for_grants(
     home: &Path,
     settings: &Settings,
+    locked: bool,
+    config_dir: Option<&Path>,
     grants: &crate::api::EffectiveGrants,
 ) -> Result<Vec<std::ffi::OsString>, String> {
     let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
@@ -1525,6 +1535,14 @@ fn codex_ext_flags_for_grants(
     if crate::extensions::default_on(&on) && settings.orchestration.enabled {
         out.push("-c".into());
         out.push(skill::CODEX_INSTRUCTION.into());
+    }
+    if locked || grants.native_mcp == crate::api::NativeMcp::Off {
+        for name in crate::agent_permission::codex_user_mcp_names(config_dir) {
+            if !grants.mcp_servers.iter().any(|allowed| allowed == &name) {
+                out.push("-c".into());
+                out.push(format!("mcp_servers.{name}.enabled=false").into());
+            }
+        }
     }
     out.extend(crate::extensions::codex_mcp_flags_by_names(
         home,
@@ -1549,7 +1567,10 @@ fn install_home_lock_hook(
     if mcp_off {
         flags.push(' ');
         flags.push_str(crate::home_lock::NO_MCP_FLAG);
-    } else if effective_grants.is_some_and(|g| !g.home_connectors) {
+    } else if effective_grants.is_none_or(|g| g.home_connectors) {
+        flags.push(' ');
+        flags.push_str(crate::home_lock::ALLOW_HOME_CONNECTORS_FLAG);
+    } else {
         flags.push(' ');
         flags.push_str(crate::home_lock::NO_HOME_CONNECTORS_FLAG);
     }

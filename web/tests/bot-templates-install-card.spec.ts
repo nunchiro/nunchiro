@@ -68,6 +68,9 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   await expect(sheet.locator('[data-install-origin="builtin"]')).toBeVisible();
   await expect(sheet.locator('[data-install-seat="chief"]')).toBeVisible();
   await expect(sheet.locator('[data-install-details]')).toBeVisible();
+  await sheet.locator('[data-install-details] summary').click();
+  await expect(sheet.locator('[data-install-detail="grants"]')).toBeVisible();
+  await expect(sheet.locator('[data-install-grant="home_connectors"]')).toContainText('Mail / Calendar');
   await expect(sheet.locator('[data-part="bot"] input[type="checkbox"]')).toBeChecked();
   await expect(sheet.locator('[data-part="skill:brief-style"] input[type="checkbox"]')).toBeChecked();
   const sheetRoutine = sheet.locator('[data-part="routine:0"]');
@@ -92,6 +95,8 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   await expect(card.locator('[data-install-origin="builtin"]')).toBeVisible();
   await expect(card.locator('[data-install-seat="chief"]')).toBeVisible();
   await card.locator('[data-install-details] summary').click();
+  await expect(card.locator('[data-install-detail="grants"]')).toBeVisible();
+  await expect(card.locator('[data-install-grant="home_connectors"]')).toContainText('Mail / Calendar');
   await expect(card.locator('[data-install-detail="soul"]')).toContainText('crisp morning briefing');
   await expect(card.locator('[data-part="bot"] input[type="checkbox"]')).toBeChecked();
   await expect(card.locator('[data-part="skill:brief-style"] input[type="checkbox"]')).toBeChecked();

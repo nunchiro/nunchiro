@@ -127,15 +127,22 @@ fn home_only_never_mounts_in_unlocked_flags_and_mounts_via_home_only_flags() {
     assert!(!home_flags[0].contains("shared_docs"));
     assert!(!home_flags[0].contains("repo_tools"));
 
-    // Sealed name helpers partition home_only vs global/project servers cleanly.
+    // Sealed name helpers partition home_only vs global/project servers cleanly (respecting SealScope::Project).
     let all_names = sealed_names(&home);
     assert!(all_names.contains(&"personal_cal".to_string()));
     assert!(all_names.contains(&"shared_docs".to_string()));
     assert!(all_names.contains(&"repo_tools".to_string()));
-    let non_home = sealed_non_home_only_names(&home);
-    assert!(!non_home.contains(&"personal_cal".to_string()));
-    assert!(non_home.contains(&"shared_docs".to_string()));
-    assert!(non_home.contains(&"repo_tools".to_string()));
+    let canonical_project = std::fs::canonicalize(&project).unwrap();
+    let proj_scoped = own_server_names_for(&home, &canonical_project);
+    assert!(!proj_scoped.contains(&"personal_cal".to_string()));
+    assert!(proj_scoped.contains(&"shared_docs".to_string()));
+    assert!(proj_scoped.contains(&"repo_tools".to_string()));
+    let other_proj = home.join("other-repo");
+    std::fs::create_dir_all(&other_proj).unwrap();
+    let other_scoped = own_server_names_for(&home, &std::fs::canonicalize(&other_proj).unwrap());
+    assert!(!other_scoped.contains(&"personal_cal".to_string()));
+    assert!(other_scoped.contains(&"shared_docs".to_string()));
+    assert!(!other_scoped.contains(&"repo_tools".to_string()));
 
     // Verification helper succeeds only for verified home_only servers and never creates a key file.
     assert!(is_verified_home_only_server(&home, "personal_cal"));

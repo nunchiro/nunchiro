@@ -25,8 +25,8 @@ pub use crate::outward::{CALENDAR, MAIL};
 #[cfg(test)]
 use nunchiro_safety::home_lock::GATED;
 pub use nunchiro_safety::home_lock::{
-    ASK_SHELL, Decision, Mode, NO_CARD, NO_HOME_CONNECTORS_FLAG, NO_MCP_FLAG, name, named,
-    nunchiro_line, skill_get_line, stage_line,
+    ALLOW_HOME_CONNECTORS_FLAG, ASK_SHELL, Decision, Mode, NO_CARD, NO_HOME_CONNECTORS_FLAG,
+    NO_MCP_FLAG, name, named, nunchiro_line, skill_get_line, stage_line,
 };
 #[allow(unused_imports)]
 pub(crate) use nunchiro_safety::home_lock::{
@@ -295,12 +295,10 @@ pub fn decide_locked_for_seat(
 }
 
 fn bot_grants_home_server(home: &Path, bot_id: &str, server: &str) -> bool {
-    if crate::team::reach::load(home, bot_id)
-        .ok()
-        .flatten()
-        .is_some_and(|r| !r.private)
-    {
-        return false;
+    match crate::team::reach::load(home, bot_id) {
+        Ok(Some(r)) if !r.private => return false,
+        Err(_) => return false,
+        Ok(Some(_)) | Ok(None) => {}
     }
     crate::team::grants::load(home, bot_id)
         .ok()

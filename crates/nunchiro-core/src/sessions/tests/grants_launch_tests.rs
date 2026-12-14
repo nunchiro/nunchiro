@@ -253,9 +253,18 @@ fn locked_home_bot_connectors_and_home_only_servers_are_opt_in_only() {
             .permission
             .contains(&"--strict-mcp-config".to_string())
     );
+    assert!(
+        l_quiet
+            .permission
+            .iter()
+            .any(|a| a.contains("mcp__claude_ai_Gmail__*")
+                && a.contains("mcp__claude_ai_Google_Calendar__*")),
+        "layer-1 deny list must deny Mail/Calendar when !home_connectors: {:?}",
+        l_quiet.permission
+    );
 
-    let l_opt = launch_for(&core, &opted_private);
-    let g_opt = l_opt.effective_grants.as_ref().unwrap();
+    let mut l_opt = launch_for(&core, &opted_private);
+    let g_opt = l_opt.effective_grants.clone().unwrap();
     assert!(g_opt.home_connectors);
     assert_eq!(g_opt.native_mcp, NativeMcp::Inherit);
     assert_eq!(g_opt.mcp_servers, vec!["vault-home"]);
@@ -264,9 +273,18 @@ fn locked_home_bot_connectors_and_home_only_servers_are_opt_in_only() {
             .permission
             .contains(&"--strict-mcp-config".to_string())
     );
+    assert!(
+        !l_opt
+            .permission
+            .iter()
+            .any(|a| a.contains("mcp__claude_ai_Gmail__*")),
+        "opted-in home_connectors must not wildcard-deny Gmail: {:?}",
+        l_opt.permission
+    );
 
     // Starting the seat exposes read-only `effective_grants` on the Session snapshot.
     let started = core.start(&l_opt).unwrap();
+    l_opt.committed = true;
     let crate::api::Reply::Snapshot { sessions, .. } =
         core.snapshot(&crate::queue::view::Device::MAC).unwrap()
     else {
@@ -276,8 +294,712 @@ fn locked_home_bot_connectors_and_home_only_servers_are_opt_in_only() {
         .into_iter()
         .find(|s| s.id == started.id)
         .expect("started session in snapshot");
-    assert_eq!(snap.effective_grants.as_ref(), Some(g_opt));
+    assert_eq!(snap.effective_grants.as_ref(), Some(&g_opt));
     core.close(&started.id, true, false).unwrap();
+}
+
+#[test]
+fn locked_home_codex_seat_always_strips_owner_mcp_and_mounts_only_granted_sealed_servers() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch("home-codex-strip-owner-mcp");
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+    let acct = home.join("accounts/codex/acct-1");
+    fs::create_dir_all(&acct).unwrap();
+    fs::write(acct.join("auth.json"), "{\"tokens\":\"account\"}").unwrap();
+    fs::write(
+        acct.join("config.toml"),
+        "model = \"gpt-5\"\n\n[mcp_servers.user_db]\ncommand = \"/usr/bin/env\"\n",
+    )
+    .unwrap();
+    crate::accounts::enroll(
+        &home,
+        crate::accounts::Agent::Codex,
+        "acct-1",
+        "work",
+        crate::accounts::SignedIn::Yes,
+    )
+    .unwrap();
+    seed_sealed_home_only_server(&home, "home_notes");
+    seed_sealed_home_only_server(&home, "other_home");
+
+    let fake = home.join("bin/codex");
+    fs::create_dir_all(fake.parent().unwrap()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '%s\\n' \"$@\" > \"$CODEX_HOME/argv.tmp\" && mv \"$CODEX_HOME/argv.tmp\" \"$CODEX_HOME/argv.log\"\nprintf '\\342\\200\\272 \\n\\n  fake \\302\\267 ok\\n'\nwhile :; do sleep 1; done\n",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/codex-app-server"
+        )
+    );
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let check = crate::approval::command_check(
+        &home,
+        AgentKind::Codex,
+        fake.display().to_string(),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    crate::approval::command_grant(&home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    let bot_id = add_home_bot(
+        &home,
+        "CodexOptIn",
+        true,
+        Some(&BotGrants {
+            mcp: vec!["home_notes".into()],
+            native_mcp: Some(NativeMcp::Inherit),
+            home_connectors: true,
+        }),
+    );
+
+    // 1) Non-bot Home Codex seat (effective_grants.native_mcp == Inherit): strips user_db, mounts sealed home_only.
+    let mut non_bot = core
+        .launch(StartSession {
+            kind: AgentKind::Codex,
+            project: seat.clone(),
+            account: Some("work".into()),
+            ..claude_start(&seat, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let nb_codex_home = non_bot
+        .daily_sandbox
+        .as_ref()
+        .and_then(|s| s.codex_home.clone())
+        .expect("locked Home Codex seat must have per-seat CODEX_HOME");
+    let nb_cfg = fs::read_to_string(nb_codex_home.join("config.toml")).unwrap();
+    assert!(
+        !nb_cfg.contains("user_db") && !nb_cfg.contains("mcp_servers"),
+        "non-bot locked Home Codex seat must strip owner [mcp_servers]: {nb_cfg}"
+    );
+    let nb_started = core.start(&non_bot).unwrap();
+    non_bot.committed = true;
+    let nb_argv = wait_argv(&nb_codex_home);
+    assert!(
+        nb_argv
+            .iter()
+            .any(|a| a.starts_with("mcp_servers.home_notes.command=")),
+        "expected home_notes mounted: {nb_argv:?}"
+    );
+    assert!(
+        !nb_argv.iter().any(|a| a.contains("user_db")),
+        "owner user_db must not be mounted: {nb_argv:?}"
+    );
+    core.close(&nb_started.id, true, false).unwrap();
+
+    // 2) Private Home bot with native_mcp=Inherit + grant=[home_notes]: strips user_db, mounts ONLY home_notes (not other_home).
+    let mut bot_launch = core
+        .launch(StartSession {
+            kind: AgentKind::Codex,
+            project: seat.clone(),
+            account: Some("work".into()),
+            ..claude_start(&seat, &[])
+        })
+        .owner_start();
+    bot_launch.teammate = Some(bot_id);
+    let mut bot_launch = bot_launch.prepare().unwrap();
+    let bot_codex_home = bot_launch
+        .daily_sandbox
+        .as_ref()
+        .and_then(|s| s.codex_home.clone())
+        .unwrap();
+    let bot_cfg = fs::read_to_string(bot_codex_home.join("config.toml")).unwrap();
+    assert!(
+        !bot_cfg.contains("user_db") && !bot_cfg.contains("mcp_servers"),
+        "bot locked Home Codex seat must strip owner [mcp_servers]: {bot_cfg}"
+    );
+    let bot_started = core.start(&bot_launch).unwrap();
+    bot_launch.committed = true;
+    let bot_argv = wait_argv(&bot_codex_home);
+    assert!(
+        bot_argv
+            .iter()
+            .any(|a| a.starts_with("mcp_servers.home_notes.command=")),
+        "expected granted home_notes mounted: {bot_argv:?}"
+    );
+    assert!(
+        !bot_argv.iter().any(|a| a.contains("other_home")),
+        "ungranted sealed server other_home must not be mounted: {bot_argv:?}"
+    );
+    core.close(&bot_started.id, true, false).unwrap();
+}
+
+fn wait_argv(seat_home: &Path) -> Vec<String> {
+    let log = seat_home.join("argv.log");
+    for _ in 0..400 {
+        if let Ok(text) = fs::read_to_string(&log) {
+            return text.lines().map(String::from).collect();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("fake codex never wrote argv.log in {}", seat_home.display());
+}
+
+#[test]
+fn child_of_home_bot_cannot_bypass_per_bot_opt_in_or_widen_parent_grants() {
+    let home = scratch("home-bot-child-attenuation");
+    approve_fake_claude(&home, &[]);
+    seed_sealed_home_only_server(&home, "vault-home");
+    seed_sealed_home_only_server(&home, "extra-home");
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+
+    // 1) Private Home bot with NO grants.json -> home_connectors=false, native_mcp=Off, 0 servers.
+    let quiet_bot = add_home_bot(&home, "QuietBot", true, None);
+    let mut core = Sessions::open(&home).unwrap();
+    let mut parent_launch = core
+        .launch(StartSession {
+            kind: AgentKind::Claude,
+            project: seat.clone(),
+            args: vec![],
+            ..claude_start(&seat, &[])
+        })
+        .owner_start();
+    parent_launch.teammate = Some(quiet_bot.clone());
+    let mut parent_launch = parent_launch.prepare().unwrap();
+    let parent_session = core.start(&parent_launch).unwrap();
+    parent_launch.committed = true;
+
+    let caller = crate::grants::Caller {
+        id: parent_session.id.clone(),
+        project: seat.clone(),
+    };
+    let child_launch = core
+        .launch_as(
+            Some(&caller),
+            StartSession {
+                kind: AgentKind::Claude,
+                project: seat.clone(),
+                args: vec![],
+                ..claude_start(&seat, &[])
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let cg = child_launch.effective_grants.as_ref().unwrap();
+    assert!(
+        !cg.home_connectors,
+        "child of private Home bot with no grants.json must stay home_connectors=false: {cg:?}"
+    );
+    assert_eq!(cg.native_mcp, NativeMcp::Off);
+    assert!(
+        cg.mcp_servers.is_empty(),
+        "child of private Home bot with no grants.json must mount 0 home_only servers: {cg:?}"
+    );
+
+    // 2) Even if grants.json is later widened on disk while parent is still running with tighter
+    // effective_grants, monotonic attenuation caps the child at its parent's effective_grants.
+    save_grants(
+        &home,
+        &quiet_bot,
+        &BotGrants {
+            mcp: vec!["vault-home".into(), "extra-home".into()],
+            home_connectors: true,
+            native_mcp: Some(NativeMcp::Inherit),
+        },
+    )
+    .unwrap();
+    let child_after_widen = core
+        .launch_as(
+            Some(&caller),
+            StartSession {
+                kind: AgentKind::Claude,
+                project: seat.clone(),
+                args: vec![],
+                ..claude_start(&seat, &[])
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let cg2 = child_after_widen.effective_grants.as_ref().unwrap();
+    assert!(
+        !cg2.home_connectors && cg2.native_mcp == NativeMcp::Off && cg2.mcp_servers.is_empty(),
+        "child must be monotonically attenuated to parent's effective_grants: {cg2:?}"
+    );
+    core.close(&parent_session.id, true, false).unwrap();
+}
+
+#[test]
+fn codex_switch_model_reuses_isolated_home_passes_hook_verify_and_reresolves_grants() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch("codex-switch-isolated-reresolve");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let acct = home.join("accounts/codex/acct-1");
+    fs::create_dir_all(&acct).unwrap();
+    fs::write(acct.join("auth.json"), "{\"tokens\":\"account\"}").unwrap();
+    fs::write(
+        acct.join("config.toml"),
+        "model = \"gpt-5\"\n\n[mcp_servers.user_db]\ncommand = \"/usr/bin/env\"\n",
+    )
+    .unwrap();
+    crate::accounts::enroll(
+        &home,
+        crate::accounts::Agent::Codex,
+        "acct-1",
+        "work",
+        crate::accounts::SignedIn::Yes,
+    )
+    .unwrap();
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "bot_srv",
+        &["/usr/bin/true".into()],
+        Some(&project),
+        false,
+    )
+    .unwrap();
+
+    // Non-Home project bot with native_mcp=Off + bot_srv granted.
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "ProjBot".into(),
+                job: "work".into(),
+                kind: AgentKind::Codex,
+                model: None,
+                effort: None,
+                project: Some(project.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let bot_id = saved.into_iter().find(|t| t.name == "ProjBot").unwrap().id;
+    save_grants(
+        &home,
+        &bot_id,
+        &BotGrants {
+            mcp: vec!["bot_srv".into()],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        },
+    )
+    .unwrap();
+
+    let fake = home.join("bin/codex");
+    fs::create_dir_all(fake.parent().unwrap()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '%s\\n' \"$@\" > \"$CODEX_HOME/argv.tmp\" && mv \"$CODEX_HOME/argv.tmp\" \"$CODEX_HOME/argv.log\"\nprintf '\\342\\200\\272 \\n\\n  fake \\302\\267 ok\\n'\nwhile :; do sleep 1; done\n",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/codex-app-server"
+        )
+    );
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let check = crate::approval::command_check(
+        &home,
+        AgentKind::Codex,
+        fake.display().to_string(),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    crate::approval::command_grant(&home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(StartSession {
+            kind: AgentKind::Codex,
+            project: project.clone(),
+            account: Some("work".into()),
+            ..claude_start(&project, &[])
+        })
+        .owner_start();
+    launch.teammate = Some(bot_id.clone());
+    let mut launch = launch.prepare().unwrap();
+    let seat_home = launch
+        .effective_codex_home()
+        .expect("non-Home Codex seat with native_mcp=Off must have isolated CODEX_HOME")
+        .to_path_buf();
+    let started = core.start(&launch).unwrap();
+    launch.committed = true;
+    let first_argv = wait_argv(&seat_home);
+    assert!(
+        first_argv
+            .iter()
+            .any(|a| a.starts_with("mcp_servers.bot_srv.command=")),
+        "expected bot_srv mounted before switch: {first_argv:?}"
+    );
+    let conv_id = crate::store::new_id().unwrap();
+    core.entries
+        .get_mut(&started.id)
+        .unwrap()
+        .meta
+        .agent_session_id = Some(conv_id);
+    for _ in 0..200 {
+        let _ = core.observe();
+        let screen = core.entries[&started.id].observer.screen.text();
+        if crate::sessions::screen::composer(&screen, AgentKind::Codex).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Simulate a Codex rollout file written inside the seat's CODEX_HOME.
+    fs::create_dir_all(seat_home.join("sessions")).unwrap();
+    let rollout = seat_home.join("sessions/rollout.jsonl");
+    fs::write(&rollout, "{\"turn\":1}\n").unwrap();
+    let _ = fs::remove_file(seat_home.join("argv.log"));
+
+    // Revoke bot_srv from grants.json before switching models (and keep native_mcp=Off).
+    // Remove project-scoped server via removing grant & switching project scope off.
+    crate::extensions::mcp_remove(&home, "bot_srv").unwrap();
+    save_grants(
+        &home,
+        &bot_id,
+        &BotGrants {
+            mcp: vec![],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        },
+    )
+    .unwrap();
+
+    let registry = std::sync::Mutex::new(core);
+    let reply = super::super::switch_hooks::switch_model(
+        &registry,
+        crate::api::Request::SwitchModel {
+            id: started.id.clone(),
+            model: None,
+            effort: Some("high".into()),
+            fast: None,
+            ultracode: None,
+        },
+    )
+    .expect("switch_model on non-Home isolated Codex seat must succeed");
+    let crate::api::Reply::Started {
+        session: switched, ..
+    } = reply
+    else {
+        panic!("expected Started reply, got {reply:?}");
+    };
+    let mut core = registry.into_inner().unwrap();
+    let switched_home = core.entries[&switched.id]
+        .meta
+        .codex_home
+        .clone()
+        .expect("switched Codex seat must preserve codex_home");
+    assert_eq!(
+        switched_home, seat_home,
+        "switch_model must reuse existing isolated CODEX_HOME"
+    );
+    assert!(
+        rollout.exists(),
+        "conversation rollout in isolated CODEX_HOME must survive switch_model"
+    );
+    let cfg = fs::read_to_string(switched_home.join("config.toml")).unwrap();
+    assert!(
+        !cfg.contains("user_db") && !cfg.contains("mcp_servers"),
+        "refreshed isolated CODEX_HOME must strip owner [mcp_servers]: {cfg}"
+    );
+    let switched_grants = switched
+        .effective_grants
+        .as_ref()
+        .expect("switched session has effective_grants");
+    assert!(
+        switched_grants.mcp_servers.is_empty(),
+        "revoked MCP grant must not survive switch_model: {switched_grants:?}"
+    );
+    let second_argv = wait_argv(&switched_home);
+    assert!(
+        !second_argv.iter().any(|a| a.contains("bot_srv")),
+        "revoked bot_srv must not be passed in switched argv: {second_argv:?}"
+    );
+    core.close(&switched.id, true, false).unwrap();
+}
+
+#[test]
+fn cross_project_seal_scope_no_mcp_arg_and_private_source_bypasses_closed() {
+    let home = scratch("m4-scope-nomcp-private");
+    let proj_a = home.join("proj-a");
+    let proj_b = home.join("proj-b");
+    let user = home.join("user-home");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    fs::create_dir_all(&user).unwrap();
+    let proj_a = fs::canonicalize(&proj_a).unwrap();
+    let proj_b = fs::canonicalize(&proj_b).unwrap();
+    approve_fake_claude(&home, &[]);
+
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "proj_a_tool",
+        &["/usr/bin/true".into()],
+        Some(&proj_a),
+        false,
+    )
+    .unwrap();
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "proj_b_secret",
+        &["/usr/bin/true".into()],
+        Some(&proj_b),
+        false,
+    )
+    .unwrap();
+
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "BotA".into(),
+                job: "work".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj_a.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let bot_a = saved.into_iter().find(|t| t.name == "BotA").unwrap().id;
+    save_grants(
+        &home,
+        &bot_a,
+        &BotGrants {
+            mcp: vec!["proj_a_tool".into(), "proj_b_secret".into()],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        },
+    )
+    .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&user);
+    core.settings
+        .features
+        .insert(crate::caps::REACH_KEY.into(), serde_json::json!("on"));
+
+    // 1) Cross-project SealScope::Project(proj_b) must NOT mount in proj_a!
+    let mut l_proj = core.launch(claude_start(&proj_a, &[])).owner_start();
+    l_proj.teammate = Some(bot_a.clone());
+    let l_proj = l_proj.prepare().unwrap();
+    let g_proj = l_proj.effective_grants.as_ref().unwrap();
+    assert_eq!(
+        g_proj.mcp_servers,
+        vec!["proj_a_tool".to_string()],
+        "SealScope::Project(proj_b) must be denied in proj_a: {g_proj:?}"
+    );
+    // 2) private_source detects private effective_grants.mcp_servers even when native_mcp == Off!
+    let (src, is_priv) = core.start_private(&l_proj, false);
+    assert!(
+        is_priv && src.as_deref().is_some_and(|s| s.contains("proj_a_tool")),
+        "private_source must detect private effective_grants.mcp_servers: src={src:?} is_priv={is_priv}"
+    );
+
+    // 3) Explicit NO_MCP_ARG MUST mount 0 MCP servers even on a bot seat with grants.json!
+    let mut l_nomcp = core
+        .launch(claude_start(&proj_a, &[crate::api::NO_MCP_ARG]))
+        .owner_start();
+    l_nomcp.teammate = Some(bot_a.clone());
+    let l_nomcp = l_nomcp.prepare().unwrap();
+    let g_nomcp = l_nomcp.effective_grants.as_ref().unwrap();
+    assert!(
+        g_nomcp.mcp_servers.is_empty(),
+        "NO_MCP_ARG must mount 0 MCP servers even on a bot seat: {g_nomcp:?}"
+    );
+
+    // 4) Codex seat with <cwd>/.codex/config.toml private server is STILL private even in Home
+    // with native_mcp == Off and empty mcp_servers!
+    let seat_dir = crate::team::Team::open(&home).home();
+    fs::create_dir_all(seat_dir.join(".codex")).unwrap();
+    fs::write(
+        seat_dir.join(".codex/config.toml"),
+        "[mcp_servers.private_crm]\ncommand = \"/usr/bin/true\"\n",
+    )
+    .unwrap();
+    let mut l_codex = core.launch(StartSession {
+        kind: AgentKind::Codex,
+        project: seat_dir.clone(),
+        ..claude_start(&seat_dir, &[])
+    });
+    l_codex.cwd = seat_dir.clone();
+    l_codex.set_test_project(seat_dir.clone());
+    l_codex.effective_grants = Some(crate::api::EffectiveGrants {
+        mcp_servers: vec![],
+        skills: vec![],
+        native_mcp: NativeMcp::Off,
+        home_connectors: false,
+    });
+    let (codex_src, codex_priv) = core.start_private(&l_codex, true);
+    assert!(
+        codex_priv && codex_src.is_some(),
+        "private_source must still check <cwd>/.codex/config.toml when native_mcp == Off: {codex_src:?}"
+    );
+}
+
+#[test]
+fn agent_get_self_resolves_to_authenticated_caller_and_blocks_spoofing() {
+    let home = scratch("m5-agent-get-self");
+    approve_fake_claude(&home, &[]);
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+    let bot_a = add_home_bot(&home, "BotAlpha", true, None);
+    let bot_b = add_home_bot(&home, "BotBeta", true, None);
+
+    let mut core = Sessions::open(&home).unwrap();
+    let start_bot = |core: &mut Sessions, bid: &str| {
+        let mut l = core.launch(claude_start(&seat, &[])).owner_start();
+        l.teammate = Some(bid.to_string());
+        let mut l = l.prepare().unwrap();
+        let s = core.start(&l).unwrap();
+        l.committed = true;
+        s
+    };
+    let s_a = start_bot(&mut core, &bot_a);
+    let s_b = start_bot(&mut core, &bot_b);
+
+    let caller_a = crate::grants::Caller {
+        id: s_a.id.clone(),
+        project: seat.clone(),
+    };
+    // 1) AgentGet { id: "self" } resolves strictly to authenticated caller_a (even on a locked Home seat).
+    let reply = core
+        .handle_agent(
+            &caller_a,
+            crate::api::Request::AgentGet { id: "self".into() },
+        )
+        .expect("AgentGet id=self must succeed for authenticated seat caller");
+    let crate::api::Reply::Agent { session } = reply else {
+        panic!("expected Reply::Agent");
+    };
+    assert_eq!(session.id, s_a.id);
+    assert_eq!(session.teammate.as_deref(), Some(bot_a.as_str()));
+
+    // 2) Owner handle (no seat caller) fails closed on "self".
+    assert!(
+        core.handle(crate::api::Request::AgentGet { id: "self".into() })
+            .is_err(),
+        "owner handle must not resolve AgentGet id=self to any seat"
+    );
+
+    // 3) Locked caller_a still cannot read Bot B directly by id.
+    assert!(
+        core.handle_agent(
+            &caller_a,
+            crate::api::Request::AgentGet { id: s_b.id.clone() }
+        )
+        .is_err()
+    );
+
+    core.close(&s_a.id, true, false).unwrap();
+    core.close(&s_b.id, true, false).unwrap();
+}
+
+#[test]
+fn effective_grants_wire_json_always_emits_arrays_and_booleans() {
+    let val = serde_json::to_value(crate::api::EffectiveGrants::default()).unwrap();
+    assert_eq!(
+        val,
+        serde_json::json!({
+            "mcp_servers": [],
+            "skills": [],
+            "native_mcp": "inherit",
+            "home_connectors": false,
+        }),
+        "EffectiveGrants must always serialize arrays and booleans (never omit them)"
+    );
+}
+
+#[test]
+fn non_home_unproved_acp_reports_inherit_honestly_and_never_lies_to_reach() {
+    let home = scratch("m7-non-home-acp-honest");
+    let proj = home.join("proj");
+    let user = home.join("user-home");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&user).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    setup_fake_acp(&home, "unproved-acp");
+
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "AcpProjBot".into(),
+                job: "research".into(),
+                kind: AgentKind::Acp,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: Some("unproved-acp".into()),
+            },
+        )
+        .unwrap();
+    let bot_id = saved
+        .into_iter()
+        .find(|t| t.name == "AcpProjBot")
+        .unwrap()
+        .id;
+    save_grants(
+        &home,
+        &bot_id,
+        &BotGrants {
+            mcp: vec![],
+            home_connectors: false,
+            native_mcp: Some(NativeMcp::Off),
+        },
+    )
+    .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&user);
+    core.settings
+        .features
+        .insert(crate::caps::REACH_KEY.into(), serde_json::json!("on"));
+
+    let mut launch = core
+        .launch(StartSession {
+            kind: AgentKind::Acp,
+            project: proj.clone(),
+            args: vec!["unproved-acp".into()],
+            ..claude_start(&proj, &[])
+        })
+        .owner_start();
+    launch.teammate = Some(bot_id);
+    let launch = launch.prepare().unwrap();
+    let eg = launch.effective_grants.as_ref().unwrap();
+    assert_eq!(
+        eg.native_mcp,
+        NativeMcp::Inherit,
+        "unproved non-Home ACP must honestly report native_mcp=Inherit, not Off: {eg:?}"
+    );
+    let (src, is_priv) = core.start_private(&launch, false);
+    assert!(
+        is_priv && src.is_some(),
+        "unproved non-Home ACP must remain private in Reach: src={src:?}"
+    );
 }
 
 #[test]

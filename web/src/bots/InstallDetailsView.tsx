@@ -16,8 +16,11 @@ export function InstallDetailsView({
   const routines = details.routines ?? [];
   const triggers = details.triggers ?? [];
   const skills = details.skills ?? [];
+  const grants = details.grants;
+  const grantMcp = grants?.mcp ?? [];
+  const hasGrants = Boolean(grants?.home_connectors || grantMcp.length > 0 || grants?.native_mcp);
   const hasSoul = Boolean(details.soul && details.soul.length > 0);
-  if (!hasSoul && routines.length === 0 && triggers.length === 0 && skills.length === 0) {
+  if (!hasSoul && !hasGrants && routines.length === 0 && triggers.length === 0 && skills.length === 0) {
     return null;
   }
 
@@ -25,6 +28,32 @@ export function InstallDetailsView({
     <details className="tpl-inspect" data-install-details open={defaultOpen || undefined}>
       <summary>{t('templates.inspect')}</summary>
       <div className="tpl-inspect-body">
+        {hasGrants && grants && (
+          <div className="tpl-inspect-sec" data-install-detail="grants">
+            <span className="tpl-label">{t('templates.inspect.grants')}</span>
+            {grants.home_connectors && (
+              <div className="tpl-inspect-item" data-install-grant="home_connectors">
+                <b>{t('templates.inspect.grants.homeConnectors')}</b>
+              </div>
+            )}
+            {grantMcp.length > 0 && (
+              <div className="tpl-inspect-item" data-install-grant="mcp">
+                <b>{t('templates.inspect.grants.mcp')}</b>{' '}
+                <span>{grantMcp.map((name) => plain(name)).join(', ')}</span>
+              </div>
+            )}
+            {grants.native_mcp && (
+              <div className="tpl-inspect-item" data-install-grant="native_mcp">
+                <b>{t('templates.inspect.grants.nativeMcp')}</b>{' '}
+                <span>
+                  {grants.native_mcp === 'inherit'
+                    ? t('templates.inspect.grants.nativeInherit')
+                    : t('templates.inspect.grants.nativeOff')}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
         {hasSoul && (
           <div className="tpl-inspect-sec" data-install-detail="soul">
             <span className="tpl-label">{t('templates.inspect.soul')}</span>

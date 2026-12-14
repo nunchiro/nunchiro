@@ -80,18 +80,40 @@ fn the_lock_hook_fails_closed() {
                 .unwrap();
         }
     });
-    assert_eq!(decision(&hook(&home, Some("t"), &call(SEND))), "deny");
-    assert_eq!(decision(&hook(&home, Some("t"), &call(SEND))), "deny");
+    let allow_flag = &["--allow-home-connectors"];
+    assert_eq!(
+        decision(&hook_with(&home, Some("t"), &call(SEND), allow_flag)),
+        "deny"
+    );
+    assert_eq!(
+        decision(&hook_with(&home, Some("t"), &call(SEND), allow_flag)),
+        "deny"
+    );
     core.join().unwrap();
-    // Not on the list, a write tool, or another server: denied without asking the core. A read in Full access: allowed.
+    // Not on the list, a write tool, or another server: denied without asking the core.
     for tool in ["WebFetch", "mcp__claude_ai_Gmail__reply", "mcp__own__send"] {
-        assert_eq!(decision(&hook(&home, None, &call(tool))), "deny", "{tool}");
+        assert_eq!(
+            decision(&hook_with(&home, None, &call(tool), allow_flag)),
+            "deny",
+            "{tool}"
+        );
     }
+    // Fail-closed by default when `--allow-home-connectors` is absent: even a Gmail read is denied!
     assert_eq!(
         decision(&hook(
             &home,
             None,
             &call("mcp__claude_ai_Gmail__search_threads")
+        )),
+        "deny"
+    );
+    // With explicit `--allow-home-connectors` in Full access: allowed.
+    assert_eq!(
+        decision(&hook_with(
+            &home,
+            None,
+            &call("mcp__claude_ai_Gmail__search_threads"),
+            allow_flag,
         )),
         "allow"
     );
@@ -104,7 +126,15 @@ fn no_mcp_denies_every_mcp_tool() {
     let home = std::env::temp_dir().join(format!("nlh-nomcp-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let read = "mcp__claude_ai_Gmail__get_thread";
-    assert_eq!(decision(&hook(&home, None, &call(read))), "allow");
+    assert_eq!(
+        decision(&hook_with(
+            &home,
+            None,
+            &call(read),
+            &["--allow-home-connectors"]
+        )),
+        "allow"
+    );
     for tool in [read, SEND, "mcp__own__list"] {
         let out = hook_with(&home, Some("t"), &call(tool), &["--no-mcp"]);
         assert_eq!(decision(&out), "deny", "{tool}");

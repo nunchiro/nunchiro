@@ -196,6 +196,7 @@ pub const NO_CARD: &str = "Home seat: an outward action runs only after the owne
 pub const ASK_SHELL: &str = "Home seat: shell commands always ask";
 pub const NO_MCP_FLAG: &str = "--no-mcp";
 pub const NO_HOME_CONNECTORS_FLAG: &str = "--no-home-connectors";
+pub const ALLOW_HOME_CONNECTORS_FLAG: &str = "--allow-home-connectors";
 
 const FULL: &str = "Home seat: Full access (Settings > Permissions & Approvals)";
 const SETUP: &str = "Home seat: a setup step of its brief";

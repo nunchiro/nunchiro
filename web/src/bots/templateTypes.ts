@@ -34,12 +34,19 @@ export interface SkillPreview {
   content: string;
 }
 
+export interface GrantsSpec {
+  readonly mcp?: readonly string[];
+  readonly home_connectors?: boolean;
+  readonly native_mcp?: 'inherit' | 'off';
+}
+
 export interface InstallDetails {
   seat: SeatHint;
   soul?: string;
   routines?: RoutinePreview[];
   triggers?: TriggerPreview[];
   skills?: SkillPreview[];
+  grants?: GrantsSpec;
 }
 
 export interface ReachSpec {

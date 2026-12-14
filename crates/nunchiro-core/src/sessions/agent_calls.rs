@@ -237,12 +237,12 @@ impl Sessions {
             | Request::SteerNow { id, .. }
             | Request::CancelSend { id, .. }
             | Request::AgentRead { id, .. }
-            | Request::AgentGet { id }
             | Request::Read { id, .. }
                 if !own(id) =>
             {
                 refused()
             }
+            Request::AgentGet { id } if id != "self" && !own(id) => refused(),
             _ => Ok(()),
         }
     }
@@ -405,6 +405,8 @@ impl Sessions {
                 self.settings.agent_answers_exact(&caller.project),
             )?;
             decision.session_id
+        } else if matches!(request, Request::AgentGet { id } if id == "self") {
+            caller.id.clone()
         } else {
             crate::grants::request_target(request)
                 .ok_or("operation not granted")?
@@ -857,6 +859,21 @@ impl Sessions {
         self.send(caller_id, id, text, vec![], true)
     }
 
+    fn prepare_agent_call(
+        &mut self,
+        caller: &crate::grants::Caller,
+        request: &mut Request,
+    ) -> Result<(), String> {
+        if let Request::AgentGet { id } = request
+            && id == "self"
+        {
+            *id = caller.id.clone();
+        }
+        self.check_agent(caller, request)?;
+        self.pass_outside(&caller.id, request);
+        Ok(())
+    }
+
     fn agent_machine_list(&self, caller: &crate::grants::Caller) -> Response {
         if self.grants.remote.contains(&caller.id) {
             return Err("machine list is local to this Mac".into());
@@ -867,13 +884,12 @@ impl Sessions {
     pub(crate) fn handle_agent(
         &mut self,
         caller: &crate::grants::Caller,
-        request: Request,
+        mut request: Request,
     ) -> Response {
         self.changed(); // as `handle`: an agent's request may change what a window's snapshot reads
         self.refresh()?;
         self.observe()?;
-        self.check_agent(caller, &request)?;
-        self.pass_outside(&caller.id, &request);
+        self.prepare_agent_call(caller, &mut request)?;
         match &request {
             Request::MachineList => return self.agent_machine_list(caller),
             Request::AgentSend { id, text } | Request::SendText { id, text, .. } => {

@@ -63,7 +63,7 @@
 115 crates/nunchiro-core/src/approval/manifest.rs::inline_script
 115 crates/nunchiro-core/src/ledger/package.rs::apply
 114 crates/nunchiro-core/src/judge.rs::one
-114 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::handle_agent
+113 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::handle_agent
 112 crates/nunchiro-core/src/send_command.rs::call_in
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
 107 crates/nunchiro-core/src/machines/channel.rs::stream

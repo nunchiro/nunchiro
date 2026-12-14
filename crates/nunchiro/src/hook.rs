@@ -380,13 +380,18 @@ fn read_home_lock_call() -> (Option<PathBuf>, String, serde_json::Value) {
 fn parse_home_lock_flags(
     args: &[String],
 ) -> (nunchiro_core::home_lock::Mode, bool, bool, Option<&str>) {
-    use nunchiro_core::home_lock::{NO_HOME_CONNECTORS_FLAG, NO_MCP_FLAG, named};
+    use nunchiro_core::home_lock::{
+        ALLOW_HOME_CONNECTORS_FLAG, NO_HOME_CONNECTORS_FLAG, NO_MCP_FLAG, named,
+    };
     let mode = match args {
         [flag, mode, ..] if flag == "--mode" => named(mode),
         _ => named(""),
     };
     let no_mcp = args.iter().any(|a| a == NO_MCP_FLAG);
-    let allow_home_connectors = !no_mcp && !args.iter().any(|a| a == NO_HOME_CONNECTORS_FLAG);
+    // Fail-closed by default: legacy Mail/Calendar cloud connectors require explicit opt-in.
+    let allow_home_connectors = !no_mcp
+        && !args.iter().any(|a| a == NO_HOME_CONNECTORS_FLAG)
+        && args.iter().any(|a| a == ALLOW_HOME_CONNECTORS_FLAG);
     let bot_id = args
         .windows(2)
         .find_map(|w| (w[0] == "--bot").then_some(w[1].as_str()));

@@ -217,6 +217,19 @@ impl GrantsSpec {
             native_mcp: g.native_mcp,
         }
     }
+
+    pub fn grants_preview(target: &str) -> Option<GrantsSpec> {
+        let bundle = catalog::get(target).or_else(|| Bundle::from_dir(Path::new(target)).ok())?;
+        let raw = bundle.files.get("bot.toml")?;
+        let text = std::str::from_utf8(raw).ok()?;
+        let manifest: Manifest = toml::from_str(text).ok()?;
+        (!manifest.grants.is_empty()).then_some(manifest.grants)
+    }
+}
+
+/// Returns requested `[grants]` from a catalog key or local template directory for CLI preview.
+pub fn preview_grants(target: &str) -> Option<GrantsSpec> {
+    GrantsSpec::grants_preview(target)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

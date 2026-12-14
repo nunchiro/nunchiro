@@ -4952,9 +4952,11 @@
       "description": "Read-only snapshot of a seat's resolved launch grants: verified sealed MCP servers, verified\nskills, native MCP isolation state, and Home cloud-connector opt-in.",
       "properties": {
         "home_connectors": {
+          "default": false,
           "type": "boolean"
         },
         "mcp_servers": {
+          "default": [],
           "items": {
             "type": "string"
           },
@@ -4965,6 +4967,7 @@
           "default": "inherit"
         },
         "skills": {
+          "default": [],
           "items": {
             "type": "string"
           },

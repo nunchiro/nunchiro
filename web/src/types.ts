@@ -213,11 +213,11 @@ export interface Session {
   /** Runs with the Home seat lock (api.rs `home_lock`); absent when not locked. */
   home_lock?: boolean;
   /** Resolved read-only MCP/skill grants snapshot recorded at launch (api.rs `effective_grants`). */
-  effective_grants?: {
-    mcp_servers: string[];
-    skills: string[];
-    native_mcp: 'inherit' | 'off';
-    home_connectors: boolean;
+  readonly effective_grants?: {
+    readonly mcp_servers: readonly string[];
+    readonly skills: readonly string[];
+    readonly native_mcp: 'inherit' | 'off';
+    readonly home_connectors: boolean;
   };
   /** v1b-11: the folder's state when the session started (api.rs `start_commit`, diff/mod.rs `Base`); absent on old rows.
    *  Look 1117 v7 (S2-3): `not_git` is a folder under no repository: it has no checkout, so no "main" is shown for it. */

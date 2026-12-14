@@ -43,6 +43,26 @@ test('reach_off_warning_row_at_top_and_turns_on: red warning row shows at top wh
   expect(colours.labelColor).toBe(colours.expected);
   expect(colours.chipColor).toBe(colours.expected);
 
+  // Dark theme also resolves the warning row to the dark-theme --error token.
+  const darkColours = await row.evaluate((el) => {
+    const prev = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const label = el.querySelector('.snm > span:first-child') as HTMLElement;
+    const chip = el.querySelector('.chip.err') as HTMLElement;
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--error)';
+    document.body.appendChild(probe);
+    const expected = getComputedStyle(probe).color;
+    const labelColor = getComputedStyle(label).color;
+    const chipColor = getComputedStyle(chip).color;
+    probe.remove();
+    if (prev === null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', prev);
+    return { expected, labelColor, chipColor };
+  });
+  expect(darkColours.labelColor).toBe(darkColours.expected);
+  expect(darkColours.chipColor).toBe(darkColours.expected);
+
   // Clicking the native button turns life.reach on and hides the warning row.
   await row.locator('button[data-setting="reachOffTurnOn"]').click();
   await expect.poll(() => features(core)['life.reach']).toBe('on');

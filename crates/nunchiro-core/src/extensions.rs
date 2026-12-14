@@ -540,15 +540,6 @@ pub(crate) fn sealed_names(home: &Path) -> Vec<String> {
     sealed(home).into_iter().map(|(name, _)| name).collect()
 }
 
-/// Verified own server names that are not `home_only` (global and per-project servers).
-pub(crate) fn sealed_non_home_only_names(home: &Path) -> Vec<String> {
-    sealed(home)
-        .into_iter()
-        .filter(|(_, (_, _, _, home_only))| !*home_only)
-        .map(|(name, _)| name)
-        .collect()
-}
-
 /// Whether `server` is a verified `home_only` own server (fail closed; never creates a key file).
 pub fn is_verified_home_only_server(home: &Path, server: &str) -> bool {
     if !valid_name(server) {

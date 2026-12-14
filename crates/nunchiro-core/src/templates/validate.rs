@@ -455,6 +455,17 @@ fn validate_grants(
             "template grants.native_mcp inherit is refused for non-private Home bots".into(),
         );
     }
+    if !reach.private
+        && reach.web != WebReach::None
+        && let Some(name) = grants
+            .mcp
+            .iter()
+            .find(|name| crate::extensions::mcp_detect::name_is_private(name))
+    {
+        return Err(format!(
+            "template grants.mcp requests private server {name:?} while declaring non-private reach with web access"
+        ));
+    }
     Ok(())
 }
 

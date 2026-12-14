@@ -82,13 +82,66 @@ fn resolve_project_path_keeps_missing_stored_path_and_canonicalizes_existing() {
         resolve_project_path(link.to_str().unwrap(), &known).unwrap(),
         canon_str
     );
-    // Missing path matches exact stored string (with or without trailing slash).
+    // Missing path matches exact stored string (with trailing slashes or lexical `.`/`..`).
     assert_eq!(resolve_project_path(missing, &known).unwrap(), missing);
     assert_eq!(
         resolve_project_path("/nonexistent/deleted/project/", &known).unwrap(),
         missing
     );
+    assert_eq!(
+        resolve_project_path("/nonexistent/other/../deleted/./project///", &known).unwrap(),
+        missing
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prune_candidates_skips_offline_and_no_access_and_continues_after_error() {
+    let candidates = BTreeSet::from([
+        "/p/a-ok".to_string(),
+        "/p/b-offline".to_string(),
+        "/p/c-noaccess".to_string(),
+        "/p/d-fail".to_string(),
+        "/p/e-good".to_string(),
+    ]);
+    let folders = BTreeMap::from([
+        ("/p/a-ok".to_string(), FolderState::Ok),
+        ("/p/b-offline".to_string(), FolderState::Offline),
+        ("/p/c-noaccess".to_string(), FolderState::NoAccess),
+        ("/p/d-fail".to_string(), FolderState::Missing),
+        ("/p/e-good".to_string(), FolderState::Missing),
+    ]);
+    let mut session_reads = 0usize;
+    let mut worktree_reads = Vec::new();
+    let mut attempted = Vec::new();
+    let res = prune_candidates(
+        &candidates,
+        &folders,
+        false,
+        false,
+        || {
+            session_reads += 1;
+            Ok(Vec::new())
+        },
+        |p| {
+            worktree_reads.push(p.to_string());
+            Ok(Vec::new())
+        },
+        |p, _, _| {
+            attempted.push(p.to_string());
+            if p == "/p/d-fail" {
+                Err("simulated rpc error".into())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    let err = res.unwrap_err();
+    assert!(err.contains("failed to prune 1 project(s)"), "{err}");
+    // Fresh reads per Missing project only; Offline and NoAccess are never queried or removed.
+    assert_eq!(session_reads, 2);
+    assert_eq!(worktree_reads, vec!["/p/d-fail", "/p/e-good"]);
+    assert_eq!(attempted, vec!["/p/d-fail", "/p/e-good"]);
 }
 
 #[test]

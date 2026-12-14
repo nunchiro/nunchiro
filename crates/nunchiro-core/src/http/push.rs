@@ -21,7 +21,9 @@ impl PushState {
     }
 
     /// Pushes a live `tree` event immediately whenever `tree.toml` changes for `home`.
-    /// Feed connections (`layout_feed: true`) read chat only and skip tree updates.
+    /// Paired-browser connections receive `tree` pushes too because `TreeGet` is `Br::Watch`
+    /// (`OWNER_FWD_WATCH_IDLE` in `access/table.rs`). Feed connections (`layout_feed: true`)
+    /// read chat only and skip tree updates.
     pub(super) fn flush_tree(
         &mut self,
         ws: &mut tungstenite::WebSocket<Deadline>,

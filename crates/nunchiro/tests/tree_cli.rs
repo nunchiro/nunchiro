@@ -146,7 +146,7 @@ fn tree_list_and_remove_handle_existing_and_missing_paths() {
     // Delete `gone_dir` on disk to simulate a removed folder.
     fs::remove_dir_all(&gone).unwrap();
 
-    // `nunchiro tree list --json` reports both with accurate `exists` flags and metadata.
+    // `nunchiro tree list --json` reports both with accurate folder `state` and metadata.
     let list = cli(&home, &["tree", "list", "--json"]);
     assert!(
         list.status.success(),
@@ -157,11 +157,11 @@ fn tree_list_and_remove_handle_existing_and_missing_paths() {
     let rows = body["projects"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{body}");
     let row_live = rows.iter().find(|r| r["path"] == live_s).unwrap();
-    assert_eq!(row_live["exists"], true);
+    assert_eq!(row_live["state"], "ok");
     assert_eq!(row_live["added"], true);
     assert_eq!(row_live["pinned"], false);
     let row_gone = rows.iter().find(|r| r["path"] == gone_s).unwrap();
-    assert_eq!(row_gone["exists"], false);
+    assert_eq!(row_gone["state"], "missing");
     assert_eq!(row_gone["pinned"], true);
     assert_eq!(row_gone["group"], "work");
     assert_eq!(row_gone["name"], "Old Project");
@@ -179,8 +179,10 @@ fn tree_list_and_remove_handle_existing_and_missing_paths() {
         "{plain_out}"
     );
 
-    // `nunchiro tree remove` on the deleted path removes pin, group, added, and custom name.
-    let rm = cli(&home, &["tree", "remove", &gone_s]);
+    // `nunchiro tree remove` on the deleted path (even with lexical `.`/`..` and trailing slashes)
+    // removes pin, group, added, and custom name.
+    let messy_gone = format!("{gone_s}/./sub/..///");
+    let rm = cli(&home, &["tree", "remove", &messy_gone]);
     assert!(
         rm.status.success(),
         "stderr: {}",
@@ -432,4 +434,253 @@ fn tree_remove_over_unix_socket_broadcasts_live_tree_event_to_ws() {
         saw_tree.is_some(),
         "expected live WebSocket tree broadcast after CLI `nunchiro tree remove`"
     );
+}
+
+#[test]
+fn tree_list_and_prune_never_prune_offline_or_no_access_folders() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = home::short("toff");
+    let offline_s = format!(
+        "/Volumes/nunchiro-offline-test-{}/proj", // personal-data-ok: synthetic unmounted volume fixture
+        std::process::id()
+    );
+    fs::write(
+        home.join("tree.toml"),
+        format!("version = 1\nadded = [\"{offline_s}\"]\n"),
+    )
+    .unwrap();
+    let _core = home::spawn_serve(&home, &[]);
+
+    let noaccess_dir = home.join("proj-noaccess");
+    let missing_dir = home.join("proj-missing");
+    fs::create_dir_all(&noaccess_dir).unwrap();
+    fs::create_dir_all(&missing_dir).unwrap();
+    let noaccess = fs::canonicalize(&noaccess_dir).unwrap();
+    let missing = fs::canonicalize(&missing_dir).unwrap();
+    let noaccess_s = noaccess.to_string_lossy().into_owned();
+    let missing_s = missing.to_string_lossy().into_owned();
+
+    tree_edit(
+        &home,
+        TreeEdit::Add {
+            project: noaccess_s.clone(),
+            added: true,
+        },
+    );
+    tree_edit(
+        &home,
+        TreeEdit::Add {
+            project: missing_s.clone(),
+            added: true,
+        },
+    );
+
+    // Make `noaccess` unreadable (`EACCES` -> `FolderState::NoAccess`) and delete `missing`.
+    fs::set_permissions(&noaccess, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::remove_dir_all(&missing).unwrap();
+
+    // `nunchiro tree list --json` distinguishes offline, no_access, and missing.
+    let list_json = cli(&home, &["tree", "list", "--json"]);
+    assert!(
+        list_json.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&list_json.stderr)
+    );
+    let body: Value = serde_json::from_slice(&list_json.stdout).unwrap();
+    let rows = body["projects"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().find(|r| r["path"] == offline_s).unwrap()["state"],
+        "offline"
+    );
+    assert_eq!(
+        rows.iter().find(|r| r["path"] == noaccess_s).unwrap()["state"],
+        "no_access"
+    );
+    assert_eq!(
+        rows.iter().find(|r| r["path"] == missing_s).unwrap()["state"],
+        "missing"
+    );
+
+    // Plain `nunchiro tree list` displays human-readable tags.
+    let list_plain = cli(&home, &["tree", "list"]);
+    assert!(list_plain.status.success());
+    let plain_out = String::from_utf8_lossy(&list_plain.stdout);
+    assert!(plain_out.contains("[offline]"), "{plain_out}");
+    assert!(plain_out.contains("[no access]"), "{plain_out}");
+    assert!(plain_out.contains("[missing]"), "{plain_out}");
+
+    // `nunchiro tree prune` removes ONLY `missing` and leaves `offline` and `no_access` untouched.
+    let prune = cli(&home, &["tree", "prune"]);
+    assert!(
+        prune.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&prune.stderr)
+    );
+    let prune_out = String::from_utf8_lossy(&prune.stdout);
+    assert!(
+        prune_out.contains(&format!("removed {missing_s}")),
+        "{prune_out}"
+    );
+    assert!(
+        prune_out.contains(&format!("skipped {offline_s}")),
+        "{prune_out}"
+    );
+    assert!(
+        prune_out.contains(&format!("skipped {noaccess_s}")),
+        "{prune_out}"
+    );
+    let after = tree_get(&home);
+    assert!(!after.added.contains(&missing_s), "{after:?}");
+    assert!(after.added.contains(&offline_s), "{after:?}");
+    assert!(after.added.contains(&noaccess_s), "{after:?}");
+
+    // Restore permissions so temp-home cleanup succeeds.
+    fs::set_permissions(&noaccess, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn tree_remove_and_prune_refuse_listed_worktrees_and_elsewhere_sessions() {
+    let home = home::short("twt");
+    let _core = home::spawn_serve(&home, &[]);
+    let repo_dir = home.join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    let repo = fs::canonicalize(&repo_dir).unwrap();
+    let repo_s = repo.to_string_lossy().into_owned();
+
+    // Initialize a real git repository with one commit so worktrees can be created.
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.email", "test@example.com"],
+        &["config", "user.name", "Test"],
+    ] {
+        let st = home::git_env::scrubbed("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {args:?} failed");
+    }
+    fs::write(repo.join("README.md"), "hi\n").unwrap();
+    for args in [&["add", "README.md"][..], &["commit", "-q", "-m", "init"]] {
+        let st = home::git_env::scrubbed("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {args:?} failed");
+    }
+
+    tree_edit(
+        &home,
+        TreeEdit::Add {
+            project: repo_s.clone(),
+            added: true,
+        },
+    );
+
+    // Create a managed worktree via core RPC.
+    let Reply::Worktrees { worktrees, .. } = server::call(
+        &home,
+        Request::Worktree {
+            operation: "create".into(),
+            project: Some(repo.clone()),
+            path: None,
+            branch: Some("feat-wt".into()),
+            base: "HEAD".into(),
+            label: "wt-1".into(),
+            from: None,
+            confirm: None,
+        },
+    )
+    .unwrap() else {
+        panic!("expected Worktrees reply");
+    };
+    let wt_path = worktrees
+        .iter()
+        .find(|w| w.project == repo)
+        .expect("created worktree")
+        .path
+        .clone();
+
+    // Start an exited shell session inside the worktree (project = repo, cwd = wt_path).
+    let wt_sess_id = match server::call(
+        &home,
+        Request::Start {
+            session: StartSession {
+                account: None,
+                kind: AgentKind::Shell,
+                project: repo.clone(),
+                worktree: false,
+                label: "wt-sh".into(),
+                args: vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+                model: None,
+                effort: None,
+                resume: None,
+            },
+            folder: Some(wt_path.clone()),
+            env: Default::default(),
+            receipt: None,
+        },
+    )
+    .unwrap()
+    {
+        Reply::Started { session, .. } => session.id,
+        other => panic!("expected started session, got {other:?}"),
+    };
+    wait_exited(&home, &wt_sess_id);
+
+    // 1. Refuses removal while a listed worktree exists (even with --close-sessions).
+    let rm_wt = cli(&home, &["tree", "remove", &repo_s, "--close-sessions"]);
+    assert!(!rm_wt.status.success());
+    let err_wt = String::from_utf8_lossy(&rm_wt.stderr);
+    assert!(err_wt.contains("listed worktree"), "{err_wt}");
+
+    // 2. Delete the worktree folder on disk and forget the worktree so the exited session
+    //    becomes an "elsewhere" session (cwd outside project directory and outside any listed worktree).
+    fs::remove_dir_all(&wt_path).unwrap();
+    server::call(
+        &home,
+        Request::Worktree {
+            operation: "forget".into(),
+            project: Some(repo.clone()),
+            path: Some(wt_path),
+            branch: None,
+            base: String::new(),
+            label: String::new(),
+            from: None,
+            confirm: None,
+        },
+    )
+    .unwrap();
+
+    let rm_elsewhere = cli(&home, &["tree", "remove", &repo_s, "--close-sessions"]);
+    assert!(!rm_elsewhere.status.success());
+    let err_elsewhere = String::from_utf8_lossy(&rm_elsewhere.stderr);
+    assert!(err_elsewhere.contains("another folder"), "{err_elsewhere}");
+
+    // 3. Delete the repo on disk and verify `tree prune --close-sessions` also skips it.
+    fs::remove_dir_all(&repo).unwrap();
+    let prune = cli(&home, &["tree", "prune", "--close-sessions"]);
+    assert!(
+        prune.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&prune.stderr)
+    );
+    let prune_out = String::from_utf8_lossy(&prune.stdout);
+    assert!(
+        prune_out.contains(&format!("skipped {repo_s}")) && prune_out.contains("another folder"),
+        "{prune_out}"
+    );
+    assert!(tree_get(&home).added.contains(&repo_s));
+
+    // 4. Closing the elsewhere session lifts the block and allows removal.
+    server::call(&home, Request::Close { id: wt_sess_id }).unwrap();
+    let rm_ok = cli(&home, &["tree", "remove", &repo_s]);
+    assert!(
+        rm_ok.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rm_ok.stderr)
+    );
+    assert!(!tree_get(&home).added.contains(&repo_s));
 }

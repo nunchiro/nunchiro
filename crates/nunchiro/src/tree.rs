@@ -2,12 +2,12 @@
 //! exclusively through the running core RPC (never mutating `tree.toml` directly on disk).
 use nunchiro_core::{
     api::*,
-    tree::{Tree, TreeEdit},
+    tree::{FOLDER_CHECK_BOUND, FolderState, Tree, TreeEdit, folder_state_within},
 };
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Component, Path, PathBuf},
 };
 
 pub const USAGE: &str = "nunchiro tree list [--json]\nnunchiro tree remove <PATH> [--close-sessions]\nnunchiro tree prune [--close-sessions] [--dry-run]";
@@ -92,7 +92,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         Command::List { json } => {
             super::ensure_core(home)?;
             let tree = fetch_tree(home)?;
-            print_list(&tree, json)
+            let folders = fetch_project_folders(home)?;
+            print_list(&tree, &folders, json)
         }
         Command::Remove {
             path,
@@ -124,6 +125,62 @@ fn fetch_sessions(home: &Path) -> Result<Vec<Session>, String> {
     match super::call(home, Request::List)? {
         Reply::Snapshot { sessions, .. } => Ok(sessions),
         _ => Err("unexpected session list reply".into()),
+    }
+}
+
+fn fetch_project_folders(home: &Path) -> Result<BTreeMap<String, FolderState>, String> {
+    match super::call(home, Request::ProjectFolders)? {
+        Reply::ProjectFolders { folders, .. } => Ok(folders),
+        _ => Err("unexpected project folders reply".into()),
+    }
+}
+
+/// Lists worktrees without passing `project` to the core so missing project folders
+/// are not rejected by `canonicalize` (matching `web/src/tree/Dialogs.tsx`).
+fn fetch_worktrees(home: &Path, project: &str) -> Result<Vec<Worktree>, String> {
+    match super::call(
+        home,
+        Request::Worktree {
+            operation: "list".into(),
+            project: None,
+            path: None,
+            branch: None,
+            base: String::new(),
+            label: String::new(),
+            from: None,
+            confirm: None,
+        },
+    )? {
+        Reply::Worktrees { worktrees, .. } => Ok(worktrees
+            .into_iter()
+            .filter(|w| w.project.to_string_lossy() == project)
+            .collect()),
+        _ => Err("unexpected worktree list reply".into()),
+    }
+}
+
+fn folder_state_for(folders: &BTreeMap<String, FolderState>, project: &str) -> FolderState {
+    folders
+        .get(project)
+        .copied()
+        .unwrap_or_else(|| folder_state_within(Path::new(project), FOLDER_CHECK_BOUND))
+}
+
+fn folder_state_json(state: FolderState) -> &'static str {
+    match state {
+        FolderState::Ok => "ok",
+        FolderState::Missing => "missing",
+        FolderState::Offline => "offline",
+        FolderState::NoAccess => "no_access",
+    }
+}
+
+fn folder_state_label(state: FolderState) -> &'static str {
+    match state {
+        FolderState::Ok => "ok",
+        FolderState::Missing => "missing",
+        FolderState::Offline => "offline",
+        FolderState::NoAccess => "no access",
     }
 }
 
@@ -179,12 +236,77 @@ fn project_sessions<'a>(
     (running, non_running)
 }
 
+pub(crate) fn elsewhere_sessions<'a>(
+    sessions: &'a [Session],
+    project: &str,
+    worktrees: &[Worktree],
+) -> Vec<&'a Session> {
+    let project_path = Path::new(project);
+    sessions
+        .iter()
+        .filter(|s| {
+            !is_account_tab(s)
+                && s.machine.is_none()
+                && s.project.to_string_lossy() == project
+                && s.cwd != project_path
+                && !worktrees.iter().any(|w| s.cwd.starts_with(&w.path))
+        })
+        .collect()
+}
+
+fn removal_sessions<'a>(
+    sessions: &'a [Session],
+    project: &str,
+    worktrees: &[Worktree],
+    close_sessions: bool,
+) -> Result<Vec<&'a Session>, String> {
+    if !worktrees.is_empty() {
+        return Err(format!(
+            "project has {} listed worktree(s); remove them first",
+            worktrees.len()
+        ));
+    }
+    let elsewhere = elsewhere_sessions(sessions, project, worktrees);
+    if !elsewhere.is_empty() {
+        return Err(format!(
+            "project has {} session(s) in another folder outside its project directory and listed worktrees; close them first",
+            elsewhere.len()
+        ));
+    }
+    let (running, non_running) = project_sessions(sessions, project);
+    if !running.is_empty() {
+        return Err("project has running sessions; stop them first".into());
+    }
+    if !non_running.is_empty() && !close_sessions {
+        return Err(format!(
+            "project has {} non-running session(s); pass --close-sessions to close them first",
+            non_running.len()
+        ));
+    }
+    Ok(non_running)
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 pub(crate) fn resolve_project_path(raw: &str, known: &BTreeSet<String>) -> Result<String, String> {
-    let trimmed = if raw.len() > 1 {
-        raw.trim_end_matches('/')
+    let abs = if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
     } else {
-        raw
+        std::path::absolute(raw).map_err(|e| e.to_string())?
     };
+    let normalized = normalize_lexical(&abs).to_string_lossy().into_owned();
     if let Ok(canon) = std::fs::canonicalize(raw) {
         let canon_str = canon.to_string_lossy().into_owned();
         if known.contains(&canon_str) {
@@ -193,27 +315,22 @@ pub(crate) fn resolve_project_path(raw: &str, known: &BTreeSet<String>) -> Resul
         if known.contains(raw) {
             return Ok(raw.to_string());
         }
-        if known.contains(trimmed) {
-            return Ok(trimmed.to_string());
+        if known.contains(&normalized) {
+            return Ok(normalized);
         }
         return Ok(canon_str);
     }
     if known.contains(raw) {
         return Ok(raw.to_string());
     }
-    if known.contains(trimmed) {
-        return Ok(trimmed.to_string());
-    }
-    let path = Path::new(raw);
-    if path.is_absolute() {
-        Ok(trimmed.to_string())
-    } else {
-        let abs = std::path::absolute(path).map_err(|e| e.to_string())?;
-        Ok(abs.to_string_lossy().into_owned())
-    }
+    Ok(normalized)
 }
 
-fn print_list(tree: &Tree, json_out: bool) -> Result<(), String> {
+fn print_list(
+    tree: &Tree,
+    folders: &BTreeMap<String, FolderState>,
+    json_out: bool,
+) -> Result<(), String> {
     let projects = tree_projects(tree);
     let group_of: BTreeMap<&str, &str> = tree
         .groups
@@ -230,13 +347,14 @@ fn print_list(tree: &Tree, json_out: bool) -> Result<(), String> {
         let rows: Vec<serde_json::Value> = projects
             .iter()
             .map(|p| {
+                let state = folder_state_for(folders, p);
                 json!({
                     "path": p,
                     "name": tree.names.get(p),
                     "group": group_of.get(p.as_str()).copied(),
                     "pinned": pinned.contains(p.as_str()),
                     "added": added.contains(p.as_str()),
-                    "exists": Path::new(p).exists(),
+                    "state": folder_state_json(state),
                 })
             })
             .collect();
@@ -258,11 +376,7 @@ fn print_list(tree: &Tree, json_out: bool) -> Result<(), String> {
         return Ok(());
     }
     for p in &projects {
-        let state = if Path::new(p).exists() {
-            "ok"
-        } else {
-            "missing"
-        };
+        let state = folder_state_label(folder_state_for(folders, p));
         let mut meta = Vec::new();
         if let Some(name) = tree.names.get(p) {
             meta.push(format!("name: {name}"));
@@ -295,7 +409,8 @@ fn remove_path(home: &Path, raw: &str, close_sessions: bool) -> Result<String, S
     if !known.contains(&project) {
         return Err(format!("project not found in tree: {project}"));
     }
-    remove_resolved(home, &project, &sessions, close_sessions)?;
+    let worktrees = fetch_worktrees(home, &project)?;
+    remove_resolved(home, &project, &sessions, &worktrees, close_sessions)?;
     Ok(project)
 }
 
@@ -303,22 +418,12 @@ fn remove_resolved(
     home: &Path,
     project: &str,
     sessions: &[Session],
+    worktrees: &[Worktree],
     close_sessions: bool,
 ) -> Result<(), String> {
-    let (running, non_running) = project_sessions(sessions, project);
-    if !running.is_empty() {
-        return Err("project has running sessions; stop them first".into());
-    }
-    if !non_running.is_empty() {
-        if !close_sessions {
-            return Err(format!(
-                "project has {} non-running session(s); pass --close-sessions to close them first",
-                non_running.len()
-            ));
-        }
-        for s in non_running {
-            super::call(home, Request::Close { id: s.id.clone() })?;
-        }
+    let non_running = removal_sessions(sessions, project, worktrees, close_sessions)?;
+    for s in non_running {
+        super::call(home, Request::Close { id: s.id.clone() })?;
     }
     clear_tree_entry(home, project)
 }
@@ -371,42 +476,78 @@ fn clear_tree_entry(home: &Path, project: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn prune(home: &Path, close_sessions: bool, dry_run: bool) -> Result<(), String> {
-    let tree = fetch_tree(home)?;
-    let sessions = fetch_sessions(home)?;
-    let mut candidates = tree_projects(&tree);
-    for s in &sessions {
-        if !is_account_tab(s)
-            && s.machine.is_none()
-            && !(s.side_chat && s.state == SessionState::Closed)
-        {
-            candidates.insert(s.project.to_string_lossy().into_owned());
-        }
-    }
-    let missing: Vec<String> = candidates
-        .into_iter()
-        .filter(|p| !Path::new(p).exists())
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct PruneCounts {
+    pub removed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+}
+
+pub(crate) fn prune_candidates<FS, FW, FR>(
+    candidates: &BTreeSet<String>,
+    folders: &BTreeMap<String, FolderState>,
+    close_sessions: bool,
+    dry_run: bool,
+    mut read_sessions: FS,
+    mut read_worktrees: FW,
+    mut remove_one: FR,
+) -> Result<PruneCounts, String>
+where
+    FS: FnMut() -> Result<Vec<Session>, String>,
+    FW: FnMut(&str) -> Result<Vec<Worktree>, String>,
+    FR: FnMut(&str, &[Session], &[Worktree]) -> Result<(), String>,
+{
+    let non_ok: Vec<(&String, FolderState)> = candidates
+        .iter()
+        .filter_map(|p| {
+            let st = folder_state_for(folders, p);
+            (st != FolderState::Ok).then_some((p, st))
+        })
         .collect();
-    if missing.is_empty() {
+    if non_ok.is_empty() {
         println!("No missing projects to prune.");
-        return Ok(());
+        return Ok(PruneCounts::default());
     }
-    let (mut removed, mut skipped) = (0usize, 0usize);
-    for project in &missing {
-        let (running, non_running) = project_sessions(&sessions, project);
-        if !running.is_empty() {
-            println!("skipped {project}: project has running sessions; stop them first");
-            skipped += 1;
-            continue;
+    let mut counts = PruneCounts::default();
+    for (project, state) in non_ok {
+        match state {
+            FolderState::Ok => unreachable!(),
+            FolderState::Offline => {
+                println!("skipped {project}: folder is offline (volume not mounted)");
+                counts.skipped += 1;
+                continue;
+            }
+            FolderState::NoAccess => {
+                println!("skipped {project}: no access to folder");
+                counts.skipped += 1;
+                continue;
+            }
+            FolderState::Missing => {}
         }
-        if !non_running.is_empty() && !close_sessions {
-            println!(
-                "skipped {project}: {} non-running session(s) (pass --close-sessions)",
-                non_running.len()
-            );
-            skipped += 1;
-            continue;
-        }
+        let sessions = match read_sessions() {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("failed {project}: {err}");
+                counts.failed += 1;
+                continue;
+            }
+        };
+        let worktrees = match read_worktrees(project) {
+            Ok(w) => w,
+            Err(err) => {
+                eprintln!("failed {project}: {err}");
+                counts.failed += 1;
+                continue;
+            }
+        };
+        let non_running = match removal_sessions(&sessions, project, &worktrees, close_sessions) {
+            Ok(list) => list,
+            Err(reason) => {
+                println!("skipped {project}: {reason}");
+                counts.skipped += 1;
+                continue;
+            }
+        };
         if dry_run {
             if non_running.is_empty() {
                 println!("would remove {project}");
@@ -416,19 +557,79 @@ fn prune(home: &Path, close_sessions: bool, dry_run: bool) -> Result<(), String>
                     non_running.len()
                 );
             }
-            removed += 1;
+            counts.removed += 1;
         } else {
-            remove_resolved(home, project, &sessions, close_sessions)?;
-            println!("removed {project}");
-            removed += 1;
+            match remove_one(project, &sessions, &worktrees) {
+                Ok(()) => {
+                    println!("removed {project}");
+                    counts.removed += 1;
+                }
+                Err(err) => {
+                    eprintln!("failed {project}: {err}");
+                    counts.failed += 1;
+                }
+            }
         }
     }
-    if dry_run {
-        println!("dry-run: {removed} would be removed, {skipped} skipped");
+    print_prune_summary(dry_run, &counts);
+    if counts.failed > 0 {
+        Err(format!("failed to prune {} project(s)", counts.failed))
     } else {
-        println!("pruned {removed} project(s), skipped {skipped}");
+        Ok(counts)
     }
-    Ok(())
+}
+
+fn print_prune_summary(dry_run: bool, counts: &PruneCounts) {
+    if dry_run {
+        if counts.failed == 0 {
+            println!(
+                "dry-run: {} would be removed, {} skipped",
+                counts.removed, counts.skipped
+            );
+        } else {
+            println!(
+                "dry-run: {} would be removed, {} skipped, {} failed",
+                counts.removed, counts.skipped, counts.failed
+            );
+        }
+    } else if counts.failed == 0 {
+        println!(
+            "pruned {} project(s), skipped {}",
+            counts.removed, counts.skipped
+        );
+    } else {
+        println!(
+            "pruned {} project(s), skipped {}, failed {}",
+            counts.removed, counts.skipped, counts.failed
+        );
+    }
+}
+
+fn prune(home: &Path, close_sessions: bool, dry_run: bool) -> Result<(), String> {
+    let tree = fetch_tree(home)?;
+    let initial_sessions = fetch_sessions(home)?;
+    let folders = fetch_project_folders(home)?;
+    let mut candidates = tree_projects(&tree);
+    for s in &initial_sessions {
+        if !is_account_tab(s)
+            && s.machine.is_none()
+            && !(s.side_chat && s.state == SessionState::Closed)
+        {
+            candidates.insert(s.project.to_string_lossy().into_owned());
+        }
+    }
+    prune_candidates(
+        &candidates,
+        &folders,
+        close_sessions,
+        dry_run,
+        || fetch_sessions(home),
+        |project| fetch_worktrees(home, project),
+        |project, sessions, worktrees| {
+            remove_resolved(home, project, sessions, worktrees, close_sessions)
+        },
+    )
+    .map(|_| ())
 }
 
 #[cfg(test)]

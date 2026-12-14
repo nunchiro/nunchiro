@@ -5,6 +5,7 @@ import { FileIcon } from '../files/FileIcon';
 import { AgentLogo } from '../tree/AgentLogo';
 import type { Session } from '../types';
 import { dropRef, refKey, refLines, refName, useRefs } from './contextRefs';
+import { AppIcon } from './symbols';
 
 export function ContextChips({ session, sessions, t }: { session: Session; sessions: Session[]; t: T }) {
   const refs = useRefs(session.id);
@@ -17,7 +18,7 @@ export function ContextChips({ session, sessions, t }: { session: Session; sessi
         const other = r.kind === 'session' ? sessions.find((s) => s.id === r.id) : undefined;
         return (
           <span key={refKey(r)} className="cchip" data-ref={refKey(r)} title={r.kind === 'file' ? r.path + lines : name}>
-            {r.kind === 'file' ? <FileIcon name={r.path} /> : other && other.kind !== 'shell' ? <AgentLogo kind={other.kind} name={other.acp_agent ?? undefined} size={12} /> : <span className="hash" aria-hidden="true">#</span>}
+            {r.kind === 'file' ? <FileIcon name={r.path} /> : r.kind === 'app' ? <AppIcon iconDataUrl={r.iconDataUrl} size={12} /> : other && other.kind !== 'shell' ? <AgentLogo kind={other.kind} name={other.acp_agent ?? undefined} size={12} /> : <span className="hash" aria-hidden="true">#</span>}
             <span className="cchip-t">{name.slice(0, name.length - lines.length)}</span>
             {lines && <span className="cchip-n">{lines}</span>}
             <button type="button" className="cchip-x" aria-label={t('composer.removeRef', { name })} onClick={() => dropRef(session.id, refKey(r))}>

@@ -152,6 +152,8 @@ fn app_commands_refuse_a_browser_view() {
 /// label, and nothing is today.
 #[test]
 fn every_registered_command_checks_the_main_window() {
+    let open_apps_src =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/open_apps.rs")).unwrap();
     let files = [
         ("", include_str!("main.rs")),
         ("window_chrome", include_str!("window_chrome.rs")),
@@ -170,6 +172,7 @@ fn every_registered_command_checks_the_main_window() {
         ("crash", include_str!("crash.rs")),
         ("rc_update", include_str!("rc_update.rs")),
         ("idle_park", include_str!("idle_park.rs")),
+        ("open_apps", open_apps_src.as_str()),
         ("tray_watch", include_str!("tray_watch.rs")),
     ];
     // A guard named only in a comment is no guard: block comments and the text after `//` are not scanned (tickets 559, 566).

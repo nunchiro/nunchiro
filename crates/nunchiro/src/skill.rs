@@ -56,12 +56,29 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {
     }
 }
 
+fn seat_bot_id(home: &Path) -> Option<String> {
+    if !home.join("core.sock").exists() {
+        return None;
+    }
+    match super::call_local(home, Request::AgentGet { id: "self".into() }).ok()? {
+        Reply::Agent { session } => session.teammate,
+        _ => None,
+    }
+}
+
 fn list(home: &Path, args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
         return Err("usage: nunchiro skill list".into());
     }
     for builtin in ["orchestration", "classic", "nunchiro", "team"] {
         println!("{builtin}");
+    }
+    if let Some(bot_id) = seat_bot_id(home) {
+        for name in
+            nunchiro_core::team::bot_skills::list_bot_skill_names(&home.join("team"), &bot_id)
+        {
+            println!("{name}\tbot");
+        }
     }
     for (name, h8) in nunchiro_core::team::skills::active_stamps(home) {
         println!("{name}\tmanaged\t{h8}");
@@ -163,6 +180,15 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
         _ => {
             if !rest.is_empty() {
                 return Err(usage.into());
+            }
+            if let Some(bot_id) = seat_bot_id(home)
+                && let Some(text) = nunchiro_core::team::bot_skills::load_bot_skill(
+                    &home.join("team"),
+                    &bot_id,
+                    name,
+                )
+            {
+                return Ok(text);
             }
             if nunchiro_core::team::skills::check_name(name).is_ok()
                 && let Some(text) = nunchiro_core::team::skills::read_live(home, name)?

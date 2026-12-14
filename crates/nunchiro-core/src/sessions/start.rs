@@ -27,6 +27,7 @@ impl Sessions {
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());
         let teammate = prior.and_then(|e| e.meta.teammate.clone());
+        let (grants_bot, parent_grants) = launch_grants_lineage(self, prior, &teammate, &start);
         let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
         let home_lock = prior
             .into_iter()
@@ -34,21 +35,7 @@ impl Sessions {
             .any(|e| e.meta.home_lock);
         // MF-4: a resumed conversation that ran read-only (by its launch or its seats) resumes read-only, so its ACP
         // file writes stay refused and, with `orch.seatbelt` on, `prepare` wraps it in Seatbelt again.
-        let prior_runs: Vec<String> = start
-            .resume
-            .as_ref()
-            .map(|id| {
-                self.entries
-                    .values()
-                    .filter(|e| {
-                        e.meta.kind == start.kind
-                            && e.meta.owns_agent_session_id(id)
-                            && Some(&e.meta.project) == project.as_ref()
-                    })
-                    .map(|e| e.meta.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let prior_runs = prior_resume_runs(&self.entries, &start, project.as_ref());
         let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
@@ -106,6 +93,11 @@ impl Sessions {
             env: BTreeMap::new(),
             origin: None,
             teammate,
+            grants_bot,
+            parent_grants,
+            effective_grants: None,
+            isolated_codex_home: None,
+            session_preset_mcp: Vec::new(),
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -205,6 +197,14 @@ impl Sessions {
         launch.home_lock |= caller
             .and_then(|c| self.entries.get(&c.id))
             .is_some_and(|e| e.meta.home_lock);
+        if let Some(caller) = caller {
+            if launch.grants_bot.is_none() {
+                launch.grants_bot = lineage_bot_id(self, &caller.id);
+            }
+            if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
+                merge_parent_grants(&mut launch.parent_grants, caller_grants);
+            }
+        }
         Ok(launch)
     }
     fn check_side_resume(&self, start: &StartSession) -> Result<(), String> {
@@ -245,20 +245,7 @@ impl Sessions {
         }
         // Ticket 1002 lane 1: a Home seat, or a session a locked one started, runs only as a Claude start with the lock
         // `prepare` built; a path that skipped it is refused here, under the lock that starts.
-        let claude = launch.start.kind == AgentKind::Claude;
-        let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);
-        let in_home = crate::home_lock::in_home(&self.home, &launch.cwd);
-        let has_lock =
-            (claude && launch.home_mode.is_some() && crate::home_lock::locked(&launch.permission))
-                || (codex_or_acp && launch.daily_sandbox.is_some());
-        if (launch.home_lock || ((claude || codex_or_acp) && in_home)) && !has_lock {
-            return Err(if claude || codex_or_acp {
-                "the Home seat lock is missing from this start".into()
-            } else {
-                "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)"
-                    .into()
-            });
-        }
+        check_home_lock_present(&self.home, launch)?;
         let reach = self.derive_start_reach(launch, parent)?;
         let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);
         if launch.start.kind == AgentKind::Acp {
@@ -304,6 +291,8 @@ impl Sessions {
             launch.readonly_sandbox.as_ref(),
             launch.daily_sandbox.as_ref(),
             launch.teammate.as_deref(),
+            launch.effective_grants.as_ref(),
+            launch.isolated_codex_home.as_deref(),
         )?;
         self.apply_launch_flags(&mut session, launch);
         let strict = seat_private::launch_strict(launch);
@@ -790,6 +779,12 @@ impl Sessions {
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
         session.read_only |= self.record_launch_flags(&session.id, launch);
+        if let Some(grants) = &launch.effective_grants {
+            session.effective_grants = Some(grants.clone());
+        }
+        if let Some(bot) = launch.effective_grants_bot() {
+            session.grants_bot = Some(bot);
+        }
         if let Some(access) = self
             .entries
             .get(&session.id)
@@ -806,6 +801,19 @@ impl Sessions {
     pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {
         let ro = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+        let mut persist = false;
+        if let Some(grants) = &launch.effective_grants
+            && let Some(entry) = self.entries.get_mut(id)
+        {
+            entry.meta.effective_grants = Some(grants.clone());
+        }
+        if let Some(bot) = launch.effective_grants_bot()
+            && let Some(entry) = self.entries.get_mut(id)
+            && entry.meta.grants_bot.as_deref() != Some(bot.as_str())
+        {
+            entry.meta.grants_bot = Some(bot);
+            persist = true;
+        }
         if ro {
             self.grants.read_only.insert(id.to_string());
             // R2-MF-2: on the row too, so a core restart reattaches (or resumes) it read-only, not as a writer.
@@ -813,9 +821,10 @@ impl Sessions {
                 e.read_only = true;
                 !std::mem::replace(&mut e.meta.read_only, true)
             });
-            if marked && let Err(e) = self.save() {
-                eprintln!("start {id}: read-only flag not saved: {e}");
-            }
+            persist |= marked;
+        }
+        if persist && let Err(e) = self.save() {
+            eprintln!("start {id}: launch flags not saved: {e}");
         }
         if launch.keep_open {
             self.grants.keep_open.insert(id.to_string());
@@ -1029,6 +1038,133 @@ pub(crate) fn core_user_home(var: Option<std::ffi::OsString>, fallback: &Path) -
         .filter(|p| p.is_absolute())
         .or_else(|| fallback.is_absolute().then(|| fallback.to_path_buf()))
 }
+/// Resolves initial `(grants_bot, parent_grants)` for `Sessions::launch` from a prior resumed row
+/// and/or side-chat parent.
+fn launch_grants_lineage(
+    sessions: &Sessions,
+    prior: Option<&Entry>,
+    teammate: &Option<String>,
+    start: &StartSession,
+) -> (Option<String>, Option<crate::api::EffectiveGrants>) {
+    let grants_bot = teammate
+        .clone()
+        .or_else(|| prior.and_then(|e| e.meta.grants_bot.clone()))
+        .or_else(|| prior.and_then(|e| lineage_bot_id(sessions, &e.meta.id)))
+        .or_else(|| side_parent(start).and_then(|p| lineage_bot_id(sessions, &p)));
+    let mut parent_grants = side_parent(start).and_then(|p| parent_effective_grants(sessions, &p));
+    if let Some(prior_entry) = prior
+        && let Some(cap) = inherited_grants_cap(sessions, &prior_entry.meta)
+    {
+        merge_parent_grants(&mut parent_grants, cap);
+    }
+    (grants_bot, parent_grants)
+}
+
+/// Propagates the governing bot id and monotonic `effective_grants` cap from a prior/source row
+/// (`meta`) onto `launch` across resume, failover, handoff, problem-fix restart, and model switch.
+pub(super) fn carry_grants_from_meta(sessions: &Sessions, launch: &mut Launch, meta: &Session) {
+    if launch.grants_bot.is_none() {
+        launch.grants_bot = meta
+            .teammate
+            .clone()
+            .or_else(|| meta.grants_bot.clone())
+            .or_else(|| lineage_bot_id(sessions, &meta.id));
+    }
+    if let Some(cap) = inherited_grants_cap(sessions, meta) {
+        merge_parent_grants(&mut launch.parent_grants, cap);
+    }
+}
+
+/// Walks session lineage (`meta.teammate`, `meta.grants_bot`, else `meta.parent` / `grants.parents`)
+/// to find the nearest governing bot id without claiming teammate-seat ownership.
+pub(super) fn lineage_bot_id(sessions: &Sessions, id: &str) -> Option<String> {
+    let mut cur = id;
+    let mut seen = Vec::new();
+    while seen.len() < 16 && !seen.contains(&cur) {
+        seen.push(cur);
+        if let Some(meta) = sessions.entry_meta(cur) {
+            if let Some(bid) = meta.teammate.as_deref().or(meta.grants_bot.as_deref()) {
+                return Some(bid.to_string());
+            }
+            if let Some(parent) = meta.parent.as_deref() {
+                cur = parent;
+                continue;
+            }
+        }
+        if let Some(parent) = sessions.grants.parents.get(cur).map(String::as_str) {
+            cur = parent;
+            continue;
+        }
+        break;
+    }
+    None
+}
+
+fn fail_closed_grants() -> crate::api::EffectiveGrants {
+    crate::api::EffectiveGrants {
+        mcp_servers: Vec::new(),
+        skills: Vec::new(),
+        native_mcp: crate::api::NativeMcp::Off,
+        home_connectors: false,
+    }
+}
+
+pub(super) fn merge_parent_grants(
+    slot: &mut Option<crate::api::EffectiveGrants>,
+    cap: crate::api::EffectiveGrants,
+) {
+    match slot.as_mut() {
+        Some(existing) => nunchiro_safety::grants::attenuate_grants(existing, &cap),
+        None => *slot = Some(cap),
+    }
+}
+
+/// Returns the monotonic `EffectiveGrants` ceiling for continuing/resuming/failing-over/
+/// handing-off/restarting `meta`. Direct owner-opened teammate seats (`teammate.is_some()` with
+/// `parent.is_none()`) return `None` so live `grants.json` edits apply; rows with a recorded
+/// `parent` or non-teammate `grants_bot` fail closed using their live parent (if present) and
+/// their own last recorded `effective_grants`.
+pub(super) fn inherited_grants_cap(
+    sessions: &Sessions,
+    meta: &Session,
+) -> Option<crate::api::EffectiveGrants> {
+    let mut cap = None;
+    let has_parent = meta.parent.is_some();
+    let is_bot_child = meta.teammate.is_none() && meta.grants_bot.is_some();
+    if let Some(parent_id) = meta.parent.as_deref() {
+        if let Some(pg) = parent_effective_grants(sessions, parent_id) {
+            merge_parent_grants(&mut cap, pg);
+        } else if let Some(own) = &meta.effective_grants {
+            merge_parent_grants(&mut cap, own.clone());
+        } else if meta.home_lock || meta.grants_bot.is_some() || meta.no_mcp {
+            merge_parent_grants(&mut cap, fail_closed_grants());
+        }
+    }
+    if has_parent || is_bot_child {
+        if let Some(own) = &meta.effective_grants {
+            merge_parent_grants(&mut cap, own.clone());
+        } else if is_bot_child {
+            merge_parent_grants(&mut cap, fail_closed_grants());
+        }
+    }
+    cap
+}
+
+/// Returns the governing ancestor's resolved `EffectiveGrants` for monotonic child attenuation.
+pub(super) fn parent_effective_grants(
+    sessions: &Sessions,
+    id: &str,
+) -> Option<crate::api::EffectiveGrants> {
+    let meta = sessions.resolve_lineage_meta(id)?;
+    if let Some(grants) = &meta.effective_grants {
+        return Some(grants.clone());
+    }
+    if meta.no_mcp {
+        return Some(fail_closed_grants());
+    }
+    None
+}
+
 /// The bot a seat runs as: its own teammate, else the nearest one in its lineage (a resumed or child bot seat).
 fn effective_bot_id<'a>(launch: &'a Launch, lineage: &[&'a Session]) -> Option<&'a str> {
     launch
@@ -1065,6 +1201,45 @@ impl Launch {
         self.no_mcp
     }
 }
+fn prior_resume_runs(
+    entries: &BTreeMap<String, Entry>,
+    start: &StartSession,
+    project: Option<&PathBuf>,
+) -> Vec<String> {
+    start
+        .resume
+        .as_ref()
+        .map(|id| {
+            entries
+                .values()
+                .filter(|e| {
+                    e.meta.kind == start.kind
+                        && e.meta.owns_agent_session_id(id)
+                        && Some(&e.meta.project) == project
+                })
+                .map(|e| e.meta.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
+    let claude = launch.start.kind == AgentKind::Claude;
+    let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);
+    let in_home = crate::home_lock::in_home(home, &launch.cwd);
+    let has_lock =
+        (claude && launch.home_mode.is_some() && crate::home_lock::locked(&launch.permission))
+            || (codex_or_acp && launch.daily_sandbox.is_some());
+    if (launch.home_lock || ((claude || codex_or_acp) && in_home)) && !has_lock {
+        return Err(if claude || codex_or_acp {
+            "the Home seat lock is missing from this start".into()
+        } else {
+            "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)".into()
+        });
+    }
+    Ok(())
+}
+
 /// What the browser module's tests reach of the private check.
 #[cfg(test)]
 pub(crate) mod for_tests {

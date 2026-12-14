@@ -4948,6 +4948,34 @@
       ],
       "type": "object"
     },
+    "EffectiveGrants": {
+      "description": "Read-only snapshot of a seat's resolved launch grants: verified sealed MCP servers, verified\nskills, native MCP isolation state, and Home cloud-connector opt-in.",
+      "properties": {
+        "home_connectors": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mcp_servers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "native_mcp": {
+          "$ref": "#/$defs/NativeMcp",
+          "default": "inherit"
+        },
+        "skills": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Envelope": {
       "properties": {
         "request": {
@@ -5956,6 +5984,32 @@
         }
       ]
     },
+    "GrantsSpec": {
+      "additionalProperties": false,
+      "description": "Typed `[grants]` declaration in a template manifest (free-text `[needs] bridges` is gone).",
+      "properties": {
+        "home_connectors": {
+          "type": "boolean"
+        },
+        "mcp": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "native_mcp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeMcp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Group": {
       "description": "One row of a tab: an agent, a model, a folder or an agent session.",
       "properties": {
@@ -6283,6 +6337,9 @@
     "InstallDetails": {
       "description": "Structured consent payload shown verbatim in the expandable \"Inspect details\" section.",
       "properties": {
+        "grants": {
+          "$ref": "#/$defs/GrantsSpec"
+        },
         "routines": {
           "items": {
             "$ref": "#/$defs/RoutinePreview"
@@ -8902,6 +8959,14 @@
         }
       },
       "type": "object"
+    },
+    "NativeMcp": {
+      "description": "Whether a runtime inherits its own native MCP configuration or runs with native MCP isolated off.",
+      "enum": [
+        "inherit",
+        "off"
+      ],
+      "type": "string"
     },
     "NotKept": {
       "additionalProperties": false,
@@ -23321,6 +23386,17 @@
           "description": "Words the core took out of the agent's box for the window's composer (the composer answers `draft_taken`). Set\nper snapshot, never saved in the session store (they live in `<home>/aside/<id>.json`).",
           "readOnly": true
         },
+        "effective_grants": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EffectiveGrants"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Resolved read-only launch grants (`mcp_servers`, `skills`, `native_mcp`, `home_connectors`);\npopulated at launch/snapshot, omitted when absent on older rows."
+        },
         "effort": {
           "type": [
             "string",
@@ -23351,6 +23427,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "grants_bot": {
+          "description": "Governing bot id persisted on child/side-chat/failover/handoff/restart continuations without\ngranting teammate-seat ownership, so missing parents still resolve and fail closed.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "holder_status": {
           "anyOf": [

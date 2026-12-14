@@ -47,7 +47,15 @@ fn run_templates(home: &Path, args: &[String], usage: &str) -> Result<(), String
             .ok()
             .and_then(|v| v.as_str().map(String::from))
             .unwrap_or_default();
-        println!("{:<16} {:<10} {} — {}", t.key, group, t.name, t.description);
+        let grants = format_grants(&t.details.grants);
+        if grants.is_empty() {
+            println!("{:<16} {:<10} {} — {}", t.key, group, t.name, t.description);
+        } else {
+            println!(
+                "{:<16} {:<10} {} — {} [grants: {grants}]",
+                t.key, group, t.name, t.description
+            );
+        }
     }
     Ok(())
 }
@@ -97,10 +105,11 @@ fn run_install(home: &Path, args: &[String], usage: &str, import: bool) -> Resul
         }
     }
     ensure_core(home)?;
+    let resolved_target = resolve_cli_target(target, import);
     let reply = call(
         home,
         Request::BotTemplateInstall {
-            target: Some(resolve_cli_target(target, import)),
+            target: Some(resolved_target.clone()),
             place,
             item: None,
             parts: None,
@@ -149,8 +158,32 @@ fn run_install(home: &Path, args: &[String], usage: &str, import: bool) -> Resul
             "Install card staged ({item}, hash {}). Nothing is written until you approve it on the card in Decisions.",
             &hash[..hash.len().min(12)]
         );
+        if let Some(grants) = nunchiro_core::templates::preview_grants(&resolved_target) {
+            let summary = format_grants(&grants);
+            if !summary.is_empty() {
+                println!("Requested grants: {summary}");
+            }
+        }
     }
     Ok(())
+}
+
+fn format_grants(g: &nunchiro_core::templates::GrantsSpec) -> String {
+    let mut parts = Vec::new();
+    if g.home_connectors {
+        parts.push("home_connectors".to_string());
+    }
+    if !g.mcp.is_empty() {
+        parts.push(format!("mcp={}", g.mcp.join(",")));
+    }
+    if let Some(nm) = g.native_mcp {
+        let label = match nm {
+            nunchiro_core::api::NativeMcp::Inherit => "inherit",
+            nunchiro_core::api::NativeMcp::Off => "off",
+        };
+        parts.push(format!("native_mcp={label}"));
+    }
+    parts.join(", ")
 }
 
 fn run_export(home: &Path, args: &[String], usage: &str) -> Result<(), String> {

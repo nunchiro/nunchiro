@@ -160,3 +160,28 @@ impl SeatClass {
         }
     }
 }
+
+/// Whether a runtime inherits its own native MCP configuration or runs with native MCP isolated off.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum NativeMcp {
+    #[default]
+    Inherit,
+    Off,
+}
+
+/// Read-only snapshot of a seat's resolved launch grants: verified sealed MCP servers, verified
+/// skills, native MCP isolation state, and Home cloud-connector opt-in.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct EffectiveGrants {
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub native_mcp: NativeMcp,
+    #[serde(default)]
+    pub home_connectors: bool,
+}

@@ -14,6 +14,6 @@ pub use access::{
 };
 pub use host::{HOST_MAX, normalize_host};
 pub use types::{
-    AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice, RemoveStep,
-    SeatClass, SessionState, SkipPermissions,
+    AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
+    PermissionChoice, RemoveStep, SeatClass, SessionState, SkipPermissions,
 };

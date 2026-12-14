@@ -836,26 +836,18 @@ impl Sessions {
             bypass_disabled,
         } = self.restart_permission(id, args, approved_args, account.as_ref(), &cwd, true)?;
         let home_lock = meta.home_lock || crate::home_lock::in_home(&self.home, &cwd);
-        // The same strip and permission as every Home Codex start (`Launch::prepare_daily_home_lock`): a row reloaded
-        // after a core restart has no permission kept, and a carried or approved argument must not decide.
-        if meta.kind == AgentKind::Codex && home_lock {
-            for args in [&mut args, &mut approved_args, &mut permission] {
-                crate::agent_permission::strip_codex_stated(args);
-                super::launch::strip_codex_bypass_args(args);
-                super::launch::strip_codex_auto_args(args);
-            }
-            permission = crate::agent_permission::home_codex_args();
-        }
         let mut daily_sandbox = self.entry(id)?.daily_sandbox.clone();
-        if home_lock
-            && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp)
-            && let Some(ref mut s) = daily_sandbox
-        {
-            s.granted_folders =
-                super::launch::load_granted_folders(&self.home, &[id.to_string()], &meta.folders);
-            s.account_dir = account.as_ref().map(|(folder, _)| folder.clone());
-            let _ = crate::sandbox::daily::daily_lock_policy(s)?;
-        }
+        prepare_restart_locks(
+            &self.home,
+            id,
+            &meta,
+            home_lock,
+            account.as_ref(),
+            &mut args,
+            &mut approved_args,
+            &mut permission,
+            &mut daily_sandbox,
+        )?;
         let mut launch = Launch {
             env: Default::default(), // never stored (ticket 573): a start with --env has no launch record and is refused
             origin: meta.token_origin.clone(), // a switch keeps it (and `spawn` refuses it)
@@ -894,6 +886,9 @@ impl Sessions {
             home_lock,
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
+            effective_grants: None, // re-resolved live below so revocations take effect immediately
+            isolated_codex_home: None,
+            session_preset_mcp: Vec::new(),
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
             // R2-MF-2: a reattached run is read-only by its row or by its seat, so `sandbox_kept` refuses it unwrapped.
             read_only: self.launched_read_only(id)
@@ -918,15 +913,18 @@ impl Sessions {
             daily_sandbox,
             grant_source_ids: vec![id.to_string()],
             inherited_folders: meta.folders.clone(),
-            codex_seat_key: None, // the kept spec names the seat's Codex home
+            codex_seat_key: Some(existing_codex_seat_key(&meta)),
             conversation_running: false,
             seat_home_made: None,
             teammate: meta.teammate.clone(),
+            grants_bot: None,
+            parent_grants: None,
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),
         };
         sandbox_kept(&launch, name)?;
+        reresolve_restart_grants(self, &mut launch, home_lock, &meta)?;
         if meta.kind == AgentKind::Codex {
             self.take_switch_hooks(&mut launch, &meta)?;
         }
@@ -988,26 +986,117 @@ impl Sessions {
     }
 }
 
-/// A confined Codex seat's own Codex home, refreshed from the account as at a start (`prepare_seat_codex_home`).
+#[allow(clippy::too_many_arguments)]
+fn prepare_restart_locks(
+    home: &Path,
+    id: &str,
+    meta: &Session,
+    home_lock: bool,
+    account: Option<&(PathBuf, String)>,
+    args: &mut Vec<String>,
+    approved_args: &mut Vec<String>,
+    permission: &mut Vec<String>,
+    daily_sandbox: &mut Option<crate::sandbox::DailyLock>,
+) -> Result<(), String> {
+    if meta.kind == AgentKind::Codex && home_lock {
+        for list in [args, approved_args, &mut *permission] {
+            crate::agent_permission::strip_codex_stated(list);
+            super::launch::strip_codex_bypass_args(list);
+            super::launch::strip_codex_auto_args(list);
+        }
+        *permission = crate::agent_permission::home_codex_args();
+    }
+    if home_lock
+        && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp)
+        && let Some(s) = daily_sandbox.as_mut()
+    {
+        s.granted_folders =
+            super::launch::load_granted_folders(home, &[id.to_string()], &meta.folders);
+        s.account_dir = account.map(|(folder, _)| folder.clone());
+        let _ = crate::sandbox::daily::daily_lock_policy(s)?;
+    }
+    Ok(())
+}
+
+fn existing_codex_seat_key(meta: &Session) -> String {
+    meta.codex_home
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .map(String::from)
+        .unwrap_or_else(|| meta.artifacts.clone().unwrap_or_else(|| meta.id.clone()))
+}
+
+fn reresolve_restart_grants(
+    sessions: &Sessions,
+    launch: &mut Launch,
+    home_lock: bool,
+    meta: &Session,
+) -> Result<(), String> {
+    super::start::carry_grants_from_meta(sessions, launch, meta);
+    let (live_grants, _) = launch.resolve_launch_grants()?;
+    if meta.kind == AgentKind::Claude {
+        if home_lock {
+            return Err("this session keeps the settings it started with".into());
+        }
+        if live_grants.native_mcp == crate::api::NativeMcp::Off
+            && !launch.permission.iter().any(|a| a == "--strict-mcp-config")
+        {
+            launch.permission.push("--strict-mcp-config".into());
+        }
+    } else if meta.kind == AgentKind::Codex {
+        prepare_codex_restart_isolation(launch, home_lock, meta.no_mcp)?;
+    }
+    Ok(())
+}
+
+fn prepare_codex_restart_isolation(
+    launch: &mut Launch,
+    home_lock: bool,
+    no_mcp: bool,
+) -> Result<(), String> {
+    if !home_lock
+        && (no_mcp
+            || launch
+                .effective_grants
+                .as_ref()
+                .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off))
+    {
+        launch.prepare_isolated_codex_home()?;
+    }
+    Ok(())
+}
+
+/// A confined or isolated Codex seat's own Codex home, refreshed from the account as at a start
+/// (`prepare_seat_codex_home_with_mcp(..., true)`).
 /// It does not stop seat processes that left the old agent's process group (the stop ends only that group): such a
 /// process can plant files again before the new start. The core reads the seat home without following links, and
 /// what it plants runs inside the seat's own Seatbelt profile.
 fn refresh_seat_home(launch: &Launch) -> Result<(), String> {
-    let Some(spec) = launch.daily_sandbox.as_ref() else {
+    let Some(codex_home) = launch.effective_codex_home() else {
         return Ok(());
     };
-    let Some(key) = spec
-        .codex_home
-        .as_deref()
-        .and_then(Path::file_name)
-        .and_then(|k| k.to_str())
-    else {
+    let Some(key) = codex_home.file_name().and_then(|k| k.to_str()) else {
         return Ok(());
     };
-    let source = crate::accounts::config_home(AgentKind::Codex, spec.account_dir.as_deref());
-    crate::sandbox::daily::prepare_seat_codex_home(&launch.home, key, source.as_deref())
-        .map(drop)
-        .map_err(super::launch::home_refusal)
+    let account_dir = launch
+        .daily_sandbox
+        .as_ref()
+        .and_then(|spec| spec.account_dir.as_deref())
+        .or_else(|| launch.config.as_ref().map(|(_, dir)| dir.as_path()));
+    let source = launch.codex_source_home(account_dir);
+    let res = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
+        &launch.home,
+        key,
+        source.as_deref(),
+        true,
+    )
+    .map(drop);
+    if launch.daily_sandbox.is_some() {
+        res.map_err(super::launch::home_refusal)
+    } else {
+        res
+    }
 }
 
 /// MF-4: a switch restarts a read-only run in the Seatbelt spec its start read. That spec is read with `git`, never

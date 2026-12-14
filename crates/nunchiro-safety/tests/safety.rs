@@ -7,18 +7,20 @@ use nunchiro_safety::caps::{
     clamp_core, effective_depth_limit, meet, name as permission_name, offers, rank, resolve,
     step_down,
 };
+use nunchiro_safety::grants::{GrantsRefusal, LaunchGrantsInput, resolve_launch_grants};
 use nunchiro_safety::home_lock::{
     Decision, HomeLockFacts, HomeLockRefusal, Mode, args, decide_facts, decide_verdict,
     deny_servers, effective, locked, name as home_mode_name, named, nunchiro_line, reads,
-    stage_line,
+    skill_get_line, stage_line,
 };
 use nunchiro_safety::outward::{
     CALENDAR, Kind, MAIL, OutwardApproval, OutwardFacts, OutwardRefusal, OutwardSink,
     OutwardTarget, classify_tool, classify_tool_in_home, decide_outward, publishes_in_home,
 };
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, AgentKind, BrowserAccess, ClassifiedRequest, HUMAN_ONLY,
-    HomeLockedAccess, OwnerAccess, PeerAccess, PermissionChoice, SeatClass, TokenAccess,
+    AccessRow, AgentAccess, AgentKind, BrowserAccess, ClassifiedRequest, EffectiveGrants,
+    HUMAN_ONLY, HomeLockedAccess, NativeMcp, OwnerAccess, PeerAccess, PermissionChoice, SeatClass,
+    TokenAccess,
 };
 use std::path::{Path, PathBuf};
 
@@ -447,7 +449,9 @@ fn home_lock_pure_decisions_fail_closed_over_facts() {
         dangerously_disable_sandbox: false,
         mode: Mode::Full,
         no_mcp: false,
+        allow_home_connectors: true,
         is_setup_line: false,
+        is_seat_skill_get: false,
         is_outbox_command: false,
         is_verified_home_only_server: false,
     };
@@ -1460,10 +1464,11 @@ fn audit_source_file_purity(
     label: &str,
     forbid_token_ranges: &[(usize, usize)],
 ) -> Result<(), String> {
-    const ALLOWED_LIB_MODS: [&str; 4] = ["authorize", "caps", "home_lock", "outward"];
-    const ALLOWED_LIB_MOD_LINES: [&str; 4] = [
+    const ALLOWED_LIB_MODS: [&str; 5] = ["authorize", "caps", "grants", "home_lock", "outward"];
+    const ALLOWED_LIB_MOD_LINES: [&str; 5] = [
         "pub mod authorize;",
         "pub mod caps;",
+        "pub mod grants;",
         "pub mod home_lock;",
         "pub mod outward;",
     ];
@@ -1516,7 +1521,7 @@ fn audit_source_file_purity(
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut extern_alloc_count = 0usize;
-    let mut seen_lib_mods = [false; 4];
+    let mut seen_lib_mods = [false; 5];
     for (pos, tok) in toks.iter().enumerate() {
         match tok {
             Tok::Punct('(') => paren_depth += 1,
@@ -2258,6 +2263,7 @@ fn purity_audit_rejects_macro_rules_nested_no_std_and_unlisted_mods() {
         extern crate alloc;\n\
         pub mod authorize;\n\
         pub mod caps;\n\
+        pub mod grants;\n\
         pub mod home_lock;\n\
         pub mod outward;\n";
     assert!(
@@ -2468,4 +2474,229 @@ fn purity_audit_rejects_non_ascii_code_shebang_vtab_and_literal_suffix_desyncs()
         audit_vocab_source_purity(benign_unicode, "vocab_benign.rs").is_ok(),
         "Unicode inside comments/strings/char literals must not false-positive in vocab"
     );
+}
+
+#[test]
+fn launch_grants_resolver_enforces_formula_opt_in_home_and_acp_fail_closed() {
+    // 1. Project formula: (Bot [grants] ∩ sealed) ∪ (Project scope) ∪ (Session preset ∩ sealed).
+    let proj_input = LaunchGrantsInput {
+        kind: AgentKind::Claude,
+        home_lock: false,
+        is_bot: true,
+        bot_private: Some(false),
+        bot_mcp: vec!["sealed_a".into(), "unsealed_evil".into()],
+        bot_native_mcp: Some(NativeMcp::Inherit),
+        bot_home_connectors: true, // ignored outside Home
+        sealed_servers: vec!["sealed_a".into(), "sealed_preset".into()],
+        project_servers: vec!["proj_s".into()],
+        session_preset_servers: vec!["sealed_preset".into(), "unsealed_preset".into()],
+        skills: vec!["brief-style".into(), "brief-style".into()],
+        legacy_home_connectors_off: false,
+        request_no_mcp: false,
+        acp_variant: String::new(),
+        acp_isolation_proved: false,
+        parent_grants: None,
+    };
+    let resolved = resolve_launch_grants(&proj_input).expect("project launch resolves");
+    assert_eq!(
+        resolved.effective,
+        EffectiveGrants {
+            mcp_servers: vec!["proj_s".into(), "sealed_a".into(), "sealed_preset".into(),],
+            skills: vec!["brief-style".into()],
+            native_mcp: NativeMcp::Inherit,
+            home_connectors: false,
+        }
+    );
+
+    // 2. Non-private Home bot never gets legacy Mail/Calendar connectors or home_only servers.
+    let non_private_home = LaunchGrantsInput {
+        kind: AgentKind::Claude,
+        home_lock: true,
+        is_bot: true,
+        bot_private: Some(false),
+        bot_mcp: vec!["home_cal".into()],
+        bot_native_mcp: Some(NativeMcp::Inherit),
+        bot_home_connectors: true,
+        sealed_servers: vec!["home_cal".into()],
+        project_servers: vec!["proj_should_drop".into()],
+        session_preset_servers: vec![],
+        skills: vec!["errands".into()],
+        legacy_home_connectors_off: false,
+        request_no_mcp: false,
+        acp_variant: String::new(),
+        acp_isolation_proved: false,
+        parent_grants: None,
+    };
+    let non_priv = resolve_launch_grants(&non_private_home).expect("non-private Home resolves");
+    assert_eq!(non_priv.effective.native_mcp, NativeMcp::Off);
+    assert!(!non_priv.effective.home_connectors);
+    assert!(non_priv.effective.mcp_servers.is_empty());
+
+    // 3. Private Home bot gets home_only servers and cloud connectors strictly opt-in.
+    let private_home_default = LaunchGrantsInput {
+        bot_private: Some(true),
+        bot_mcp: vec![],
+        bot_native_mcp: None,
+        bot_home_connectors: false,
+        ..non_private_home.clone()
+    };
+    let priv_off = resolve_launch_grants(&private_home_default).unwrap();
+    assert_eq!(priv_off.effective.native_mcp, NativeMcp::Off);
+    assert!(!priv_off.effective.home_connectors);
+    assert!(priv_off.effective.mcp_servers.is_empty());
+
+    let private_home_opt_in = LaunchGrantsInput {
+        bot_private: Some(true),
+        bot_mcp: vec!["home_cal".into(), "unsealed".into()],
+        bot_native_mcp: Some(NativeMcp::Off),
+        bot_home_connectors: false,
+        ..non_private_home.clone()
+    };
+    let priv_mcp = resolve_launch_grants(&private_home_opt_in).unwrap();
+    assert_eq!(priv_mcp.effective.native_mcp, NativeMcp::Off);
+    assert!(!priv_mcp.effective.home_connectors);
+    assert_eq!(priv_mcp.effective.mcp_servers, vec!["home_cal".to_string()]);
+
+    // 4. Locked Home ACP seat requiring native_mcp == Off is refused until variant isolation proved.
+    let acp_unproved = LaunchGrantsInput {
+        kind: AgentKind::Acp,
+        home_lock: true,
+        is_bot: true,
+        bot_private: Some(false),
+        acp_variant: "antigravity-managed:1.5.28".into(),
+        acp_isolation_proved: false,
+        ..non_private_home.clone()
+    };
+    assert_eq!(
+        resolve_launch_grants(&acp_unproved),
+        Err(GrantsRefusal::AcpIsolationUnproved {
+            variant: "antigravity-managed:1.5.28".into(),
+        })
+    );
+    let acp_proved = LaunchGrantsInput {
+        acp_isolation_proved: true,
+        ..acp_unproved
+    };
+    let ok = resolve_launch_grants(&acp_proved).expect("proved ACP variant allowed");
+    assert_eq!(ok.effective.native_mcp, NativeMcp::Off);
+
+    // 5. Private Home bot with explicit home_connectors=true, and legacy bot_private=None.
+    let priv_connectors = LaunchGrantsInput {
+        bot_private: Some(true),
+        bot_mcp: vec!["home_cal".into()],
+        bot_native_mcp: None,
+        bot_home_connectors: true,
+        ..non_private_home.clone()
+    };
+    let priv_conn = resolve_launch_grants(&priv_connectors).unwrap();
+    assert!(priv_conn.effective.home_connectors);
+    assert_eq!(priv_conn.effective.native_mcp, NativeMcp::Inherit);
+    assert_eq!(priv_conn.effective.mcp_servers, vec!["home_cal"]);
+
+    let legacy_none_private = LaunchGrantsInput {
+        bot_private: None,
+        bot_mcp: vec!["home_cal".into()],
+        bot_native_mcp: None,
+        bot_home_connectors: false,
+        ..non_private_home.clone()
+    };
+    let legacy_res = resolve_launch_grants(&legacy_none_private).unwrap();
+    assert!(!legacy_res.effective.home_connectors);
+    assert_eq!(legacy_res.effective.native_mcp, NativeMcp::Off);
+    assert_eq!(legacy_res.effective.mcp_servers, vec!["home_cal"]);
+
+    // 6. Monotonic parent attenuation caps child grants and triggers ACP fail-closed if narrowed to Off.
+    let child_capped = LaunchGrantsInput {
+        parent_grants: Some(EffectiveGrants {
+            mcp_servers: vec![],
+            skills: vec![],
+            native_mcp: NativeMcp::Off,
+            home_connectors: false,
+        }),
+        ..priv_connectors.clone()
+    };
+    let capped = resolve_launch_grants(&child_capped).unwrap();
+    assert!(!capped.effective.home_connectors);
+    assert_eq!(capped.effective.native_mcp, NativeMcp::Off);
+    assert!(capped.effective.mcp_servers.is_empty());
+
+    let acp_child_capped = LaunchGrantsInput {
+        kind: AgentKind::Acp,
+        acp_variant: "agy-cli:test".into(),
+        acp_isolation_proved: false,
+        ..child_capped
+    };
+    assert_eq!(
+        resolve_launch_grants(&acp_child_capped),
+        Err(GrantsRefusal::AcpIsolationUnproved {
+            variant: "agy-cli:test".into(),
+        })
+    );
+}
+
+#[test]
+fn home_lock_skill_get_allows_only_verified_seat_skill_never_chaining() {
+    assert_eq!(
+        skill_get_line("nunchiro skill get brief-style"),
+        Some("brief-style")
+    );
+    for bad in [
+        "nunchiro skill get brief-style; rm -rf /",
+        "nunchiro skill get brief-style && id",
+        "nunchiro skill get brief-style | sh",
+        "nunchiro skill get brief-style --full",
+        "nunchiro skill get brief-style --file x.md",
+        "nunchiro skill get brief-style --machine m",
+        "nunchiro skill propose brief-style --file x",
+        "nunchiro skill undo brief-style",
+        "nunchiro skill list",
+        "nunchiro skill get team",
+        "nunchiro skill get nunchiro",
+        "nunchiro skill get orchestration",
+        "nunchiro skill get ../escape",
+        "nunchiro skill get -flag",
+    ] {
+        assert_eq!(skill_get_line(bad), None, "must reject: {bad}");
+    }
+
+    let base = HomeLockFacts {
+        tool: "Bash",
+        command: Some("nunchiro skill get brief-style"),
+        dangerously_disable_sandbox: false,
+        mode: Mode::Ask,
+        no_mcp: false,
+        allow_home_connectors: false,
+        is_setup_line: false,
+        is_seat_skill_get: true,
+        is_outbox_command: false,
+        is_verified_home_only_server: false,
+    };
+    assert!(matches!(decide_facts(&base), Decision::Allow(_)));
+
+    // Even if a buggy caller passed is_seat_skill_get=true on a chained command, pure gate refuses.
+    let chained = HomeLockFacts {
+        command: Some("nunchiro skill get brief-style; id"),
+        ..base
+    };
+    assert!(matches!(decide_facts(&chained), Decision::Ask(_)));
+
+    // Unverified skill (is_seat_skill_get=false) asks in Ask mode.
+    let unverified = HomeLockFacts {
+        is_seat_skill_get: false,
+        ..base
+    };
+    assert!(matches!(decide_facts(&unverified), Decision::Ask(_)));
+
+    // With allow_home_connectors=false, Mail/Calendar reads and sends are denied even when no_mcp=false.
+    let mail_read = format!("mcp__{MAIL}__search_threads");
+    let mail_facts = HomeLockFacts {
+        tool: &mail_read,
+        command: None,
+        mode: Mode::Full,
+        no_mcp: false,
+        allow_home_connectors: false,
+        is_seat_skill_get: false,
+        ..base
+    };
+    assert!(matches!(decide_facts(&mail_facts), Decision::Deny(_)));
 }

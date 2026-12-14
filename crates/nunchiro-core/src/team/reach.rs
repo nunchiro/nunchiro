@@ -191,7 +191,7 @@ fn unlink_quiet(path: &Path, bot_id: &str, label: &str) {
     }
 }
 
-/// Removes non-memory bot sidecar artifacts (`reach.json`, `SOUL.md`, `first.json`, `skills/`)
+/// Removes non-memory bot sidecar artifacts (`reach.json`, `grants.json`, `SOUL.md`, `first.json`, `skills/`)
 /// during `Team::remove`, preserving `MEMORY.md` so owner notes survive a normal removal.
 pub(crate) fn remove_artifacts(team_dir: &Path, bot_id: &str) {
     if validate_bot_id(bot_id).is_err() {
@@ -199,6 +199,11 @@ pub(crate) fn remove_artifacts(team_dir: &Path, bot_id: &str) {
     }
     let bot_dir = team_dir.join(bot_id);
     unlink_quiet(&bot_dir.join(REACH_FILE), bot_id, REACH_FILE);
+    unlink_quiet(
+        &bot_dir.join(crate::team::grants::GRANTS_FILE),
+        bot_id,
+        crate::team::grants::GRANTS_FILE,
+    );
     unlink_quiet(&bot_dir.join("SOUL.md"), bot_id, "SOUL.md");
     unlink_quiet(&bot_dir.join("first.json"), bot_id, "first.json");
     crate::team::bot_skills::remove_in_team_dir(team_dir, bot_id);

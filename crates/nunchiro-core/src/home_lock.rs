@@ -25,7 +25,8 @@ pub use crate::outward::{CALENDAR, MAIL};
 #[cfg(test)]
 use nunchiro_safety::home_lock::GATED;
 pub use nunchiro_safety::home_lock::{
-    ASK_SHELL, Decision, Mode, NO_CARD, NO_MCP_FLAG, name, named, nunchiro_line, stage_line,
+    ALLOW_HOME_CONNECTORS_FLAG, ASK_SHELL, Decision, Mode, NO_CARD, NO_HOME_CONNECTORS_FLAG,
+    NO_MCP_FLAG, name, named, nunchiro_line, skill_get_line, stage_line,
 };
 #[allow(unused_imports)]
 pub(crate) use nunchiro_safety::home_lock::{
@@ -241,11 +242,31 @@ pub fn decide(tool: &str, input: &Value, mode: Mode, home: &Path) -> Decision {
 /// Layer 2 of connectors off: gathers closed OS/disk facts (setup-line `SOUL.md` check, outbox
 /// command parse, and verified Home-only server lookup) and calls the pure decision kernel.
 pub fn decide_locked(tool: &str, input: &Value, mode: Mode, home: &Path, no_mcp: bool) -> Decision {
+    decide_locked_for_seat(tool, input, mode, home, no_mcp, !no_mcp, None)
+}
+
+/// Seat-aware Layer 2 Home-lock decision: enforces opt-in `allow_home_connectors`, per-bot
+/// `grants.json` filtering on `home_only` servers, and seat-scoped `nunchiro skill get <name>`.
+pub fn decide_locked_for_seat(
+    tool: &str,
+    input: &Value,
+    mode: Mode,
+    home: &Path,
+    no_mcp: bool,
+    allow_home_connectors: bool,
+    bot_id: Option<&str>,
+) -> Decision {
     let command = input.get("command").and_then(Value::as_str);
     let dangerously_disable_sandbox = input
         .get("dangerouslyDisableSandbox")
         .is_some_and(|v| v != &Value::Bool(false));
     let is_setup_line = tool == "Bash" && command.is_some_and(|c| setup_line(home, c));
+    let is_seat_skill_get = tool == "Bash"
+        && bot_id.is_some_and(|bid| {
+            command.and_then(skill_get_line).is_some_and(|skill| {
+                crate::team::bot_skills::has_bot_skill(&home.join("team"), bid, skill)
+            })
+        });
     let is_outbox_command =
         tool == "Bash" && command.is_some_and(|c| crate::outbox::command_words(c).is_ok());
     let is_verified_home_only_server = !no_mcp
@@ -257,6 +278,7 @@ pub fn decide_locked(tool: &str, input: &Value, mode: Mode, home: &Path, no_mcp:
                     && server != MAIL
                     && server != CALENDAR
                     && crate::extensions::is_verified_home_only_server(home, server)
+                    && bot_id.is_none_or(|bid| bot_grants_home_server(home, bid, server))
             });
     decide_facts(&HomeLockFacts {
         tool,
@@ -264,10 +286,24 @@ pub fn decide_locked(tool: &str, input: &Value, mode: Mode, home: &Path, no_mcp:
         dangerously_disable_sandbox,
         mode,
         no_mcp,
+        allow_home_connectors,
         is_setup_line,
+        is_seat_skill_get,
         is_outbox_command,
         is_verified_home_only_server,
     })
+}
+
+fn bot_grants_home_server(home: &Path, bot_id: &str, server: &str) -> bool {
+    match crate::team::reach::load(home, bot_id) {
+        Ok(Some(r)) if !r.private => return false,
+        Err(_) => return false,
+        Ok(Some(_)) | Ok(None) => {}
+    }
+    crate::team::grants::load(home, bot_id)
+        .ok()
+        .flatten()
+        .is_some_and(|g| g.mcp.iter().any(|m| m == server))
 }
 
 /// Asks the core over `sock` to spend the owner's yes for this exact call (`Request::OutboxSpend`, lane 2: the card's

@@ -60,6 +60,12 @@ declare module '../index' {
     'templates.inspect.routines': true;
     'templates.inspect.triggers': true;
     'templates.inspect.skills': true;
+    'templates.inspect.grants': true;
+    'templates.inspect.grants.homeConnectors': true;
+    'templates.inspect.grants.mcp': true;
+    'templates.inspect.grants.nativeMcp': true;
+    'templates.inspect.grants.nativeInherit': true;
+    'templates.inspect.grants.nativeOff': true;
   }
 }
 
@@ -123,6 +129,12 @@ export const en = {
   'templates.inspect.routines': 'Routines',
   'templates.inspect.triggers': 'Triggers',
   'templates.inspect.skills': 'Skills',
+  'templates.inspect.grants': 'Requested grants',
+  'templates.inspect.grants.homeConnectors': 'Home cloud connectors (Mail / Calendar)',
+  'templates.inspect.grants.mcp': 'Sealed MCP servers:',
+  'templates.inspect.grants.nativeMcp': 'Native MCP:',
+  'templates.inspect.grants.nativeInherit': 'Inherit',
+  'templates.inspect.grants.nativeOff': 'Off (isolated)',
 };
 
 export const ko = {
@@ -185,6 +197,12 @@ export const ko = {
   'templates.inspect.routines': '루틴',
   'templates.inspect.triggers': '트리거',
   'templates.inspect.skills': '스킬',
+  'templates.inspect.grants': '요청 권한',
+  'templates.inspect.grants.homeConnectors': '홈 클라우드 커넥터 (메일 / 캘린더)',
+  'templates.inspect.grants.mcp': '봉인된 MCP 서버:',
+  'templates.inspect.grants.nativeMcp': '네이티브 MCP:',
+  'templates.inspect.grants.nativeInherit': '상속',
+  'templates.inspect.grants.nativeOff': '끔 (격리)',
 };
 
 export const ja = {
@@ -247,6 +265,12 @@ export const ja = {
   'templates.inspect.routines': 'ルーチン',
   'templates.inspect.triggers': 'トリガー',
   'templates.inspect.skills': 'スキル',
+  'templates.inspect.grants': '要求する権限',
+  'templates.inspect.grants.homeConnectors': 'ホームクラウドコネクタ（メール / カレンダー）',
+  'templates.inspect.grants.mcp': '封印済み MCP サーバー：',
+  'templates.inspect.grants.nativeMcp': 'ネイティブ MCP：',
+  'templates.inspect.grants.nativeInherit': '継承',
+  'templates.inspect.grants.nativeOff': 'オフ（分離）',
 };
 
 export const zhHans = {
@@ -309,6 +333,12 @@ export const zhHans = {
   'templates.inspect.routines': '例行任务',
   'templates.inspect.triggers': '触发器',
   'templates.inspect.skills': '技能',
+  'templates.inspect.grants': '请求的权限',
+  'templates.inspect.grants.homeConnectors': '主页云连接器（邮件 / 日历）',
+  'templates.inspect.grants.mcp': '已封装的 MCP 服务器：',
+  'templates.inspect.grants.nativeMcp': '原生 MCP：',
+  'templates.inspect.grants.nativeInherit': '继承',
+  'templates.inspect.grants.nativeOff': '关闭（隔离）',
 };
 
 export const zhHant = {
@@ -371,6 +401,12 @@ export const zhHant = {
   'templates.inspect.routines': '例行任務',
   'templates.inspect.triggers': '觸發器',
   'templates.inspect.skills': '技能',
+  'templates.inspect.grants': '請求的權限',
+  'templates.inspect.grants.homeConnectors': '主頁雲端連接器（郵件 / 行事曆）',
+  'templates.inspect.grants.mcp': '已封裝的 MCP 伺服器：',
+  'templates.inspect.grants.nativeMcp': '原生 MCP：',
+  'templates.inspect.grants.nativeInherit': '繼承',
+  'templates.inspect.grants.nativeOff': '關閉（隔離）',
 };
 
 export const es = {
@@ -433,6 +469,12 @@ export const es = {
   'templates.inspect.routines': 'Rutinas',
   'templates.inspect.triggers': 'Disparadores',
   'templates.inspect.skills': 'Habilidades',
+  'templates.inspect.grants': 'Permisos solicitados',
+  'templates.inspect.grants.homeConnectors': 'Conectores en la nube de Inicio (Correo / Calendario)',
+  'templates.inspect.grants.mcp': 'Servidores MCP sellados:',
+  'templates.inspect.grants.nativeMcp': 'MCP nativo:',
+  'templates.inspect.grants.nativeInherit': 'Heredar',
+  'templates.inspect.grants.nativeOff': 'Desactivado (aislado)',
 };
 
 export const fr = {
@@ -495,6 +537,12 @@ export const fr = {
   'templates.inspect.routines': 'Routines',
   'templates.inspect.triggers': 'Déclencheurs',
   'templates.inspect.skills': 'Compétences',
+  'templates.inspect.grants': 'Autorisations demandées',
+  'templates.inspect.grants.homeConnectors': 'Connecteurs cloud Accueil (Mail / Calendrier)',
+  'templates.inspect.grants.mcp': 'Serveurs MCP scellés :',
+  'templates.inspect.grants.nativeMcp': 'MCP natif :',
+  'templates.inspect.grants.nativeInherit': 'Hériter',
+  'templates.inspect.grants.nativeOff': 'Désactivé (isolé)',
 };
 
 export const pt = {
@@ -557,4 +605,10 @@ export const pt = {
   'templates.inspect.routines': 'Rotinas',
   'templates.inspect.triggers': 'Gatilhos',
   'templates.inspect.skills': 'Habilidades',
+  'templates.inspect.grants': 'Permissões solicitadas',
+  'templates.inspect.grants.homeConnectors': 'Conectores de nuvem do Início (E-mail / Calendário)',
+  'templates.inspect.grants.mcp': 'Servidores MCP selados:',
+  'templates.inspect.grants.nativeMcp': 'MCP nativo:',
+  'templates.inspect.grants.nativeInherit': 'Herdar',
+  'templates.inspect.grants.nativeOff': 'Desativado (isolado)',
 };

@@ -248,31 +248,9 @@ fn pinned(mut out: serde_json::Value, tool: &str, input: &serde_json::Value) -> 
 }
 
 pub fn home_lock(home: &Path, args: &[String]) -> ! {
-    use nunchiro_core::home_lock::{
-        ASK_SHELL, Decision, Mode, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
-    };
-    let mode = match args {
-        [flag, mode, ..] if flag == "--mode" => named(mode),
-        _ => named(""), // no mode named: Ask, the strictest
-    };
-    let no_mcp = args.iter().any(|a| a == NO_MCP_FLAG);
-    let mut payload = vec![];
-    let call = std::io::stdin()
-        .take(PAYLOAD_MAX + 1)
-        .read_to_end(&mut payload)
-        .ok()
-        .filter(|n| *n as u64 <= PAYLOAD_MAX)
-        .and_then(|_| serde_json::from_slice::<serde_json::Value>(&payload).ok());
-    let cwd = call
-        .as_ref()
-        .and_then(|v| v.get("cwd")?.as_str().map(std::path::PathBuf::from));
-    let Some((tool, input)) = call.and_then(|v| {
-        let tool = v.get("tool_name")?.as_str()?.to_string();
-        Some((tool, v.get("tool_input").cloned().unwrap_or_default()))
-    }) else {
-        eprintln!("Home seat lock: this tool call could not be read, so it is refused");
-        std::process::exit(2);
-    };
+    use nunchiro_core::home_lock::{ASK_SHELL, Decision, Mode, NO_CARD, hook_output, spend};
+    let (mode, no_mcp, allow_home_connectors, bot_id) = parse_home_lock_flags(args);
+    let (cwd, tool, input) = read_home_lock_call();
     // The folders the owner gave this run (`folder_grant`): its file writes there run unasked, and a removed one is
     // refused. No session or no file: no grant, the lock's own rules decide.
     let grants = env::var("NUNCHIRO_SESSION")
@@ -341,7 +319,15 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
             std::process::exit(0);
         }
     }
-    let out = match decide_locked(&tool, &input, mode, home, no_mcp) {
+    let out = match nunchiro_core::home_lock::decide_locked_for_seat(
+        &tool,
+        &input,
+        mode,
+        home,
+        no_mcp,
+        allow_home_connectors,
+        bot_id,
+    ) {
         Decision::Mode => None,
         Decision::Allow(why) => Some(hook_output("allow", why)),
         Decision::Ask(why) => Some(hook_output("ask", why)),
@@ -368,6 +354,48 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         println!("{}", pinned(out, &tool, &input));
     }
     std::process::exit(0);
+}
+
+fn read_home_lock_call() -> (Option<PathBuf>, String, serde_json::Value) {
+    let mut payload = vec![];
+    let call = std::io::stdin()
+        .take(PAYLOAD_MAX + 1)
+        .read_to_end(&mut payload)
+        .ok()
+        .filter(|n| *n as u64 <= PAYLOAD_MAX)
+        .and_then(|_| serde_json::from_slice::<serde_json::Value>(&payload).ok());
+    let cwd = call
+        .as_ref()
+        .and_then(|v| v.get("cwd")?.as_str().map(std::path::PathBuf::from));
+    let Some((tool, input)) = call.and_then(|v| {
+        let tool = v.get("tool_name")?.as_str()?.to_string();
+        Some((tool, v.get("tool_input").cloned().unwrap_or_default()))
+    }) else {
+        eprintln!("Home seat lock: this tool call could not be read, so it is refused");
+        std::process::exit(2);
+    };
+    (cwd, tool, input)
+}
+
+fn parse_home_lock_flags(
+    args: &[String],
+) -> (nunchiro_core::home_lock::Mode, bool, bool, Option<&str>) {
+    use nunchiro_core::home_lock::{
+        ALLOW_HOME_CONNECTORS_FLAG, NO_HOME_CONNECTORS_FLAG, NO_MCP_FLAG, named,
+    };
+    let mode = match args {
+        [flag, mode, ..] if flag == "--mode" => named(mode),
+        _ => named(""),
+    };
+    let no_mcp = args.iter().any(|a| a == NO_MCP_FLAG);
+    // Fail-closed by default: legacy Mail/Calendar cloud connectors require explicit opt-in.
+    let allow_home_connectors = !no_mcp
+        && !args.iter().any(|a| a == NO_HOME_CONNECTORS_FLAG)
+        && args.iter().any(|a| a == ALLOW_HOME_CONNECTORS_FLAG);
+    let bot_id = args
+        .windows(2)
+        .find_map(|w| (w[0] == "--bot").then_some(w[1].as_str()));
+    (mode, no_mcp, allow_home_connectors, bot_id)
 }
 
 /// Ticket 1130 S1: every Claude session's own PreToolUse hook (`nunchiro_core::outward`): an outward call asks, in

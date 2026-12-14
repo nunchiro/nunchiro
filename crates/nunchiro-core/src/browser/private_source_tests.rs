@@ -314,7 +314,16 @@ fn acp_seat_without_no_mcp_marks_seat_private() {
     let core = core_on(&home, &user);
     let mut launch = seat(&core, &proj, AgentKind::Acp);
     assert_eq!(reach_of(&core, &launch), PRIVATE);
+    // Unproved ACP does not short-circuit on `no_mcp` alone (never lie when isolation is unproved).
     launch.set_test_no_mcp(true);
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    // Once behavioral isolation is proved (`effective_grants.native_mcp == Off`), the seat is non-private.
+    launch.effective_grants = Some(crate::api::EffectiveGrants {
+        mcp_servers: vec![],
+        skills: vec![],
+        native_mcp: crate::api::NativeMcp::Off,
+        home_connectors: false,
+    });
     assert_eq!(reach_of(&core, &launch), SEALED);
 }
 

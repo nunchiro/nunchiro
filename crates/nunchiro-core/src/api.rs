@@ -4,8 +4,8 @@ use std::path::PathBuf;
 // Re-exported from `nunchiro-vocab` and `nunchiro-wire` (ADR 0003, ADR 0004) so all callers
 // across `nunchiro-core`, `nunchiro`, and tests compile unchanged with byte-identical JSON.
 pub use nunchiro_vocab::{
-    AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice, RemoveStep,
-    SessionState, SkipPermissions,
+    AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
+    PermissionChoice, RemoveStep, SessionState, SkipPermissions,
 };
 pub use nunchiro_wire::refusal;
 pub use nunchiro_wire::refusal::RefusalCode;
@@ -170,6 +170,10 @@ pub struct Session {
     /// Derived capabilities reach when `life.reach` is `"on"`; absent when off or on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<crate::caps::Reach>,
+    /// Resolved read-only launch grants (`mcp_servers`, `skills`, `native_mcp`, `home_connectors`);
+    /// populated at launch/snapshot, omitted when absent on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_grants: Option<EffectiveGrants>,
     /// Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_epoch: Option<u64>,
@@ -236,6 +240,10 @@ pub struct Session {
     /// by a resumed run. The lead of a place is found by it, so a lead outlives its session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teammate: Option<String>,
+    /// Governing bot id persisted on child/side-chat/failover/handoff/restart continuations without
+    /// granting teammate-seat ownership, so missing parents still resolve and fail closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants_bot: Option<String>,
     /// Look 1117 v10 N10-S2-3: the ids of the runs this resumed run continues, newest first (their rows are gone). A
     /// room line names the seat by its old id; the window finds the seat's name through this.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

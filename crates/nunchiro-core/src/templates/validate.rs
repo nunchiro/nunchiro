@@ -1,7 +1,7 @@
 //! Pure-data manifest, path, hostname, reach, and skill validators for declarative bot templates.
 use super::{
     BOT_DESC_MAX, BOT_JOB_MAX, BOT_NAME_MAX, BUNDLE_MAX_BYTES, BUNDLE_MAX_FILES, BotSpec, Bundle,
-    CheckedTemplate, InstallDetails, InstallPart, InstallPartKind, KEY_MAX, LABEL_MAX,
+    CheckedTemplate, GrantsSpec, InstallDetails, InstallPart, InstallPartKind, KEY_MAX, LABEL_MAX,
     MANIFEST_MAX, Manifest, NEEDS_MAX, NeedsSpec, PRECHECK_MAX, ROUTINES_MAX, RoutinePreview,
     RoutineSpec, SKILLS_MAX, SOUL_MAX, SeatHint, SkillPreview, SkillSpec, TASK_MAX, TRIGGERS_MAX,
     TriggerPreview, TriggerSourceSpec, TriggerSpec, WebSpec, hash_bundle, reach_label,
@@ -234,6 +234,7 @@ pub fn check_bundle(
     validate_triggers(&manifest.triggers)?;
     validate_needs(&manifest.needs)?;
     let reach = validate_reach(&manifest.bot, place_ceiling)?;
+    validate_grants(&manifest.grants, reach, place_ceiling)?;
     let parts = build_parts(&manifest, reach);
     let details = build_details(&manifest, &soul, &skills);
     let hash = hash_bundle(bundle);
@@ -414,13 +415,8 @@ fn validate_triggers(triggers: &[TriggerSpec]) -> Result<(), String> {
 }
 
 fn validate_needs(needs: &NeedsSpec) -> Result<(), String> {
-    if needs.bridges.len() + needs.hosts.len() + needs.notes.len() > NEEDS_MAX {
+    if needs.hosts.len() + needs.notes.len() > NEEDS_MAX {
         return Err("template declares too many needs notes".into());
-    }
-    for bridge in &needs.bridges {
-        if !crate::approval::valid_name(bridge) {
-            return Err(format!("template bridge name invalid: {bridge}"));
-        }
     }
     for host in &needs.hosts {
         if !valid_host(host) {
@@ -429,6 +425,46 @@ fn validate_needs(needs: &NeedsSpec) -> Result<(), String> {
     }
     for note in &needs.notes {
         check_plain_line("needs.notes", note, 240, false)?;
+    }
+    Ok(())
+}
+
+fn validate_grants(
+    grants: &GrantsSpec,
+    reach: Reach,
+    place_ceiling: ReachCeiling,
+) -> Result<(), String> {
+    crate::team::grants::validate(&grants.to_bot_grants())
+        .map_err(|e| format!("template grants invalid: {e}"))?;
+    if grants.home_connectors {
+        if !place_ceiling.is_home {
+            return Err("template grants.home_connectors is only allowed in Home".into());
+        }
+        if !reach.private {
+            return Err(
+                "template grants.home_connectors requires private reach (non-private Home bots cannot opt into cloud connectors)"
+                    .into(),
+            );
+        }
+    }
+    if place_ceiling.is_home
+        && !reach.private
+        && grants.native_mcp == Some(crate::api::NativeMcp::Inherit)
+    {
+        return Err(
+            "template grants.native_mcp inherit is refused for non-private Home bots".into(),
+        );
+    }
+    if !reach.private
+        && reach.web != WebReach::None
+        && let Some(name) = grants
+            .mcp
+            .iter()
+            .find(|name| crate::extensions::mcp_detect::name_is_private(name))
+    {
+        return Err(format!(
+            "template grants.mcp requests private server {name:?} while declaring non-private reach with web access"
+        ));
     }
     Ok(())
 }
@@ -547,23 +583,12 @@ fn build_details(
                 content: content.clone(),
             })
             .collect(),
+        grants: manifest.grants.clone(),
     }
 }
 
 fn push_need_parts(needs: &NeedsSpec, parts: &mut Vec<InstallPart>) {
     let mut idx = 0usize;
-    for bridge in &needs.bridges {
-        parts.push(InstallPart {
-            id: format!("need:{idx}"),
-            kind: InstallPartKind::Need,
-            label: format!("Bridge: {bridge}"),
-            detail: "Configured separately in Settings".into(),
-            precheck: None,
-            default_on: true,
-            checked: true,
-        });
-        idx += 1;
-    }
     for host in &needs.hosts {
         parts.push(InstallPart {
             id: format!("need:{idx}"),

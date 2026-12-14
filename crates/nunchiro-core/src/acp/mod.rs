@@ -7,6 +7,7 @@ mod antigravity;
 pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
+pub(crate) mod isolation;
 pub(crate) mod modes;
 mod options;
 pub(crate) use modes::supports_skip_permissions_for_name;

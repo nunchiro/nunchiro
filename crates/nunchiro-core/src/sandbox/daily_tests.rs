@@ -747,6 +747,28 @@ fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
     assert!(!auth.exists());
     let bare = prepare_seat_codex_home(&home, "seat-6", None).unwrap();
     assert!(bare.is_dir() && fs::read_dir(&bare).unwrap().next().is_none());
+
+    // User dotfile symlinks (outside managed accounts/) are allowed when targeting an owned,
+    // non-world-writable regular file, and rejected when world-writable or targeting a directory.
+    let dotfiles = root.join("dotfiles");
+    let user_codex = root.join("user-codex");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::create_dir_all(&user_codex).unwrap();
+    let cfg_target = dotfiles.join("config.toml");
+    fs::write(&cfg_target, "model = \"gpt-5\"\n").unwrap();
+    fs::set_permissions(&cfg_target, fs::Permissions::from_mode(0o644)).unwrap();
+    symlink(&cfg_target, user_codex.join("config.toml")).unwrap();
+    let dot_dir = prepare_seat_codex_home(&home, "seat-dot", Some(&user_codex)).unwrap();
+    assert_eq!(
+        fs::read_to_string(dot_dir.join("config.toml")).unwrap(),
+        "model = \"gpt-5\"\n"
+    );
+    // Group-writable and world-writable symlink targets are refused.
+    fs::set_permissions(&cfg_target, fs::Permissions::from_mode(0o664)).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-dot-gw", Some(&user_codex)).is_err());
+    fs::set_permissions(&cfg_target, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-dot-ww", Some(&user_codex)).is_err());
+
     let _ = fs::remove_dir_all(root);
 }
 

@@ -188,6 +188,7 @@ impl Sessions {
             .owner_start()
             .with_inherited_machine_cap(meta.machine_access);
         launch.teammate = meta.teammate.clone();
+        super::start::carry_grants_from_meta(self, &mut launch, meta);
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
         if meta.home_lock {
@@ -268,6 +269,29 @@ fn clear_acp_prior(queue: &mut queue::Queue, old: &str, id: &str) -> Result<(), 
         if item.scope == "acp" {
             queue.remove(&item.id)?;
         }
+    }
+    Ok(())
+}
+
+fn verify_acp_home_isolation(home: &Path, acp_agent: &str, launch: &Launch) -> Result<(), String> {
+    if !launch.home_lock {
+        return Ok(());
+    }
+    let needs_off = launch
+        .effective_grants
+        .as_ref()
+        .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off);
+    if !needs_off {
+        return Ok(());
+    }
+    let variant = crate::acp::isolation::identify_variant(home, acp_agent);
+    if !crate::acp::isolation::is_isolation_proved(home, &variant.key) {
+        return Err(
+            nunchiro_safety::grants::GrantsRefusal::AcpIsolationUnproved {
+                variant: variant.label,
+            }
+            .to_string(),
+        );
     }
     Ok(())
 }
@@ -394,6 +418,7 @@ impl Sessions {
         if launch.home_lock && daily_run.is_none() {
             return Err("the Home seat lock is missing from this start".into());
         }
+        verify_acp_home_isolation(&self.home, name, launch)?;
         let acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -456,6 +481,7 @@ impl Sessions {
             account_tab: false,
             home_lock: launch.home_lock,
             reach: None,
+            effective_grants: launch.effective_grants.clone(),
             browser_epoch: None,
             no_mcp: launch.no_mcp,
             strict_mcp: false,
@@ -477,6 +503,7 @@ impl Sessions {
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
             teammate: self.acp_teammate(launch, &prior),
+            grants_bot: launch.effective_grants_bot(),
             resumed_from: vec![],
             owned_from: vec![],
             folders: launch_granted_folders(launch),
@@ -502,12 +529,7 @@ impl Sessions {
         self.entries
             .insert(id.clone(), acp_entry(meta.clone(), token, launch, acp));
         if let Err(e) = self.save() {
-            if let Some(mut entry) = self.entries.remove(&id)
-                && let Some(acp) = entry.acp.as_mut()
-            {
-                acp.stop();
-            }
-            self.acp_loading.remove(&id);
+            rollback_failed_acp_save(&mut self.entries, &mut self.acp_loading, &id);
             return Err(e);
         }
         // shortcut: the agent's own list decides at apply time (`Acp::want` says an unlisted value in the chat and
@@ -675,6 +697,7 @@ fn failed_session_meta(
         account_tab: false,
         home_lock: false, // a failed start runs nothing
         reach: None,
+        effective_grants: None,
         browser_epoch: None,
         no_mcp: false,
         strict_mcp: false,
@@ -696,6 +719,7 @@ fn failed_session_meta(
         mode_state: None, // CHAT-MODELIST
         parent: None,     // V2.5-30
         teammate: None,
+        grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
         folders: vec![],
@@ -712,6 +736,19 @@ fn failed_session_meta(
         modes: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
+}
+
+fn rollback_failed_acp_save(
+    entries: &mut BTreeMap<String, Entry>,
+    acp_loading: &mut BTreeMap<String, Vec<String>>,
+    id: &str,
+) {
+    if let Some(mut entry) = entries.remove(id)
+        && let Some(acp) = entry.acp.as_mut()
+    {
+        acp.stop();
+    }
+    acp_loading.remove(id);
 }
 
 fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {

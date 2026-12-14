@@ -293,7 +293,7 @@ fn a_home_seats_child_inherits_the_lock() {
     // Ticket 1130 S1: the outward hook follows, leaving the seat's connector calls to the Outbox card.
     assert_eq!(commands.len(), 2, "{commands:?}");
     assert!(
-        commands[0].ends_with(" hook home-lock --mode full-access-shell"),
+        commands[0].ends_with(" hook home-lock --mode full-access-shell --allow-home-connectors"),
         "{commands:?}"
     );
     assert!(

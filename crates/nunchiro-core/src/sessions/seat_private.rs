@@ -21,6 +21,8 @@ pub(crate) struct SeatSources<'a> {
     caller_args: Vec<String>,
     /// A recorded seat that started strict with only ordinary `--mcp-config` payloads (`Session::strict_mcp`).
     strict: bool,
+    /// Resolved launch grants when available (tracks opt-in Home connectors and sealed MCPs).
+    effective_grants: Option<&'a crate::api::EffectiveGrants>,
 }
 
 impl<'a> SeatSources<'a> {
@@ -57,6 +59,7 @@ impl<'a> SeatSources<'a> {
                 .cloned()
                 .collect(),
             strict: false,
+            effective_grants: launch.effective_grants.as_ref(),
         }
     }
     /// A recorded seat. Its start arguments are not kept, so its flags were judged at start only; a seat recorded as
@@ -73,6 +76,7 @@ impl<'a> SeatSources<'a> {
             args: Vec::new(),
             caller_args: Vec::new(),
             strict: meta.strict_mcp,
+            effective_grants: meta.effective_grants.as_ref(),
         }
     }
 }
@@ -155,7 +159,9 @@ impl Sessions {
     pub(crate) fn start_private(&self, launch: &Launch, in_home: bool) -> (Private, bool) {
         if !self.reach_enabled() {
             let strict = launch.permission.iter().any(|a| a == "--strict-mcp-config");
-            return (None, !launch.no_mcp && !strict);
+            let grants_priv =
+                grants_private_source(&SeatSources::of_launch(launch, in_home)).is_some();
+            return (None, grants_priv || (!launch.no_mcp && !strict));
         }
         let source = self.private_source(&SeatSources::of_launch(launch, in_home));
         let private = source.is_some();
@@ -175,23 +181,47 @@ impl Sessions {
             let flag = flag.split('=').next().unwrap_or_default();
             return Some(format!("the start argument {flag}"));
         }
-        match seat.kind {
-            // Codex's no-MCP start turns off only the account's and the user's servers; a project's stay on.
-            AgentKind::Codex if seat.no_mcp => {
-                return mcp_detect::codex_project_private(seat.cwd, seat.project);
-            }
-            _ if seat.no_mcp => return None,
-            AgentKind::Shell => return None,
-            AgentKind::Acp => {
-                return Some(
-                    "an ACP agent's own connectors and servers, which are not read".into(),
-                );
-            }
-            AgentKind::Claude | AgentKind::Codex => {}
+        if seat.kind == AgentKind::Shell {
+            return None;
         }
+        // Check resolved launch grants, argument flags, and project `.codex/config.toml` BEFORE any
+        // `no_mcp` / `native_mcp == Off` short-circuit.
+        if let Some(src) = grants_private_source(seat) {
+            return Some(src);
+        }
+        let (flags_strict, flags_priv) = if seat.kind == AgentKind::Claude {
+            mcp_detect::claude_flags_private(seat.args.iter().copied())
+        } else {
+            (false, None)
+        };
+        if flags_priv.is_some() {
+            return flags_priv;
+        }
+        if seat.kind == AgentKind::Codex
+            && let Some(src) = mcp_detect::codex_project_private(seat.cwd, seat.project)
+        {
+            return Some(src);
+        }
+        if seat.kind == AgentKind::Acp {
+            let proved_off = seat
+                .effective_grants
+                .is_some_and(|eg| eg.native_mcp == crate::api::NativeMcp::Off);
+            return (!proved_off)
+                .then(|| "an ACP agent's own connectors and servers, which are not read".into());
+        }
+        if seat.no_mcp
+            || seat
+                .effective_grants
+                .is_some_and(|eg| eg.native_mcp == crate::api::NativeMcp::Off)
+        {
+            return None;
+        }
+        self.native_private_source(seat, flags_strict)
+    }
+    fn native_private_source(&self, seat: &SeatSources, flags_strict: bool) -> Private {
         let locked = seat.in_home && seat.kind == AgentKind::Claude;
-        // Home-only own servers reach Home seats alone (`extensions::sealed_for` skips them elsewhere).
         if seat.in_home
+            && seat.effective_grants.is_none()
             && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty()
             && !(locked && self.connectors_off())
         {
@@ -224,11 +254,7 @@ impl Sessions {
                 each(&|home, cfg| mcp_detect::codex_private(home, cfg, seat.cwd, seat.project))
             });
         }
-        let (strict, flags) = mcp_detect::claude_flags_private(seat.args.iter().copied());
-        if flags.is_some() {
-            return flags;
-        }
-        let strict = strict || seat.strict;
+        let strict = flags_strict || seat.strict;
         if locked && self.connectors_off() {
             return None;
         }
@@ -252,4 +278,18 @@ impl Sessions {
             )
         })
     }
+}
+
+fn grants_private_source(seat: &SeatSources) -> Private {
+    let eg = seat.effective_grants?;
+    if eg.home_connectors {
+        return Some("Home cloud connectors".into());
+    }
+    if seat.in_home && !eg.mcp_servers.is_empty() {
+        return Some("an own server marked home-only".into());
+    }
+    eg.mcp_servers
+        .iter()
+        .find(|name| mcp_detect::name_is_private(name))
+        .map(|name| format!("the own server \"{name}\""))
 }

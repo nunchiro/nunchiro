@@ -18,6 +18,7 @@ import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsPage, type PageContext } from './registry';
 import { BotsMoved } from '../bots/BotsMoved'; // ticket 1168
 import { PauseRow } from '../settings/approvals/PauseRow';
+import { ReachOffRow } from '../settings/approvals/ReachOffRow';
 
 const PAGE = 'approvals';
 type Mode = 'ask' | 'accept-edits' | 'full-access' | 'full-access-shell';
@@ -81,6 +82,7 @@ function ApprovalsPage({ core, t, reveal, closeSettings, sessions }: Pick<PageCo
   return (
     <div>
       <PageSummary parts={[[t('approvals.sum.full'), full.on !== null && t(full.on ? 'approvals.sum.on' : 'approvals.sum.off')], [t('summary.mode'), modeRead && names[value]]]} />
+      <ReachOffRow t={t} />
       <Sec label={t('approvals.full.section')}>
         <Row
           label={t('approvals.full.label')}

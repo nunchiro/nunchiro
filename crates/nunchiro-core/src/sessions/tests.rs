@@ -11123,6 +11123,7 @@ mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod gap_tests; // the gap rule
+mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
 mod home_lock_tests;
 mod home_seat_codex_tests; // a confined Codex Home seat: its start check, permission and own Codex home
 mod home_tests; // text left in the terminal comes home

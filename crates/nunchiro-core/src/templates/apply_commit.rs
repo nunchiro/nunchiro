@@ -5,7 +5,7 @@ use crate::api::AgentKind;
 use crate::schedule::{MAX_ENTRIES, Run, When, triggers};
 use crate::sessions::Sessions;
 use crate::store;
-use crate::team::{Team, Teammate, bot_skills, reach as bot_reach};
+use crate::team::{Team, Teammate, bot_skills, grants as bot_grants, reach as bot_reach};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -190,6 +190,9 @@ pub(super) fn write_selected(
         journal.created_bot = Some(bot.id.clone());
         team.soul_save(&bot.id, &checked.soul)?;
         bot_reach::save(&home, &bot.id, checked.reach)?;
+        if !checked.manifest.grants.is_empty() {
+            bot_grants::save(&home, &bot.id, &checked.manifest.grants.to_bot_grants())?;
+        }
         Some(bot.id)
     } else {
         team.list()?

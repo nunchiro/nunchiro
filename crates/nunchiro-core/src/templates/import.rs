@@ -1,8 +1,8 @@
 //! Inert `SOUL.md`-only importer: reads only `<dir>/SOUL.md` via `openat(O_NOFOLLOW | O_NONBLOCK | O_NOCTTY)`
 //! and records every other entry name (never opening non-directories) as dropped.
 use super::{
-    BOT_NAME_MAX, BotSpec, Bundle, KEY_MAX, Manifest, NeedsSpec, ReachSpec, SOUL_MAX, SeatHint,
-    TemplateGroup,
+    BOT_NAME_MAX, BotSpec, Bundle, GrantsSpec, KEY_MAX, Manifest, NeedsSpec, ReachSpec, SOUL_MAX,
+    SeatHint, TemplateGroup,
 };
 use crate::board::rights::hidden;
 use crate::team::Level;
@@ -331,6 +331,7 @@ pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
         routines: Vec::new(),
         triggers: Vec::new(),
         skills: Vec::new(),
+        grants: GrantsSpec::default(),
         needs: NeedsSpec::default(),
     };
     let toml_text =

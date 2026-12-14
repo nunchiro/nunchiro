@@ -558,11 +558,7 @@ fn assemble_fleet<'a>(
                     }
                 }
                 Err(e) => {
-                    if nunchiro_wire::is_unsupported_version_error(&e) {
-                        peer.reachability = Reachability::UpdateNeeded;
-                    } else {
-                        peer.reachability = Reachability::Offline;
-                    }
+                    peer.reachability = reachability_for_probe_error(&e);
                     peer.last_error = Some(e);
                 }
                 _ => {}
@@ -1015,4 +1011,45 @@ pub(crate) fn execute_placed_start<'a>(
         },
     )?;
     attach_placed(Ok(reply), placed)
+}
+
+fn reachability_for_probe_error(err: &str) -> Reachability {
+    if nunchiro_wire::is_unsupported_version_error(err) {
+        Reachability::UpdateNeeded
+    } else {
+        Reachability::Offline
+    }
+}
+
+#[cfg(test)]
+mod probe_error_tests {
+    use super::*;
+
+    #[test]
+    fn reachability_for_probe_error_keeps_malformed_request_offline() {
+        assert_eq!(
+            reachability_for_probe_error("malformed request"),
+            Reachability::Offline
+        );
+        assert_eq!(
+            reachability_for_probe_error("connection refused"),
+            Reachability::Offline
+        );
+        assert_eq!(
+            reachability_for_probe_error("version mismatch"),
+            Reachability::UpdateNeeded
+        );
+        assert_eq!(
+            reachability_for_probe_error("unknown variant `health`"),
+            Reachability::UpdateNeeded
+        );
+        assert_eq!(
+            reachability_for_probe_error("studio runs an older Nunchiro"),
+            Reachability::UpdateNeeded
+        );
+        assert_eq!(
+            reachability_for_probe_error("unsupported_version: peer outdated"),
+            Reachability::UpdateNeeded
+        );
+    }
 }

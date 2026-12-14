@@ -83,6 +83,39 @@ export const whoOf = (s: Session) => sessionName(s);
 /** Ticket 1190 (needs 230): the Yes row of Claude's folder-trust question (core `queue::TRUST_YES`), the one dialog choice
  *  the owner's card sends (the core refuses it from agents, the CLI and a paired browser). Its index, or -1. */
 export const trustYes = (d: Decision) => (d.kind === 'dialog' ? d.choices.findIndex((c) => c.label === 'Yes, I trust this folder') : -1);
+/** Known `OwnerAsk.type` values supported by this window (excluding retired or future kinds). */
+export const KNOWN_OWNER_TYPES = new Set([
+  'approval',
+  'setup',
+  'permission_answers',
+  'lead_accounts',
+  'codex_reset',
+  'loop',
+  'roadmap',
+  'tidy',
+  'stall',
+  'merge',
+  'bot',
+  'face_offer',
+  'install',
+  'goal',
+  'schedule',
+  'outward',
+  'night_tidy',
+  'session_close',
+  'playbook',
+  'goal_end',
+  'trigger',
+  'design',
+  'seal_agent_browser',
+  'skill_diff',
+  'step',
+  'lease',
+  'handoff',
+  'machine_policy',
+  'item_ask',
+]);
+
 /** `t`: the window's language for the labels and notes (ticket 565). */
 export function plan(d: Decision, session: Session | undefined, t: T, v: AskView | undefined = askOf(d.id)): Plan {
   const persistent = d.choices.filter((c) => c.changes_settings).map((c) => c.label);
@@ -149,7 +182,7 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
       terminal: persistent,
     };
   if (d.kind === 'dialog') return { acts: [{ label: t('own.ans.decline'), answer: { type: 'deny' }, code: 'KeyN' }], terminal: d.choices.map((c) => c.label) };
-  if (d.kind !== 'question') return { acts: [], terminal: [], note: t('own.ans.restored') };
+  if (d.kind !== 'question') return { acts: [], terminal: [], note: t('settings.err.version') };
   const acts: Act[] = [];
   d.choices.forEach((c, index) => {
     if (!c.changes_settings && index < 9 && !takesText(c.label)) acts.push({ label: `${index + 1} ${c.label}`, answer: { type: 'choose', index }, code: `Digit${index + 1}` });

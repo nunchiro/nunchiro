@@ -1,6 +1,6 @@
 // V2-8e (HIDEROWS, needs 95): what a decision row, its peek and the panel card may send. Pure, so the rules are
 // testable without a DOM. The core decides risk (`risky`, absent = risky); the window only hides allow for it.
-import { plan, screenCommand, summary, type Act } from '../queue/answer';
+import { KNOWN_OWNER_TYPES, plan, screenCommand, summary, type Act } from '../queue/answer';
 import { mcpLine, mcpTool } from '../decisions/readable';
 import type { T } from '../i18n';
 import { checking, type Decision, type OpenLoop, type Session } from '../types';
@@ -53,38 +53,6 @@ export interface Line {
 
 // N25 (look 1117 v5): a lead's merges are each the user's own decision (one card each), so each has its own line.
 const keyOf = (d: Decision) => (d.owner?.type === 'merge' ? `item:${d.id}` : d.session_id || `item:${d.id}`);
-const KNOWN_OWNER_TYPES = new Set([
-  'approval',
-  'setup',
-  'permission_answers',
-  'lead_accounts',
-  'codex_reset',
-  'loop',
-  'roadmap',
-  'tidy',
-  'stall',
-  'merge',
-  'bot',
-  'face_offer',
-  'install',
-  'goal',
-  'schedule',
-  'outward',
-  'night_tidy',
-  'session_close',
-  'playbook',
-  'goal_end',
-  'trigger',
-  'budget',
-  'design',
-  'seal_agent_browser',
-  'skill_diff',
-  'step',
-  'lease',
-  'handoff',
-  'machine_policy',
-  'item_ask',
-]);
 
 /** True when an owner ask carries a future/unrecognized `owner.type` (or `'unknown'`) not handled
  *  by a dedicated card or projected reply view (ADR 0004). */
@@ -95,14 +63,14 @@ export const isUnknownOwnerAsk = (d: Decision) => {
 };
 
 /** Interactive owner items shown as cards (excludes Receipt kinds: loop, roadmap, tidy, stall, and failed schedule,
- *  which record as Receipts in Digest). Unknown future owner kinds render as fail-closed dismiss-only cards. */
+ *  which record as Receipts in Digest). Unknown future owner kinds render as fail-closed read-only cards. */
 export const hasCard = (d: Decision) => {
   const o = d.owner;
   if (!o) return isReply(d);
   if (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall') return false;
   if (o.type === 'schedule' && o.change === 'failed') return false;
   return (
-    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(o.type) ||
+    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(o.type) ||
     isReply(d) ||
     isUnknownOwnerAsk(d)
   );

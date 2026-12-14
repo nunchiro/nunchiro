@@ -223,14 +223,16 @@ pub(super) fn recorded_worktree_project(
 /// v25f (F7): `worktrees_dir` is an absolute path without `..`, or a relative one inside the project or one level up
 /// beside it (`.worktrees`, `../.worktrees`): an optional leading `.` or `..`, then plain names. Anything else is refused
 /// with the reason, so a typo never scatters worktrees somewhere odd.
-pub(super) fn check_worktrees_dir(d: &Path) -> Result<(), String> {
+pub(crate) fn check_worktrees_dir(d: &Path) -> Result<(), String> {
     use std::path::Component::{CurDir, Normal, ParentDir, RootDir};
     let text = d.to_string_lossy();
     if text.is_empty() || text.len() > 1024 || text.chars().any(char::is_control) {
         return Err("the worktree folder must be a path of at most 1024 characters".into());
     }
     if text.starts_with('~') {
-        return Err(format!("{text}: write the full path instead of ~"));
+        return Err(format!(
+            "worktree path {text}: write the full path instead of ~"
+        ));
     }
     let mut parts = d.components().peekable();
     if d.is_absolute() {
@@ -238,7 +240,7 @@ pub(super) fn check_worktrees_dir(d: &Path) -> Result<(), String> {
             Ok(())
         } else {
             Err(format!(
-                "{text}: an absolute worktree folder may not contain .."
+                "worktree path {text}: an absolute worktree folder may not contain .."
             ))
         };
     }
@@ -250,7 +252,7 @@ pub(super) fn check_worktrees_dir(d: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{text} leaves the repository's folder: a relative worktree folder is inside the repository or beside it, like ../.worktrees; use an absolute path for anywhere else"
+            "worktree path {text} leaves the repository's folder: a relative worktree folder is inside the repository or beside it, like ../.worktrees; use an absolute path for anywhere else"
         ))
     }
 }
@@ -401,7 +403,7 @@ struct WorktreeStore {
     version: u32,
     worktrees: Vec<Worktree>,
 }
-pub(super) const WORKTREE_BUSY: &str = "worktree operation in progress"; // v1a-21
+pub(crate) const WORKTREE_BUSY: &str = "worktree operation in progress"; // v1a-21
 /// A worktree's git calls (add, remove, ref reads) end after this.
 pub(super) const GIT_WORKTREE: std::time::Duration = std::time::Duration::from_secs(10);
 /// V2-8a: the listed worktrees (with facts), the opened one, and a remove's loss when it removed nothing for it.

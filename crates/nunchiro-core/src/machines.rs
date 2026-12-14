@@ -273,6 +273,7 @@ fn ssh_limit(request: &Request) -> Duration {
     }
 }
 
+#[derive(Debug)]
 enum SendError {
     Local(String),
     Transport(String),
@@ -345,12 +346,7 @@ fn send_raw(
             .env_remove("NUNCHIRO_MACHINE")
             .stdin(Stdio::from(file));
         let stdout = run_ssh_transport(alias, command, limit).map_err(SendError::Transport)?;
-        let reply: Response = serde_json::from_slice(&stdout)
-            .map_err(|e| {
-                format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
-            })
-            .map_err(SendError::Transport)?;
-        reply.map_err(SendError::Remote)
+        chat_relay::decode_remote_reply(alias, &stdout)
     })();
     let _ = fs::remove_file(path);
     result
@@ -1117,7 +1113,12 @@ fn status_for_alias(
     let status = match (&channel, &error) {
         (_, None) => "reachable",
         (Some(c), _) if c.state == ChannelState::VersionMismatch => "version_mismatch",
-        (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
+        (None, Some(e))
+            if RefusalCode::parse(e) == Some(RefusalCode::UnsupportedVersion)
+                || e.contains("version mismatch") =>
+        {
+            "version_mismatch"
+        }
         _ => "unreachable",
     };
     Ok(build_status(

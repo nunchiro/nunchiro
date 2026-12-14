@@ -1,8 +1,7 @@
 // Ticket 990 slice g (mockup docs/design/leader-room/team-j.html ②): the core's job ledger as the window reads it. A place
 // is a project root, or the Home folder for a Home lead; with no place nothing is asked.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CoreClient } from '../api';
-import { rawError } from '../errors';
+import { hasRefusalCode, type CoreClient } from '../api';
 import { agentState, shownStatus, type Decision, type Session } from '../types';
 
 export type Seat = { session: string; name: string; role: string; writes: boolean; worktree?: string; at: number };
@@ -101,7 +100,7 @@ function openStore(core: CoreClient, place: string, seats: string): Store {
         (e: unknown) => {
           store.inFlight = false;
           if (!store.subs.size) return;
-          if (rawError(e).includes('in flight')) store.again = setTimeout(() => ((store.again = undefined), store.refresh()), 100);
+          if (hasRefusalCode(e, 'too_many_requests')) store.again = setTimeout(() => ((store.again = undefined), store.refresh()), 100);
         },
       );
     },

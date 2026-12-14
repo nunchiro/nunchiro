@@ -178,24 +178,26 @@ export class CoreRefusal extends Error {
   readonly wireCode: WireRefusalCode | null;
   readonly knownCode: KnownRefusalCode | null;
   readonly params: Record<string, unknown>;
+  readonly hasExplicitRefusal: boolean;
   constructor(
     message: string,
-    meta?: { code?: WireRefusalCode | null; params?: Record<string, unknown>; raw?: string },
+    meta?: { code?: WireRefusalCode | null; params?: Record<string, unknown>; raw?: string; hasExplicitRefusal?: boolean },
   ) {
     super(message);
-    const source = meta?.raw ?? message;
-    const wireCode = meta?.code ?? parseWireRefusalCode(source);
+    const explicit = meta !== undefined;
+    this.hasExplicitRefusal = meta?.hasExplicitRefusal ?? explicit;
+    const wireCode = explicit ? (meta.code ?? null) : parseWireRefusalCode(message);
     this.wireCode = wireCode;
     this.knownCode = wireCode && isKnownRefusalCode(wireCode) ? wireCode : null;
-    this.code = parseRefusalCode(source) ?? (wireCode && isRemoteRefusalCode(wireCode) ? wireCode : null);
+    this.code = wireCode && isRemoteRefusalCode(wireCode) ? wireCode : null;
     this.params = meta?.params ? { ...meta.params } : {};
   }
 }
 
 /** Check whether an error carries a specific structured refusal code (preferring WebSocket
- *  `refusal.code`, with clean fallback to string prefix parsing for older cores). */
+ *  `refusal.code`, never re-scraping `CoreRefusal.message` once a sibling verdict was parsed). */
 export function hasRefusalCode(error: unknown, code: KnownRefusalCode): boolean {
-  if (error instanceof CoreRefusal && error.wireCode !== null) return error.wireCode === code;
+  if (error instanceof CoreRefusal) return error.wireCode === code;
   const raw = String(error instanceof Error ? error.message : error).trim();
   return parseWireRefusalCode(raw) === code;
 }
@@ -226,10 +228,11 @@ import { on } from './files/api';
 import type { ListedWorktree } from './tree';
 import { makeT, type Language } from './i18n';
 
-/** F24: the one place a core's refusal becomes window text. `malformed request` is the core's fixed answer to an op or
- *  field it does not know (http/mod.rs), so it can only mean this window is newer than the core. */
+/** F24: the one place a core's refusal becomes window text. Bare `malformed request` is the local core's fixed answer
+ *  to an op or field it does not know (http/mod.rs), so it means this window is newer than the local core; arbitrary
+ *  `malformed_request: <detail>` messages keep their detail text. */
 const refusalText = (error: string, code?: WireRefusalCode | null) =>
-  code === 'malformed_request' || error === 'malformed request'
+  error === 'malformed request' || (code === 'malformed_request' && error === 'malformed_request: malformed request')
     ? makeT((typeof document === 'undefined' ? 'en' : document.documentElement.lang || 'en') as Language, typeof navigator === 'undefined' ? 'en' : navigator.language)('core.tooOld')
     : error;
 
@@ -831,13 +834,17 @@ export class CoreClient {
       }
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
       const msg = raw as Record<string, unknown>;
-      if (msg.event === 'snapshot') {
-        setAsks((msg.asks ?? []) as AskView[]); // queue/view.rs: every ask, projected for this device
-        const l = this.last = { s: share(this.last.s, (msg.sessions ?? []) as Session[]), b: share(this.last.b, (msg.board_decisions ?? []) as BoardDecision[]), o: share(this.last.o, (msg.owner_decisions ?? []) as Decision[]) };
+      if (msg.event === 'snapshot' && Array.isArray(msg.sessions)) {
+        if (Array.isArray(msg.asks)) setAsks(msg.asks as AskView[]); // queue/view.rs: every ask, projected for this device
+        const l = this.last = {
+          s: share(this.last.s, msg.sessions as Session[]),
+          b: share(this.last.b, Array.isArray(msg.board_decisions) ? (msg.board_decisions as BoardDecision[]) : []),
+          o: share(this.last.o, Array.isArray(msg.owner_decisions) ? (msg.owner_decisions as Decision[]) : []),
+        };
         this.onSnapshot(l.s, l.b, l.o); // v1b-18; v1a-23
         for (const f of this.snaps) f();
+        this.snapped = this.opened; // 392: after onSnapshot, so the render it causes sees it
       }
-      if (msg.event === 'snapshot') this.snapped = this.opened; // 392: after onSnapshot, so the render it causes sees it
       if (msg.event === 'layout') this.onLayout({ layout: msg.layout as Layout | null, error: msg.error as string | null });
       if (msg.event === 'layout_command') this.onLayoutCommand(msg.seq as number, msg.args as string[], msg.file as { layout: Layout | null; error: string | null });
       if (msg.event === 'room') for (const f of this.rooms) f(); // ticket 592
@@ -861,9 +868,10 @@ export class CoreClient {
               code: parsed.code,
               params: parsed.params,
               raw: parsed.raw,
+              hasExplicitRefusal: parsed.hasExplicitRefusal,
             }),
           );
-        else p.reject(new CoreRefusal('unexpected response', { code: 'malformed_request' }));
+        else p.reject(new Error('unexpected response'));
       }
     };
     this.ws = ws;

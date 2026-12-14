@@ -347,3 +347,96 @@ fn liveness_u_mf_11_a2_sanitizes_name_toctou_checks_seq_wait_and_rolls_back_epis
     }
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn deliver_under_lock_classifies_core_may_toctou_skips_without_room_pollution() {
+    let home = scratch("toctou-skip");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let script = home.join("idle.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\nstty raw -echo\ni=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(crate::api::StartSession {
+            account: None,
+            kind: crate::api::AgentKind::Shell,
+            project: proj.clone(),
+            worktree: false,
+            label: "Builder".into(),
+            args: vec![script.to_str().unwrap().into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let seat = core.start(&launch).unwrap().id;
+    launch.committed = true;
+
+    // Direct `core_may` check for stopped seat must return `Skipped`.
+    assert!(matches!(
+        core.core_may("missing-seat"),
+        Err(super::super::CoreLineErr::Skipped(
+            "skipped: the seat is not running"
+        ))
+    ));
+
+    let live_f = core.live_seat_facts(&seat);
+    let ledger = Ledger::open(&home);
+    let _ = ledger.set_rule(&proj, |p| {
+        p.auto = true;
+        Ok(())
+    });
+    let (task, _) = ledger
+        .make(&proj, Some("lead"), "TOCTOU skip check", &[], false, 1)
+        .unwrap();
+
+    // `seat` is live and `proj` has `auto = true`, so `deliver_under_lock` passes all its
+    // pre-checks and enters `sessions.core_line`, where `core_may` returns a TOCTOU `Skipped`
+    // because `seat` is no longer on an open auto-advance task.
+    assert!(matches!(
+        core.core_may(&seat),
+        Err(super::super::CoreLineErr::Skipped(
+            "skipped: the seat is on no open task of a place with auto-advance on"
+        ))
+    ));
+
+    let facts = BTreeMap::from([(seat.clone(), live_f.clone())]);
+    let registry = Mutex::new(core);
+    let err = deliver_under_lock(
+        &registry,
+        &ledger,
+        &task,
+        &seat,
+        &facts,
+        "Please check in.".into(),
+        live_f.last.saturating_add(15 * M),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            DeliverErr::Skipped(
+                "skipped: the seat is on no open task of a place with auto-advance on"
+            )
+        ),
+        "TOCTOU skip inside core_line must classify as Skipped (never Failed): {err:?}"
+    );
+    // Project room must remain completely clean (no "core could not act" pollution).
+    let room_entries = crate::room::Log::open(&home, &proj).read().unwrap();
+    assert!(
+        room_entries.is_empty(),
+        "TOCTOU skip must not pollute project room: {room_entries:?}"
+    );
+    drop(registry);
+    let _ = fs::remove_dir_all(&home);
+}

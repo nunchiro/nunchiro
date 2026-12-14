@@ -207,7 +207,7 @@ fn call_in(
     let words = crate::outbox::command_words(command)?;
     let first = words[0];
     let program = program(Path::new(first)).ok_or_else(|| {
-        format!("{first}: a command card's first word is the program, an executable file")
+        format!("invalid command {first}: a command card's first word is the program, an executable file")
     })?;
     // A package manager's link in a system folder names its program; any other link could be changed after the card.
     let system = Path::new(first)
@@ -242,7 +242,7 @@ fn call_in(
             // A short flag's attached value (`-aREADME`, `-a/x`) is a value the card cannot read as anything.
             if !w.starts_with("--") && w.chars().count() > 2 {
                 return Err(format!(
-                    "{w}: a short flag takes no attached value; write --name=value"
+                    "invalid flag {w}: a short flag takes no attached value; write --name=value"
                 ));
             }
             // A value that names a file from the shell's folder is that file, unseen unless bound by its full path.
@@ -252,7 +252,7 @@ fn call_in(
                     .is_some_and(|d| !v.is_empty() && std::fs::symlink_metadata(d.join(v)).is_ok())
             {
                 return Err(format!(
-                    "{w}: a flag's path must be --name=/full/path/to/a/file"
+                    "invalid flag {w}: a flag's path must be --name=/full/path/to/a/file"
                 ));
             }
             // Addresses in a recipient flag are recipients: they go in the card's rows, as the draft's do.
@@ -264,8 +264,13 @@ fn call_in(
                 continue;
             }
             if w.split_once('=').is_some_and(|(_, v)| v.contains(',')) {
-                return Err(format!("{w}: a flag's list is plain addresses only"));
+                return Err(format!(
+                    "invalid flag {w}: a flag's list is plain addresses only"
+                ));
             }
+            let bad_path = |f: &str| {
+                format!("invalid flag {f}: a flag's path must be --name=/full/path/to/a/file")
+            };
             // Only `--name=/full/path/to/a/file` carries a path the card lists; any other path in a flag is unseen.
             match w.split_once('=') {
                 Some((name, v))
@@ -275,16 +280,8 @@ fn call_in(
                 {
                     v
                 }
-                Some((_, v)) if path_like(v, cwd) => {
-                    return Err(format!(
-                        "{w}: a flag's path must be --name=/full/path/to/a/file"
-                    ));
-                }
-                None if path_like(w.trim_start_matches('-'), cwd) => {
-                    return Err(format!(
-                        "{w}: a flag's path must be --name=/full/path/to/a/file"
-                    ));
-                }
+                Some((_, v)) if path_like(v, cwd) => return Err(bad_path(w)),
+                None if path_like(w.trim_start_matches('-'), cwd) => return Err(bad_path(w)),
                 _ => continue,
             }
         };

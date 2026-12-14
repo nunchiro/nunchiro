@@ -32,7 +32,7 @@ use std::{
 // Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
 mod account_use;
 mod agent_calls;
-mod answer;
+pub(crate) mod answer;
 mod close;
 mod codex_config;
 mod deliver;
@@ -70,7 +70,7 @@ mod start;
 #[cfg(test)]
 pub(crate) use start::{for_tests::*, own_config_folders, tests_seed_meta};
 mod unattended; // ORCH-2 U3 and the policy pass's registry reads
-mod worktrees;
+pub(crate) mod worktrees;
 pub(crate) use {
     answer::*, deliver::*, launch::*, machines::*, model_mode::*, observe::*, read::*, spawn::*,
     start::*, worktrees::*,
@@ -662,7 +662,7 @@ impl Sessions {
                     // in the session's queue, go in once it is answered there, and are dropped like any queued send.
                     // The question's own card says which session waits; a session's prompt is still refused.
                     Err(e)
-                        if e == "agent_blocked"
+                        if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::AgentBlocked)
                             && (self.queue.items_of(&id).iter())
                                 .any(|item| item.kind == queue::Kind::Dialog) =>
                     {

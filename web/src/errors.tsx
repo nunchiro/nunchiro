@@ -13,11 +13,13 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 /** pressure.rs HELD*: a new seat held while the Mac is low on memory. */
 const LOW_MEMORY = /^(Your|This) Mac is low on memory, so the new session was not started/;
 /** Whether a start was refused by the low-memory hold, which the owner's "Start anyway" passes. */
-export const isLowMemory = (e: unknown) => LOW_MEMORY.test(rawError(e));
+export const isLowMemory = (e: unknown) =>
+  !(e instanceof CoreRefusal && (e.hasExplicitRefusal || e.wireCode !== null)) && LOW_MEMORY.test(rawError(e));
 /** plugins.rs STOPPED_START: the owner's start a plugin's check refused ("Quiet hours stopped this start: ..."). */
 const STOPPED = / stopped this start: /;
 /** A start the owner's Start anyway passes: a low-memory hold or a plugin's check. */
-export const isHeld = (e: unknown) => isLowMemory(e) || STOPPED.test(rawError(e));
+export const isHeld = (e: unknown) =>
+  !(e instanceof CoreRefusal && (e.hasExplicitRefusal || e.wireCode !== null)) && (isLowMemory(e) || STOPPED.test(rawError(e)));
 /** A window start as sent: `anyway` wraps it as the owner's Start anyway, past a low-memory hold; `wait` as a start that,
  *  when held, waits for memory and starts by itself (its reply is `memory_waiting`, the status bar lists it). */
 export const startOp = (start: { op: 'start'; [k: string]: unknown }, anyway = false, wait = false) =>
@@ -352,6 +354,8 @@ export const CODE_MAP: Partial<Record<KnownRefusalCode, [Key, Key?]>> = {
   trust_window_only: ['machinesAccess.err.trustWindowOnly'],
   core_stopping: ['settings.err.core'],
   core_quitting: ['settings.err.core'],
+  no_teammate: ['err.g.extGone'],
+  search_canceled: ['err.h.later'],
 };
 
 /** What happened, what to do, and the raw text for Details. `foreign`: the text comes from another program (SSH), so it is
@@ -359,9 +363,9 @@ export const CODE_MAP: Partial<Record<KnownRefusalCode, [Key, Key?]>> = {
 export function explainError(t: T, e: unknown, foreign = false): Explained {
   const details = rawError(e);
   if (e instanceof OwnWords) return { what: details, todo: '', details: '', known: true };
-  if (!foreign && e instanceof CoreRefusal && e.wireCode) {
+  if (!foreign && e instanceof CoreRefusal && (e.wireCode || e.hasExplicitRefusal)) {
     if (!e.knownCode) {
-      // Unknown future refusal code (ADR 0004): display the message cleanly and never imply retry or approval.
+      // Unknown or malformed explicit refusal code (ADR 0004): display cleanly and never imply retry or approval.
       return { what: t('err.failed'), todo: t('err.failed.todo'), details, known: false };
     }
     const mapped = CODE_MAP[e.knownCode];
@@ -374,9 +378,16 @@ export function explainError(t: T, e: unknown, foreign = false): Explained {
       };
     }
   }
-  const known = foreign ? undefined : KNOWN.find(([re]) => re.test(details));
+  const candidate =
+    !foreign && e instanceof CoreRefusal && e.knownCode && details.startsWith(`${e.knownCode}: `)
+      ? details.slice(e.knownCode.length + 2)
+      : details;
+  const known = foreign
+    ? undefined
+    : (KNOWN.find(([re]) => re.test(details)) ?? (candidate !== details ? KNOWN.find(([re]) => re.test(candidate)) : undefined));
   if (!known) return { what: t('err.failed'), todo: t('err.failed.todo'), details, known: false };
-  const groups = known[0].exec(details)?.groups;
+  const matched = known[0].exec(details) ?? (candidate !== details ? known[0].exec(candidate) : null);
+  const groups = matched?.groups;
   // `quoted`: a name in Rust's `{:?}` form; only `\"` and `\\` are undone (an account label has no control characters).
   const args = groups?.quoted === undefined ? groups : { name: groups.quoted.replace(/\\(["\\])/g, '$1') };
   // Ticket 991 C2: a plain check whose sentence says everything has no Details (the core's words add nothing).

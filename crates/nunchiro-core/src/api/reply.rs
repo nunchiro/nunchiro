@@ -15,7 +15,7 @@ fn default_true() -> bool {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     SessionContext {
         used: u64,
@@ -899,10 +899,26 @@ pub enum Reply {
         applies_after_restart: bool,
     },
     /// Forward-compatible fallback for unrecognized future `Reply` variants decoded by older
-    /// clients via [`decode_response`] (ADR 0004). Never serialized by a core.
+    /// clients via [`decode_response`] (ADR 0004). Serializes its preserved `raw` JSON payload
+    /// cleanly instead of panicking or failing.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     UnknownVariant(nunchiro_wire::UnknownVariant),
+}
+
+impl Serialize for Reply {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::UnknownVariant(u) => u.raw.serialize(serializer),
+            known => Self::serialize(known, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Reply {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
 }
 
 impl Reply {

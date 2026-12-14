@@ -194,6 +194,23 @@ pub(crate) fn read_chat_live_slot(
     }
 }
 
+/// Decode a remote peer's stdout JSON line via [`crate::api::decode_response`], preserving
+/// forward-compatible `Reply::UnknownVariant` from newer peers while classifying invalid UTF-8,
+/// malformed envelopes, or malformed known variants as transport errors.
+pub(super) fn decode_remote_reply(alias: &str, stdout: &[u8]) -> Result<Reply, super::SendError> {
+    let line = std::str::from_utf8(stdout)
+        .map_err(|e| {
+            format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
+        })
+        .map_err(super::SendError::Transport)?;
+    let reply: crate::api::Response = crate::api::decode_response(line)
+        .map_err(|e| {
+            format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
+        })
+        .map_err(super::SendError::Transport)?;
+    reply.map_err(super::SendError::Remote)
+}
+
 pub(crate) fn map_remote_send_error(
     alias: &str,
     wrapped: bool,
@@ -204,11 +221,13 @@ pub(crate) fn map_remote_send_error(
     if RefusalCode::parse(&e).is_some() {
         return e;
     }
+    let lower = e.to_ascii_lowercase();
     let unknown_wrap = nunchiro_wire::is_unknown_variant_of(&e, "admit")
         || nunchiro_wire::is_unknown_variant_of(&e, "machine_start")
         || (wrapped
-            && nunchiro_wire::CoreRefusalCode::parse(&e)
-                == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest));
+            && (nunchiro_wire::CoreRefusalCode::parse(&e)
+                == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest)
+                || lower.contains("malformed request")));
     if wrapped && unknown_wrap {
         RefusalCode::UnsupportedVersion.format(&format!(
             "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
@@ -225,7 +244,18 @@ pub(crate) fn map_remote_send_error(
         )
     } else if is_transport && wrapped {
         crate::api::refusal::classify_remote_start_error(alias, &e)
+    } else if nunchiro_wire::CoreRefusalCode::parse(&e)
+        == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest)
+    {
+        // Never relay bare `malformed request` or `malformed_request:` from an untrusted remote
+        // peer unchanged: local WS refusal framing must never tell the user to restart their local
+        // daemon for a remote peer error.
+        format!("machine {alias}: {e}")
     } else {
         e
     }
 }
+
+#[cfg(test)]
+#[path = "chat_relay_tests.rs"]
+mod tests;

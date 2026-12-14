@@ -51,6 +51,7 @@ pub(crate) use answer::start_like_window;
 mod deadline;
 mod echo;
 mod jobs;
+mod push;
 mod wire_domains;
 use answer::answer;
 #[cfg(test)]
@@ -693,8 +694,7 @@ fn serve(
             .map_err(|e| e.to_string())?;
     }
     let browsers = browser::of(home);
-    let mut last_browser = String::new();
-    let mut last_wait = None;
+    let mut push = push::PushState::new();
     // Session id -> (byte cursor, replay frame still owed, v1a-53 pacing).
     let mut watches: BTreeMap<String, (u64, bool, Pace)> = BTreeMap::new();
     // v1a-53: this window acked output, so it is paced (`Pace`); and whether a refused ack was logged yet.
@@ -710,8 +710,6 @@ fn serve(
     let mut queue_beat_at: Option<Instant> = None;
     let mut fast = crate::server::FastWindow::new(Instant::now(), crate::pty::output_seq());
     let (mut built, mut built_at) = (None, Instant::now());
-    // Ticket 592: the newest core event this window has heard of; room events after it are pushed.
-    let mut room_since = crate::events::read(None, |_| false).1;
     // v1a-47: Browse online replies, sent by the loop when a fetch finishes.
     // Q10: a tab on a session of an SSH machine (remote_tab.rs), started at the first such frame of this window.
     let remote_lease = lease.clone();
@@ -1443,6 +1441,7 @@ fn serve(
                 .map_err(|e| e.to_string())?;
         }
         drain_remote_tab(&mut ws, &remote, &mut remote_chat_watches)?;
+        push.flush_tree(&mut ws, home, feed)?;
         echo::flush_pass(
             &mut ws,
             registry,
@@ -1501,43 +1500,8 @@ fn serve(
                 }
             }
         }
-        // Ticket 592: the Mac window hears that a room changed (the core event stream's `room_*` events), so its Room
-        // panel reads at once instead of polling. No project or body: the panel's incremental `room_read` stays the one
-        // read path, and a window's project path need not match the room's canonical one.
-        if role.is_none() && !feed && snapshot_at.elapsed() >= every {
-            // The schedule list the same way (`schedules_changed`): the Schedules widget reads `schedule_list` when it
-            // hears `{"event":"schedules"}`.
-            let schedules = |e: &crate::events::Event| e.kind == "schedules_changed";
-            let (events, latest, gap) = crate::events::read(Some(room_since), |e| {
-                e.kind.starts_with("room_") || schedules(e)
-            });
-            if gap || events.iter().any(|e| !schedules(e)) {
-                ws.send(Message::Text(r#"{"event":"room"}"#.into()))
-                    .map_err(|e| e.to_string())?;
-            }
-            if gap || events.iter().any(schedules) {
-                ws.send(Message::Text(r#"{"event":"schedules"}"#.into()))
-                    .map_err(|e| e.to_string())?;
-            }
-            room_since = latest;
-        }
-        // V2.5-15: the Mac window hears of pairings and of what browsers did.
-        if role.is_none() && !feed && snapshot_at.elapsed() >= every {
-            let event = browsers.event().to_string();
-            if event != last_browser {
-                ws.send(Message::Text(event.clone().into()))
-                    .map_err(|e| e.to_string())?;
-                last_browser = event;
-            }
-        }
-        // The starts waiting for memory: the Mac window's status bar item, sent when the list or its notes change.
-        if role.is_none() && !feed && snapshot_at.elapsed() >= every {
-            let version = crate::pressure::version();
-            if Some(version) != last_wait {
-                ws.send(Message::Text(crate::pressure::event().into()))
-                    .map_err(|e| e.to_string())?;
-                last_wait = Some(version);
-            }
+        if snapshot_at.elapsed() >= every {
+            push.flush_owner_events(&mut ws, &browsers, role.is_none(), feed)?;
         }
         if feed && snapshot_at.elapsed() >= every {
             fast.in_flight(true); // a feed never reads the registry's answer: its output holds stay long
@@ -1949,6 +1913,9 @@ mod flow_tests; // v1a-53
 
 #[cfg(test)]
 mod remote_tab_tests; // REMOTE-CHAT-01
+
+#[cfg(test)]
+mod tree_broadcast_tests;
 
 #[cfg(test)]
 pub(crate) mod tests;

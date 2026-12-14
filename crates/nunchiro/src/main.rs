@@ -24,6 +24,7 @@ mod projects;
 mod routine;
 mod skill; // V2.5-31
 mod token; // ticket 573
+mod tree;
 mod trigger;
 // v1b-14
 #[path = "../../../app/src-tauri/src/passwd.rs"]
@@ -105,6 +106,7 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("machines") => Some(machines_cli::run(home, &args[1..])),
         Some("place") => Some(place::run(home, &args[1..])),
         Some("projects") => Some(projects::run(home, &args[1..])),
+        Some("tree") => Some(tree::run(home, &args[1..])),
         Some("life") => Some(life::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
         Some(v @ ("export" | "import")) => Some(export::run(home, v, &args[1..])),
@@ -191,7 +193,7 @@ fn run() -> Result<(), String> {
         println!("{}", routine::USAGE);
         println!("{}", page::USAGE);
         println!("{}\n{}", outbox::USAGE, life::USAGE); // ticket 1002 lane 2
-        println!("{}", memory::USAGE);
+        println!("{}\n{}", memory::USAGE, tree::USAGE);
         println!("{}\n{}\n{}", update::USAGE, projects::USAGE, place::USAGE); // ticket 1082
         return Ok(());
     }

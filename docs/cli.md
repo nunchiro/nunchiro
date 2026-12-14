@@ -1817,6 +1817,15 @@ as `Found` (or `truncated` if the search hit its bound before matching) and are 
 ### `nunchiro projects runs-on <project> default|this|any|<m>`
 Owner-only command that sets where a project's workers run (`default`, `this`, `any`, or a writable linked machine that has a mapped folder for the project).
 
+### `nunchiro tree list [--json]`
+Owner only. Lists the projects currently filed in the sidebar tree (`added`, `groups`, `pins`, `names`) along with whether each path currently exists on disk. `--json` emits structured JSON.
+
+### `nunchiro tree remove <PATH> [--close-sessions]`
+Owner only. Removes `<PATH>` from the sidebar tree through the running core RPC (unpinning, ungrouping, un-adding, and clearing any custom name). Paths that no longer exist on disk still match their stored string. Refuses when the project has running sessions; when non-running sessions exist, refuses unless `--close-sessions` is passed, in which case those sessions are closed first.
+
+### `nunchiro tree prune [--close-sessions] [--dry-run]`
+Owner only. Finds projects in the sidebar tree or non-running sessions whose folder no longer exists on disk and removes them through the running core RPC. Skips and reports paths that still have running sessions (or non-running sessions without `--close-sessions`). `--dry-run` reports what would be removed without mutating anything.
+
 ### `nunchiro --version`
 Prints `nunchiro <version>`.
 

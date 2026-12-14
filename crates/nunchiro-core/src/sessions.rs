@@ -757,7 +757,7 @@ impl Sessions {
                     .as_ref()
                     .map_err(Clone::clone)?
                     .edited(&edit, known.as_ref())?;
-                next.save(&self.home)?;
+                next.save_and_notify(&self.home)?;
                 self.tree = Ok(next.clone());
                 Ok(Reply::Tree { tree: next })
             }

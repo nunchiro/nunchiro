@@ -88,6 +88,14 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
   const [notice, setNotice] = useState<ProjectTree['notice']>(null);
   const reload = useCallback(() => void core.tree().then((t) => (setTree(t), setNotice(null)), () => setNotice({ text: tr.current('tree.loadFailed'), retry: true })), [core]);
   useEffect(() => {
+    const prev = core.onTree;
+    const onTree = (t: TreeState) => (setTree(t), setNotice(null));
+    core.onTree = onTree;
+    return () => {
+      if (core.onTree === onTree) core.onTree = prev;
+    };
+  }, [core]);
+  useEffect(() => {
     if (connected) reload();
   }, [reload, connected]);
   // Look 1117 v10 N5: the core files a project as added when its last live session closes (sessions.rs

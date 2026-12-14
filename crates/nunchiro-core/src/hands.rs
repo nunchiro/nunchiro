@@ -154,7 +154,7 @@ fn check_verified_helper(caller: &HandsCaller) -> Result<(), String> {
 }
 
 /// Read-only preflight: checks owner allowlist membership & pinned hash WITHOUT ever revoking
-/// the owner's pin on caller-supplied mismatches (M6).
+/// the owner's pin on caller-supplied mismatches.
 fn shortcut_preflight(home: &Path, args: &Value) -> Result<(), String> {
     let key = args
         .get("identifier")
@@ -276,6 +276,13 @@ pub fn execute_staged_effect(
     finish_effect_outcome(home, effect_id, op, args, started, outcome, finish_ms)
 }
 
+fn is_post_start_shortcut_failure(op: &str, err: &str) -> bool {
+    op == "shortcut_run"
+        && (err.contains("shortcut_run_ambiguous")
+            || err.contains("shortcut_run: timed out")
+            || err.contains("shortcut_run failed (exit "))
+}
+
 fn finish_effect_outcome(
     home: &Path,
     effect_id: &str,
@@ -301,6 +308,12 @@ fn finish_effect_outcome(
             if started && err == broker::MAY_HAVE_RUN {
                 EffectStore::with_lock(home, |store| {
                     store.finish_unknown(effect_id, finish_ms, "helper_timeout_after_dispatch")
+                })?;
+                return Err(HandsRefusalCode::EffectBlocked.format(&err));
+            }
+            if started && is_post_start_shortcut_failure(op, &err) {
+                EffectStore::with_lock(home, |store| {
+                    store.finish_unknown(effect_id, finish_ms, &err)
                 })?;
                 return Err(HandsRefusalCode::EffectBlocked.format(&err));
             }
@@ -380,7 +393,32 @@ fn handle_bridge_stage(
     }
     let args_hash = crate::approval::outward_call_hash(&op, &args);
     let candidate_id = format!("eff-{}", crate::store::new_id()?);
-    let staged_card = outbox.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
+    let mut staged_card = outbox.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
+    if staged_card.reused {
+        let expected_bind =
+            effect_binding_hash(caller.caller_key(), &staged_card.card_id, &op, &args_hash);
+        let reused_status = EffectStore::with_lock(home, |store| {
+            let _ = store.tick(now_ms);
+            Ok(store
+                .get(&staged_card.effect_id)
+                .map(|r| (r.state.is_live(), r.binding_hash == expected_bind)))
+        })?;
+        match reused_status {
+            Some((true, true)) => {}
+            Some((true, false)) => {
+                return Err(HandsRefusalCode::EffectBlocked
+                    .format("reused Outbox card belongs to another caller"));
+            }
+            _ => {
+                outbox.rollback_card(&staged_card.card_id);
+                staged_card = outbox.stage_card(&op, &args, source.as_deref(), &candidate_id)?;
+                if staged_card.reused {
+                    return Err(HandsRefusalCode::EffectBlocked
+                        .format("unable to replace stale Outbox card"));
+                }
+            }
+        }
+    }
     if !staged_card.reused {
         let binding_hash =
             effect_binding_hash(caller.caller_key(), &staged_card.card_id, &op, &args_hash);

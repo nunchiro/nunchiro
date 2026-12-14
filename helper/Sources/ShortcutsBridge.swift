@@ -87,11 +87,13 @@ enum ShortcutsBridge {
             timeoutSeconds: runTimeoutSeconds
         )
         if output.timedOut {
-            throw HelperError.message("shortcut_run: timed out after \(Int(runTimeoutSeconds))s")
+            throw HelperError.message(
+                "shortcut_run_ambiguous: timed out after \(Int(runTimeoutSeconds))s"
+            )
         }
         if output.status != 0 {
             throw HelperError.message(
-                "shortcut_run failed (exit \(output.status)): \(output.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+                "shortcut_run_ambiguous: failed after start (exit \(output.status)): \(output.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
             )
         }
         return [

@@ -72,6 +72,19 @@ pub enum EffectState {
     Unknown { at: u64, reason: String },
 }
 
+impl EffectState {
+    /// Returns `true` when the effect permit is still pre-dispatch live (`Pending`, `UndoWindow`,
+    /// or `Ready`).
+    pub fn is_live(&self) -> bool {
+        matches!(
+            self,
+            EffectState::Pending { .. }
+                | EffectState::UndoWindow { .. }
+                | EffectState::Ready { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectRecord {
     pub id: String,
@@ -485,6 +498,10 @@ impl EffectStore {
 
     pub fn get(&self, id: &str) -> Option<&EffectRecord> {
         self.records.iter().find(|r| r.id == id)
+    }
+
+    pub fn is_live(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|r| r.state.is_live())
     }
 
     pub fn records(&self) -> &[EffectRecord] {

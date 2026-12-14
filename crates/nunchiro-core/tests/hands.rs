@@ -67,7 +67,7 @@ fn peer_signature_check_refuses_untrusted_local_binary_on_real_unix_socket() {
     assert!(dr.contains("subject.OU"));
     assert!(dr.contains("TEAM123456"));
 
-    // M2: fallback without team_id/local_cn/leaf_cert_sha1 must FAIL CLOSED (never return
+    // Fallback without team_id/leaf_cert_sha1 must FAIL CLOSED (never return
     // an unanchored `anchor apple generic` without subject.OU).
     let unanchored = HelperIdentityPolicy::for_channel(Channel::Release, None);
     let unanchored_err = designated_requirement_for(&unanchored).unwrap_err();
@@ -467,7 +467,7 @@ fn stage_bundle_atomically_stages_and_rejects_symlinks_and_bad_signatures() {
         std::fs::read_to_string(dest.join("Contents/Info.plist")).unwrap(),
         "plist-v1"
     );
-    // M3: staging parent must be enforced to 0700.
+    // Staging parent must be enforced to 0700.
     let parent_mode = std::fs::symlink_metadata(dest.parent().unwrap())
         .unwrap()
         .permissions()
@@ -493,7 +493,7 @@ fn stage_bundle_atomically_stages_and_rejects_symlinks_and_bad_signatures() {
     std::os::unix::fs::symlink(&src, &link_dest).unwrap();
     assert!(stage_bundle_with(&src, &link_dest, &ops).is_err());
 
-    // M3: ancestor symlink must be refused fail-closed.
+    // Ancestor symlink must be refused fail-closed.
     let real_parent = root.join("RealSupport");
     std::fs::create_dir_all(&real_parent).unwrap();
     let sym_ancestor = root.join("SymSupport");
@@ -504,7 +504,7 @@ fn stage_bundle_atomically_stages_and_rejects_symlinks_and_bad_signatures() {
         "ancestor symlink in staging path must be refused"
     );
 
-    // M3: internal symlink copied into staged temp bundle must be rejected!
+    // Internal symlink copied into staged temp bundle must be rejected.
     let evil_copy_ops = StageOps {
         copy: Box::new(|from, to| {
             std::fs::create_dir_all(to.join("Contents/Resources")).map_err(|e| e.to_string())?;
@@ -524,7 +524,7 @@ fn stage_bundle_atomically_stages_and_rejects_symlinks_and_bad_signatures() {
     );
     assert!(!clean_dest.exists());
 
-    // M3: existing regular file at dest_bundle must rotate/clean backup without ENOTDIR.
+    // Existing regular file at dest_bundle must rotate/clean backup without ENOTDIR.
     let file_dest = root.join("Support/Nunchiro/WasFile.app");
     std::fs::write(&file_dest, "not-a-dir").unwrap();
     stage_bundle_with(&src, &file_dest, &ops).unwrap();
@@ -681,7 +681,7 @@ fn bridge_broker_executes_reads_and_effect_state_machine_writes_end_to_end() {
     assert_eq!(res["events"][0]["title"], "Standup");
 
     // Write via Effect State Machine: stage -> approve via real Outbox answer -> execute -> Applied.
-    // (M4: `approve_and_ready_effect_for_test` is gated `#[cfg(test)]` and not exposed here.)
+    // (`approve_and_ready_effect_for_test` is gated `#[cfg(test)]` and not exposed here.)
     let create_args = json!({
         "summary": "Dentist",
         "startTime": "2026-12-14T14:00:00",
@@ -828,24 +828,8 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
     use nunchiro_core::api::{AgentKind, Reply, Request, StartSession};
     use nunchiro_core::caps::{Reach, WebReach};
 
-    let home = TestDir::new("m4m7");
-    let start_server = |h: &Path| {
-        let serve_home = h.to_path_buf();
-        let handle = std::thread::spawn(move || {
-            let _ = nunchiro_core::server::serve(&serve_home);
-        });
-        for _ in 0..250 {
-            if h.join("core.sock").exists()
-                && h.join("core.token").exists()
-                && nunchiro_core::server::call_hands(h, HandsReq::Ping).is_ok()
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        handle
-    };
-    let mut server = start_server(&home);
+    let home = TestDir::new("outbox");
+    let mut server = spawn_hands_server(&home);
 
     // Enable `life.reach = "on"`.
     nunchiro_core::server::call(
@@ -958,7 +942,7 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
         }
     }
     std::fs::write(&sessions_path, serde_json::to_vec(&store_val).unwrap()).unwrap();
-    server = start_server(&home);
+    server = spawn_hands_server(&home);
 
     // Start simulated helper polling the broker.
     let helper_home = home.path().to_path_buf();
@@ -991,7 +975,7 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // M7a: Relayed peer (`argv = [..., "machine", "relay"]`) must be REFUSED server-side!
+    // Relayed peer (`argv = [..., "machine", "relay"]`) must be refused server-side.
     let relay_c = home.join("relay_probe.c");
     std::fs::write(
         &relay_c,
@@ -1043,7 +1027,7 @@ int main(int argc, char **argv) {
         "relayed peer must be refused with hands_local_only, got: {relay_resp}"
     );
 
-    // M7b: Token-originated session (even with `private: true` Reach!) must be REFUSED when
+    // Token-originated session (even with `private: true` Reach) must be refused when
     // authenticating with its session token (`TokenAccess::Never` via `reg.token_of`).
     let tok_sess_err = nunchiro_core::server::call_hands_with_token(
         &home,
@@ -1076,7 +1060,7 @@ int main(int argc, char **argv) {
         HandsReply::BridgeResult { .. }
     ));
 
-    // M7c: Live Reach revocation! Update bot-a reach.json to `private: false` -> immediately refused!
+    // Live Reach revocation: update bot-a reach.json to `private: false` -> immediately refused.
     nunchiro_core::team::reach::save(
         &home,
         bot_id,
@@ -1102,7 +1086,7 @@ int main(int argc, char **argv) {
         Some(HandsRefusalCode::ReachDenied),
         "live reach.json revocation must immediately deny session, got: {revoked_err}"
     );
-    // Restore bot-a `private: true` for M4 Outbox approval + concurrency test.
+    // Restore bot-a `private: true` for Outbox approval and concurrency checks.
     nunchiro_core::team::reach::save(
         &home,
         bot_id,
@@ -1114,8 +1098,8 @@ int main(int argc, char **argv) {
     )
     .unwrap();
 
-    // M4: Stage as Seat A -> approve via real Window WebSocket Outbox answer -> execute once succeeds ->
-    // concurrent/second execute fails -> cross-session execute (Seat B) fails!
+    // Stage as Seat A -> approve via real Window WebSocket Outbox answer -> execute once succeeds ->
+    // concurrent/second execute fails -> cross-session execute (Seat B) fails.
     let create_args = json!({
         "summary": "Review",
         "startTime": "2026-12-14T16:00:00",
@@ -1137,50 +1121,12 @@ int main(int argc, char **argv) {
         panic!("expected BridgeStaged");
     };
 
-    // Approve card via REAL Window WebSocket (`Request::WindowAuth` -> `Answer AllowOnce confirmed`).
-    let Reply::WindowAuth { port, token: wtok } =
-        nunchiro_core::server::call(&home, Request::WindowAuth).unwrap()
-    else {
-        panic!("expected WindowAuth");
-    };
-    use tungstenite::client::IntoClientRequest;
-    let mut ws_req = format!("ws://127.0.0.1:{port}/ws")
-        .into_client_request()
-        .unwrap();
-    ws_req
-        .headers_mut()
-        .insert("Origin", "tauri://localhost".parse().unwrap());
-    ws_req.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        format!("nunchiro.v1, nunchiro.token.{wtok}")
-            .parse()
-            .unwrap(),
+    // Approve card via real Window WebSocket (`Request::WindowAuth` -> `Answer AllowOnce confirmed`).
+    let ws_resp = window_ws_answer(&home, &card_id, json!({"type": "allow_once"}));
+    assert!(
+        ws_resp.get("Ok").is_some(),
+        "expected window answer Ok, got: {ws_resp}"
     );
-    let (mut ws, _) = tungstenite::connect(ws_req).unwrap();
-    let answer_msg = json!({
-        "id": 1,
-        "request": {
-            "op": "answer",
-            "item": card_id,
-            "answer": {"type": "allow_once"},
-            "confirmed": true
-        }
-    });
-    ws.send(tungstenite::Message::Text(answer_msg.to_string().into()))
-        .unwrap();
-    loop {
-        let msg = ws.read().unwrap();
-        if let tungstenite::Message::Text(txt) = msg
-            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt)
-            && v["id"] == 1
-        {
-            assert!(
-                v["response"].get("Ok").is_some(),
-                "expected window answer Ok, got: {v}"
-            );
-            break;
-        }
-    }
 
     // During UndoWindow (< 10s), execute must STILL be refused.
     assert!(
@@ -1279,7 +1225,7 @@ int main(int argc, char **argv) {
         .is_err()
     );
 
-    // M4 CARDS_MAX rollback: fill 20 waiting cards, then 21st BridgeStage fails and leaks 0 Pending records!
+    // CARDS_MAX rollback: fill 20 waiting cards, then 21st BridgeStage fails and leaks 0 Pending records.
     let before_count = nunchiro_core::outbox::effect::EffectStore::open(&home)
         .unwrap()
         .records()
@@ -1330,7 +1276,7 @@ int main(int argc, char **argv) {
         "CARDS_MAX failure must NOT leak a Pending record into EffectStore"
     );
 
-    // M7c (part 2): turning `life.reach` off immediately denies Seat A!
+    // Turning `life.reach` off immediately denies Seat A.
     nunchiro_core::server::call(
         &home,
         Request::QuitSettings {
@@ -1434,19 +1380,7 @@ fn leaky_flag() -> bool {
 #[test]
 fn real_unix_socket_routes_hands_requests_and_enforces_peer_signature_and_token_denials() {
     let home = TestDir::new("real-sock");
-    let serve_home = home.path().to_path_buf();
-    let server = std::thread::spawn(move || {
-        let _ = nunchiro_core::server::serve(&serve_home);
-    });
-    for _ in 0..250 {
-        if home.join("core.sock").exists()
-            && home.join("core.token").exists()
-            && nunchiro_core::server::call_hands(&home, HandsReq::Ping).is_ok()
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let server = spawn_hands_server(&home);
 
     // 1. Owner Ping, Status, Capabilities, TccCheck succeed over live core.sock.
     assert_eq!(
@@ -1545,4 +1479,506 @@ fn real_unix_socket_routes_hands_requests_and_enforces_peer_signature_and_token_
 
     let _ = nunchiro_core::server::call(&home, nunchiro_core::api::Request::Stop);
     let _ = server.join();
+}
+
+fn spawn_hands_server(home: &Path) -> std::thread::JoinHandle<()> {
+    let serve_home = home.to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let _ = nunchiro_core::server::serve(&serve_home);
+    });
+    for _ in 0..250 {
+        if home.join("core.sock").exists()
+            && home.join("core.token").exists()
+            && nunchiro_core::server::call_hands(home, HandsReq::Ping).is_ok()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    handle
+}
+
+fn window_ws_answer(home: &Path, item_id: &str, answer: serde_json::Value) -> serde_json::Value {
+    use nunchiro_core::api::{Reply, Request};
+    use tungstenite::client::IntoClientRequest;
+    let Reply::WindowAuth { port, token: wtok } =
+        nunchiro_core::server::call(home, Request::WindowAuth).unwrap()
+    else {
+        panic!("expected WindowAuth");
+    };
+    let mut ws_req = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    ws_req
+        .headers_mut()
+        .insert("Origin", "tauri://localhost".parse().unwrap());
+    ws_req.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        format!("nunchiro.v1, nunchiro.token.{wtok}")
+            .parse()
+            .unwrap(),
+    );
+    let (mut ws, _) = tungstenite::connect(ws_req).unwrap();
+    let msg = json!({
+        "id": 1,
+        "request": {
+            "op": "answer",
+            "item": item_id,
+            "answer": answer,
+            "confirmed": true
+        }
+    });
+    ws.send(tungstenite::Message::Text(msg.to_string().into()))
+        .unwrap();
+    loop {
+        let frame = ws.read().unwrap();
+        if let tungstenite::Message::Text(txt) = frame
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt)
+            && v["id"] == 1
+        {
+            return v["response"].clone();
+        }
+    }
+}
+
+fn stage_cal_event(home: &Path, args: &serde_json::Value) -> (String, String) {
+    let HandsReply::BridgeStaged {
+        card_id, effect_id, ..
+    } = nunchiro_core::server::call_hands(
+        home,
+        HandsReq::BridgeStage {
+            op: "calendar_create".into(),
+            args: args.clone(),
+            source: None,
+        },
+    )
+    .unwrap()
+    else {
+        panic!("expected BridgeStaged");
+    };
+    (card_id, effect_id)
+}
+
+#[test]
+fn outbox_restart_clock_step_and_cross_session_stage_recovery() {
+    use nunchiro_core::api::Request;
+    use nunchiro_core::outbox::effect::{EffectState, EffectStore};
+    use nunchiro_core::queue::{OwnerAsk, Queue};
+
+    let home = TestDir::new("recov");
+    let mut server = spawn_hands_server(&home);
+
+    let args = json!({"summary": "Restart Recovery", "startTime": "2026-12-16T10:00:00", "endTime": "2026-12-16T11:00:00"});
+    let (card_1, eff_1) = stage_cal_event(&home, &args);
+    assert!(
+        Queue::open(&home)
+            .unwrap()
+            .owner_decision(&card_1)
+            .is_some()
+    );
+
+    // Simulate restart: core exits, then boots again (`recover_after_restart` + queue reload).
+    let _ = nunchiro_core::server::call(&home, Request::Exit);
+    let _ = server.join();
+    server = spawn_hands_server(&home);
+
+    assert!(matches!(
+        EffectStore::open(&home).unwrap().get(&eff_1).map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "restarted"
+    ));
+    assert!(
+        Queue::open(&home)
+            .unwrap()
+            .owner_decision(&card_1)
+            .is_none(),
+        "dead Outbox card whose effect was refused on restart must be purged"
+    );
+
+    // Re-staging the exact same call must create a fresh live card + effect (not wedge).
+    let (card_2, eff_2) = stage_cal_event(&home, &args);
+    assert_ne!(card_2, card_1);
+    assert_ne!(eff_2, eff_1);
+    assert!(matches!(
+        EffectStore::open(&home)
+            .unwrap()
+            .get(&eff_2)
+            .map(|r| &r.state),
+        Some(EffectState::Pending { .. })
+    ));
+
+    // Approve via real Window WebSocket, wait out UndoWindow, and execute through simulated helper.
+    assert!(
+        window_ws_answer(&home, &card_2, json!({"type": "allow_once"}))
+            .get("Ok")
+            .is_some()
+    );
+    std::thread::sleep(Duration::from_millis(nunchiro_core::outbox::UNDO_MS + 300));
+
+    let helper_home = home.path().to_path_buf();
+    let helper = std::thread::spawn(move || {
+        let b = hands::broker::for_home(&helper_home);
+        if let Some(job) = b.next(
+            Some("0.1.0".into()),
+            vec!["com.apple.iCal".into()],
+            Duration::from_secs(3),
+        ) {
+            let _ = b.done(job.id, Ok(json!({"event": {"id": "ev-recovered"}})));
+        }
+    });
+    for _ in 0..50 {
+        if hands::broker::for_home(&home).status().available {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let executed = nunchiro_core::server::call_hands(
+        &home,
+        HandsReq::BridgeExecute {
+            effect_id: eff_2,
+            op: "calendar_create".into(),
+            args: args.clone(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        executed,
+        HandsReply::BridgeResult { ref data, .. } if data["event"]["id"] == "ev-recovered"
+    ));
+    let _ = helper.join();
+
+    // Clock-step-back recovery: push `last_wall_ms` into the future so `check_clock` trips on approve.
+    let clk_args = json!({"summary": "Clock Step", "startTime": "2026-12-16T12:00:00", "endTime": "2026-12-16T13:00:00"});
+    let (card_clk, eff_clk) = stage_cal_event(&home, &clk_args);
+    let eff_path = home.join(nunchiro_core::outbox::effect::EFFECTS_FILE);
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&eff_path).unwrap()).unwrap();
+    disk["last_wall_ms"] = json!(nunchiro_core::queue::now_ms() + 120_000);
+    std::fs::write(&eff_path, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+    assert!(
+        window_ws_answer(&home, &card_clk, json!({"type": "allow_once"}))
+            .get("Err")
+            .is_some()
+    );
+    assert!(
+        Queue::open(&home)
+            .unwrap()
+            .owner_decision(&card_clk)
+            .is_none()
+    );
+    let (card_clk2, eff_clk2) = stage_cal_event(&home, &clk_args);
+    assert_ne!(card_clk2, card_clk);
+    assert_ne!(eff_clk2, eff_clk);
+    assert!(matches!(
+        EffectStore::open(&home)
+            .unwrap()
+            .get(&eff_clk2)
+            .map(|r| &r.state),
+        Some(EffectState::Pending { .. })
+    ));
+
+    // Cross-session dedupe: two distinct sessions staging the same call get distinct cards/effects.
+    let q_home = TestDir::new("xdedup");
+    let mut q = Queue::open(&q_home).unwrap();
+    let shown = nunchiro_core::outbox::check("calendar_create", &args).unwrap();
+    let hash = nunchiro_core::approval::outward_call_hash("calendar_create", &args);
+    let make_ask = |from: &str, eid: &str| OwnerAsk::Outward {
+        tool: "calendar_create".into(),
+        args: args.clone(),
+        source: None,
+        new_domains: vec![],
+        from: from.into(),
+        hash: hash.clone(),
+        yes_at: None,
+        lines: shown.lines.clone(),
+        effect: Some(shown.effect.clone()),
+        effect_id: Some(eid.into()),
+    };
+    let cid_a = q.ask_owner("seat-a", make_ask("seat-a", "eff-a")).unwrap();
+    let cid_b = q.ask_owner("seat-b", make_ask("seat-b", "eff-b")).unwrap();
+    assert_ne!(cid_a, cid_b);
+    assert_eq!(q.owner_items().len(), 2);
+
+    let _ = nunchiro_core::server::call(&home, Request::Stop);
+    let _ = server.join();
+}
+
+#[test]
+fn linked_outward_card_transitions_undo_late_undo_deny_lapse_and_expiry() {
+    use nunchiro_core::api::Request;
+    use nunchiro_core::outbox::effect::{EffectState, EffectStore};
+    use nunchiro_core::queue::{OwnerAsk, Queue};
+
+    let home = TestDir::new("trans");
+    let server = spawn_hands_server(&home);
+
+    // 1. Owner deny -> Refused("owner_denied").
+    let (deny_card, deny_eff) = stage_cal_event(
+        &home,
+        &json!({"summary": "Deny Me", "startTime": "2026-12-17T09:00:00", "endTime": "2026-12-17T10:00:00"}),
+    );
+    assert!(
+        window_ws_answer(&home, &deny_card, json!({"type": "deny"}))
+            .get("Ok")
+            .is_some()
+    );
+    assert!(
+        Queue::open(&home)
+            .unwrap()
+            .owner_decision(&deny_card)
+            .is_none()
+    );
+    assert!(matches!(
+        EffectStore::open(&home).unwrap().get(&deny_eff).map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "owner_denied"
+    ));
+
+    // 2. Normal Undo during UndoWindow -> Refused("undone").
+    let (undo_card, undo_eff) = stage_cal_event(
+        &home,
+        &json!({"summary": "Undo Me", "startTime": "2026-12-17T11:00:00", "endTime": "2026-12-17T12:00:00"}),
+    );
+    assert!(
+        window_ws_answer(&home, &undo_card, json!({"type": "allow_once"}))
+            .get("Ok")
+            .is_some()
+    );
+    assert!(matches!(
+        EffectStore::open(&home)
+            .unwrap()
+            .get(&undo_eff)
+            .map(|r| &r.state),
+        Some(EffectState::UndoWindow { .. })
+    ));
+    assert!(
+        window_ws_answer(&home, &undo_card, json!({"type": "deny"}))
+            .get("Ok")
+            .is_some()
+    );
+    assert!(
+        Queue::open(&home)
+            .unwrap()
+            .owner_decision(&undo_card)
+            .is_none()
+    );
+    assert!(matches!(
+        EffectStore::open(&home).unwrap().get(&undo_eff).map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "undone"
+    ));
+
+    // 3. Late Undo when effect already ticked from UndoWindow -> Ready before Undo runs.
+    let (late_card, late_eff) = stage_cal_event(
+        &home,
+        &json!({"summary": "Late Undo", "startTime": "2026-12-17T13:00:00", "endTime": "2026-12-17T14:00:00"}),
+    );
+    assert!(
+        window_ws_answer(&home, &late_card, json!({"type": "allow_once"}))
+            .get("Ok")
+            .is_some()
+    );
+    let eff_path = home.join(nunchiro_core::outbox::effect::EFFECTS_FILE);
+    let now = nunchiro_core::queue::now_ms();
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&eff_path).unwrap()).unwrap();
+    for r in disk["records"].as_array_mut().unwrap() {
+        if r["id"] == late_eff {
+            r["state"] = json!({"Ready": {"ready_at": now, "expires_at": now + nunchiro_core::outbox::SPEND_MS}});
+        }
+    }
+    std::fs::write(&eff_path, serde_json::to_vec(&disk).unwrap()).unwrap();
+    let late_resp = window_ws_answer(&home, &late_card, json!({"type": "deny"}));
+    assert!(
+        late_resp.get("Ok").is_some(),
+        "late Undo on Ready effect must succeed: {late_resp}"
+    );
+    assert!(
+        Queue::open(&home)
+            .unwrap()
+            .owner_decision(&late_card)
+            .is_none()
+    );
+    assert!(matches!(
+        EffectStore::open(&home).unwrap().get(&late_eff).map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "undone"
+    ));
+
+    let _ = nunchiro_core::server::call(&home, Request::Stop);
+    let _ = server.join();
+
+    // 4. Lapse (10 min spend window) & 5. 24 h expiry sync linked EffectStore records.
+    let q_home = TestDir::new("lapsex");
+    let mut q = Queue::open(&q_home).unwrap();
+    let t0 = nunchiro_core::queue::now_ms();
+    let make_pair = |q: &mut Queue, summary: &str, eid: &str, at: u64| {
+        let a = json!({"summary": summary, "startTime": "2026-12-18T10:00:00", "endTime": "2026-12-18T11:00:00"});
+        let shown = nunchiro_core::outbox::check("calendar_create", &a).unwrap();
+        let hash = nunchiro_core::approval::outward_call_hash("calendar_create", &a);
+        let cid = q
+            .ask_owner(
+                "owner",
+                OwnerAsk::Outward {
+                    tool: "calendar_create".into(),
+                    args: a,
+                    source: None,
+                    new_domains: vec![],
+                    from: "owner".into(),
+                    hash: hash.clone(),
+                    yes_at: None,
+                    lines: shown.lines,
+                    effect: Some(shown.effect.clone()),
+                    effect_id: Some(eid.into()),
+                },
+            )
+            .unwrap();
+        let bind = hands::effect_binding_hash("owner", &cid, "calendar_create", &hash);
+        EffectStore::with_lock(&q_home, |s| {
+            s.stage(
+                eid.into(),
+                shown.effect.target,
+                "calendar_create".into(),
+                hash.clone(),
+                bind,
+                1,
+                at,
+            )
+        })
+        .unwrap();
+        (cid, hash)
+    };
+
+    let (lapse_cid, lapse_hash) = make_pair(&mut q, "Lapse Event", "eff-lapse", t0);
+    EffectStore::with_lock(&q_home, |s| s.approve("eff-lapse", t0 + 10)).unwrap();
+    q.outbox_yes(&lapse_cid, Some(t0 + 10));
+    let t_ripe = t0 + 10 + nunchiro_core::outbox::UNDO_MS;
+    assert_eq!(
+        q.outbox_ripe(
+            t_ripe,
+            nunchiro_core::outbox::UNDO_MS,
+            nunchiro_core::outbox::SPEND_MS,
+            |_| vec![]
+        )
+        .unwrap()
+        .len(),
+        1
+    );
+    assert!(matches!(
+        EffectStore::open(&q_home)
+            .unwrap()
+            .get("eff-lapse")
+            .map(|r| &r.state),
+        Some(EffectState::Ready { .. })
+    ));
+    let t_lapse = t_ripe + nunchiro_core::outbox::SPEND_MS;
+    assert_eq!(q.outbox_lapsed(t_lapse).len(), 1);
+    assert!(
+        q.outbox_spend_for_effect(
+            "owner",
+            "eff-lapse",
+            "calendar_create",
+            &lapse_hash,
+            t_lapse
+        )
+        .is_none()
+    );
+    assert!(matches!(
+        EffectStore::open(&q_home).unwrap().get("eff-lapse").map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "lapsed"
+    ));
+
+    let _ = make_pair(&mut q, "Expire Event", "eff-expire", t_lapse + 10);
+    let t_exp = t_lapse + nunchiro_core::outbox::EXPIRE_MS + 1_000;
+    let gone = q
+        .expire_owner(t_exp, nunchiro_core::outbox::EXPIRE_MS, |i| {
+            matches!(i.owner, Some(OwnerAsk::Outward { yes_at: None, .. }))
+        })
+        .unwrap();
+    assert_eq!(gone.len(), 1);
+    assert!(matches!(
+        EffectStore::open(&q_home).unwrap().get("eff-expire").map(|r| &r.state),
+        Some(EffectState::Refused { reason, .. }) if reason == "expired"
+    ));
+}
+
+#[test]
+fn shortcut_post_start_failure_transitions_effect_to_unknown_and_blocks_resource() {
+    use nunchiro_core::outbox::effect::{EffectState, EffectStore, ReconcileOutcome};
+
+    let home = TestDir::new("sc-unk");
+    let sha = "d".repeat(64);
+    ShortcutStore::with_lock(&home, |s| s.allow("Deploy", &sha, 1000)).unwrap();
+    let args = json!({"name": "Deploy", "content_sha256": sha});
+
+    let helper_home = home.path().to_path_buf();
+    let helper = std::thread::spawn(move || {
+        let b = hands::broker::for_home(&helper_home);
+        for reply in [
+            Err("shortcut_run_ambiguous: timed out after 30s".to_string()),
+            Err("shortcut_run_ambiguous: failed after start (exit 1): partial".to_string()),
+            Err("hands_shortcut_hash_unavailable: sealed behind FDA".to_string()),
+        ] {
+            if let Some(job) = b.next(
+                Some("0.1.0".into()),
+                vec!["com.apple.shortcuts".into()],
+                Duration::from_secs(3),
+            ) {
+                let _ = b.done(job.id, reply);
+            }
+        }
+    });
+    for _ in 0..50 {
+        if hands::broker::for_home(&home).status().available {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let run_one = |t: u64| {
+        let staged = hands::stage_effect_only(&home, "shortcut_run", &args, t).unwrap();
+        EffectStore::with_lock(&home, |s| {
+            s.approve(&staged.effect_id, t + 1)?;
+            s.tick(t + 1 + nunchiro_core::outbox::UNDO_MS)?;
+            Ok(())
+        })
+        .unwrap();
+        let res = hands::execute_staged_effect(
+            &home,
+            &staged.effect_id,
+            "shortcut_run",
+            &args,
+            &staged.binding_hash,
+            1,
+            t + 2 + nunchiro_core::outbox::UNDO_MS,
+            Duration::from_secs(2),
+        );
+        (staged, res)
+    };
+
+    for (t, rec_t) in [(10_000, 50_000), (60_000, 100_000)] {
+        let (s, r) = run_one(t);
+        assert_eq!(
+            HandsRefusalCode::parse(&r.unwrap_err()),
+            Some(HandsRefusalCode::EffectBlocked)
+        );
+        let st = EffectStore::open(&home).unwrap();
+        assert!(matches!(
+            st.get(&s.effect_id).map(|r| &r.state),
+            Some(EffectState::Unknown { .. })
+        ));
+        assert!(st.resource_blocked(&s.resource));
+        EffectStore::with_lock(&home, |e| {
+            e.reconcile_unknown(&s.effect_id, ReconcileOutcome::Refused, rec_t)
+        })
+        .unwrap();
+    }
+
+    // Pre-start failure (FDA hash unavailable) -> clean Refused (does not block resource).
+    let (s3, r3) = run_one(110_000);
+    assert!(r3.is_err());
+    let st3 = EffectStore::open(&home).unwrap();
+    assert!(matches!(
+        st3.get(&s3.effect_id).map(|r| &r.state),
+        Some(EffectState::Refused { .. })
+    ));
+    assert!(!st3.resource_blocked(&s3.resource));
+    let _ = helper.join();
 }

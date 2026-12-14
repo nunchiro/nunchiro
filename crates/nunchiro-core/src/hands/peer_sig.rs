@@ -22,7 +22,6 @@ pub fn channel_bundle_id(channel: Channel) -> &'static str {
 pub struct HelperIdentityPolicy {
     pub bundle_id: String,
     pub team_id: Option<String>,
-    pub local_cn: Option<String>,
     pub leaf_cert_sha1: Option<String>,
     pub bundled_helper: Option<PathBuf>,
 }
@@ -32,17 +31,6 @@ impl HelperIdentityPolicy {
         Self {
             bundle_id: channel_bundle_id(channel).into(),
             team_id,
-            local_cn: None,
-            leaf_cert_sha1: None,
-            bundled_helper: None,
-        }
-    }
-
-    pub fn for_local_signing(channel: Channel) -> Self {
-        Self {
-            bundle_id: channel_bundle_id(channel).into(),
-            team_id: None,
-            local_cn: Some("Nunchiro Local Code Signing".into()),
             leaf_cert_sha1: None,
             bundled_helper: None,
         }
@@ -52,7 +40,6 @@ impl HelperIdentityPolicy {
         Self {
             bundle_id: channel_bundle_id(channel).into(),
             team_id: None,
-            local_cn: None,
             leaf_cert_sha1: None,
             bundled_helper: Some(helper_bundle),
         }
@@ -88,9 +75,9 @@ fn validate_sha1_hex(hex: &str) -> Result<(), String> {
 
 /// Builds a macOS Code Signing Designated Requirement string for `policy`.
 ///
-/// Always pins `identifier "<bundle_id>"` AND an explicit signing authority (`subject.OU` Team ID,
-/// exact leaf certificate SHA-1, or local signing CN — falling back to `SecCodeCopySelf` authority
-/// when available). Fails closed if no authority can be pinned.
+/// Always pins `identifier "<bundle_id>"` AND an explicit signing authority (`subject.OU` Team ID
+/// or exact leaf certificate SHA-1 — falling back to `SecCodeCopySelf` authority when available).
+/// Fails closed if no authority can be pinned.
 pub fn designated_requirement_for(policy: &HelperIdentityPolicy) -> Result<String, String> {
     let id = &policy.bundle_id;
     validate_req_atom("bundle_id", id)?;
@@ -105,12 +92,6 @@ pub fn designated_requirement_for(policy: &HelperIdentityPolicy) -> Result<Strin
         let lower = sha1.to_ascii_lowercase();
         return Ok(format!(
             "identifier \"{id}\" and certificate leaf = H\"{lower}\""
-        ));
-    }
-    if let Some(cn) = &policy.local_cn {
-        validate_req_atom("local_cn", cn)?;
-        return Ok(format!(
-            "identifier \"{id}\" and certificate leaf[subject.CN] = \"{cn}\""
         ));
     }
     #[cfg(target_os = "macos")]

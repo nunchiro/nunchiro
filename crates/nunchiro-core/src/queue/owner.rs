@@ -594,7 +594,9 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
         | (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. })
         | (Some(OwnerAsk::ItemAsk { task, .. }), OwnerAsk::ItemAsk { task: t, .. }) => task == t,
         (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
-        (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => hash == h,
+        (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => {
+            i.session_id == session && hash == h
+        }
         (
             Some(OwnerAsk::Schedule {
                 id,
@@ -789,6 +791,7 @@ impl Queue {
                 q.disk.owner.retain(|i| !ids.contains(&i.id));
                 Ok(())
             })?;
+            sync_expired_outward_effects(&self.home, &gone, now);
         }
         Ok(gone)
     }
@@ -859,6 +862,7 @@ impl Queue {
                 });
             }
         }
+        sync_ripe_outward_effects(&self.home, &gone, now);
         Ok(gone)
     }
     /// Ticket 1002 lane 2: spends, in one step, the approved card whose call is exactly `tool` with `hash` and that
@@ -907,7 +911,63 @@ impl Queue {
             .into_iter()
             .partition(|a| now >= a.until);
         self.outbox_approved = kept;
+        sync_lapsed_outward_effects(&self.home, &gone, now);
         gone
+    }
+    /// Returns `true` when any queued or approved Outbox card carries a linked `effect_id`.
+    pub fn has_linked_outward_cards(&self) -> bool {
+        self.disk.owner.iter().any(|i| {
+            matches!(
+                &i.owner,
+                Some(OwnerAsk::Outward {
+                    effect_id: Some(_),
+                    ..
+                })
+            )
+        }) || self.outbox_approved.iter().any(|a| a.effect_id.is_some())
+    }
+    /// Drops any queued or approved `OwnerAsk::Outward` card whose linked `effect_id` is no longer
+    /// live (`Pending` / `UndoWindow` / `Ready`) in `EffectStore`. Returns the count of dropped
+    /// queued cards.
+    pub fn purge_dead_effect_cards(&mut self) -> Result<usize, String> {
+        if !self.has_linked_outward_cards() {
+            return Ok(0);
+        }
+        let live: BTreeSet<String> =
+            crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
+                Ok(s.records()
+                    .iter()
+                    .filter(|r| r.state.is_live())
+                    .map(|r| r.id.clone())
+                    .collect())
+            })
+            .unwrap_or_default();
+        self.outbox_approved
+            .retain(|a| a.effect_id.as_deref().is_none_or(|eid| live.contains(eid)));
+        let dead_ids: BTreeSet<String> = self
+            .disk
+            .owner
+            .iter()
+            .filter(|i| {
+                matches!(
+                    &i.owner,
+                    Some(OwnerAsk::Outward {
+                        effect_id: Some(eid),
+                        ..
+                    }) if !live.contains(eid)
+                )
+            })
+            .map(|i| i.id.clone())
+            .collect();
+        if dead_ids.is_empty() {
+            return Ok(0);
+        }
+        self.outbox_yes.retain(|id, _| !dead_ids.contains(id));
+        self.change(|q| {
+            q.disk.owner.retain(|i| !dead_ids.contains(&i.id));
+            Ok(())
+        })?;
+        Ok(dead_ids.len())
     }
     /// Ticket 1002 lane 2: whether the user said yes to an Outbox card to this recipient domain.
     pub fn outbox_domain_known(&self, domain: &str) -> bool {
@@ -933,4 +993,56 @@ impl Queue {
             Ok(())
         })
     }
+}
+
+fn sync_ripe_outward_effects(home: &Path, ripe: &[Decision], now: u64) {
+    let has_effect = ripe.iter().any(|i| {
+        matches!(
+            &i.owner,
+            Some(OwnerAsk::Outward {
+                effect_id: Some(_),
+                ..
+            })
+        )
+    });
+    if has_effect {
+        let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| s.tick(now).map(|_| ()));
+    }
+}
+
+fn sync_lapsed_outward_effects(home: &Path, lapsed: &[Approved], now: u64) {
+    let ids: Vec<&str> = lapsed
+        .iter()
+        .filter_map(|a| a.effect_id.as_deref())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let _ = s.tick(now);
+        for eid in &ids {
+            let _ = s.refuse(eid, now, "lapsed");
+        }
+        Ok(())
+    });
+}
+
+fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) {
+    let ids: Vec<&str> = gone
+        .iter()
+        .filter_map(|i| match &i.owner {
+            Some(OwnerAsk::Outward { effect_id, .. }) => effect_id.as_deref(),
+            _ => None,
+        })
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let _ = s.tick(now);
+        for eid in &ids {
+            let _ = s.refuse(eid, now, "expired");
+        }
+        Ok(())
+    });
 }

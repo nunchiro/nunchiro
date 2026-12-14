@@ -274,7 +274,6 @@ impl Sessions {
             eprintln!("outbox: approved cards not moved: {e}");
             vec![]
         });
-        sync_ripe_effects(&self.home, &ripe_items, now);
         let team = crate::team::Team::open(&self.home);
         for item in ripe_items {
             if let (Some(shown), Some(queue::OwnerAsk::Outward { tool, .. })) =
@@ -284,7 +283,6 @@ impl Sessions {
             }
         }
         let lapsed_items = self.queue.outbox_lapsed(now);
-        sync_lapsed_effects(&self.home, &lapsed_items, now);
         for lapsed in lapsed_items {
             if let Some(lead) = team.lead_of(None) {
                 self.team_note(
@@ -309,7 +307,6 @@ impl Sessions {
             Ok(gone) => gone,
             Err(e) => return eprintln!("outbox: expired cards not dropped: {e}"),
         };
-        sync_expired_effects(&self.home, &gone, now);
         for item in gone {
             if let Some(shown) = shown_of(&item) {
                 let what = crate::outbox::words(&shown);
@@ -318,6 +315,15 @@ impl Sessions {
                     "outbox_expired",
                     &shown,
                 );
+            }
+        }
+        if self.queue.has_linked_outward_cards() {
+            let changed =
+                crate::outbox::effect::EffectStore::with_lock(&self.home, |s| s.tick(now))
+                    .map(|ids| !ids.is_empty())
+                    .unwrap_or(false);
+            if changed {
+                let _ = self.queue.purge_dead_effect_cards();
             }
         }
     }
@@ -415,55 +421,3 @@ impl Sessions {
 /// lives 10 minutes; a send runs in seconds).
 const OUTBOX_SENDING_MS: u64 = 15 * 60 * 1000;
 const OUTBOX_SENDING_MAX: usize = 16;
-
-fn sync_ripe_effects(home: &std::path::Path, ripe: &[queue::Decision], now: u64) {
-    let has_effect = ripe.iter().any(|i| {
-        matches!(
-            &i.owner,
-            Some(queue::OwnerAsk::Outward {
-                effect_id: Some(_),
-                ..
-            })
-        )
-    });
-    if has_effect {
-        let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| s.tick(now).map(|_| ()));
-    }
-}
-
-fn sync_lapsed_effects(home: &std::path::Path, lapsed: &[queue::Approved], now: u64) {
-    let ids: Vec<&str> = lapsed
-        .iter()
-        .filter_map(|a| a.effect_id.as_deref())
-        .collect();
-    if ids.is_empty() {
-        return;
-    }
-    let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
-        let _ = s.tick(now);
-        for eid in &ids {
-            let _ = s.refuse(eid, now, "lapsed");
-        }
-        Ok(())
-    });
-}
-
-fn sync_expired_effects(home: &std::path::Path, gone: &[queue::Decision], now: u64) {
-    let ids: Vec<&str> = gone
-        .iter()
-        .filter_map(|i| match &i.owner {
-            Some(queue::OwnerAsk::Outward { effect_id, .. }) => effect_id.as_deref(),
-            _ => None,
-        })
-        .collect();
-    if ids.is_empty() {
-        return;
-    }
-    let _ = crate::outbox::effect::EffectStore::with_lock(home, |s| {
-        let _ = s.tick(now);
-        for eid in &ids {
-            let _ = s.refuse(eid, now, "expired");
-        }
-        Ok(())
-    });
-}

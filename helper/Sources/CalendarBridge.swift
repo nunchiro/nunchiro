@@ -136,7 +136,7 @@ enum CalendarBridge {
             }
         }
         if let calName = args["calendar"] as? String {
-            guard let cal = store.calendars(for: .event).first(where: { $0.title == calName }) else {
+            guard store.calendars(for: .event).contains(where: { $0.title == calName }) else {
                 throw HelperError.message("calendar_move: calendar not found: \(calName)")
             }
             guard event.calendar.title == calName else {
@@ -144,7 +144,6 @@ enum CalendarBridge {
                     "calendar_move: event calendar mismatch (expected `\(calName)`, found `\(event.calendar.title)`)"
                 )
             }
-            event.calendar = cal
         }
         event.startDate = start
         event.endDate = end

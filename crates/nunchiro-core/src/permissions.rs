@@ -101,11 +101,16 @@ fn read_macos_grants() -> MainAppTccGrants {
 mod macos_ffi {
     use std::ffi::{c_char, c_void};
 
-    #[repr(C)]
+    #[repr(C, packed(2))]
     pub struct AeDesc {
         pub descriptor_type: u32,
         pub data_handle: *mut c_void,
     }
+
+    const _: () = {
+        assert!(std::mem::size_of::<AeDesc>() == 12);
+        assert!(std::mem::offset_of!(AeDesc, data_handle) == 4);
+    };
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {

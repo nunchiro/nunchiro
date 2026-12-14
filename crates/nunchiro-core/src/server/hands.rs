@@ -40,7 +40,7 @@ fn resolve_live_reach(reg: &Sessions, home: &Path, session_id: &str) -> Option<R
     for _ in 0..16 {
         let Some(id) = cur_id else { break };
         let Ok(m) = reg.session_meta(&id) else {
-            break;
+            return None;
         };
         if let Some(r) = m.reach {
             effective.private &= r.private;
@@ -54,11 +54,14 @@ fn resolve_live_reach(reg: &Sessions, home: &Path, session_id: &str) -> Option<R
         }
         cur_id = m.parent.clone();
     }
+    if cur_id.is_some() {
+        return None;
+    }
     Some(effective)
 }
 
 fn check_local_peer(peer: &std::io::Result<crate::peer::Peer>, owner: bool) -> Result<(), String> {
-    // M7 PeerAccess::LocalOnly: refuse relayed/SSH/unreadable peers server-side.
+    // PeerAccess::LocalOnly: refuse relayed/SSH/unreadable peers server-side.
     if crate::peer::maybe_relay(peer) {
         return Err(HandsRefusalCode::LocalOnly
             .format("hands and Layer 1 bridge calls are local-only; relayed peers are refused"));
@@ -111,7 +114,7 @@ fn resolve_caller(
         let caller = reg
             .agent_caller(&effective_token)
             .map_err(|_| HandsRefusalCode::PermissionDenied.format("unauthorized"))?;
-        // M7 TokenAccess::Never: refuse token-originated sessions even via their session token.
+        // TokenAccess::Never: refuse token-originated sessions even via their session token.
         if reg.token_of(&caller).is_some() {
             return Err(HandsRefusalCode::PermissionDenied
                 .format("token-originated sessions cannot access Layer 1 bridges"));
@@ -155,8 +158,21 @@ fn resolve_caller(
 }
 
 struct RegistryOutbox<'a> {
+    home: &'a Path,
     sessions: &'a Registry,
     caller_key: String,
+}
+
+fn clean_outbox_source(source: Option<&str>) -> Option<String> {
+    source
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|s| {
+            s.chars()
+                .filter(|c| !c.is_control() && !crate::board::rights::hidden(*c))
+                .take(crate::outbox::SOURCE_MAX)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
 }
 
 impl OutboxBridge for RegistryOutbox<'_> {
@@ -172,50 +188,69 @@ impl OutboxBridge for RegistryOutbox<'_> {
             .sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
+        if reg.queue.has_linked_outward_cards() {
+            let now = crate::queue::now_ms();
+            let _ = crate::outbox::effect::EffectStore::with_lock(self.home, |s| s.tick(now));
+            let _ = reg.queue.purge_dead_effect_cards();
+        }
         let waiting = reg.outbox_count();
         if waiting >= crate::outbox::CARDS_MAX {
             return Err(format!(
                 "{waiting} Outbox cards already wait for the user: stage more once they answer"
             ));
         }
-        let clean_source = source
-            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-            .map(|s| {
-                s.chars()
-                    .filter(|c| !c.is_control() && !crate::board::rights::hidden(*c))
-                    .take(crate::outbox::SOURCE_MAX)
-                    .collect::<String>()
-            })
-            .filter(|s| !s.is_empty());
-        let hash = crate::approval::outward_call_hash(op, args);
-        let card_id = reg.queue.ask_owner(
-            &self.caller_key,
-            crate::queue::OwnerAsk::Outward {
-                tool: op.to_string(),
-                args: args.clone(),
-                source: clean_source,
-                new_domains: Vec::new(),
-                from: self.caller_key.clone(),
-                hash,
-                yes_at: None,
-                lines: shown.lines,
-                effect: Some(shown.effect),
-                effect_id: Some(effect_id.to_string()),
-            },
-        )?;
-        let stored_effect_id = reg
+        let make_ask = || crate::queue::OwnerAsk::Outward {
+            tool: op.to_string(),
+            args: args.clone(),
+            source: clean_outbox_source(source),
+            new_domains: Vec::new(),
+            from: self.caller_key.clone(),
+            hash: crate::approval::outward_call_hash(op, args),
+            yes_at: None,
+            lines: shown.lines.clone(),
+            effect: Some(shown.effect.clone()),
+            effect_id: Some(effect_id.to_string()),
+        };
+        let mut card_id = reg.queue.ask_owner(&self.caller_key, make_ask())?;
+        let (stored_session, stored_effect_id) = reg
             .queue
             .owner_decision(&card_id)
-            .and_then(|d| match d.owner {
-                Some(crate::queue::OwnerAsk::Outward { effect_id, .. }) => effect_id,
-                _ => None,
+            .map(|d| {
+                let eid = match d.owner {
+                    Some(crate::queue::OwnerAsk::Outward { effect_id, .. }) => effect_id,
+                    _ => None,
+                };
+                (d.session_id, eid.unwrap_or_else(|| effect_id.to_string()))
             })
-            .unwrap_or_else(|| effect_id.to_string());
-        let reused = stored_effect_id != effect_id;
+            .unwrap_or_else(|| (self.caller_key.clone(), effect_id.to_string()));
+        if stored_effect_id != effect_id {
+            if stored_session != self.caller_key {
+                return Err(HandsRefusalCode::EffectBlocked
+                    .format("reused Outbox card belongs to another session"));
+            }
+            let live = crate::outbox::effect::EffectStore::with_lock(self.home, |s| {
+                Ok(s.is_live(&stored_effect_id))
+            })
+            .unwrap_or(false);
+            if !live {
+                let _ = reg.queue.answer_owner(|i| i.id == card_id);
+                card_id = reg.queue.ask_owner(&self.caller_key, make_ask())?;
+                return Ok(StagedCard {
+                    card_id,
+                    effect_id: effect_id.to_string(),
+                    reused: false,
+                });
+            }
+            return Ok(StagedCard {
+                card_id,
+                effect_id: stored_effect_id,
+                reused: true,
+            });
+        }
         Ok(StagedCard {
             card_id,
             effect_id: stored_effect_id,
-            reused,
+            reused: false,
         })
     }
 
@@ -270,6 +305,7 @@ pub(super) fn handle_connection(
         );
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
+            home,
             sessions,
             caller_key: caller.caller_key().to_string(),
         };

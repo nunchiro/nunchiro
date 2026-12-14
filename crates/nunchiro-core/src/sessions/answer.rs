@@ -1286,6 +1286,17 @@ impl Sessions {
         )
     }
 
+    fn transition_outward_effect(
+        &mut self,
+        f: impl FnOnce(&mut crate::outbox::effect::EffectStore) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if let Err(e) = crate::outbox::effect::EffectStore::with_lock(&self.home, f) {
+            let _ = self.queue.purge_dead_effect_cards();
+            return Err(e);
+        }
+        Ok(())
+    }
+
     fn answer_outward(&mut self, card: OutwardItem<'_>, answer: queue::Answer) -> Response {
         let now = queue::now_ms();
         if crate::approval::outward_call_hash(card.tool, card.args) != card.hash {
@@ -1299,9 +1310,7 @@ impl Sessions {
             return match answer {
                 queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
                     if let Some(eid) = card.effect_id {
-                        crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
-                            s.undo(eid, now)
-                        })?;
+                        self.transition_outward_effect(|s| s.refuse(eid, now, "undone"))?;
                         self.queue.outbox_yes(card.id, None);
                         self.queue.answer_owner(|i| i.id == card.id)?;
                     } else {
@@ -1335,9 +1344,7 @@ impl Sessions {
                     );
                 }
                 if let Some(eid) = card.effect_id {
-                    crate::outbox::effect::EffectStore::with_lock(&self.home, |s| {
-                        s.approve(eid, now)
-                    })?;
+                    self.transition_outward_effect(|s| s.approve(eid, now))?;
                 }
                 self.queue.outbox_yes(card.id, Some(now));
                 Ok(Reply::Ack)

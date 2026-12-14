@@ -61,7 +61,7 @@ struct CoreClient {
             throw HelperError.message("connect() failed errno=\(errno)")
         }
 
-        // M1: Mutual peer auth BEFORE transmitting core.token or polling hands_next.
+        // Mutual peer auth BEFORE transmitting core.token or polling hands_next.
         try verifyCorePeer(fd: fd)
 
         let envelope: [String: Any] = ["token": token, "request": request]

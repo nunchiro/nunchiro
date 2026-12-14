@@ -13,7 +13,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if NUNCHIRO_HANDS_TEST_OVERRIDE
         let idleSeconds = Double(argValue("--idle-seconds") ?? "300") ?? 300.0
+        #else
+        let idleSeconds = 300.0
+        #endif
         guard let homePath = resolvePinnedHomePath() else {
             Self.logError("refused: unable to resolve pinned channel home from Bundle.main.bundleIdentifier")
             exit(2)
@@ -32,10 +36,12 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    #if NUNCHIRO_HANDS_TEST_OVERRIDE
     private func argValue(_ flag: String) -> String? {
         guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
         return args[idx + 1]
     }
+    #endif
 
     private static func passwdHomeDirectory() -> String? {
         guard let pw = getpwuid(getuid()), let dirPtr = pw.pointee.pw_dir else {
@@ -45,7 +51,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         return dir.isEmpty ? nil : dir
     }
 
-    /// M1: Pins the home directory strictly from `Bundle.main.bundleIdentifier`.
+    /// Pins the home directory strictly from `Bundle.main.bundleIdentifier`.
     /// Arbitrary `--home` / `NUNCHIRO_HOME` overrides are rejected in all production/signed builds
     /// and gated strictly behind compile-time `#if NUNCHIRO_HANDS_TEST_OVERRIDE`.
     private func resolvePinnedHomePath() -> String? {

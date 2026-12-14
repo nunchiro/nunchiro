@@ -1,8 +1,9 @@
 #!/bin/sh
-# Tests for scripts/local-signing.sh (needs 213, ticket 295). No real keychain, key or signature is touched: each case puts
-# stub `security`, `codesign` and `openssl` first on PATH, uses a throwaway HOME and TMPDIR under .scratch/, and reads the
-# stubs' call log. The stubs share one idea: `security find-identity` lists the identity only after a stub import (or when
-# the case says it is already there).
+# Tests for scripts/local-signing.sh (needs 213, ticket 295). The user's real login keychain is never touched:
+# stubbed cases put stub `security`, `codesign` and `openssl` first on PATH with a throwaway HOME and TMPDIR under
+# .scratch/ and read the stubs' call log (where `security find-identity` lists the identity only after a stub import
+# or when the case says it is already there); the designated-requirement stability case creates and cleans up an
+# isolated temporary keychain under .scratch/.
 # Usage: scripts/test-local-signing.sh [case ...]   (no case: all). Prints `ok <case>` / `FAIL <case>: why`; exit 1 on a FAIL.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)

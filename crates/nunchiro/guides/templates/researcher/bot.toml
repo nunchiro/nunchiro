@@ -8,3 +8,6 @@ seat = "none"
 level = "standard"
 soul = "soul.md"
 reach = { private = false, web = "sealed", hands = false }
+
+[grants]
+native_mcp = "off"

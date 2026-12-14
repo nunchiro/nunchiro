@@ -6,6 +6,7 @@ import type { T } from '../i18n';
 import { useTeam } from '../lead/lead';
 import type { TemplateGroup, TemplateInfo } from '../types';
 import { InstallSheet } from './InstallSheet';
+import { bundledAvatarFor } from './s01Avatars';
 import './bots.css';
 import './templates.css';
 
@@ -129,6 +130,12 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
                   return (
                     <div key={tpl.key} className="tpl-card" data-template-card={tpl.key}>
                       <div className="tpl-card-head">
+                        {(() => {
+                          const avatar = bundledAvatarFor(tpl.key);
+                          return avatar ? (
+                            <img className="tpl-card-avatar" src={avatar.src} alt={tpl.name} width={36} height={36} />
+                          ) : null;
+                        })()}
                         <b>{tpl.name}</b>
                         <span className="tpl-badge">{t(`templates.group.${tpl.group}`)}</span>
                       </div>

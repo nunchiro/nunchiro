@@ -27,6 +27,7 @@ mod cli_install; // ticket 262
 mod crash; // a panic or a window crash leaves a report in logs/
 #[cfg(all(debug_assertions, dev))]
 mod dev_load; // ticket 172
+mod drop_image;
 mod fonts; // v1a-67
 mod gate_shot; // ticket 464 follow-up: a gate run's page picture
 mod idle_park; // idle CPU: the caret stops while nobody types
@@ -1196,6 +1197,15 @@ fn click_script(session: &str) -> Option<String> {
         .then(|| format!("window.__NUNCHIRO_FOCUS__ = {{ id: {id}, at: Date.now() }}; window.dispatchEvent(new CustomEvent('nunchiro:notify.click', {{ detail: {{ item: {id} }} }}));"))
 }
 
+#[tauri::command]
+fn read_dropped_image<R: tauri::Runtime>(
+    w: tauri::Webview<R>,
+    path: String,
+) -> Result<Vec<u8>, String> {
+    cli_install::main_only(&w)?;
+    drop_image::read(Path::new(&path))
+}
+
 /// Ticket 549: the page's first snapshot has drawn. `scripts/measure/startup.py` times launch to this stderr line.
 #[tauri::command]
 fn startup_drawn<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<(), String> {
@@ -1690,8 +1700,13 @@ fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 let _ = page.eval("window.dispatchEvent(new Event('nunchiro:idle-unpark'))");
             }
         }
-        tauri::WindowEvent::DragDrop(_) => {
+        tauri::WindowEvent::DragDrop(ev) => {
             let _ = idle_park::unpark();
+            if window.label() == "main"
+                && let tauri::DragDropEvent::Drop { paths, .. } = ev
+            {
+                drop_image::record(paths);
+            }
         }
         tauri::WindowEvent::Destroyed => {
             let _ = idle_park::unpark();
@@ -1792,7 +1807,8 @@ fn main() {
     // to activate at all.
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!gate_run());
-    let app = builder
+    #[allow(unused_mut)]
+    let mut app = builder
         // Ticket 307: its page script runs in every webview and takes `target=_blank` clicks for itself; in the browser view
         // that IPC is refused, so the click did nothing and WebKit never asked `browser::popup`. The window's own links do not use it.
         .plugin(
@@ -1886,6 +1902,7 @@ fn main() {
             window_chrome::window_buttons,      // v25f-title-hidden
             window_chrome::reduce_transparency, // macOS Reduce Transparency accessibility bridge
             startup_drawn,                      // ticket 549
+            read_dropped_image,
             idle_park::park_focus,
             tray_watch::core_changed
         ])
@@ -1956,13 +1973,9 @@ fn main() {
     // before the event loop runs: tao applies it at launch, before its own `activateIgnoringOtherApps`, which a
     // non-activating policy turns into nothing. The window still draws for the page's picture (gate_shot.rs).
     #[cfg(target_os = "macos")]
-    let app = {
-        let mut app = app;
-        if let Some(policy) = gate_activation_policy(gate_run()) {
-            app.set_activation_policy(policy);
-        }
-        app
-    };
+    if let Some(policy) = gate_activation_policy(gate_run()) {
+        app.set_activation_policy(policy);
+    }
     app.run(|app, event| match event {
         // The last window closing is not a quit: the menu bar icon and the agents stay.
         tauri::RunEvent::ExitRequested {

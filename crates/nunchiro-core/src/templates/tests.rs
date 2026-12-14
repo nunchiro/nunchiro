@@ -620,3 +620,321 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
     assert!(Team::open(&home).list().unwrap().is_empty());
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn all_shipped_templates_declare_typed_grants_and_bundled_portraits() {
+    let keys = catalog::keys();
+    assert_eq!(keys.len(), 8);
+    for key in keys {
+        let bundle = catalog::get(key).expect("catalog bundle");
+        let manifest_text = std::str::from_utf8(bundle.files.get("bot.toml").unwrap()).unwrap();
+        assert!(
+            manifest_text.contains("[grants]"),
+            "{key} bot.toml must declare explicit typed [grants]"
+        );
+        assert!(
+            !manifest_text.contains("bridges"),
+            "{key} bot.toml must not use free-text bridges"
+        );
+        let checked = check_bundle(&bundle, ReachCeiling::home(), true).expect("valid template");
+        assert!(
+            !checked.manifest.grants.is_empty(),
+            "{key} grants table must be populated"
+        );
+        let png = crate::team::face_presets::bundled_png(key)
+            .unwrap_or_else(|| panic!("missing bundled portrait for {key}"));
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png.len() <= crate::team::face::MAX_OUTPUT_BYTES);
+    }
+}
+
+#[test]
+fn installing_shipped_template_commits_bundled_portrait_sidecar() {
+    let home = scratch_dir("bundled-face");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(&mut sessions, Some("pr-watcher".into()), None, None, None).unwrap();
+    let applied = apply_card(&mut sessions, &staged.item_id, Some(&["bot".into()])).unwrap();
+    let bot_id = applied.bot_id.expect("installed bot id");
+    let sidecar = crate::team::face::read(&home, &bot_id).expect("bundled face sidecar");
+    let crate::team::face::FaceSidecar::Image { sha256, source, .. } = sidecar else {
+        panic!("expected image sidecar, got {sidecar:?}");
+    };
+    assert_eq!(source, crate::team::face::FaceSource::Generated);
+    let png = crate::team::face::read_png_checked(&home, &bot_id, &sha256[..16])
+        .expect("readable bundled png");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn morning_chief_install_retires_seeded_morning_brief_and_keeps_evening_brief() {
+    let home = scratch_dir("morning-dedupe");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let team = Team::open(&home);
+    let home_dir = team.home();
+    fs::create_dir_all(&home_dir).unwrap();
+    let chief = team
+        .make(
+            crate::team::Teammate {
+                id: String::new(),
+                name: "Chief".into(),
+                job: "Home chief".into(),
+                kind: crate::api::AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: None,
+                lead: true,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+            None,
+            Some("chief".into()),
+        )
+        .unwrap();
+    let _ = chief;
+    crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
+    let seeded = sessions.schedules.list().unwrap();
+    assert_eq!(seeded.len(), 2);
+    assert!(seeded.iter().any(|e| e.at == "08:30"));
+    assert!(seeded.iter().any(|e| e.at == "18:00"));
+
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    apply_card(
+        &mut sessions,
+        &staged.item_id,
+        Some(&["bot".into(), "routine:0".into(), "skill:brief-style".into()]),
+    )
+    .unwrap();
+
+    let after = sessions.schedules.list().unwrap();
+    assert!(
+        !after.iter().any(|e| e.at == "08:30"),
+        "seeded 08:30 morning brief must be retired: {after:?}"
+    );
+    assert!(
+        after.iter().any(|e| e.at == "07:30"),
+        "morning-chief 07:30 routine must be present: {after:?}"
+    );
+    assert!(
+        after.iter().any(|e| e.at == "18:00"),
+        "seeded 18:00 evening brief must remain: {after:?}"
+    );
+    assert_eq!(after.len(), 2);
+
+    // Re-running seed_presets never brings back the retired 08:30 brief.
+    crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
+    let rechecked = sessions.schedules.list().unwrap();
+    assert_eq!(rechecked.len(), 2);
+    assert!(!rechecked.iter().any(|e| e.at == "08:30"));
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn morning_chief_mid_apply_rollback_restores_seeded_morning_brief() {
+    let home = scratch_dir("morning-rollback");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let team = Team::open(&home);
+    let home_dir = team.home();
+    fs::create_dir_all(&home_dir).unwrap();
+    team.make(
+        crate::team::Teammate {
+            id: String::new(),
+            name: "Chief".into(),
+            job: "Home chief".into(),
+            kind: crate::api::AgentKind::Claude,
+            model: None,
+            effort: None,
+            project: None,
+            lead: true,
+            level: None,
+            level_max: None,
+            next_level: None,
+            agent: None,
+        },
+        None,
+        Some("chief".into()),
+    )
+    .unwrap();
+    crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
+    assert_eq!(sessions.schedules.list().unwrap().len(), 2);
+
+    let bundle = catalog::get("morning-chief").unwrap();
+    let checked = check_bundle(&bundle, ReachCeiling::home(), true).unwrap();
+    let chosen = ["bot", "routine:0", "skill:brief-style"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let mut known = sessions.known_projects();
+    let canon_home = fs::canonicalize(&home_dir).unwrap_or_else(|_| home_dir.clone());
+    known.insert(home_dir.to_string_lossy().into_owned());
+    known.insert(canon_home.to_string_lossy().into_owned());
+    let err = super::apply::exercise_mid_apply_rollback(
+        &mut sessions,
+        &canon_home,
+        &checked,
+        &chosen,
+        &known,
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert!(err.contains("simulated"), "unexpected error: {err}");
+
+    let restored = sessions.schedules.list().unwrap();
+    assert_eq!(restored.len(), 2);
+    assert!(restored.iter().any(|e| e.at == "08:30"));
+    assert!(restored.iter().any(|e| e.at == "18:00"));
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn fresh_home_morning_chief_install_still_seeds_evening_brief_and_skips_morning() {
+    let home = scratch_dir("fresh-morning-chief");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let team = Team::open(&home);
+    let home_dir = team.home();
+    fs::create_dir_all(&home_dir).unwrap();
+
+    // No Chief yet: install morning-chief first on a fresh home.
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    apply_card(
+        &mut sessions,
+        &staged.item_id,
+        Some(&["bot".into(), "routine:0".into(), "skill:brief-style".into()]),
+    )
+    .unwrap();
+
+    // Later, the Home Chief is seated and seed_presets runs.
+    team.make(
+        crate::team::Teammate {
+            id: String::new(),
+            name: "Chief".into(),
+            job: "Home chief".into(),
+            kind: crate::api::AgentKind::Claude,
+            model: None,
+            effort: None,
+            project: None,
+            lead: true,
+            level: None,
+            level_max: None,
+            next_level: None,
+            agent: None,
+        },
+        None,
+        Some("chief".into()),
+    )
+    .unwrap();
+    crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
+
+    let after = sessions.schedules.list().unwrap();
+    assert!(
+        after.iter().any(|e| e.at == "07:30"),
+        "morning-chief 07:30 routine must be present: {after:?}"
+    );
+    assert!(
+        after.iter().any(|e| e.at == "18:00"),
+        "seeded 18:00 evening brief must still be seeded on a fresh home: {after:?}"
+    );
+    assert!(
+        !after.iter().any(|e| e.at == "08:30"),
+        "seeded 08:30 morning brief must be skipped when morning-chief is already installed: {after:?}"
+    );
+    assert_eq!(after.len(), 2);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn owner_enabled_morning_brief_is_not_deleted_when_morning_chief_installs_paused() {
+    let home = scratch_dir("owner-enabled-morning");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let team = Team::open(&home);
+    let home_dir = team.home();
+    fs::create_dir_all(&home_dir).unwrap();
+    team.make(
+        crate::team::Teammate {
+            id: String::new(),
+            name: "Chief".into(),
+            job: "Home chief".into(),
+            kind: crate::api::AgentKind::Claude,
+            model: None,
+            effort: None,
+            project: None,
+            lead: true,
+            level: None,
+            level_max: None,
+            next_level: None,
+            agent: None,
+        },
+        None,
+        Some("chief".into()),
+    )
+    .unwrap();
+    crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
+    let morning_id = sessions
+        .schedules
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.at == "08:30")
+        .expect("seeded 08:30 brief")
+        .id;
+    sessions
+        .schedules
+        .pause(&morning_id, false, 0, &|_| 0)
+        .unwrap();
+
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    apply_card(
+        &mut sessions,
+        &staged.item_id,
+        Some(&["bot".into(), "routine:0".into(), "skill:brief-style".into()]),
+    )
+    .unwrap();
+
+    let after = sessions.schedules.list().unwrap();
+    let morning = after
+        .iter()
+        .find(|e| e.at == "08:30")
+        .expect("owner-enabled 08:30 brief must be preserved");
+    assert!(
+        !morning.paused,
+        "owner-enabled 08:30 brief must stay enabled"
+    );
+    let chief_routine = after
+        .iter()
+        .find(|e| e.at == "07:30")
+        .expect("morning-chief 07:30 routine must be present");
+    assert!(
+        chief_routine.paused,
+        "morning-chief 07:30 routine installs paused"
+    );
+    let evening = after
+        .iter()
+        .find(|e| e.at == "18:00")
+        .expect("seeded 18:00 evening brief must remain");
+    assert!(evening.paused, "seeded 18:00 evening brief stays paused");
+    assert_eq!(after.len(), 3);
+    let _ = fs::remove_dir_all(&home);
+}

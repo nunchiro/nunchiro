@@ -20,3 +20,6 @@ name = "pr-changes-requested"
 on = "github"
 event = "changes_requested"
 task = "Read the review feedback on this pull request, list each requested change, and prepare targeted edits."
+
+[grants]
+native_mcp = "off"

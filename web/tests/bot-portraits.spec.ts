@@ -199,3 +199,99 @@ test('bot_portrait_offer_card: preview renders via WS data URI and Use portrait 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio supports agent choice, drag-and-drop, and S01 preset commit', async ({ app, core }) => {
+  const prompts: { id: string; text: string }[] = [];
+  app.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      try {
+        const msg = JSON.parse(String(payload)) as { request?: { op?: string; id?: string; text?: string } };
+        if (msg.request?.op === 'agent_prompt' && msg.request.id && msg.request.text) {
+          prompts.push({ id: msg.request.id, text: msg.request.text });
+        }
+      } catch {}
+    });
+  });
+  await office(app, core);
+  await openBots(app);
+
+  // Gallery cards display bundled S01 pixel-art avatars for shipped templates.
+  await app.locator('[data-bots-templates]').click();
+  const gallery = app.locator('[data-templates-gallery]');
+  await expect(gallery).toBeVisible();
+  const galleryAvatar = gallery.locator('[data-template-card="bot-designer"] img.tpl-card-avatar');
+  await expect(galleryAvatar).toBeVisible();
+  await expect
+    .poll(() =>
+      galleryAvatar.evaluate((el) => {
+        const i = el as HTMLImageElement;
+        return { complete: i.complete, width: i.naturalWidth, height: i.naturalHeight };
+      }),
+    )
+    .toEqual({ complete: true, width: 256, height: 256 });
+  await gallery.locator('.tpl-head .nb-btn').click();
+  await expect(gallery).toHaveCount(0);
+
+  // Open Ori's bot page and launch Portrait Studio.
+  await app.locator('[data-bots] [data-bot="bot-ori"]').click();
+  const page = app.locator('[data-bot-page="bot-ori"]');
+  await expect(page).toBeVisible();
+  await page.locator('[data-bot-face-create]').click();
+  const studio = page.locator('[data-bot-face-studio]');
+  await expect(studio).toBeVisible();
+
+  // User explicitly chooses a connected agent; prompt reflects Sunlit PixelBot style + team anti-duplicate roster.
+  await expect(studio.locator('[data-face-agent-opt="claude"]')).toBeVisible();
+  await studio.locator('[data-face-agent-opt="claude"]').click();
+  await expect(studio.locator('[data-face-agent-opt="claude"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(studio.locator('[data-face-start-agent]')).toContainText('Claude Code');
+  await studio.locator('.face-prompt-fold summary').click();
+  const promptText = await studio.locator('[data-face-prompt-text]').textContent();
+  expect(promptText).toContain('Ori');
+  expect(promptText).toContain('Dalsu');
+  expect(promptText).toContain('Sunlit PixelBot');
+  expect(promptText).not.toContain('Ghibli');
+  expect(promptText).toContain('32x32');
+  expect(promptText).toContain('nunchiro bot face propose');
+  await expect(studio.locator('[data-face-finder-pick]')).toBeVisible();
+
+  // Drag-and-drop PNG onto the dropzone commits a 256x256 portrait sidecar.
+  const dropPng = makeLargePng(64, 64);
+  const b64 = dropPng.toString('base64');
+  await studio.locator('[data-bot-face-dropzone]').evaluate((el, encoded) => {
+    const raw = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const file = new File([raw], 'dropped.png', { type: 'image/png' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    el.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, b64);
+  const img = page.locator('.bot-face-ctl .face img.f-img');
+  await expectRenderedDataPng(img);
+  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(true);
+
+  // Reset face, then apply a bundled S01 preset with 1 click.
+  await page.locator('[data-bot-face-reset]').click();
+  await expect(img).toHaveCount(0);
+  await studio.locator('[data-s01-preset="bot-designer"]').click();
+  await expectRenderedDataPng(img);
+  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(true);
+
+  // Clicking "Create with Claude Code" starts a session, queues the portrait prompt via agent_prompt, and opens it cleanly.
+  const beforeIds = new Set((core.cli('session', 'list') as { sessions: { id: string }[] }).sessions.map((s) => s.id));
+  await studio.locator('[data-face-start-agent]').click();
+  await expect(studio).toHaveCount(0);
+  let startedId = '';
+  await expect
+    .poll(() => {
+      const sessions = (core.cli('session', 'list') as { sessions: { id: string; kind: string }[] }).sessions;
+      const added = sessions.find((s) => !beforeIds.has(s.id) && s.kind === 'claude');
+      startedId = added?.id ?? '';
+      return startedId;
+    })
+    .not.toBe('');
+  await expect
+    .poll(() => prompts.find((p) => p.id === startedId)?.text ?? '')
+    .toContain('Sunlit PixelBot');
+  expect(prompts.find((p) => p.id === startedId)?.text).toContain('nunchiro bot face propose');
+});

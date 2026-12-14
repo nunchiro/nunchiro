@@ -3239,7 +3239,7 @@ fn verbs_strip_raw_png_b64_even_on_error_screenshot_requires_lease_and_step_sets
 
 #[test]
 fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutating_verbs() {
-    let home = TempHome::new("mf2-outbox-vs-hands");
+    let home = TempHome::new("outbox-vs-hands");
     AllowlistStore::with_lock(&home.0, |s| {
         s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
     })
@@ -3328,7 +3328,7 @@ fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutat
 
 #[test]
 fn kill_switch_abort_sigterm_clears_availability_and_new_helper_pid_clears_stale_exit_pending() {
-    let home = TempHome::new("s2-sigterm-and-new-pid");
+    let home = TempHome::new("sigterm-and-new-pid");
     let b = broker::for_home(&home.0);
     let mut child_a = std::process::Command::new("sleep")
         .arg("30")
@@ -3374,7 +3374,7 @@ fn kill_switch_abort_sigterm_clears_availability_and_new_helper_pid_clears_stale
 
 #[test]
 fn multi_lease_expiry_and_session_close_evict_only_expired_bundle_and_denied_lease_disarms() {
-    let home = TempHome::new("s1-s3-bundle-evict");
+    let home = TempHome::new("bundle-evict");
     allow_apps(&home.0);
     let mut core = Sessions::open(&home.0).unwrap();
     let b = broker::for_home(&home.0);
@@ -3521,18 +3521,19 @@ fn multi_lease_expiry_and_session_close_evict_only_expired_bundle_and_denied_lea
 
 #[test]
 fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_ring_png_id() {
-    let home = TempHome::new("nit2-op20-witness");
+    let home = TempHome::new("op20-witness");
     allow_apps(&home.0);
     let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
-    let agent = agent_caller("sess-nits", true);
+    let agent = agent_caller("sess-witness", true);
+    let unleased = agent_caller("sess-unleased", true);
     let bridge = LiveQueueBridge {
         sessions,
-        caller_key: "sess-nits".into(),
+        caller_key: "sess-witness".into(),
     };
     let now = crate::queue::now_ms();
     let leases = lease::for_home(&home.0);
     leases
-        .grant("sess-nits", "com.apple.TextEdit", "APPLE", now)
+        .grant("sess-witness", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
     let sha = valid_1px_png_sha();
     hands::witness::store_png_b64(
@@ -3548,6 +3549,29 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     )
     .unwrap();
     assert!(hands::witness::latest(&home.0, now).is_some());
+
+    // 0. An unleased session passing an empty target must NOT blank another session's pane preview.
+    let empty_shot = hands::handle_request(
+        &home.0,
+        &unleased,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Screenshot {
+                window: "Draft".into(),
+            },
+        },
+        &bridge,
+    )
+    .unwrap();
+    assert!(matches!(
+        empty_shot,
+        HandsReply::VerbResult { ref data, .. } if data["reason"] == json!("pixel_witness_unavailable")
+    ));
+    assert!(
+        hands::witness::latest(&home.0, crate::queue::now_ms()).is_some(),
+        "empty-target screenshot from an unleased session must not clear active WitnessStore.latest"
+    );
 
     // 1. Screenshot returning pixel_witness_unavailable (helper offline) clears WitnessStore.latest!
     let shot = hands::handle_request(
@@ -3577,7 +3601,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     for _ in 0..(lease::LEASE_OPS - 1) {
         leases
             .consume_op(
-                "sess-nits",
+                "sess-witness",
                 "com.apple.TextEdit",
                 "APPLE",
                 crate::queue::now_ms(),

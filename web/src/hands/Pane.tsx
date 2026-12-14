@@ -277,8 +277,10 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
       await sendHands(core, 'hands_witness_pick', { bundle_id: bundleId });
       await refresh();
     } catch (e) {
-      setError(rawError(e));
       await refresh();
+      if (mounted.current) {
+        setError(rawError(e));
+      }
     } finally {
       if (mounted.current) {
         setPickingBundle(null);

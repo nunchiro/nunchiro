@@ -610,13 +610,13 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
     let card_1 = {
         let mut reg = sessions.lock().unwrap();
         let card = crate::hands::step::build_lease_card(
-            "sess-mf1",
+            "sess-unarmed-rearm",
             "com.apple.TextEdit",
             "APPLE",
             None,
             None,
         );
-        reg.queue.ask_owner("sess-mf1", card).unwrap()
+        reg.queue.ask_owner("sess-unarmed-rearm", card).unwrap()
     };
     let broker = crate::hands::broker::for_home(&home);
     let home_h = home.clone();
@@ -688,7 +688,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             ..Default::default()
         };
         let card = crate::hands::step::build_step_card(
-            "sess-mf1",
+            "sess-unarmed-rearm",
             "com.apple.TextEdit",
             "APPLE",
             Some("snap-1".into()),
@@ -697,7 +697,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             "a".repeat(64),
             None,
         );
-        reg.queue.ask_owner("sess-mf1", card).unwrap()
+        reg.queue.ask_owner("sess-unarmed-rearm", card).unwrap()
     };
 
     // Expire the active lease naturally and trigger disarm_if_idle.

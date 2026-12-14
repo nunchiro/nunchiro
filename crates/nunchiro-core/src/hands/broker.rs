@@ -354,7 +354,7 @@ impl Broker {
             let rc = unsafe { libc::kill(proc.pid, libc::SIGTERM) };
             if rc == 0 {
                 let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if s.helper_proc.is_none() {
+                if s.helper_proc.is_none() || s.helper_proc == Some(proc) {
                     s.polled = None;
                     s.helper_proc = None;
                 }

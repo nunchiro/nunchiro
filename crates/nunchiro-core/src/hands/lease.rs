@@ -236,12 +236,6 @@ impl LeaseManager {
             .any(|l| l.is_live(now_mono, now_ms) && l.bundle_id.eq_ignore_ascii_case(needle))
     }
 
-    /// Consumes and returns whether a prior staleness sweep transitioned leases from non-empty to empty.
-    pub fn take_expired_to_empty(&self) -> bool {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut s.expired_to_empty)
-    }
-
     /// Sweeps expired leases at `now_ms` and returns `(expired_to_empty, expired_bundles)` where
     /// `expired_bundles` lists every bundle that no longer has any active lease across all sessions.
     pub fn take_expiry_events(&self, now_ms: u64) -> (bool, Vec<String>) {

@@ -418,8 +418,7 @@ fn record_verb_outcome(
     });
 }
 
-fn screenshot_handoff(home: &Path, window: &str, detail: &str) -> HandsReply {
-    witness::clear_latest(home);
+fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
     HandsReply::VerbResult {
         verb: "screenshot".to_string(),
         data: json!({
@@ -453,7 +452,6 @@ fn handle_screenshot(
 ) -> Result<HandsReply, String> {
     let Some(t) = target.filter(|s| !s.trim().is_empty()) else {
         return Ok(screenshot_handoff(
-            home,
             window,
             "target bundle_id required for pixel witness screenshot",
         ));
@@ -480,8 +478,8 @@ fn handle_screenshot(
     }
     if !broker::for_home(home).status().available {
         drop(permit);
+        witness::clear_latest(home);
         return Ok(screenshot_handoff(
-            home,
             window,
             "Nunchiro Hands helper is offline; pixel witness unavailable",
         ));
@@ -507,7 +505,10 @@ fn handle_screenshot(
         Err(e) if e == broker::MAY_HAVE_RUN || e.starts_with(broker::KILL_SWITCH_MAY_HAVE_RUN) => {
             return Err(e);
         }
-        Err(e) => return Ok(screenshot_handoff(home, window, &e)),
+        Err(e) => {
+            witness::clear_latest(home);
+            return Ok(screenshot_handoff(window, &e));
+        }
     };
     // Witness integrity rule: missing/cancelled/expired pixel witness MUST become Handoff,
     // never silently substituted with an AX outline.
@@ -528,8 +529,8 @@ fn handle_screenshot(
     }
     let now_ms = crate::queue::now_ms();
     let Some((sha, _)) = ingest_witness_png(home, &verified_bundle, &mut data, None, now_ms) else {
+        witness::clear_latest(home);
         return Ok(screenshot_handoff(
-            home,
             window,
             "required pixel witness PNG was missing or invalid; AX outline never substitutes for pixel witness",
         ));

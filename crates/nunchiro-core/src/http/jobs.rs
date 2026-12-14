@@ -54,6 +54,14 @@ impl Jobs {
         id: u64,
         job: impl FnOnce() -> Response + Send + 'static,
     ) -> Option<serde_json::Value> {
+        self.spawn_result(id, job)
+    }
+    /// `None` when `job` started; its serialized `Result<T, String>` reply comes from `ready`.
+    pub(super) fn spawn_result<T: serde::Serialize>(
+        &mut self,
+        id: u64,
+        job: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Option<serde_json::Value> {
         if self.open >= self.cap {
             let response: Response = Err("too many requests in flight; try again".into());
             return Some(serde_json::json!({"id":id,"response":response}));

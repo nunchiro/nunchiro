@@ -943,11 +943,12 @@ fn handle_kill_switch(
         check_owner_not_under_holder(caller)?;
     }
     let from_helper = caller.peer_sig_ok;
-    // Preempt helper jobs + SIGTERM FIRST before acquiring the Sessions registry lock.
-    let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
+    // Revoke leases and disarm kill-switch, then preempt helper jobs + SIGTERM FIRST before
+    // acquiring the Sessions registry lock.
     let leases = lease::for_home(home);
     let leases_ended = leases.revoke(None).len() as u32;
     leases.disarm_kill_switch();
+    let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);
     witness::clear_all(home);
     let step_log = log::for_home(home);

@@ -19,6 +19,8 @@ struct CoreClient {
 
     /// Maximum serialized request frame size (strictly below core's 512 KiB FRAME_BYTES).
     static let maxFrameBytes = 480 * 1024
+    /// Hands wire protocol version spoken by this helper (v2 = witnessed precheck + window subtree hash).
+    static let handsProtocolVersion: Int = 2
 
     private static let solLocal: Int32 = 0
     private static let localPeerToken: Int32 = 0x006

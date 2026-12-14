@@ -296,6 +296,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^no such picture$/, 'step.err.noPicture'],
   [/^this card's No takes no words: press its No, then tell the bot in its chat$/, 'step.err.noText'],
   [/^step_stale: /, 'step.err.stale'],
+  [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
+  [/^hands_app_denied: /, 'step.err.handsAppDenied'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).
   ...GROUP_ROWS,
 ];

@@ -411,6 +411,9 @@ impl hands::OutboxBridge for NoopOutbox {
     fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
         Ok("c1".into())
     }
+    fn ask_hands_card(&self, _ask: nunchiro_core::queue::OwnerAsk) -> Result<String, String> {
+        Ok("hcard-1".into())
+    }
 }
 
 #[test]
@@ -433,6 +436,7 @@ fn core_under_holder_refuses_helper_next_and_helper_done() {
         HandsReq::HelperNext {
             helper_version: Some("0.1.0".into()),
             granted_apps: vec![],
+            protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
         },
         &NoopOutbox,
     )
@@ -1463,6 +1467,7 @@ fn real_unix_socket_routes_hands_requests_and_enforces_peer_signature_and_token_
         HandsReq::HelperNext {
             helper_version: Some("0.1.0".into()),
             granted_apps: vec![],
+            protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
         },
     )
     .unwrap_err();
@@ -2258,6 +2263,9 @@ fn bridge_stage_reuse_accepts_same_binding_and_refuses_mismatched_binding() {
             _args_hash: &str,
         ) -> Result<String, String> {
             Ok(self.reused_card.clone())
+        }
+        fn ask_hands_card(&self, _ask: nunchiro_core::queue::OwnerAsk) -> Result<String, String> {
+            Ok("hcard-reuse".into())
         }
     }
 

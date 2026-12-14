@@ -492,6 +492,7 @@ fn an_owner_card_says_what_its_seat_read_outside() {
         space: seat.id.clone(),
         host: "example.com".into(),
         note: None,
+        hands: None,
     };
     core.queue.ask_owner(&seat.id, lease).unwrap();
     let read = |core: &Sessions| match core.snapshot(&crate::queue::view::Device::MAC) {
@@ -520,6 +521,7 @@ fn a_seat_with_a_step_card_waits_for_the_owner() {
         space: seat.id.clone(),
         host: "example.com".into(),
         note: None,
+        hands: None,
     };
     let id = core.queue.ask_owner(&seat.id, lease).unwrap();
     assert!(
@@ -566,6 +568,7 @@ fn a_closed_seat_s_step_pictures_go() {
         shot: sha.clone(),
         state: "cd".repeat(32),
         note: None,
+        hands: None,
     };
     core.queue.ask_owner(&seat.id, step).unwrap();
     crate::sessions::close::close_queue(&mut core.queue, &seat.id, false);

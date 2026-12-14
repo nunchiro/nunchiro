@@ -281,6 +281,10 @@ impl AllowlistStore {
         }
         Self::write_entries(&self.path, &next)?;
         self.entries = next;
+        if let Some(home) = self.path.parent() {
+            super::lease::for_home(home).revoke_bundle(target);
+            super::step::revoke_bundle(home, target);
+        }
         Ok(true)
     }
 

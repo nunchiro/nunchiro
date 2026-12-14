@@ -246,6 +246,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 "op": "hands_next",
                 "helper_version": currentVersion(),
                 "granted_apps": currentGrantedCapabilities(),
+                "protocol_version": CoreClient.handsProtocolVersion,
             ]
             do {
                 let reply = try client.send(request: pollReq, timeoutSeconds: 15)

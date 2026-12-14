@@ -284,18 +284,22 @@ pub enum OwnerAsk {
         state: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hands: Option<crate::hands::step::HandsStepWitness>,
     },
-    /// A Lease (`browser::step`): non-commit acting on `host` of the seat's bound profile, for at most 30 minutes and
-    /// 20 actions; the card says the core's own sentence (`step::lease_sentence`). `note` is the agent's line.
+    /// A Lease (`browser::step` or `hands::lease`): non-commit acting on `host` (or a Mac app when `hands` is set);
+    /// the card says the core's own sentence. `note` is the agent's line.
     Lease {
         space: String,
         host: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hands: Option<crate::hands::step::HandsLeaseTarget>,
     },
-    /// The owner's hand is on the real page (`reason` pay: a control that can move money). No yes exists for it on any
-    /// surface; the card is a row the owner closes. `link` is the page's https address only (no query, no fragment),
-    /// and only when its host is on the bound profile's list, for a paired phone to open in its own browser.
+    /// The owner's hand is on the real page or Mac app (`reason` pay: a control that can move money). No yes exists
+    /// for it on any surface; the card is a row the owner closes. `link` is the page's https address only (no query,
+    /// no fragment), and only when its host is on the bound profile's list, for a paired phone to open in its browser.
     Handoff {
         space: String,
         reason: crate::browser::step::HandoffReason,
@@ -303,6 +307,8 @@ pub enum OwnerAsk {
         host: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hands: Option<crate::hands::step::HandsLeaseTarget>,
     },
     /// A session proposes a machine policy change (`nunchiro machines propose`).
     /// Nothing is written until the owner approves this card; the reason is shown apart.
@@ -517,16 +523,24 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             }
         }
         // The core's words only: other agents read this text, so the page's label stays in the card's evidence.
-        OwnerAsk::Step { verb, .. } => format!(
-            "let the bot {} on this page",
-            crate::browser::step::verb_words(verb)
-        ),
-        OwnerAsk::Lease { host, .. } => {
-            format!("let the bot {}", crate::browser::step::lease_sentence(host))
-        }
-        OwnerAsk::Handoff { host, .. } => {
-            format!("pay by hand on {host}: the bot reached a payment and pressed nothing")
-        }
+        OwnerAsk::Step { verb, hands, .. } => match hands {
+            Some(h) => crate::hands::step::step_text(h),
+            None => format!(
+                "let the bot {} on this page",
+                crate::browser::step::verb_words(verb)
+            ),
+        },
+        OwnerAsk::Lease { host, hands, .. } => match hands {
+            Some(h) => format!("let the bot {}", crate::hands::lease::lease_sentence(h)),
+            None => format!("let the bot {}", crate::browser::step::lease_sentence(host)),
+        },
+        OwnerAsk::Handoff { host, hands, .. } => match hands {
+            Some(h) => format!(
+                "pay by hand in {}: the bot reached a payment control and pressed nothing",
+                h.display_name()
+            ),
+            None => format!("pay by hand on {host}: the bot reached a payment and pressed nothing"),
+        },
         OwnerAsk::MachinePolicy { from, summary, .. } => {
             format!("{from} proposes a machine policy change: {summary}")
         }
@@ -682,9 +696,32 @@ fn same_install_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
 /// One Step, Lease, pay, or machine-policy card per subject: a newer one replaces it.
 fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     match (a, b) {
-        (OwnerAsk::Step { space, .. }, OwnerAsk::Step { space: s, .. })
-        | (OwnerAsk::Lease { space, .. }, OwnerAsk::Lease { space: s, .. })
-        | (OwnerAsk::Handoff { space, .. }, OwnerAsk::Handoff { space: s, .. }) => space == s,
+        (
+            OwnerAsk::Step { space, hands, .. },
+            OwnerAsk::Step {
+                space: s, hands: h, ..
+            },
+        ) => {
+            space == s
+                && hands.as_ref().map(|x| x.bundle_id.to_ascii_lowercase())
+                    == h.as_ref().map(|x| x.bundle_id.to_ascii_lowercase())
+        }
+        (
+            OwnerAsk::Lease { space, hands, .. },
+            OwnerAsk::Lease {
+                space: s, hands: h, ..
+            },
+        )
+        | (
+            OwnerAsk::Handoff { space, hands, .. },
+            OwnerAsk::Handoff {
+                space: s, hands: h, ..
+            },
+        ) => {
+            space == s
+                && hands.as_ref().map(|x| x.bundle_id.to_ascii_lowercase())
+                    == h.as_ref().map(|x| x.bundle_id.to_ascii_lowercase())
+        }
         (
             OwnerAsk::MachinePolicy { target, place, .. },
             OwnerAsk::MachinePolicy {

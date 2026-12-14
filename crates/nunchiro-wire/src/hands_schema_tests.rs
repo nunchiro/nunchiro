@@ -24,10 +24,12 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReq::HelperNext {
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["com.apple.Notes".into()],
+                protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
             },
             HandsReqMirror::HelperNext {
                 helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["com.apple.Notes".into()],
+                protocol_version: Some(super::HANDS_PROTOCOL_VERSION),
             },
         ),
         (
@@ -186,6 +188,29 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             },
         ),
         (HandsReq::AppAllowlist, HandsReqMirror::AppAllowlist),
+        (
+            HandsReq::LeaseRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                note: Some("format notes".into()),
+            },
+            HandsReqMirror::LeaseRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                note: Some("format notes".into()),
+            },
+        ),
+        (HandsReq::LeaseList, HandsReqMirror::LeaseList),
+        (
+            HandsReq::LeaseRevoke {
+                lease_id: Some("hlease-1".into()),
+            },
+            HandsReqMirror::LeaseRevoke {
+                lease_id: Some("hlease-1".into()),
+            },
+        ),
+        (
+            HandsReq::LeaseRevoke { lease_id: None },
+            HandsReqMirror::LeaseRevoke { lease_id: None },
+        ),
     ];
     for (real, mirror) in req_pairs {
         assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
@@ -295,6 +320,26 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             },
             HandsReplyMirror::AppAllowlist {
                 entries: vec![json!({"bundle_id": "com.apple.TextEdit", "team_id": "APPLE"})],
+            },
+        ),
+        (
+            HandsReply::LeaseRequested {
+                card_id: "card-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+                waiting: "OWNER_ASKED: lease card".into(),
+            },
+            HandsReplyMirror::LeaseRequested {
+                card_id: "card-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+                waiting: "OWNER_ASKED: lease card".into(),
+            },
+        ),
+        (
+            HandsReply::LeaseList {
+                leases: vec![json!({"lease_id": "hlease-1", "bundle_id": "com.apple.TextEdit"})],
+            },
+            HandsReplyMirror::LeaseList {
+                leases: vec![json!({"lease_id": "hlease-1", "bundle_id": "com.apple.TextEdit"})],
             },
         ),
     ];

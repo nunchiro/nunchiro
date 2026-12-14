@@ -55,5 +55,7 @@ pub use outward::{
     decide_outward, publishes_in_home,
 };
 pub use step::{
-    STEP_STALE, StepDecision, StepWitnessFacts, decide_step, host_matches_lease, url_query_acts,
+    HandsActionClass, HandsControlFacts, HandsVerbKind, STEP_STALE, StepDecision, StepWitnessFacts,
+    classify_hands_action, decide_hands_step, decide_step, has_commit_signal, has_money_amount,
+    has_pay_signal, host_matches_lease, url_query_acts,
 };

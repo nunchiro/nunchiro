@@ -2,7 +2,7 @@
 // Source: crates/nunchiro-wire/src/hands.rs
 // Regenerate: NUNCHIRO_UPDATE_WIRE_TS=1 cargo test -p nunchiro-wire hands_ts_is_current
 
-export const HANDS_PROTOCOL_VERSION = 1 as const;
+export const HANDS_PROTOCOL_VERSION = 2 as const;
 
 export const HANDS_OPS = [
   'hands_ping',
@@ -27,9 +27,12 @@ export const HANDS_OPS = [
   'hands_app_allow',
   'hands_app_revoke',
   'hands_app_allowlist',
+  'hands_lease_request',
+  'hands_lease_list',
+  'hands_lease_revoke',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist';
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke';
 
 export type HandVerb =
   | { readonly verb: 'apps' }
@@ -52,6 +55,7 @@ export type HandsReq =
       readonly op: 'hands_next';
       readonly helper_version?: string | null;
       readonly granted_apps: readonly string[];
+      readonly protocol_version?: number | null;
     }
   | {
       readonly op: 'hands_done';
@@ -121,7 +125,17 @@ export type HandsReq =
       readonly allow_browser: boolean;
     }
   | { readonly op: 'hands_app_revoke'; readonly bundle_id: string }
-  | { readonly op: 'hands_app_allowlist' };
+  | { readonly op: 'hands_app_allowlist' }
+  | {
+      readonly op: 'hands_lease_request';
+      readonly bundle_id: string;
+      readonly note?: string | null;
+    }
+  | { readonly op: 'hands_lease_list' }
+  | {
+      readonly op: 'hands_lease_revoke';
+      readonly lease_id?: string | null;
+    };
 
 export type KnownHandsReplyType =
   | 'hands_pong'
@@ -134,7 +148,9 @@ export type KnownHandsReplyType =
   | 'hands_bridge_staged'
   | 'hands_shortcut_allowlist'
   | 'hands_verb_result'
-  | 'hands_app_allowlist';
+  | 'hands_app_allowlist'
+  | 'hands_lease_requested'
+  | 'hands_lease_list';
 
 export type KnownHandsReply =
   | {
@@ -189,6 +205,16 @@ export type KnownHandsReply =
   | {
       readonly type: 'hands_app_allowlist';
       readonly entries: readonly unknown[];
+    }
+  | {
+      readonly type: 'hands_lease_requested';
+      readonly card_id: string;
+      readonly bundle_id: string;
+      readonly waiting: string;
+    }
+  | {
+      readonly type: 'hands_lease_list';
+      readonly leases: readonly unknown[];
     };
 
 declare const unknownHandsReplyType: unique symbol;

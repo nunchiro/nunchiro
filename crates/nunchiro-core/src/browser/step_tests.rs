@@ -387,6 +387,7 @@ fn step_card(space: &str) -> OwnerAsk {
         shot: "0".repeat(64),
         state: STATE.into(),
         note: None,
+        hands: None,
     }
 }
 
@@ -401,6 +402,7 @@ fn step_and_lease_cards_expire_as_no_after_30_minutes() {
                 space: "s2".into(),
                 host: "example.com".into(),
                 note: None,
+                hands: None,
             },
         )
         .unwrap();
@@ -464,6 +466,7 @@ fn a_yes_on_a_step_card_approves_its_verb_and_a_pay_handoff_has_no_yes() {
         label: "Buy".into(),
         host: "shop.example.com".into(),
         link: None,
+        hands: None,
     };
     let id = core.queue.ask_owner("s1", pay).unwrap();
     assert_eq!(

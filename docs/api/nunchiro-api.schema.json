@@ -6119,12 +6119,286 @@
       ],
       "type": "object"
     },
+    "HandVerb": {
+      "description": "Closed Layer 2 `AXUIElement` verb set (zero raw coordinates, zero keystroke synthesis,\nzero `CGVirtualDisplay`, zero foreground pointer hijack).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "apps",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "app": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "windows",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "app"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tree": {
+              "default": false,
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "snapshot",
+              "type": "string"
+            },
+            "window": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "window"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verb": {
+              "const": "press",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "set_value",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "option": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "select",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "verb": {
+              "const": "menu",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "down": {
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "scroll",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "down"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "screenshot",
+              "type": "string"
+            },
+            "window": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "window"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "HandoffReason": {
       "description": "Why the owner's hand is on the page.",
       "enum": [
         "pay"
       ],
       "type": "string"
+    },
+    "HandsLeaseTarget": {
+      "description": "Metadata identifying a Mac app on a Hands `Lease` or `Pay` `Handoff` card.",
+      "properties": {
+        "app_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bundle_id",
+        "team_id"
+      ],
+      "type": "object"
+    },
+    "HandsStepWitness": {
+      "description": "Witnessed Mac-app control metadata attached to an `OwnerAsk::Step` card.",
+      "properties": {
+        "app_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "frame_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identifier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshot_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "verb": {
+          "$ref": "#/$defs/HandVerb"
+        },
+        "verb_summary": {
+          "type": "string"
+        },
+        "window_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bundle_id",
+        "team_id",
+        "verb",
+        "verb_summary"
+      ],
+      "type": "object"
     },
     "Hardware": {
       "properties": {
@@ -10266,6 +10540,16 @@
               },
               "type": "array"
             },
+            "hands": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HandsStepWitness"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "label": {
               "type": "string"
             },
@@ -10307,8 +10591,18 @@
           "type": "object"
         },
         {
-          "description": "A Lease (`browser::step`): non-commit acting on `host` of the seat's bound profile, for at most 30 minutes and\n20 actions; the card says the core's own sentence (`step::lease_sentence`). `note` is the agent's line.",
+          "description": "A Lease (`browser::step` or `hands::lease`): non-commit acting on `host` (or a Mac app when `hands` is set);\nthe card says the core's own sentence. `note` is the agent's line.",
           "properties": {
+            "hands": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HandsLeaseTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "host": {
               "type": "string"
             },
@@ -10334,8 +10628,18 @@
           "type": "object"
         },
         {
-          "description": "The owner's hand is on the real page (`reason` pay: a control that can move money). No yes exists for it on any\nsurface; the card is a row the owner closes. `link` is the page's https address only (no query, no fragment),\nand only when its host is on the bound profile's list, for a paired phone to open in its own browser.",
+          "description": "The owner's hand is on the real page or Mac app (`reason` pay: a control that can move money). No yes exists\nfor it on any surface; the card is a row the owner closes. `link` is the page's https address only (no query,\nno fragment), and only when its host is on the bound profile's list, for a paired phone to open in its browser.",
           "properties": {
+            "hands": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HandsLeaseTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "host": {
               "type": "string"
             },

@@ -60,6 +60,9 @@ impl OutboxBridge for NoopOutbox {
     fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
         Err("unused in verb test".into())
     }
+    fn ask_hands_card(&self, _ask: crate::queue::OwnerAsk) -> Result<String, String> {
+        Err("unused in verb test".into())
+    }
 }
 
 fn owner_caller() -> HandsCaller {

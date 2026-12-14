@@ -8,8 +8,58 @@ import Foundation
 private struct ElementWitness: Equatable {
     let role: String
     let title: String
+    let label: String
+    let description: String
     let identifier: String
     let frameHash: String
+    let isDefaultButton: Bool
+
+    func witnessHash(
+        bundleId: String,
+        teamId: String,
+        windowTitle: String,
+        windowStateHash: String = "",
+        optionSpec: String = ""
+    ) -> String {
+        AXEngine.computeElementWitnessHash(
+            bundleId: bundleId,
+            teamId: teamId,
+            windowTitle: windowTitle,
+            role: role,
+            title: title,
+            label: label,
+            description: description,
+            identifier: identifier,
+            frameHash: frameHash,
+            isDefaultButton: isDefaultButton,
+            windowStateHash: windowStateHash,
+            optionSpec: optionSpec
+        )
+    }
+
+    func optionSpecString() -> String {
+        [role, title, label, description, identifier, frameHash, isDefaultButton ? "1" : "0"]
+            .joined(separator: "\u{1f}")
+    }
+}
+
+/// Pure node description used to summarize an enclosing window or sheet subtree.
+struct WindowContextNode {
+    let role: String
+    let subrole: String
+    let title: String
+    let label: String
+    let description: String
+    let identifier: String
+    let value: String?
+    let isSecure: Bool
+}
+
+/// Bounded, redacted summary of an enclosing window or sheet for witness hashing and Pay detection.
+struct WindowContextSummary: Equatable {
+    let fields: [[String: String]]
+    let windowStateHash: String
+    let payContext: Bool
 }
 
 private struct IndexedElement {
@@ -141,9 +191,417 @@ final class AXEngine: @unchecked Sendable {
         }
     }
 
-    // MARK: - Menu Policy (also directly exercised by live Swift self-test)
+    // MARK: - Witness Hashing & Menu Policy (also directly exercised by live Swift self-test)
 
-    /// Validates a menu path against forbidden system menus (Apple menu at depth 0, Services at any depth).
+    /// Deterministic SHA-256 witness digest binding element metadata to its app, live window title,
+    /// enclosing window/sheet field state hash, and optional resolved `Select` child witness.
+    static func computeElementWitnessHash(
+        bundleId: String,
+        teamId: String,
+        windowTitle: String,
+        role: String,
+        title: String,
+        label: String,
+        description: String,
+        identifier: String,
+        frameHash: String,
+        isDefaultButton: Bool,
+        windowStateHash: String = "",
+        optionSpec: String = ""
+    ) -> String {
+        let spec = [
+            "ax-witness-v2",
+            HandsPolicy.asciiLower(bundleId),
+            teamId,
+            windowTitle,
+            role,
+            title,
+            label,
+            description,
+            identifier,
+            frameHash,
+            isDefaultButton ? "1" : "0",
+            windowStateHash,
+            optionSpec,
+        ].joined(separator: "\0")
+        let digest = SHA256.hash(data: Data(spec.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func isDefaultButtonMatch(
+        role: String,
+        isWindowDefault: Bool,
+        isSheetDefault: Bool
+    ) -> Bool {
+        role == "AXDefaultButton" || isWindowDefault || isSheetDefault
+    }
+
+    private static let valueFieldRoles: Set<String> = [
+        "AXTextField",
+        "AXTextArea",
+        "AXComboBox",
+        "AXPopUpButton",
+        "AXCheckBox",
+        "AXRadioButton",
+        "AXSlider",
+        "AXDateField",
+        "AXIncrementor",
+        "AXSearchField",
+    ]
+
+    private static let staticTextRoles: Set<String> = [
+        "AXStaticText",
+        "AXHeading",
+    ]
+
+    private static func sha256Hex(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func cleanDisplayText(_ raw: String, maxLen: Int = 200) -> String {
+        var cleaned = ""
+        cleaned.reserveCapacity(min(raw.count, maxLen))
+        var lastWasSpace = true
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if v == 0x00AD || v == 0x034F || v == 0x061C || v == 0x180E
+                || (0x200B...0x200F).contains(v)
+                || (0x2028...0x202E).contains(v)
+                || (0x2060...0x206F).contains(v)
+                || (0xFE00...0xFE0F).contains(v)
+                || v == 0xFEFF
+                || (0xE0000...0xE007F).contains(v)
+            {
+                continue
+            }
+            if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                if !lastWasSpace {
+                    cleaned.append(" ")
+                    lastWasSpace = true
+                }
+            } else {
+                cleaned.unicodeScalars.append(scalar)
+                lastWasSpace = false
+            }
+            if cleaned.count >= maxLen {
+                break
+            }
+        }
+        return cleaned.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func normalizeForScan(_ raw: String) -> String {
+        var stripped = ""
+        stripped.reserveCapacity(raw.count)
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if v == 0x00AD || v == 0x034F || v == 0x061C || v == 0x180E
+                || (0x200B...0x200F).contains(v)
+                || (0x2028...0x202E).contains(v)
+                || (0x2060...0x206F).contains(v)
+                || (0xFE00...0xFE0F).contains(v)
+                || v == 0xFEFF
+                || (0xE0000...0xE007F).contains(v)
+                || (0x0300...0x036F).contains(v)
+            {
+                continue
+            }
+            if (0xFF01...0xFF5E).contains(v), let ascii = UnicodeScalar(v - 0xFEE0) {
+                stripped.unicodeScalars.append(ascii)
+            } else if v == 0x3000 {
+                stripped.append(" ")
+            } else if v == 0xFFE5 {
+                stripped.append("¥")
+            } else if v == 0xFFE6 {
+                stripped.append("₩")
+            } else if v == 0xFFE1 {
+                stripped.append("£")
+            } else if v == 0xFFE0 {
+                stripped.append("¢")
+            } else {
+                stripped.unicodeScalars.append(scalar)
+            }
+        }
+        return stripped
+            .lowercased()
+            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    static func looksLikeLuhnCardNumber(_ raw: String) -> Bool {
+        let digits = raw.filter { $0.isASCII && $0.isNumber }
+        guard digits.count >= 13 && digits.count <= 19 else { return false }
+        // Only treat values that are predominantly card-number formatting (digits, spaces, dashes).
+        let allowed = raw.allSatisfy { ($0.isASCII && $0.isNumber) || $0 == " " || $0 == "-" }
+        guard allowed else { return false }
+        var sum = 0
+        for (i, ch) in digits.reversed().enumerated() {
+            guard var n = ch.wholeNumberValue else { return false }
+            if i % 2 == 1 {
+                n *= 2
+                if n > 9 { n -= 9 }
+            }
+            sum += n
+        }
+        return sum % 10 == 0
+    }
+
+    static func hasPaymentFieldHint(_ raw: String) -> Bool {
+        let norm = normalizeForScan(raw)
+        if norm.isEmpty { return false }
+        let tokens = [
+            "cc-number", "cc-exp", "cc-csc", "cardnumber", "card_number",
+            "card number", "securitycode", "security_code", "security code",
+            "cvv", "cvc", "iban", "credit card", "debit card", "routing number",
+            "bank account", "카드번호", "카드 번호", "カード番号",
+        ]
+        return tokens.contains { norm.contains($0) }
+    }
+
+    static func hasMoneyAmount(_ raw: String) -> Bool {
+        let norm = normalizeForScan(raw)
+        if norm.isEmpty { return false }
+        let chars = Array(norm)
+        let currencySymbols: Set<Character> = ["$", "€", "£", "¥", "₩", "₹", "¢"]
+        for (i, ch) in chars.enumerated() {
+            if currencySymbols.contains(ch) {
+                let next = i + 1 < chars.count ? chars[i + 1] : nil
+                let next2 = i + 2 < chars.count ? chars[i + 2] : nil
+                let prev = i > 0 ? chars[i - 1] : nil
+                let prev2 = i > 1 ? chars[i - 2] : nil
+                let digitAfter = (next?.isASCII == true && next?.isNumber == true)
+                    || (next?.isWhitespace == true && next2?.isASCII == true && next2?.isNumber == true)
+                let digitBefore = (prev?.isASCII == true && prev?.isNumber == true)
+                    || (prev?.isWhitespace == true && prev2?.isASCII == true && prev2?.isNumber == true)
+                if digitAfter || digitBefore {
+                    return true
+                }
+            }
+            if ch == "원" || ch == "円" || ch == "元" {
+                let backStart = max(0, i - 3)
+                if i > 0 && chars[backStart..<i].contains(where: { $0.isASCII && $0.isNumber }) {
+                    return true
+                }
+            }
+        }
+        if raw.lowercased().contains("zł") && norm.contains(where: { $0.isASCII && $0.isNumber }) {
+            return true
+        }
+        let codes: Set<String> = [
+            "usd", "eur", "gbp", "jpy", "krw", "cad", "aud", "chf", "cny", "inr",
+            "pln", "sek", "nok", "dkk", "czk", "huf", "brl", "mxn", "hkd", "sgd",
+            "nzd", "zar", "zl",
+        ]
+        var words: [String] = []
+        var cur = ""
+        for ch in chars {
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                cur.append(ch)
+            } else if !cur.isEmpty {
+                words.append(cur)
+                cur = ""
+            }
+        }
+        if !cur.isEmpty { words.append(cur) }
+        if words.count >= 2 {
+            for i in 0..<(words.count - 1) {
+                let a = words[i]
+                let b = words[i + 1]
+                let aDigit = a.contains(where: { $0.isASCII && $0.isNumber })
+                let bDigit = b.contains(where: { $0.isASCII && $0.isNumber })
+                if (codes.contains(a) && bDigit) || (aDigit && codes.contains(b)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func hasPayContextSignal(_ raw: String) -> Bool {
+        if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if hasMoneyAmount(raw) || hasPaymentFieldHint(raw) {
+            return true
+        }
+        let norm = normalizeForScan(raw)
+        let cjkPay = [
+            "결제", "총액", "합계", "청구", "충전", "구독",
+            "支払い", "支払う", "決済", "合計", "課金", "購読", "チェックアウト",
+            "结账", "結帳", "付款", "支付", "订阅", "訂閱",
+        ]
+        if cjkPay.contains(where: { norm.contains($0) }) {
+            return true
+        }
+        var words: [String] = []
+        var cur = ""
+        for ch in norm {
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                cur.append(ch)
+            } else if !cur.isEmpty {
+                words.append(cur)
+                cur = ""
+            }
+        }
+        if !cur.isEmpty { words.append(cur) }
+        let singleKeywords: Set<String> = [
+            "total", "subtotal", "tax", "checkout", "payment", "payments", "billing",
+            "cvv", "cvc", "iban", "kasse", "zahlung", "paiement", "facturation",
+            "pago", "pagamento", "cobranca", "assinatura", "suscripcion",
+        ]
+        if words.contains(where: { singleKeywords.contains($0) }) {
+            return true
+        }
+        if words.count >= 2 {
+            for i in 0..<(words.count - 1) {
+                let pair = (words[i], words[i + 1])
+                if pair == ("check", "out")
+                    || pair == ("apple", "pay")
+                    || pair == ("google", "pay")
+                    || pair == ("place", "order")
+                    || pair == ("card", "number")
+                    || pair == ("credit", "card")
+                    || pair == ("debit", "card")
+                {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Pure summarization of enclosing window/sheet nodes into bounded non-secure/non-payment
+    /// `fields`, deterministic `windowStateHash`, and `payContext`.
+    static func summarizeWindowContext(
+        windowTitle: String,
+        nodes: [WindowContextNode],
+        maxFields: Int = 20
+    ) -> WindowContextSummary {
+        var payContext = hasPayContextSignal(windowTitle)
+        var fields: [[String: String]] = []
+        var digestEntries: [String] = []
+        var staticCount = 0
+
+        for node in nodes {
+            let lowRole = HandsPolicy.asciiLower(node.role)
+            let lowSub = HandsPolicy.asciiLower(node.subrole)
+            if node.isSecure
+                || Self.secureRoleTokens.contains(lowRole)
+                || Self.secureRoleTokens.contains(lowSub)
+            {
+                continue
+            }
+
+            let keyLabel = cleanDisplayText(
+                !node.label.isEmpty ? node.label
+                    : (!node.title.isEmpty ? node.title
+                        : (!node.description.isEmpty ? node.description : node.identifier)),
+                maxLen: 200
+            )
+            let metaPayHint = [node.title, node.label, node.description, node.identifier]
+                .contains(where: { hasPaymentFieldHint($0) })
+            let valueLuhn = node.value.map { looksLikeLuhnCardNumber($0) } ?? false
+            let isPaymentField = metaPayHint || valueLuhn
+
+            if isPaymentField {
+                payContext = true
+                // Never include payment field values in fields or plaintext state.
+                continue
+            }
+
+            if !payContext {
+                if [node.title, node.label, node.description, node.identifier]
+                    .contains(where: { hasPayContextSignal($0) })
+                {
+                    payContext = true
+                } else if let v = node.value, hasPayContextSignal(v) {
+                    payContext = true
+                }
+            }
+
+            if Self.valueFieldRoles.contains(node.role) {
+                let cleanVal = cleanDisplayText(node.value ?? "", maxLen: 200)
+                let key = !node.identifier.isEmpty ? node.identifier : keyLabel
+                let valDigest = sha256Hex(node.value ?? "")
+                digestEntries.append("\(node.role)\u{1f}\(key)\u{1f}\(valDigest)")
+                if fields.count < maxFields && (!cleanVal.isEmpty || !keyLabel.isEmpty) {
+                    if !cleanVal.isEmpty {
+                        fields.append([
+                            "label": keyLabel.isEmpty ? node.role : keyLabel,
+                            "value": cleanVal,
+                        ])
+                    }
+                }
+            } else if Self.staticTextRoles.contains(node.role), staticCount < 100 {
+                staticCount += 1
+                let text = node.value ?? (!node.title.isEmpty ? node.title : node.description)
+                let key = !node.identifier.isEmpty ? node.identifier : keyLabel
+                let valDigest = sha256Hex(text)
+                digestEntries.append("\(node.role)\u{1f}\(key)\u{1f}\(valDigest)")
+            }
+        }
+
+        let stateSpec = (["ax-window-state-v1", windowTitle] + digestEntries).joined(separator: "\0")
+        return WindowContextSummary(
+            fields: fields,
+            windowStateHash: sha256Hex(stateSpec),
+            payContext: payContext
+        )
+    }
+
+    private static let localizedServicesTitles: Set<String> = [
+        "services",
+        "서비스",
+        "サービス",
+        "服务",
+        "服務",
+        "servicios",
+        "serviços",
+        "servicos",
+        "dienste",
+        "servizi",
+        "voorzieningen",
+        "службы",
+        "usługi",
+        "uslugi",
+        "servisler",
+        "tjänster",
+        "tjanster",
+        "tjenester",
+        "palvelut",
+        "služby",
+        "sluzby",
+        "szolgáltatások",
+        "الخدمات",
+        "שירותים",
+        "บริการ",
+        "dịch vụ",
+        "сервіси",
+        "послуги",
+        "serveis",
+        "υπηρεσίες",
+        "servicii",
+        "usluge",
+        "layanan",
+        "perkhidmatan",
+        "सेवाएँ",
+        "सेवाएं",
+    ]
+
+    static func isLocalizedServicesTitle(_ raw: String) -> Bool {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !normalized.isEmpty else { return false }
+        if localizedServicesTitles.contains(normalized) {
+            return true
+        }
+        let folded = normalized.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        return localizedServicesTitles.contains(folded)
+    }
+
+    /// Validates a menu path against forbidden system menus (Apple menu at depth 0, Services at any depth
+    /// across macOS locales).
     static func validateMenuPath(_ path: [String]) throws {
         guard !path.isEmpty else {
             throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
@@ -154,13 +612,24 @@ final class AXEngine: @unchecked Sendable {
             if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
                 throw HelperError.message("hands_app_denied: Apple system menu is forbidden")
             }
-            if lowered == "services" {
+            if isLocalizedServicesTitle(trimmed) {
                 throw HelperError.message("hands_app_denied: Services submenu is forbidden")
             }
         }
     }
 
-    static func isForbiddenMenuChild(depth: Int, index: Int, title: String, subrole: String?, identifier: String?) -> Bool {
+    static func isForbiddenMenuChild(
+        depth: Int,
+        index: Int,
+        title: String,
+        subrole: String?,
+        identifier: String?,
+        inAppMenu: Bool = false,
+        hasSubmenu: Bool = false,
+        cmdChar: String? = nil,
+        submenuTitle: String? = nil,
+        submenuIdentifier: String? = nil
+    ) -> Bool {
         if depth == 0 && index == 0 {
             return true
         }
@@ -169,14 +638,25 @@ final class AXEngine: @unchecked Sendable {
         if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
             return true
         }
-        if lowered == "services" {
+        if isLocalizedServicesTitle(trimmed) {
             return true
         }
-        if let sr = subrole, HandsPolicy.asciiLower(sr).contains("services") {
+        if let st = submenuTitle, isLocalizedServicesTitle(st) {
             return true
         }
-        if let ident = identifier, HandsPolicy.asciiLower(ident).contains("services") {
-            return true
+        for token in [subrole, identifier, submenuIdentifier].compactMap({ $0 }) {
+            let low = HandsPolicy.asciiLower(token)
+            if low.contains("services") || low.contains("_nsservices") {
+                return true
+            }
+        }
+        // Structural fail-closed guard: inside macOS's standard App menu (menu bar index 1),
+        // the Services submenu has a submenu child and no command-key shortcut in every locale.
+        if depth == 1 && inAppMenu && hasSubmenu {
+            let cmd = (cmdChar ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if cmd.isEmpty {
+                return true
+            }
         }
         return false
     }
@@ -190,6 +670,10 @@ final class AXEngine: @unchecked Sendable {
         }
         let callerKey = (args["caller_key"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let precheck = args["precheck"] as? Bool ?? false
+        let expectedWitnessHash = (args["expected_witness_hash"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty
 
         do {
             switch verbName {
@@ -235,7 +719,9 @@ final class AXEngine: @unchecked Sendable {
                     spec: spec,
                     callerKey: callerKey,
                     snapshotId: snapshotId,
-                    index: index
+                    index: index,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
                 )
 
             case "set_value":
@@ -250,7 +736,9 @@ final class AXEngine: @unchecked Sendable {
                     callerKey: callerKey,
                     snapshotId: snapshotId,
                     index: index,
-                    text: text
+                    text: text,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
                 )
 
             case "select":
@@ -265,7 +753,9 @@ final class AXEngine: @unchecked Sendable {
                     callerKey: callerKey,
                     snapshotId: snapshotId,
                     index: index,
-                    option: option
+                    option: option,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
                 )
 
             case "menu":
@@ -273,7 +763,12 @@ final class AXEngine: @unchecked Sendable {
                 guard let path = verbObj["path"] as? [String], !path.isEmpty else {
                     throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
                 }
-                return try runMenu(spec: spec, path: path)
+                return try runMenu(
+                    spec: spec,
+                    path: path,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
+                )
 
             case "scroll":
                 let spec = try parseTargetSpec(args: args)
@@ -560,18 +1055,225 @@ final class AXEngine: @unchecked Sendable {
         return false
     }
 
-    private func computeWitness(for element: AXUIElement) -> ElementWitness {
+    private func defaultButton(of container: AXUIElement) -> AXUIElement? {
+        guard let raw = axAttribute(container, kAXDefaultButtonAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (raw as! AXUIElement)
+    }
+
+    private func enclosingSheet(
+        of element: AXUIElement,
+        window: AXUIElement,
+        expectedPid: pid_t
+    ) -> AXUIElement? {
+        var current: AXUIElement? = element
+        for _ in 0..<(maxTreeDepth + 4) {
+            guard let el = current, elementBelongsToPid(el, expectedPid) else { break }
+            setAXTimeout(el)
+            let role = axString(el, kAXRoleAttribute) ?? ""
+            if role == "AXSheet" {
+                return el
+            }
+            if CFEqual(el, window) {
+                break
+            }
+            guard let parent = axAttribute(el, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else {
+                break
+            }
+            current = (parent as! AXUIElement)
+        }
+        return nil
+    }
+
+    private func collectDefaultButtons(
+        for element: AXUIElement,
+        window: AXUIElement,
+        expectedPid: pid_t
+    ) -> (sheet: AXUIElement?, buttons: [AXUIElement]) {
+        var buttons: [AXUIElement] = []
+        if let winBtn = defaultButton(of: window), elementBelongsToPid(winBtn, expectedPid) {
+            buttons.append(winBtn)
+        }
+        let sheet = enclosingSheet(of: element, window: window, expectedPid: expectedPid)
+        if let s = sheet, let sheetBtn = defaultButton(of: s), elementBelongsToPid(sheetBtn, expectedPid) {
+            buttons.append(sheetBtn)
+        }
+        return (sheet, buttons)
+    }
+
+    private func axDisplayValue(_ element: AXUIElement, role: String) -> String? {
+        guard let raw = axAttribute(element, kAXValueAttribute) else { return nil }
+        if let s = raw as? String {
+            return String(s.prefix(500))
+        }
+        if let b = raw as? Bool {
+            return b ? "on" : "off"
+        }
+        if let n = raw as? NSNumber {
+            if role == "AXCheckBox" || role == "AXRadioButton" {
+                return n.boolValue ? "on" : "off"
+            }
+            return n.stringValue
+        }
+        return nil
+    }
+
+    /// Bounded read-only walk of the enclosing window or sheet subtree (strictly matching PID and
+    /// skipping `AXSecureTextField` / password / payment fields) to gather `fields`,
+    /// `window_state_hash`, and `pay_context`.
+    private func inspectWindowContext(
+        root: AXUIElement,
+        windowTitle: String,
+        expectedPid: pid_t
+    ) -> WindowContextSummary {
+        var nodes: [WindowContextNode] = []
+        var visited = 0
+        let maxNodes = 400
+
+        func walk(_ el: AXUIElement, depth: Int) {
+            if depth > maxTreeDepth || visited >= maxNodes { return }
+            guard elementBelongsToPid(el, expectedPid) else { return }
+            visited += 1
+            setAXTimeout(el)
+            if isSingleSecureElement(el) {
+                return
+            }
+            let role = axString(el, kAXRoleAttribute) ?? ""
+            let subrole = axString(el, kAXSubroleAttribute) ?? ""
+            let rawTitle = axString(el, kAXTitleAttribute) ?? ""
+            let description = axString(el, kAXDescriptionAttribute) ?? ""
+            let help = axString(el, kAXHelpAttribute) ?? ""
+            let identifier = axString(el, kAXIdentifierAttribute) ?? ""
+            let title = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : identifier)
+            let label = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : (!help.isEmpty ? help : identifier))
+
+            let metaPaymentHint = [title, label, description, identifier]
+                .contains(where: { Self.hasPaymentFieldHint($0) })
+            let shouldReadValue = !metaPaymentHint
+                && (Self.valueFieldRoles.contains(role) || Self.staticTextRoles.contains(role))
+            let val = shouldReadValue ? axDisplayValue(el, role: role) : nil
+
+            nodes.append(WindowContextNode(
+                role: role,
+                subrole: subrole,
+                title: title,
+                label: label,
+                description: description,
+                identifier: identifier,
+                value: val,
+                isSecure: false
+            ))
+
+            if let children = axAttribute(el, kAXChildrenAttribute) as? [AXUIElement] {
+                for child in children.prefix(128) {
+                    if visited >= maxNodes { break }
+                    walk(child, depth: depth + 1)
+                }
+            }
+        }
+
+        walk(root, depth: 0)
+        return Self.summarizeWindowContext(windowTitle: windowTitle, nodes: nodes)
+    }
+
+    private func computeWitness(
+        for element: AXUIElement,
+        defaultButtons: [AXUIElement] = []
+    ) -> ElementWitness {
         let role = axString(element, kAXRoleAttribute) ?? ""
         let identifier = axString(element, kAXIdentifierAttribute) ?? ""
-        let title = axString(element, kAXTitleAttribute)
-            ?? axString(element, kAXDescriptionAttribute)
-            ?? identifier
+        let rawTitle = axString(element, kAXTitleAttribute) ?? ""
+        let description = axString(element, kAXDescriptionAttribute) ?? ""
+        let help = axString(element, kAXHelpAttribute) ?? ""
+        let title = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : identifier)
+        let label = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : (!help.isEmpty ? help : identifier))
+        let matchesDefault = defaultButtons.contains { CFEqual(element, $0) }
+        let isDefault = Self.isDefaultButtonMatch(
+            role: role,
+            isWindowDefault: matchesDefault,
+            isSheetDefault: false
+        )
         return ElementWitness(
             role: role,
             title: title,
+            label: label,
+            description: description,
             identifier: identifier,
-            frameHash: frameHash(for: element)
+            frameHash: frameHash(for: element),
+            isDefaultButton: isDefault
         )
+    }
+
+    private func inspectPayload(
+        proc: VerifiedTargetProcess,
+        stored: StoredSnapshot,
+        item: IndexedElement,
+        liveWindowTitle: String,
+        windowCtx: WindowContextSummary,
+        optionWitness: ElementWitness? = nil
+    ) -> [String: Any] {
+        let optSpec = optionWitness?.optionSpecString() ?? ""
+        let wh = item.witness.witnessHash(
+            bundleId: proc.bundleId,
+            teamId: proc.teamId,
+            windowTitle: liveWindowTitle,
+            windowStateHash: windowCtx.windowStateHash,
+            optionSpec: optSpec
+        )
+        var payload: [String: Any] = [
+            "inspect": true,
+            "bundle_id": proc.bundleId,
+            "team_id": proc.teamId,
+            "app_name": proc.localizedName,
+            "window_title": liveWindowTitle,
+            "snapshot_id": stored.snapshotId,
+            "index": Int(item.index),
+            "role": item.witness.role,
+            "title": item.witness.title,
+            "label": item.witness.label,
+            "description": item.witness.description,
+            "identifier": item.witness.identifier,
+            "frame_hash": item.witness.frameHash,
+            "is_default_button": item.witness.isDefaultButton,
+            "fields": windowCtx.fields,
+            "window_state_hash": windowCtx.windowStateHash,
+            "pay_context": windowCtx.payContext,
+            "witness_hash": wh,
+        ]
+        if let opt = optionWitness {
+            payload["option_role"] = opt.role
+            payload["option_title"] = opt.title
+            payload["option_label"] = opt.label
+            payload["option_description"] = opt.description
+            payload["option_identifier"] = opt.identifier
+            payload["option_frame_hash"] = opt.frameHash
+        }
+        return payload
+    }
+
+    private func focusedOrMainWindow(
+        of appElement: AXUIElement,
+        expectedPid: pid_t,
+        fallbackWindows: [AXUIElement]
+    ) -> AXUIElement? {
+        for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let raw = axAttribute(appElement, attr),
+               CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                let win = raw as! AXUIElement
+                if elementBelongsToPid(win, expectedPid) {
+                    setAXTimeout(win)
+                    return win
+                }
+            }
+        }
+        if let first = fallbackWindows.first {
+            setAXTimeout(first)
+            return first
+        }
+        return nil
     }
 
     /// Fail-closed minimized check: returns `true` when minimized OR when `AXMinimized` cannot be read.
@@ -754,8 +1456,12 @@ final class AXEngine: @unchecked Sendable {
         var nextIdx: UInt32 = 0
         var indexedMap: [UInt32: IndexedElement] = [:]
         var elementsJson: [[String: Any]] = []
+        var initialDefaultButtons: [AXUIElement] = []
+        if let winBtn = defaultButton(of: windowEl), elementBelongsToPid(winBtn, proc.pid) {
+            initialDefaultButtons.append(winBtn)
+        }
 
-        func walk(_ el: AXUIElement, depth: Int) -> [String: Any]? {
+        func walk(_ el: AXUIElement, depth: Int, activeDefaults: [AXUIElement]) -> [String: Any]? {
             if depth > maxTreeDepth { return nil }
             // Refuse out-of-process XPC (`NSRemoteView` / `AXRemoteUIElement`) nodes.
             guard elementBelongsToPid(el, proc.pid) else { return nil }
@@ -764,7 +1470,14 @@ final class AXEngine: @unchecked Sendable {
             if isSingleSecureElement(el) {
                 return nil
             }
-            let witness = computeWitness(for: el)
+            var nextDefaults = activeDefaults
+            let elRole = axString(el, kAXRoleAttribute) ?? ""
+            if elRole == "AXSheet",
+               let sheetBtn = defaultButton(of: el),
+               elementBelongsToPid(sheetBtn, proc.pid) {
+                nextDefaults.append(sheetBtn)
+            }
+            let witness = computeWitness(for: el, defaultButtons: nextDefaults)
             var assignedIndex: UInt32?
             if Self.interactiveRoles.contains(witness.role),
                nextIdx < UInt32(maxIndexedElements),
@@ -773,19 +1486,29 @@ final class AXEngine: @unchecked Sendable {
                 nextIdx += 1
                 assignedIndex = idx
                 indexedMap[idx] = IndexedElement(index: idx, witness: witness, element: el)
+                let wh = witness.witnessHash(
+                    bundleId: proc.bundleId,
+                    teamId: proc.teamId,
+                    windowTitle: windowTitle
+                )
                 elementsJson.append([
                     "index": Int(idx),
                     "role": witness.role,
                     "title": witness.title,
+                    "label": witness.label,
+                    "description": witness.description,
                     "identifier": witness.identifier,
                     "frame_hash": witness.frameHash,
+                    "is_default_button": witness.isDefaultButton,
+                    "window_title": windowTitle,
+                    "witness_hash": wh,
                 ])
             }
 
             var childNodes: [[String: Any]] = []
             if let children = axAttribute(el, kAXChildrenAttribute) as? [AXUIElement] {
                 for child in children.prefix(128) {
-                    if let node = walk(child, depth: depth + 1), includeTree {
+                    if let node = walk(child, depth: depth + 1, activeDefaults: nextDefaults), includeTree {
                         childNodes.append(node)
                     }
                 }
@@ -804,7 +1527,7 @@ final class AXEngine: @unchecked Sendable {
             return node
         }
 
-        let treeNode = walk(windowEl, depth: 0)
+        let treeNode = walk(windowEl, depth: 0, activeDefaults: initialDefaultButtons)
         let snapId = UUID().uuidString.lowercased()
         let stored = StoredSnapshot(
             snapshotId: snapId,
@@ -825,7 +1548,9 @@ final class AXEngine: @unchecked Sendable {
         var out: [String: Any] = [
             "snapshot_id": snapId,
             "bundle_id": proc.bundleId,
+            "app_name": proc.localizedName,
             "window": windowTitle,
+            "window_title": windowTitle,
             "elements": elementsJson,
         ]
         if let t = treeNode {
@@ -878,70 +1603,128 @@ final class AXEngine: @unchecked Sendable {
         return (stored, item, proc)
     }
 
+    private enum PreconditionCheckResult {
+        case ok(
+            liveWindowTitle: String,
+            liveWitness: ElementWitness,
+            windowCtx: WindowContextSummary,
+            defaultButtons: [AXUIElement]
+        )
+        case refusal([String: Any])
+    }
+
     private func checkElementPreconditions(
         stored: StoredSnapshot,
-        item: IndexedElement
-    ) -> [String: Any]? {
+        item: IndexedElement,
+        expectedWitnessHash: String? = nil,
+        optionSpec: String = ""
+    ) -> PreconditionCheckResult {
         if !elementBelongsToPid(item.element, stored.pid)
             || !elementBelongsToPid(stored.windowElement, stored.pid) {
-            return [
+            return .refusal([
                 "handoff": true,
                 "reason": "ref_stale",
                 "index": Int(item.index),
-            ]
+            ])
         }
         setAXTimeout(stored.windowElement)
-        // Verify stored window is still alive before checking minimized state.
+        // Verify stored window is still alive before checking minimized state or title.
         guard axString(stored.windowElement, kAXRoleAttribute) != nil else {
-            return [
+            return .refusal([
                 "handoff": true,
                 "reason": "ref_stale",
                 "index": Int(item.index),
-            ]
+            ])
         }
         if isWindowMinimizedFailClosed(stored.windowElement) {
-            return [
+            return .refusal([
                 "handoff": true,
                 "reason": "window_minimized",
                 "window": stored.windowTitle,
-            ]
+            ])
+        }
+        let liveWindowTitle = axString(stored.windowElement, kAXTitleAttribute) ?? ""
+        if liveWindowTitle != stored.windowTitle {
+            return .refusal([
+                "handoff": true,
+                "reason": "ref_stale",
+                "index": Int(item.index),
+                "expected_window_title": stored.windowTitle,
+                "actual_window_title": liveWindowTitle,
+            ])
         }
         setAXTimeout(item.element)
         // Verify element still belongs to the snapshotted window.
         guard let curWin = axAttribute(item.element, kAXWindowAttribute),
               CFGetTypeID(curWin) == AXUIElementGetTypeID(),
               CFEqual(curWin, stored.windowElement) else {
-            return [
+            return .refusal([
                 "handoff": true,
                 "reason": "ref_stale",
                 "index": Int(item.index),
-            ]
+            ])
         }
         if isSecureElementOrDescendant(item.element) {
-            return [
+            return .refusal([
                 "handoff": true,
                 "reason": "secure_text_field_blocked",
                 "index": Int(item.index),
-            ]
+            ])
         }
-        let liveWitness = computeWitness(for: item.element)
+        let (sheet, defButtons) = collectDefaultButtons(
+            for: item.element,
+            window: stored.windowElement,
+            expectedPid: stored.pid
+        )
+        let liveWitness = computeWitness(for: item.element, defaultButtons: defButtons)
         if liveWitness.frameHash == "none" || liveWitness != item.witness {
-            return [
+            return .refusal([
                 "handoff": true,
                 "reason": "ref_stale",
                 "index": Int(item.index),
                 "expected_frame_hash": item.witness.frameHash,
                 "actual_frame_hash": liveWitness.frameHash,
-            ]
+            ])
         }
-        return nil
+        let contextRoot = sheet ?? stored.windowElement
+        let windowCtx = inspectWindowContext(
+            root: contextRoot,
+            windowTitle: liveWindowTitle,
+            expectedPid: stored.pid
+        )
+        if let expected = expectedWitnessHash {
+            let liveHash = liveWitness.witnessHash(
+                bundleId: stored.bundleId,
+                teamId: stored.teamId,
+                windowTitle: liveWindowTitle,
+                windowStateHash: windowCtx.windowStateHash,
+                optionSpec: optionSpec
+            )
+            if liveHash != expected {
+                return .refusal([
+                    "handoff": true,
+                    "reason": "ref_stale",
+                    "index": Int(item.index),
+                    "expected_witness_hash": expected,
+                    "actual_witness_hash": liveHash,
+                ])
+            }
+        }
+        return .ok(
+            liveWindowTitle: liveWindowTitle,
+            liveWitness: liveWitness,
+            windowCtx: windowCtx,
+            defaultButtons: defButtons
+        )
     }
 
     private func runPress(
         spec: AllowlistSpec,
         callerKey: String,
         snapshotId: String?,
-        index: UInt32
+        index: UInt32,
+        precheck: Bool,
+        expectedWitnessHash: String?
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -953,7 +1736,7 @@ final class AXEngine: @unchecked Sendable {
         ) else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
@@ -969,11 +1752,26 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: proc.startStamp
         )
-        if let refusal = checkElementPreconditions(stored: stored, item: item) {
-            return refusal
+        let preRes = checkElementPreconditions(
+            stored: stored,
+            item: item,
+            expectedWitnessHash: expectedWitnessHash
+        )
+        guard case let .ok(liveWindowTitle, _, windowCtx, _) = preRes else {
+            if case let .refusal(ref) = preRes { return ref }
+            return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
         guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        if precheck {
+            return inspectPayload(
+                proc: proc,
+                stored: stored,
+                item: item,
+                liveWindowTitle: liveWindowTitle,
+                windowCtx: windowCtx
+            )
         }
         let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
         if err != .success {
@@ -992,7 +1790,9 @@ final class AXEngine: @unchecked Sendable {
         callerKey: String,
         snapshotId: String?,
         index: UInt32,
-        text: String
+        text: String,
+        precheck: Bool,
+        expectedWitnessHash: String?
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         if IsSecureEventInputEnabled() {
@@ -1007,7 +1807,7 @@ final class AXEngine: @unchecked Sendable {
         ) else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
@@ -1023,14 +1823,29 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: proc.startStamp
         )
-        if let refusal = checkElementPreconditions(stored: stored, item: item) {
-            return refusal
+        let preRes = checkElementPreconditions(
+            stored: stored,
+            item: item,
+            expectedWitnessHash: expectedWitnessHash
+        )
+        guard case let .ok(liveWindowTitle, _, windowCtx, _) = preRes else {
+            if case let .refusal(ref) = preRes { return ref }
+            return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
         if IsSecureEventInputEnabled() {
             return ["handoff": true, "reason": "secure_input_enabled"]
         }
         guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        if precheck {
+            return inspectPayload(
+                proc: proc,
+                stored: stored,
+                item: item,
+                liveWindowTitle: liveWindowTitle,
+                windowCtx: windowCtx
+            )
         }
         let err = AXUIElementSetAttributeValue(
             item.element,
@@ -1053,7 +1868,9 @@ final class AXEngine: @unchecked Sendable {
         callerKey: String,
         snapshotId: String?,
         index: UInt32,
-        option: String
+        option: String,
+        precheck: Bool,
+        expectedWitnessHash: String?
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -1073,14 +1890,15 @@ final class AXEngine: @unchecked Sendable {
         if item.witness.role == "AXComboBox" && IsSecureEventInputEnabled() {
             return ["handoff": true, "reason": "secure_input_enabled"]
         }
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
 
-        // Tight check ordering: verifyLiveProcess FIRST, then preconditions + startStamp right before action.
+        // Tight check ordering: verifyLiveProcess FIRST, then resolve matching child option BEFORE
+        // preconditions/precheck so non-AXComboBox options are witnessed and secure children fail closed early.
         _ = try HandsPolicy.verifyLiveProcess(
             pid: proc.pid,
             expectedBundleId: spec.bundleId,
@@ -1089,24 +1907,80 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: proc.startStamp
         )
-        if let refusal = checkElementPreconditions(stored: stored, item: item) {
-            return refusal
-        }
+
+        var matchedChild: AXUIElement?
+        var matchedChildWitness: ElementWitness?
         if let children = axAttribute(item.element, kAXChildrenAttribute) as? [AXUIElement] {
             for child in children {
                 guard elementBelongsToPid(child, proc.pid) else { continue }
                 setAXTimeout(child)
-                guard !isSecureElementOrDescendant(child) else { continue }
                 let title = axString(child, kAXTitleAttribute) ?? ""
                 if title == option {
-                    guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
-                        return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+                    if isSecureElementOrDescendant(child) {
+                        return [
+                            "handoff": true,
+                            "reason": "secure_text_field_blocked",
+                            "index": Int(index),
+                            "option": option,
+                        ]
                     }
-                    let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
-                    if pressErr == .success {
-                        return ["ok": true, "index": Int(index), "option": option]
-                    }
+                    matchedChild = child
+                    matchedChildWitness = computeWitness(for: child)
+                    break
                 }
+            }
+        }
+        if matchedChild == nil && item.witness.role != "AXComboBox" {
+            return [
+                "handoff": true,
+                "reason": "needs_front",
+                "index": Int(index),
+                "option": option,
+            ]
+        }
+
+        let optionSpec = matchedChildWitness?.optionSpecString() ?? ""
+        let preRes = checkElementPreconditions(
+            stored: stored,
+            item: item,
+            expectedWitnessHash: expectedWitnessHash,
+            optionSpec: optionSpec
+        )
+        guard case let .ok(liveWindowTitle, _, windowCtx, _) = preRes else {
+            if case let .refusal(ref) = preRes { return ref }
+            return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+            return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        if precheck {
+            return inspectPayload(
+                proc: proc,
+                stored: stored,
+                item: item,
+                liveWindowTitle: liveWindowTitle,
+                windowCtx: windowCtx,
+                optionWitness: matchedChildWitness
+            )
+        }
+        if let child = matchedChild {
+            guard elementBelongsToPid(child, proc.pid),
+                  !isSecureElementOrDescendant(child),
+                  HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
+                return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+            }
+            let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
+            if pressErr == .success {
+                return ["ok": true, "index": Int(index), "option": option]
+            }
+            if item.witness.role != "AXComboBox" {
+                return [
+                    "handoff": true,
+                    "reason": "needs_front",
+                    "ax_error": Int(pressErr.rawValue),
+                    "index": Int(index),
+                    "option": option,
+                ]
             }
         }
         // Only AXComboBox permits a direct value set (guarded by secure-input check); never fall back on arbitrary roles.
@@ -1141,8 +2015,13 @@ final class AXEngine: @unchecked Sendable {
         ]
     }
 
-    private func runMenu(spec: AllowlistSpec, path: [String]) throws -> [String: Any] {
-        // Refuse Apple menu & Services menu immediately before touching Accessibility.
+    private func runMenu(
+        spec: AllowlistSpec,
+        path: [String],
+        precheck: Bool,
+        expectedWitnessHash: String?
+    ) throws -> [String: Any] {
+        // Refuse Apple menu & localized Services menu immediately before touching Accessibility.
         try Self.validateMenuPath(path)
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -1152,7 +2031,7 @@ final class AXEngine: @unchecked Sendable {
             electronHint: spec.electron,
             allowBrowser: spec.allowBrowser
         )
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         let procKey = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
@@ -1165,6 +2044,22 @@ final class AXEngine: @unchecked Sendable {
         if !windows.isEmpty && windows.allSatisfy({ isWindowMinimizedFailClosed($0) }) {
             return ["handoff": true, "reason": "window_minimized", "path": path]
         }
+        let activeWindow = focusedOrMainWindow(
+            of: appEl,
+            expectedPid: proc.pid,
+            fallbackWindows: windows
+        )
+        let liveWindowTitle = activeWindow.flatMap { axString($0, kAXTitleAttribute) } ?? ""
+        let windowCtx: WindowContextSummary
+        if let win = activeWindow {
+            windowCtx = inspectWindowContext(
+                root: win,
+                windowTitle: liveWindowTitle,
+                expectedPid: proc.pid
+            )
+        } else {
+            windowCtx = Self.summarizeWindowContext(windowTitle: liveWindowTitle, nodes: [])
+        }
         guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
               CFGetTypeID(menuBarRaw) == AXUIElementGetTypeID() else {
             return ["handoff": true, "reason": "menu_unavailable", "path": path]
@@ -1174,6 +2069,7 @@ final class AXEngine: @unchecked Sendable {
             return ["handoff": true, "reason": "menu_unavailable", "path": path]
         }
         var leafItem: AXUIElement?
+        var inAppMenu = false
         for (depth, component) in path.enumerated() {
             guard elementBelongsToPid(container, proc.pid) else {
                 return ["handoff": true, "reason": "menu_item_not_found", "missing": component, "path": path]
@@ -1181,6 +2077,7 @@ final class AXEngine: @unchecked Sendable {
             setAXTimeout(container)
             let children = (axAttribute(container, kAXChildrenAttribute) as? [AXUIElement]) ?? []
             var matched: AXUIElement?
+            var matchedIdx = -1
             for (idx, el) in children.enumerated() {
                 // Depth 0 index 0 is ALWAYS the system Apple menu — never inspect or match it.
                 if depth == 0 && idx == 0 { continue }
@@ -1190,16 +2087,29 @@ final class AXEngine: @unchecked Sendable {
                 if title == component {
                     let subrole = axString(el, kAXSubroleAttribute)
                     let identifier = axString(el, kAXIdentifierAttribute)
+                    let cmdChar = axString(el, kAXMenuItemCmdCharAttribute)
+                    let elChildren = (axAttribute(el, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+                    let submenuEl = elChildren.first(where: {
+                        elementBelongsToPid($0, proc.pid) && (axString($0, kAXRoleAttribute) ?? "") == "AXMenu"
+                    })
+                    let submenuTitle = submenuEl.flatMap { axString($0, kAXTitleAttribute) }
+                    let submenuIdentifier = submenuEl.flatMap { axString($0, kAXIdentifierAttribute) }
                     if Self.isForbiddenMenuChild(
                         depth: depth,
                         index: idx,
                         title: title,
                         subrole: subrole,
-                        identifier: identifier
+                        identifier: identifier,
+                        inAppMenu: inAppMenu,
+                        hasSubmenu: submenuEl != nil,
+                        cmdChar: cmdChar,
+                        submenuTitle: submenuTitle,
+                        submenuIdentifier: submenuIdentifier
                     ) {
                         throw HelperError.message("hands_app_denied: forbidden system or Services menu item")
                     }
                     matched = el
+                    matchedIdx = idx
                     break
                 }
             }
@@ -1210,6 +2120,9 @@ final class AXEngine: @unchecked Sendable {
                     "missing": component,
                     "path": path,
                 ]
+            }
+            if depth == 0 {
+                inAppMenu = (matchedIdx == 1)
             }
             if depth == path.count - 1 {
                 leafItem = matchedEl
@@ -1242,6 +2155,43 @@ final class AXEngine: @unchecked Sendable {
         guard elementBelongsToPid(targetItem, proc.pid),
               HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
+        let witness = computeWitness(for: targetItem)
+        let menuHash = witness.witnessHash(
+            bundleId: proc.bundleId,
+            teamId: proc.teamId,
+            windowTitle: liveWindowTitle,
+            windowStateHash: windowCtx.windowStateHash
+        )
+        if let expected = expectedWitnessHash, menuHash != expected {
+            return [
+                "handoff": true,
+                "reason": "ref_stale",
+                "path": path,
+                "expected_witness_hash": expected,
+                "actual_witness_hash": menuHash,
+            ]
+        }
+        if precheck {
+            return [
+                "inspect": true,
+                "bundle_id": proc.bundleId,
+                "team_id": proc.teamId,
+                "app_name": proc.localizedName,
+                "window_title": liveWindowTitle,
+                "path": path,
+                "role": witness.role,
+                "title": witness.title,
+                "label": witness.label,
+                "description": witness.description,
+                "identifier": witness.identifier,
+                "frame_hash": witness.frameHash,
+                "is_default_button": false,
+                "fields": windowCtx.fields,
+                "window_state_hash": windowCtx.windowStateHash,
+                "pay_context": windowCtx.payContext,
+                "witness_hash": menuHash,
+            ]
         }
         let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
         if err != .success {
@@ -1368,5 +2318,11 @@ final class AXEngine: @unchecked Sendable {
             return ["handoff": true, "reason": "needs_front", "ax_error": Int(err.rawValue)]
         }
         return ["ok": true, "down": down]
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

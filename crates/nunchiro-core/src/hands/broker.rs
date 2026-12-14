@@ -47,6 +47,7 @@ struct State {
     done: HashMap<u64, (Instant, Result<Value, String>)>,
     polled: Option<Instant>,
     helper_version: Option<String>,
+    helper_protocol_version: u32,
     granted_apps: Vec<String>,
 }
 
@@ -109,11 +110,33 @@ impl Broker {
         }
     }
 
+    /// Returns the protocol version advertised by the currently attached helper (`0` if offline).
+    pub fn helper_protocol_version(&self) -> u32 {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        reap_stale(&mut s, Instant::now());
+        if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            s.helper_protocol_version
+        } else {
+            0
+        }
+    }
+
     /// Helper long-poll: updates heartbeat and waits up to `wait` for the next queued job.
     pub fn next(
         &self,
         helper_version: Option<String>,
         granted_apps: Vec<String>,
+        wait: Duration,
+    ) -> Option<HandsJob> {
+        self.next_with_protocol(helper_version, granted_apps, None, wait)
+    }
+
+    /// Helper long-poll recording the helper's wire `protocol_version` (`None` defaults to v1).
+    pub fn next_with_protocol(
+        &self,
+        helper_version: Option<String>,
+        granted_apps: Vec<String>,
+        protocol_version: Option<u32>,
         wait: Duration,
     ) -> Option<HandsJob> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -123,6 +146,7 @@ impl Broker {
         if helper_version.is_some() {
             s.helper_version = helper_version;
         }
+        s.helper_protocol_version = protocol_version.unwrap_or(1);
         s.granted_apps = granted_apps;
         // Wake anyone waiting in `wait_until_attached`.
         self.wake.notify_all();
@@ -162,7 +186,13 @@ impl Broker {
     /// Queues a bridge job and waits up to `wait` for the helper's reply.
     /// Returns `(started, Result)` so callers (Effect State Machine) can distinguish
     /// `NOT_STARTED` (clean refusal) from `MAY_HAVE_RUN` (`Unknown`, hold resource blocked).
-    fn run_detailed(&self, op: &str, args: Value, wait: Duration) -> (bool, Result<Value, String>) {
+    fn run_detailed(
+        &self,
+        op: &str,
+        args: Value,
+        min_protocol: u32,
+        wait: Duration,
+    ) -> (bool, Result<Value, String>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
@@ -170,6 +200,15 @@ impl Broker {
             return (
                 false,
                 Err(HandsRefusalCode::HelperOffline.format("Nunchiro Hands helper is not running")),
+            );
+        }
+        if min_protocol > 0 && s.helper_protocol_version < min_protocol {
+            return (
+                false,
+                Err(HandsRefusalCode::UnsupportedOp.format(&format!(
+                    "connected Nunchiro Hands helper speaks protocol v{} (< v{min_protocol}) and cannot run witnessed precheck; upgrade Nunchiro Hands",
+                    s.helper_protocol_version
+                ))),
             );
         }
         if s.queue.len() + s.taken.len() >= QUEUE_MAX {
@@ -215,12 +254,23 @@ impl Broker {
     }
 
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
+        self.run_with_min_protocol(op, args, 0, wait)
+    }
+
+    /// Runs a non-outbox helper job only when the attached helper speaks at least `min_protocol`.
+    pub fn run_with_min_protocol(
+        &self,
+        op: &str,
+        args: Value,
+        min_protocol: u32,
+        wait: Duration,
+    ) -> Result<Value, String> {
         if crate::outbox::is_helper_op(op) {
             return Err(HandsRefusalCode::EffectBlocked.format(&format!(
                 "Layer 1 write op {op:?} requires an owner-approved OutwardPermit via run_outbox_with_permit"
             )));
         }
-        self.run_detailed(op, args, wait).1
+        self.run_detailed(op, args, min_protocol, wait).1
     }
 
     /// Consumes a target-bound, owner-approved `OutwardPermit` at the `OutboxEmit` sink,
@@ -254,6 +304,6 @@ impl Broker {
                     .format("outbox emit payload does not match permit fingerprint")),
             );
         }
-        self.run_detailed(&target.target_id, args, wait)
+        self.run_detailed(&target.target_id, args, 0, wait)
     }
 }

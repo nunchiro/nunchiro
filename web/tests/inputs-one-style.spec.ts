@@ -372,7 +372,6 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'diff/PrForm.tsx': { count: 2, by: 'the shared :where(textarea) and :where(select) rules; not walked (the Create PR form, #87, opens in the Diff panel only for a branch with a remote; its body box and base select are named by their wrapping labels)' },
   'features/extension-files.tsx': { count: 1, by: 'inputs_one_style: settings extension file' },
   'features/extensions.tsx': { count: 1, by: 'inputs_one_style: settings extensions (the MCP form\'s For select)' },
-  'features/team.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the Job box opens on Add teammate; tests/team.spec.ts fills it)' },
   'features/setup-scripts.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the script box needs a project chosen in Git & Worktrees, ticket 259)' },
   'features/wt-files.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the sparse-checkout box needs a project chosen in Git & Worktrees)' },
   'history/HistoryView.tsx': { count: 1, by: 'exception: the project filter pill (EXCEPTIONS); tests/history-rail-1029.spec.ts history_filter_row picks from it' },

@@ -8,18 +8,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, openWindow, test } from './fixtures';
-import { asSeat, mateMenu, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
-import { openLevels, openSettings } from './settings-modal';
+import { asSeat, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
+import { closeModal, openLevels, openSettings } from './settings-modal';
 import { openWidget } from './schedules-seed';
 import { goPage } from './settings-nav';
 
 const team = (core: Core) => roster<{ name: string; level?: string; level_max?: string; next_level?: string; model?: string }>(core); // ticket 1168: the roster as the core keeps it
 const notes = (core: Core) => (fs.existsSync(path.join(core.home, 'notes.json')) ? (JSON.parse(fs.readFileSync(path.join(core.home, 'notes.json'), 'utf8')).notes as { text: string; scope: { kind: string; project?: string } }[]) : []);
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
-async function page(app: Page, id: string) {
+async function openBots(app: Page) {
   await openSettings(app);
-  await goPage(app, id);
-  return app.locator('.spage > .sbody');
+  await goPage(app, 'team');
+  await app.locator('.settings [data-open-bots]').click();
+  const bots = app.getByRole('dialog', { name: 'Bots' });
+  await expect(bots.locator('[data-bots]')).toBeVisible();
+  return bots;
 }
 
 test('levels_seat: the asked level is on the tree row, the Team view row and the header; the menu keeps the next level and offers a note for the place', async ({ app, core }) => {
@@ -87,7 +90,7 @@ test('levels_seat: the asked level is on the tree row, the Team view row and the
   // Team view (Home lead): the assistant row shows the level's bars with the model, and the same menu.
   await app.locator(`.tab[data-tab="${chief}"]`).click();
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   const r = view.locator('.lead-row[data-mate="mate-inbox"]');
   await expect(r.locator('.lvl-chip .lvl-pair')).toHaveText('Haiku');
   await expect(r.locator('.lvl-chip .lvl-next')).toHaveAttribute('title', 'Next task: Opus');
@@ -97,49 +100,40 @@ test('levels_seat: the asked level is on the tree row, the Team view row and the
   await expect(r.getByRole('menu')).toHaveCount(0);
 });
 
-test('levels_settings: the Team form holds the level rule, with Auto\'s limit and the custom model under a closed Advanced; the Levels line opens to the table, which writes and resets the core table', async ({ app, core }) => {
+test('levels_settings: a bot page Models fold holds the level rule, Auto\'s limit and the custom model; the Levels line opens to the table, which writes and resets the core table', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   mates(core, [{ id: 'mate-inbox', name: 'Inbox' }]);
   await openWindow(app, {}, core);
-  const body = await page(app, 'team');
-  await mateMenu(body, 'Inbox', 'Edit');
-  const form = body.getByRole('group', { name: 'Teammate', exact: true });
-  const rule = form.getByRole('radiogroup', { name: 'Level' });
+  const bots = await openBots(app);
+  await bots.locator('[data-bot="mate-inbox"]').click();
+  const botPage = bots.locator('[data-bot-page="mate-inbox"]');
+  const fold = botPage.locator('[data-bot-models]');
+  await expect(fold).not.toHaveAttribute('open', '');
+  await fold.locator('> summary').click();
+  const rule = fold.getByRole('radiogroup', { name: 'Level' });
   await expect(rule.getByRole('radio', { name: 'Auto' })).toBeChecked();
-  const advanced = form.locator('details.team-adv');
-  await expect(advanced).not.toHaveAttribute('open', '');
-  await advanced.locator('> summary').click();
-  await form.getByRole('combobox', { name: 'Up to' }).selectOption({ label: '▂▄ Sonnet' });
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await fold.getByRole('combobox', { name: 'Up to' }).selectOption({ label: '▂▄ Sonnet' });
+  await fold.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => team(core)[0].level_max).toBe('standard');
-  await expect(body.locator('[data-row="team:mate-inbox"] [data-rule]')).toHaveText('Auto, up to Sonnet');
 
-  await mateMenu(body, 'Inbox', 'Edit');
-  await expect(advanced).toHaveAttribute('open', ''); // Auto's limit is set: Advanced starts open
-  await expect(form.getByRole('combobox', { name: 'Up to' })).toHaveValue('standard');
-  await rule.getByRole('radio', { name: /Haiku/ }).check(); // the segment's radio covers its word (shell.css .sseg input), so a click lands on the radio
-  await expect(form.getByRole('combobox', { name: 'Up to' })).toHaveCount(0);
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(fold.getByRole('combobox', { name: 'Up to' })).toHaveValue('standard');
+  await rule.getByRole('radio', { name: /Haiku/ }).check();
+  await expect(fold.getByRole('combobox', { name: 'Up to' })).toHaveCount(0);
+  await fold.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => [team(core)[0].level, team(core)[0].level_max]).toEqual(['light', undefined]);
+  await expect(fold.locator('> summary')).toContainText('Haiku');
 
-  // Custom model: the disclosure's model takes the levels off.
-  await mateMenu(body, 'Inbox', 'Edit');
-  await expect(advanced).not.toHaveAttribute('open', ''); // pinned, nothing of Advanced set
-  await advanced.locator('> summary').click();
-  await form.getByRole('combobox', { name: 'Model', exact: true }).selectOption('opus');
+  // Custom model: picking a model takes the levels off.
+  await fold.getByRole('combobox', { name: 'Model', exact: true }).selectOption('opus');
   await expect(rule.getByRole('radio', { checked: true })).toHaveCount(0);
-  // Off, the rule says why on its own line (the kit's Why), not only in a tooltip.
-  const off = form.getByRole('group', { name: 'Level', exact: true });
+  const off = fold.getByRole('group', { name: 'Level', exact: true });
   await expect(off).toHaveAttribute('aria-disabled', 'true');
-  await expect(off).toHaveAccessibleDescription('This teammate has a custom model, so levels do not apply. Set the model to Default to use levels.');
-  await expect(form.locator('[data-why="why-team-level"]')).toBeVisible();
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(off).toHaveAccessibleDescription('This bot has a custom model, so levels do not apply. Set the model to Default to use levels.');
+  await expect(fold.locator('[data-why="why-team-level"]')).toBeVisible();
+  await fold.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => [team(core)[0].model, team(core)[0].level]).toEqual(['opus', undefined]);
-  await expect(body.locator('[data-row="team:mate-inbox"] [data-rule]')).toHaveText('Opus');
-  await expect(body.locator('[data-row="team:mate-inbox"] [data-rule] [title="Custom model"]')).toHaveCount(1);
-  await mateMenu(body, 'Inbox', 'Edit');
-  await expect(advanced).toHaveAttribute('open', '');
-  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(fold.locator('> summary')).toContainText('Opus');
+  await closeModal(app);
 
   // Levels (ticket 993): one line of what is stored, and Edit opens the table in place. The defaults until changed; a
   // cell writes the core's table and the line follows; the row's reset and the card's put the defaults back. The table
@@ -194,11 +188,12 @@ test('levels_schedule: a schedule that runs a teammate carries a level; a custom
 
 // Ticket 993: the Levels line shows with no teammate too (a staffed role and a schedule open at a level); outside it
 // a user with no teammates sees no level mark (ticket 992 rule 7).
-test('levels_none: with no teammates the Team page has the Levels line, folded, and no level mark shows anywhere else', async ({ app, core }) => {
+test('levels_none: with no bots the Team page has the Levels line, folded, and no level mark shows anywhere else', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   await openWindow(app, {}, core);
-  const body = await page(app, 'team');
-  await expect(body).toContainText('No teammates yet');
+  await openSettings(app);
+  await goPage(app, 'team');
+  const body = app.locator('.spage > .sbody');
   await expect(body.locator('[data-open-levels]')).toBeVisible();
   const levels = (await openLevels(app)).getByRole('region', { name: 'Levels', exact: true });
   await expect(levels.locator('.team-lvsum')).toHaveText('Haiku Sonnet Opus');
@@ -225,7 +220,7 @@ test('levels_menu_whole: the level menu and its note card stay whole inside the 
     expect(a.x + a.width, 'right edge').toBeLessThanOrEqual(b.x + b.width);
   };
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   const pane = app.locator('.sbar[data-widget="team"]');
   const r = view.locator('.lead-row[data-mate="mate-inbox"]');
   await r.locator('.lvl-chip').click();
@@ -283,20 +278,18 @@ test('levels_tab_follows: a tab of a seat that was replaced for another level mo
   await expect(app.getByText('Inbox is closed: read only')).toHaveCount(0);
 });
 
-// Sixth look, Home S3: Edit opened the form below a long list, outside the visible part of the page.
-test('team_edit_form_in_view: Edit scrolls the teammate form into view and focuses its Name, also from one teammate to another', async ({ app, core }) => {
+// Sixth look, Home S3: opening a bot from a long list in BotsView shows its editor in view with its Name.
+test('team_edit_form_in_view: opening any bot from a long roster shows its BotDetails editor in view', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   mates(core, Array.from({ length: 9 }, (_, i) => ({ id: `mate-${i}`, name: `Mate ${i}`, job: `Mate ${i} sorts the mail of desk ${i}.\nSecond line.` })));
   await openWindow(app, {}, core);
-  const body = await page(app, 'team');
-  const form = body.getByRole('group', { name: 'Teammate', exact: true });
-  const name = form.getByRole('textbox', { name: 'Name' });
-  for (const n of ['Mate 0', 'Mate 5']) {
-    await mateMenu(body, n, 'Edit');
-    await expect(name).toHaveValue(n);
-    await expect(name).toBeFocused();
-    await expect(form).toBeInViewport({ ratio: 0.95 });
-    await body.evaluate((e) => (e.scrollTop = 0)); // back at the list's top, where the next Edit is pressed
+  const bots = await openBots(app);
+  for (const [id, n] of [['mate-0', 'Mate 0'], ['mate-5', 'Mate 5']] as const) {
+    await bots.locator(`[data-bot="${id}"]`).click();
+    const details = bots.locator(`[data-bot-page="${id}"] [data-bot-details]`);
+    await expect(details.getByRole('textbox', { name: 'Name' })).toHaveValue(n);
+    await expect(details).toBeInViewport({ ratio: 0.5 });
+    await bots.locator('.bot-back').click();
   }
 });
 
@@ -315,7 +308,7 @@ test('assistants_row_one_line: a long teammate name is cut on one line beside th
   const token = await tokenOf(core, await openSeat(app, core, 'Chief'));
   for (const name of [long, 'Pin']) asSeat(core, token, 'team', 'open', name, '--level', 'light');
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   const row = (id: string) => view.locator(`.lead-row[data-mate="${id}"]`);
   const name = row('mate-inbox').locator('.lead-go > b');
   await expect(row('mate-inbox').locator('.lvl-chip')).toHaveText('Haiku');

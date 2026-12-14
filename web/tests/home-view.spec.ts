@@ -33,7 +33,7 @@ test('home_view (Home change 1, 2, 4): three parts, the chip and the rows come f
   await expect(chip).toContainText('2 projects · 1 needs you');
   await expect(chip).toHaveAttribute('data-needs', 'true');
   const view = await openTeam(app);
-  await expect(view.locator('[role="tab"]')).toHaveText(['Projects', 'Assistants', 'Room']);
+  await expect(view.locator('[role="tab"]')).toHaveText(['Projects', 'Bots', 'Room']);
   const projects = view.locator('[data-part="projects"]');
   // Needs you first; the project with no leader is quiet, never counted, with a quiet way to add one.
   await expect(projects.locator('.lead-grp').first()).toHaveAttribute('data-group', 'needs');
@@ -46,12 +46,12 @@ test('home_view (Home change 1, 2, 4): three parts, the chip and the rows come f
   await expect(b.locator('.lead-answer')).toHaveCount(0);
   await expect(b.locator('.home-add')).toHaveText('Add a leader');
 
-  // Assistants: one row per Home assistant with its job's first line, and the way to add one.
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  // Bots: one row per Home bot with its job's first line, and the way to add one.
+  await view.getByRole('tab', { name: 'Bots' }).click();
   const inbox = view.locator('[data-part="assistants"] .lead-row[data-mate="mate-inbox"]');
   await expect(inbox.locator('b')).toHaveText('Inbox');
   await expect(inbox.locator('.lead-who')).toHaveText('Sorts the mail.');
-  await expect(view.locator('[data-part="assistants"] [data-add-mate]')).toHaveText('Add an assistant…');
+  await expect(view.locator('[data-part="assistants"] [data-add-mate]')).toHaveText('Add a bot…');
   await view.getByRole('tab', { name: 'Projects' }).click();
 
   // Answer: the oldest decision of that project, the card it has everywhere.
@@ -87,7 +87,7 @@ test('home_view (Home change 1, 2, 4): three parts, the chip and the rows come f
   await leadView.getByRole('tab', { name: /Room/ }).click();
   const note = leadView.locator('.room-chat .room-tnote[data-team="goal"]');
   await expect(note.locator('[data-origin="core"]')).toHaveText('Nunchiro app ·');
-  await expect(note).toContainText('Goal from your assistant Chief, approved by you: Ship the login page');
+  await expect(note).toContainText('Goal from your bot Chief, approved by you: Ship the login page');
 });
 
 test('home_tree (Home change 3): the Home lead first; an assistant only while it works, waits or failed (or is open); the resting ones fold into one line that unfolds', async ({ app, core }) => {
@@ -328,12 +328,12 @@ test('home_s3 (look 1117 v3 item 4): the wide Home tab has no worktree legend an
   // The New session popover in Home: no "Current checkout / New worktree" choice.
   await expect(app.locator('.shead')).toContainText('Chief'); // the Home lead's tab is in front
   await app.getByRole('button', { name: 'New session' }).first().click();
-  await expect(app.locator('.nt-in').first()).toContainText('Assistants');
+  await expect(app.locator('.nt-in').first()).toContainText('Bots');
   await expect(app.locator('.nt-place')).toHaveCount(0);
   await app.keyboard.press('Escape');
   const view = await openTeam(app);
   await view.getByRole('tab', { name: /Room/ }).click();
-  await expect(view.locator('.room-chatempty')).toContainText('The Assistants room');
+  await expect(view.locator('.room-chatempty')).toContainText('The Bots room');
   const input = view.getByRole('textbox', { name: /./ }).last();
   await expect(input).toHaveAttribute('placeholder', 'Message to Chief');
   await expect(input).toHaveAttribute('title', 'Message (goes to the lead unless you pick another agent)');
@@ -593,7 +593,7 @@ test('home_room_no_lead_is_homes (H-3)', async ({ app, core }) => {
   const input = view.getByRole('textbox', { name: /./ }).last();
   await expect(input).toHaveAttribute('placeholder', 'Message to Chief');
   core.cli('session', 'close', seat);
-  await expect(input).toHaveAttribute('placeholder', 'No assistant is open, so there is no one to message.');
+  await expect(input).toHaveAttribute('placeholder', 'No bot is open, so there is no one to message.');
 });
 
 // Look v10 Home S3-11: an idle lead's avatar read as a red "L" (its identity hue was the syntax red, the colour of broken).

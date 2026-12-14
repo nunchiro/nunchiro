@@ -367,6 +367,43 @@
   display: flex;
   gap: var(--sp-8);
 }
+.bot-details form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+.bot-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.bot-field .req {
+  color: var(--muted);
+  font-weight: 400;
+}
+.bot-card textarea.bot-job-in {
+  min-height: 72px;
+}
+.bot-details .team-leads {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-12);
+}
+.bot-details .team-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  cursor: pointer;
+}
+.bot-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  font-size: var(--fs-13);
+}
 .bot-sched {
   display: flex;
   align-items: baseline;

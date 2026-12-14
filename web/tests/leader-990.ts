@@ -47,12 +47,16 @@ export async function mateMenu(body: Locator, name: string, item: 'Edit' | 'Remo
   await body.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
   await body.getByRole('menuitem', { name: item, exact: true }).click();
 }
-/** Settings > Team > Open: the core's team_open; resolves to the seat's session id. */
+/** Bots view > Open chat: the core's team_open; resolves to the seat's session id. */
 export async function openSeat(app: Page, core: Core, name: string) {
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.spage > .sbody').getByRole('button', { name: `Open ${name}`, exact: true }).click();
-  await expect(app.locator('.settings')).toHaveCount(0);
+  await app.locator('.settings [data-open-bots]').click();
+  const bots = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
+  const exact = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+  await bots.locator('.bot-row', { has: app.locator('.bot-name .wordcut', { hasText: exact }) }).click();
+  await bots.locator('[data-bot-chat]').click();
+  await expect(app.getByRole('dialog', { name: 'Bots' })).toHaveCount(0);
   let id = '';
   await expect.poll(() => (id = sessions(core).find((s) => s.label === name && s.teammate && s.state === 'running')?.id ?? '')).not.toBe('');
   return id;

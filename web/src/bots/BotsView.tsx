@@ -20,6 +20,7 @@ import { ChiefName } from './ChiefName';
 import { Face } from './Face';
 import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
+import { BotDetails, BotRemove } from './BotDetails';
 import { MemoryRows, MemoryTab } from './BotMemory';
 import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
 import { BotPages } from '../pages/BotPages';
@@ -34,9 +35,9 @@ function modelLine(t: T, table: LevelTable, bot: Bot, mate: Teammate | undefined
   return t('bots.model.follows', { agent: agentWord(bot) });
 }
 
-type Props = { core: CoreClient; t: T; sessions: Session[]; first?: string | null; open: (id: string) => void; onNew: () => void };
+type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[]; first?: string | null; open: (id: string) => void; onNew: () => void };
 
-export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
+export function BotsView({ core, t, sessions, projects = [], first, open, onNew }: Props) {
   const team = useTeam(core, true);
   const { table, agents } = useLevels(core, true);
   const [shown, setShown] = useState<string | null>(first === LEVELS_FOLD ? null : (first?.replace(MEMORY_TAB, '') ?? null));
@@ -67,7 +68,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
@@ -158,7 +159,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
   );
 }
 
-function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line, back, chat, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const [faceErr, setFaceErr] = useState('');
@@ -243,6 +244,7 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
         ) : (
           <>
             <TrackCard t={t} record={record} />
+            {mate && <BotDetails core={core} t={t} bot={bot} mate={mate} projects={projects} home={home} />}
             <Soul core={core} t={t} bot={bot} />
             <section className="bot-card" aria-label={t('bots.schedules')}>
               <header>
@@ -270,8 +272,13 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
                 <Icon name="chevron-right" size={12} />
                 {t('bots.models')} <small>{pinned ? t('bots.models.pinned', { model: line.replace(/^[^:]*:\s*/, '') }) : t('bots.models.follow')}</small>
               </summary>
-              {mate && <Models core={core} t={t} mate={mate} table={table} />}
+              {mate && (
+                <div className="settings bots-levels" role="region" aria-label={t('bots.models')}>
+                  <Models core={core} t={t} mate={mate} table={table} />
+                </div>
+              )}
             </details>
+            {mate && <BotRemove core={core} t={t} mate={mate} sessions={sessions} schedules={schedules} onRemoved={back} />}
           </>
         )}
       </div>
@@ -333,7 +340,11 @@ function Models({ core, t, mate, table }: { core: CoreClient; t: T; mate: Teamma
   const [draft, setDraft] = useState<Draft>(() => draftOf(mate));
   const [error, setError] = useState<unknown>('');
   const [busy, setBusy] = useState(false);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(mate));
+  const saved = JSON.stringify(draftOf(mate));
+  useEffect(() => {
+    setDraft(draftOf(mate));
+  }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = JSON.stringify(draft) !== saved;
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);

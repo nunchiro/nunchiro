@@ -33,7 +33,7 @@ test('set_up_row (1032): with no assistant the tree shows the Assistants group w
   const project = core.project('nunchiro');
   core.shell(project, 'alpha');
   await openWindow(app, {}, core);
-  await expect(group(app).locator('.row.head')).toHaveText('Assistants');
+  await expect(group(app).locator('.row.head')).toHaveText('Bots');
   const row = group(app).locator('.home-setup .row');
   await expect(row).toHaveCount(1);
   await expect(row.locator('.nm')).toHaveText('Chief');
@@ -65,12 +65,12 @@ test('name_your_assistant (1034): the optional step before the first session sav
   const ids = await app.locator('.ob-step').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.step));
   expect(ids.slice(-2)).toEqual(['assistant', 'session']);
   await step(app, 'assistant').click();
-  await expect(panel(app).locator('h3')).toHaveText('Name your assistant');
+  await expect(panel(app).locator('h3')).toHaveText('Name your bot');
   await expect(panel(app)).toContainText('Optional.');
   await expect(panel(app).locator('.ob-pill')).toHaveText('Not done');
   await expect(nameField(app)).toHaveValue('Chief');
   await expect(nameField(app)).toHaveAttribute('maxlength', '40');
-  await expect(panel(app)).toContainText("The assistant's seat is a Claude seat.");
+  await expect(panel(app)).toContainText("The bot's seat is a Claude seat.");
   await expect(panel(app)).toContainText('Nothing starts until you open it.');
   await expect(panel(app).getByRole('button', { name: 'Skip', exact: true })).toBeVisible();
   // Mockup 3-1: the field and the "Runs on" value sit beside their labels, not on a line under them.
@@ -86,7 +86,7 @@ test('name_your_assistant (1034): the optional step before the first session sav
   await nameField(app).fill('Jarvis');
   await panel(app).getByRole('button', { name: 'Save name', exact: true }).click();
   await expect(panel(app).locator('.ob-pill')).toHaveText('Done');
-  await expect(panel(app)).toContainText('Your assistant is Jarvis. It is in the tree under Assistants.');
+  await expect(panel(app)).toContainText('Your bot is Jarvis. It is in the tree under Bots.');
   await expect(panel(app).getByRole('button', { name: 'Open Jarvis', exact: true })).toBeVisible();
   await expect(step(app, 'assistant')).toHaveAttribute('data-done', 'true');
   // The existing team_save made Home's lead, a Claude seat with a job; nothing was started.
@@ -149,8 +149,8 @@ test('seat_follows_rename (1034): an open seat reads "Assistants · claude" with
   const seat = sessions(core).find((s) => s.teammate === 'mate-chief')!;
   const tab = app.locator(`.tab[data-tab="${seat.id}"]`);
   await expect(tab).toContainText('Chief');
-  await expect(app.locator('.shead .dim').first()).toContainText('Assistants · claude');
-  await expect(app.locator('.shead')).not.toContainText('Assistants:');
+  await expect(app.locator('.shead .dim').first()).toContainText('Bots · claude');
+  await expect(app.locator('.shead')).not.toContainText('Bots:');
 
   await openSettings(app);
   await goPage(app, 'approvals');
@@ -177,20 +177,12 @@ test('mode_recommended_tag (S3-4): the tag sits beside the Mode name, outside th
   await expect(tag).toHaveText('Recommended: Manual');
 });
 
-// Account connectors off saves `home.connectors_off` (the core then starts the seat with no MCP server); on again clears it.
-test('account_connectors_switch: off saves home.connectors_off true, on clears it', async ({ app, core }) => {
-  const features = () => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
+// Legacy 4-row connectors section was removed from Home chief of staff on Permissions & Approvals (per-bot grants live in grants.json).
+test('legacy_connectors_section_removed: Permissions & Approvals has no connectors card or homeConnectors switch', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'approvals');
-  const sw = app.locator('input[data-setting="homeConnectors"]');
-  await expect(sw).toBeChecked();
-  await sw.click();
-  await expect(sw).not.toBeChecked();
-  await expect.poll(() => features()['home.connectors_off']).toBe(true);
-  await expect(app.locator('.srow', { hasText: 'Account connectors are off, so the assistant does not reach your mail.' })).toBeVisible();
-  await expect(app.getByText('Allowed: files in its folders')).toBeVisible();
-  await sw.click();
-  await expect(sw).toBeChecked();
-  await expect.poll(() => features()['home.connectors_off']).toBeUndefined();
+  await expect(app.locator('.settings #h-home-chief')).toHaveText('Home chief of staff');
+  await expect(app.locator('.settings #assistants-connectors')).toHaveCount(0);
+  await expect(app.locator('input[data-setting="homeConnectors"]')).toHaveCount(0);
 });

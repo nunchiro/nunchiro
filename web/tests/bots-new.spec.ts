@@ -96,7 +96,7 @@ test('new_bot_one_step: a name and one sentence make a bot with the face shown, 
   await again.getByRole('textbox', { name: 'Name' }).fill('bom');
   await again.locator('[data-template="docs"]').click();
   await again.locator('[data-new-create]').click();
-  await expect(again.getByRole('alert')).toContainText('There is already a teammate named bom here');
+  await expect(again.getByRole('alert')).toContainText('There is already a bot named bom here');
   expect(stored(core).filter((b) => b.name.toLowerCase() === 'bom')).toHaveLength(1);
   await again.getByRole('button', { name: 'Cancel' }).click();
   await expect(again).toHaveCount(0);

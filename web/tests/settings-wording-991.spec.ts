@@ -38,7 +38,7 @@ test('one_add_button_kind_C15: the Add buttons look alike; the scrollback box is
     await expect.poll(async () => (got = await b.evaluate((e) => [e.className, !!e.querySelector('svg'), getComputedStyle(e).backgroundColor]))[2]).not.toBe('');
     return got;
   };
-  const add = await look('team', 'Add teammate');
+  const add = await look('notes', 'Add a note');
   await goPage(nav.page(), 'machines');
   // Polled: the button's background can still be settling just after the page draws.
   await expect.poll(() => app.getByRole('button', { name: 'Link a machine', exact: true }).evaluate((e) => [e.className, !!e.querySelector('svg'), getComputedStyle(e).backgroundColor])).toEqual(add);

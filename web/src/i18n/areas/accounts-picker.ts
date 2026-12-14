@@ -32,7 +32,7 @@ export const en = {
   'picker3.approve': 'Approve',
   'picker3.signIn': 'Sign in',
   'picker3.linkTeam': 'Worker models: Team',
-  'picker3.linkAssistants': 'Assistant model: Assistants',
+  'picker3.linkAssistants': 'Bot model: Bots',
   'picker3.linkUsage': 'Usage',
   'picker3.useAsDefault': 'Use as default for new sessions',
   'picker3.addToggle': 'Show or hide the add-an-agent tiles',

@@ -200,7 +200,7 @@ export const en = {
   'bots.new.pinned': 'pinned: {model}',
   'bots.new.change': 'Change',
   'bots.new.place': 'Works in',
-  'bots.new.home': 'Home (with the assistants)',
+  'bots.new.home': 'Home (with the bots)',
   'bots.new.cancel': 'Cancel',
   'bots.new.create': 'Create',
   'bots.tpl.lead': 'Lead',

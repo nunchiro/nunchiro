@@ -1940,3 +1940,38 @@ While Settings > Orchestration is on (default), Claude sessions get the `orchest
 plugin and Codex sessions get one `-c developer_instructions=...` line pointing at this command; nothing is written
 under `~/.claude` or `~/.codex`. Off: new sessions get neither. Nunchiro sets no worker or depth limits; each agent
 follows its own settings. Only the owner changes this switch.
+
+## Life Bridges (Nunchiro Hands)
+
+Layer 1 bridges run inside the separate, LaunchServices-launched `Nunchiro Hands.app` helper so macOS privacy grants
+stay isolated from `Nunchiro.app` and agent shells. Free reads require `private` Reach for session callers; writes stage
+Exact cards through the Outbox and Effect State Machine.
+
+### `nunchiro life status [--json]`
+Reports whether `Nunchiro Hands.app` is attached, its version and granted capabilities, and whether the main app or core
+unexpectedly holds any macOS TCC grant (Accessibility, Automation, Calendar, or Reminders).
+
+### `nunchiro life calendar list|get|create|move [--from <ISO>] [--to <ISO>] [--calendar <name>] [--json]`
+Reads calendar events (`list`, `get`) via EventKit inside `Nunchiro Hands.app`, or stages an Exact Outbox card for
+creating (`create`) or moving (`move`) an event.
+
+### `nunchiro life reminders list|add|complete [--list <name>] [--include-completed] [--json]`
+Lists reminders (`list`) via EventKit inside `Nunchiro Hands.app`, or stages an Exact Outbox card for adding (`add`) or
+completing (`complete`) a reminder.
+
+### `nunchiro life notes search|read <query-or-id> [--limit <n>] [--json]`
+Read-only search (`search`) and read (`read`) of Apple Notes via compiled in-process Apple Events inside
+`Nunchiro Hands.app`. Notes has no native write operation; writes go through a hash-pinned Shortcut card.
+
+### `nunchiro life shortcut list|allow|revoke|allowlist|run [--sha256 <hex>] [--input <text>] [--json]`
+Lists macOS Shortcuts with content SHA-256 hashes (`list`), manages the owner's pinned allowlist (`allow`, `revoke`,
+`allowlist`), or stages an Exact Outbox card (`run`) pinned to the shortcut's SHA-256 content hash (automatically
+revoked if the shortcut is edited).
+
+### `nunchiro life execute <effect-id> --op <op> --args '<JSON>' [--json]`
+Dispatches an approved Exact-card Layer 1 write through the durable Effect State Machine (`Executing` persisted before
+dispatch; ambiguous failures transition to `Unknown` and hold the resource blocked until reconciled).
+
+### `nunchiro life reconcile <effect-id> --applied|--refused [--json]`
+Owner-only reconciliation of an `Unknown` Layer 1 effect record after checking the external state.
+

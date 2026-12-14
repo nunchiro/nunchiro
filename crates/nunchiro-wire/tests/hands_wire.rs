@@ -1,4 +1,4 @@
-//! Pilot domain wire tests and deterministic TypeScript / JSON Schema freshness checks
+//! Hands domain wire tests and deterministic TypeScript / JSON Schema freshness checks
 //! (ADR 0002, ADR 0004).
 use nunchiro_vocab::{
     AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, OwnerAccess,
@@ -52,9 +52,78 @@ export type HandsOp = {ops_union};
 export type HandsReq =
   | {{ readonly op: 'hands_ping' }}
   | {{ readonly op: 'hands_status' }}
-  | {{ readonly op: 'hands_capabilities'; readonly target?: string | null }};
+  | {{ readonly op: 'hands_capabilities'; readonly target?: string | null }}
+  | {{ readonly op: 'hands_tcc_check' }}
+  | {{
+      readonly op: 'hands_next';
+      readonly helper_version?: string | null;
+      readonly granted_apps: readonly string[];
+    }}
+  | {{
+      readonly op: 'hands_done';
+      readonly id: number;
+      readonly ok: boolean;
+      readonly result?: unknown;
+      readonly error?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_calendar_list';
+      readonly from?: string | null;
+      readonly to?: string | null;
+      readonly calendar?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_calendar_get';
+      readonly event_id: string;
+      readonly calendar?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_reminders_list';
+      readonly list?: string | null;
+      readonly include_completed: boolean;
+    }}
+  | {{
+      readonly op: 'hands_notes_search';
+      readonly query: string;
+      readonly limit?: number | null;
+    }}
+  | {{ readonly op: 'hands_notes_read'; readonly note_id: string }}
+  | {{ readonly op: 'hands_shortcut_list' }}
+  | {{
+      readonly op: 'hands_bridge_stage';
+      readonly bridge_op: string;
+      readonly args: unknown;
+      readonly source?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_bridge_execute';
+      readonly effect_id: string;
+      readonly bridge_op: string;
+      readonly args: unknown;
+    }}
+  | {{
+      readonly op: 'hands_bridge_reconcile';
+      readonly effect_id: string;
+      readonly applied: boolean;
+    }}
+  | {{
+      readonly op: 'hands_shortcut_allow';
+      readonly name: string;
+      readonly content_sha256: string;
+    }}
+  | {{ readonly op: 'hands_shortcut_revoke'; readonly name: string }}
+  | {{ readonly op: 'hands_shortcut_allowlist' }};
 
-export type KnownHandsReplyType = 'hands_pong' | 'hands_status' | 'hands_capabilities';
+export type KnownHandsReplyType =
+  | 'hands_pong'
+  | 'hands_status'
+  | 'hands_capabilities'
+  | 'hands_tcc_check'
+  | 'hands_job'
+  | 'hands_ack'
+  | 'hands_bridge_result'
+  | 'hands_bridge_staged'
+  | 'hands_shortcut_allowlist';
 
 export type KnownHandsReply =
   | {{
@@ -73,6 +142,33 @@ export type KnownHandsReply =
       readonly ops: readonly string[];
       readonly target?: string | null;
       readonly supported: boolean;
+    }}
+  | {{
+      readonly type: 'hands_tcc_check';
+      readonly warning: boolean;
+      readonly held: readonly string[];
+      readonly grants: Record<string, unknown>;
+    }}
+  | {{
+      readonly type: 'hands_job';
+      readonly job?: unknown;
+    }}
+  | {{ readonly type: 'hands_ack' }}
+  | {{
+      readonly type: 'hands_bridge_result';
+      readonly op: string;
+      readonly data: unknown;
+    }}
+  | {{
+      readonly type: 'hands_bridge_staged';
+      readonly card_id: string;
+      readonly effect_id: string;
+      readonly op: string;
+      readonly args_hash: string;
+    }}
+  | {{
+      readonly type: 'hands_shortcut_allowlist';
+      readonly entries: readonly unknown[];
     }};
 
 declare const unknownHandsReplyType: unique symbol;
@@ -101,6 +197,60 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReq::Capabilities {
             target: Some("com.apple.TextEdit".into()),
         },
+        HandsReq::TccCheck,
+        HandsReq::HelperNext {
+            helper_version: Some("0.1.0".into()),
+            granted_apps: vec!["com.apple.Notes".into()],
+        },
+        HandsReq::HelperDone {
+            id: 7,
+            ok: true,
+            result: Some(json!({"items": []})),
+            error: None,
+        },
+        HandsReq::CalendarList {
+            from: Some("2026-12-14T00:00:00Z".into()),
+            to: Some("2026-12-15T00:00:00Z".into()),
+            calendar: Some("Personal".into()),
+        },
+        HandsReq::CalendarGet {
+            event_id: "evt-1".into(),
+            calendar: None,
+        },
+        HandsReq::RemindersList {
+            list: Some("Inbox".into()),
+            include_completed: false,
+        },
+        HandsReq::NotesSearch {
+            query: "standup".into(),
+            limit: Some(10),
+        },
+        HandsReq::NotesRead {
+            note_id: "note-1".into(),
+        },
+        HandsReq::ShortcutList,
+        HandsReq::BridgeStage {
+            op: "calendar_create".into(),
+            args: json!({"summary": "Sync", "startTime": "2026-12-14T10:00:00Z", "endTime": "2026-12-14T10:30:00Z"}),
+            source: Some("morning routine".into()),
+        },
+        HandsReq::BridgeExecute {
+            effect_id: "eff-1".into(),
+            op: "calendar_create".into(),
+            args: json!({"summary": "Sync", "startTime": "2026-12-14T10:00:00Z", "endTime": "2026-12-14T10:30:00Z"}),
+        },
+        HandsReq::BridgeReconcile {
+            effect_id: "eff-1".into(),
+            applied: true,
+        },
+        HandsReq::ShortcutAllow {
+            name: "Daily Note".into(),
+            content_sha256: "a".repeat(64),
+        },
+        HandsReq::ShortcutRevoke {
+            name: "Daily Note".into(),
+        },
+        HandsReq::ShortcutAllowlist,
     ];
     for req in &reqs {
         let encoded = serde_json::to_string(req).expect("serialize HandsReq");
@@ -145,6 +295,29 @@ fn hands_req_and_reply_round_trip_every_variant() {
             target: Some("com.apple.Finder".into()),
             supported: true,
         },
+        HandsReply::TccCheck {
+            warning: true,
+            held: vec!["accessibility".into(), "calendar".into()],
+            grants: json!({"accessibility": true, "calendar": true}),
+        },
+        HandsReply::HelperJob {
+            job: Some(json!({"id": 1, "op": "calendar_list"})),
+        },
+        HandsReply::HelperJob { job: None },
+        HandsReply::Ack,
+        HandsReply::BridgeResult {
+            op: "calendar_list".into(),
+            data: json!({"events": []}),
+        },
+        HandsReply::BridgeStaged {
+            card_id: "card-1".into(),
+            effect_id: "eff-1".into(),
+            op: "calendar_create".into(),
+            args_hash: "b".repeat(64),
+        },
+        HandsReply::ShortcutAllowlist {
+            entries: vec![json!({"name": "Daily Note", "content_sha256": "a".repeat(64)})],
+        },
     ];
     for reply in &replies {
         let resp: WireResponse<HandsReply> = Ok(reply.clone());
@@ -157,20 +330,24 @@ fn hands_req_and_reply_round_trip_every_variant() {
 
 #[test]
 fn hands_req_unknown_op_preserves_exact_serde_unknown_variant_wording() {
-    let expected = "unknown variant `nope`, expected one of `hands_ping`, `hands_status`, `hands_capabilities`";
+    let expected_list = HANDS_ALL_OPS
+        .iter()
+        .map(|op| format!("`{op}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let expected = format!("unknown variant `nope`, expected one of {expected_list}");
     let err_val = serde_json::from_value::<HandsReq>(json!({"op": "nope"})).unwrap_err();
     assert_eq!(err_val.to_string(), expected);
 
     let err_str = serde_json::from_str::<HandsReq>(r#"{"op":"nope"}"#).unwrap_err();
     assert!(
-        err_str.to_string().starts_with(expected),
+        err_str.to_string().starts_with(&expected),
         "expected exact serde unknown_variant wording prefix, got: {err_str}"
     );
 }
 
 #[test]
 fn hands_req_rejects_duplicate_tags_and_malformed_known_ops() {
-    // Duplicate `"op"` tag must fail closed.
     let dup_op = serde_json::from_str::<HandsReq>(r#"{"op":"hands_ping","op":"hands_status"}"#)
         .unwrap_err()
         .to_string();
@@ -179,7 +356,6 @@ fn hands_req_rejects_duplicate_tags_and_malformed_known_ops() {
         "expected duplicate op error, got: {dup_op}"
     );
 
-    // Duplicate payload field must fail closed.
     let dup_target = serde_json::from_str::<HandsReq>(
         r#"{"op":"hands_capabilities","target":"a","target":"b"}"#,
     )
@@ -190,7 +366,6 @@ fn hands_req_rejects_duplicate_tags_and_malformed_known_ops() {
         "expected duplicate field error, got: {dup_target}"
     );
 
-    // Missing `"op"` tag fails closed.
     let missing = serde_json::from_str::<HandsReq>(r#"{}"#)
         .unwrap_err()
         .to_string();
@@ -199,7 +374,6 @@ fn hands_req_rejects_duplicate_tags_and_malformed_known_ops() {
         "expected missing op error, got: {missing}"
     );
 
-    // Extra field on unit op fails closed.
     let extra = serde_json::from_str::<HandsReq>(r#"{"op":"hands_ping","extra":1}"#)
         .unwrap_err()
         .to_string();
@@ -208,7 +382,6 @@ fn hands_req_rejects_duplicate_tags_and_malformed_known_ops() {
         "expected unknown field error, got: {extra}"
     );
 
-    // Wrong field type on known op fails closed.
     let bad_type = serde_json::from_str::<HandsReq>(r#"{"op":"hands_capabilities","target":42}"#)
         .unwrap_err()
         .to_string();
@@ -236,7 +409,6 @@ fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
     );
     assert_eq!(serde_json::to_value(&decoded).unwrap(), future_reply);
 
-    // Known reply with duplicate tag still fails closed.
     let dup = serde_json::from_str::<HandsReply>(
         r#"{"type":"hands_pong","type":"hands_status","protocol_version":1}"#,
     )
@@ -244,13 +416,16 @@ fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
     .to_string();
     assert!(dup.contains("duplicate field `type`"), "got: {dup}");
 
-    // Known refusal codes round-trip both serde and exact `<code>: <message>` wire prefix.
     let known = [
         HandsRefusalCode::HelperOffline,
         HandsRefusalCode::LocalOnly,
         HandsRefusalCode::PermissionDenied,
         HandsRefusalCode::AppNotAllowed,
         HandsRefusalCode::UnsupportedOp,
+        HandsRefusalCode::ReachDenied,
+        HandsRefusalCode::ShortcutRevoked,
+        HandsRefusalCode::EffectBlocked,
+        HandsRefusalCode::PeerUntrusted,
     ];
     for code in &known {
         let encoded = serde_json::to_value(code).unwrap();
@@ -262,7 +437,6 @@ fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
     }
     assert_eq!(HandsRefusalCode::parse("hands_future: nope"), None);
 
-    // Future refusal code string decodes cleanly into `Unknown { kind, raw }`.
     let future_code: HandsRefusalCode =
         serde_json::from_value(json!("hands_future_refusal")).unwrap();
     assert_eq!(
@@ -273,7 +447,6 @@ fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
         }
     );
 
-    // Future structured refusal payload also decodes cleanly into `Unknown { kind, raw }`.
     let future_obj = json!({"kind": "hands_rate_limited", "retry_after_ms": 500});
     let future_code_obj: HandsRefusalCode = serde_json::from_value(future_obj.clone()).unwrap();
     assert_eq!(
@@ -287,7 +460,6 @@ fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
 
 #[test]
 fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
-    // Forward-compat (ADR 0004): newly added reply fields on known variants must be ignored.
     let pong_with_extra: HandsReply =
         serde_json::from_str(r#"{"type":"hands_pong","protocol_version":1,"helper_pid":7}"#)
             .expect("known HandsReply::Pong must ignore forward-compat extra fields");
@@ -325,8 +497,17 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         }
     );
 
-    // Unknown carrying a known reply type must not serialize/impersonate known variants.
-    for known_kind in ["hands_pong", "hands_status", "hands_capabilities"] {
+    for known_kind in [
+        "hands_pong",
+        "hands_status",
+        "hands_capabilities",
+        "hands_tcc_check",
+        "hands_job",
+        "hands_ack",
+        "hands_bridge_result",
+        "hands_bridge_staged",
+        "hands_shortcut_allowlist",
+    ] {
         let spoof = HandsReply::Unknown(UnknownVariant {
             kind: known_kind.into(),
             raw: json!({"type": known_kind, "protocol_version": 99}),
@@ -337,7 +518,6 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         );
     }
 
-    // Unknown with raw object lacking `"type"` serializes cleanly with exact map length.
     let no_type_raw = HandsReply::Unknown(UnknownVariant {
         kind: "hands_future_probe".into(),
         raw: json!({"k": 1}),
@@ -365,31 +545,169 @@ fn hands_refusal_code_rejects_non_string_non_object_and_duplicate_keys() {
     );
 }
 
+fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
+    vec![
+        ("Ping", HandsReq::Ping),
+        ("Status", HandsReq::Status),
+        ("Capabilities", HandsReq::Capabilities { target: None }),
+        ("TccCheck", HandsReq::TccCheck),
+        (
+            "HelperNext",
+            HandsReq::HelperNext {
+                helper_version: None,
+                granted_apps: vec![],
+            },
+        ),
+        (
+            "HelperDone",
+            HandsReq::HelperDone {
+                id: 1,
+                ok: true,
+                result: None,
+                error: None,
+            },
+        ),
+        (
+            "CalendarList",
+            HandsReq::CalendarList {
+                from: None,
+                to: None,
+                calendar: None,
+            },
+        ),
+        (
+            "CalendarGet",
+            HandsReq::CalendarGet {
+                event_id: "e".into(),
+                calendar: None,
+            },
+        ),
+        (
+            "RemindersList",
+            HandsReq::RemindersList {
+                list: None,
+                include_completed: false,
+            },
+        ),
+        (
+            "NotesSearch",
+            HandsReq::NotesSearch {
+                query: "q".into(),
+                limit: None,
+            },
+        ),
+        (
+            "NotesRead",
+            HandsReq::NotesRead {
+                note_id: "n".into(),
+            },
+        ),
+        ("ShortcutList", HandsReq::ShortcutList),
+        (
+            "BridgeStage",
+            HandsReq::BridgeStage {
+                op: "calendar_create".into(),
+                args: json!({}),
+                source: None,
+            },
+        ),
+        (
+            "BridgeExecute",
+            HandsReq::BridgeExecute {
+                effect_id: "eff".into(),
+                op: "calendar_create".into(),
+                args: json!({}),
+            },
+        ),
+        (
+            "BridgeReconcile",
+            HandsReq::BridgeReconcile {
+                effect_id: "eff".into(),
+                applied: true,
+            },
+        ),
+        (
+            "ShortcutAllow",
+            HandsReq::ShortcutAllow {
+                name: "s".into(),
+                content_sha256: "a".repeat(64),
+            },
+        ),
+        (
+            "ShortcutRevoke",
+            HandsReq::ShortcutRevoke { name: "s".into() },
+        ),
+        ("ShortcutAllowlist", HandsReq::ShortcutAllowlist),
+    ]
+}
+
 #[test]
-fn hands_req_access_is_exhaustive_and_default_deny() {
-    let all_variants = [
+fn hands_req_access_is_exhaustive_and_local_only() {
+    let all = all_hands_variants();
+    let op_names: Vec<&str> = all.iter().map(|(_, r)| r.op_name()).collect();
+    assert_eq!(op_names.as_slice(), HANDS_ALL_OPS);
+
+    for (label, req) in &all {
+        let row: AccessRow = req.access();
+        assert_eq!(row.token_session, TokenAccess::Never, "{label}");
+        assert_eq!(row.paired_browser, BrowserAccess::Deny, "{label}");
+        assert_eq!(row.peer_machine, PeerAccess::LocalOnly, "{label}");
+        assert_eq!(row.route, RouteKind::LocalOnly, "{label}");
+        assert_eq!(row.nested_check, HUMAN_ONLY.nested_check, "{label}");
+        assert_eq!(row.response_filter, HUMAN_ONLY.response_filter, "{label}");
+    }
+
+    // Helper polling and owner-only ops must always deny agent sessions.
+    for req in [
         HandsReq::Ping,
         HandsReq::Status,
         HandsReq::Capabilities { target: None },
-    ];
-    let op_names: Vec<&str> = all_variants.iter().map(HandsReq::op_name).collect();
-    assert_eq!(op_names.as_slice(), HANDS_ALL_OPS);
-
-    for req in &all_variants {
-        let row: AccessRow = req.access();
-        assert_eq!(row.owner, OwnerAccess::Any);
-        assert_eq!(row.agent_session, AgentAccess::Deny);
-        assert_eq!(row.token_session, TokenAccess::Never);
-        assert_eq!(row.home_locked, HomeLockedAccess::Deny);
-        assert_eq!(row.paired_browser, BrowserAccess::Deny);
-        assert_eq!(row.peer_machine, PeerAccess::LocalOnly);
-        assert_eq!(row.route, RouteKind::LocalOnly);
-        assert_eq!(row.lock_kind, LockKind::OffLock);
-        assert!(row.idle_read);
-        assert!(!row.holds_active);
-        assert_eq!(row.nested_check, HUMAN_ONLY.nested_check);
-        assert_eq!(row.response_filter, HUMAN_ONLY.response_filter);
+        HandsReq::TccCheck,
+        HandsReq::HelperNext {
+            helper_version: None,
+            granted_apps: vec![],
+        },
+        HandsReq::HelperDone {
+            id: 1,
+            ok: true,
+            result: None,
+            error: None,
+        },
+        HandsReq::BridgeReconcile {
+            effect_id: "e".into(),
+            applied: true,
+        },
+        HandsReq::ShortcutAllow {
+            name: "s".into(),
+            content_sha256: "a".repeat(64),
+        },
+        HandsReq::ShortcutRevoke { name: "s".into() },
+        HandsReq::ShortcutAllowlist,
+    ] {
+        let row = req.access();
+        assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");
+        assert_eq!(row.home_locked, HomeLockedAccess::Deny, "{req:?}");
     }
+
+    assert_eq!(
+        HandsReq::HelperNext {
+            helper_version: None,
+            granted_apps: vec![],
+        }
+        .access()
+        .owner,
+        OwnerAccess::SocketOnly
+    );
+    assert_eq!(
+        HandsReq::CalendarList {
+            from: None,
+            to: None,
+            calendar: None,
+        }
+        .access()
+        .lock_kind,
+        LockKind::OffLock
+    );
 }
 
 #[test]
@@ -408,11 +726,7 @@ fn hands_ts_is_current() {
 }
 
 fn render_hands_access_snapshot() -> String {
-    let mut rows: Vec<(&'static str, HandsReq)> = vec![
-        ("Capabilities", HandsReq::Capabilities { target: None }),
-        ("Ping", HandsReq::Ping),
-        ("Status", HandsReq::Status),
-    ];
+    let mut rows = all_hands_variants();
     rows.sort_by_key(|(label, _)| *label);
     let mut lines = vec![
         "# Hands domain access table snapshot (generated by nunchiro-wire hands_wire; ADR 0002)."

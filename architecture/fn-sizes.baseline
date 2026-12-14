@@ -2,8 +2,8 @@
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
 876 crates/nunchiro-core/src/http/mod.rs::serve
-823 crates/nunchiro-core/src/server.rs::connection
-821 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
+819 crates/nunchiro-core/src/server.rs::connection
+800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 682 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 583 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 363 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
@@ -70,7 +70,6 @@
 110 crates/nunchiro-core/src/problems.rs::ended
 110 crates/nunchiro-core/src/sandbox/mod.rs::execute
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
-108 crates/nunchiro-core/src/sessions/outbox.rs::Sessions::expire_outbox
 107 crates/nunchiro-core/src/sessions/model_mode.rs::Sessions::advance_switches
 107 crates/nunchiro-core/src/widgets/act.rs::web_act
 104 crates/nunchiro-core/src/tree.rs::Tree::edited

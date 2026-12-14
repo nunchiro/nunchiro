@@ -1,0 +1,320 @@
+//! Unix socket routing for `nunchiro_wire::HandsReq` envelopes without adding legacy `Request`
+//! variants (R2 freeze).
+use super::{Registry, inside_token, token_equal};
+use crate::caps::Reach;
+use crate::hands::{HandsCaller, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
+use crate::sessions::Sessions;
+use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq, WireEnvelope, WireResponse};
+use serde_json::Value;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+/// Returns `true` when `line` carries a JSON envelope whose `request.op` belongs to the `hands_*`
+/// domain, so it is deserialized as `WireEnvelope<HandsReq>` instead of legacy `api::Request`.
+pub(super) fn is_hands_line(line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct PeekReq {
+        op: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct PeekEnv {
+        request: Option<PeekReq>,
+    }
+    serde_json::from_str::<PeekEnv>(line)
+        .ok()
+        .and_then(|e| e.request)
+        .and_then(|r| r.op)
+        .is_some_and(|op| op.starts_with("hands_"))
+}
+
+/// Evaluates live effective `Reach` for session `session_id`, honoring `reach_enabled()` and live
+/// `<home>/team/<bot>/reach.json` revocations along the session's teammate lineage (fail-closed).
+fn resolve_live_reach(reg: &Sessions, home: &Path, session_id: &str) -> Option<Reach> {
+    if !reg.reach_enabled() {
+        return None;
+    }
+    let meta = reg.session_meta(session_id).ok()?;
+    let mut effective = meta.reach?;
+    let mut cur_id = Some(session_id.to_string());
+    for _ in 0..16 {
+        let Some(id) = cur_id else { break };
+        let Ok(m) = reg.session_meta(&id) else {
+            return None;
+        };
+        if let Some(r) = m.reach {
+            effective.private &= r.private;
+        }
+        if let Some(bot_id) = m.teammate.as_deref() {
+            match crate::team::reach::load(home, bot_id) {
+                Ok(Some(live)) => effective.private &= live.private,
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+        }
+        cur_id = m.parent.clone();
+    }
+    if cur_id.is_some() {
+        return None;
+    }
+    Some(effective)
+}
+
+fn check_local_peer(peer: &std::io::Result<crate::peer::Peer>, owner: bool) -> Result<(), String> {
+    // PeerAccess::LocalOnly: refuse relayed/SSH/unreadable peers server-side.
+    if crate::peer::maybe_relay(peer) {
+        return Err(HandsRefusalCode::LocalOnly
+            .format("hands and Layer 1 bridge calls are local-only; relayed peers are refused"));
+    }
+    let Ok(p) = peer else {
+        return Err(HandsRefusalCode::PermissionDenied.format("peer identity unavailable"));
+    };
+    if p.uid != unsafe { libc::geteuid() } {
+        return Err(HandsRefusalCode::PermissionDenied.format("peer uid mismatch"));
+    }
+    if !owner && crate::judge::outside(p).is_err() {
+        return Err(
+            HandsRefusalCode::PermissionDenied.format("judge run cannot access Layer 1 bridges")
+        );
+    }
+    Ok(())
+}
+
+fn resolve_caller(
+    stream: &UnixStream,
+    peer: &std::io::Result<crate::peer::Peer>,
+    token: &str,
+    sessions: &Registry,
+    home: &Path,
+    presented_token: &str,
+    needs_peer_sig: bool,
+) -> Result<HandsCaller, String> {
+    let outside_token = presented_token.starts_with(crate::tokens::SECRET_PREFIX);
+    let mut owner = token_equal(presented_token.as_bytes(), token.as_bytes());
+    let mut effective_token = presented_token.to_string();
+    if owner && let Some(session_token) = inside_token(peer, sessions)? {
+        effective_token = session_token;
+        owner = false;
+    }
+    check_local_peer(peer, owner)?;
+    // Fail-closed: if the peer descends from ANY Nunchiro holder (including a second NUNCHIRO_HOME
+    // core's agent shell), treat it as under_holder so it can never pose as an outside owner.
+    let under_holder = if owner {
+        match peer {
+            Ok(p) => crate::peer::under_holder(p).unwrap_or(true),
+            Err(_) => true,
+        }
+    } else {
+        false
+    };
+    let (session_id, reach, binding_epoch) = if !owner && !outside_token {
+        let reg = sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let caller = reg
+            .agent_caller(&effective_token)
+            .map_err(|_| HandsRefusalCode::PermissionDenied.format("unauthorized"))?;
+        // TokenAccess::Never: refuse token-originated sessions even via their session token.
+        if reg.token_of(&caller).is_some() {
+            return Err(HandsRefusalCode::PermissionDenied
+                .format("token-originated sessions cannot access Layer 1 bridges"));
+        }
+        let reach = resolve_live_reach(&reg, home, &caller.id);
+        let epoch = reg
+            .session_meta(&caller.id)
+            .ok()
+            .and_then(|m| m.started_at)
+            .unwrap_or(1)
+            .max(1);
+        (Some(caller.id), reach, epoch)
+    } else {
+        (None, None, 1)
+    };
+    let core_under_holder = if needs_peer_sig {
+        crate::peer::self_under_holder().unwrap_or(true)
+    } else {
+        false
+    };
+    let (peer_sig_ok, peer_sig_err) = if needs_peer_sig {
+        let policy = peer_sig::default_policy_for_current_core();
+        match peer_sig::verify_stream_peer_signature(stream, &policy) {
+            Ok(()) => (true, None),
+            Err(e) => (false, Some(e)),
+        }
+    } else {
+        (false, None)
+    };
+    Ok(HandsCaller {
+        owner,
+        under_holder,
+        core_under_holder,
+        session_id,
+        reach,
+        binding_epoch,
+        outside_token,
+        peer_sig_ok,
+        peer_sig_err,
+    })
+}
+
+struct RegistryOutbox<'a> {
+    sessions: &'a Registry,
+    caller_key: String,
+}
+
+struct LockedRegistryStageTx<'a> {
+    reg: &'a mut Sessions,
+    caller_key: &'a str,
+}
+
+fn clean_outbox_source(source: Option<&str>) -> Option<String> {
+    source
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|s| {
+            s.chars()
+                .filter(|c| !c.is_control() && !crate::board::rights::hidden(*c))
+                .take(crate::outbox::SOURCE_MAX)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+}
+
+impl OutboxStageTx for LockedRegistryStageTx<'_> {
+    fn stage_card(
+        &mut self,
+        op: &str,
+        args: &Value,
+        source: Option<&str>,
+        effect_id: &str,
+    ) -> Result<StagedCard, String> {
+        let shown = crate::outbox::check(op, args)?;
+        if self.reg.queue.has_linked_outward_cards() {
+            let _ = self.reg.queue.tick_and_purge_effect_cards();
+        }
+        let waiting = self.reg.outbox_count();
+        if waiting >= crate::outbox::CARDS_MAX {
+            return Err(format!(
+                "{waiting} Outbox cards already wait for the user: stage more once they answer"
+            ));
+        }
+        let ask = crate::queue::OwnerAsk::Outward {
+            tool: op.to_string(),
+            args: args.clone(),
+            source: clean_outbox_source(source),
+            new_domains: Vec::new(),
+            from: self.caller_key.to_string(),
+            hash: crate::approval::outward_call_hash(op, args),
+            yes_at: None,
+            lines: shown.lines.clone(),
+            effect: Some(shown.effect.clone()),
+            effect_id: Some(effect_id.to_string()),
+        };
+        let card_id = self.reg.queue.ask_owner(self.caller_key, ask)?;
+        let (stored_session, stored_effect_id) = self
+            .reg
+            .queue
+            .owner_decision(&card_id)
+            .map(|d| {
+                let eid = match d.owner {
+                    Some(crate::queue::OwnerAsk::Outward { effect_id, .. }) => effect_id,
+                    _ => None,
+                };
+                (d.session_id, eid.unwrap_or_else(|| effect_id.to_string()))
+            })
+            .unwrap_or_else(|| (self.caller_key.to_string(), effect_id.to_string()));
+        if stored_effect_id != effect_id {
+            if stored_session != self.caller_key {
+                return Err(HandsRefusalCode::EffectBlocked
+                    .format("reused Outbox card belongs to another session"));
+            }
+            return Ok(StagedCard {
+                card_id,
+                effect_id: stored_effect_id,
+                reused: true,
+            });
+        }
+        Ok(StagedCard {
+            card_id,
+            effect_id: stored_effect_id,
+            reused: false,
+        })
+    }
+
+    fn rollback_card(&mut self, card_id: &str) {
+        let _ = self.reg.queue.answer_owner(|i| i.id == card_id);
+    }
+
+    fn purge_dead_cards(&mut self) {
+        let _ = self.reg.queue.purge_dead_effect_cards();
+    }
+}
+
+impl OutboxBridge for RegistryOutbox<'_> {
+    fn with_stage_tx<T>(
+        &self,
+        f: impl FnOnce(&mut dyn OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut reg = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let mut tx = LockedRegistryStageTx {
+            reg: &mut reg,
+            caller_key: &self.caller_key,
+        };
+        f(&mut tx)
+    }
+
+    fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String> {
+        let mut reg = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let now_ms = crate::queue::now_ms();
+        // Advance any matured UndoWindow approvals immediately before spending.
+        reg.expire_outbox(now_ms);
+        let spent = reg
+            .queue
+            .outbox_spend_for_effect(&self.caller_key, effect_id, op, args_hash, now_ms)
+            .ok_or_else(|| {
+                HandsRefusalCode::EffectBlocked.format(
+                    "no approved unspent Outbox card for this caller matches effect_id and args",
+                )
+            })?;
+        Ok(spent.id)
+    }
+}
+
+/// Handles one `WireEnvelope<HandsReq>` connection on `core.sock` and writes `WireResponse<HandsReply>`.
+pub(super) fn handle_connection(
+    stream: &mut UnixStream,
+    peer: &std::io::Result<crate::peer::Peer>,
+    line: &str,
+    token: &str,
+    sessions: &Registry,
+    home: &Path,
+) -> Result<(), String> {
+    let response: WireResponse<HandsReply> = (|| {
+        if !line.ends_with('\n') {
+            return Err("incomplete or oversized request".into());
+        }
+        let env: WireEnvelope<HandsReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        let needs_sig = matches!(
+            env.request,
+            HandsReq::HelperNext { .. } | HandsReq::HelperDone { .. }
+        );
+        let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
+        let outbox = RegistryOutbox {
+            sessions,
+            caller_key: caller.caller_key().to_string(),
+        };
+        crate::hands::handle_request(home, &caller, env.request, &outbox)
+    })();
+    let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    stream.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+#[path = "hands_tests.rs"]
+mod tests;

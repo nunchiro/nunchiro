@@ -58,6 +58,7 @@ impl Sessions {
                 yes_at: None,
                 lines: shown.lines.clone(),
                 effect: Some(shown.effect.clone()),
+                effect_id: None,
             },
         )?;
         Ok(Reply::Text {
@@ -253,7 +254,7 @@ impl Sessions {
     }
     /// Ticket 1002 lane 2, each tick: a yes past its undo time is approved and wakes the Home lead to send it; an
     /// approved card unspent for 10 minutes lapses; a card unanswered for 24 h expires. Each is a line in Home's room.
-    pub(super) fn expire_outbox(&mut self, now: u64) {
+    pub(crate) fn expire_outbox(&mut self, now: u64) {
         let shown_of = |i: &queue::Decision| match &i.owner {
             Some(queue::OwnerAsk::Outward { tool, args, .. }) => {
                 crate::outbox::check(tool, args).ok()
@@ -269,73 +270,20 @@ impl Sessions {
                             .collect()
                     })
                 });
-        let team = crate::team::Team::open(&self.home);
-        for item in ripe.unwrap_or_else(|e| {
+        let ripe_items = ripe.unwrap_or_else(|e| {
             eprintln!("outbox: approved cards not moved: {e}");
             vec![]
-        }) {
-            let (Some(shown), Some(queue::OwnerAsk::Outward { tool, .. })) =
+        });
+        let team = crate::team::Team::open(&self.home);
+        for item in ripe_items {
+            if let (Some(shown), Some(queue::OwnerAsk::Outward { tool, .. })) =
                 (shown_of(&item), &item.owner)
-            else {
-                continue;
-            };
-            let what = crate::outbox::words(&shown);
-            // Final review S7: only the run that staged it can spend it, so a gone run is not woken (that would open a
-            // new seat as a window open); the owner's line below says so.
-            let live = self
-                .entries
-                .get(&item.session_id)
-                .is_some_and(|e| e.agent_live());
-            // Fable round 3 review S3: and it is still the Home lead's seat.
-            let lead = team.lead_of(None).filter(|lead| {
-                live && self.seat_of(&lead.id).as_deref() == Some(item.session_id.as_str())
-            });
-            // Round 4 S-r4a: straight into that run (never `open_seat`, which could open a new seat if it ended).
-            let go = if tool == crate::outbox::COMMAND {
-                format!(
-                    "The user approved Outbox card {}: {what}. Run it now: one Bash call with exactly this line, once, and its files as they are: {}. It is allowed once, within 10 minutes; any other line asks the user.",
-                    item.id, shown.subject
-                )
-            } else {
-                format!(
-                    "The user approved Outbox card {}: {what}. Send it now: call {tool} once, with exactly the arguments you staged for this card. It is allowed once, within 10 minutes; any other call is refused.",
-                    item.id
-                )
-            };
-            let woken = lead.is_some() && self.prompt_as_user(&item.session_id, go).is_ok();
-            self.outbox_note(
-                format!("The user approved {what}; send it now."),
-                "outbox_yes",
-                &shown,
-            ); // Fable lane 2 review S5: only the staging session may spend it; when that run is gone, the owner hears it
-            // in the window too (the card then lapses as No), not only a lead that cannot send it.
-            if !woken {
-                // S-r4b: a live run that is no longer the lead's seat has not ended.
-                let why = if live {
-                    "is no longer the lead's seat"
-                } else {
-                    "has ended"
-                };
-                let line = format!(
-                    "You approved {what}, but the chief of staff's run that staged it {why}, so it cannot be sent; it will lapse as No. Ask the chief to stage it again."
-                );
-                if let Err(e) = crate::room::Log::open(&self.home, &team.home()).team(
-                    crate::room::PERSON,
-                    line,
-                    crate::room::TeamNote {
-                        what: "outbox_orphan".into(),
-                        worktree: None,
-                        name: Some(item.id.clone()),
-                        branch: None,
-                        merged: None,
-                        seat: None,
-                    },
-                ) {
-                    eprintln!("outbox: the owner's line not written: {e}");
-                }
+            {
+                self.notify_outbox_ripe(&team, &item, tool, &shown);
             }
         }
-        for lapsed in self.queue.outbox_lapsed(now) {
+        let lapsed_items = self.queue.outbox_lapsed(now);
+        for lapsed in lapsed_items {
             if let Some(lead) = team.lead_of(None) {
                 self.team_note(
                     &team.home(),
@@ -367,6 +315,73 @@ impl Sessions {
                     "outbox_expired",
                     &shown,
                 );
+            }
+        }
+        if self.queue.has_linked_outward_cards() {
+            let _ = self.queue.tick_and_purge_effect_cards();
+        }
+    }
+    fn notify_outbox_ripe(
+        &mut self,
+        team: &crate::team::Team,
+        item: &queue::Decision,
+        tool: &str,
+        shown: &crate::outbox::Shown,
+    ) {
+        let what = crate::outbox::words(shown);
+        // Final review S7: only the run that staged it can spend it, so a gone run is not woken (that would open a
+        // new seat as a window open); the owner's line below says so.
+        let live = self
+            .entries
+            .get(&item.session_id)
+            .is_some_and(|e| e.agent_live());
+        // Fable round 3 review S3: and it is still the Home lead's seat.
+        let lead = team.lead_of(None).filter(|lead| {
+            live && self.seat_of(&lead.id).as_deref() == Some(item.session_id.as_str())
+        });
+        // Round 4 S-r4a: straight into that run (never `open_seat`, which could open a new seat if it ended).
+        let go = if tool == crate::outbox::COMMAND {
+            format!(
+                "The user approved Outbox card {}: {what}. Run it now: one Bash call with exactly this line, once, and its files as they are: {}. It is allowed once, within 10 minutes; any other line asks the user.",
+                item.id, shown.subject
+            )
+        } else {
+            format!(
+                "The user approved Outbox card {}: {what}. Send it now: call {tool} once, with exactly the arguments you staged for this card. It is allowed once, within 10 minutes; any other call is refused.",
+                item.id
+            )
+        };
+        let woken = lead.is_some() && self.prompt_as_user(&item.session_id, go).is_ok();
+        self.outbox_note(
+            format!("The user approved {what}; send it now."),
+            "outbox_yes",
+            shown,
+        );
+        // Fable lane 2 review S5: only the staging session may spend it; when that run is gone, the owner hears it
+        // in the window too (the card then lapses as No), not only a lead that cannot send it.
+        if !woken {
+            // S-r4b: a live run that is no longer the lead's seat has not ended.
+            let why = if live {
+                "is no longer the lead's seat"
+            } else {
+                "has ended"
+            };
+            let line = format!(
+                "You approved {what}, but the chief of staff's run that staged it {why}, so it cannot be sent; it will lapse as No. Ask the chief to stage it again."
+            );
+            if let Err(e) = crate::room::Log::open(&self.home, &team.home()).team(
+                crate::room::PERSON,
+                line,
+                crate::room::TeamNote {
+                    what: "outbox_orphan".into(),
+                    worktree: None,
+                    name: Some(item.id.clone()),
+                    branch: None,
+                    merged: None,
+                    seat: None,
+                },
+            ) {
+                eprintln!("outbox: the owner's line not written: {e}");
             }
         }
     }

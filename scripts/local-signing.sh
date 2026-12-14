@@ -45,8 +45,42 @@ create() {
 }
 
 # Ticket 1009 round 5: --options runtime (hardened runtime) on every signature, so DYLD_INSERT_LIBRARIES and a debugger
-# cannot run code inside the binary the start-secrets keychain item trusts; the core keeps no item without it. No
-# entitlement is added: the WebKit content runs in Apple's own processes, and the app loads no third-party library.
+# cannot run code inside the binary the start-secrets keychain item trusts; the core keeps no item without it.
+# Strict inside-out signing (never `codesign --deep` for signing):
+#   1) Nested Nunchiro Hands.app binary -> Nunchiro Hands.app bundle (with helper/Hands.entitlements)
+#   2) Outer binaries -> outer Nunchiro.app last (0 entitlements, 0 TCC usage keys)
+#   3) `codesign --verify --deep --strict` for verification only.
+sign_inside_out() {
+  signer=$1
+  app=$2
+  repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
+  entitlements="$repo_root/helper/Hands.entitlements"
+  helper="$app/Contents/Helpers/Nunchiro Hands.app"
+  if [ -d "$helper" ]; then
+    [ -f "$entitlements" ] || die "missing helper entitlements file: $entitlements"
+    if [ -d "$helper/Contents/MacOS" ]; then
+      for exe in "$helper"/Contents/MacOS/*; do
+        [ -f "$exe" ] || continue
+        codesign --force --options runtime --entitlements "$entitlements" -s "$signer" "$exe" || return 1
+      done
+    fi
+    codesign --force --options runtime --entitlements "$entitlements" -s "$signer" "$helper" || return 1
+  fi
+  if [ -d "$app/Contents/MacOS" ]; then
+    for exe in "$app"/Contents/MacOS/*; do
+      [ -f "$exe" ] || continue
+      codesign --force --options runtime -s "$signer" "$exe" || return 1
+    done
+  fi
+  codesign --force --options runtime -s "$signer" "$app" || return 1
+  codesign --verify --deep --strict "$app" || return 1
+  outer_ent=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
+  [ -z "$outer_ent" ] || die "refused: outer $app carries unexpected entitlements"
+  if grep -Eq 'NS(Calendars|Reminders|AppleEvents)' "$app/Contents/Info.plist"; then
+    die "refused: outer Info.plist must not contain Calendar, Reminders, or AppleEvents usage keys"
+  fi
+}
+
 sign() {
   [ $# -eq 1 ] || die "usage: local-signing.sh sign <app>"
   app=$1
@@ -56,10 +90,10 @@ sign() {
   case "$app" in -*) app=./$app ;; esac
   if listed; then
     # Identity present: a codesign failure stops the install; it never falls back to ad hoc or to unsigned.
-    codesign --force --deep --options runtime -s "$ID" "$app" || die "codesign with \"$ID\" failed; the install must not continue unsigned"
+    sign_inside_out "$ID" "$app" || die "codesign with \"$ID\" failed; the install must not continue unsigned"
     echo "local-signing: signed $app with \"$ID\""
   else
-    codesign --force --deep --options runtime -s - "$app" || die "ad hoc codesign failed"
+    sign_inside_out - "$app" || die "ad hoc codesign failed"
     echo "local-signing: signed $app ad hoc (\"$ID\" is not in the keychain; run 'scripts/local-signing.sh create' once to keep macOS permissions across installs)"
   fi
 }

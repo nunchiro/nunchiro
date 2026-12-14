@@ -1,0 +1,63 @@
+#!/bin/sh
+# Builds the nested Nunchiro Hands.app Swift helper bundle (LSUIElement, own bundle ID per channel).
+# Usage:
+#   helper/build-helper.sh --out <dest-dir> [--channel dev|release|rc] [--version <semver>] [--build <num>]
+set -eu
+cd "$(dirname "$0")/.."
+root=$(pwd -P)
+
+out_dir=""
+channel="dev"
+version=""
+build_num="1"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out_dir=$2; shift 2 ;;
+    --channel) channel=$2; shift 2 ;;
+    --version) version=$2; shift 2 ;;
+    --build) build_num=$2; shift 2 ;;
+    *) echo "build-helper: unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+[ -n "$out_dir" ] || { echo "build-helper: --out <dest-dir> is required" >&2; exit 2; }
+
+case "$channel" in
+  dev|release) bundle_id="dev.nunchiro.app.hands" ;;
+  rc) bundle_id="dev.nunchiro.app.rc.hands" ;;
+  *) echo "build-helper: invalid --channel $channel (expected dev|release|rc)" >&2; exit 2 ;;
+esac
+
+if [ -z "$version" ]; then
+  version=$(python3 -I -c 'import json; print(json.load(open("app/src-tauri/tauri.conf.json"))["version"])')
+fi
+
+bundle="$out_dir/Nunchiro Hands.app"
+rm -rf "$bundle"
+mkdir -p "$bundle/Contents/MacOS"
+
+sed -e "s|__BUNDLE_ID__|$bundle_id|g" \
+    -e "s|__VERSION__|$version|g" \
+    -e "s|__BUILD__|$build_num|g" \
+    "$root/helper/Info.plist.in" > "$bundle/Contents/Info.plist"
+
+arch=$(uname -m)
+swiftc -O \
+  -target "${arch}-apple-macosx15.0" \
+  -framework AppKit \
+  -framework EventKit \
+  -framework ApplicationServices \
+  -framework Security \
+  -framework CryptoKit \
+  -framework Carbon \
+  -lsqlite3 \
+  "$root/helper/Sources/CoreClient.swift" \
+  "$root/helper/Sources/CalendarBridge.swift" \
+  "$root/helper/Sources/RemindersBridge.swift" \
+  "$root/helper/Sources/NotesBridge.swift" \
+  "$root/helper/Sources/ShortcutsBridge.swift" \
+  "$root/helper/Sources/main.swift" \
+  -o "$bundle/Contents/MacOS/Nunchiro Hands"
+
+echo "$bundle"

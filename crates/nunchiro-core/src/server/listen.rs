@@ -85,6 +85,11 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
         .map_err(|e| eprintln!("event journal: {e}"))
         .ok();
     crate::accounts::check_own_rows_soon(home); // the Reviewer's family pick reads them (never in tests)
+    if let Err(e) =
+        crate::outbox::effect::EffectStore::recover_after_restart(home, crate::queue::now_ms())
+    {
+        eprintln!("effect store recovery: {e}");
+    }
     let result = serve_locked(home);
     // Here, not in serve_locked: its early `?` returns would skip it. A status command still running (a hung
     // one) would outlive the core in its own process group.

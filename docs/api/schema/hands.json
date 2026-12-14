@@ -6,7 +6,11 @@
         "hands_local_only",
         "hands_permission_denied",
         "hands_app_not_allowed",
-        "hands_unsupported_op"
+        "hands_unsupported_op",
+        "hands_reach_denied",
+        "hands_shortcut_revoked",
+        "hands_effect_blocked",
+        "hands_peer_untrusted"
       ],
       "type": "string"
     },
@@ -93,6 +97,119 @@
             "supported"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "grants": true,
+            "held": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "hands_tcc_check",
+              "type": "string"
+            },
+            "warning": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "warning",
+            "held",
+            "grants"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "job": true,
+            "type": {
+              "const": "hands_job",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "hands_ack",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": true,
+            "op": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_bridge_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "op",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args_hash": {
+              "type": "string"
+            },
+            "card_id": {
+              "type": "string"
+            },
+            "effect_id": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_bridge_staged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "card_id",
+            "effect_id",
+            "op",
+            "args_hash"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entries": {
+              "items": true,
+              "type": "array"
+            },
+            "type": {
+              "const": "hands_shortcut_allowlist",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "entries"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -136,6 +253,327 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_tcc_check",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "granted_apps": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "helper_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "granted_apps"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "op": {
+              "const": "hands_done",
+              "type": "string"
+            },
+            "result": true
+          },
+          "required": [
+            "op",
+            "id",
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "calendar": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_calendar_list",
+              "type": "string"
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "calendar": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "event_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_calendar_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "event_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "include_completed": {
+              "type": "boolean"
+            },
+            "list": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_reminders_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "include_completed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_notes_search",
+              "type": "string"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "query"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "note_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_notes_read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "note_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_shortcut_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": true,
+            "bridge_op": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_bridge_stage",
+              "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "bridge_op",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": true,
+            "bridge_op": {
+              "type": "string"
+            },
+            "effect_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_bridge_execute",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "effect_id",
+            "bridge_op",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "applied": {
+              "type": "boolean"
+            },
+            "effect_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_bridge_reconcile",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "effect_id",
+            "applied"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "content_sha256": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_shortcut_allow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name",
+            "content_sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_shortcut_revoke",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_shortcut_allowlist",
+              "type": "string"
             }
           },
           "required": [

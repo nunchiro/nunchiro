@@ -1569,6 +1569,7 @@ fn a_paired_browser_reads_only_its_own_projection() {
                 yes_at: None,
                 lines: vec![],
                 effect: None,
+                effect_id: None,
             },
         )
         .unwrap();

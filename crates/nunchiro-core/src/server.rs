@@ -22,11 +22,12 @@ use std::{
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod cadence;
 mod client;
+mod hands;
 mod listen;
 #[cfg(test)]
 use client::Until;
 pub(crate) use client::call_with_token;
-pub use client::{call, call_by, call_local, call_value};
+pub use client::{call, call_by, call_hands, call_hands_with_token, call_local, call_value};
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
 use listen::{exit_on_signal, flock_failure, serve_locked};
@@ -76,6 +77,22 @@ pub static COMMIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// F24: left by a full stop or a signal until the next core starts, so the app can tell those from a crash.
 const STOPPED: &str = "core.stopped";
 
+/// Sets 2 s read/write timeouts and reads one bounded newline-delimited frame. Returns `Ok(None)`
+/// when the peer already closed before `setsockopt` (liveness probe -> EINVAL).
+fn read_connection_line(stream: &mut UnixStream) -> Result<Option<String>, String> {
+    for set in [UnixStream::set_read_timeout, UnixStream::set_write_timeout] {
+        match set(stream, Some(Duration::from_secs(2))) {
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => return Ok(None),
+            result => result.map_err(|e| e.to_string())?,
+        }
+    }
+    let mut line = String::new();
+    BufReader::new((&mut *stream).take(FRAME_BYTES))
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(line))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
@@ -94,18 +111,12 @@ fn connection(
     let mut nudged = None;
     // Ticket 571: the question hook whose ask is recorded, until its deny is handed over.
     let mut asked = None;
-    // A peer that already closed (the CLI's liveness probe) makes macOS `setsockopt` fail with EINVAL: nothing to
-    // serve, nothing to log.
-    for set in [UnixStream::set_read_timeout, UnixStream::set_write_timeout] {
-        match set(stream, Some(Duration::from_secs(2))) {
-            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => return Ok(()),
-            result => result.map_err(|e| e.to_string())?,
-        }
+    let Some(line) = read_connection_line(stream)? else {
+        return Ok(());
+    };
+    if hands::is_hands_line(&line) {
+        return hands::handle_connection(stream, &peer, &line, token, sessions, home);
     }
-    let mut line = String::new();
-    BufReader::new((&mut *stream).take(FRAME_BYTES))
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
     let mut outside = false; // ticket 573 round 3: an outside token's request
     let mut presented = None; // round 6: a non-owner credential, resolved for the redaction below
     let peer_fd = std::os::fd::AsRawFd::as_raw_fd(stream);

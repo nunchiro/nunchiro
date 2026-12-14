@@ -31,6 +31,7 @@ pub mod digest; // lead structure m5 F3: the daily Digest
 pub mod events; // ticket 573 slice 2
 pub mod governor; // the Mac's line for heavy work
 pub mod grants;
+pub mod hands;
 pub mod machines; // v1a-06
 // v1b-15
 pub mod board;
@@ -46,6 +47,7 @@ pub mod loops; // ticket 1003
 mod opener; // ticket 800
 pub mod outbox; // ticket 1002 lane 2
 pub mod pages;
+pub mod permissions;
 pub mod probe; // shared OS hardware and memory-pressure probe
 pub mod proc_id; // ORCH-2 O2-05: process identity and the Destroyed proof
 pub mod process; // V2-1b r3: `setsid` for the CLI restart helper

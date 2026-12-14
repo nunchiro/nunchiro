@@ -245,6 +245,16 @@ pub(crate) fn under_holder(peer: &Peer) -> io::Result<bool> {
     if p.version != peer.version {
         return Err(io::Error::other("peer exited before its check"));
     }
+    under_holder_from(&mut p)
+}
+
+/// Whether the current process (core daemon itself) descends from any Nunchiro holder.
+pub(crate) fn self_under_holder() -> io::Result<bool> {
+    let mut p = read(std::process::id() as i32)?;
+    under_holder_from(&mut p)
+}
+
+fn under_holder_from(p: &mut Process) -> io::Result<bool> {
     let me = unsafe { libc::geteuid() };
     judge(me, || {
         if p.ppid <= 1 {
@@ -262,7 +272,7 @@ pub(crate) fn under_holder(peer: &Peer) -> io::Result<bool> {
         if again.id != p.id || again.ppid != p.ppid {
             return Err(io::Error::other("process tree changed during check"));
         }
-        p = parent;
+        *p = parent;
         Ok(Some((parent.uid, args)))
     })
 }

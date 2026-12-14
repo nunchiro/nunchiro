@@ -102,6 +102,8 @@ pub enum OwnerAsk {
         lines: Vec<crate::outbox::Line>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effect: Option<crate::outbox::Effect>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect_id: Option<String>,
     },
     /// Ticket 1003: a card about one open loop (`loops::Row`). `change` "add": the Home lead (`from`) heard a promise
     /// or a waiting-for item, and a yes keeps `row` (nothing is stored before it). "close": the lead says `row` is done
@@ -592,7 +594,9 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
         | (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. })
         | (Some(OwnerAsk::ItemAsk { task, .. }), OwnerAsk::ItemAsk { task: t, .. }) => task == t,
         (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
-        (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => hash == h,
+        (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => {
+            i.session_id == session && hash == h
+        }
         (
             Some(OwnerAsk::Schedule {
                 id,
@@ -787,6 +791,9 @@ impl Queue {
                 q.disk.owner.retain(|i| !ids.contains(&i.id));
                 Ok(())
             })?;
+            if sync_expired_outward_effects(&self.home, &gone, now) {
+                let _ = self.purge_dead_effect_cards();
+            }
         }
         Ok(gone)
     }
@@ -820,7 +827,7 @@ impl Queue {
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let gone: Vec<Decision> = self
+        let mut gone: Vec<Decision> = self
             .disk
             .owner
             .iter()
@@ -834,7 +841,11 @@ impl Queue {
         self.outbox_yes.retain(|id, _| !ids.contains(id));
         for i in &gone {
             if let Some(OwnerAsk::Outward {
-                tool, hash, args, ..
+                tool,
+                hash,
+                args,
+                effect_id,
+                ..
             }) = &i.owner
             {
                 let mail = crate::outbox::check(tool, args)
@@ -849,8 +860,23 @@ impl Queue {
                     session: i.session_id.clone(),
                     until: now + spend,
                     domains: domains(i),
+                    effect_id: effect_id.clone(),
                 });
             }
+        }
+        if sync_ripe_outward_effects(&self.home, &gone, now) {
+            let _ = self.purge_dead_effect_cards();
+            let alive: BTreeSet<&str> =
+                self.outbox_approved.iter().map(|a| a.id.as_str()).collect();
+            gone.retain(|i| {
+                !matches!(
+                    &i.owner,
+                    Some(OwnerAsk::Outward {
+                        effect_id: Some(_),
+                        ..
+                    })
+                ) || alive.contains(i.id.as_str())
+            });
         }
         Ok(gone)
     }
@@ -871,6 +897,25 @@ impl Queue {
         })?;
         Some(self.outbox_approved.remove(at))
     }
+    /// Atomically spends the approved Outbox card linked to `effect_id` for `session`, `tool`,
+    /// and `hash`. Refuses another session's effect or a lapsed/unapproved card.
+    pub fn outbox_spend_for_effect(
+        &mut self,
+        session: &str,
+        effect_id: &str,
+        tool: &str,
+        hash: &str,
+        now: u64,
+    ) -> Option<Approved> {
+        let at = self.outbox_approved.iter().position(|a| {
+            a.effect_id.as_deref() == Some(effect_id)
+                && a.tool == tool
+                && a.session == session
+                && crate::schedule::same(&a.hash, hash)
+                && now < a.until
+        })?;
+        Some(self.outbox_approved.remove(at))
+    }
     /// Look v20 S1: card `id` is approved and not yet spent or lapsed.
     pub fn outbox_approved(&self, id: &str) -> bool {
         self.outbox_approved.iter().any(|a| a.id == id)
@@ -881,7 +926,104 @@ impl Queue {
             .into_iter()
             .partition(|a| now >= a.until);
         self.outbox_approved = kept;
+        if sync_lapsed_outward_effects(&self.home, &gone, now) {
+            let _ = self.purge_dead_effect_cards();
+        }
         gone
+    }
+    /// Returns `true` when any queued or approved Outbox card carries a linked `effect_id`.
+    pub fn has_linked_outward_cards(&self) -> bool {
+        self.disk.owner.iter().any(|i| {
+            matches!(
+                &i.owner,
+                Some(OwnerAsk::Outward {
+                    effect_id: Some(_),
+                    ..
+                })
+            )
+        }) || self.outbox_approved.iter().any(|a| a.effect_id.is_some())
+    }
+    /// Drops any queued or approved `OwnerAsk::Outward` card whose linked `effect_id` is no longer
+    /// live (`Pending` / `UndoWindow` / `Ready`) in `EffectStore`. Returns the count of dropped
+    /// queued cards.
+    pub fn purge_dead_effect_cards(&mut self) -> Result<usize, String> {
+        if !self.has_linked_outward_cards() {
+            return Ok(0);
+        }
+        let live: BTreeSet<String> = match crate::outbox::effect::EffectStore::with_lock(
+            &self.home,
+            |s| {
+                Ok(s.records()
+                    .iter()
+                    .filter(|r| r.state.is_live())
+                    .map(|r| r.id.clone())
+                    .collect())
+            },
+        ) {
+            Ok(live) => live,
+            Err(e) => {
+                eprintln!(
+                    "nunchiro-core: outbox effect store unreadable ({e}); skipping linked card purge"
+                );
+                return Ok(0);
+            }
+        };
+        self.purge_effect_cards_not_in(&live)
+    }
+    /// Ticks `EffectStore` using wall time sampled inside the effect lock, then drops any queued
+    /// or approved `OwnerAsk::Outward` card whose linked `effect_id` is no longer live.
+    pub fn tick_and_purge_effect_cards(&mut self) -> Result<usize, String> {
+        if !self.has_linked_outward_cards() {
+            return Ok(0);
+        }
+        let live: BTreeSet<String> = match crate::outbox::effect::EffectStore::with_lock(
+            &self.home,
+            |s| {
+                let _ = s.tick(now_ms());
+                Ok(s.records()
+                    .iter()
+                    .filter(|r| r.state.is_live())
+                    .map(|r| r.id.clone())
+                    .collect())
+            },
+        ) {
+            Ok(live) => live,
+            Err(e) => {
+                eprintln!(
+                    "nunchiro-core: outbox effect store unreadable ({e}); skipping linked card purge"
+                );
+                return Ok(0);
+            }
+        };
+        self.purge_effect_cards_not_in(&live)
+    }
+    fn purge_effect_cards_not_in(&mut self, live: &BTreeSet<String>) -> Result<usize, String> {
+        self.outbox_approved
+            .retain(|a| a.effect_id.as_deref().is_none_or(|eid| live.contains(eid)));
+        let dead_ids: BTreeSet<String> = self
+            .disk
+            .owner
+            .iter()
+            .filter(|i| {
+                matches!(
+                    &i.owner,
+                    Some(OwnerAsk::Outward {
+                        effect_id: Some(eid),
+                        ..
+                    }) if !live.contains(eid)
+                )
+            })
+            .map(|i| i.id.clone())
+            .collect();
+        if dead_ids.is_empty() {
+            return Ok(0);
+        }
+        self.outbox_yes.retain(|id, _| !dead_ids.contains(id));
+        self.change(|q| {
+            q.disk.owner.retain(|i| !dead_ids.contains(&i.id));
+            Ok(())
+        })?;
+        Ok(dead_ids.len())
     }
     /// Ticket 1002 lane 2: whether the user said yes to an Outbox card to this recipient domain.
     pub fn outbox_domain_known(&self, domain: &str) -> bool {
@@ -907,4 +1049,70 @@ impl Queue {
             Ok(())
         })
     }
+}
+
+fn sync_ripe_outward_effects(home: &Path, ripe: &[Decision], now: u64) -> bool {
+    let has_effect = ripe.iter().any(|i| {
+        matches!(
+            &i.owner,
+            Some(OwnerAsk::Outward {
+                effect_id: Some(_),
+                ..
+            })
+        )
+    });
+    if !has_effect {
+        return false;
+    }
+    crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let eff_now = now.max(now_ms());
+        let changed = s.tick(eff_now)?;
+        Ok(changed.iter().any(|id| !s.is_live(id)))
+    })
+    .unwrap_or(false)
+}
+
+fn sync_lapsed_outward_effects(home: &Path, lapsed: &[Approved], now: u64) -> bool {
+    let ids: Vec<&str> = lapsed
+        .iter()
+        .filter_map(|a| a.effect_id.as_deref())
+        .collect();
+    if ids.is_empty() {
+        return false;
+    }
+    crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let eff_now = now.max(now_ms());
+        let mut any_died = s.tick(eff_now)?.iter().any(|id| !s.is_live(id));
+        for eid in &ids {
+            if s.refuse(eid, eff_now, "lapsed").is_err() {
+                any_died = true;
+            }
+        }
+        Ok(any_died)
+    })
+    .unwrap_or(false)
+}
+
+fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) -> bool {
+    let ids: Vec<&str> = gone
+        .iter()
+        .filter_map(|i| match &i.owner {
+            Some(OwnerAsk::Outward { effect_id, .. }) => effect_id.as_deref(),
+            _ => None,
+        })
+        .collect();
+    if ids.is_empty() {
+        return false;
+    }
+    crate::outbox::effect::EffectStore::with_lock(home, |s| {
+        let eff_now = now.max(now_ms());
+        let mut any_died = s.tick(eff_now)?.iter().any(|id| !s.is_live(id));
+        for eid in &ids {
+            if s.refuse(eid, eff_now, "expired").is_err() {
+                any_died = true;
+            }
+        }
+        Ok(any_died)
+    })
+    .unwrap_or(true)
 }

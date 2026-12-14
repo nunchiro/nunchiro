@@ -371,6 +371,8 @@ pub struct Approved {
     pub domains: Vec<String>,
     /// Ticket 1003: a mail's recipients and subject, for the waiting-for row its spend makes.
     pub mail: Option<(String, String)>,
+    /// Linked Effect State Machine record ID for Layer 1 helper outward cards.
+    pub effect_id: Option<String>,
 }
 struct Evidence<'a> {
     source: &'a str,
@@ -672,7 +674,8 @@ impl Queue {
         }
         // Ticket 1109: a setup ask for a worktree removed while it waited opened the start-up sheet at every start.
         queue.disk.owner.retain(|i| !gone_setup(i));
-        if retired_budget > 0 {
+        let purged_effects = queue.purge_dead_effect_cards().unwrap_or(0);
+        if retired_budget > 0 && purged_effects == 0 {
             queue.save()?;
         }
         Ok(queue)

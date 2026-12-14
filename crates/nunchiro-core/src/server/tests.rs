@@ -387,6 +387,7 @@ fn window_answer_on_outbox_card_is_refused_even_for_verified_relay() {
                 yes_at: None,
                 lines: vec![],
                 effect: None,
+                effect_id: None,
             },
         )
         .unwrap();

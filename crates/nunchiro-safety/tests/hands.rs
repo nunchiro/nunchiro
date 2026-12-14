@@ -382,3 +382,250 @@ fn allowlist_requires_exact_bundle_id_and_team_id_and_denylist_always_wins() {
     assert_eq!(apple_permit.team_id(), APPLE_PLATFORM_TEAM_ID);
     assert!(!apple_permit.electron());
 }
+
+#[test]
+fn hands_step_classifier_separates_safe_commit_and_pay_across_all_mutating_verbs() {
+    use nunchiro_safety::{
+        HandsActionClass, HandsControlFacts, HandsVerbKind, StepDecision, classify_hands_action,
+        decide_hands_step,
+    };
+
+    // 1. Pay signals across English, currency amounts, and CJK / European languages ALWAYS classify as Pay
+    //    and NEVER yield StepDecision::Press even if a witness hash is supplied.
+    for pay_label in [
+        "Buy Now",
+        "Place Order",
+        "Pay $49.99",
+        "Total 19,99 €",
+        "₩40,000",
+        "결제하기",
+        "購入する",
+        "立即付款",
+        "Jetzt kaufen",
+        "Pagar",
+        "Payer",
+        "Subscribe",
+        "Checkout",
+        "Apple Pay",
+    ] {
+        let press = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: pay_label,
+            label: pay_label,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&press),
+            HandsActionClass::Pay,
+            "Press `{pay_label}` must classify as Pay"
+        );
+        assert_eq!(
+            decide_hands_step(&press, "a".repeat(64).as_str(), Some(&"a".repeat(64))),
+            StepDecision::Pay,
+            "Pay `{pay_label}` must never get StepDecision::Press"
+        );
+
+        // Select cannot bypass Pay by placing a pay word in the option!
+        let select = HandsControlFacts {
+            verb: HandsVerbKind::Select,
+            role: "AXPopUpButton",
+            title: "Action",
+            label: "Action",
+            option: Some(pay_label),
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&select),
+            HandsActionClass::Pay,
+            "Select option `{pay_label}` must classify as Pay"
+        );
+
+        // Menu cannot bypass Pay!
+        let path = ["File", pay_label];
+        let menu = HandsControlFacts {
+            verb: HandsVerbKind::Menu,
+            role: "AXMenuItem",
+            title: pay_label,
+            label: pay_label,
+            menu_path: &path,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&menu),
+            HandsActionClass::Pay,
+            "Menu `{pay_label}` must classify as Pay"
+        );
+    }
+
+    // 2. Commit signals across Press, Select, Menu, and default buttons classify as Commit.
+    for commit_label in [
+        "Send",
+        "Post",
+        "Delete",
+        "Submit",
+        "Confirm",
+        "Share",
+        "Approve",
+        "Publish",
+        "Quit",
+        "Empty Trash",
+        "Export…",
+        "Print…",
+        "보내기",
+        "삭제",
+        "送信",
+        "Supprimer",
+    ] {
+        let press = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: commit_label,
+            label: commit_label,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&press),
+            HandsActionClass::Commit,
+            "Press `{commit_label}` must classify as Commit"
+        );
+
+        let select = HandsControlFacts {
+            verb: HandsVerbKind::Select,
+            role: "AXPopUpButton",
+            title: "Choose",
+            label: "Choose",
+            option: Some(commit_label),
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&select),
+            HandsActionClass::Commit,
+            "Select option `{commit_label}` must classify as Commit"
+        );
+
+        let path = ["Edit", commit_label];
+        let menu = HandsControlFacts {
+            verb: HandsVerbKind::Menu,
+            role: "AXMenuItem",
+            title: commit_label,
+            label: commit_label,
+            menu_path: &path,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_hands_action(&menu),
+            HandsActionClass::Commit,
+            "Menu `{commit_label}` must classify as Commit"
+        );
+    }
+
+    // 3. Default button of a sheet/dialog fails closed to Commit (and Pay if window has money).
+    let default_btn = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Open",
+        label: "Open",
+        is_default_button: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&default_btn),
+        HandsActionClass::Commit
+    );
+
+    let pay_window_btn = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Continue",
+        label: "Continue",
+        window_title: "Checkout — $49.99",
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&pay_window_btn),
+        HandsActionClass::Pay
+    );
+
+    // 4. Unknown / empty button labels fail closed to Commit.
+    let unknown_btn = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Frobulate",
+        label: "Frobulate",
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&unknown_btn),
+        HandsActionClass::Commit
+    );
+
+    // 5. Benign controls, plain text inputs, harmless menus, and Scroll stay Safe.
+    let show_more = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Show more",
+        label: "Show more",
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&show_more), HandsActionClass::Safe);
+
+    let text_field = HandsControlFacts {
+        verb: HandsVerbKind::SetValue,
+        role: "AXTextField",
+        title: "Search",
+        label: "Search",
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&text_field), HandsActionClass::Safe);
+
+    let card_field = HandsControlFacts {
+        verb: HandsVerbKind::SetValue,
+        role: "AXTextField",
+        title: "Card Number",
+        label: "Card Number",
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&card_field), HandsActionClass::Pay);
+
+    let benign_menu_path = ["View", "Show Sidebar"];
+    let benign_menu = HandsControlFacts {
+        verb: HandsVerbKind::Menu,
+        role: "AXMenuItem",
+        title: "Show Sidebar",
+        label: "Show Sidebar",
+        menu_path: &benign_menu_path,
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&benign_menu), HandsActionClass::Safe);
+
+    let scroll = HandsControlFacts {
+        verb: HandsVerbKind::Scroll,
+        window_title: "Checkout — $49.99",
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&scroll), HandsActionClass::Safe);
+
+    // 6. Witnessed decision transitions: no witness -> Step, matching witness -> Press, drifted -> Refuse(step_stale).
+    let send = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Send",
+        label: "Send",
+        ..Default::default()
+    };
+    let h1 = "1".repeat(64);
+    let h2 = "2".repeat(64);
+    assert_eq!(
+        decide_hands_step(&send, &h1, None),
+        StepDecision::Step(h1.clone())
+    );
+    assert_eq!(
+        decide_hands_step(&send, &h1, Some(&h1)),
+        StepDecision::Press(None)
+    );
+    match decide_hands_step(&send, &h2, Some(&h1)) {
+        StepDecision::Refuse(msg) => assert!(msg.starts_with("step_stale:")),
+        other => panic!("expected step_stale refusal, got {other:?}"),
+    }
+}

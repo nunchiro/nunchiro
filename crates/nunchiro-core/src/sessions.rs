@@ -41,6 +41,7 @@ pub(crate) mod face;
 pub(crate) mod failover; // ORCH-2 §2.6: agent failover (account carry / model switch)
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
+pub(crate) mod hands;
 mod home;
 mod launch;
 mod mac; // the Mac's line for heavy work
@@ -1303,8 +1304,7 @@ impl Sessions {
         self.finish_close(close_clock()); // V2-6d
         let tick_now = queue::now_ms();
         self.expire_outbox(tick_now); // ticket 1002 lane 2
-        crate::team::skills::expire_cards(self, tick_now);
-        crate::browser::step::expire_cards(self, tick_now);
+        hands::expire_cards(self, tick_now);
         self.loops_overdue(queue::now_ms()); // ticket 1003
         self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.

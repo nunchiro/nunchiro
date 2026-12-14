@@ -315,6 +315,7 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
                 shot: "ab".into(),
                 state: "st".into(),
                 note: None,
+                hands: None,
             },
         ),
         (
@@ -323,6 +324,7 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
                 space: "sp".into(),
                 host: "example.com".into(),
                 note: None,
+                hands: None,
             },
         ),
         (
@@ -333,6 +335,7 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
                 label: "Buy".into(),
                 host: "shop.example.com".into(),
                 link: None,
+                hands: None,
             },
         ),
         (

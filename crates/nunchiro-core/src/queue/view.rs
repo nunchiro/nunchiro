@@ -238,6 +238,10 @@ pub fn phone_tier(kind: &str) -> PhoneTier {
 /// later are Mac only.
 fn owner_tier(ask: &OwnerAsk, kind: &str) -> PhoneTier {
     match ask {
+        // Mac-app Hands Leases, Steps, and payment hand-offs are ALWAYS Mac-only (T3b).
+        OwnerAsk::Step { hands: Some(_), .. }
+        | OwnerAsk::Lease { hands: Some(_), .. }
+        | OwnerAsk::Handoff { hands: Some(_), .. } => PhoneTier::T3b,
         OwnerAsk::Schedule { change, .. } => match change.as_str() {
             "add" | "resume" => PhoneTier::T3a,
             "pause" => PhoneTier::T1,
@@ -397,6 +401,7 @@ fn owner_shape(
 fn owner_shape_tail(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String>) {
     use Action::{No, Yes};
     match ask {
+        OwnerAsk::Step { hands: Some(_), .. } => (Shape::Confirm, vec![Yes, No], vec![], None),
         OwnerAsk::Step { .. } => (
             Shape::Confirm,
             vec![Yes, No, Action::TakeControl],

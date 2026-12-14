@@ -287,6 +287,14 @@ impl OutboxBridge for RegistryOutbox<'_> {
             })?;
         Ok(spent.id)
     }
+
+    fn ask_hands_card(&self, ask: crate::queue::OwnerAsk) -> Result<String, String> {
+        let mut reg = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        reg.queue.ask_owner(&self.caller_key, ask)
+    }
 }
 
 /// Authorizes a verified `Nunchiro Hands.app` helper call through `nunchiro_safety::authorize`.

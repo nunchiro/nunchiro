@@ -148,6 +148,12 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
             bundle_id: "com.apple.TextEdit".into(),
         },
         HandsReq::AppAllowlist,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: None,
+        },
+        HandsReq::LeaseList,
+        HandsReq::LeaseRevoke { lease_id: None },
     ] {
         let err = authorize_verified_helper_request(denied.clone())
             .expect_err("non-helper HandsReq must be denied to CallerClass::Hands");

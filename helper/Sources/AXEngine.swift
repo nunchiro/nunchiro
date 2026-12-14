@@ -8,8 +8,26 @@ import Foundation
 private struct ElementWitness: Equatable {
     let role: String
     let title: String
+    let label: String
+    let description: String
     let identifier: String
     let frameHash: String
+    let isDefaultButton: Bool
+
+    func witnessHash(bundleId: String, teamId: String, windowTitle: String) -> String {
+        AXEngine.computeElementWitnessHash(
+            bundleId: bundleId,
+            teamId: teamId,
+            windowTitle: windowTitle,
+            role: role,
+            title: title,
+            label: label,
+            description: description,
+            identifier: identifier,
+            frameHash: frameHash,
+            isDefaultButton: isDefaultButton
+        )
+    }
 }
 
 private struct IndexedElement {
@@ -141,9 +159,91 @@ final class AXEngine: @unchecked Sendable {
         }
     }
 
-    // MARK: - Menu Policy (also directly exercised by live Swift self-test)
+    // MARK: - Witness Hashing & Menu Policy (also directly exercised by live Swift self-test)
 
-    /// Validates a menu path against forbidden system menus (Apple menu at depth 0, Services at any depth).
+    /// Deterministic SHA-256 witness digest binding element metadata to its app and window.
+    static func computeElementWitnessHash(
+        bundleId: String,
+        teamId: String,
+        windowTitle: String,
+        role: String,
+        title: String,
+        label: String,
+        description: String,
+        identifier: String,
+        frameHash: String,
+        isDefaultButton: Bool
+    ) -> String {
+        let spec = [
+            "ax-witness-v1",
+            HandsPolicy.asciiLower(bundleId),
+            teamId,
+            windowTitle,
+            role,
+            title,
+            label,
+            description,
+            identifier,
+            frameHash,
+            isDefaultButton ? "1" : "0",
+        ].joined(separator: "\0")
+        let digest = SHA256.hash(data: Data(spec.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static let localizedServicesTitles: Set<String> = [
+        "services",
+        "서비스",
+        "サービス",
+        "服务",
+        "服務",
+        "servicios",
+        "serviços",
+        "servicos",
+        "dienste",
+        "servizi",
+        "voorzieningen",
+        "службы",
+        "usługi",
+        "uslugi",
+        "servisler",
+        "tjänster",
+        "tjanster",
+        "tjenester",
+        "palvelut",
+        "služby",
+        "sluzby",
+        "szolgáltatások",
+        "الخدمات",
+        "שירותים",
+        "บริการ",
+        "dịch vụ",
+        "сервіси",
+        "послуги",
+        "serveis",
+        "υπηρεσίες",
+        "servicii",
+        "usluge",
+        "layanan",
+        "perkhidmatan",
+        "सेवाएँ",
+        "सेवाएं",
+    ]
+
+    static func isLocalizedServicesTitle(_ raw: String) -> Bool {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !normalized.isEmpty else { return false }
+        if localizedServicesTitles.contains(normalized) {
+            return true
+        }
+        let folded = normalized.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        return localizedServicesTitles.contains(folded)
+    }
+
+    /// Validates a menu path against forbidden system menus (Apple menu at depth 0, Services at any depth
+    /// across macOS locales).
     static func validateMenuPath(_ path: [String]) throws {
         guard !path.isEmpty else {
             throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
@@ -154,13 +254,24 @@ final class AXEngine: @unchecked Sendable {
             if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
                 throw HelperError.message("hands_app_denied: Apple system menu is forbidden")
             }
-            if lowered == "services" {
+            if isLocalizedServicesTitle(trimmed) {
                 throw HelperError.message("hands_app_denied: Services submenu is forbidden")
             }
         }
     }
 
-    static func isForbiddenMenuChild(depth: Int, index: Int, title: String, subrole: String?, identifier: String?) -> Bool {
+    static func isForbiddenMenuChild(
+        depth: Int,
+        index: Int,
+        title: String,
+        subrole: String?,
+        identifier: String?,
+        inAppMenu: Bool = false,
+        hasSubmenu: Bool = false,
+        cmdChar: String? = nil,
+        submenuTitle: String? = nil,
+        submenuIdentifier: String? = nil
+    ) -> Bool {
         if depth == 0 && index == 0 {
             return true
         }
@@ -169,14 +280,25 @@ final class AXEngine: @unchecked Sendable {
         if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
             return true
         }
-        if lowered == "services" {
+        if isLocalizedServicesTitle(trimmed) {
             return true
         }
-        if let sr = subrole, HandsPolicy.asciiLower(sr).contains("services") {
+        if let st = submenuTitle, isLocalizedServicesTitle(st) {
             return true
         }
-        if let ident = identifier, HandsPolicy.asciiLower(ident).contains("services") {
-            return true
+        for token in [subrole, identifier, submenuIdentifier].compactMap({ $0 }) {
+            let low = HandsPolicy.asciiLower(token)
+            if low.contains("services") || low.contains("_nsservices") {
+                return true
+            }
+        }
+        // Structural fail-closed guard: inside macOS's standard App menu (menu bar index 1),
+        // the Services submenu has a submenu child and no command-key shortcut in every locale.
+        if depth == 1 && inAppMenu && hasSubmenu {
+            let cmd = (cmdChar ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if cmd.isEmpty {
+                return true
+            }
         }
         return false
     }
@@ -190,6 +312,10 @@ final class AXEngine: @unchecked Sendable {
         }
         let callerKey = (args["caller_key"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let precheck = args["precheck"] as? Bool ?? false
+        let expectedWitnessHash = (args["expected_witness_hash"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty
 
         do {
             switch verbName {
@@ -235,7 +361,9 @@ final class AXEngine: @unchecked Sendable {
                     spec: spec,
                     callerKey: callerKey,
                     snapshotId: snapshotId,
-                    index: index
+                    index: index,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
                 )
 
             case "set_value":
@@ -250,7 +378,9 @@ final class AXEngine: @unchecked Sendable {
                     callerKey: callerKey,
                     snapshotId: snapshotId,
                     index: index,
-                    text: text
+                    text: text,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
                 )
 
             case "select":
@@ -265,7 +395,9 @@ final class AXEngine: @unchecked Sendable {
                     callerKey: callerKey,
                     snapshotId: snapshotId,
                     index: index,
-                    option: option
+                    option: option,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
                 )
 
             case "menu":
@@ -273,7 +405,12 @@ final class AXEngine: @unchecked Sendable {
                 guard let path = verbObj["path"] as? [String], !path.isEmpty else {
                     throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
                 }
-                return try runMenu(spec: spec, path: path)
+                return try runMenu(
+                    spec: spec,
+                    path: path,
+                    precheck: precheck,
+                    expectedWitnessHash: expectedWitnessHash
+                )
 
             case "scroll":
                 let spec = try parseTargetSpec(args: args)
@@ -560,18 +697,61 @@ final class AXEngine: @unchecked Sendable {
         return false
     }
 
-    private func computeWitness(for element: AXUIElement) -> ElementWitness {
+    private func defaultButton(of window: AXUIElement) -> AXUIElement? {
+        guard let raw = axAttribute(window, kAXDefaultButtonAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (raw as! AXUIElement)
+    }
+
+    private func computeWitness(for element: AXUIElement, defaultButton: AXUIElement? = nil) -> ElementWitness {
         let role = axString(element, kAXRoleAttribute) ?? ""
         let identifier = axString(element, kAXIdentifierAttribute) ?? ""
-        let title = axString(element, kAXTitleAttribute)
-            ?? axString(element, kAXDescriptionAttribute)
-            ?? identifier
+        let rawTitle = axString(element, kAXTitleAttribute) ?? ""
+        let description = axString(element, kAXDescriptionAttribute) ?? ""
+        let help = axString(element, kAXHelpAttribute) ?? ""
+        let title = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : identifier)
+        let label = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : (!help.isEmpty ? help : identifier))
+        let isDefault = role == "AXDefaultButton" || (defaultButton.map { CFEqual(element, $0) } ?? false)
         return ElementWitness(
             role: role,
             title: title,
+            label: label,
+            description: description,
             identifier: identifier,
-            frameHash: frameHash(for: element)
+            frameHash: frameHash(for: element),
+            isDefaultButton: isDefault
         )
+    }
+
+    private func inspectPayload(
+        proc: VerifiedTargetProcess,
+        stored: StoredSnapshot,
+        item: IndexedElement
+    ) -> [String: Any] {
+        let wh = item.witness.witnessHash(
+            bundleId: proc.bundleId,
+            teamId: proc.teamId,
+            windowTitle: stored.windowTitle
+        )
+        return [
+            "inspect": true,
+            "bundle_id": proc.bundleId,
+            "team_id": proc.teamId,
+            "app_name": proc.localizedName,
+            "window_title": stored.windowTitle,
+            "snapshot_id": stored.snapshotId,
+            "index": Int(item.index),
+            "role": item.witness.role,
+            "title": item.witness.title,
+            "label": item.witness.label,
+            "description": item.witness.description,
+            "identifier": item.witness.identifier,
+            "frame_hash": item.witness.frameHash,
+            "is_default_button": item.witness.isDefaultButton,
+            "witness_hash": wh,
+        ]
     }
 
     /// Fail-closed minimized check: returns `true` when minimized OR when `AXMinimized` cannot be read.
@@ -754,6 +934,7 @@ final class AXEngine: @unchecked Sendable {
         var nextIdx: UInt32 = 0
         var indexedMap: [UInt32: IndexedElement] = [:]
         var elementsJson: [[String: Any]] = []
+        let winDefaultButton = defaultButton(of: windowEl)
 
         func walk(_ el: AXUIElement, depth: Int) -> [String: Any]? {
             if depth > maxTreeDepth { return nil }
@@ -764,7 +945,7 @@ final class AXEngine: @unchecked Sendable {
             if isSingleSecureElement(el) {
                 return nil
             }
-            let witness = computeWitness(for: el)
+            let witness = computeWitness(for: el, defaultButton: winDefaultButton)
             var assignedIndex: UInt32?
             if Self.interactiveRoles.contains(witness.role),
                nextIdx < UInt32(maxIndexedElements),
@@ -773,12 +954,22 @@ final class AXEngine: @unchecked Sendable {
                 nextIdx += 1
                 assignedIndex = idx
                 indexedMap[idx] = IndexedElement(index: idx, witness: witness, element: el)
+                let wh = witness.witnessHash(
+                    bundleId: proc.bundleId,
+                    teamId: proc.teamId,
+                    windowTitle: windowTitle
+                )
                 elementsJson.append([
                     "index": Int(idx),
                     "role": witness.role,
                     "title": witness.title,
+                    "label": witness.label,
+                    "description": witness.description,
                     "identifier": witness.identifier,
                     "frame_hash": witness.frameHash,
+                    "is_default_button": witness.isDefaultButton,
+                    "window_title": windowTitle,
+                    "witness_hash": wh,
                 ])
             }
 
@@ -825,7 +1016,9 @@ final class AXEngine: @unchecked Sendable {
         var out: [String: Any] = [
             "snapshot_id": snapId,
             "bundle_id": proc.bundleId,
+            "app_name": proc.localizedName,
             "window": windowTitle,
+            "window_title": windowTitle,
             "elements": elementsJson,
         ]
         if let t = treeNode {
@@ -880,7 +1073,8 @@ final class AXEngine: @unchecked Sendable {
 
     private func checkElementPreconditions(
         stored: StoredSnapshot,
-        item: IndexedElement
+        item: IndexedElement,
+        expectedWitnessHash: String? = nil
     ) -> [String: Any]? {
         if !elementBelongsToPid(item.element, stored.pid)
             || !elementBelongsToPid(stored.windowElement, stored.pid) {
@@ -924,7 +1118,8 @@ final class AXEngine: @unchecked Sendable {
                 "index": Int(item.index),
             ]
         }
-        let liveWitness = computeWitness(for: item.element)
+        let winDefaultButton = defaultButton(of: stored.windowElement)
+        let liveWitness = computeWitness(for: item.element, defaultButton: winDefaultButton)
         if liveWitness.frameHash == "none" || liveWitness != item.witness {
             return [
                 "handoff": true,
@@ -934,6 +1129,22 @@ final class AXEngine: @unchecked Sendable {
                 "actual_frame_hash": liveWitness.frameHash,
             ]
         }
+        if let expected = expectedWitnessHash {
+            let liveHash = liveWitness.witnessHash(
+                bundleId: stored.bundleId,
+                teamId: stored.teamId,
+                windowTitle: stored.windowTitle
+            )
+            if liveHash != expected {
+                return [
+                    "handoff": true,
+                    "reason": "ref_stale",
+                    "index": Int(item.index),
+                    "expected_witness_hash": expected,
+                    "actual_witness_hash": liveHash,
+                ]
+            }
+        }
         return nil
     }
 
@@ -941,7 +1152,9 @@ final class AXEngine: @unchecked Sendable {
         spec: AllowlistSpec,
         callerKey: String,
         snapshotId: String?,
-        index: UInt32
+        index: UInt32,
+        precheck: Bool,
+        expectedWitnessHash: String?
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -953,7 +1166,7 @@ final class AXEngine: @unchecked Sendable {
         ) else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
@@ -969,11 +1182,18 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: proc.startStamp
         )
-        if let refusal = checkElementPreconditions(stored: stored, item: item) {
+        if let refusal = checkElementPreconditions(
+            stored: stored,
+            item: item,
+            expectedWitnessHash: expectedWitnessHash
+        ) {
             return refusal
         }
         guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        if precheck {
+            return inspectPayload(proc: proc, stored: stored, item: item)
         }
         let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
         if err != .success {
@@ -992,7 +1212,9 @@ final class AXEngine: @unchecked Sendable {
         callerKey: String,
         snapshotId: String?,
         index: UInt32,
-        text: String
+        text: String,
+        precheck: Bool,
+        expectedWitnessHash: String?
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         if IsSecureEventInputEnabled() {
@@ -1007,7 +1229,7 @@ final class AXEngine: @unchecked Sendable {
         ) else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
@@ -1023,7 +1245,11 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: proc.startStamp
         )
-        if let refusal = checkElementPreconditions(stored: stored, item: item) {
+        if let refusal = checkElementPreconditions(
+            stored: stored,
+            item: item,
+            expectedWitnessHash: expectedWitnessHash
+        ) {
             return refusal
         }
         if IsSecureEventInputEnabled() {
@@ -1031,6 +1257,9 @@ final class AXEngine: @unchecked Sendable {
         }
         guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
+        }
+        if precheck {
+            return inspectPayload(proc: proc, stored: stored, item: item)
         }
         let err = AXUIElementSetAttributeValue(
             item.element,
@@ -1053,7 +1282,9 @@ final class AXEngine: @unchecked Sendable {
         callerKey: String,
         snapshotId: String?,
         index: UInt32,
-        option: String
+        option: String,
+        precheck: Bool,
+        expectedWitnessHash: String?
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -1073,7 +1304,7 @@ final class AXEngine: @unchecked Sendable {
         if item.witness.role == "AXComboBox" && IsSecureEventInputEnabled() {
             return ["handoff": true, "reason": "secure_input_enabled"]
         }
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
@@ -1089,8 +1320,15 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: proc.startStamp
         )
-        if let refusal = checkElementPreconditions(stored: stored, item: item) {
+        if let refusal = checkElementPreconditions(
+            stored: stored,
+            item: item,
+            expectedWitnessHash: expectedWitnessHash
+        ) {
             return refusal
+        }
+        if precheck {
+            return inspectPayload(proc: proc, stored: stored, item: item)
         }
         if let children = axAttribute(item.element, kAXChildrenAttribute) as? [AXUIElement] {
             for child in children {
@@ -1141,8 +1379,13 @@ final class AXEngine: @unchecked Sendable {
         ]
     }
 
-    private func runMenu(spec: AllowlistSpec, path: [String]) throws -> [String: Any] {
-        // Refuse Apple menu & Services menu immediately before touching Accessibility.
+    private func runMenu(
+        spec: AllowlistSpec,
+        path: [String],
+        precheck: Bool,
+        expectedWitnessHash: String?
+    ) throws -> [String: Any] {
+        // Refuse Apple menu & localized Services menu immediately before touching Accessibility.
         try Self.validateMenuPath(path)
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -1152,7 +1395,7 @@ final class AXEngine: @unchecked Sendable {
             electronHint: spec.electron,
             allowBrowser: spec.allowBrowser
         )
-        if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         let procKey = ProcessKey(pid: proc.pid, startStamp: proc.startStamp)
@@ -1165,6 +1408,7 @@ final class AXEngine: @unchecked Sendable {
         if !windows.isEmpty && windows.allSatisfy({ isWindowMinimizedFailClosed($0) }) {
             return ["handoff": true, "reason": "window_minimized", "path": path]
         }
+        let mainWindowTitle = windows.first.flatMap { axString($0, kAXTitleAttribute) } ?? ""
         guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
               CFGetTypeID(menuBarRaw) == AXUIElementGetTypeID() else {
             return ["handoff": true, "reason": "menu_unavailable", "path": path]
@@ -1174,6 +1418,7 @@ final class AXEngine: @unchecked Sendable {
             return ["handoff": true, "reason": "menu_unavailable", "path": path]
         }
         var leafItem: AXUIElement?
+        var inAppMenu = false
         for (depth, component) in path.enumerated() {
             guard elementBelongsToPid(container, proc.pid) else {
                 return ["handoff": true, "reason": "menu_item_not_found", "missing": component, "path": path]
@@ -1181,6 +1426,7 @@ final class AXEngine: @unchecked Sendable {
             setAXTimeout(container)
             let children = (axAttribute(container, kAXChildrenAttribute) as? [AXUIElement]) ?? []
             var matched: AXUIElement?
+            var matchedIdx = -1
             for (idx, el) in children.enumerated() {
                 // Depth 0 index 0 is ALWAYS the system Apple menu — never inspect or match it.
                 if depth == 0 && idx == 0 { continue }
@@ -1190,16 +1436,29 @@ final class AXEngine: @unchecked Sendable {
                 if title == component {
                     let subrole = axString(el, kAXSubroleAttribute)
                     let identifier = axString(el, kAXIdentifierAttribute)
+                    let cmdChar = axString(el, kAXMenuItemCmdCharAttribute)
+                    let elChildren = (axAttribute(el, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+                    let submenuEl = elChildren.first(where: {
+                        elementBelongsToPid($0, proc.pid) && (axString($0, kAXRoleAttribute) ?? "") == "AXMenu"
+                    })
+                    let submenuTitle = submenuEl.flatMap { axString($0, kAXTitleAttribute) }
+                    let submenuIdentifier = submenuEl.flatMap { axString($0, kAXIdentifierAttribute) }
                     if Self.isForbiddenMenuChild(
                         depth: depth,
                         index: idx,
                         title: title,
                         subrole: subrole,
-                        identifier: identifier
+                        identifier: identifier,
+                        inAppMenu: inAppMenu,
+                        hasSubmenu: submenuEl != nil,
+                        cmdChar: cmdChar,
+                        submenuTitle: submenuTitle,
+                        submenuIdentifier: submenuIdentifier
                     ) {
                         throw HelperError.message("hands_app_denied: forbidden system or Services menu item")
                     }
                     matched = el
+                    matchedIdx = idx
                     break
                 }
             }
@@ -1210,6 +1469,9 @@ final class AXEngine: @unchecked Sendable {
                     "missing": component,
                     "path": path,
                 ]
+            }
+            if depth == 0 {
+                inAppMenu = (matchedIdx == 1)
             }
             if depth == path.count - 1 {
                 leafItem = matchedEl
@@ -1242,6 +1504,39 @@ final class AXEngine: @unchecked Sendable {
         guard elementBelongsToPid(targetItem, proc.pid),
               HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
+        let witness = computeWitness(for: targetItem)
+        let menuHash = witness.witnessHash(
+            bundleId: proc.bundleId,
+            teamId: proc.teamId,
+            windowTitle: mainWindowTitle
+        )
+        if let expected = expectedWitnessHash, menuHash != expected {
+            return [
+                "handoff": true,
+                "reason": "ref_stale",
+                "path": path,
+                "expected_witness_hash": expected,
+                "actual_witness_hash": menuHash,
+            ]
+        }
+        if precheck {
+            return [
+                "inspect": true,
+                "bundle_id": proc.bundleId,
+                "team_id": proc.teamId,
+                "app_name": proc.localizedName,
+                "window_title": mainWindowTitle,
+                "path": path,
+                "role": witness.role,
+                "title": witness.title,
+                "label": witness.label,
+                "description": witness.description,
+                "identifier": witness.identifier,
+                "frame_hash": witness.frameHash,
+                "is_default_button": false,
+                "witness_hash": menuHash,
+            ]
         }
         let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
         if err != .success {
@@ -1368,5 +1663,11 @@ final class AXEngine: @unchecked Sendable {
             return ["handoff": true, "reason": "needs_front", "ax_error": Int(err.rawValue)]
         }
         return ["ok": true, "down": down]
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

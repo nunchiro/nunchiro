@@ -670,6 +670,8 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
             )
     };
     crate::browser::step::end(queue.home(), id);
+    crate::hands::lease::for_home(queue.home()).revoke_session(id);
+    crate::hands::step::end_session(queue.home(), id);
     let gone: Vec<queue::Decision> = queue
         .owner_items()
         .into_iter()

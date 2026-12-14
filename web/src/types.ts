@@ -88,18 +88,39 @@ export type OwnerAsk =
   | { type: 'loop'; change: 'add' | 'close' | 'overdue'; row: OpenLoop; from?: string; why?: string }
   // Managed skill diff proposal or measured-regression revert card (`team/skills.rs`).
   | { type: 'skill_diff'; name: string; base?: string; next?: string; hunks: string[]; item?: string; outside?: boolean; revert?: boolean; staged?: string }
-  // Witnessed Step (crates/nunchiro-core/src/browser/step.rs): the app saw that `verb` commits and pressed nothing. The
-  // label, fields, url, picture (`shot`, read with `step_shot`) and `state` are the app's; `note` is the bot's own line.
-  | { type: 'step'; space: string; verb: StepVerb; label: string; fields?: { label: string; value: string }[]; url: string; shot: string; state: string; note?: string }
-  // A Lease: non-commit acting on `host` for at most 30 minutes and 20 actions; the card says the core's sentence.
-  | { type: 'lease'; space: string; host: string; note?: string }
-  // The owner's hand is on the real page (`reason` pay): no yes exists; `link` is the bare https page for a phone.
-  | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string }
+  // Witnessed Step (crates/nunchiro-core/src/browser/step.rs or hands/step.rs): the app or helper saw that `verb`
+  // commits and pressed nothing. `hands` is set for witnessed Mac-app Hands Steps.
+  | { type: 'step'; space: string; verb: StepVerb; label: string; fields?: { label: string; value: string }[]; url: string; shot: string; state: string; note?: string; hands?: HandsStepWitness }
+  // A Lease: non-commit acting on `host` (or a Mac app when `hands` is set); the card says the core's sentence.
+  | { type: 'lease'; space: string; host: string; note?: string; hands?: HandsLeaseTarget }
+  // The owner's hand is on the real page or Mac app (`reason` pay): no yes exists; `link` is bare https for browser.
+  | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string; hands?: HandsLeaseTarget }
   // A project lead proposes a machine policy change (`nunchiro machines propose`); nothing is written until Allow.
   | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string };
 
 /** The verb a Step card would run once (crates/nunchiro-core/src/browser/mod.rs `Verb`). */
-export type StepVerb = { verb: 'click'; index: number } | { verb: 'press'; key: string };
+export type StepVerb = { verb: 'click'; index: number } | { verb: 'press'; key: string } | { verb: 'snapshot'; full?: boolean; tree?: boolean };
+
+/** Mac-app target metadata attached to Hands Lease and Pay Handoff cards (`hands/step.rs`). */
+export interface HandsLeaseTarget {
+  bundle_id: string;
+  team_id: string;
+  app_name?: string;
+}
+
+/** Witnessed Mac-app element/menu metadata attached to Hands commit Step cards (`hands/step.rs`). */
+export interface HandsStepWitness {
+  bundle_id: string;
+  team_id: string;
+  app_name?: string;
+  window_title?: string;
+  snapshot_id?: string;
+  verb: Record<string, unknown>;
+  verb_summary: string;
+  role?: string;
+  identifier?: string;
+  frame_hash?: string;
+}
 
 /** Structured display line on an Outbox card (crates/nunchiro-core/src/outbox.rs `Line`). */
 export interface OutboxLine {

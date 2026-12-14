@@ -139,7 +139,17 @@ export type HandsReq =
       readonly allow_browser: boolean;
     }}
   | {{ readonly op: 'hands_app_revoke'; readonly bundle_id: string }}
-  | {{ readonly op: 'hands_app_allowlist' }};
+  | {{ readonly op: 'hands_app_allowlist' }}
+  | {{
+      readonly op: 'hands_lease_request';
+      readonly bundle_id: string;
+      readonly note?: string | null;
+    }}
+  | {{ readonly op: 'hands_lease_list' }}
+  | {{
+      readonly op: 'hands_lease_revoke';
+      readonly lease_id?: string | null;
+    }};
 
 export type KnownHandsReplyType =
   | 'hands_pong'
@@ -152,7 +162,9 @@ export type KnownHandsReplyType =
   | 'hands_bridge_staged'
   | 'hands_shortcut_allowlist'
   | 'hands_verb_result'
-  | 'hands_app_allowlist';
+  | 'hands_app_allowlist'
+  | 'hands_lease_requested'
+  | 'hands_lease_list';
 
 export type KnownHandsReply =
   | {{
@@ -207,6 +219,16 @@ export type KnownHandsReply =
   | {{
       readonly type: 'hands_app_allowlist';
       readonly entries: readonly unknown[];
+    }}
+  | {{
+      readonly type: 'hands_lease_requested';
+      readonly card_id: string;
+      readonly bundle_id: string;
+      readonly waiting: string;
+    }}
+  | {{
+      readonly type: 'hands_lease_list';
+      readonly leases: readonly unknown[];
     }};
 
 declare const unknownHandsReplyType: unique symbol;
@@ -304,6 +326,19 @@ fn hands_req_and_reply_round_trip_every_variant() {
             bundle_id: "com.apple.TextEdit".into(),
         },
         HandsReq::AppAllowlist,
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: Some("edit document".into()),
+        },
+        HandsReq::LeaseRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            note: None,
+        },
+        HandsReq::LeaseList,
+        HandsReq::LeaseRevoke {
+            lease_id: Some("hlease-1".into()),
+        },
+        HandsReq::LeaseRevoke { lease_id: None },
     ];
     for req in &reqs {
         let encoded = serde_json::to_string(req).expect("serialize HandsReq");
@@ -420,6 +455,28 @@ fn hands_req_and_reply_round_trip_every_variant() {
         },
         HandsReply::ShortcutAllowlist {
             entries: vec![json!({"name": "Daily Note", "content_sha256": "a".repeat(64)})],
+        },
+        HandsReply::VerbResult {
+            verb: "apps".into(),
+            data: json!({"apps": []}),
+        },
+        HandsReply::AppAllowlist {
+            entries: vec![json!({"bundle_id": "com.apple.TextEdit", "team_id": "APPLE"})],
+        },
+        HandsReply::LeaseRequested {
+            card_id: "card-lease-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+            waiting: "OWNER_ASKED: lease card".into(),
+        },
+        HandsReply::LeaseList {
+            leases: vec![json!({
+                "lease_id": "hlease-1",
+                "session_id": "sess-1",
+                "bundle_id": "com.apple.TextEdit",
+                "team_id": "APPLE",
+                "ops_left": 20,
+                "expires_at_ms": 1_700_000_000_000u64,
+            })],
         },
     ];
     for reply in &replies {
@@ -767,6 +824,15 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             },
         ),
         ("AppAllowlist", HandsReq::AppAllowlist),
+        (
+            "LeaseRequest",
+            HandsReq::LeaseRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                note: None,
+            },
+        ),
+        ("LeaseList", HandsReq::LeaseList),
+        ("LeaseRevoke", HandsReq::LeaseRevoke { lease_id: None }),
     ]
 }
 
@@ -827,6 +893,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             bundle_id: "com.apple.TextEdit".into(),
         },
         HandsReq::AppAllowlist,
+        HandsReq::LeaseRevoke { lease_id: None },
     ] {
         let row = req.access();
         assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");

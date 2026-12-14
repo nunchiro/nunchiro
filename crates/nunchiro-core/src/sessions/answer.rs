@@ -28,6 +28,9 @@ impl Sessions {
         if let Some(reply) = crate::team::skills::answer_card(self, id, &answer, queue::now_ms())? {
             return Ok(reply);
         }
+        if let Some(reply) = super::hands::answer_hands_card(self, id, &answer, queue::now_ms())? {
+            return Ok(reply);
+        }
         if let Some(reply) = crate::browser::step::answer_card(self, id, &answer, queue::now_ms())?
         {
             return Ok(reply);

@@ -439,6 +439,47 @@
             "entries"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "card_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_lease_requested",
+              "type": "string"
+            },
+            "waiting": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "card_id",
+            "bundle_id",
+            "waiting"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "leases": {
+              "items": true,
+              "type": "array"
+            },
+            "type": {
+              "const": "hands_lease_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "leases"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -890,6 +931,61 @@
           "properties": {
             "op": {
               "const": "hands_app_allowlist",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_lease_request",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_lease_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "lease_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_lease_revoke",
               "type": "string"
             }
           },

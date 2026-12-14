@@ -411,6 +411,9 @@ impl hands::OutboxBridge for NoopOutbox {
     fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
         Ok("c1".into())
     }
+    fn ask_hands_card(&self, _ask: nunchiro_core::queue::OwnerAsk) -> Result<String, String> {
+        Ok("hcard-1".into())
+    }
 }
 
 #[test]
@@ -2258,6 +2261,9 @@ fn bridge_stage_reuse_accepts_same_binding_and_refuses_mismatched_binding() {
             _args_hash: &str,
         ) -> Result<String, String> {
             Ok(self.reused_card.clone())
+        }
+        fn ask_hands_card(&self, _ask: nunchiro_core::queue::OwnerAsk) -> Result<String, String> {
+            Ok("hcard-reuse".into())
         }
     }
 

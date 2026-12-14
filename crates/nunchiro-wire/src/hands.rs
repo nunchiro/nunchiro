@@ -41,6 +41,9 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_app_allow",
     "hands_app_revoke",
     "hands_app_allowlist",
+    "hands_lease_request",
+    "hands_lease_list",
+    "hands_lease_revoke",
 ];
 
 /// Exact list of known `type` discriminator values for `HandsReply`.
@@ -56,6 +59,8 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_shortcut_allowlist",
     "hands_verb_result",
     "hands_app_allowlist",
+    "hands_lease_requested",
+    "hands_lease_list",
 ];
 
 /// Exact list of valid `verb` discriminator values for `HandVerb`.
@@ -290,6 +295,15 @@ pub enum HandsReq {
     AppRevoke { bundle_id: String },
     /// Owner-only: list allowlisted and revoked Mac app entries.
     AppAllowlist,
+    /// Request a time- and op-bounded per-app Hands lease (raises a Mac-only `OwnerAsk::Lease` card).
+    LeaseRequest {
+        bundle_id: String,
+        note: Option<String>,
+    },
+    /// List active non-expired Hands leases (owner sees all; agent session sees own leases only).
+    LeaseList,
+    /// Owner-only: immediately revoke one Hands lease by id, or all active leases when `None`.
+    LeaseRevoke { lease_id: Option<String> },
 }
 
 const OWNER_IDLE_READ: AccessRow = AccessRow {
@@ -360,6 +374,15 @@ const HANDS_VERB: AccessRow = AccessRow {
     ..HUMAN_ONLY
 };
 
+const HANDS_LEASE_LIST: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
 impl HandsReq {
     /// Exhaustive flat-wire `op` tag for this request variant.
     pub const fn op_name(&self) -> &'static str {
@@ -386,6 +409,9 @@ impl HandsReq {
             Self::AppAllow { .. } => "hands_app_allow",
             Self::AppRevoke { .. } => "hands_app_revoke",
             Self::AppAllowlist => "hands_app_allowlist",
+            Self::LeaseRequest { .. } => "hands_lease_request",
+            Self::LeaseList => "hands_lease_list",
+            Self::LeaseRevoke { .. } => "hands_lease_revoke",
         }
     }
 
@@ -410,12 +436,14 @@ impl HandsReq {
             | Self::ShortcutList => PRIVATE_READ,
             Self::BridgeStage { .. } => BRIDGE_STAGE,
             Self::BridgeExecute { .. } => BRIDGE_EXECUTE,
-            Self::Verb { .. } => HANDS_VERB,
+            Self::Verb { .. } | Self::LeaseRequest { .. } => HANDS_VERB,
+            Self::LeaseList => HANDS_LEASE_LIST,
             Self::BridgeReconcile { .. }
             | Self::ShortcutAllow { .. }
             | Self::ShortcutRevoke { .. }
             | Self::AppAllow { .. }
-            | Self::AppRevoke { .. } => OWNER_OFFLOCK_WRITE,
+            | Self::AppRevoke { .. }
+            | Self::LeaseRevoke { .. } => OWNER_OFFLOCK_WRITE,
         }
     }
 }
@@ -558,6 +586,25 @@ fn serialize_verb_and_app_req<S: Serializer>(
             map.serialize_entry("bundle_id", bundle_id)?;
             map.end()
         }
+        HandsReq::LeaseRequest { bundle_id, note } => {
+            let len = 2 + usize::from(note.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_lease_request")?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            if let Some(n) = note {
+                map.serialize_entry("note", n)?;
+            }
+            map.end()
+        }
+        HandsReq::LeaseRevoke { lease_id } => {
+            let len = 1 + usize::from(lease_id.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_lease_revoke")?;
+            if let Some(id) = lease_id {
+                map.serialize_entry("lease_id", id)?;
+            }
+            map.end()
+        }
         _ => unreachable!(),
     }
 }
@@ -571,6 +618,7 @@ impl Serialize for HandsReq {
             Self::ShortcutList => serialize_unit_op("hands_shortcut_list", serializer),
             Self::ShortcutAllowlist => serialize_unit_op("hands_shortcut_allowlist", serializer),
             Self::AppAllowlist => serialize_unit_op("hands_app_allowlist", serializer),
+            Self::LeaseList => serialize_unit_op("hands_lease_list", serializer),
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -786,6 +834,17 @@ fn decode_bridge_write<E: de::Error>(
             reject_extra(fields, &["op", "bundle_id"])?;
             Ok(HandsReq::AppRevoke { bundle_id })
         }
+        "hands_lease_request" => {
+            let bundle_id = take_typed(fields, "bundle_id")?;
+            let note = take_opt_string(fields, "note")?;
+            reject_extra(fields, &["op", "bundle_id", "note"])?;
+            Ok(HandsReq::LeaseRequest { bundle_id, note })
+        }
+        "hands_lease_revoke" => {
+            let lease_id = take_opt_string(fields, "lease_id")?;
+            reject_extra(fields, &["op", "lease_id"])?;
+            Ok(HandsReq::LeaseRevoke { lease_id })
+        }
         other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
     }
 }
@@ -895,6 +954,10 @@ impl<'de> Deserialize<'de> for HandsReq {
                         reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::AppAllowlist)
                     }
+                    "hands_lease_list" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::LeaseList)
+                    }
                     "hands_capabilities" => {
                         let target = take_opt_string(&mut fields, "target")?;
                         reject_extra(&fields, &["op", "target"])?;
@@ -954,6 +1017,14 @@ pub enum HandsReply {
     },
     AppAllowlist {
         entries: Vec<Value>,
+    },
+    LeaseRequested {
+        card_id: String,
+        bundle_id: String,
+        waiting: String,
+    },
+    LeaseList {
+        leases: Vec<Value>,
     },
     Unknown(UnknownVariant),
 }
@@ -1055,6 +1126,24 @@ fn serialize_bridge_reply<S: Serializer>(
             let mut map = serializer.serialize_map(Some(2))?;
             map.serialize_entry("type", "hands_app_allowlist")?;
             map.serialize_entry("entries", entries)?;
+            map.end()
+        }
+        HandsReply::LeaseRequested {
+            card_id,
+            bundle_id,
+            waiting,
+        } => {
+            let mut map = serializer.serialize_map(Some(4))?;
+            map.serialize_entry("type", "hands_lease_requested")?;
+            map.serialize_entry("card_id", card_id)?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            map.serialize_entry("waiting", waiting)?;
+            map.end()
+        }
+        HandsReply::LeaseList { leases } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("type", "hands_lease_list")?;
+            map.serialize_entry("leases", leases)?;
             map.end()
         }
         HandsReply::Unknown(u) => serialize_unknown_reply(u, serializer),
@@ -1167,6 +1256,14 @@ impl<'de> Deserialize<'de> for HandsReply {
                     }),
                     "hands_app_allowlist" => Ok(HandsReply::AppAllowlist {
                         entries: take_typed(&mut fields, "entries")?,
+                    }),
+                    "hands_lease_requested" => Ok(HandsReply::LeaseRequested {
+                        card_id: take_typed(&mut fields, "card_id")?,
+                        bundle_id: take_typed(&mut fields, "bundle_id")?,
+                        waiting: take_typed(&mut fields, "waiting")?,
+                    }),
+                    "hands_lease_list" => Ok(HandsReply::LeaseList {
+                        leases: take_typed(&mut fields, "leases")?,
                     }),
                     _ => {
                         let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);
@@ -1464,6 +1561,19 @@ mod schema_impl {
         AppRevoke { bundle_id: String },
         #[serde(rename = "hands_app_allowlist")]
         AppAllowlist,
+        #[serde(rename = "hands_lease_request")]
+        LeaseRequest {
+            bundle_id: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            note: Option<String>,
+        },
+        #[serde(rename = "hands_lease_list")]
+        LeaseList,
+        #[serde(rename = "hands_lease_revoke")]
+        LeaseRevoke {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            lease_id: Option<String>,
+        },
     }
 
     #[derive(Serialize, JsonSchema)]
@@ -1515,6 +1625,14 @@ mod schema_impl {
         VerbResult { verb: String, data: Value },
         #[serde(rename = "hands_app_allowlist")]
         AppAllowlist { entries: Vec<Value> },
+        #[serde(rename = "hands_lease_requested")]
+        LeaseRequested {
+            card_id: String,
+            bundle_id: String,
+            waiting: String,
+        },
+        #[serde(rename = "hands_lease_list")]
+        LeaseList { leases: Vec<Value> },
     }
 
     #[derive(Serialize, JsonSchema)]

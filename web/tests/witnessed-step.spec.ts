@@ -340,3 +340,51 @@ test('step_card_held_yes_is_300_ms_and_stops_on_cancel_or_blur', async ({ app })
   expect(st.answers).toHaveLength(1);
   await app.mouse.up();
 });
+
+test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) => {
+  const hStep = owner('hs1', {
+    type: 'step', space: 'hands:com.apple.TextEdit', verb: { verb: 'click', index: 2 }, label: 'Send', url: 'com.apple.TextEdit',
+    fields: [{ label: 'Window', value: 'Draft.txt' }, { label: 'Control', value: 'Send (AXButton)' }],
+    shot: '', state: 'ef'.repeat(32),
+    hands: {
+      bundle_id: 'com.apple.TextEdit', team_id: 'APPLE_PLATFORM', app_name: 'TextEdit',
+      verb_summary: 'press “Send”', window_title: 'Draft.txt', element_role: 'AXButton',
+      element_label: 'Send', witness_hash: 'aa'.repeat(32),
+    },
+  }, 'let the bot press "Send" in TextEdit', 'mail');
+  const hLease = owner('hl1', {
+    type: 'lease', space: 'hands:com.apple.Notes', host: 'com.apple.Notes', note: 'organizing meeting notes',
+    hands: { bundle_id: 'com.apple.Notes', team_id: 'APPLE_PLATFORM' },
+  }, 'let the bot act in com.apple.Notes for up to 10 minutes and at most 20 non-commit actions (sending, posting, deleting, quitting and paying still ask or hand off to you)');
+  const hPay = owner('hp1', {
+    type: 'handoff', space: 'hands:com.example.Shop', reason: 'pay', label: 'Pay $49.99', host: 'Shop',
+    hands: { bundle_id: 'com.example.Shop', team_id: 'TEAM123456', app_name: 'Shop' },
+  }, 'pay by hand', 'web');
+  const st = await wire(app, [hStep, hLease, hPay]);
+  await openWindow(app);
+  await icon(app, 'right', 'Decisions').click();
+
+  const step = app.locator('[data-step="hands:com.apple.TextEdit"]');
+  await expect(step).toContainText('Step · press “Send”');
+  await expect(step.locator('.sc-seen')).toContainText('App: TextEdit (com.apple.TextEdit)');
+  await expect(step.locator('.sc-seen')).toContainText('Draft.txt');
+  await expect(step).toContainText('after reading: mail');
+  const hold = step.locator('[data-act="hold-yes"]');
+  await expect(hold).toBeEnabled();
+  await hold.hover();
+  await app.mouse.down();
+  await expect.poll(() => st.answers.length, { timeout: 4000 }).toBe(1);
+  await app.mouse.up();
+  expect(st.answers[0]).toMatchObject({ item: 'hs1', answer: { type: 'allow_once' }, confirmed: true });
+
+  const lease = app.locator('[data-lease="hands:com.apple.Notes"]');
+  await expect(lease).toContainText('Lease · com.apple.Notes');
+  await expect(lease.locator('[data-act="yes"]')).toHaveText('Allow for 10 minutes');
+  await expect(lease.locator('.sc-bot')).toHaveText('The bot says: organizing meeting notes');
+
+  const pay = app.locator('[data-handoff="pay"][data-hands="com.example.Shop"]');
+  await expect(pay).toContainText('Pay by hand · Shop');
+  await expect(pay).toContainText('Handle payment yourself in the app.');
+  await expect(pay).toContainText('after reading: web');
+  await expect(pay.getByRole('button')).toHaveText(['Close']);
+});

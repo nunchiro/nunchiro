@@ -72,6 +72,7 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
       disabled={disabled}
       style={{ ['--hold-ms' as string]: `${HOLD_MS}ms` }}
       onPointerDown={start}
+      onMouseDown={(e) => e.preventDefault()}
       onPointerUp={stop}
       onPointerLeave={stop}
       onPointerCancel={stop}
@@ -113,22 +114,33 @@ function Shot({ core, sha, t, onShown }: { core: CoreClient; sha: string; t: T; 
 
 export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
-  // No yes before the owner sees what it allows.
-  const [shown, setShown] = useState(false);
+  const hands = d.owner?.type === 'step' ? d.owner.hands : undefined;
+  const hasShot = d.owner?.type === 'step' && d.owner.shot.length > 0;
+  // No yes before the owner sees what it allows (browser Steps wait for the PNG; Hands AX Steps render evidence inline).
+  const [shown, setShown] = useState(Boolean(hands) && !hasShot);
   if (d.owner?.type !== 'step') return null;
   const { verb, label, fields = [], url, shot, note } = d.owner;
-  const action = verb.verb === 'click' ? t('step.click', { label: plain(label) }) : t('step.press', { key: plain(verb.key), label: plain(label) });
+  const action = hands
+    ? plain(hands.verb_summary)
+    : verb.verb === 'click'
+      ? t('step.click', { label: plain(label) })
+      : verb.verb === 'press'
+        ? t('step.press', { key: plain(verb.key), label: plain(label) })
+        : plain(label);
   const title = t('step.title', { action });
+  const appDisplay = hands
+    ? plain(hands.app_name && hands.app_name.toLowerCase() !== hands.bundle_id.toLowerCase() ? `${hands.app_name} (${hands.bundle_id})` : hands.bundle_id)
+    : '';
   return (
-    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-step={d.owner.space}>
+    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-step={d.owner.space} data-hands={hands ? hands.bundle_id : undefined}>
       <div className="mc-head">
         <b>{title}</b>
         <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
       </div>
       <AfterReading d={d} t={t} />
-      <section className="sc-seen" aria-label={t('step.seen')}>
-        <Shot core={core} sha={shot} t={t} onShown={() => setShown(true)} />
-        <p className="sc-url">{t('step.page', { url: plain(url) })}</p>
+      <section className="sc-seen" aria-label={hands ? t('step.handsSeen') : t('step.seen')}>
+        {hasShot && <Shot core={core} sha={shot} t={t} onShown={() => setShown(true)} />}
+        <p className="sc-url">{hands ? t('step.app', { app: appDisplay }) : t('step.page', { url: plain(url) })}</p>
         {fields.length > 0 && (
           <dl className="sc-fields" aria-label={t('step.fields')}>
             {fields.map((f, i) => (
@@ -141,7 +153,7 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
         )}
       </section>
       {note && <p className="sc-bot">{t('step.botSays', { note: plain(note) })}</p>}
-      <p className="mc-quiet">{t('step.holdHint')}</p>
+      <p className="mc-quiet">{hands ? t('step.handsHoldHint') : t('step.holdHint')}</p>
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
         <HoldButton label={t('step.hold')} holding={t('step.holding')} disabled={busy || !shown} onDone={() => void send({ type: 'allow_once' }, true)} />
@@ -157,10 +169,10 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
 export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   if (d.owner?.type !== 'lease') return null;
-  const { host, note } = d.owner;
+  const { host, note, hands } = d.owner;
   const title = t('lease.title', { host: plain(host) });
   return (
-    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-lease={d.owner.space}>
+    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-lease={d.owner.space} data-hands={hands ? hands.bundle_id : undefined}>
       <div className="mc-head">
         <b>{title}</b>
         <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
@@ -172,7 +184,7 @@ export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer;
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
         <button type="button" className="b y" data-act="yes" disabled={busy} onClick={() => void send({ type: 'allow_once' }, true)}>
-          {t('lease.yes')}
+          {hands ? t('lease.handsYes') : t('lease.yes')}
         </button>
         <button type="button" className="b" data-act="no" disabled={busy} onClick={() => void send({ type: 'deny' }, false)}>
           {t('lease.no')}
@@ -186,16 +198,16 @@ export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer;
 export function HandoffCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   if (d.owner?.type !== 'handoff') return null;
-  const { host, label, link } = d.owner;
+  const { host, label, link, hands } = d.owner;
   const title = t('handoff.title', { host: plain(host) });
   return (
-    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-handoff={d.owner.reason}>
+    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-handoff={d.owner.reason} data-hands={hands ? hands.bundle_id : undefined}>
       <div className="mc-head">
         <b>{title}</b>
         <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
       </div>
       <AfterReading d={d} t={t} />
-      <p className="sc-what">{t('handoff.why', { label: plain(label) })}</p>
+      <p className="sc-what">{hands ? t('handoff.handsWhy', { label: plain(label), app: plain(host) }) : t('handoff.why', { label: plain(label) })}</p>
       {link?.startsWith('https://') && (
         <p>
           <a href={link} target="_blank" rel="noopener noreferrer" data-act="open-page">

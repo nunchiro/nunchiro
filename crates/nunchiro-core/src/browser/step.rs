@@ -359,6 +359,7 @@ pub(crate) fn card_of(
             label: s(&p["label"]),
             host: host_of(url),
             link: pay_link(url, profile),
+            hands: None,
         }));
     }
     let Some(w) = r.get("step") else {
@@ -387,6 +388,7 @@ pub(crate) fn card_of(
         shot: keep_shot(home, w["png"].as_str().unwrap_or_default())?,
         state,
         note: note(said),
+        hands: None,
     }))
 }
 
@@ -424,6 +426,7 @@ pub(crate) fn lease_card(
         space: space.into(),
         host,
         note: note(said),
+        hands: None,
     })
 }
 
@@ -446,9 +449,15 @@ pub fn verb_words(verb: &Verb) -> String {
 
 fn space_of(ask: &OwnerAsk) -> Option<&str> {
     match ask {
-        OwnerAsk::Step { space, .. }
-        | OwnerAsk::Lease { space, .. }
-        | OwnerAsk::Handoff { space, .. } => Some(space),
+        OwnerAsk::Step {
+            space, hands: None, ..
+        }
+        | OwnerAsk::Lease {
+            space, hands: None, ..
+        }
+        | OwnerAsk::Handoff {
+            space, hands: None, ..
+        } => Some(space),
         _ => None,
     }
 }

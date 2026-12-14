@@ -8,9 +8,11 @@
 //! - Shortcut owner allowlist + SHA-256 content-hash pinning with automatic revocation (`shortcuts`).
 pub mod allowlist;
 pub mod broker;
+pub mod lease;
 pub mod peer_sig;
 pub mod shortcuts;
 pub mod stage;
+pub mod step;
 pub mod verbs;
 
 use crate::caps::Reach;
@@ -82,13 +84,15 @@ pub trait OutboxStageTx {
     fn purge_dead_cards(&mut self);
 }
 
-/// Bridge between `hands::handle_request` and the core's `Sessions` Outbox queue.
+/// Bridge between `hands::handle_request` and the core's `Sessions` Outbox/owner queue.
 pub trait OutboxBridge {
     fn with_stage_tx<T>(
         &self,
         f: impl FnOnce(&mut dyn OutboxStageTx) -> Result<T, String>,
     ) -> Result<T, String>;
     fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String>;
+    /// Raises a Hands `OwnerAsk::{Lease, Step, Handoff}` card in the owner queue and returns its id.
+    fn ask_hands_card(&self, ask: crate::queue::OwnerAsk) -> Result<String, String>;
 }
 
 /// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
@@ -584,21 +588,52 @@ fn handle_bridge_write(
             })?;
             Ok(HandsReply::ShortcutAllowlist { entries })
         }
-        other => handle_verb_or_allowlist(home, caller, other),
+        other => handle_verb_or_allowlist(home, caller, other, outbox),
     }
+}
+
+fn handle_lease_request(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: String,
+    note: Option<String>,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    verbs::check_hands_caller(caller)?;
+    // Fail-closed kill-switch seam check before raising any lease request.
+    lease::for_home(home).check_kill_switch_ready()?;
+    let (permit, _) = verbs::mint_target_permit(home, &bundle_id)?;
+    let verified_bundle = permit.bundle_id().to_string();
+    let verified_team = permit.team_id().to_string();
+    drop(permit);
+    let card = step::build_lease_card(
+        caller.caller_key(),
+        &verified_bundle,
+        &verified_team,
+        None,
+        note.as_deref(),
+    );
+    let card_id = outbox.ask_hands_card(card)?;
+    let waiting = step::told_lease(&verified_bundle, &card_id);
+    Ok(HandsReply::LeaseRequested {
+        card_id,
+        bundle_id: verified_bundle,
+        waiting,
+    })
 }
 
 fn handle_verb_or_allowlist(
     home: &Path,
     caller: &HandsCaller,
     req: HandsReq,
+    outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     match req {
         HandsReq::Verb {
             target,
             snapshot_id,
             verb,
-        } => verbs::handle_verb(home, caller, target, snapshot_id, verb),
+        } => verbs::handle_verb(home, caller, target, snapshot_id, verb, outbox),
         HandsReq::AppAllow {
             bundle_id,
             team_id,
@@ -624,6 +659,8 @@ fn handle_verb_or_allowlist(
             allowlist::AllowlistStore::with_lock(home, |store| {
                 store.revoke(&bundle_id, crate::queue::now_ms()).map(|_| ())
             })?;
+            lease::for_home(home).revoke_bundle(&bundle_id);
+            step::revoke_bundle(home, &bundle_id);
             Ok(HandsReply::Ack)
         }
         HandsReq::AppAllowlist => {
@@ -636,6 +673,27 @@ fn handle_verb_or_allowlist(
                     .collect())
             })?;
             Ok(HandsReply::AppAllowlist { entries })
+        }
+        HandsReq::LeaseRequest { bundle_id, note } => {
+            handle_lease_request(home, caller, bundle_id, note, outbox)
+        }
+        HandsReq::LeaseList => {
+            verbs::check_hands_caller(caller)?;
+            let scope = caller.session_id.as_deref();
+            let leases = lease::for_home(home)
+                .list(scope, crate::queue::now_ms())
+                .into_iter()
+                .filter_map(|l| serde_json::to_value(l).ok())
+                .collect();
+            Ok(HandsReply::LeaseList { leases })
+        }
+        HandsReq::LeaseRevoke { lease_id } => {
+            check_owner_not_under_holder(caller)?;
+            lease::for_home(home).revoke(lease_id.as_deref());
+            if lease_id.is_none() {
+                step::revoke_all(home);
+            }
+            Ok(HandsReply::Ack)
         }
         _ => Err(HandsRefusalCode::UnsupportedOp.format("unexpected hands request")),
     }

@@ -2,6 +2,7 @@
 // new worktree, picked before Enter. A real core and a fake `claude` that keeps what each start was given.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
@@ -155,10 +156,10 @@ test('landing_controls_model_effort_mode_and_worktree_go_to_the_start', async ({
   expect(args.join(' ')).toContain('--effort high');
   expect(args.join(' ')).toContain('--permission-mode plan');
   await expect.poll(() => (fs.existsSync(path.join(cwd, 'got')) ? fs.readFileSync(path.join(cwd, 'got'), 'utf8') : '')).toContain('all of it');
-  // The picks were for that start: the next one begins at the defaults.
+  // The picks were for that start: the next one begins at the defaults. The worktree choice stays with the folder.
   await app.locator('.tab[data-tab][aria-selected="true"]').hover();
   await app.locator('[aria-label^="Close tab "]').first().click();
-  await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'false');
+  await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'true');
   await expect(modeChip(app)).toContainText('Full access');
 });
 
@@ -293,4 +294,139 @@ test('landing_controls_a_level_picked_for_an_agent_since_turned_off_is_not_anoth
   await box(app).press('Enter');
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0].session).toMatchObject({ kind: 'claude', model: null, effort: null });
+});
+
+const addProject = (app: Page) => app.getByRole('dialog', { name: 'Add project' });
+async function openAddFolder(app: Page) {
+  await projectChip(app).click();
+  await app.getByRole('menuitem', { name: 'Add folder' }).click();
+  await expect(addProject(app)).toBeVisible();
+}
+
+/** The app's folder panel, answering `picked`. */
+const folderPanel = (app: Page, picked: string) =>
+  app.addInitScript((dir) => {
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: async (cmd: string) => (cmd === 'plugin:dialog|open' ? dir : null), transformCallback: () => 1, metadata: {} };
+  }, picked);
+
+test('landing_controls_add_folder_selects_it_keeps_the_draft_and_opens_no_new_tab', async ({ app, core }) => {
+  fakeClaude(core);
+  const added = gitRepo(core, 'added');
+  await folderPanel(app, added);
+  const seen = await starts(app);
+  await startScreen(app, core);
+  await box(app).fill('kept while adding');
+  await openAddFolder(app);
+  await addProject(app).getByRole('button', { name: /Browse folder/ }).click();
+  await expect(box(app)).toHaveAttribute('placeholder', 'Ask anything to start a session in added');
+  await expect(addProject(app)).toHaveCount(0);
+  await expect(app.getByRole('dialog', { name: 'New tab' })).toHaveCount(0);
+  await expect(box(app)).toHaveValue('kept while adding');
+  await box(app).press('Enter');
+  await expect.poll(() => seen.map((s) => s.session.project)).toEqual([fs.realpathSync(added)]);
+});
+
+test('landing_controls_a_folder_created_from_add_folder_is_selected', async ({ app, core }) => {
+  fakeClaude(core);
+  await startScreen(app, core);
+  await box(app).fill('kept while creating');
+  await openAddFolder(app);
+  await addProject(app).getByRole('button', { name: /Create new/ }).click();
+  const form = app.getByRole('dialog', { name: 'New project' });
+  await form.getByRole('textbox', { name: 'Name' }).fill('fresh');
+  await form.getByRole('textbox', { name: 'Location' }).fill(core.home);
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(box(app)).toHaveAttribute('placeholder', 'Ask anything to start a session in fresh');
+  await expect(app.getByRole('dialog', { name: 'New tab' })).toHaveCount(0);
+  await expect(box(app)).toHaveValue('kept while creating');
+});
+
+test('landing_controls_a_full_access_pick_locked_after_the_pick_is_not_sent', async ({ app, core }) => {
+  fakeClaude(core);
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'agents.permission': { claude: 'ask' } } } });
+  const seen = await starts(app);
+  await startScreen(app, core);
+  await modeChip(app).click();
+  await app.getByRole('menuitemradio', { name: /Full access/ }).click();
+  await expect(modeChip(app)).toContainText('Full access');
+  await box(app).fill('wait for me');
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'permissions.allow_full_access': false } } });
+  await box(app).press('Enter'); // the list was not opened again: the start itself reads the lock
+  await expect(app.getByText('Allow Full access in Settings.')).toBeVisible();
+  await expect(modeChip(app)).toContainText('Manual');
+  await expect(box(app)).toHaveValue('wait for me');
+  expect(seen).toHaveLength(0);
+  await box(app).press('Enter');
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].session.args).toBeUndefined();
+});
+
+test('landing_controls_worktree_is_each_folders_own_and_shared_with_new_tab', async ({ app, core }) => {
+  fakeClaude(core);
+  const other = gitRepo(core, 'other');
+  core.shell(other, 'ot');
+  await startScreen(app, core);
+  const choose = async (name: string) => {
+    await projectChip(app).click();
+    await app.getByRole('menu', { name: 'Project folder' }).getByRole('menuitemradio', { name }).click();
+  };
+  await worktreeChip(app).click();
+  await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'true');
+  await choose('other');
+  await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'false');
+  await choose('repo');
+  await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => app.evaluate(() => (JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}').features ?? {})['newtab.in_worktree'])).toHaveLength(1);
+  await app.reload();
+  await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('landing_controls_a_folder_under_no_repository_offers_no_worktree', async ({ app, core }) => {
+  fakeClaude(core);
+  // Outside this checkout: the fixture's home is inside it, so a folder there is under a repository.
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'plain-'));
+  ownerOk(core, { op: 'tree_edit', edit: { op: 'add', project: plain, added: true } });
+  await app.addInitScript((dir) => {
+    const s = JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}');
+    localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...s, features: { ...s.features, 'newtab.in_worktree': [dir] } }));
+  }, fs.realpathSync(plain));
+  const seen = await starts(app);
+  await startScreen(app, core);
+  await expect(worktreeChip(app)).toBeVisible();
+  await projectChip(app).click();
+  await app.getByRole('menu', { name: 'Project folder' }).getByRole('menuitemradio', { name: path.basename(plain) }).click();
+  await expect(worktreeChip(app)).toHaveCount(0);
+  await box(app).fill('no repository here');
+  await box(app).press('Enter');
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].folder).toBeUndefined();
+  fs.rmSync(plain, { recursive: true, force: true });
+});
+
+test('landing_controls_a_level_alone_does_not_pin_the_agent', async ({ app, core }) => {
+  fakeClaude(core);
+  const seen = await starts(app, true); // refused here: no real Codex process
+  await startScreen(app, core);
+  await agentChip(app).click();
+  await pickIn(app, 'Effort', 'high');
+  await app.keyboard.press('Escape');
+  await openSettings(app);
+  await goPage(app, 'providers');
+  await app.getByRole('combobox', { name: 'Default agent', exact: true }).selectOption('codex');
+  await closeSettings(app);
+  await expect(agentChip(app)).toHaveText('Codex');
+  await box(app).fill('the default moved');
+  await box(app).press('Enter');
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].session).toMatchObject({ kind: 'codex', effort: null });
+});
+
+test('landing_controls_escape_closes_only_the_list', async ({ app, core }) => {
+  fakeClaude(core);
+  await startScreen(app, core);
+  await projectChip(app).click();
+  await app.evaluate(() => window.addEventListener('keydown', (e) => e.key === 'Escape' && document.body.setAttribute('data-esc-passed', '')));
+  await app.keyboard.press('Escape');
+  await expect(app.getByRole('menu', { name: 'Project folder' })).toHaveCount(0);
+  await expect(app.locator('body')).not.toHaveAttribute('data-esc-passed', '');
 });

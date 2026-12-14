@@ -5,14 +5,14 @@ import { ChromeIcon } from '../chrome/icons';
 import type { CoreClient } from '../api';
 import type { Note } from '../errors';
 import type { T } from '../i18n';
-import { askAddProject, knownProjects, type QuickKind } from '../NewSession';
+import { IN_WORKTREE, knownProjects, type QuickKind } from '../NewSession';
 import { PLAIN } from '../plainText';
 import { AGENTS_OFF, agentOff, leadAgent } from '../settings/agents/newDefaults';
 import { DEFAULT_AGENT } from '../settings/onboarding/state';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { basename } from '../tree';
 import type { Session } from '../types';
-import { AgentChip, ModeChip, ProjectChip, useLandingMode, WorktreeChip } from './LandingChips';
+import { addFolder, AgentChip, ModeChip, ProjectChip, useInRepo, useLandingMode, WorktreeChip } from './LandingChips';
 import { setLanding, startFromLanding, useLandingBusy, useLandingDraft, useLandingPicks } from './landing';
 
 /** What the window knows that the start screen needs. `projects` are this Mac's: a start runs here. */
@@ -38,22 +38,25 @@ export function LandingComposer({ first, landing, core, t, connected, composer, 
   const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
   useFeatureSetting(AGENTS_OFF); // drawn again when an agent is turned off or on
   const picks = useLandingPicks();
+  const [inWorktree, setInWorktree] = useFeatureSetting(IN_WORKTREE);
   const picked = picks.project?.over === selected && projects.includes(picks.project.path) ? picks.project.path : undefined;
   const project = picked ?? (selected && projects.includes(selected) ? selected : (knownProjects(ordered).find((p) => projects.includes(p)) ?? projects[0]));
   // The agent New tab puts first (its default, else the one used last); with neither, the first one that is on.
   const kind = picks.kind && !agentOff(picks.kind) ? picks.kind : ((leadAgent(defaultAgent, ordered) ?? (agentOff('claude') ? 'codex' : 'claude')) as QuickKind);
   // A model, level or mode picked for an agent since turned off is not the next agent's.
-  const mine = picks.kind && picks.kind !== kind ? { ...picks, model: undefined, effort: undefined, mode: undefined } : picks;
+  const mine = picks.for && picks.for !== kind ? { ...picks, model: undefined, effort: undefined, mode: undefined } : picks;
   const mode = useLandingMode(core, connected, kind === 'claude', project, mine.mode);
-  // A folder a session showed to be under no repository has no worktree to start in.
-  const canWorktree = !!project && !ordered.some((s) => s.project === project && !s.machine && s.start_commit?.kind === 'not_git');
-  const worktree = canWorktree && !!picks.worktree;
+  // A folder under no repository has no worktree to start in: git says so now, or a session showed it.
+  const inRepo = useInRepo(core, connected, project);
+  const canWorktree = !!project && inRepo && !ordered.some((s) => s.project === project && !s.machine && s.start_commit?.kind === 'not_git');
+  const worktree = canWorktree && inWorktree.includes(project);
+  const toggleWorktree = () => project && setInWorktree(worktree ? inWorktree.filter((p) => p !== project) : [...inWorktree, project]);
   const live = connected && ready;
   const submit = () => {
     if (!live) return;
-    if (!project) return askAddProject();
+    if (!project) return addFolder(selected);
     const { model, effort } = mine;
-    void startFromLanding({ core, ordered, kind, picked: { model, effort, args: mode.args }, worktree, onWorktree: landing.onWorktree, open, setNote: setPaneNote, t }, project);
+    void startFromLanding({ core, ordered, kind, picked: { model, effort, args: mode.args }, check: () => mode.recheck((why) => setPaneNote(t(why))), worktree, onWorktree: landing.onWorktree, open, setNote: setPaneNote, t }, project);
   };
   useLayoutEffect(() => {
     const el = box.current;
@@ -95,11 +98,11 @@ export function LandingComposer({ first, landing, core, t, connected, composer, 
           {project ? (
             <>
               <ProjectChip t={t} projects={projects} project={project} selected={selected} disabled={busy} />
-              {canWorktree && <WorktreeChip t={t} on={worktree} disabled={busy} />}
+              {canWorktree && <WorktreeChip t={t} on={worktree} onToggle={toggleWorktree} disabled={busy} />}
             </>
           ) : (
             ready && (
-              <button type="button" className="btn" onClick={askAddProject}>
+              <button type="button" className="btn" onClick={() => addFolder(selected)}>
                 {t('landing.addProject')}
               </button>
             )

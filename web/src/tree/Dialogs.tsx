@@ -429,16 +429,16 @@ export function ProjectDialogs({ core, pt, wt, projects, onOpen, t = enT }: { co
   const { ask, setAsk, picking, setPicking, tree, edit, unread } = pt;
   const close = () => (setAsk(null), setPicking(false));
   track(pt); // always mounted: an Undo of a move made while the sidebar is hidden still reads the newest tree
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{ onAdded?: (path: string) => void } | null>(null);
   useEffect(() => {
-    const open = () => setAdding(true);
+    const open = (e: Event) => setAdding((e as CustomEvent<{ onAdded?: (path: string) => void }>).detail ?? {});
     // Ticket 1040: Settings > Projects opens this same remove dialog, never a second one.
     const remove = (e: Event) => setAsk({ kind: 'remove', project: (e as CustomEvent<string>).detail });
     window.addEventListener(ADD_EVENT, open);
     window.addEventListener(REMOVE_EVENT, remove);
     return () => (window.removeEventListener(ADD_EVENT, open), window.removeEventListener(REMOVE_EVENT, remove));
   }, [setAsk]);
-  if (adding) return <ProjectWizard core={core} onClose={() => setAdding(false)} projects={projects.filter((g) => !g.main.some((x) => x.machine)).map((g) => g.project)} t={t} />;
+  if (adding) return <ProjectWizard core={core} onClose={() => setAdding(null)} onAdded={adding.onAdded} projects={projects.filter((g) => !g.main.some((x) => x.machine)).map((g) => g.project)} t={t} />;
   if (picking) {
     const rows = pickerList(projects, tree, unread);
     const byKey = new Map(rows.map((r) => [r.group.project, r.group]));

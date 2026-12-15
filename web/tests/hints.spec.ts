@@ -108,3 +108,20 @@ test('Settings > Keys > Hints: the alphabet typed in the field shows in the prev
   await section.getByRole('button', { name: 'Reset to defaults' }).click();
   await expect(field).toHaveValue('asdfjklghewruiopqtyvcmnxzb1234567890');
 });
+
+test('hints label controls inside a fixed popover nested under an overflow:hidden ancestor', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'one');
+  await openWindow(app);
+  await app.locator('footer.status button.usg').click();
+  const pop = app.getByRole('dialog', { name: 'Usage' });
+  const details = pop.locator('button.u-foot').first();
+  await expect(details).toBeVisible();
+  await hints(app);
+  const label = await app.evaluate(() => {
+    const btn = document.querySelector('.usg-pop button.u-foot');
+    const targets = (window as unknown as { __hintTargets?: { el?: HTMLElement; label: string }[] }).__hintTargets ?? [];
+    return targets.find((t) => t.el === btn)?.label ?? null;
+  });
+  expect(label).toBeTruthy();
+  await expect(app.locator(`.hint[data-hint="${label}"]`)).toBeVisible();
+});

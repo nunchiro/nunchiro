@@ -37,14 +37,14 @@ const SELECTOR = 'button:not(:disabled), a[href], input:not([type=hidden]):not(:
 // A git hash: 7-40 hex with at least one letter and one digit, so plain numbers and words are skipped.
 const HASH_RE = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g;
 
-/**
- * Seen by the user: intersects the element's box with the viewport and any clipping ancestors, then probes the centre,
- * edge midpoints, and inner corners (plus a bounded <= 25-point fallback grid when clipped) so a scroll parent's clip
- * or a dock over all of it hides it, while a partially clipped control still counts in O(1) hit-test work.
- */
 const CLIP_OVERFLOW = new Set(['hidden', 'scroll', 'auto', 'clip']);
 const GRID_CAP = 5;
 
+/**
+ * Seen by the user: intersects the element's box with the viewport and any clipping containing-block ancestors, then
+ * probes the centre, edge midpoints, and inner corners (plus a bounded <= 25-point fallback grid when clipped) so a
+ * scroll parent's clip or a dock over all of it hides it, while a partially clipped control still counts in O(1) hit-test work.
+ */
 function shown(el: HTMLElement, r: DOMRect) {
   if (el.closest('[inert]')) return false;
   let l = Math.max(r.left, 0);
@@ -53,21 +53,35 @@ function shown(el: HTMLElement, r: DOMRect) {
   let b = Math.min(r.bottom, innerHeight);
   if (rt - l < 1 || b - t < 1) return false;
   let clipped = l > r.left || t > r.top || rt < r.right || b < r.bottom;
-  for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
-    const cs = getComputedStyle(p);
-    const clipX = CLIP_OVERFLOW.has(cs.overflowX);
-    const clipY = CLIP_OVERFLOW.has(cs.overflowY);
-    if (!clipX && !clipY) continue;
-    const pr = p.getBoundingClientRect();
-    if (clipX) {
-      if (pr.left > l) { l = pr.left; clipped = true; }
-      if (pr.right < rt) { rt = pr.right; clipped = true; }
+  let curCs = getComputedStyle(el);
+  for (let cur: HTMLElement = el; cur !== document.documentElement; ) {
+    // Fixed elements escape ancestor overflow; elementsFromPoint still rejects anything occluded by a transform/filter block.
+    if (curCs.position === 'fixed') break;
+    let p: HTMLElement | null = cur.parentElement;
+    let pCs = p && p !== document.documentElement ? getComputedStyle(p) : null;
+    if (curCs.position === 'absolute') {
+      while (p && p !== document.documentElement && pCs!.position === 'static') {
+        p = p.parentElement;
+        pCs = p && p !== document.documentElement ? getComputedStyle(p) : null;
+      }
     }
-    if (clipY) {
-      if (pr.top > t) { t = pr.top; clipped = true; }
-      if (pr.bottom < b) { b = pr.bottom; clipped = true; }
+    if (!p || !pCs) break;
+    const clipX = CLIP_OVERFLOW.has(pCs.overflowX);
+    const clipY = CLIP_OVERFLOW.has(pCs.overflowY);
+    if (clipX || clipY) {
+      const pr = p.getBoundingClientRect();
+      if (clipX) {
+        if (pr.left > l) { l = pr.left; clipped = true; }
+        if (pr.right < rt) { rt = pr.right; clipped = true; }
+      }
+      if (clipY) {
+        if (pr.top > t) { t = pr.top; clipped = true; }
+        if (pr.bottom < b) { b = pr.bottom; clipped = true; }
+      }
+      if (rt - l < 1 || b - t < 1) return false;
     }
-    if (rt - l < 1 || b - t < 1) return false;
+    cur = p;
+    curCs = pCs;
   }
   const cx = (l + rt) / 2;
   const cy = (t + b) / 2;

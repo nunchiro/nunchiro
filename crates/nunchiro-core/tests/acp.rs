@@ -1234,15 +1234,12 @@ fn acp_model_choice_sends_set_config_option() {
             .starts_with("fake-")
     );
 
-    // Picking what it already runs sends nothing; a turn in flight refuses the switch.
+    // Picking what it already runs sends nothing; a turn in flight queues the switch without sending an RPC mid-turn.
     assert!(pick("smart")["Ok"].is_object());
     assert_eq!(core.logged("session/set_config_option").len(), 1);
     core.prompt(&id, "cancel-me");
-    let refused = pick("fast");
-    assert!(
-        refused["Err"].as_str().unwrap().contains("idle"),
-        "{refused}"
-    );
+    let queued = pick("fast");
+    assert!(queued["Ok"].is_object(), "{queued}");
     assert_eq!(core.logged("session/set_config_option").len(), 1);
 
     core.stop();

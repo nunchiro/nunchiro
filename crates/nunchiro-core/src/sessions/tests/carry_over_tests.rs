@@ -20,14 +20,14 @@ fn setup_fake_agent(home: &Path, kind: AgentKind) -> PathBuf {
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
     let script = if kind == AgentKind::Codex {
         format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '\\342\\200\\272 \\n'\nwhile :; do sleep 1; done\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '\\033[2J\\033[H\\342\\200\\272 \\r\\n\\r\\n  gpt-5 medium \\302\\267 ~/p\\r\\n'\nwhile :; do sleep 1; done\n",
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/codex-app-server"
             )
         )
     } else {
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'claude 2.1.326'; exit 0; fi\nprintf '\\342\\235\\257 \\n'\nwhile :; do sleep 1; done\n".into()
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'claude 2.1.326'; exit 0; fi\nprintf '\\033[2J\\033[H\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\r\\n\\342\\235\\257 \\r\\n\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\r\\n  \\342\\226\\270\\342\\226\\270 accept edits on (shift+tab to cycle)\\r\\n'\nwhile :; do sleep 1; done\n".into()
     };
     fs::write(&bin, script).unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
@@ -62,6 +62,7 @@ fn start_fake_session(
     entry.args = Some(vec![]);
     if kind == AgentKind::Claude {
         entry.launch = Some(vec![]);
+        entry.meta.ran_mode = Some("accept edits".into());
     }
     if let Some(p) = parent {
         entry.meta.parent = Some(p.to_string());
@@ -69,12 +70,14 @@ fn start_fake_session(
     }
     // Draw an idle composer on the screen so switch_checks sees an empty input box.
     let prompt = if kind == AgentKind::Codex {
-        "› \n"
+        "› \r\n\r\n  gpt-5 medium · /tmp\r\n"
     } else {
-        "❯ \n"
+        "────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n  ▸▸ accept edits on (shift+tab to cycle)\r\n"
     };
     entry.observer.screen.feed(prompt.as_bytes());
     entry.observer.behind = false;
+    entry.observer.unlisted = false;
+    entry.observer.before_box = false;
     id
 }
 
@@ -150,7 +153,7 @@ fn restart_carries_queue_in_order_with_same_ids() {
             .insert(r2.id.clone(), (child_id.clone(), Reached::Done, 1));
         (codex_id, r1, r2, child_id)
     };
-    let reply = switch_codex(&registry, &codex_id, "gpt-5.4").unwrap();
+    let reply = switch_codex(&registry, &codex_id, "gpt-6-luna").unwrap();
     let Reply::Started {
         session: new_codex, ..
     } = reply
@@ -308,7 +311,7 @@ fn restarted_worker_still_wakes_its_lead_once() {
     let Reply::Started {
         session: new_worker,
         ..
-    } = switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
+    } = switch_codex(&registry, &worker_id, "gpt-6-luna").unwrap()
     else {
         panic!("expected Started");
     };
@@ -381,7 +384,7 @@ fn restarted_lead_is_woken_by_old_children_and_may_prompt_them() {
 
     let Reply::Started {
         session: new_lead, ..
-    } = switch_codex(&registry, &lead_id, "gpt-5.4").unwrap()
+    } = switch_codex(&registry, &lead_id, "gpt-6-luna").unwrap()
     else {
         panic!("expected Started");
     };
@@ -470,7 +473,7 @@ fn worker_restart_keeps_its_queued_wake_on_the_lead() {
     let Reply::Started {
         session: new_worker,
         ..
-    } = switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
+    } = switch_codex(&registry, &worker_id, "gpt-6-luna").unwrap()
     else {
         panic!("expected Started");
     };
@@ -505,57 +508,22 @@ fn failed_restart_returns_queued_words() {
     let project = home.join("proj");
     fs::create_dir_all(&project).unwrap();
     let project = fs::canonicalize(&project).unwrap();
-    let bin = setup_fake_agent(&home, AgentKind::Codex);
+    let _bin = setup_fake_agent(&home, AgentKind::Claude);
 
     let core = Sessions::open(&home).unwrap();
     let registry = std::sync::Mutex::new(core);
-    let (codex_id, row_id) = {
+    let (claude_id, row_id) = {
         let mut s = registry.lock().unwrap();
-        let codex_id = start_fake_session(
-            &mut s,
-            &project,
-            AgentKind::Codex,
-            "cx",
-            Some("gpt-5"),
-            None,
-        );
-        let row = s
-            .begin_send(
-                "user",
-                &codex_id,
-                "keep these words".into(),
-                vec![],
-                true,
-                "queued",
-            )
-            .unwrap();
-        (codex_id, row.id)
-    };
-
-    // Remove bin when the old Codex process receives TERM during stop, so the restart fails after stopping old.
-    let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\ntrap 'rm -f \"{}\"; exit 0' TERM INT HUP\nprintf '\\342\\200\\272 \\n'\nwhile :; do sleep 0.05; done\n",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/codex-app-server"
-        ),
-        bin.display(),
-    );
-    fs::write(&bin, script).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-    approve_bin(&home, AgentKind::Codex, &bin);
-
-    let (codex_id2, row_id2) = {
-        let mut s = registry.lock().unwrap();
-        let _ = s.close(&codex_id, true, false);
         let id = start_fake_session(
             &mut s,
             &project,
-            AgentKind::Codex,
-            "cx2",
-            Some("gpt-5"),
+            AgentKind::Claude,
+            "cl",
+            Some("opus"),
             None,
         );
+        s.queue.acp_turn(&id, true).unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
         let row = s
             .begin_send(
                 "user",
@@ -568,12 +536,26 @@ fn failed_restart_returns_queued_words() {
             .unwrap();
         (id, row.id)
     };
-    let _ = row_id;
-    let err = switch_codex(&registry, &codex_id2, "gpt-5.4").unwrap_err();
+    // Replace `home/artifacts` with a regular file before `switch_model`: `start_checks` passes, `pty.stop()`
+    // and `save()` succeed, and `start_with_parent` deterministically fails in `store::private_dir(&artifacts)`.
+    let artifacts = home.join("artifacts");
+    let _ = fs::remove_dir_all(&artifacts);
+    fs::write(&artifacts, "block-restart").unwrap();
+    let err = crate::sessions::switch_model(
+        &registry,
+        Request::Session(SessionReq::SwitchModel {
+            id: claude_id.clone(),
+            model: Some("opus".into()),
+            effort: None,
+            fast: Some(true),
+            ultracode: None,
+        }),
+    )
+    .unwrap_err();
     assert!(err.contains("stopped and did not restart"), "{err}");
     {
         let mut s = registry.lock().unwrap();
-        let entry = &s.entries[&codex_id2];
+        let entry = &s.entries[&claude_id];
         assert_eq!(entry.meta.state, SessionState::Exited);
         assert!(
             entry.meta.send_queue.is_empty(),
@@ -584,8 +566,8 @@ fn failed_restart_returns_queued_words() {
                 .meta
                 .send_log
                 .iter()
-                .any(|r| r.id == row_id2 && r.status == "canceled"),
-            "expected row {row_id2} canceled in send_log: {:?}",
+                .any(|r| r.id == row_id && r.status == "canceled"),
+            "expected row {row_id} canceled in send_log: {:?}",
             entry.meta.send_log
         );
         let _ = s.handle(Request::Stop);

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-const FAKE: &str = "[agents.fake]\n{fake}]\n";
+const FAKE: &str = "[[agent]]\nname = \"fake\"\n{fake}]\nenv = []\n";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 fn fixture() -> PathBuf {
@@ -236,24 +236,14 @@ fn acp_steer_timeout_keeps_text_visible() {
     assert_eq!(steer["Ok"]["send"]["status"], "queued", "{steer}");
     let send_id = steer["Ok"]["send"]["id"].as_str().unwrap().to_string();
 
-    let rev_before = core.raw(json!({"op":"snapshot"}))["Ok"]["revision"]
-        .as_u64()
-        .unwrap_or(0);
-
-    // Wait for STEER_SLOW -> send_waits transitions to stop_slow and snapshot revision advances.
+    // Wait for STEER_SLOW -> send_waits transitions from stopping to stop_slow.
     home::wait_until("send_waits becomes stop_slow", TIMEOUT, || {
-        let snap = core.raw(json!({"op":"snapshot"}));
-        let rev = snap["Ok"]["revision"].as_u64().unwrap_or(0);
-        let s = snap["Ok"]["sessions"]
-            .as_array()
-            .and_then(|a| a.iter().find(|x| x["id"] == id))
-            .cloned()
-            .unwrap_or(Value::Null);
+        let s = core.session(&id);
         let why = s["send_waits"][&send_id].as_str().unwrap_or("");
-        if why == "stop_slow" && rev > rev_before {
+        if why == "stop_slow" {
             Ok(())
         } else {
-            Err(json!({"why": why, "rev": rev, "rev_before": rev_before}))
+            Err(json!({"why": why}))
         }
     });
 

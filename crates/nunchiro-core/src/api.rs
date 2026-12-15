@@ -138,7 +138,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// UX-MID-01: model/effort switch queued during a turn, applying, or failed. Snapshot only.
-    #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_switch: Option<PendingSwitch>,
     // v1b-11: the folder's state at session start; absent in records written before v1b-11. Omitted when
     // absent, so the snapshot wire of such a session stays byte-identical.

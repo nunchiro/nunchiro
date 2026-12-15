@@ -224,10 +224,6 @@ pub(super) fn try_queue_or_cancel(sessions: &mut Sessions, request: &Request) ->
         sessions.changed();
         return Some(Ok(Reply::Ack));
     }
-    // 3. Validate now: an invalid pick is refused and any earlier valid pick stays.
-    if let Err(err) = validate_pick(sessions, id, kind, model.as_deref(), effort.as_deref()) {
-        return Some(Err(err));
-    }
     let meta = sessions.entries[id].meta.clone();
     let snapshot = sessions.snapshot_session(&meta);
     let acp_starting = kind == AgentKind::Acp
@@ -249,15 +245,20 @@ pub(super) fn try_queue_or_cancel(sessions: &mut Sessions, request: &Request) ->
     if blocked_state {
         return None;
     }
-    // 4. Busy -> store/replace pending switch, Ack (no Codex hook probe).
+    // 3 & 4. Busy -> validate now (keeping any earlier valid pick on error), then store/replace pending switch, Ack.
     if is_busy(sessions, id, &snapshot) {
+        if let Err(err) = validate_pick(sessions, id, kind, model.as_deref(), effort.as_deref()) {
+            model_mode::switch_log(id, Some(kind), model, effort, &format!("refused: {err}"));
+            return Some(Err(err));
+        }
         if let Some(e) = sessions.entries.get_mut(id) {
             e.delivery.next_switch = Some(NextSwitch::queued(model.clone(), effort.clone()));
             sessions.changed();
         }
         return Some(Ok(Reply::Ack));
     }
-    // 5. At rest -> clear any Failed/Queued pending switch, then proceed with today's immediate path.
+    // 5. At rest -> clear any Failed/Queued pending switch, then proceed with today's immediate path (which runs the
+    //    off-lock Codex hook check, validates, and logs any refusal).
     if let Some(e) = sessions.entries.get_mut(id)
         && e.delivery.next_switch.take().is_some()
     {

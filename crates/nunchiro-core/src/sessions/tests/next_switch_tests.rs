@@ -18,18 +18,21 @@ fn setup_fake_pty(home: &Path, kind: AgentKind, stdin_log: &Path) -> PathBuf {
     };
     let bin = home.join("bin").join(name);
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    let ready_file = stdin_log.with_extension("ready");
     let script = if kind == AgentKind::Codex {
         format!(
-            "#!/usr/bin/env python3\nimport os, sys, select\nif sys.argv[1:2] == ['--version']: print('codex-cli 0.161.0'); sys.exit(0)\nif sys.argv[1:2] == ['app-server']: os.execv('{app}', ['{app}'])\nsys.stdout.write('› \\n'); sys.stdout.flush()\nwith open('{log}', 'ab', buffering=0) as f:\n    while True:\n        r, _, _ = select.select([sys.stdin], [], [], 0.2)\n        if r:\n            b = os.read(0, 4096)\n            if not b: break\n            f.write(b)\n",
+            "#!/usr/bin/python3\nimport os, sys, select, tty\nif sys.argv[1:2] == ['--version']: print('codex-cli 0.161.0'); sys.exit(0)\nif sys.argv[1:2] == ['app-server']: os.execv('{app}', ['{app}'])\ntty.setraw(0)\nsys.stdout.write('\\x1b[2J\\x1b[H› \\r\\n\\r\\n  gpt-5 medium · ~/p\\r\\n'); sys.stdout.flush()\nopen('{ready}', 'w').close()\nwith open('{log}', 'ab', buffering=0) as f:\n    while True:\n        r, _, _ = select.select([sys.stdin], [], [], 0.2)\n        if r:\n            b = os.read(0, 4096)\n            if not b: break\n            f.write(b)\n",
             app = concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/codex-app-server"
             ),
+            ready = ready_file.display(),
             log = stdin_log.display(),
         )
     } else {
         format!(
-            "#!/usr/bin/env python3\nimport os, sys, select\nif sys.argv[1:2] == ['--version']: print('claude 2.1.326'); sys.exit(0)\nsys.stdout.write('❯ \\n'); sys.stdout.flush()\nwith open('{log}', 'ab', buffering=0) as f:\n    while True:\n        r, _, _ = select.select([sys.stdin], [], [], 0.2)\n        if r:\n            b = os.read(0, 4096)\n            if not b: break\n            f.write(b)\n",
+            "#!/usr/bin/python3\nimport os, sys, select, tty\nif sys.argv[1:2] == ['--version']: print('claude 2.1.326'); sys.exit(0)\ntty.setraw(0)\nsys.stdout.write('\\x1b[2J\\x1b[H────────────────────────────────────────\\r\\n❯ \\r\\n────────────────────────────────────────\\r\\n'); sys.stdout.flush()\nopen('{ready}', 'w').close()\nwith open('{log}', 'ab', buffering=0) as f:\n    while True:\n        r, _, _ = select.select([sys.stdin], [], [], 0.2)\n        if r:\n            b = os.read(0, 4096)\n            if not b: break\n            f.write(b)\n",
+            ready = ready_file.display(),
             log = stdin_log.display(),
         )
     };
@@ -58,14 +61,25 @@ fn start_pty(core: &mut Sessions, project: &Path, kind: AgentKind, model: Option
     entry.meta.agent_session_id = Some(format!("conv-{id}"));
     entry.args = Some(vec![]);
     let prompt = if kind == AgentKind::Codex {
-        "› \n"
+        "› \r\n\r\n  gpt-5 medium · /tmp\r\n"
     } else {
-        "❯ \n"
+        "────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n"
     };
     entry.observer.screen.feed(prompt.as_bytes());
     entry.observer.behind = false;
     entry.observer.unlisted = false;
     entry.observer.before_box = false;
+    // Wait briefly so the fake PTY process opens its stdin reader before writes arrive.
+    let wait_start = std::time::Instant::now();
+    let ready_name = if kind == AgentKind::Codex {
+        "codex.ready"
+    } else {
+        "claude.ready"
+    };
+    let ready = core.home.join(ready_name);
+    while !ready.exists() && wait_start.elapsed() < std::time::Duration::from_secs(3) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     id
 }
 
@@ -84,7 +98,7 @@ fn start_fake_acp(
     fs::write(
         home.join("agents.toml"),
         format!(
-            "[agents.fake]\ncommand = \"/usr/bin/python3\"\nargs = [{}]\n",
+            "[[agent]]\nname = \"fake\"\ncommand = \"/usr/bin/python3\"\nargs = [{}]\nenv = []\n",
             args_toml.join(", ")
         ),
     )
@@ -283,48 +297,44 @@ fn acp_steer_cancel_write_failure_leaves_text_with_caller() {
     core.send("user", &id, "hold".into(), vec![], true).unwrap();
     assert!(core.entries[&id].acp.as_ref().unwrap().prompting());
 
-    // Stop the underlying agent child and let the writer channel disconnect while `prompting` is still true.
-    core.entries
-        .get_mut(&id)
-        .unwrap()
-        .acp
-        .as_mut()
-        .unwrap()
-        .stop();
-    // Wait until writer notices closed pipe (fill/send fails or disconnected).
-    let start = std::time::Instant::now();
-    loop {
-        let res =
-            crate::sessions::acp_steer::acp_steer(&mut core, "user", &id, "say:lost-cancel".into());
-        if res.is_err() {
-            // Row must be logged as canceled (caller owns text, queue empty).
-            let entry = &core.entries[&id];
+    // Stop the underlying agent child, then wait until `acp.cancel` fails (writer exited on EPIPE).
+    {
+        let start = std::time::Instant::now();
+        let entry = core.entries.get_mut(&id).unwrap();
+        let acp = entry.acp.as_mut().unwrap();
+        acp.stop();
+        while acp.cancel(&mut core.queue).is_ok() {
             assert!(
-                entry
-                    .meta
-                    .send_queue
-                    .iter()
-                    .all(|r| r.content != "say:lost-cancel"),
-                "row must not remain queued on cancel write failure"
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "writer never disconnected"
             );
-            assert!(
-                entry
-                    .meta
-                    .send_log
-                    .iter()
-                    .any(|r| r.content == "say:lost-cancel" && r.status == "canceled"),
-                "failed cancel must log row as canceled: {:?}",
-                entry.meta.send_log
-            );
-            break;
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        // If writer buffered before noticing EOF, clear steer and retry briefly.
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(5),
-            "writer never disconnected"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let res =
+        crate::sessions::acp_steer::acp_steer(&mut core, "user", &id, "say:lost-cancel".into());
+    assert!(
+        res.is_err(),
+        "cancel write failure must return Err: {res:?}"
+    );
+    let entry = &core.entries[&id];
+    assert!(
+        entry
+            .meta
+            .send_queue
+            .iter()
+            .all(|r| r.content != "say:lost-cancel"),
+        "row must not remain queued on cancel write failure"
+    );
+    assert!(
+        entry
+            .meta
+            .send_log
+            .iter()
+            .any(|r| r.content == "say:lost-cancel" && r.status == "canceled"),
+        "failed cancel must log row as canceled: {:?}",
+        entry.meta.send_log
+    );
     let _ = core.handle(Request::Stop);
     let _ = fs::remove_dir_all(&home);
 }
@@ -780,7 +790,8 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
             s.queue.acp_turn(&id, true).unwrap();
             id
         };
-        crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-5.4"), None)).unwrap();
+        crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-6-luna"), None))
+            .unwrap();
         {
             let mut s = registry.lock().unwrap();
             // Put user draft text in Codex's input box, then end turn.
@@ -843,7 +854,7 @@ fn codex_job_backs_off_when_a_turn_started_and_failover_never_queues() {
     // Failover / direct switch_model_checked while working must keep refusal and NEVER queue.
     let err = super::super::switch_hooks::switch_model_checked(
         &registry,
-        switch_req(&id, Some("gpt-5.4"), None),
+        switch_req(&id, Some("gpt-6-luna"), None),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -860,7 +871,7 @@ fn codex_job_backs_off_when_a_turn_started_and_failover_never_queues() {
     );
 
     // Owner switch queues while working, enters Applying at rest, then a turn starts before job runs -> backs off to Queued!
-    crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-5.4"), None)).unwrap();
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-6-luna"), None)).unwrap();
     let nonce = {
         let mut s = registry.lock().unwrap();
         s.queue.acp_turn(&id, false).unwrap();
@@ -873,7 +884,7 @@ fn codex_job_backs_off_when_a_turn_started_and_failover_never_queues() {
         nonce
     };
 
-    next_switch::run_codex_job(&registry, &id, nonce, Some("gpt-5.4".into()), None);
+    next_switch::run_codex_job(&registry, &id, nonce, Some("gpt-6-luna".into()), None);
     {
         let mut s = registry.lock().unwrap();
         assert!(
@@ -920,7 +931,8 @@ fn midturn_switch_applies_for_claude_and_codex_before_next_prompt() {
         switch_req(&claude_id, Some("sonnet"), Some("high")),
     )
     .unwrap();
-    crate::sessions::switch_model(&registry, switch_req(&codex_id, Some("gpt-5.4"), None)).unwrap();
+    crate::sessions::switch_model(&registry, switch_req(&codex_id, Some("gpt-6-luna"), None))
+        .unwrap();
     assert!(fs::read(&claude_log).unwrap_or_default().is_empty());
     assert!(registry.lock().unwrap().entries.contains_key(&codex_id));
 
@@ -989,7 +1001,7 @@ fn midturn_switch_applies_for_claude_and_codex_before_next_prompt() {
         .as_ref()
         .unwrap()
         .nonce;
-    next_switch::run_codex_job(&registry, &codex_id, nonce, Some("gpt-5.4".into()), None);
+    next_switch::run_codex_job(&registry, &codex_id, nonce, Some("gpt-6-luna".into()), None);
     {
         let mut s = registry.lock().unwrap();
         assert!(!s.entries.contains_key(&codex_id));
@@ -1000,7 +1012,7 @@ fn midturn_switch_applies_for_claude_and_codex_before_next_prompt() {
             .expect("restarted Codex session")
             .meta
             .clone();
-        assert_eq!(new_cx.model.as_deref(), Some("gpt-5.4"));
+        assert_eq!(new_cx.model.as_deref(), Some("gpt-6-luna"));
         assert_eq!(new_cx.send_queue.len(), 1);
         assert_eq!(new_cx.send_queue[0].content, "after codex switch");
         let _ = s.handle(Request::Stop);

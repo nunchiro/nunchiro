@@ -23794,8 +23794,7 @@
               "type": "null"
             }
           ],
-          "description": "UX-MID-01: model/effort switch queued during a turn, applying, or failed. Snapshot only.",
-          "readOnly": true
+          "description": "UX-MID-01: model/effort switch queued during a turn, applying, or failed. Snapshot only."
         },
         "permission_mode": {
           "type": [

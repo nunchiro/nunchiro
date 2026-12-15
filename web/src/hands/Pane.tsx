@@ -191,15 +191,15 @@ function WitnessView({
         height: `${(ring.h / ring.window_h) * 100}%`,
       }
     : undefined;
+  const target = witness.window_title ? `${witness.bundle_id} · ${witness.window_title}` : witness.bundle_id;
 
   return (
     <div className="hp-stage" data-witness-stage>
       <img className="hp-shot" src={activeUrl} alt={t('hands.pane.witnessAlt')} />
       {ringStyle && <div className="hp-ring" data-element-ring style={ringStyle} aria-hidden="true" />}
       <div className="hp-caption">
-        <span className="hp-caption-mono">
-          {witness.bundle_id}
-          {witness.window_title ? ` · ${witness.window_title}` : ''}
+        <span className="hp-caption-mono" title={target}>
+          {target}
         </span>
         <span className="hp-caption-mono">{witness.png_sha256.slice(0, 12)}</span>
       </div>

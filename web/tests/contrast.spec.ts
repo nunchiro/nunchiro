@@ -102,11 +102,14 @@ async function themed(page: Page, scheme: 'light' | 'dark', tokens: Record<strin
 /** Ratio of each text run under `sel` against the opaque surface behind it; skips elements that are not shown. */
 async function runs(page: Page, sel: string) {
   const found = await page.evaluate((s) => {
+    // color-mix() computes to "color(srgb r g b / a)" with channels from 0 to 1.
+    const channels = (c: string) => (c.match(/[\d.]+/g) ?? []).map((v, i) => Number(v) * (c.startsWith('color(srgb') && i < 3 ? 255 : 1));
+    const rgb = (c: string) => `rgb(${channels(c).slice(0, 3).map(Math.round).join(', ')})`;
     // The ancestors' backgrounds laid over each other up to the first opaque one (ticket 1041: tint steps are translucent).
     const behind = (e: Element | null): string => {
       const layers: number[][] = [];
       for (; e; e = e.parentElement) {
-        const v = (getComputedStyle(e).backgroundColor.match(/[\d.]+/g) ?? []).map(Number);
+        const v = channels(getComputedStyle(e).backgroundColor);
         const a = v.length > 3 ? v[3] : 1;
         if (a > 0) layers.push([v[0], v[1], v[2], a]);
         if (a >= 1) break;
@@ -117,7 +120,7 @@ async function runs(page: Page, sel: string) {
     };
     return [...document.querySelectorAll(s)]
       .filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && (e as HTMLElement).checkVisibility())
-      .map((e) => ({ text: e.textContent!.trim().slice(0, 30), fg: getComputedStyle(e).color, bg: behind(e) }));
+      .map((e) => ({ text: e.textContent!.trim().slice(0, 30), fg: rgb(getComputedStyle(e).color), bg: behind(e) }));
   }, sel);
   return found.map((m) => ({ ...m, ratio: contrast(hex(m.fg), hex(m.bg)), fg: hex(m.fg), bg: hex(m.bg) }));
 }
@@ -314,6 +317,67 @@ test('rail_labels_contrast_1052: the labels of a widened bar read at 4.5:1 in bo
   for (const [mode, pick] of MODES) {
     await themed(app, mode, windowTokens(pick.colors));
     low.push(...(await below(app, '.ib .ai .al', 4.5, mode)));
+  }
+  expect(low).toEqual([]);
+});
+
+test('contrast_hands_status_words: the 11px status words of the Hands pane read at 4.5:1 in the default and bundled themes', async ({ app, core }) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), 'version = 1\nlocked = false\n\n[root]\nid = "main"\nsplit = "row"\n\n[[root.children]]\nid = "term"\nwidgets = ["terminal"]\n\n[[root.children]]\nid = "side"\nwidgets = ["hands"]\n');
+  const accents = ['--light-run', '--nav-tone-purple', '--nav-tone-teal', '--nav-tone-indigo', '--nav-tone-green', '--nav-tone-pink'];
+  const bundle = 'com.apple.TextEdit';
+  const sha = 'a'.repeat(64);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  let accent = accents[0]!;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      let msg: { id?: number; request?: { op?: string } } = {};
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        // pass through
+      }
+      const op = msg.request?.op;
+      const reply = (ok: unknown) => ws.send(JSON.stringify({ id: msg.id, response: { Ok: ok } }));
+      if (op === 'hands_pane_state') {
+        reply({
+          type: 'hands_pane_state',
+          available: true,
+          kill_switch_ready: true,
+          hotkey: '⌃⌥⌘.',
+          leases: [{ lease_id: 'l', session_id: 's', bundle_id: bundle, team_id: 'T', generation: 1, ops_left: 3, expires_at_ms: Date.now() + 300_000 }],
+          latest_witness: { png_sha256: sha, bundle_id: bundle, window_title: 'a.txt', width: 800, height: 600, ts_ms: 1 },
+          log: ['ok', 'handoff', 'may_have_run', 'refused'].map((status, id) => ({ id, ts_ms: id, bundle_id: bundle, verb: 'Press', status, summary: status })),
+        });
+      } else if (op === 'hands_witness_shot') reply({ type: op, png_b64: png });
+      else if (op === 'hands_live_stream_start' || op === 'hands_live_stream_stop') reply({ type: 'hands_live_stream_status', active: true, fps: 3 });
+      else if (op === 'hands_live_frame') {
+        const cursor = { bundle_id: bundle, x: 100, y: 100, window_w: 800, window_h: 600, label: 'Send', verb: 'press', accent_token: accent, active: true, seq: 1, ts_ms: 1 };
+        reply({ type: op, active: true, content_type: 'image/png', frame_b64: png, sha256: sha, width: 800, height: 600, seq: 1, ts_ms: 1, fps: 3, cursor });
+      } else server.send(raw);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+  await pane.locator('[data-act="live-toggle"]').click();
+  await expect(pane.locator('[data-bot-cursor-tag]')).toBeVisible();
+  const low: string[] = [];
+  // The window's own default pair first (no tokens set by hand), then the bundled pair: their surfaces differ.
+  const defaults = MODES.map(([mode]) => [`${mode} default`, mode, {}] as const);
+  const bundled = MODES.map(([mode, pick]) => [`${mode} bundled`, mode, windowTokens(pick.colors)] as const);
+  for (const [name, scheme, tokens] of [...defaults, ...bundled]) {
+    await themed(app, scheme, tokens);
+    await app.mouse.move(0, 0);
+    for (const sel of ['.hp-pill[data-tone="ok"]', '.hp-pill[data-tone="warn"]', '.hp-pill[data-tone="bad"]', '.hp-stop .hp-kbd', '.hp-live-badge > span'])
+      low.push(...(await below(app, sel, 4.5, name)));
+    await pane.locator('.hp-stop').hover();
+    low.push(...(await below(app, '.hp-stop .hp-kbd', 4.5, `${name} hover`)));
+    for (const a of accents) {
+      accent = a;
+      await expect(pane.locator('[data-bot-cursor]')).toHaveAttribute('data-cursor-accent', a);
+      low.push(...(await below(app, '.hp-cursor-tag', 4.5, `${name} ${a}`)));
+    }
   }
   expect(low).toEqual([]);
 });

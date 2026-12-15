@@ -101,7 +101,7 @@ fn codex_hooks_check_is_read_with_the_launch_not_under_the_lock() {
         let mut launch = core.launch(StartSession {
             account: None,
             kind: AgentKind::Codex,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec![],
@@ -109,7 +109,7 @@ fn codex_hooks_check_is_read_with_the_launch_not_under_the_lock() {
             effort: None,
             resume: None,
         });
-        (launch.cwd, launch.project) = (home.clone(), home.clone());
+        (launch.cwd, launch.project) = (home.to_path_buf(), home.to_path_buf());
         launch.id = store::new_id().unwrap();
         launch
     };

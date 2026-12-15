@@ -366,7 +366,7 @@ fn the_new_requests_are_the_owners_only() {
     let line = agent_line(&mut f, "agent line");
     let peer = crate::grants::Caller {
         id: "peer".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     let send = line.id.clone();
     for request in [

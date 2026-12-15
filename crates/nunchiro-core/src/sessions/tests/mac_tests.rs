@@ -94,7 +94,7 @@ fn a_shell_seat_with_a_stopped_job_is_not_stuck_and_takes_its_send() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: ["/bin/sh", "-c", "sleep 61 & kill -STOP $!; exec cat"]

@@ -36,11 +36,11 @@ fn a_session_start_hook_ends_the_codex_identity_watch() {
     // A pid no process has: the watch finds nothing and keeps looking until told to stop.
     let lifetime = entry.pty.as_ref().unwrap().lifetime();
     crate::identity::watch(
-        f.home.clone(),
+        f.home.to_path_buf(),
         f.id.clone(),
         String::new(),
         u32::MAX,
-        f.home.clone(),
+        f.home.to_path_buf(),
         lifetime,
         identified.clone(),
     );

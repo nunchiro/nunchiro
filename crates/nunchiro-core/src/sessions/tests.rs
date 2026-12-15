@@ -1,3 +1,5 @@
+use crate::store::scratch_fixture::ScratchDir;
+
 // Ticket 1061: with no setting, a new worktree goes beside the repository, while a record made before records kept
 // their own root still resolves under the Nunchiro folder (no migration).
 #[test]
@@ -375,7 +377,7 @@ fn codex_sandbox_is_read_with_the_launch() {
         let mut launch = core.launch(StartSession {
             account: None,
             kind,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: args.iter().map(|a| a.to_string()).collect(),
@@ -383,7 +385,7 @@ fn codex_sandbox_is_read_with_the_launch() {
             effort: None,
             resume: None,
         });
-        launch.cwd = home.clone();
+        launch.cwd = home.to_path_buf();
         launch.read_codex_sandbox();
         launch.committed = true;
         launch.codex_read_only
@@ -396,7 +398,10 @@ fn codex_sandbox_is_read_with_the_launch() {
     assert_eq!(launch(AgentKind::Shell, &[]), None);
 }
 // v1a-33
-fn probe_core(name: &str, probe: fn(&Path) -> std::io::Result<()>) -> (Sessions, Launch, Session) {
+fn probe_core(
+    name: &str,
+    probe: fn(&Path) -> std::io::Result<()>,
+) -> (Sessions, Launch, Session, ScratchDir) {
     let home = scratch(name);
     let mut core = Sessions::open(&home).unwrap();
     core.folder_probe = probe;
@@ -404,7 +409,7 @@ fn probe_core(name: &str, probe: fn(&Path) -> std::io::Result<()>) -> (Sessions,
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -416,12 +421,13 @@ fn probe_core(name: &str, probe: fn(&Path) -> std::io::Result<()>) -> (Sessions,
         .unwrap();
     let session = core.start(&launch).unwrap();
     launch.committed = true;
-    (core, launch, session)
+    (core, launch, session, home)
 }
 // v25f F10: a shell with no project starts in the user's home; an agent still needs one.
 #[test]
 fn shell_with_empty_project_starts_in_home() {
-    let core = Sessions::open(&scratch("shell-home")).unwrap();
+    let home = scratch("shell-home");
+    let core = Sessions::open(&home).unwrap();
     let start = |kind| StartSession {
         account: None,
         kind,
@@ -627,7 +633,7 @@ fn a_refusal_log_line_escapes_newlines() {
 // when the session closes.
 #[test]
 fn token_hash_written_before_launch() {
-    let (mut core, launch, session) = probe_core("hash-launch", |_| Ok(()));
+    let (mut core, launch, session, _home) = probe_core("hash-launch", |_| Ok(()));
     let hash = store::token_sha256(core.entries[&session.id].token.as_ref().unwrap());
     let at_launch = fs::read_to_string(launch.home.join("sessions.at-launch.json")).unwrap();
     assert!(at_launch.contains(&hash), "{at_launch}");
@@ -661,7 +667,7 @@ fn end(mut core: Sessions, launch: Launch) {
 }
 #[test]
 fn a_folder_macos_refuses_marks_the_session_blocked_and_keeps_it_running() {
-    let (mut core, launch, session) = probe_core("probe-eperm", |_| {
+    let (mut core, launch, session, _home) = probe_core("probe-eperm", |_| {
         Err(std::io::Error::from_raw_os_error(libc::EPERM))
     });
     std::thread::sleep(std::time::Duration::from_millis(200));
@@ -678,7 +684,7 @@ fn a_folder_macos_refuses_marks_the_session_blocked_and_keeps_it_running() {
 #[test]
 fn a_folder_probe_that_hangs_blocks_after_the_bound_without_stalling_start() {
     let begun = std::time::Instant::now();
-    let (mut core, launch, session) = probe_core("probe-hang", |_| {
+    let (mut core, launch, session, _home) = probe_core("probe-hang", |_| {
         std::thread::sleep(std::time::Duration::from_secs(10));
         Ok(())
     });
@@ -703,7 +709,7 @@ fn starts_past_the_probe_cap_skip_the_probe_instead_of_parking_more_threads() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -725,7 +731,7 @@ fn starts_past_the_probe_cap_skip_the_probe_instead_of_parking_more_threads() {
 }
 #[test]
 fn a_folder_that_opens_leaves_the_session_unblocked() {
-    let (mut core, launch, _) = probe_core("probe-ok", probe_folder);
+    let (mut core, launch, _, _home) = probe_core("probe-ok", probe_folder);
     std::thread::sleep(PROBE_BOUND + std::time::Duration::from_millis(200));
     let snap = probed(&mut core);
     assert!(snap.blocked.is_none());
@@ -734,7 +740,7 @@ fn a_folder_that_opens_leaves_the_session_unblocked() {
 }
 /// Ticket 286: `AGENT_WRAPPER` on a PTY with `exit 3` as the agent and `/bin/sh` as the user's shell, whose prompt
 /// ends in `$ `; `(home, marker, core, launch, id)`.
-fn wrapper_session(tag: &str) -> (PathBuf, PathBuf, Sessions, Launch, String) {
+fn wrapper_session(tag: &str) -> (ScratchDir, PathBuf, Sessions, Launch, String) {
     wrapper_session_with(tag, "/bin/sh", "/bin/sh", 3, false)
 }
 /// `wrapper_session` with `sh` running the wrapper, `shell`, the agent's exit `code`, and with `core_marker` the
@@ -745,7 +751,7 @@ fn wrapper_session_with(
     shell: &str,
     code: i32,
     core_marker: bool,
-) -> (PathBuf, PathBuf, Sessions, Launch, String) {
+) -> (ScratchDir, PathBuf, Sessions, Launch, String) {
     let home = scratch(tag);
     let mut marker = home.join("marker");
     let mut core = Sessions::open(&home).unwrap();
@@ -768,7 +774,7 @@ fn wrapper_session_with(
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args,
@@ -808,7 +814,7 @@ fn screen_of(core: &Sessions, id: &str) -> String {
 /// the shell the wrapper becomes; the shell starts only after the core's `seen` answer.
 #[test]
 fn agent_wrapper_drops_input_written_before_the_core_saw_the_end() {
-    let (_, marker, mut core, launch, id) = wrapper_session("wrapdrain");
+    let (_home, marker, mut core, launch, id) = wrapper_session("wrapdrain");
     // Still unanswered: the wrapper waits, the bytes sit in the terminal's input.
     std::thread::sleep(std::time::Duration::from_millis(300));
     crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo leaked-$((40+2))\r").unwrap();
@@ -832,7 +838,7 @@ fn agent_wrapper_drops_input_written_before_the_core_saw_the_end() {
 /// the pending line for each byte it reads.
 #[test]
 fn a_line_typed_at_agent_end_shows_once() {
-    let (_, marker, mut core, launch, id) = wrapper_session("wrapecho");
+    let (_home, marker, mut core, launch, id) = wrapper_session("wrapecho");
     std::thread::sleep(std::time::Duration::from_millis(300));
     crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo typed-at-end\r").unwrap();
     std::thread::sleep(std::time::Duration::from_millis(200));
@@ -858,7 +864,7 @@ fn a_line_typed_at_agent_end_shows_once() {
 /// pending card is judged; the ended card fills only an empty slot.
 #[test]
 fn a_judged_card_keeps_an_earlier_problem() {
-    let (_, marker, mut core, launch, id) = wrapper_session("cardkeep");
+    let (_home, marker, mut core, launch, id) = wrapper_session("cardkeep");
     let earlier =
         crate::problems::ended(AgentKind::Claude, b"Please run /login\r\n", Some(1), false);
     assert!(earlier.is_some());
@@ -887,7 +893,7 @@ fn a_judged_card_keeps_an_earlier_problem() {
 /// late pass, within the card's `ENDED_MARK_WAIT`) is finished as one whose shell lives on, not left Exited.
 #[test]
 fn a_worker_whose_shell_ends_before_the_card_is_finished() {
-    let (_, _, mut core, launch, id) =
+    let (_home, _, mut core, launch, id) =
         wrapper_session_with("wrapquick", "/bin/sh", "/usr/bin/true", 0, true);
     let entry = core.entries.get_mut(&id).unwrap();
     entry.meta.kind = AgentKind::Claude;
@@ -907,7 +913,7 @@ fn a_worker_whose_shell_ends_before_the_card_is_finished() {
 /// finished turn (a done row, a "Just finished" line) for up to `ENDED_MARK_WAIT`, then as failed.
 #[test]
 fn an_ended_agent_is_shown_ended_only_with_its_card() {
-    let (_, _, mut core, launch, id) =
+    let (_home, _, mut core, launch, id) =
         wrapper_session_with("wrapshown", "/bin/sh", "/bin/sh", 3, true);
     core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
     core.refresh().unwrap();
@@ -935,7 +941,8 @@ fn ctrl_c_during_the_drain_prints_nothing() {
             continue;
         }
         let tag = format!("wrapint{}", sh.len());
-        let (_, marker, mut core, launch, id) = wrapper_session_with(&tag, sh, "/bin/sh", 3, false);
+        let (_home, marker, mut core, launch, id) =
+            wrapper_session_with(&tag, sh, "/bin/sh", 3, false);
         fs::write(&marker, "seen 3\n").unwrap();
         // Past the wrapper's 50 ms poll and into the drain's quiet second.
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -960,7 +967,7 @@ fn ctrl_c_during_the_drain_prints_nothing() {
 /// Ticket 507: the drain is bounded; a key every 100 ms (more often than its quiet wait) still lets the shell start.
 #[test]
 fn the_drain_ends_while_keys_keep_coming() {
-    let (_, marker, mut core, launch, id) = wrapper_session("wrapbound");
+    let (_home, marker, mut core, launch, id) = wrapper_session("wrapbound");
     fs::write(&marker, "seen 3\n").unwrap();
     let asked = std::time::Instant::now();
     // The prompt is drawn once; the keys that keep coming are echoed after it, so it never ends the screen again.
@@ -982,7 +989,7 @@ fn a_spawned_shell_inherits_the_core_locale() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec![
@@ -1548,17 +1555,13 @@ fn codex_0174_ruled_box_and_thread_title_footer() {
 // v1b-21: stop cancels queued sends without finish_send; their act hashes go with them.
 #[test]
 fn stop_drops_act_hashes_of_canceled_sends() {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!("hashes-{}", std::process::id()));
-    fs::create_dir_all(&home).unwrap();
-    let mut core = Sessions::open(&fs::canonicalize(&home).unwrap()).unwrap();
+    let home = scratch("hashes");
+    let mut core = Sessions::open(&home).unwrap();
     core.send_meta
         .widget_hashes
         .insert("gone".into(), "hash".into());
     core.stop().unwrap();
     assert!(core.send_meta.widget_hashes.is_empty());
-    let _ = fs::remove_dir_all(home);
 }
 // Ticket 1122 B: after the owner's Stop no start goes through (its holder would outlive the core).
 #[test]
@@ -1570,7 +1573,7 @@ fn no_start_after_stop() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -1599,7 +1602,7 @@ fn a_run_stopped_with_the_app_reads_interrupted_at_the_next_start() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -1613,7 +1616,7 @@ fn a_run_stopped_with_the_app_reads_interrupted_at_the_next_start() {
     launch.committed = true;
     let run = Run {
         kind: AgentKind::Claude,
-        project: home.clone(),
+        project: home.to_path_buf(),
         label: "nightly".into(),
         model: None,
         effort: None,
@@ -1672,7 +1675,7 @@ fn a_failed_runs_card_names_a_streak_and_survives_a_skip() {
     let mut core = Sessions::open(&home).unwrap();
     let run = Run {
         kind: AgentKind::Claude,
-        project: home.clone(),
+        project: home.to_path_buf(),
         label: "nightly".into(),
         model: None,
         effort: None,
@@ -1797,7 +1800,7 @@ fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -1811,7 +1814,7 @@ fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
     launch.committed = true;
     let run = Run {
         kind: AgentKind::Claude,
-        project: home.clone(),
+        project: home.to_path_buf(),
         label: "nightly".into(),
         model: None,
         effort: None,
@@ -1876,17 +1879,13 @@ fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
 }
 #[test]
 fn one_wait_error_does_not_disable_snapshot_close_or_stop() {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!("wait-{}", std::process::id()));
-    fs::create_dir_all(&home).unwrap();
-    let home = fs::canonicalize(home).unwrap();
+    let home = scratch("wait");
     let mut core = Sessions::open(&home).unwrap();
     let mut launch = core
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/usr/bin/true".into()],
@@ -2274,7 +2273,7 @@ fn exit_if_idle_waits_for_a_queued_send() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -2332,7 +2331,7 @@ fn stop_cancels_queued_sends_in_its_one_save() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/cat".into()],
@@ -2434,7 +2433,7 @@ fn picker_codex_stop_error_refuses_while_a_held_agent_lives() {
 struct Flood {
     core: Sessions,
     id: String,
-    home: PathBuf,
+    home: ScratchDir,
 }
 impl Drop for Flood {
     // Ends the session's script even when the test panics.
@@ -2459,7 +2458,7 @@ fn flood_script(name: &str, bytes: &[u8], body: &str) -> Flood {
     flood
 }
 /// `flood_script`'s session, for a test that hands the registry to a window server.
-fn launch_script(name: &str, bytes: &[u8], body: &str) -> (Sessions, String, PathBuf) {
+fn launch_script(name: &str, bytes: &[u8], body: &str) -> (Sessions, String, ScratchDir) {
     let home = scratch(name);
     fs::write(home.join("burst"), bytes).unwrap();
     let script = home.join("flood.sh");
@@ -2474,7 +2473,7 @@ fn launch_script(name: &str, bytes: &[u8], body: &str) -> (Sessions, String, Pat
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec![script.to_str().unwrap().into()],
@@ -2600,7 +2599,7 @@ fn a_mode_walk_holds_every_other_input_until_it_ends() {
     });
     let peer = crate::grants::Caller {
         id: "peer".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     let queued = |r: Response| match r {
         Ok(Reply::Delivery { send }) => send.status,
@@ -2729,7 +2728,7 @@ fn a_mode_key_leaves_the_input_box_open_to_agent_sends() {
     assert_eq!(got(&f), b"\x1b[Z");
     let caller = crate::grants::Caller {
         id: "peer".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     f.core
         .handle_agent(
@@ -4246,7 +4245,7 @@ fn refused_multiline_enter_keeps_input_uncertain() {
     assert!(pending_ids(&f).is_empty());
     let caller = crate::grants::Caller {
         id: "peer".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     let refused = f
         .core
@@ -4286,7 +4285,7 @@ fn codex_reset_asks_only_from_a_local_codex_session() {
     assert!(f.core.codex_reset_caller(&f.id).is_some());
     let caller = crate::grants::Caller {
         id: f.id.clone(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     let ask = Request::CodexResetUse {
         account: None,
@@ -4305,7 +4304,7 @@ fn agent_cannot_set_composer_on_send_text() {
     f.core.tick().unwrap();
     let caller = crate::grants::Caller {
         id: "peer".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     f.core.grants.remote.insert(caller.id.clone());
     f.core
@@ -5784,7 +5783,7 @@ fn w10_typed_answer_waits_for_the_text_field() {
         q(1, "Type something.").as_bytes(),
         "cat > got <&0 &\ncat burst\nwhile [ ! -f field ]; do sleep 0.05; done; cat field\nwhile [ ! -f words ]; do sleep 0.05; done; cat words\n",
     );
-    let home = f.home.clone();
+    let home = f.home.to_path_buf();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let item = loop {
         f.core.tick().unwrap();
@@ -5903,7 +5902,7 @@ fn plain_shell_starts_on_the_first_window_size(name: &str, cols: u16, rows: u16,
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec![],
@@ -5951,7 +5950,7 @@ fn t1137_a_shell_prompted_at_once_runs_the_line_once() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec![],
@@ -7637,7 +7636,7 @@ fn an_exited_row_reloads_with_its_stored_version() {
 // V1A-91: a probe error the refresh reads gives `unknown`; the session keeps running.
 #[test]
 fn refresh_turns_a_probe_error_into_unknown() {
-    let (mut core, launch, session) = probe_core("version-err", |_| Ok(()));
+    let (mut core, launch, session, _home) = probe_core("version-err", |_| Ok(()));
     let (sender, receiver) = std::sync::mpsc::channel();
     sender
         .send(Err(
@@ -7665,7 +7664,7 @@ fn merge_card_not_yet_with_a_reason_is_answered() {
     let ask = queue::OwnerAsk::Merge {
         task: "t9".into(),
         title: "fig".into(),
-        place: home.clone(),
+        place: home.to_path_buf(),
         revision: "b688c42".into(),
         learned: vec![],
         reason: None,
@@ -7684,7 +7683,7 @@ fn merge_card_yes_not_recorded_keeps_the_card() {
     let ask = queue::OwnerAsk::Merge {
         task: "t9".into(),
         title: "fig".into(),
-        place: home.clone(),
+        place: home.to_path_buf(),
         revision: "b688c42".into(),
         learned: vec![],
         reason: None,
@@ -7706,7 +7705,7 @@ fn merge_card_yes_with_card_kept_does_not_outlive_a_no() {
     let ask = queue::OwnerAsk::Merge {
         task: task.id.clone(),
         title: "fig".into(),
-        place: home.clone(),
+        place: home.to_path_buf(),
         revision: "b688c42".into(),
         learned: vec![],
         reason: None,
@@ -7737,7 +7736,7 @@ fn merge_card_yes_with_card_kept_does_not_outlive_a_no() {
     assert!(merge().is_none(), "no yes left for a resumed lead");
     let _ = fs::remove_dir_all(home);
 }
-fn two_shells(name: &str) -> (Sessions, PathBuf, String, String) {
+fn two_shells(name: &str) -> (Sessions, ScratchDir, String, String) {
     let home = scratch(name);
     let mut core = Sessions::open(&home).unwrap();
     let mut ids = vec![];
@@ -7746,7 +7745,7 @@ fn two_shells(name: &str) -> (Sessions, PathBuf, String, String) {
             .launch(StartSession {
                 account: None,
                 kind: AgentKind::Shell,
-                project: home.clone(),
+                project: home.to_path_buf(),
                 worktree: false,
                 label: label.into(),
                 args: vec!["/bin/cat".into()],
@@ -7776,7 +7775,7 @@ fn status_of(core: &Sessions, target: &str, send: &str) -> String {
         .status
         .clone()
 }
-fn finish(mut core: Sessions, home: PathBuf) {
+fn finish(mut core: Sessions, home: impl AsRef<Path>) {
     let _ = core.handle(Request::Stop);
     drop(core);
     let _ = fs::remove_dir_all(home);
@@ -7823,7 +7822,7 @@ fn local_stamp_not_satisfied_by_peer_forward() {
         sender.clone(),
         crate::machines::Caller {
             id: sender.clone(),
-            project: home.clone(),
+            project: home.to_path_buf(),
             permission_answers: false,
             after_reading: None,
             access: None,
@@ -7862,7 +7861,7 @@ fn seat_close_withdraws_its_own_cards() {
     let stall = |task: &str, seat: &str| queue::OwnerAsk::Stall {
         task: task.into(),
         title: "fig".into(),
-        place: home.clone(),
+        place: home.to_path_buf(),
         seat: seat.into(),
         error: None,
     };
@@ -7874,7 +7873,7 @@ fn seat_close_withdraws_its_own_cards() {
     let merge = queue::OwnerAsk::Merge {
         task: "t1".into(),
         title: "fig".into(),
-        place: home.clone(),
+        place: home.to_path_buf(),
         revision: "b688c42".into(),
         learned: vec![],
         reason: None,
@@ -7995,7 +7994,7 @@ fn exited_with_queue(
     n: usize,
 ) -> (
     Sessions,
-    PathBuf,
+    ScratchDir,
     String,
     String,
     Vec<crate::delivery::Send>,
@@ -8725,12 +8724,8 @@ fn logouts_file_bad_is_empty_and_counted() {
     assert!(!file.contains("/a"), "{file}");
     let _ = fs::remove_dir_all(home);
 }
-fn scratch(name: &str) -> PathBuf {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!("{name}-{}", std::process::id()));
-    fs::create_dir_all(&home).unwrap();
-    fs::canonicalize(home).unwrap()
+fn scratch(name: &str) -> ScratchDir {
+    ScratchDir::new(name)
 }
 
 // Ticket 276: settings with `extensions.enabled` set (None = absent).
@@ -8913,7 +8908,7 @@ fn project_create_with_a_parent_refused_to_session_callers() {
     let core = Sessions::open(&home).unwrap();
     let caller = crate::grants::Caller {
         id: "another".into(),
-        project: home.clone(),
+        project: home.to_path_buf(),
     };
     let request = Request::ProjectCreate {
         name: "x".into(),
@@ -8933,7 +8928,7 @@ fn project_clone_ops_refused_to_session_callers() {
     let core = Sessions::open(&home).unwrap();
     let caller = crate::grants::Caller {
         id: "another".into(),
-        project: home.clone(),
+        project: home.to_path_buf(),
     };
     for request in [
         Request::ProjectClone {
@@ -8959,7 +8954,7 @@ fn extension_ops_refused_to_session_callers() {
     let mut core = Sessions::open(&home).unwrap();
     let caller = crate::grants::Caller {
         id: "another".into(),
-        project: home.clone(),
+        project: home.to_path_buf(),
     };
     for request in [
         Request::ExtensionsList,
@@ -9021,7 +9016,7 @@ fn any_working_reads_only() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/sh".into(), "-c".into(), "exec cat".into()],
@@ -9088,11 +9083,7 @@ fn keep_awake_setting_defaults_off_and_persists() {
 // v1b-38 (V1A-40 review): saved scrollback read at `open` stays under a total; rows past it seed nothing.
 #[test]
 fn open_preloads_scrollback_up_to_a_total() {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!("preload-cap-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).unwrap();
+    let home = scratch("preload-cap");
     for id in ["a", "b", "c", "d"] {
         crate::scrollback::save(&home, id, &[b'x'; 10], false).unwrap();
     }
@@ -9108,11 +9099,7 @@ fn open_preloads_scrollback_up_to_a_total() {
 // v1b-38 (V1A-40 review): a scrollback thread that cannot start must not panic under the registry lock.
 #[test]
 fn stop_saves_scrollback_inline_when_a_thread_cannot_start() {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!("stop-nothread-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).unwrap();
+    let home = scratch("stop-nothread");
     // A stack no host can map: the spawn returns an error instead of a thread.
     let huge = || std::thread::Builder::new().stack_size(1 << 62);
     assert!(huge().spawn(|| ()).is_err());
@@ -9134,7 +9121,7 @@ fn stop_saves_scrollback_inline_when_a_thread_cannot_start() {
 }
 
 // V1A-74 follow-up: an in-process registry, as the server holds it, with one shell that runs `script`.
-fn writes_core(name: &str, script: &str) -> (std::sync::Mutex<Sessions>, PathBuf, String) {
+fn writes_core(name: &str, script: &str) -> (std::sync::Mutex<Sessions>, ScratchDir, String) {
     let home = scratch(name);
     let _ = fs::remove_dir_all(home.join("scrollback"));
     let mut core = Sessions::open(&home).unwrap();
@@ -9142,7 +9129,7 @@ fn writes_core(name: &str, script: &str) -> (std::sync::Mutex<Sessions>, PathBuf
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/sh".into(), "-c".into(), script.into()],
@@ -9173,7 +9160,7 @@ fn exited(registry: &std::sync::Mutex<Sessions>, id: &str) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
-fn end_writes(registry: std::sync::Mutex<Sessions>, home: PathBuf) {
+fn end_writes(registry: std::sync::Mutex<Sessions>, home: impl AsRef<Path>) {
     registry.lock().unwrap().handle(Request::Stop).unwrap();
     Sessions::drain_scrollback(&registry);
     drop(registry);
@@ -9210,7 +9197,7 @@ fn secret_lines(n: usize) -> Vec<u8> {
 }
 
 // V2-6d: an exited shell whose scrollback file is on disk, in an in-process registry.
-fn ended_core(name: &str) -> (std::sync::Mutex<Sessions>, PathBuf, String) {
+fn ended_core(name: &str) -> (std::sync::Mutex<Sessions>, ScratchDir, String) {
     let (registry, home, id) = writes_core(name, "printf hello");
     exited(&registry, &id);
     Sessions::drain_scrollback(&registry);
@@ -9226,7 +9213,7 @@ fn failed_acp_session_has_no_token_or_process() {
     let start = StartSession {
         account: None,
         kind: AgentKind::Acp,
-        project: home.clone(),
+        project: home.to_path_buf(),
         worktree: false,
         label: String::new(),
         args: vec!["gone".into()],
@@ -9609,7 +9596,6 @@ fn undo_expires_across_simulated_sleep() {
 fn account_remove_refusal_names_closing_row() {
     use crate::{accounts::Agent, api::RemoveStep};
     let (registry, home, id) = ended_core("cu-name");
-    let home = fs::canonicalize(home).unwrap();
     let account = "0".repeat(8) + "-0000-4000-8000-0000000000aa";
     let folder = crate::accounts::real_folder(&home, Agent::Claude, &account, true).unwrap();
     fs::write(
@@ -9811,7 +9797,7 @@ fn a_queue_over_4096_rowless_states_opens_and_starts_a_session() {
     let shell = |label: &str| StartSession {
         account: None,
         kind: AgentKind::Shell,
-        project: home.clone(),
+        project: home.to_path_buf(),
         worktree: false,
         label: label.into(),
         args: vec!["/bin/sh".into(), "-c".into(), "exec cat".into()],
@@ -9960,7 +9946,7 @@ fn closed_rows_stay_bounded_after_200_closes() {
             .clone();
         row.id = store::new_id().unwrap();
         row.label = format!("old{i}");
-        row.project = home.clone();
+        row.project = home.to_path_buf();
         row.conversation = None;
         row.state = SessionState::Closed;
         rows.push(row);
@@ -10461,7 +10447,7 @@ fn undo_op_refused_to_session_callers() {
     .unwrap();
     let caller = crate::grants::Caller {
         id: "another".into(),
-        project: home.clone(),
+        project: home.to_path_buf(),
     };
     assert_eq!(
         core.check_agent(
@@ -10483,7 +10469,7 @@ fn mode_request_refused_to_session_callers() {
     let mut core = registry.lock().unwrap();
     let caller = crate::grants::Caller {
         id: "another".into(),
-        project: home.clone(),
+        project: home.to_path_buf(),
     };
     for mode in MODES {
         let request = Request::Permission(crate::api::PermissionReq::SetMode {
@@ -10660,7 +10646,7 @@ fn close_twice_and_undo_after_new_close() {
             .launch(StartSession {
                 account: None,
                 kind: AgentKind::Shell,
-                project: home.clone(),
+                project: home.to_path_buf(),
                 worktree: false,
                 label: String::new(),
                 args: vec!["/bin/sh".into(), "-c".into(), "printf two".into()],
@@ -10720,7 +10706,7 @@ fn sign_in_tab_saves_no_scrollback() {
         .launch(StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: home.to_path_buf(),
             worktree: false,
             label: "Login: gh".into(),
             args: vec!["/bin/sh".into(), "-c".into(), "printf code-1234".into()],
@@ -10749,7 +10735,7 @@ fn sign_in_tab_saves_no_scrollback() {
     assert!(!registry.lock().unwrap().scrollback_pending());
     Sessions::drain_scrollback(&registry);
     assert_eq!(crate::scrollback::load(&home, &id).unwrap(), None);
-    end_writes(registry, home.clone());
+    end_writes(registry, home);
 }
 
 // V1A-74 follow-up acceptance 3 (threat 2): Close of a row whose write is queued, or being written, leaves no file.
@@ -10972,7 +10958,7 @@ fn history_off_still_sweeps() {
 pub(super) fn fake_agents() {
     FAKE_AGENTS.get_or_init(|| {
             use std::os::unix::fs::PermissionsExt;
-            let bin = scratch("fake-agents");
+            let bin = scratch("fake-agents").remove_on_exit();
             // Ticket 1150: asked before a Codex start whether it runs the outward hook, the fake says yes, as every
             // fake `codex` of the tests does (tests/fixtures/codex-app-server).
             let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codex-app-server");
@@ -11046,7 +11032,7 @@ fn a_turnover_starts_claude_in_the_old_sessions_mode() {
     let _ = fs::remove_dir_all(home);
 }
 /// Ticket 39: a registry with one running session to hand off from: a `/bin/cat` shell relabelled Claude.
-fn handoff_core(name: &str) -> (std::sync::Mutex<Sessions>, PathBuf, String) {
+fn handoff_core(name: &str) -> (std::sync::Mutex<Sessions>, ScratchDir, String) {
     fake_agents();
     let home = scratch(name);
     let mut core = Sessions::open(&home).unwrap();
@@ -11073,7 +11059,7 @@ fn cat_as(core: &mut Sessions, home: &Path, kind: AgentKind) -> String {
     core.entries.get_mut(&id).unwrap().meta.kind = kind;
     id
 }
-fn end_handoff(registry: std::sync::Mutex<Sessions>, home: PathBuf) {
+fn end_handoff(registry: std::sync::Mutex<Sessions>, home: impl AsRef<Path>) {
     let _ = registry.into_inner().unwrap().handle(Request::Stop);
     let _ = fs::remove_dir_all(home);
 }
@@ -11589,6 +11575,7 @@ mod perm_canon_r1_tests; // R1 security closure tests for PERM-CANON-01
 mod perm_canon_r2_tests; // R2 security closure tests for PERM-CANON-01
 mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access master lock
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
+mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod start_dialog_report_tests; // a terminal report never answers a dialog
 mod taint_tests; // after outside content only the owner says yes
@@ -11685,7 +11672,7 @@ fn sorted(callers: &[&crate::grants::Caller]) -> Vec<String> {
 }
 /// coordinator -> worker -> sub-worker, plus a session nobody started.
 fn family(name: &str) -> (Sessions, Vec<Launch>, [crate::grants::Caller; 4]) {
-    let mut core = Sessions::open(&scratch(name)).unwrap();
+    let mut core = Sessions::open(&scratch(name).remove_on_exit()).unwrap();
     let mut launches = vec![];
     let coordinator = spawn(&mut core, &mut launches, None);
     let worker = spawn(&mut core, &mut launches, Some(&coordinator));
@@ -12305,7 +12292,7 @@ fn a_resend_delivers_a_valid_stuck_row_once_with_its_sender_and_stamp() {
 // sent as the core, never under a seat's identity, and pass one check (core_may) before the write and before a queued
 // row is delivered: a seat whose token was revoked gets nothing.
 const CORE_LINE: &str = "core line 1081";
-fn core_seats(name: &str) -> (Sessions, PathBuf, String, String) {
+fn core_seats(name: &str) -> (Sessions, ScratchDir, String, String) {
     let (mut core, home, builder, lead) = two_shells(name);
     core.entry(&lead).unwrap().meta.teammate = Some("lead-1081".into());
     let ledger = crate::ledger::Ledger::open(&home);
@@ -13852,7 +13839,7 @@ fn a_session_cannot_set_a_schedule_precheck() {
     let f = unobserved("precheck-guard", &dialog_after(0));
     let caller = crate::grants::Caller {
         id: f.id.clone(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     for command in ["true", ""] {
         let ask = Request::Schedule(ScheduleReq::SchedulePrecheck {

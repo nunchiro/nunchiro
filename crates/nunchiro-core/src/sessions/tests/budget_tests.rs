@@ -10,7 +10,7 @@ use serde_json::json;
 /// eligible again, and does NOT auto-resume stopped sessions or re-run missed schedules.
 #[test]
 fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
-    let home = fs::canonicalize(scratch("q6-upgrade")).unwrap();
+    let home = scratch("q6-upgrade");
     let project = home.join("proj");
     fs::create_dir_all(&project).unwrap();
     let project = fs::canonicalize(&project).unwrap();

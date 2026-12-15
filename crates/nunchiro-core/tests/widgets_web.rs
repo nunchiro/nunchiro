@@ -3,6 +3,8 @@
 //! fixtures; no real agent runs. The window half (bridge, header confirm, frame) is web/tests/web-widgets*.spec.ts.
 #[path = "fixtures/home.rs"]
 mod home;
+#[path = "fixtures/scratch.rs"]
+mod scratch;
 use nunchiro_core::{
     api::*,
     approval::{self, Level},
@@ -44,9 +46,7 @@ fn setup() {
             .join("../nunchiro/tests/fixtures/agent-cli")
             .canonicalize()
             .unwrap();
-        let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../.scratch/ww-bin-{}", std::process::id()));
-        fs::create_dir_all(&bin).unwrap();
+        let bin = scratch::ScratchDir::new("ww-bin").remove_on_exit();
         for tool in ["claude", "codex"] {
             fs::write(bin.join(tool), FAKE).unwrap();
             fs::set_permissions(bin.join(tool), fs::Permissions::from_mode(0o700)).unwrap();
@@ -57,11 +57,7 @@ fn setup() {
             std::env::set_var("NUNCHIRO_TEST_FIXTURES", &fixtures);
             std::env::set_var(
                 "PATH",
-                format!(
-                    "{}:{}",
-                    bin.canonicalize().unwrap().display(),
-                    std::env::var("PATH").unwrap()
-                ),
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
         };
     });

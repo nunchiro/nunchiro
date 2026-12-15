@@ -74,4 +74,3 @@
 104 crates/nunchiro/src/board.rs::run
 103 crates/nunchiro-core/src/approval/manifest.rs::parse
 103 crates/nunchiro-core/src/holder/mod.rs::own
-102 crates/nunchiro-core/src/queue/risk.rs::command_risky

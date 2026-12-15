@@ -1,0 +1,1 @@
+- Read-only `grep` and `rg` searches with `2>/dev/null` no longer trigger publish approval cards, and single-quoted literal `${` search patterns in `rg`, `grep`, and `git grep` are no longer marked risky.

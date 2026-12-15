@@ -24,7 +24,7 @@ impl Sessions {
         for entry in entries.values_mut() {
             crate::delivery::validate(&entry.meta.send_log)?;
             crate::delivery::validate_queue(&entry.meta.send_queue, &entry.meta.send_log)?;
-            cancel_queue(&mut entry.meta);
+            cancel_queue(entry);
             for send in &mut entry.meta.send_log {
                 if matches!(send.status.as_str(), "queued" | "attempting") {
                     send.status = "canceled".into();

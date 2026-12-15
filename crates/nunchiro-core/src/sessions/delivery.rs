@@ -3,8 +3,10 @@
 //! Co-locating delivery state on `Entry` ensures that removing, closing, or restarting a session
 //! automatically drops its in-flight mark, pending Enter, submit-verification check, and composer
 //! state by construction, preventing stale cross-incarnation leaks.
+use super::wake::Reached;
 use crate::api::Session;
 use crate::delivery::{Input, SEND_LIMIT};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 /// In-flight delivery state for a single session after a submit/Enter is written.
@@ -98,6 +100,8 @@ pub(super) struct EntryDelivery {
     pub(super) held_enter: bool,
     /// Completion sequence mark required before the input box is known empty again (`seat_idle`).
     pub(super) touched: Option<u64>,
+    /// Queued parent-wake provenance: `send_id -> (child_id, reached, completion_seq)`.
+    pub(super) wake_keys: BTreeMap<String, (String, Reached, u64)>,
 }
 
 impl EntryDelivery {
@@ -239,6 +243,7 @@ impl EntryDelivery {
         self.hand_sent = None;
         self.typing_until = None;
         self.direct_until = None;
+        self.wake_keys.clear();
     }
 
     /// Whether this entry has active per-session delivery state needing a delivery pass.
@@ -268,6 +273,8 @@ impl EntryDelivery {
         {
             self.dropped_copy = None;
         }
+        self.wake_keys
+            .retain(|send_id, _| meta.send_queue.iter().any(|s| s.id == *send_id));
     }
 
     /// Earliest future deadline for this entry's pending Enter or submit-verification check.

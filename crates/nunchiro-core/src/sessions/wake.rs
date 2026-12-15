@@ -209,6 +209,7 @@ impl Sessions {
         for (child, parent, project, key, text) in due {
             self.deliver_parent_wake(child, parent, project, key, text);
         }
+        self.cancel_stale_wakes();
     }
 
     fn deliver_parent_wake(
@@ -254,15 +255,31 @@ impl Sessions {
                                 s.sender == child
                                     && s.status == "queued"
                                     && self.wake_rows.contains(&s.id)
+                                    && !is_joined_batch_row(self, &s.id)
                             })
                             .map(|s| s.id.clone())
                             .collect();
+                        let mut replaced = false;
                         for old in older {
-                            if let Err(e) = self.finish_send(&parent, &old, "canceled") {
-                                eprintln!("older wake line {old} not dropped: {e}");
+                            match cancel_wake_row(self, &parent, &old) {
+                                Ok(()) => replaced = true,
+                                Err(e) => eprintln!("older wake line {old} not dropped: {e}"),
                             }
                         }
-                        self.wake_rows.insert(send.id);
+                        if replaced {
+                            self.unsaved
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            if let Err(e) = self.save_unsaved() {
+                                eprintln!("older wake cancellation not saved: {e}");
+                            }
+                        }
+                        self.wake_rows.insert(send.id.clone());
+                        if let Some(entry) = self.entries.get_mut(&parent) {
+                            entry
+                                .delivery
+                                .wake_keys
+                                .insert(send.id, (child.clone(), key.0, key.1));
+                        }
                     }
                     let said = if waits {
                         format!(
@@ -321,8 +338,140 @@ impl Sessions {
                     .any(|t| t.closed.is_some() && t.seats.iter().any(|s| s.session == worker))
             })
     }
+    /// Eagerly cancels stale queued parent-wake rows across all sessions so resolved, resumed, or
+    /// closed worker wakes do not linger in `send_queue` while a parent is busy.
+    /// Never touches `attempting`, `joined_rows`, `core_rows`, or `memory_rows`.
+    fn cancel_stale_wakes(&mut self) {
+        let stale: Vec<(String, String)> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| !entry.delivery.wake_keys.is_empty())
+            .flat_map(|(parent_id, entry)| {
+                entry
+                    .meta
+                    .send_queue
+                    .iter()
+                    .filter(|row| {
+                        row.status == "queued"
+                            && self.wake_rows.contains(&row.id)
+                            && wake_stale(self, parent_id, row)
+                    })
+                    .map(|row| (parent_id.clone(), row.id.clone()))
+            })
+            .collect();
+        let mut canceled = false;
+        for (parent_id, send_id) in stale {
+            match cancel_wake_row(self, &parent_id, &send_id) {
+                Ok(()) => canceled = true,
+                Err(e) => eprintln!("stale wake line {send_id} not dropped: {e}"),
+            }
+        }
+        if canceled {
+            self.unsaved
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Err(e) = self.save_unsaved() {
+                eprintln!("stale wake cancellation not saved: {e}");
+            }
+        }
+    }
 }
 
+/// Cancels a queued parent-wake row that became stale or was replaced by a newer wake, clearing
+/// its `wake_rows` mark and removing its recorded `(Reached, seq)` from `wakes` (when the worker
+/// is not `wake_gone`) so the child can re-notify if it later re-enters the same state at the
+/// same `completion_seq`. Never called for owner-initiated cancels.
+pub(super) fn cancel_wake_row(
+    sessions: &mut Sessions,
+    parent_id: &str,
+    send_id: &str,
+) -> Result<(), String> {
+    let key = sessions
+        .entries
+        .get(parent_id)
+        .and_then(|e| e.delivery.wake_keys.get(send_id))
+        .cloned();
+    send::mark_send(sessions, parent_id, send_id, "canceled")?;
+    sessions.wake_rows.remove(send_id);
+    if let Some((child_id, reached, seq)) = key
+        && !sessions.wake_gone(&child_id)
+        && let Some(told) = sessions.wakes.get_mut(&child_id)
+    {
+        told.remove(&(reached, seq));
+    }
+    Ok(())
+}
+
+/// Whether `send_id` is part of a non-empty joined batch (either a batch head with at least one
+/// joined row, or a joined member row). A head entry with an empty `Vec` (e.g. a single wake
+/// re-queued after a dropped Enter) is not a multi-row batch and remains eligible for stale/gone
+/// cancellation and replacement.
+pub(super) fn is_joined_batch_row(sessions: &Sessions, send_id: &str) -> bool {
+    sessions
+        .joined_rows
+        .get(send_id)
+        .is_some_and(|joined| !joined.is_empty())
+        || sessions
+            .joined_rows
+            .values()
+            .any(|joined| joined.iter().any(|id| id == send_id))
+}
+
+/// Whether a recorded parent-wake state `(recorded, recorded_seq)` is stale given the child's
+/// current raw state `(current, current_seq)`.
+fn reached_stale(
+    recorded: Reached,
+    recorded_seq: u64,
+    current: Option<Reached>,
+    current_seq: u64,
+) -> bool {
+    match recorded {
+        // Terminal outcomes remain current until the child itself is closed or removed.
+        Reached::Exited | Reached::Failed => false,
+        // `reached()` never emits `AsksLead`; while the child sits idle on the same turn its raw
+        // state is `Done` with the same `completion_seq`.
+        Reached::AsksLead => {
+            !matches!(current, Some(Reached::Done | Reached::AsksLead))
+                || current_seq != recorded_seq
+        }
+        other => current != Some(other) || current_seq != recorded_seq,
+    }
+}
+
+/// Whether a queued parent-wake row on `parent` is stale because its child has moved past the
+/// recorded `(Reached, completion_seq)` or was closed/removed. Never flags `attempting`,
+/// `joined_rows`, `core_rows`, `memory_rows`, or rows without recorded wake provenance.
+pub(super) fn wake_stale(sessions: &Sessions, parent: &str, row: &crate::delivery::Send) -> bool {
+    if row.status != "queued"
+        || sessions.core_rows.contains(&row.id)
+        || sessions.memory_rows.contains(&row.id)
+        || is_joined_batch_row(sessions, &row.id)
+    {
+        return false;
+    }
+    let Some((child_id, recorded, recorded_seq)) = sessions
+        .entries
+        .get(parent)
+        .and_then(|e| e.delivery.wake_keys.get(&row.id))
+    else {
+        return false;
+    };
+    let Some(child) = sessions.entries.get(child_id) else {
+        return true;
+    };
+    if child.meta.state == SessionState::Closed {
+        return true;
+    }
+    let (current, current_seq) = if child.meta.state == SessionState::Running {
+        let snapshot = sessions.snapshot_session(&child.meta);
+        (reached(&snapshot), snapshot.completion_seq)
+    } else {
+        (
+            reached_ended(child.meta.state),
+            sessions.queue.attention(child_id).completion_seq,
+        )
+    };
+    reached_stale(*recorded, *recorded_seq, current, current_seq)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,9 +483,9 @@ mod tests {
         fs::canonicalize(home).unwrap()
     }
     /// A core with shell sessions that idle until the test ends; the parent's typed bytes are its send rows.
-    struct Fix {
-        core: Sessions,
-        home: PathBuf,
+    pub(super) struct Fix {
+        pub(super) core: Sessions,
+        pub(super) home: PathBuf,
     }
     impl Drop for Fix {
         fn drop(&mut self) {
@@ -361,7 +510,7 @@ mod tests {
                 home,
             }
         }
-        fn session(&mut self, label: &str, folder: &Path) -> String {
+        pub(super) fn session(&mut self, label: &str, folder: &Path) -> String {
             fs::create_dir_all(folder).unwrap();
             let mut launch = self
                 .core
@@ -383,7 +532,7 @@ mod tests {
             id
         }
         /// A parent (`coord`) and a worker (`w1`) it started, in its own folder.
-        fn pair(name: &str) -> (Self, String, String) {
+        pub(super) fn pair(name: &str) -> (Self, String, String) {
             let mut f = Self::new(name);
             let parent = f.session("coord", &f.home.clone());
             // An agent parent (the process is a shell script; only the kind decides delivery).
@@ -392,7 +541,7 @@ mod tests {
             f.core.grants.parents.insert(child.clone(), parent.clone());
             (f, parent, child)
         }
-        fn finish_turn(&mut self, id: &str) {
+        pub(super) fn finish_turn(&mut self, id: &str) {
             self.core.queue.acp_turn(id, true).unwrap();
             self.core.queue.acp_turn(id, false).unwrap();
         }
@@ -721,22 +870,22 @@ mod tests {
                 .unwrap();
         }
         f.core.wake_parents();
+        // Queued BlockedQuestion is replaced by Done (which untells BlockedQuestion), so
+        // re-blocking queues BlockedQuestion once and dedups across the remaining loop ticks,
+        // leaving 1 queued row and 2 earlier canceled rows in `send_log`.
+        assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
         let mut got = f.wakes(&parent);
         got.sort();
-        assert_eq!(
-            got,
-            [
-                "worker w1 blocked (question)",
-                "worker w1 ended a turn (no report yet)"
-            ]
-        );
+        let q = "worker w1 blocked (question)";
+        assert_eq!(got, [q, q, "worker w1 ended a turn (no report yet)"]);
         // A new turn is a new state reached.
         for item in f.core.queue.items() {
             f.core.queue.remove(&item.id).unwrap();
         }
         f.finish_turn(&child);
         f.core.wake_parents();
-        assert_eq!(f.wakes(&parent).len(), 3);
+        assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+        assert_eq!(f.wakes(&parent).len(), 4);
     }
     #[test]
     fn wake_respects_account_grants() {
@@ -802,7 +951,7 @@ mod tests {
         }
         (f, parent, workers)
     }
-    fn statuses(f: &Fix, id: &str) -> Vec<(String, String)> {
+    pub(super) fn statuses(f: &Fix, id: &str) -> Vec<(String, String)> {
         let meta = &f.core.entries[id].meta;
         meta.send_log
             .iter()
@@ -1100,3 +1249,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "wake_tests.rs"]
+mod wake_tests;

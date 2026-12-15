@@ -725,6 +725,7 @@ impl Sessions {
         self.joined_rows.clear();
         for entry in self.entries.values_mut() {
             entry.delivery.clear_dropped_copy();
+            entry.delivery.wake_keys.clear();
         }
     }
     /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.
@@ -900,7 +901,7 @@ impl Sessions {
                 let mut joined = Vec::new();
                 if self.wake_rows.contains(&row.id) {
                     if self.row_gone(&id, &row) {
-                        send::mark_send(self, &id, &row.id, "canceled")?;
+                        wake::cancel_wake_row(self, &id, &row.id)?;
                         canceled = true;
                         continue;
                     }
@@ -921,7 +922,7 @@ impl Sessions {
                     for s in rest {
                         let (send, content) = (s.id.clone(), s.content.clone());
                         if self.row_gone(&id, &s) {
-                            send::mark_send(self, &id, &send, "canceled")?;
+                            wake::cancel_wake_row(self, &id, &send)?;
                             canceled = true;
                             continue;
                         }

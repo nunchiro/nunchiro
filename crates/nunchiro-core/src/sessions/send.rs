@@ -966,11 +966,13 @@ pub(super) fn check_key(sender: &str, kind: AgentKind, key: &str) -> Result<(), 
     Ok(())
 }
 
-/// Interrupted sends are never replayed: every queued or attempting send is logged as canceled.
-pub(super) fn cancel_queue(meta: &mut Session) {
-    for mut send in meta.send_queue.drain(..) {
+/// Interrupted sends are never replayed: every queued or attempting send is logged as canceled
+/// and its tracked parent-wake provenance is cleared.
+pub(super) fn cancel_queue(entry: &mut Entry) {
+    entry.delivery.wake_keys.clear();
+    for mut send in entry.meta.send_queue.drain(..) {
         send.status = "canceled".into();
-        meta.send_log.push(send);
+        entry.meta.send_log.push(send);
     }
 }
 /// Keeps the newest rows; callers that order by time sort first.
@@ -1397,11 +1399,8 @@ pub(super) fn mark_send(
     let dropped =
         sessions.send_meta.drops.contains_key(send) || sessions.send_meta.retried.contains(send);
     let spent = sessions.send_meta.spent.contains(send);
-    let meta = &mut sessions
-        .entries
-        .get_mut(id)
-        .ok_or("session not found")?
-        .meta;
+    let entry = sessions.entries.get_mut(id).ok_or("session not found")?;
+    let meta = &mut entry.meta;
     let index = meta
         .send_queue
         .iter()
@@ -1409,6 +1408,7 @@ pub(super) fn mark_send(
         .ok_or("send not found")?;
     if !matches!(status, "queued" | "attempting") {
         let row = meta.send_queue.remove(index);
+        entry.delivery.wake_keys.remove(send);
         let agent = row.sender != "user";
         let owner_sent = !agent && row.submit && status == "delivered";
         let ended = deliver::Ended::of(&row);
@@ -1452,11 +1452,8 @@ pub(super) fn mark_send(
 
 /// Cancels an ended session's queued sends in FIFO order through `retire_send`.
 pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), String> {
-    let meta = &mut sessions
-        .entries
-        .get_mut(id)
-        .ok_or("session not found")?
-        .meta;
+    let entry = sessions.entries.get_mut(id).ok_or("session not found")?;
+    let meta = &mut entry.meta;
     #[cfg(test)]
     sessions
         .exit_walked
@@ -1466,6 +1463,7 @@ pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), 
         .partition(|s| s.status == "queued");
     meta.send_queue = kept;
     for send in gone {
+        entry.delivery.wake_keys.remove(&send.id);
         retire_send(
             meta,
             &mut sessions.send_meta.widget_hashes,

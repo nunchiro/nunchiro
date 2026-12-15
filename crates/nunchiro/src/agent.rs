@@ -873,13 +873,16 @@ struct StartM2 {
 fn wait_own_local_child(
     in_session: bool,
     caller_session: Option<&str>,
+    caller_kind: Option<AgentKind>,
     target: &Session,
     until: &[String],
 ) -> bool {
     in_session
+        && caller_kind != Some(AgentKind::Shell)
         && caller_session.is_some_and(|me| !me.is_empty() && target.parent.as_deref() == Some(me))
         && target.machine.is_none()
         && !target.remote_worker
+        && target.teammate.is_none()
         && until.iter().any(|u| u == "done" || u == "idle")
 }
 
@@ -888,14 +891,17 @@ fn wait_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut first = Some(first_wait_session(home, name)?);
     let target = first.as_ref().unwrap();
     let id = target.id.clone();
+    let in_session = std::env::var_os("NUNCHIRO_TOKEN").is_some();
     let caller = std::env::var("NUNCHIRO_SESSION").ok();
+    let caller_kind = if std::env::var_os("NUNCHIRO_MACHINE").is_none()
+        && wait_own_local_child(in_session, caller.as_deref(), None, target, &until)
+    {
+        crate::next_hint::caller_kind(home, None)
+    } else {
+        None
+    };
     let own_local = std::env::var_os("NUNCHIRO_MACHINE").is_none()
-        && wait_own_local_child(
-            std::env::var_os("NUNCHIRO_TOKEN").is_some(),
-            caller.as_deref(),
-            target,
-            &until,
-        );
+        && wait_own_local_child(in_session, caller.as_deref(), caller_kind, target, &until);
     if own_local {
         eprintln!(
             "hint: the user cannot talk with you while this waits. This worker wakes this session by itself; you can end your turn now."
@@ -1180,6 +1186,7 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     if let Reply::Started { ref session, .. } = reply
         && let Some(next) = crate::next_hint::next_hint(
             std::env::var_os("NUNCHIRO_TOKEN").is_some(),
+            crate::next_hint::caller_kind(home, session.parent.as_deref()),
             session,
             prompted,
         )

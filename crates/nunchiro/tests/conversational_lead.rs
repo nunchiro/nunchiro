@@ -234,6 +234,94 @@ fn agent_start_next_matches_the_wake_reality() {
             "Worker w-prompted is running. Start any other workers now, tell the user in one line what you started, then end your turn. Nunchiro sends one line to this session when w-prompted ends a turn, asks a question, fails or exits. Do not wait, sleep or poll for it. When that line comes, read the result with: nunchiro agent read {prompted_id}"
         )
     );
+
+    // 4. Inside a Shell parent session: wake.rs never wakes a Shell parent, so NO `next` key and NO `agent wait` stderr wake hint.
+    let shell_script = h.join("shell-parent.sh");
+    fs::write(
+        &shell_script,
+        "#!/bin/sh\nstty -icrnl -echo -icanon 2>/dev/null || true\nif [ -n \"$NUNCHIRO_SESSION\" ] && [ -n \"$NUNCHIRO_TOKEN\" ]; then\n  printf '%s\\n' \"$NUNCHIRO_TOKEN\" > \"$NUNCHIRO_HOME/tok-$NUNCHIRO_SESSION\"\nfi\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shell_script, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let shell_start = cli_out(
+        h,
+        None,
+        None,
+        &[
+            "agent",
+            "start",
+            "sh-parent",
+            "--kind",
+            "shell",
+            "--project",
+            p,
+            "--",
+            shell_script.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        shell_start.status.success(),
+        "start shell parent failed: {}",
+        String::from_utf8_lossy(&shell_start.stderr)
+    );
+    let shell_id = serde_json::from_slice::<Value>(&shell_start.stdout).unwrap()["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let shell_tok_path = h.join(format!("tok-{shell_id}"));
+    let shell_tok = home::wait_until("shell parent token", Duration::from_secs(10), || {
+        fs::read_to_string(&shell_tok_path)
+            .map(|s| s.trim().to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|s| {
+                if s.is_empty() {
+                    Err("empty".into())
+                } else {
+                    Ok(s)
+                }
+            })
+    });
+    let from_shell = cli_out(
+        h,
+        Some(&shell_tok),
+        Some(&shell_id),
+        &[
+            "agent",
+            "start",
+            "w-from-shell",
+            "--kind",
+            "claude",
+            "--project",
+            p,
+        ],
+    );
+    assert!(
+        from_shell.status.success(),
+        "{}",
+        String::from_utf8_lossy(&from_shell.stderr)
+    );
+    let from_shell_json: Value = serde_json::from_slice(&from_shell.stdout).unwrap();
+    assert!(
+        from_shell_json.get("next").is_none(),
+        "Shell parent must not receive a `next` wake promise: {from_shell_json}"
+    );
+    let shell_child_id = from_shell_json["session"]["id"].as_str().unwrap();
+    let shell_wait = cli_out(
+        h,
+        Some(&shell_tok),
+        Some(&shell_id),
+        &["agent", "wait", shell_child_id, "--until", "idle"],
+    );
+    assert_eq!(shell_wait.status.code(), Some(0));
+    assert!(
+        !String::from_utf8_lossy(&shell_wait.stderr).contains("hint:"),
+        "Shell parent must not receive `agent wait` stderr wake hint: {}",
+        String::from_utf8_lossy(&shell_wait.stderr)
+    );
 }
 
 #[test]
@@ -420,6 +508,21 @@ fn agent_wait_contract_is_unchanged() {
         "missing NUNCHIRO_SESSION must print no hint"
     );
 
+    // Another session's child (not own child): no stderr hint.
+    let (other_lead_id, other_lead_tok) = start_fake_lead(h, &proj);
+    let other_child_wait = cli_out(
+        h,
+        Some(&other_lead_tok),
+        Some(&other_lead_id),
+        &["agent", "wait", &child_id, "--until", "idle"],
+    );
+    assert_eq!(other_child_wait.status.code(), Some(0));
+    assert!(
+        !String::from_utf8_lossy(&other_child_wait.stderr).contains("hint:"),
+        "waiting on another session's child must print no hint: {}",
+        String::from_utf8_lossy(&other_child_wait.stderr)
+    );
+
     // Put child in `working` via UserPromptSubmit hook, then test exit 1 (timeout).
     fire_hook(
         h,
@@ -439,6 +542,35 @@ fn agent_wait_contract_is_unchanged() {
         };
         session.attention.working
     });
+
+    // While child is working and lead is at rest, live snapshot genuinely reports
+    // `waiting_for_children == true`, while persisted sessions.json and queue.json never store it.
+    home::wait_for(
+        "lead waiting_for_children in live snapshot",
+        Duration::from_secs(5),
+        || {
+            let Ok(Reply::Snapshot { sessions, .. }) = nunchiro_core::server::call(
+                h,
+                Request::Session(SessionReq::AgentList { mine: false }),
+            ) else {
+                return false;
+            };
+            sessions
+                .iter()
+                .find(|s| s.id == lead_id)
+                .is_some_and(|s| s.attention.waiting_for_children)
+        },
+    );
+    let sessions_json = fs::read_to_string(h.join("sessions.json")).unwrap();
+    assert!(
+        !sessions_json.contains("waiting_for_children"),
+        "live sessions.json must never store waiting_for_children"
+    );
+    let queue_json = fs::read_to_string(h.join("queue.json")).unwrap();
+    assert!(
+        !queue_json.contains("waiting_for_children"),
+        "live queue.json must never store waiting_for_children"
+    );
 
     // --until working: matches immediately, exit 0, NO hint (only done/idle print the hint).
     let until_working = cli_out(
@@ -590,5 +722,162 @@ fn a_lead_that_follows_next_is_woken() {
     assert!(
         wakes[0].starts_with("worker w1 ended a turn"),
         "unexpected wake line: {wakes:?}"
+    );
+
+    // Fire a duplicate Stop hook and let another tick cycle run: full wake log must stay strictly 1.
+    fire_hook(h, &child_id, &child_tok, "Stop", r#"{}"#);
+    std::thread::sleep(Duration::from_millis(250));
+    let Reply::Agent {
+        session: lead_after,
+    } = nunchiro_core::server::call(
+        h,
+        Request::Session(SessionReq::AgentGet {
+            id: lead_id.clone(),
+        }),
+    )
+    .expect("get lead after duplicate stop")
+    else {
+        panic!("expected Reply::Agent");
+    };
+    let all_wakes: Vec<String> = lead_after
+        .send_log
+        .iter()
+        .chain(lead_after.send_queue.iter())
+        .filter(|r| r.content.starts_with("worker w1 "))
+        .map(|r| r.content.clone())
+        .collect();
+    assert_eq!(
+        all_wakes.len(),
+        1,
+        "duplicate Stop must not emit a second wake line: {all_wakes:?}"
+    );
+}
+
+#[test]
+fn remote_child_next_and_wait_have_no_wake_promise() {
+    let remote_home = home::short("clrem-r");
+    let remote_proj = remote_home.join("remote-repo");
+    fs::create_dir_all(&remote_proj).unwrap();
+    let remote_bin = remote_home.join("fakebin");
+    write_fake_claude(&remote_bin);
+    let remote_path = format!(
+        "{}:{}",
+        remote_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let _remote_guard = home::spawn_serve(&remote_home, &[("PATH", &remote_path)]);
+    let remote_proj = fs::canonicalize(&remote_proj).unwrap();
+
+    let local_home = home::short("clrem-l");
+    let local_proj = local_home.join("local-repo");
+    fs::create_dir_all(&local_proj).unwrap();
+    let local_proj = fs::canonicalize(&local_proj).unwrap();
+    let local_bin = local_home.join("fakebin");
+    write_fake_claude(&local_bin);
+    let ssh = local_home.join("ssh");
+    let fake_ssh =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/scenario/fake-ssh");
+    fs::write(
+        &ssh,
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", fake_ssh.display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let settings = serde_json::json!({
+        "machines": {
+            "other": {
+                "access": "full",
+                "projects": {
+                    local_proj.to_str().unwrap(): remote_proj.to_str().unwrap()
+                }
+            }
+        }
+    });
+    fs::write(local_home.join("settings.json"), settings.to_string()).unwrap();
+
+    let local_path = format!(
+        "{}:{}",
+        local_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let ssh_str = ssh.to_str().unwrap().to_string();
+    let remote_home_str = remote_home.to_str().unwrap().to_string();
+    let _local_guard = home::spawn_serve(
+        &local_home,
+        &[
+            ("PATH", &local_path),
+            ("NUNCHIRO_SSH", &ssh_str),
+            ("NUNCHIRO_FAKE_REMOTE_HOME", &remote_home_str),
+            ("NUNCHIRO_BIN", env!("CARGO_BIN_EXE_nunchiro")),
+        ],
+    );
+
+    let (lead_id, lead_tok) = start_fake_lead(&local_home, &local_proj);
+    let mut start_cmd = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
+    let start_out = start_cmd
+        .args([
+            "agent",
+            "start",
+            "w-rem",
+            "--kind",
+            "claude",
+            "--project",
+            local_proj.to_str().unwrap(),
+            "--machine",
+            "other",
+        ])
+        .env("NUNCHIRO_HOME", &local_home)
+        .env("NUNCHIRO_TOKEN", &lead_tok)
+        .env("NUNCHIRO_SESSION", &lead_id)
+        .env("NUNCHIRO_SSH", &ssh_str)
+        .env("NUNCHIRO_FAKE_REMOTE_HOME", &remote_home_str)
+        .env("NUNCHIRO_BIN", env!("CARGO_BIN_EXE_nunchiro"))
+        .env_remove("NUNCHIRO_MACHINE")
+        .output()
+        .unwrap();
+    assert!(
+        start_out.status.success(),
+        "remote start failed: {}",
+        String::from_utf8_lossy(&start_out.stderr)
+    );
+    let start_json: Value = serde_json::from_slice(&start_out.stdout).unwrap();
+    let rem_id = start_json["session"]["id"].as_str().unwrap();
+    let rem_next = start_json["next"]
+        .as_str()
+        .expect("remote start must include non-wake `next`");
+    assert_eq!(
+        rem_next,
+        format!(
+            "Worker w-rem runs on other. This session is not woken when it ends. Tell the user what you started and end your turn. Check it later with: nunchiro agent get {rem_id} --json"
+        )
+    );
+
+    // Waiting on the remote child from inside the lead must NOT print a local-wake stderr hint.
+    let mut wait_cmd = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
+    let wait_out = wait_cmd
+        .args(["agent", "wait", rem_id, "--until", "idle"])
+        .env("NUNCHIRO_HOME", &local_home)
+        .env("NUNCHIRO_TOKEN", &lead_tok)
+        .env("NUNCHIRO_SESSION", &lead_id)
+        .env("NUNCHIRO_SSH", &ssh_str)
+        .env("NUNCHIRO_FAKE_REMOTE_HOME", &remote_home_str)
+        .env("NUNCHIRO_BIN", env!("CARGO_BIN_EXE_nunchiro"))
+        .env_remove("NUNCHIRO_MACHINE")
+        .output()
+        .unwrap();
+    assert_eq!(
+        wait_out.status.code(),
+        Some(0),
+        "remote wait failed: {}",
+        String::from_utf8_lossy(&wait_out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&wait_out.stderr).contains("hint:"),
+        "remote child wait must print no wake hint: {}",
+        String::from_utf8_lossy(&wait_out.stderr)
     );
 }

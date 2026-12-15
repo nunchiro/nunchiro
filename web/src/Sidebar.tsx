@@ -20,7 +20,7 @@ import { SubViews, type SubViewsCtx } from './tree/SubViews';
 import { useKids, type Nest } from './tree/kids'; // V2-CF4
 import { HeadBars } from './tree/HeadBars';
 import { MachineFilter, useTreeView, ViewMenu } from './tree/ViewMenu';
-import { barTone, byProject, childOwners, childrenOnMachine, childTotal, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, sessionSlot, type BarTone } from './tree/marks';
+import { barTone, byProject, childOwners, childrenOnMachine, childTotal, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, rowSlot, sessionSlot, type BarTone } from './tree/marks';
 import { ProjectLocationButton } from './tree/LocationPopover';
 import { kidRow } from './inspector/rows';
 import { openInspector } from './inspector/open';
@@ -501,7 +501,7 @@ export function Tree(p: Props) {
     const machine = at ? pillOf(at, where) : undefined;
     const onCtx = info && own && ctxNow.machine !== null ? kidsOnMachine(own, ctxNow.machine) : 0;
     const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
-    const readySession = live.find((s) => shownStatus(s) === 'ready');
+    const readySession = rowSlot(live, now).ready ? live.find((s) => shownStatus(s) === 'ready') : undefined;
     const slotLabel = readySession ? readyLine(t, readySession, isLeadRole(readySession)) : undefined;
     const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} lead={lead} pill={pill} machine={machine} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));

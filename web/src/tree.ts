@@ -343,10 +343,12 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   if (fact?.pr && fact.pr.state !== 'closed') return { kind: 'pr', tone: 'ok', tip: [t('walk8.tip.prOpen', { n: fact.pr.number })] };
   if (!sessions.length) return { kind: 'new', tone: 'idle', tip: [t('walk8.tip.new')] };
   // A restarted session joins its finished one on the row: the live one names the row (verify look, ticket 991 A7).
-  const s = sessions.find((x) => agentState(x) === 'running') ?? sessions[0];
+  // Match `rowSlot` priority: a ready session takes precedence over a plain idle session in the same row.
+  const ready = sessions.find((x) => agentState(x) === 'running' && shownStatus(x) === 'ready');
+  const s = ready ?? sessions.find((x) => agentState(x) === 'running') ?? sessions[0];
   const running = agentState(s) === 'running';
   const ago = running ? s.attention.last_activity : (s.ended_at ?? s.closed_at ?? s.attention.last_activity);
-  if (running && shownStatus(s) === 'ready') return { kind: 'idle', tone: 'idle', tip: [readyLine(t, s, lead)], ago };
+  if (ready) return { kind: 'idle', tone: 'idle', tip: [readyLine(t, ready, lead)], ago };
   return { kind: 'idle', tone: 'idle', ...(running ? {} : { rest: true as const }), tip: [said(running ? 'idle' : s.state === 'resumable' ? 'resumable' : 'done', who(s))], ago }; // look 1117 v4: a resumable row says so
 }
 

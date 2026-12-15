@@ -231,7 +231,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const liveActivity = live?.find((s) => s.attention.working && s.attention.activity)?.attention.activity;
   const slot: Slot = live ? rowSlot(live, Date.now()) : { mark: state.tone === 'you' ? 'need' : state.tone === 'bad' ? 'fail' : state.tone === 'run' ? 'work' : 'old', ms: state.at ? Date.now() - state.at : since !== undefined ? Date.now() - since : undefined, asks: count ?? 0 };
   const readySession = slot.ready && live ? live.find((s) => shownStatus(s) === 'ready') : undefined;
-  const resolvedSlotLabel = slotLabel ?? (readySession ? readyLine(t, readySession, !!lead || !!flag) : undefined);
+  const resolvedSlotLabel = slot.ready ? (slotLabel ?? (readySession ? readyLine(t, readySession, !!lead || !!flag) : undefined)) : undefined;
   return (
     <>
     <button

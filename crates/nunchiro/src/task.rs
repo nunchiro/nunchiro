@@ -287,6 +287,7 @@ fn print_staff_reply(home: &Path, staff: Reply, prompt: Option<String>) -> Resul
     }
     if let Some(next) = crate::next_hint::next_hint(
         std::env::var_os("NUNCHIRO_TOKEN").is_some(),
+        crate::next_hint::caller_kind(home, session.parent.as_deref()),
         &session,
         prompted,
     ) {

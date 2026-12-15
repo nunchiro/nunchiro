@@ -154,9 +154,9 @@ function Compacting({ t }: { t: T }) {
 }
 
 /** Static ready-to-chat strip above the composer while active descendants work or wait on a person; no timer. */
-function ReadyStrip({ text }: { text: string }) {
+function ReadyStrip({ text, onOpen }: { text: string; onOpen: () => void }) {
   return (
-    <button type="button" className="wline ready" onClick={() => openInspector('lineage')}>
+    <button type="button" className="wline ready" onClick={onOpen}>
       <StatusMark state="idle" />
       <span>{text}</span>
     </button>
@@ -169,7 +169,7 @@ const BOTTOM = 8;
 const PR_CHIP_DELAY = 2000;
 
 // v1b-12: `boot` and the session's decisions, for the diff cards' Accept/Reject.
-function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; head?: ReactNode; main?: boolean; isLead?: (s: Session) => boolean }) {
+function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, onSelect, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; head?: ReactNode; main?: boolean; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
@@ -510,8 +510,17 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, t 
       {main && !readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
-        {compacting ? <Compacting t={t} /> : working && !emptyChat ? <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} activity={session.attention.activity} /> : ready && <ReadyStrip text={ready} />}
+        {compacting ? <Compacting t={t} /> : working && !emptyChat ? <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} activity={session.attention.activity} /> : null}
       </div>
+      {!compacting && !(working && !emptyChat) && ready && (
+        <ReadyStrip
+          text={ready}
+          onOpen={() => {
+            onSelect?.(session.id);
+            openInspector('lineage');
+          }}
+        />
+      )}
       {notranscript && (
         <div className="wline notrans" role="status">
           {t('chat.noTranscript', { reason: state.noTranscript! })}
@@ -531,7 +540,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, t 
 
 /** Mounted per open agent tab: its chat (kept, hidden, for 30 s after it was shown, then dropped; pages, expanded rows and place are kept in `kept`). An
  * ended session has no terminal: its chat is all there is, read-only, and App disables the composer with a reason (V1A-59). */
-function ChatPane({ boot, session, active, all, isLead, t }: { t: T; boot: Boot; session: Session; active: boolean; all: Session[]; isLead?: (s: Session) => boolean }) {
+function ChatPane({ boot, session, active, all, isLead, onSelect, t }: { t: T; boot: Boot; session: Session; active: boolean; all: Session[]; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
   const olderRemote = useOlderRemoteChat(session.id);
   const live = isLive(session);
   const warm = useWarm(active && !olderRemote);
@@ -582,13 +591,13 @@ function ChatPane({ boot, session, active, all, isLead, t }: { t: T; boot: Boot;
   );
   return (
     <>
-      {warm && <ChatList boot={boot} feed={chatFeed(boot)} session={session} shown={shown} readOnly={!live} head={head} main isLead={isLead} t={t} />}
+      {warm && <ChatList boot={boot} feed={chatFeed(boot)} session={session} shown={shown} readOnly={!live} head={head} main isLead={isLead} onSelect={onSelect} t={t} />}
     </>
   );
 }
 
 /** One ChatPane per open tab whose session has a transcript (07a's pane mounts this beside its terminals). */
-export function ChatPanes({ boot, sessions, active, all = [], isLead, t }: { t: T; boot: Boot; sessions: (Session | undefined)[]; active: string | null; all?: Session[]; isLead?: (s: Session) => boolean }) {
-  return sessions.filter((s): s is Session => hasTranscript(s)).map((s) => <ChatPane key={s.id} boot={boot} session={s} active={active === s.id} all={all} isLead={isLead} t={t} />);
+export function ChatPanes({ boot, sessions, active, all = [], isLead, onSelect, t }: { t: T; boot: Boot; sessions: (Session | undefined)[]; active: string | null; all?: Session[]; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
+  return sessions.filter((s): s is Session => hasTranscript(s)).map((s) => <ChatPane key={s.id} boot={boot} session={s} active={active === s.id} all={all} isLead={isLead} onSelect={onSelect} t={t} />);
 }
 

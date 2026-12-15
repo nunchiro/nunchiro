@@ -810,7 +810,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         term={(id) => paneTerm(id, true)}
         chat={(s) => <div className="side-chat-view">
           {(s.side_chat || sideChats.includes(s.id)) && <SideChat id={s.id} t={t} />}
-          <div className="side-chat-body"><ChatPanes boot={boot} sessions={[s]} active={s.id} all={sessions} isLead={(x) => !!leadSeatMate(x, team) || coordinates(team, sessions, x)} t={t} /></div>
+          <div className="side-chat-body"><ChatPanes boot={boot} sessions={[s]} active={s.id} all={sessions} isLead={(x) => !!leadSeatMate(x, team) || coordinates(team, sessions, x)} onSelect={open} t={t} /></div>
         </div>}
         composer={(s) => composerView(false, s.id)}
         fileView={(f, visible, jump) => <FileView key={`${f.root}:${f.path}`} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={visible} jump={jump} />}
@@ -840,7 +840,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {/* v1b-03: the 채팅 | 터미널 switch and one chat per open agent tab, over its terminal (still mounted, same
             size); an ended agent session shows its chat read-only instead of the "not live" line. */}
         <TeamOpen.Provider value={openTeam}>
-          <ChatPanes boot={boot} sessions={tabs.filter(everShown).map((id) => byId.get(id))} active={active} all={sessions} isLead={(x) => !!leadSeatMate(x, team) || coordinates(team, sessions, x)} t={t} />
+          <ChatPanes boot={boot} sessions={tabs.filter(everShown).map((id) => byId.get(id))} active={active} all={sessions} isLead={(x) => !!leadSeatMate(x, team) || coordinates(team, sessions, x)} onSelect={open} t={t} />
         </TeamOpen.Provider>
         {/* v1a-59: an ended shell shows its last scrollback, input off; v1a-68: a closed shell's is kept in memory. */}
         {current && current.state !== 'running' && !showsChat(current) &&

@@ -370,17 +370,42 @@ fn waiting_for_children_is_absent_when_false_and_never_stored() {
         Some(&serde_json::json!(true))
     );
 
-    // Store: Queue::open + register persists queue.json without waiting_for_children.
+    // Store: Queue::open + register + acp_turn persists queue.json without waiting_for_children,
+    // and persisting a live Sessions core + snapshot-only mark never writes waiting_for_children to sessions.json.
     let dir =
         std::env::temp_dir().join(format!("nunchiro-child-waits-store-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut q = Queue::open(&dir).unwrap();
     q.register("s1", AgentKind::Claude, 1_000).unwrap();
-    let stored = std::fs::read_to_string(dir.join("queue.json")).unwrap();
+    q.acp_turn("s1", true).unwrap();
+    let queue_json = std::fs::read_to_string(dir.join("queue.json")).unwrap();
     assert!(
-        !stored.contains("waiting_for_children"),
-        "queue.json must never store waiting_for_children: {stored}"
+        !queue_json.contains("waiting_for_children"),
+        "queue.json must never store waiting_for_children: {queue_json}"
+    );
+
+    // Build stored rows (waiting_for_children == false) vs snapshot rows (waiting_for_children == true).
+    let stored_lead = base_session("lead", SessionState::Running);
+    let mut stored_child = base_session("child", SessionState::Running);
+    stored_child.parent = Some("lead".into());
+    stored_child.attention.working = true;
+    let stored_rows = vec![stored_lead.clone(), stored_child.clone()];
+    let mut snap_rows = stored_rows.clone();
+    run_populate(&mut snap_rows, &BTreeMap::new());
+    assert!(
+        by_id(&snap_rows, "lead").attention.waiting_for_children,
+        "snapshot must mark lead waiting_for_children == true"
+    );
+    assert!(
+        !by_id(&stored_rows, "lead").attention.waiting_for_children,
+        "stored row must keep waiting_for_children == false"
+    );
+    crate::store::save(&dir, stored_rows, BTreeMap::new()).unwrap();
+    let sessions_json = std::fs::read_to_string(dir.join("sessions.json")).unwrap();
+    assert!(
+        !sessions_json.contains("waiting_for_children"),
+        "sessions.json must never store waiting_for_children: {sessions_json}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

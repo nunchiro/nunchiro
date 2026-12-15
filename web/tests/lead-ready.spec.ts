@@ -7,12 +7,14 @@ import { tabStatus } from '../src/chat/conversation';
 import { readyLine } from '../src/chat/readyLine';
 import { makeT, type T } from '../src/i18n';
 import { en as mainWindowEn } from '../src/i18n/areas/main-window';
+import { rowState } from '../src/tree';
 import { shownStatus, type Session } from '../src/types';
 
 type ChildCounts = { running: number; needs_you: number; failed: number };
 type Patch = {
   st?: 'need' | 'fail' | 'work' | 'idle';
   kind?: 'claude' | 'codex';
+  cwd?: string;
   age?: number;
   parent?: string;
   waiting_for_children?: boolean;
@@ -55,6 +57,11 @@ pureTest('urgent_orders_ready_and_readyLine_formats_frozen_counts', () => {
   pureExpect(readyLine(t, readySession, true)).toBe('Lead ready to chat · 3 workers running · 1 needs you · 1 failed');
   pureExpect(readyLine(t, { children: { running: 1, needs_you: 2, failed: 0 } }, false)).toBe('Ready to chat · 1 agent running · 2 need you');
   pureExpect(readyLine(t, { children: undefined }, false)).toBe('Ready to chat');
+
+  // When an idle session precedes a ready session in the same row, rowState tooltip aligns with slot.ready.
+  const idleFirst = mk('idle-first');
+  const st = rowState({ path: '/p/wt', name: 'wt', sessions: [idleFirst, readySession] }, [idleFirst, readySession], undefined, Date.now(), undefined, t, false);
+  pureExpect(st.tip[0]).toBe('Ready to chat · 3 agents running · 1 needs you · 1 failed');
 });
 
 async function setupHarness(app: Page) {
@@ -83,6 +90,7 @@ async function setupHarness(app: Page) {
       if (p.waiting_for_children) s.attention.waiting_for_children = true;
       else delete s.attention.waiting_for_children;
       if (p.kind) s.kind = p.kind;
+      if (p.cwd) s.cwd = p.cwd;
       if (p.parent !== undefined) s.parent = p.parent;
       if (p.children !== undefined) s.children = p.children;
       else delete s.children;
@@ -194,8 +202,9 @@ test('lead_ready_surfaces_counts_pill_enter_no_stop_no_animation_and_lineage_cli
   await expect(tabDot).toHaveAttribute('data-s', 'ready');
   await expect(tabDot).toHaveAttribute('data-dot', 'idle');
 
-  // Strip above composer: `<button class="wline ready">` with static idle mark and readyLine, no timer, no animation.
-  const strip = app.locator('.wlive button.wline.ready');
+  // Strip above composer: `<button class="wline ready">` outside `role="status"` `.wlive`, static idle mark, no animation.
+  await expect(app.locator('.wlive button.wline.ready')).toHaveCount(0);
+  const strip = app.locator('button.wline.ready');
   await expect(strip).toBeVisible();
   await expect(strip).toHaveText(expectedLine);
   await expect(strip.locator('svg.smark')).toHaveAttribute('data-mark', 'idle');
@@ -241,4 +250,86 @@ test('lead_ready_surfaces_counts_pill_enter_no_stop_no_animation_and_lineage_cli
   await expect(row.locator('.lface')).not.toHaveAttribute('data-ring', /.+/);
   await expect(strip).toHaveText('Ready to chat · 2 agents running');
   await expect(shead).toContainText('Ready to chat · 2 agents running');
+});
+
+test('multi_session_worktree_row_urgent_need_keeps_needs_you_slot_label', async ({ app, core }) => {
+  openQuiet(core);
+  const proj = core.project('demo');
+  core.shell(proj, 'NeedOne');
+  core.shell(proj, 'ReadyOne');
+  const harness = await setupHarness(app);
+  await openWindow(app, {}, core);
+
+  const sharedWt = `${proj}/wt-shared`;
+  harness.set({
+    NeedOne: {
+      st: 'need',
+      kind: 'claude',
+      cwd: sharedWt,
+      age: 1,
+    },
+    ReadyOne: {
+      st: 'idle',
+      kind: 'claude',
+      cwd: sharedWt,
+      age: 3,
+      waiting_for_children: true,
+      children: { running: 2, needs_you: 0, failed: 0 },
+    },
+  });
+
+  const row = app.locator('.row.wt2', { hasText: 'NeedOne' });
+  await expect(row).toBeVisible();
+  const slot = row.locator('.rslot');
+  await expect(slot).toHaveAttribute('data-mark', 'need');
+  await expect(slot).toHaveAttribute('title', /Needs you/);
+  await expect(slot).toHaveAttribute('aria-label', /Needs you/);
+  await expect(slot).not.toHaveAttribute('title', /Ready to chat/);
+  await expect(slot).not.toHaveAttribute('aria-label', /Ready to chat/);
+});
+
+test('split_pane_ready_strip_selects_its_own_session_and_opens_lineage', async ({ app, core }) => {
+  openQuiet(core);
+  const proj = core.project('demo');
+  const other = core.shell(proj, 'Other');
+  const lead = core.shell(proj, 'Lead');
+  core.shell(proj, 'w1');
+  const harness = await setupHarness(app);
+  await openWindow(app, {}, core);
+  await app.evaluate(
+    ({ otherId, leadId }) => {
+      localStorage.setItem('nunchiro.splits.v1', JSON.stringify({ [otherId]: [{ id: 'sp-lead', side: 'right', what: `session:${leadId}` }] }));
+    },
+    { otherId: other.id, leadId: lead.id },
+  );
+  await app.reload();
+  await expect(app.locator(`.row.wt2[data-menu-session="${other.id}"]`)).toBeVisible();
+
+  harness.set({
+    Other: { st: 'idle', kind: 'claude', age: 2 },
+    Lead: {
+      st: 'idle',
+      kind: 'claude',
+      age: 4,
+      waiting_for_children: true,
+      children: { running: 1, needs_you: 0, failed: 0 },
+      by_machine: { 'This Mac': { running: 1, needs_you: 0, failed: 0 } },
+    },
+    w1: { st: 'work', kind: 'claude', age: 1, parent: lead.id },
+  });
+
+  // Open `Other` as the active tab; `Lead` is rendered in the split pane beside it.
+  await app.locator(`.row.wt2[data-menu-session="${other.id}"]`).click();
+  await expect(app.locator('.shead')).toContainText('Other');
+
+  const splitStrip = app.locator('[data-split-id="sp-lead"] button.wline.ready');
+  await expect(splitStrip).toBeVisible();
+  await expect(splitStrip).toHaveText('Ready to chat · 1 agent running');
+  // `Other` is still the active session before clicking the split's ready strip.
+  await expect(app.locator('.shead')).toContainText('Other');
+
+  // Clicking the split's ready strip selects `Lead` first and opens Inspector Lineage for `Lead`.
+  await splitStrip.click();
+  await expect(app.locator('.shead')).toContainText('Lead');
+  await expect(app.locator('[data-sec="lineage"]').first()).toBeVisible();
 });

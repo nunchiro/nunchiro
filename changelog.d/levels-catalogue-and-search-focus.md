@@ -1,0 +1,2 @@
+- Teammate level labels in Schedules, Bots, and level menus now load and subscribe to the Codex model catalogue automatically, showing human-readable model names immediately after launch without visiting Settings first.
+- Switching into the Sessions search scope from the command palette or keyboard shortcut now waits for the scope to render before focusing the search field, keeping the search input reliably focused on macOS.

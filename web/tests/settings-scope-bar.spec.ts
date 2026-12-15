@@ -291,3 +291,17 @@ test('D3 reporting_on_notifications_disclosures_and_read_error (SET-IA-01): Repo
   await expect(app.locator('.settings [data-open-bots]')).toHaveCount(1);
   await expect(app.locator('.settings .stopbar .acts [data-open-bots]')).toHaveCount(1);
 });
+
+test('scope_bar_spans_the_settings_column_in_a_row', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'providers');
+  const bar = scopeBar(app);
+  await expect(bar).toBeVisible();
+  // The sidebar's own `.sbar` rule (a 250px column) must not reach this strip: label and picker sit on one line across the page.
+  const shape = await bar.evaluate((el) => ({ dir: getComputedStyle(el).flexDirection, width: el.getBoundingClientRect().width, parent: el.parentElement!.getBoundingClientRect().width }));
+  expect(shape.dir).toBe('row');
+  expect(shape.width).toBeGreaterThanOrEqual(shape.parent - 1);
+});

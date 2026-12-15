@@ -155,9 +155,11 @@ function PluginsPage({ core, t }: Pick<PageContext, 'core' | 't'>) {
         }
       >
         {list && list.length === 0 && (
-          <p className="sds" data-setting="plugins">
-            {t('plugins.none')} <code>nunchiro plugin new &lt;id&gt;</code>
-          </p>
+          <div className="sempty-card" data-setting="plugins">
+            <p>
+              {t('plugins.none')} <code>nunchiro plugin new &lt;id&gt;</code>
+            </p>
+          </div>
         )}
         {list?.map((p) => {
           const name = p.plugin?.name ?? p.id;

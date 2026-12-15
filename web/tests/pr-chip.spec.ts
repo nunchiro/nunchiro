@@ -88,3 +88,28 @@ chatTest('pr_chip_fetch_is_debounced: 10 tool results within 1 s cause one extra
 chatTest.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('nunchiro.chatView.v2', 'verbose'));
 });
+
+// The PR question's two answers must stay whole and clickable when the Inspector narrows the header; only the question text gives way.
+chatTest('pr_offer_answers_stay_visible_with_the_inspector_open_at_1440', async ({ page, chatCore }) => {
+  const s = chatCore.chat('offer-narrow', true, false, 'offer-narrow');
+  append(s.file, rec.user('open a pr'), rec.use('t1', 'Bash', { command: 'gh pr create' }), rec.result('t1', URL));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openChat(page, s.id);
+  await page.getByRole('button', { name: 'Open command palette' }).click();
+  await page.getByRole('combobox').fill('Open Inspector');
+  await page.getByRole('option', { name: /Open Inspector/ }).first().click();
+  await expect(page.locator('.sbar[data-widget="inspector"] .insp')).toBeVisible();
+  const chip = page.locator('.shead .prchip');
+  const offer = chip.locator('.offer');
+  await expect(offer).toBeVisible({ timeout: 20_000 });
+  const box = await chip.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+  for (const name of ['Turn on', 'No thanks']) {
+    const btn = offer.getByRole('button', { name, exact: true });
+    await expect(btn).toBeVisible();
+    const b = (await btn.boundingBox())!;
+    expect(b.width, `${name} width`).toBeGreaterThan(40);
+    expect(b.x, `${name} left edge`).toBeGreaterThanOrEqual(box.left - 0.5);
+    expect(b.x + b.width, `${name} right edge`).toBeLessThanOrEqual(box.right + 0.5);
+  }
+  expect(await page.locator('.shead').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+});

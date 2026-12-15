@@ -106,7 +106,7 @@ function StartPickerRows({ project, ordered, pinnedAlias, onPick, t }: { project
               <span className="loc-tlabel">
                 <span>{m.name}</span>
                 {m.local && <span className="loc-dim">{t('treeView.loc.homeTag')}</span>}
-                {pinnedAlias === m.alias && <span className="tvtag">{t('treeView.loc.pinned')}</span>}
+                {pinnedAlias !== null && pinnedAlias === m.alias && <span className="tvtag">{t('treeView.loc.pinned')}</span>}
               </span>
               <span className={`loc-tsub${reason ? ' warn' : ''}`}>{meter}</span>
             </span>

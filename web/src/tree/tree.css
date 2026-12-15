@@ -367,6 +367,7 @@
 }
 .row.wt2 .n {
   display: flex;
+  gap: var(--sp-4); /* the name never touches its count or machine pill (mockup 5px; the nearest Design Book step) */
   flex: 1 1 auto; /* ticket 1041: the name holds its width; the word and the age give way first (end of this file) */
   min-width: 0;
   /* Ticket 1041 (mockup polish-1121 .row .n): row names are regular 13 px; the selected and your-turn rows read 500. */

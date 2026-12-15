@@ -224,9 +224,20 @@ a[href],
   flex: none;
 }
 .shead .prchip .offer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  overflow: hidden;
+}
+/* Only the question gives way; the two answers keep their size so they stay visible and clickable. */
+.shead .prchip .offer .q {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.shead .prchip .offer .btn {
+  flex: none;
 }
 .shead .prchip .btn {
   height: var(--btn-h-sm);

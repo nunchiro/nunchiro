@@ -1097,6 +1097,10 @@
   margin: 0;
   max-width: 48ch;
 }
+/* A command inside an empty state is code: the browser's plain monospace is not the Design Book code font. */
+.settings[role='region'] .sempty-card code {
+  font-family: var(--font-code);
+}
 /* Keyboard: a command's description under its name; the pause row inside the prefix block. */
 .settings[role='region'] .klist .kds {
   display: block;
@@ -1301,6 +1305,9 @@
   z-index: 6;
   box-sizing: border-box;
   display: flex;
+  /* Settings reuses the class of the sidebars (styles.css .sbar: a 250px column); undo both so the strip spans the page. */
+  flex-direction: row;
+  width: auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-12);

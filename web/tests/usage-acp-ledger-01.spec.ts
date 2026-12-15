@@ -392,3 +392,30 @@ test('antigravity_quota_preserves_group_identity_when_other_group_is_zero', asyn
   await expect(geminiChip).not.toContainText('0%');
   await expect(thirdPartyChip).toHaveText('Claude/GPT: 5h 0% · 7d 0%');
 });
+
+test('antigravity_quota_chips_show_every_number_at_1440', async ({ app, core }) => {
+  core.shell(core.project('agy-quota-wide'), 'alpha');
+  const reset = new Date((Math.floor(Date.now() / 1000) + 3 * 3600) * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  installFakeAgy(core, {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          { name: 'Gemini Models', buckets: [{ id: 'g-5h', window: '5h', remaining_fraction: 0.5, reset_time: reset }, { id: 'g-7d', window: 'weekly', remaining_fraction: 0.6, reset_time: reset }] },
+          { name: 'Claude and GPT models', buckets: [{ id: 'c-5h', window: '5h', remaining_fraction: 0.2, reset_time: reset }, { id: 'c-7d', window: 'weekly', remaining_fraction: 0.5, reset_time: reset }] },
+        ],
+      },
+    },
+  });
+  await app.setViewportSize({ width: 1440, height: 900 });
+  const root = await openUsage(app);
+  const chips = root.locator('[data-spot="antigravity"] [data-agy-quota-group]');
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(1)).toHaveText('Claude/GPT: 5h 20% · 7d 50%');
+  // A chip that cuts its own text has more content than box; wrapping onto a second line is fine, cutting is not.
+  for (const chip of await chips.all()) {
+    const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+    expect(cut, await chip.innerText()).toBe(false);
+  }
+});

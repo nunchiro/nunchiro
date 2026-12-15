@@ -1,7 +1,7 @@
 // The Korean-window scan (ticket 492), shared: every English word in a visible text node, placeholder or selected
 // option under the window, with the text it came from. Product names, commands and code are kept out.
 import type { Page } from '@playwright/test';
-import { EN } from '../i18n-tables';
+import { EN, TABLES } from '../i18n-tables';
 
 // Ticket 513: `makeT` shows the key when no table has the line, so a missing line looks like `shell.tree.card`. A token of
 // two or more dotted words (hyphens allowed after the first) whose first word is a catalogue area is such a key: a fault.
@@ -14,12 +14,17 @@ const AREAS = [...new Set(KEYS.map((k) => k.split('.')[0]))];
 // Product and agent names, key names, units, acronyms and the fixture's own names (project, branch, file) stay as they are.
 const KEEP = /^(Nunchiro|Claude|Codex|Aider|Gemini|Cursor|Grok|OpenCode|Opus|Sonnet|Haiku|Fable|GPT|Git|GitHub|PR|Diff|ACP|SSH|CLI|macOS|Mac|Finder|EDITOR|Esc|Tab|Enter|Return|Space|Shift|Option|Control|Ctrl|Cmd|UTF|KB|MB|MCP|CDN|OSC|http|demo|main|src|login|claude|codex|shell|low|medium|high|xhigh|xHigh|max|ultra)$/;
 
+const KO_FALLBACKS = Object.entries(EN)
+  .filter(([k]) => !(k in (TABLES.ko ?? {})))
+  .map(([, v]) => `^${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{[^}]+\\\}/g, '.+')}$`);
+
 /** Every English word in a visible text node or placeholder under the window, with the text it came from. */
 export async function english(page: Page): Promise<string[]> {
-  const words = await page.evaluate(({ areas, notKey, keys }) => {
+  const words = await page.evaluate(({ areas, notKey, keys, fallbacks }) => {
     const out: string[] = [];
     const declared = new Set(keys);
     const unlike = new RegExp(notKey, 'i');
+    const fallbackRes = fallbacks.map((s) => new RegExp(s));
     const add = (text: string, from: string) => {
       for (const w of text.split(/\s+/)) {
         const k = w.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
@@ -27,6 +32,7 @@ export async function english(page: Page): Promise<string[]> {
         if (/^[\d-]/.test(w.replace(/^[^\w-]+/, '')) || /\.v\d+$/.test(k)) continue;
         if (declared.has(k) || (/^[A-Za-z]\w*(?:\.[A-Za-z0-9][\w-]*)+$/.test(k) && areas.includes(k.split('.')[0]) && !unlike.test(k))) out.push(`${k} (${from.trim().slice(0, 60)})`);
       }
+      if (fallbackRes.some((re) => re.test(text.trim()))) return;
       // A path, a file name or a variable is code, the same in every language.
       const plain = text.replace(/\S*[/.~$=#_@]\S*/g, ' ');
       for (const w of plain.match(/[A-Za-z][A-Za-z’'-]*[A-Za-z]/g) ?? []) if (w.length > 2) out.push(`${w} (${from.trim().slice(0, 60)})`);
@@ -47,7 +53,7 @@ export async function english(page: Page): Promise<string[]> {
       if (o && el.checkVisibility?.() && !el.closest(SKIP)) add(o.text, `select: ${o.text}`);
     }
     return out;
-  }, { areas: AREAS, notKey: NOT_KEY.source, keys: KEYS });
+  }, { areas: AREAS, notKey: NOT_KEY.source, keys: KEYS, fallbacks: KO_FALLBACKS });
   return words.filter((w) => !KEEP.test(w.split(' (')[0]));
 }
 

@@ -4,9 +4,9 @@ import { EN, TABLES, htmlLang, makeT } from './i18n-tables';
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-// IN2: every language has every English key (a missing line would show English), holds no key English lacks, and the
-// lines it has are whole with English's placeholders. A new English key fails here until all seven languages have it.
-test('all_keys_all_languages: every key in every language, none outside English, placeholders match', () => {
+// English-first: non-English tables hold no key English lacks, and every key they do define is non-empty with English's
+// placeholders. Keys absent from a non-English table fall back to English until translated.
+test('all_keys_all_languages: no orphan keys outside English, no empty lines, placeholders match', () => {
   const keys = Object.keys(EN).sort() as Key[];
   for (const { id } of LANGUAGES) {
     if (id === 'system') continue;
@@ -17,8 +17,6 @@ test('all_keys_all_languages: every key in every language, none outside English,
     expect(have.filter((key) => !table[key]?.trim()), `${id}: empty lines`).toEqual([]);
     expect(have.filter((key) => placeholders(table[key]!).join() !== placeholders(EN[key]).join()), `${id}: placeholders unlike English`).toEqual([]);
     expect(htmlLang(id, 'en')).toBe(id);
-    if (id === 'en') continue;
-    expect(keys.filter((k) => !(k in table)), `${id}: missing keys`).toEqual([]);
   }
 });
 

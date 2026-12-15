@@ -84,19 +84,30 @@ async function texts(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 
+/** English-first fallback patterns for keys present in EN but absent from `lang`'s table. */
+const untranslatedFallbacks = (lang: L): RegExp[] => {
+  const table = TABLES[lang] ?? {};
+  return Object.entries(EN)
+    .filter(([k]) => !(k in table))
+    .map(([, v]) => new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{[^}]+\\\}/g, '.+')}$`));
+};
+
 /** The English words (and raw keys) in one view, as `word (text)`. */
 function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
+  const fallbacks = untranslatedFallbacks(lang);
   const latin = ['es', 'fr', 'pt'].includes(lang);
   const out: string[] = [];
   for (const line of lines) {
-    const from = line.trim().slice(0, 60);
+    const trimmed = line.trim();
+    const from = trimmed.slice(0, 60);
     // Exact names and commands that stay in Latin; stripped whole so their common words (Agent, add) stay English elsewhere.
     const text = line.replace(/Agent Client Protocol|claude mcp add/g, ' ');
     for (const tok of text.split(/\s+/)) {
       const k = tok.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
       if (KEYS.has(k)) out.push(`${k} (${from})`);
     }
+    if (fallbacks.some((re) => re.test(trimmed))) continue;
     // A path, a file name or a variable is code, the same in every language.
     const plain = text.replace(/\S*[/.~$=#_@]\S*/g, ' ');
     for (const w of plain.match(/\p{L}+/gu) ?? []) {

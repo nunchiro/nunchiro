@@ -57,6 +57,7 @@ impl CoreProc {
             .arg("serve")
             .env("NUNCHIRO_HOME", &self.home)
             .env("NUNCHIRO_SSH", self.home.join("ssh"))
+            .env("NUNCHIRO_TEST_MEMORY_PRESSURE", "1")
             .env_remove("NUNCHIRO_TOKEN")
             .env_remove("NUNCHIRO_MACHINE")
             .stdout(Stdio::null());
@@ -88,6 +89,7 @@ impl CoreProc {
         command
             .args(args)
             .env("NUNCHIRO_HOME", &self.home)
+            .env("NUNCHIRO_TEST_MEMORY_PRESSURE", "1")
             .env_remove("NUNCHIRO_TOKEN")
             .env_remove("NUNCHIRO_MACHINE")
             .output()
@@ -166,6 +168,12 @@ fn link_peer_and_map(
         "--set",
         &format!("{alias}={}", remote_proj.display()),
     ]));
+    // Clear built-in on_battery/disk_low narrowing rules on the peer policy so host power/disk
+    // state on laptop runners never demotes the peer below local in deterministic placement tests.
+    let meta_path = hub.home.join("machine-meta.v2.json");
+    let mut meta: Value = serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
+    meta["machines"][alias]["policy"]["when"] = json!([]);
+    fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap()).unwrap();
 }
 
 #[test]

@@ -102,7 +102,7 @@ async function worktreeFor(d: Start, project: string) {
 }
 
 /** A screen not settled yet refuses before writing: a few retries get the words into the core's queue, tracked here. */
-async function firstPrompt(core: CoreClient, s: Session, text: string) {
+export async function firstPrompt(core: CoreClient, s: Session, text: string) {
   for (let tried = 1; ; tried++) {
     try {
       return (await core.agentPrompt(s.id, text, s.machine)) as { send?: { id: string; status: string } };
@@ -112,7 +112,7 @@ async function firstPrompt(core: CoreClient, s: Session, text: string) {
     }
   }
 }
-const gated = (e: unknown) => e instanceof CoreRefusal && GATE.test(rawError(e));
+export const gated = (e: unknown) => e instanceof CoreRefusal && GATE.test(rawError(e));
 
 /** Starts a session in `project` and sends the draft to it. The draft goes only once a session has the words. */
 export async function startFromLanding(d: Start, project: string, anyway = false): Promise<void> {

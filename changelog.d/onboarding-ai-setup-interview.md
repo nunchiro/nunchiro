@@ -1,0 +1,1 @@
+- First window: once an agent is signed in, the start screen offers "Set up with AI (2 min)". It opens a chat in Home where the agent asks four or five short questions, then recommends folders, approvals, starter bots and a second Mac. It changes no setting; you apply each one on the Settings page it names. "Skip and start" puts the offer away for good.

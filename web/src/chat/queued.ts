@@ -145,13 +145,13 @@ export function takeAll(id: string): string {
 }
 
 /** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs.
- *  Strips stale turn gate, busy lock, and per-session `sent` markers that belonged to `oldId`. */
+ *  Strips stale turn gate and busy lock that belonged to `oldId`, keeping `sent` markers so restarts never double-send. */
 export function moveQueue(oldId: string, newId: string): void {
   if (oldId === newId) return;
   const source = read()[oldId];
   if (!source?.rows.length) return;
   const all = { ...read() };
-  const movedRows: Row[] = source.rows.map(({ id, text }) => ({ id, text }));
+  const movedRows: Row[] = source.rows.map((r) => ({ ...r }));
   const existing = all[newId];
   all[newId] = existing
     ? { ...existing, rows: [...movedRows, ...existing.rows] }
@@ -196,6 +196,7 @@ const rested = (s: Session) => !s.attention.working && !s.attention.compacting;
 const ready = (s: Session) =>
   agentState(s) === 'running' &&
   !s.starting &&
+  !s.start_held &&
   rested(s) &&
   !asks(s) &&
   !s.send_queue?.some((r) => r.status === 'queued' || r.status === 'attempting');

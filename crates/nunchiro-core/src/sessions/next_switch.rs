@@ -110,7 +110,14 @@ pub(super) fn input_held(sessions: &Sessions, id: &str) -> bool {
     let Some(entry) = sessions.entries.get(id) else {
         return false;
     };
-    if entry.switch.is_some() || sessions.walk_hold(id) {
+    if entry.switch.is_some()
+        || sessions.walk_hold(id)
+        || entry
+            .delivery
+            .next_switch
+            .as_ref()
+            .is_some_and(NextSwitch::is_applying)
+    {
         return true;
     }
     entry
@@ -304,18 +311,30 @@ pub(super) fn advance(sessions: &mut Sessions) {
     }
 }
 
+fn codex_job_active(nonce: u64) -> bool {
+    CODEX_JOBS.lock().is_ok_and(|set| set.contains(&nonce))
+}
+
 fn advance_one(sessions: &mut Sessions, id: &str) {
     let Some(entry) = sessions.entries.get(id) else {
         return;
     };
     if !entry.agent_live() {
-        // Keep `Failed` visible (e.g. a deferred Codex restart that stopped the old agent and failed to restart);
-        // only auto-clear active (`Queued`/`Applying`) switches on dead sessions.
-        if entry
-            .delivery
-            .next_switch
-            .as_ref()
-            .is_some_and(NextSwitch::is_active)
+        // Keep `Failed` visible (e.g. a deferred Codex restart that stopped the old agent and failed to restart),
+        // and keep an `Applying` Codex switch while its off-lock job is still active so `finish_codex_job_err`
+        // can record the failure reason after the old agent exits.
+        let keep_codex_job = entry.meta.kind == AgentKind::Codex
+            && entry
+                .delivery
+                .next_switch
+                .as_ref()
+                .is_some_and(|ns| ns.is_applying() && codex_job_active(ns.nonce));
+        if !keep_codex_job
+            && entry
+                .delivery
+                .next_switch
+                .as_ref()
+                .is_some_and(NextSwitch::is_active)
             && let Some(e) = sessions.entries.get_mut(id)
         {
             e.delivery.next_switch = None;

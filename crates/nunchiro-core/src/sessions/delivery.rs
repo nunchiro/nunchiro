@@ -266,7 +266,7 @@ impl EntryDelivery {
             || self
                 .next_switch
                 .as_ref()
-                .is_some_and(|s| s.is_applying() || s.rest_since.is_some())
+                .is_some_and(|s| s.is_active() && (s.is_applying() || s.rest_since.is_some()))
     }
 
     /// Prunes expired timers and stale dropped-copy references no longer in `meta.send_queue`.

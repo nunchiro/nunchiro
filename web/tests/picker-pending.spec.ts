@@ -209,13 +209,17 @@ test('picker_pending_move_queue_waits_for_starting_and_core_queue_without_stale_
   hook(core, old.id, 'UserPromptSubmit');
   await expect(app.locator('.composer .send')).toHaveAccessibleName('Stop', { timeout: 10_000 });
 
-  // Seed a realistic local queue on `old` with a Turn-1 gate (seq: 0), stale busy lock, and stale `sent` marker from oldId.
+  // Seed a local queue on `old` with a `sent` row (must stay marked sent across moveQueue), an ordinary unsent row,
+  // a Turn-1 gate (seq: 0), and a stale busy lock.
   await app.evaluate((oldId) => {
     localStorage.setItem(
       'nunchiro.composer.queue.v1',
       JSON.stringify({
         [oldId]: {
-          rows: [{ id: 'row-1', text: 'local after core', sent: { send: 'old-send', seq: 0, at: Date.now() } }],
+          rows: [
+            { id: 'row-sent', text: 'already sent steer', sent: { send: 'old-send', seq: 0, at: Date.now() } },
+            { id: 'row-1', text: 'local after core' },
+          ],
           gate: { seq: 0 },
           busy: { row: 'row-1', at: Date.now() },
         },
@@ -223,7 +227,7 @@ test('picker_pending_move_queue_waits_for_starting_and_core_queue_without_stale_
     );
     window.dispatchEvent(new StorageEvent('storage', { key: 'nunchiro.composer.queue.v1' }));
   }, old.id);
-  await expect(qrows(app)).toHaveCount(1);
+  await expect(qrows(app)).toHaveCount(2);
 
   w.edit = (list) =>
     list.map((x) => (x.id === old.id ? { ...x, pending_switch: { model: 'gpt-5.4', effort: 'high', state: 'applying', at: 1 } } : x));
@@ -262,7 +266,7 @@ test('picker_pending_move_queue_waits_for_starting_and_core_queue_without_stale_
   await expect(app.locator(`.tab[data-tab="${nextId}"]`)).toBeVisible();
   await app.waitForTimeout(250);
   expect(w.sent.filter((r) => r.op === 'send_text' && r.id === nextId)).toHaveLength(0);
-  await expect(qrows(app)).toHaveCount(1);
+  await expect(qrows(app)).toHaveCount(2);
 
   // Phase 2: starting: false, but core send_queue still holds a queued row -> local queue must NOT overtake it!
   nextState = {
@@ -272,13 +276,23 @@ test('picker_pending_move_queue_waits_for_starting_and_core_queue_without_stale_
   w.again();
   await app.waitForTimeout(250);
   expect(w.sent.filter((r) => r.op === 'send_text' && r.id === nextId)).toHaveLength(0);
-  await expect(qrows(app)).toHaveCount(1);
+  await expect(qrows(app)).toHaveCount(2);
 
-  // Phase 3: starting: false AND core send_queue is empty (still completion_seq: 0) -> moved row drains promptly without stale gate wedge!
+  // Phase 3: starting: false AND core send_queue is empty (still completion_seq: 0) -> unsent row drains promptly
+  // without stale gate wedge, while the `sent` row preserves its `sent` marker and is NOT re-sent!
   nextState = { starting: false, send_queue: [] };
   w.again();
   await expect.poll(() => w.sent.filter((r) => r.op === 'send_text' && r.id === nextId).length).toBe(1);
   expect(String(w.sent.find((r) => r.op === 'send_text' && r.id === nextId)?.text)).toContain('local after core');
+  const storedAfter = await app.evaluate((id) => {
+    const raw = JSON.parse(localStorage.getItem('nunchiro.composer.queue.v1') ?? '{}') as Record<
+      string,
+      { rows?: { id: string; text: string; sent?: { send: string } }[] }
+    >;
+    return raw[id]?.rows ?? [];
+  }, nextId);
+  expect(storedAfter.find((r) => r.id === 'row-sent')?.sent?.send).toBe('old-send');
+  expect(w.sent.filter((r) => r.op === 'send_text' && r.id === nextId)).toHaveLength(1);
 });
 
 test('picker_pending_acp_model_pick_omits_effort_for_different_model', async ({ app, core }) => {

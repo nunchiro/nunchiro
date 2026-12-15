@@ -1453,3 +1453,79 @@ fn acp_steer_slow_bumps_revision_once() {
     let _ = core.handle(Request::Stop);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn codex_applying_switch_preserved_on_exited_session_while_job_active() {
+    let home = scratch("codex-applying-exited-job");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let log = home.join("codex.stdin");
+    setup_fake_pty(&home, AgentKind::Codex, &log);
+
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let id = {
+        let mut s = registry.lock().unwrap();
+        let id = start_pty(&mut s, &project, AgentKind::Codex, Some("gpt-5"));
+        s.queue.acp_turn(&id, true).unwrap();
+        id
+    };
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-6-luna"), None)).unwrap();
+
+    {
+        let mut s = registry.lock().unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
+        next_switch::advance(&mut s);
+        assert!(
+            s.entries[&id]
+                .delivery
+                .next_switch
+                .as_ref()
+                .is_some_and(next_switch::NextSwitch::is_applying)
+        );
+        // Register the nonce in CODEX_JOBS and keep the guard alive while the old session exits.
+        let jobs = next_switch::take_due_codex(&s);
+        assert_eq!(jobs.len(), 1);
+        let nonce = jobs[0].nonce;
+
+        s.entries.get_mut(&id).unwrap().meta.state = SessionState::Exited;
+        next_switch::advance(&mut s);
+        assert!(
+            s.entries[&id]
+                .delivery
+                .next_switch
+                .as_ref()
+                .is_some_and(next_switch::NextSwitch::is_applying),
+            "advance() must preserve Applying Codex switch while its job nonce is active in CODEX_JOBS"
+        );
+
+        next_switch::finish_codex_job_err(&mut s, &id, nonce, "restart failed: boom".into());
+        drop(jobs);
+
+        let ps = s
+            .snapshot_session(&s.entries[&id].meta)
+            .pending_switch
+            .expect("Failed switch must be recorded after finish_codex_job_err");
+        assert_eq!(ps.state, "failed");
+        assert_eq!(ps.error.as_deref(), Some("restart failed: boom"));
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn failed_switch_with_rest_since_does_not_keep_in_flight_hot() {
+    let delivery = EntryDelivery {
+        next_switch: Some(next_switch::NextSwitch {
+            model: Some("sonnet".into()),
+            effort: None,
+            at_ms: 1,
+            nonce: 99,
+            rest_since: Some(std::time::Instant::now()),
+            state: next_switch::SwitchState::Failed("boom".into()),
+        }),
+        ..Default::default()
+    };
+    assert!(!delivery.in_flight());
+    assert!(!delivery.has_work());
+}

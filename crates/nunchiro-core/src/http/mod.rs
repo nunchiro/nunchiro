@@ -679,14 +679,20 @@ fn spawn_machine_frame(
                     .map_err(|_| "session registry unavailable".into())
             })
         }
-        MachineReq::Remote { machine, request } => {
+        MachineReq::Remote {
+            machine,
+            user,
+            request,
+        } => {
             {
                 let guard = registry
                     .lock()
                     .map_err(|_| "session registry unavailable".to_string())?;
                 crate::machines::check_route_mismatch(&guard, &machine, &request)?;
             }
-            crate::server::remote_from_owner(&registry, &home, "", machine, *request, &stopping)
+            crate::server::remote_from_owner(
+                &registry, &home, "", machine, user, *request, &stopping,
+            )
         }
         MachineReq::MachineStatus { label, retry } => {
             crate::machines::status(&registry, &home, label, retry)

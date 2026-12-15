@@ -526,6 +526,7 @@ fn handle_chat(
         home,
         "",
         alias.clone(),
+        None,
         Request::Chat(ChatReq::ChatPage {
             id: id.clone(),
             before,
@@ -772,7 +773,7 @@ fn dispatch_tab_request(
     let reply = if matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. })) {
         crate::machines::dispatch_window_answer(registry, home, alias, request, stopping)
     } else {
-        crate::server::remote_from_owner(registry, home, "", alias, request, stopping)
+        crate::server::remote_from_owner(registry, home, "", alias, None, request, stopping)
     };
     serde_json::to_value(reply).unwrap_or_default()
 }

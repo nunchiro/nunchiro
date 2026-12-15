@@ -611,6 +611,7 @@ fn widgets_web_requests_owner_only() {
         let e = core
             .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "m".into(),
+                user: None,
                 request: Box::new(request),
             }))
             .unwrap_err();
@@ -1257,6 +1258,7 @@ fn data_is_owner_only() {
     let e = core
         .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "m".into(),
+            user: None,
             request: Box::new(request),
         }))
         .unwrap_err();

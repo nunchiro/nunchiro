@@ -54,6 +54,7 @@ fn all_93_migrated_requests() -> Vec<(&'static str, Request)> {
             "remote",
             MachineReq::Remote {
                 machine: "m1".into(),
+                user: None,
                 request: Box::new(list.clone()),
             }
             .into(),

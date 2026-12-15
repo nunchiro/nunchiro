@@ -260,7 +260,7 @@ fn connection(
                     .lock()
                     .map_err(|_| "session registry unavailable".to_string())
             },
-            |m, req| remote_from_owner(sessions, home, &env.token, m, req, stopping),
+            |m, u, r| remote_from_owner(sessions, home, &env.token, m, u, r, stopping),
             |label, retry| crate::machines::status(sessions, home, label, retry),
             |caller, req, cap| {
                 crate::machines::forwarded(sessions, home, caller, req, stopping, cap)

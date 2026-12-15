@@ -376,6 +376,7 @@ fn remote_session_context_refused_locally() {
         &c.serve.home,
         Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "fixture".into(),
+            user: None,
             request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: "abcd1234".into(),
                 refresh: true,
@@ -396,6 +397,7 @@ fn remote_session_context_refused_locally() {
         &c.serve.home,
         Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "fixture".into(),
+            user: None,
             request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: "abcd1234".into(),
                 refresh: false,
@@ -413,6 +415,7 @@ fn remote_session_context_refused_locally() {
         &c.serve.home,
         Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "fixture".into(),
+            user: None,
             request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: "remote-1".into(),
                 refresh: false,

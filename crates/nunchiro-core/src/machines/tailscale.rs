@@ -3,19 +3,31 @@
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
     net::IpAddr,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
+const PEER_CACHE_TTL: Duration = Duration::from_secs(30);
 const MAX_PEERS: usize = 500;
 const EXTRA_TAILSCALE_PATHS: [&str; 3] = [
     "/usr/local/bin/tailscale",
     "/opt/homebrew/bin/tailscale",
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 ];
+
+struct PeerCache {
+    fetched_at: Instant,
+    override_bin: Option<OsString>,
+    path_env: Option<OsString>,
+    peers: Vec<TailscalePeer>,
+}
+
+static PEER_CACHE: Mutex<Option<PeerCache>> = Mutex::new(None);
 
 /// `100.64.0.0/10` (Tailscale IPv4 CGNAT) and `fd7a:115c:a1e0::/48` (Tailscale IPv6 ULA).
 pub fn is_tailscale_ip(ip: IpAddr) -> bool {
@@ -55,9 +67,10 @@ pub fn is_tailscale_transport(transport: &str) -> bool {
 }
 
 /// Classify a machine's transport from its effective host/alias without spawning any process.
+/// When an explicit `host` is set, classify strictly from `host` (ignoring `alias`).
 pub fn classify_host(host: Option<&str>, alias: &str) -> &'static str {
     let effective = host.filter(|h| !h.trim().is_empty()).unwrap_or(alias);
-    if is_tailscale_host(effective) || is_tailscale_host(alias) {
+    if is_tailscale_host(effective) {
         "tailscale"
     } else {
         "ssh"
@@ -245,11 +258,9 @@ fn parse_one_peer(peer: PeerNode) -> Option<TailscalePeer> {
     super::discovery::validate(&host, None, None).ok()?;
 
     let dns_label = dns_name.as_deref().and_then(|d| d.split('.').next());
-    let name = peer
-        .host_name
-        .as_deref()
+    let name = dns_label
         .and_then(sanitize_alias_candidate)
-        .or_else(|| dns_label.and_then(sanitize_alias_candidate))
+        .or_else(|| peer.host_name.as_deref().and_then(sanitize_alias_candidate))
         .or_else(|| ipv4.as_deref().and_then(sanitize_alias_candidate))?;
     super::valid_alias(&name).ok()?;
 
@@ -311,23 +322,32 @@ pub fn parse_peers(json: &str) -> Vec<TailscalePeer> {
     out
 }
 
-/// Resolve the `tailscale` binary from `NUNCHIRO_TAILSCALE`, `PATH`, or standard macOS/Unix locations.
-pub fn find_tailscale_bin() -> Option<PathBuf> {
-    if let Some(override_bin) = std::env::var_os("NUNCHIRO_TAILSCALE") {
+pub(crate) fn find_tailscale_bin_in(
+    override_bin: Option<&OsStr>,
+    path: Option<&OsStr>,
+    extra: &[&str],
+) -> Option<PathBuf> {
+    if let Some(override_bin) = override_bin {
         if override_bin.is_empty() {
             return None;
         }
         let p = PathBuf::from(override_bin);
         return p.is_file().then_some(p);
     }
-    let resolved = crate::process::resolve_program("tailscale", None);
+    let resolved = crate::process::resolve_program("tailscale", path);
     if resolved.is_file() {
         return Some(resolved);
     }
-    EXTRA_TAILSCALE_PATHS
-        .iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_file())
+    extra.iter().map(PathBuf::from).find(|p| p.is_file())
+}
+
+/// Resolve the `tailscale` binary from `NUNCHIRO_TAILSCALE`, `PATH`, or standard macOS/Unix locations.
+pub fn find_tailscale_bin() -> Option<PathBuf> {
+    find_tailscale_bin_in(
+        std::env::var_os("NUNCHIRO_TAILSCALE").as_deref(),
+        std::env::var_os("PATH").as_deref(),
+        &EXTRA_TAILSCALE_PATHS,
+    )
 }
 
 pub(crate) fn discover_peers_with_bin(bin: Option<&Path>) -> Vec<TailscalePeer> {
@@ -350,8 +370,40 @@ pub(crate) fn discover_peers_with_bin(bin: Option<&Path>) -> Vec<TailscalePeer> 
 
 /// Bounded, read-only local Tailscale peer discovery. Never fails; returns empty if unavailable.
 pub fn discover_peers() -> Vec<TailscalePeer> {
-    let bin = find_tailscale_bin();
-    discover_peers_with_bin(bin.as_deref())
+    let override_bin = std::env::var_os("NUNCHIRO_TAILSCALE");
+    let path_env = std::env::var_os("PATH");
+    let bin = find_tailscale_bin_in(
+        override_bin.as_deref(),
+        path_env.as_deref(),
+        &EXTRA_TAILSCALE_PATHS,
+    );
+    let peers = discover_peers_with_bin(bin.as_deref());
+    if let Ok(mut guard) = PEER_CACHE.lock() {
+        *guard = Some(PeerCache {
+            fetched_at: Instant::now(),
+            override_bin,
+            path_env,
+            peers: peers.clone(),
+        });
+    }
+    peers
+}
+
+/// Cached local Tailscale peer discovery (30 s TTL) for periodic background refreshes such as
+/// `MachineDetails`, avoiding spawning `tailscale` on every 10 s Machines page poll.
+pub fn discover_peers_cached() -> Vec<TailscalePeer> {
+    let override_bin = std::env::var_os("NUNCHIRO_TAILSCALE");
+    let path_env = std::env::var_os("PATH");
+    let now = Instant::now();
+    if let Ok(guard) = PEER_CACHE.lock()
+        && let Some(cached) = guard.as_ref()
+        && cached.override_bin == override_bin
+        && cached.path_env == path_env
+        && now.saturating_duration_since(cached.fetched_at) < PEER_CACHE_TTL
+    {
+        return cached.peers.clone();
+    }
+    discover_peers()
 }
 
 #[cfg(test)]

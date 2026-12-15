@@ -523,7 +523,7 @@ export function MachineList({ t, list, big, query = '', open, onOpen, onPlace }:
         {rows.length === 0 && <p className="mach-note">{t('machineUi.noMatch')}</p>}
         {rows.map((m) => (
           <div key={m.id} role="row" tabIndex={0} className={`mach-lr${open === m.id ? ' on' : ''}`} data-machine-item={m.id} aria-label={t('machineUi.open', { name: m.name })} onClick={(e) => !(e.target as HTMLElement).closest('select,button') && onOpen(m.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onOpen(m.id)}>
-            <span role="cell" className="mach-l-name"><button type="button" className="mach-l-btn" aria-label={t('machineUi.open', { name: m.name })} onClick={() => onOpen(m.id)}><StateDot state={dotOf(m)} /><b>{m.name}</b>{m.local ? <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span> : <span className="mach-quiet mono">{m.alias}</span>}</button></span>
+            <span role="cell" className="mach-l-name"><button type="button" className="mach-l-btn" aria-label={t('machineUi.open', { name: m.name })} onClick={() => onOpen(m.id)}><StateDot state={dotOf(m)} /><b>{m.name}</b>{m.local ? (m.name !== t('machinesAccess.thisMac') && <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>) : <span className="mach-quiet mono">{m.alias}</span>}</button></span>
             <span role="cell">{!m.online ? '—' : <>{!m.readOnly && <Meter m={m} />}<span className="mach-num">{m.readOnly ? m.active : countText(t, m)}</span></>}</span>
             <span role="cell"><ExceptionChip t={t} m={m} /></span>
             <span role="cell">{m.readOnly ? '—' : (

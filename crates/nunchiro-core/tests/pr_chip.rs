@@ -317,6 +317,7 @@ fn pr_chip_is_owner_only() {
         &core.home,
         Request::Machine(MachineReq::Remote {
             machine: "nowhere".into(),
+            user: None,
             request: Box::new(Request::PrChip { id: s.id }),
         }),
     );

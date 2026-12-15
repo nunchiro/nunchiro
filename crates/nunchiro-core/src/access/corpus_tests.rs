@@ -1159,6 +1159,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             "Remote",
             Request::Machine(crate::api::MachineReq::Remote {
                 machine: "peer".into(),
+                user: None,
                 request: Box::new(Request::Session(crate::api::SessionReq::List)),
             }),
         ),

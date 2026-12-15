@@ -147,10 +147,18 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
         (v2, meta_file, inputs, local, active_counts)
     };
     super::meta::populate_local_name(&mut local);
-    let ts_peers = if inputs.is_empty() {
+    let read_only_inputs: Vec<(String, Option<String>)> = if unfiltered {
+        v2.machines
+            .iter()
+            .filter_map(|(a, e)| e.read_only.as_ref().map(|ro| (a.clone(), ro.host.clone())))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let ts_peers = if inputs.is_empty() && read_only_inputs.is_empty() {
         Vec::new()
     } else {
-        super::tailscale::discover_peers()
+        super::tailscale::discover_peers_cached()
     };
     let machines: Vec<Details> = inputs
         .into_iter()
@@ -161,7 +169,14 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
             probe_details(alias, display_name, c, channel, m, active, &ts_peers)
         })
         .collect();
-    if !machines.is_empty()
+    let ro_transports: Vec<(String, String)> = read_only_inputs
+        .into_iter()
+        .filter_map(|(alias, host)| {
+            let tr = probe_read_only_transport(&alias, host.as_deref(), &ts_peers)?;
+            Some((alias, tr))
+        })
+        .collect();
+    if (!machines.is_empty() || !ro_transports.is_empty())
         && let Ok(mut s) = registry.lock()
     {
         for m in &machines {
@@ -169,8 +184,43 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
                 s.remote.transports.insert(m.machine.clone(), tr.clone());
             }
         }
+        for (alias, tr) in ro_transports {
+            s.remote.transports.insert(alias, tr);
+        }
     }
     Ok(Reply::MachineDetails { machines, local })
+}
+
+pub(crate) fn parse_ssh_g_hostname(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        if key == "hostname" {
+            let value = value.trim();
+            if !value.is_empty() && value != "none" {
+                return Some(value.into());
+            }
+        }
+    }
+    None
+}
+
+fn probe_read_only_transport(
+    alias: &str,
+    saved_host: Option<&str>,
+    ts_peers: &[super::tailscale::TailscalePeer],
+) -> Option<String> {
+    super::valid_alias(alias).ok()?;
+    let explicit = saved_host.filter(|h| !h.trim().is_empty() && *h != alias);
+    validate(explicit.unwrap_or(alias), None, None).ok()?;
+    let resolved = match explicit {
+        Some(h) => Some(h.to_string()),
+        None => read("ssh", &["-G", alias])
+            .ok()
+            .and_then(|text| parse_ssh_g_hostname(&text)),
+    };
+    Some(super::tailscale::classify_transport(resolved.as_deref(), alias, ts_peers).into())
 }
 fn probe_details(
     alias: String,

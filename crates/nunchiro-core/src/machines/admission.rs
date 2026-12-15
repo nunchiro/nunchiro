@@ -270,7 +270,12 @@ pub(crate) fn unwrap_explicit_local(
     home: &Path,
     request: Request,
 ) -> Result<(Request, bool), String> {
-    let Request::Machine(MachineReq::Remote { machine, request }) = request else {
+    let Request::Machine(MachineReq::Remote {
+        machine,
+        user,
+        request,
+    }) = request
+    else {
         return Ok((request, false));
     };
     if !super::place::is_local_word(&machine)
@@ -281,7 +286,11 @@ pub(crate) fn unwrap_explicit_local(
         )
     {
         return Ok((
-            Request::Machine(MachineReq::Remote { machine, request }),
+            Request::Machine(MachineReq::Remote {
+                machine,
+                user,
+                request,
+            }),
             false,
         ));
     }
@@ -294,7 +303,11 @@ pub(crate) fn unwrap_explicit_local(
         .any(|a| a == &machine);
     if is_paired {
         return Ok((
-            Request::Machine(MachineReq::Remote { machine, request }),
+            Request::Machine(MachineReq::Remote {
+                machine,
+                user,
+                request,
+            }),
             false,
         ));
     }

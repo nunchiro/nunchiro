@@ -106,7 +106,8 @@ fn owner_can_set_list_status_clear_while_browser_remote_and_tokens_are_refused()
         set_req(&entry.id),
         clear_req(&entry.id),
     ] {
-        let res = crate::server::remote_from_owner(&arc, &dir, "tok", "peer".into(), r, &stopping);
+        let res =
+            crate::server::remote_from_owner(&arc, &dir, "tok", "peer".into(), None, r, &stopping);
         assert!(res.is_err(), "remote_from_owner must refuse routine ops");
     }
 

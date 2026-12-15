@@ -88,6 +88,19 @@ export function isTailscaleTransport(transport?: string | null): boolean {
   return t === 'tailscale' || t === 'ssh+tailscale';
 }
 
+/** Classify whether a machine uses Tailscale. Checks `alias` ONLY when neither `host` nor `savedHost` is set. */
+export function isTailscaleMachine(opts: {
+  transport?: string | null;
+  linkTransport?: string | null;
+  host?: string | null;
+  savedHost?: string | null;
+  alias?: string | null;
+}): boolean {
+  if (isTailscaleTransport(opts.linkTransport) || isTailscaleTransport(opts.transport)) return true;
+  const effectiveHost = opts.host?.trim() || opts.savedHost?.trim() || opts.alias?.trim();
+  return isTailscaleHost(effectiveHost);
+}
+
 const cleanLocalHost = (s?: string | null) => {
   const trimmed = s?.trim();
   return trimmed && trimmed.toLowerCase() !== 'unknown' ? trimmed : null;

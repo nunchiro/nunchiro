@@ -46,7 +46,13 @@ const health = (name: string, active = 0) => ({
 async function setupFleet(
   app: Page,
   specs: Spec[],
-  opts: { localName?: string; localDisplayName?: string | null; aliases?: AliasCand[] } = {},
+  opts: {
+    localName?: string;
+    localDisplayName?: string | null;
+    aliases?: AliasCand[];
+    onRemoteHealth?: (r: { machine?: string; user?: string }) => { ok?: unknown; err?: string } | null;
+    onRemoteFolderProbe?: (r: { machine?: string; user?: string }) => Record<string, string[]>;
+  } = {},
 ) {
   const sent: { op: string; [k: string]: unknown }[] = [];
   let localDisplayName = opts.localDisplayName ?? null;
@@ -142,10 +148,14 @@ async function setupFleet(
         return ok(msg.id, { type: 'ack' });
       }
       if (r?.op === 'remote' && (r.request as { op?: string })?.op === 'health') {
+        const custom = opts.onRemoteHealth?.({ machine: r.machine as string | undefined, user: r.user as string | undefined });
+        if (custom?.err) return ws.send(JSON.stringify({ id: msg.id, response: { Err: custom.err } }));
+        if (custom?.ok) return ok(msg.id, custom.ok);
         return ok(msg.id, { type: 'health', health: health(String(r.machine)) });
       }
       if (r?.op === 'remote' && (r.request as { op?: string })?.op === 'folder_probe') {
-        return ok(msg.id, { type: 'folder_probe', probe: { matches: {}, dirs_scanned: 1, truncated: false } });
+        const matches = opts.onRemoteFolderProbe?.({ machine: r.machine as string | undefined, user: r.user as string | undefined }) ?? {};
+        return ok(msg.id, { type: 'folder_probe', probe: { matches, dirs_scanned: 1, truncated: false } });
       }
       server.send(raw);
     });
@@ -274,4 +284,88 @@ test('tailscale_peers_searchable_in_link_modal_and_honest_transport_labels', asy
     transport: 'ssh+tailscale',
     access: 'approval-required',
   });
+});
+
+test('unseen_tailscale_host_key_shows_terminal_command_check_again_and_user_reprobe', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  let healthAttempt = 0;
+  const sent = await setupFleet(
+    app,
+    [
+      {
+        alias: 'box.tail1234.ts.net',
+        host: '192.168.1.5',
+        transport: undefined,
+        linkTransport: 'ssh',
+        latency: 5,
+      },
+    ],
+    {
+      aliases: [
+        {
+          name: 'travel-air',
+          host: 'travel-air.tail1234.ts.net',
+          source: 'tailscale',
+          transport: 'tailscale',
+          online: true,
+          tailscale_ip: '100.99.2.7',
+        },
+      ],
+      onRemoteHealth: ({ user }) => {
+        healthAttempt += 1;
+        if (healthAttempt === 1) {
+          return { err: 'machine travel-air.tail1234.ts.net: SSH exit status: 255: Host key verification failed.' };
+        }
+        if (healthAttempt === 2 && !user) {
+          return { err: 'machine travel-air.tail1234.ts.net: SSH exit status: 255: Permission denied (publickey).' };
+        }
+        return { ok: { type: 'health', health: health('travel-air') } };
+      },
+    },
+  );
+  await openMachines(app);
+
+  const page = app.locator('.machines-page');
+  // When local hostname falls back to "This Mac", no duplicate "This Mac" badge is rendered in Map, List, or Detail.
+  await expect(page.locator('[data-machine-node="this-mac"] [data-local-badge]')).toHaveCount(0);
+  await page.locator('[data-machine-node="this-mac"]').click();
+  await expect(page.locator('[data-machine-detail="this-mac"] [data-local-badge]')).toHaveCount(0);
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page.locator('[data-machine-item="this-mac"] [data-local-badge]')).toHaveCount(0);
+
+  // Alias looks like Tailscale (*.ts.net), but explicit LAN host 192.168.1.5 keeps transport as SSH.
+  await page.locator('[data-machine-item="box.tail1234.ts.net"]').click();
+  const lanDetail = page.locator('[data-machine-detail="box.tail1234.ts.net"]');
+  await lanDetail.getByRole('button', { name: /^Connection/ }).click();
+  await expect(lanDetail.locator('.machine-kv')).toContainText('SSH · 5 ms');
+  await expect(lanDetail.locator('.machine-kv')).not.toContainText('Tailscale');
+
+  // Unseen Tailscale host key shows clear reason, copyable ssh command, and Check again button.
+  await app.getByRole('button', { name: 'Link a machine', exact: true }).click();
+  const modal = app.getByRole('dialog', { name: /^Link This Mac to/ });
+  const select = modal.getByRole('combobox', { name: 'Machine', exact: true });
+  await select.selectOption('cand:travel-air');
+  const checkBox = modal.locator('.mach-check');
+  await expect(checkBox).toContainText('SSH host key is not trusted yet');
+  await expect(checkBox).not.toContainText('host key changed');
+  await expect(checkBox.locator('code')).toHaveText('ssh travel-air.tail1234.ts.net');
+
+  // Clicking Check again re-runs the probe; entering SSH user re-probes with that user and succeeds.
+  await checkBox.getByRole('button', { name: 'Check again', exact: true }).click();
+  await expect(checkBox).toContainText('did not accept your SSH key');
+  await modal.getByRole('textbox', { name: 'SSH user (optional)' }).fill('devuser');
+  await expect(checkBox).toContainText('Nunchiro 0.1.101');
+  await expect.poll(() => sent.filter((r) => r.op === 'remote' && (r.request as { op?: string })?.op === 'health')).toContainEqual({
+    op: 'remote',
+    machine: 'travel-air.tail1234.ts.net',
+    user: 'devuser',
+    request: { op: 'health' },
+  });
+
+  // Other address (PairMachine) never offers a no-op "Use alias ..." button for Tailscale candidates.
+  await select.selectOption('other');
+  const hostInput = page.getByRole('combobox', { name: 'Host', exact: true });
+  await hostInput.fill('travel-air.tail1234.ts.net');
+  await expect(page.getByRole('button', { name: /Use alias travel-air/ })).toHaveCount(0);
 });

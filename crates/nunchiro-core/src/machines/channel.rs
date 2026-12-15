@@ -271,9 +271,25 @@ pub(crate) fn remote_argv(
     alias: &str,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
+    remote_argv_with_user(home, alias, None, master)
+}
+
+/// Variant of `remote_argv` that accepts an optional ad-hoc SSH `user` override (used by read-only
+/// pre-link probes for unlisted Tailscale peers; never weakens `StrictHostKeyChecking=yes` or `BatchMode=yes`).
+pub(crate) fn remote_argv_with_user(
+    home: &Path,
+    alias: &str,
+    user: Option<&str>,
+    master: Option<(&Path, bool)>,
+) -> Result<Vec<OsString>, String> {
     super::valid_alias(alias)?;
     let stream = matches!(master, Some((_, true)));
-    let mut args = super::discovery::options(home, alias)?;
+    let mut args = Vec::new();
+    if let Some(u) = user {
+        super::discovery::validate(alias, Some(u), None)?;
+        args.extend(["-o".into(), format!("User={u}").into()]);
+    }
+    args.extend(super::discovery::options(home, alias)?);
     args.extend(ssh_args(master));
     args.extend(["--".into(), alias.into(), remote_command(stream).into()]);
     Ok(args)
@@ -725,6 +741,86 @@ fn greet(line: &[u8]) -> Result<(u32, String, bool), String> {
         _ => Err("the relay did not start with a valid hello".into()),
     }
 }
+fn apply_pushed_rows(
+    s: &mut Sessions,
+    alias: &str,
+    mut rows: Vec<Session>,
+    ssh_login: bool,
+) -> (bool, Option<(PathBuf, super::routes::RouteStore)>) {
+    let pushed: BTreeSet<String> = rows
+        .iter()
+        .flat_map(|r| r.pending.iter().map(|d| d.id.clone()))
+        .collect();
+    let mut unseen_pending = BTreeSet::new();
+    if let Some(unseen) = s.remote.unseen_starts.get_mut(alias) {
+        for row in &rows {
+            unseen.remove(&row.id);
+        }
+        unseen_pending.extend(
+            unseen
+                .values()
+                .flat_map(|r| r.pending.iter().map(|d| d.id.clone())),
+        );
+        rows.extend(unseen.values().cloned());
+    }
+    let answered = s.remote.answered.entry(alias.into()).or_default();
+    answered.retain(|id, mark| {
+        if unseen_pending.contains(id) && !pushed.contains(id) {
+            return true;
+        }
+        let keep = pushed.contains(id) && *mark != Mark::Seen;
+        if *mark == Mark::Sent {
+            *mark = Mark::Seen;
+        }
+        keep
+    });
+    for row in &mut rows {
+        row.pending.retain(|d| !answered.contains_key(&d.id));
+    }
+    let now_ms = crate::queue::now_ms();
+    // Carbon S1.1: drop any pushed row whose id is already actively owned by another peer.
+    rows.retain(|row| {
+        !s.remote
+            .routes
+            .machine_for(&row.id)
+            .is_some_and(|owner| owner != alias)
+            && !s
+                .remote
+                .cache
+                .iter()
+                .any(|(other, list)| other != alias && list.iter().any(|r| r.id == row.id))
+    });
+    let mut routes_changed = false;
+    for row in &rows {
+        if !s.is_local(&row.id)
+            && s.remote
+                .routes
+                .record(&row.id, alias, None, Some(row.project.clone()), now_ms)
+        {
+            routes_changed = true;
+        }
+    }
+    let routes_to_save = routes_changed.then(|| (s.remote_home(), s.remote.routes.clone()));
+    let rows_changed = match s.remote.cache.get(alias) {
+        Some(prev) => serde_json::to_vec(prev).ok() != serde_json::to_vec(&rows).ok(),
+        None => true,
+    };
+    s.remote.cache.insert(alias.into(), rows);
+    let mut error_changed = false;
+    if let Some(channel) = s.remote.channels.get_mut(alias)
+        && channel.state == ChannelState::Up
+    {
+        let next_error = ssh_login.then(|| ssh_login_note(alias));
+        error_changed = channel.error != next_error;
+        channel.error = next_error;
+    }
+    let wake = rows_changed || error_changed;
+    if wake {
+        s.changed();
+    }
+    (wake, routes_to_save)
+}
+
 // A malformed, unknown or repeated-hello line is dropped; a sessions line replaces this alias' rows.
 fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8]) {
     let Ok(Line::Sessions {
@@ -734,89 +830,27 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
     else {
         return;
     };
-    let mut rows = clean(alias, sessions);
+    let home = {
+        let Ok(s) = registry.lock() else {
+            return;
+        };
+        if stopping.stopped() {
+            return;
+        }
+        s.remote_home()
+    };
+    let listed_on_disk = super::is_listed_on_disk(&home, alias);
+    let rows = clean(alias, sessions);
     let mut wake = false;
     let mut routes_to_save = None;
     if let Ok(mut s) = registry.lock()
         && !stopping.stopped()
     {
-        // A push read before the remote applied an answer must not offer that item again; once a push no longer
-        // holds it, the remote is done with it and the mark goes.
-        let pushed: BTreeSet<String> = rows
-            .iter()
-            .flat_map(|r| r.pending.iter().map(|d| d.id.clone()))
-            .collect();
-        let mut unseen_pending = BTreeSet::new();
-        if let Some(unseen) = s.remote.unseen_starts.get_mut(alias) {
-            for row in &rows {
-                unseen.remove(&row.id);
-            }
-            unseen_pending.extend(
-                unseen
-                    .values()
-                    .flat_map(|r| r.pending.iter().map(|d| d.id.clone())),
-            );
-            rows.extend(unseen.values().cloned());
+        // Only listed/linked machines may own pushed session rows or sticky routes.
+        if !listed_on_disk && !s.remote_aliases(Vec::new()).iter().any(|a| a == alias) {
+            return;
         }
-        let answered = s.remote.answered.entry(alias.into()).or_default();
-        answered.retain(|id, mark| {
-            // A retained start is older data: only a real push can advance or retire its answer mark.
-            if unseen_pending.contains(id) && !pushed.contains(id) {
-                return true;
-            }
-            let keep = pushed.contains(id) && *mark != Mark::Seen;
-            if *mark == Mark::Sent {
-                *mark = Mark::Seen;
-            }
-            keep
-        });
-        for row in &mut rows {
-            row.pending.retain(|d| !answered.contains_key(&d.id));
-        }
-        let now_ms = crate::queue::now_ms();
-        // Carbon S1.1: drop any pushed row whose id is already actively owned by another peer.
-        rows.retain(|row| {
-            !s.remote
-                .routes
-                .machine_for(&row.id)
-                .is_some_and(|owner| owner != alias)
-                && !s
-                    .remote
-                    .cache
-                    .iter()
-                    .any(|(other, list)| other != alias && list.iter().any(|r| r.id == row.id))
-        });
-        let mut routes_changed = false;
-        for row in &rows {
-            if !s.is_local(&row.id)
-                && s.remote
-                    .routes
-                    .record(&row.id, alias, None, Some(row.project.clone()), now_ms)
-            {
-                routes_changed = true;
-            }
-        }
-        if routes_changed {
-            routes_to_save = Some((s.remote_home(), s.remote.routes.clone()));
-        }
-        let rows_changed = match s.remote.cache.get(alias) {
-            Some(prev) => serde_json::to_vec(prev).ok() != serde_json::to_vec(&rows).ok(),
-            None => true,
-        };
-        s.remote.cache.insert(alias.into(), rows);
-        // The flag only chooses this side's own sentence; no text of the relay's is shown.
-        let mut error_changed = false;
-        if let Some(channel) = s.remote.channels.get_mut(alias)
-            && channel.state == ChannelState::Up
-        {
-            let next_error = ssh_login.then(|| ssh_login_note(alias));
-            error_changed = channel.error != next_error;
-            channel.error = next_error;
-        }
-        if rows_changed || error_changed {
-            s.changed(); // the window's machine rows
-            wake = true;
-        }
+        (wake, routes_to_save) = apply_pushed_rows(&mut s, alias, rows, ssh_login);
     }
     if let Some((home, store)) = routes_to_save
         && let Err(e) = store.save(&home)
@@ -863,7 +897,6 @@ mod channel_tests;
 mod tests {
     use super::*;
     use std::process::Command;
-
     fn argv_home(name: &str, settings: &str) -> PathBuf {
         let home = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.scratch")
@@ -1036,6 +1069,7 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
         let home = home.canonicalize().unwrap();
+        crate::machines::remember(&home, "box").unwrap();
         crate::http::output_counts(&home)
             .tick_ms
             .store(5000, Ordering::SeqCst);

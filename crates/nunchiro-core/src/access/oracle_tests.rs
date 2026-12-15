@@ -255,6 +255,7 @@ fn oracle_peer_local_only_matches_legacy_remote_from_owner_on_all_variants() {
                 &home.path,
                 "owner-tok",
                 "no-such-peer".into(),
+                None,
                 (**inner).clone(),
                 &stopping,
             );
@@ -266,6 +267,7 @@ fn oracle_peer_local_only_matches_legacy_remote_from_owner_on_all_variants() {
                 &home.path,
                 "owner-tok",
                 "no-such-peer".into(),
+                None,
                 req.clone(),
                 &stopping,
             );
@@ -414,7 +416,9 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
         match classify_server_agent_bypass(&req) {
             Some(ServerAgentBypass::SessionRemote) => {
                 assert_eq!(row.agent_session, AgentAccess::AllowWithCheck);
-                let Request::Machine(crate::api::MachineReq::Remote { machine, request }) = &req
+                let Request::Machine(crate::api::MachineReq::Remote {
+                    machine, request, ..
+                }) = &req
                 else {
                     unreachable!();
                 };
@@ -728,6 +732,7 @@ fn oracle_agent_remote_and_underlock_bypass_routes() {
 
     let remote_req = Request::Machine(crate::api::MachineReq::Remote {
         machine: "peer".into(),
+        user: None,
         request: Box::new(Request::Session(crate::api::SessionReq::List)),
     });
     assert!(matches!(
@@ -1297,6 +1302,7 @@ fn oracle_all_eight_nested_box_request_envelopes() {
     assert_eq!(
         access_row(&Request::Machine(crate::api::MachineReq::Remote {
             machine: "peer".into(),
+            user: None,
             request: Box::new(Request::Session(crate::api::SessionReq::List)),
         }))
         .nested_check,

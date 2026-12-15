@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LinkView, MachinePolicyView } from '../../api';
 import { Icon } from '../../icons/Icon';
-import { accessLabel, isTailscaleHost, isTailscaleTransport, type FleetMachine } from '../../machines/fleet';
+import { accessLabel, isTailscaleMachine, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
 import { PLAIN } from '../../plainText';
 import { StrokeIcon } from '../shell/NavIcon';
@@ -178,7 +178,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
   const heavyAuto = Math.max(1, Math.floor(cores / 5));
   const mine = m.local ? links : links.filter((l) => l.alias === m.alias || l.to === m.alias || l.from === m.alias);
   const peerLink = !m.local ? links.find((l) => (l.alias === m.alias || l.to === m.alias) && l.editable !== false) : undefined;
-  const isTs = !m.local && (isTailscaleTransport(peerLink?.transport) || isTailscaleTransport(row?.transport) || isTailscaleHost(row?.host) || isTailscaleHost(row?.saved?.host) || isTailscaleHost(m.alias));
+  const isTs = !m.local && isTailscaleMachine({ linkTransport: peerLink?.transport, transport: row?.transport, host: row?.host, savedHost: row?.saved?.host, alias: m.alias });
   const rules = m.policy?.when ?? DEFAULT_WHEN;
   const inFolders = projects.filter((p) => m.projects[p]).length;
   const connState = row?.channel?.state ?? m.channel?.state ?? (m.online ? 'up' : 'down');
@@ -191,7 +191,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
         <StrokeIcon name="server" />
         <h3>{m.name}</h3>
         {m.local
-          ? <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>
+          ? (m.name !== t('machinesAccess.thisMac') && <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>)
           : <span className="mach-quiet mono">{m.alias}</span>}
         <span className="mach-quiet"><StateDot state={dotOf(m)} /> {stateWord(t, m)}</span>
         {!m.local && m.online && m.channel?.latency_ms != null && <span className={`mach-quiet mono${m.channel.latency_ms > 500 ? ' warn' : ''}`}>{t('machines.v25.ms', { ms: m.channel.latency_ms })}</span>}

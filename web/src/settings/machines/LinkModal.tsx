@@ -8,7 +8,7 @@ import { accessLabel, isTailscaleTransport, type FleetMachine } from '../../mach
 import { PLAIN } from '../../plainText';
 import { basename } from '../../tree';
 import { StrokeIcon } from '../shell/NavIcon';
-import type { Alias, T } from './MachineRow';
+import { FixCommand, isHostKeyChanged, isHostKeyUnknown, sshPlain, SshError, type Alias, type T } from './MachineRow';
 import { machineCall, policyCall, remoteCall } from '../../machines/wire';
 
 const LEVELS: LinkAccess[] = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
@@ -46,11 +46,13 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
   const orig = edit ? (edit.link?.access ?? edit.machine.access ?? 'approval-required') : null;
   const [access, setAccess] = useState<LinkAccess>(orig ?? 'approval-required');
   const [check, setCheck] = useState<Check>(null);
+  const [checkSeq, setCheckSeq] = useState(0);
   const [waited, setWaited] = useState(false);
   const [unlink, setUnlink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  const prevProbe = useRef<{ target?: string; user?: string; seq: number }>({ seq: 0 });
   const needle = filter.trim().toLowerCase();
   const filteredCands = needle
     ? cands.filter((c) => `${c.name} ${c.host ?? ''} ${c.tailscale_ip ?? ''}`.toLowerCase().includes(needle))
@@ -66,36 +68,44 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
       ? { alias: cand.name, host: cand.host, user: user.trim() || undefined, port: undefined as number | undefined }
       : null;
   const probeTarget = cand?.source === 'tailscale' ? (target?.host || target?.alias) : target?.alias;
+  const probeUser = cand?.source === 'tailscale' ? target?.user : undefined;
   const name = edit ? edit.machine.name : cand ? cand.name : '…';
   const fullLocked = !allowFull;
-  // The check: Health and FolderProbe through the core's remote wrapper; it saves nothing.
+  // The check: Health and FolderProbe through the core's remote wrapper; it saves nothing and creates no channel/routes.
   useEffect(() => {
     setCheck(null);
     setWaited(false);
     if (!target || !probeTarget || remote || edit) return;
     let live = true;
-    const wait = setTimeout(() => live && setWaited(true), 5000);
-    void (async () => {
+    const prev = prevProbe.current;
+    const debounceMs = prev.target === probeTarget && prev.seq === checkSeq && prev.user !== probeUser ? 400 : 0;
+    prevProbe.current = { target: probeTarget, user: probeUser, seq: checkSeq };
+    let wait: ReturnType<typeof setTimeout> | null = null;
+    const run = async () => {
+      wait = setTimeout(() => live && setWaited(true), 5000);
       const got: NonNullable<Check> = { found: {} };
       try {
-        const h = (await remoteCall(core, probeTarget, 'health')) as { health: HealthSnapshot };
+        const h = (await remoteCall(core, probeTarget, 'health', {}, probeUser)) as { health: HealthSnapshot };
         got.health = h.health;
         const f = (await machineCall(core, 'project_folders')) as { origins?: Record<string, string> };
         const origins = Object.entries(f.origins ?? {}).filter(([p]) => projects.includes(p));
         if (origins.length) {
-          const r = (await remoteCall(core, probeTarget, 'folder_probe', { repos: [...new Set(origins.map(([, o]) => o))], hints: [] })) as { probe: FolderProbeResult };
+          const r = (await remoteCall(core, probeTarget, 'folder_probe', { repos: [...new Set(origins.map(([, o]) => o))], hints: [] }, probeUser)) as { probe: FolderProbeResult };
           for (const [p, o] of origins) got.found[p] = r.probe.matches[o] ?? [];
         }
       } catch (e) {
         got.error = rawError(e as Error);
       }
       if (live) setCheck(got);
-    })();
+    };
+    const start = debounceMs > 0 ? setTimeout(() => void run(), debounceMs) : null;
+    if (!start) void run();
     return () => {
       live = false;
-      clearTimeout(wait);
+      if (start) clearTimeout(start);
+      if (wait) clearTimeout(wait);
     };
-  }, [core, probeTarget, remote, edit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [core, probeTarget, probeUser, checkSeq, remote, edit]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => root.current?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled), select, button')?.focus(), []);
   const ready = !!target && (edit ? access !== orig : !!check || waited || (cand?.source === 'tailscale' && user.trim().length > 0));
   const go = async () => {
@@ -240,7 +250,43 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
             {!check ? (
               <p>{t('machineUi.checking', { machine: name })}</p>
             ) : check.error ? (
-              <p>{t('machineUi.checkFailed')}</p>
+              isHostKeyUnknown(check.error) ? (
+                <>
+                  <p>{t('machineUi.checkHostKeyUnknown')}</p>
+                  <FixCommand
+                    t={t}
+                    text={t('machineUi.checkTrustOnce')}
+                    command={
+                      cand?.source === 'tailscale'
+                        ? `ssh ${target.user ? `${target.user}@` : ''}${target.host || target.alias}`
+                        : `ssh ${target.alias}`
+                    }
+                  />
+                  <p>
+                    <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
+                      {t('machineUi.checkAgain')}
+                    </button>
+                  </p>
+                </>
+              ) : isHostKeyChanged(check.error) ? (
+                <>
+                  <p className="mach-help warn" role="alert"><SshError t={t} text={check.error} /></p>
+                  <p>
+                    <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
+                      {t('machineUi.checkAgain')}
+                    </button>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>{sshPlain(t, check.error) ? <SshError t={t} text={check.error} /> : t('machineUi.checkFailed')}</p>
+                  <p>
+                    <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
+                      {t('machineUi.checkAgain')}
+                    </button>
+                  </p>
+                </>
+              )
             ) : (
               <>
                 <p>{t('machineUi.checked', { version: check.health?.machine.nunchiro ?? '—', ram: check.health?.hw.ram_gb ?? '—', cores: check.health?.hw.cores ?? '—' })}</p>

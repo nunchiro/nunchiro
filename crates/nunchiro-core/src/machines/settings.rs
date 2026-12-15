@@ -441,6 +441,7 @@ mod tests {
             .unwrap(),
             Request::Machine(MachineReq::Remote {
                 machine: "mbp".into(),
+                user: None,
                 request: Box::new(Request::AccountList),
             }),
             Request::Machine(MachineReq::MachineSettings {
@@ -454,7 +455,6 @@ mod tests {
             assert!(validate_inner(&req).is_err(), "must refuse {req:?}");
         }
     }
-
     #[test]
     fn unwrap_destination_rechecks_owner_and_allow_list() {
         let dir = std::env::temp_dir().join(format!(
@@ -462,7 +462,6 @@ mod tests {
             crate::store::new_id().unwrap()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-
         // Owner + allow-listed read and write succeed
         assert!(matches!(
             unwrap_destination(
@@ -514,6 +513,7 @@ mod tests {
             }),
             Request::Machine(MachineReq::Remote {
                 machine: "mbp".into(),
+                user: None,
                 request: Box::new(Request::AccountList),
             }),
         ] {

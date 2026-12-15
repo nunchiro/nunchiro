@@ -16772,6 +16772,12 @@
             },
             "request": {
               "$ref": "#/$defs/Request"
+            },
+            "user": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

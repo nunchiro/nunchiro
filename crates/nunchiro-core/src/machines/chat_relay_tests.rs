@@ -182,6 +182,7 @@ fn remote_mutating_start_unknown_ok_reply_maps_to_start_outcome_unknown() {
         &sample_start_request(),
         None,
         Ok(unknown_reply),
+        true,
     )
     .expect_err("finish_dispatch must reject UnknownVariant for mutating Start");
     assert_eq!(

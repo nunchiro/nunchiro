@@ -28,6 +28,9 @@ declare module '../index' {
     'machineUi.lowerRo': true;
     'machineUi.checking': true;
     'machineUi.checkFailed': true;
+    'machineUi.checkHostKeyUnknown': true;
+    'machineUi.checkTrustOnce': true;
+    'machineUi.checkAgain': true;
     'machineUi.checked': true;
     'machineUi.foldersFound': true;
     'machineUi.notFound': true;
@@ -240,6 +243,9 @@ export const en = {
   'machineUi.lowerRo': '{n} sessions keep running on {machine}. You can watch them. You cannot message or stop them from here.',
   'machineUi.checking': 'Checking {machine}…',
   'machineUi.checkFailed': 'The check did not answer. You can still link this machine.',
+  'machineUi.checkHostKeyUnknown': 'This machine’s SSH host key is not trusted yet.',
+  'machineUi.checkTrustOnce': 'Run this once in Terminal to verify and accept the SSH host key, then check again:',
+  'machineUi.checkAgain': 'Check again',
   'machineUi.checked': 'Nunchiro {version} · {ram} GB memory · {cores} cores',
   'machineUi.foldersFound': 'Folders found:',
   'machineUi.notFound': 'none found',
@@ -451,6 +457,9 @@ export const ko = {
   'machineUi.lowerRo': '{machine}에서 세션 {n}개가 계속 실행됩니다. 지켜볼 수는 있지만 여기서 메시지를 보내거나 멈출 수는 없습니다.',
   'machineUi.checking': '{machine} 확인 중…',
   'machineUi.checkFailed': '확인에 응답이 없습니다. 그래도 이 머신을 연결할 수 있습니다.',
+  'machineUi.checkHostKeyUnknown': '이 머신의 SSH 호스트 키가 아직 신뢰되지 않았습니다.',
+  'machineUi.checkTrustOnce': '터미널에서 아래 명령을 한 번 실행해 SSH 호스트 키를 확인하고 수락한 뒤 다시 확인하세요:',
+  'machineUi.checkAgain': '다시 확인',
   'machineUi.checked': 'Nunchiro {version} · 메모리 {ram} GB · 코어 {cores}개',
   'machineUi.foldersFound': '찾은 폴더:',
   'machineUi.notFound': '찾지 못함',
@@ -662,6 +671,9 @@ export const ja = {
   'machineUi.lowerRo': '{machine} で {n} 件のセッションが動き続けます。見ることはできますが、ここからメッセージを送ったり止めたりはできません。',
   'machineUi.checking': '{machine} を確認中…',
   'machineUi.checkFailed': '確認に応答がありません。このマシンはそのままリンクできます。',
+  'machineUi.checkHostKeyUnknown': 'このマシンの SSH ホスト鍵はまだ信頼されていません。',
+  'machineUi.checkTrustOnce': 'ターミナルで次のコマンドを一度実行して SSH ホスト鍵を確認・承認し、もう一度確認してください：',
+  'machineUi.checkAgain': 'もう一度確認',
   'machineUi.checked': 'Nunchiro {version} · メモリ {ram} GB · {cores} コア',
   'machineUi.foldersFound': '見つかったフォルダー：',
   'machineUi.notFound': '見つかりません',
@@ -873,6 +885,9 @@ export const zhHans = {
   'machineUi.lowerRo': '{machine} 上有 {n} 个会话继续运行。你可以查看，但无法从这里发消息或停止它们。',
   'machineUi.checking': '正在检查 {machine}…',
   'machineUi.checkFailed': '检查没有响应。你仍然可以连接这台机器。',
+  'machineUi.checkHostKeyUnknown': '尚未信任这台机器的 SSH 主机密钥。',
+  'machineUi.checkTrustOnce': '在终端中运行一次以下命令以核验并接受 SSH 主机密钥，然后重新检查：',
+  'machineUi.checkAgain': '重新检查',
   'machineUi.checked': 'Nunchiro {version} · 内存 {ram} GB · {cores} 核',
   'machineUi.foldersFound': '找到的文件夹：',
   'machineUi.notFound': '未找到',
@@ -1084,6 +1099,9 @@ export const zhHant = {
   'machineUi.lowerRo': '{machine} 上有 {n} 個工作階段繼續執行。你可以查看，但無法從這裡傳訊息或停止它們。',
   'machineUi.checking': '正在檢查 {machine}…',
   'machineUi.checkFailed': '檢查沒有回應。你仍然可以連結這台機器。',
+  'machineUi.checkHostKeyUnknown': '尚未信任這台機器的 SSH 主機金鑰。',
+  'machineUi.checkTrustOnce': '在終端機中執行一次以下指令以核驗並接受 SSH 主機金鑰，然後重新檢查：',
+  'machineUi.checkAgain': '重新檢查',
   'machineUi.checked': 'Nunchiro {version} · 記憶體 {ram} GB · {cores} 核',
   'machineUi.foldersFound': '找到的資料夾：',
   'machineUi.notFound': '未找到',
@@ -1295,6 +1313,9 @@ export const es = {
   'machineUi.lowerRo': '{n} sesiones siguen en marcha en {machine}. Puedes verlas. No puedes enviarles mensajes ni detenerlas desde aquí.',
   'machineUi.checking': 'Comprobando {machine}…',
   'machineUi.checkFailed': 'La comprobación no respondió. Aún puedes vincular esta máquina.',
+  'machineUi.checkHostKeyUnknown': 'La clave de host SSH de esta máquina aún no es de confianza.',
+  'machineUi.checkTrustOnce': 'Ejecuta esto una vez en Terminal para verificar y aceptar la clave de host SSH y luego comprueba de nuevo:',
+  'machineUi.checkAgain': 'Comprobar de nuevo',
   'machineUi.checked': 'Nunchiro {version} · {ram} GB de memoria · {cores} núcleos',
   'machineUi.foldersFound': 'Carpetas encontradas:',
   'machineUi.notFound': 'ninguna',
@@ -1506,6 +1527,9 @@ export const fr = {
   'machineUi.lowerRo': '{n} sessions continuent sur {machine}. Vous pouvez les suivre. Vous ne pouvez ni leur écrire ni les arrêter d’ici.',
   'machineUi.checking': 'Vérification de {machine}…',
   'machineUi.checkFailed': 'La vérification n’a pas répondu. Vous pouvez quand même lier cette machine.',
+  'machineUi.checkHostKeyUnknown': 'La clé d’hôte SSH de cette machine n’est pas encore approuvée.',
+  'machineUi.checkTrustOnce': 'Exécutez cette commande une fois dans Terminal pour vérifier et accepter la clé d’hôte SSH, puis vérifiez à nouveau :',
+  'machineUi.checkAgain': 'Vérifier à nouveau',
   'machineUi.checked': 'Nunchiro {version} · {ram} Go de mémoire · {cores} cœurs',
   'machineUi.foldersFound': 'Dossiers trouvés :',
   'machineUi.notFound': 'aucun',
@@ -1717,6 +1741,9 @@ export const pt = {
   'machineUi.lowerRo': '{n} sessões continuam em execução em {machine}. Você pode acompanhá-las. Não pode enviar mensagens nem pará-las daqui.',
   'machineUi.checking': 'Verificando {machine}…',
   'machineUi.checkFailed': 'A verificação não respondeu. Você ainda pode vincular esta máquina.',
+  'machineUi.checkHostKeyUnknown': 'A chave de host SSH desta máquina ainda não é confiável.',
+  'machineUi.checkTrustOnce': 'Execute isto uma vez no Terminal para verificar e aceitar a chave de host SSH e depois verifique de novo:',
+  'machineUi.checkAgain': 'Verificar de novo',
   'machineUi.checked': 'Nunchiro {version} · {ram} GB de memória · {cores} núcleos',
   'machineUi.foldersFound': 'Pastas encontradas:',
   'machineUi.notFound': 'nenhuma',

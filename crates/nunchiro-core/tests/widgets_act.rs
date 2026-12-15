@@ -476,6 +476,7 @@ fn widgets_act_session_token_refused() {
     let e = core
         .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "m".into(),
+            user: None,
             request: Box::new(Request::Widget(WidgetReq::WidgetAct {
                 name: "pick".into(),
                 session: Some(target.id.clone()),

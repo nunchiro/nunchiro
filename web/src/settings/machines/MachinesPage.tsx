@@ -69,6 +69,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     const details = core.request({ op: 'machine_details' }).then((raw) => {
       if (!alive.current) return;
       setRows((raw as { machines: Machine[] }).machines);
+      void machineCall(core, 'links').then((r) => alive.current && setLinks((r as { links?: LinkView[] }).links ?? []), () => {});
     }, (e: Error) => alive.current && !quiet && fail(e));
     const fleetRead = readFleet().catch((e: Error) => alive.current && !quiet && fail(e));
     return Promise.all([details, fleetRead]);

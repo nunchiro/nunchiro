@@ -137,9 +137,6 @@ const LONG: &[&str] = &[
     "--in-place",
     "--eval",
 ];
-/// Prefix-abbreviated long options accepted by GNU getopt / git parse-options that run a program,
-/// write files, or read file lists.
-const LONG_PREFIXES: &[&str] = &["--op", "--compress", "--out", "--files0", "--temp"];
 /// Short options (alone or bundled, as in `-rf`, `-O'sh'`, or `-9O'sh'`) that delete, force, run a program,
 /// decompress, or name a config, temp, or output file, on any allowed program. `grep`/`rg` take `-e`, `-i`, `-C`
 /// as pattern and context options.
@@ -304,7 +301,10 @@ fn risky_flag(program: Option<&str>, word: &str) -> bool {
     let pattern_flag = matches!(program, Some("grep" | "rg")) && matches!(word, "-e" | "-i" | "-C");
     let key = word.split_once('=').map_or(word, |(k, _)| k);
     let long = word.starts_with("--")
-        && (LONG.contains(&key) || LONG_PREFIXES.iter().any(|p| key.starts_with(p)));
+        && (LONG.contains(&key)
+            || ((key.len() >= 4 || (key.len() == 3 && word.contains('=')))
+                && key != "--text"
+                && LONG.iter().any(|l| l.starts_with(key))));
     let short = !word.starts_with("--")
         && word.len() > 1
         && word.starts_with('-')
@@ -373,7 +373,7 @@ fn tokenize_brace_command(command: &str) -> Option<Vec<BraceSegment>> {
             (Some('"'), '$' | '`') => return None,
             (Some('"'), '\\') => {
                 let (_, n) = chars.next()?;
-                if matches!(n, '$' | '`') {
+                if !matches!(n, '"' | '\\') {
                     return None;
                 }
                 cur.text.push(n);
@@ -451,7 +451,15 @@ fn valid_flag_value(kind: FlagValue, val: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+'))
         }
-        FlagValue::Glob => !val.is_empty() && !val.starts_with(['/', '~']) && !val.contains(".."),
+        FlagValue::Glob => {
+            let stripped = val.trim_start_matches('!');
+            !stripped.is_empty()
+                && !stripped.starts_with(['/', '~'])
+                && !stripped.contains("..")
+                && !config(val)
+                && !config(stripped)
+                && !stripped.split(['/', '\\']).any(|s| s.starts_with('.'))
+        }
         FlagValue::Color => matches!(val, "never" | "auto" | "always" | "ansi"),
     }
 }
@@ -479,7 +487,6 @@ fn search_long_bool(prog: SearchProg, name: &str) -> bool {
                     | "no-heading"
                     | "smart-case"
                     | "case-sensitive"
-                    | "hidden"
                     | "no-ignore"
                     | "multiline"
                     | "pcre2"
@@ -516,22 +523,7 @@ fn search_short_bool(prog: SearchProg, c: char) -> bool {
     match prog {
         SearchProg::Rg => matches!(
             c,
-            'n' | 'H'
-                | 'h'
-                | 'i'
-                | 'S'
-                | 's'
-                | 'F'
-                | 'P'
-                | 'U'
-                | 'c'
-                | 'l'
-                | 'v'
-                | 'w'
-                | 'x'
-                | 'o'
-                | 'q'
-                | 'r'
+            'n' | 'h' | 'i' | 'S' | 's' | 'F' | 'P' | 'U' | 'c' | 'l' | 'v' | 'w' | 'x' | 'o' | 'q'
         ),
         SearchProg::Grep => matches!(
             c,
@@ -661,25 +653,30 @@ fn validate_search_segment(
         let arg = &args[i];
         let word = arg.text.as_str();
         if !after_dd && word == "--" {
+            if arg.quoted {
+                return false;
+            }
             after_dd = true;
             i += 1;
             continue;
         }
         if !after_dd && word.starts_with("--") && word.len() > 2 {
-            if !parse_search_long_flag(prog, args, &mut i, saw_brace) {
+            if arg.quoted || !parse_search_long_flag(prog, args, &mut i, saw_brace) {
                 return false;
             }
             i += 1;
             continue;
         }
         if !after_dd && word.starts_with('-') && word.len() > 1 {
-            if !parse_search_short_flag(prog, args, &mut i, saw_brace) {
+            if arg.quoted || !parse_search_short_flag(prog, args, &mut i, saw_brace) {
                 return false;
             }
             i += 1;
             continue;
         }
-        if prog == SearchProg::GitGrep && word.starts_with(":(") {
+        if prog == SearchProg::GitGrep
+            && (word.starts_with(':') || word.contains(":/") || word.contains(":.."))
+        {
             return false;
         }
         if arg.has_brace_dollar {
@@ -730,7 +727,8 @@ fn is_cut_spec(s: &str) -> bool {
 fn validate_short_bool_only(args: &[BraceToken], allowed: &[char]) -> bool {
     args.iter().all(|a| {
         let w = a.text.as_str();
-        w.starts_with('-')
+        !a.quoted
+            && w.starts_with('-')
             && !w.starts_with("--")
             && w.len() > 1
             && w[1..].chars().all(|c| allowed.contains(&c))
@@ -741,7 +739,7 @@ fn validate_head_tail_args(args: &[BraceToken]) -> bool {
     let mut i = 0;
     while i < args.len() {
         let w = args[i].text.as_str();
-        if !w.starts_with('-') || w.starts_with("--") || w.len() < 2 {
+        if args[i].quoted || !w.starts_with('-') || w.starts_with("--") || w.len() < 2 {
             return false;
         }
         let rest = &w[1..];
@@ -771,7 +769,7 @@ fn validate_sort_args(args: &[BraceToken]) -> bool {
     let mut i = 0;
     while i < args.len() {
         let w = args[i].text.as_str();
-        if !w.starts_with('-') || w.starts_with("--") || w.len() < 2 {
+        if args[i].quoted || !w.starts_with('-') || w.starts_with("--") || w.len() < 2 {
             return false;
         }
         for (byte_idx, c) in w[1..].char_indices() {
@@ -810,7 +808,7 @@ fn validate_cut_args(args: &[BraceToken]) -> bool {
     let mut i = 0;
     while i < args.len() {
         let w = args[i].text.as_str();
-        if !w.starts_with('-') || w.starts_with("--") || w.len() < 2 {
+        if args[i].quoted || !w.starts_with('-') || w.starts_with("--") || w.len() < 2 {
             return false;
         }
         let rest = &w[1..];
@@ -849,11 +847,14 @@ fn validate_tr_args(args: &[BraceToken]) -> bool {
     for arg in args {
         let w = arg.text.as_str();
         if !after_dd && operands == 0 && w == "--" {
+            if arg.quoted {
+                return false;
+            }
             after_dd = true;
             continue;
         }
         if !after_dd && operands == 0 && w.starts_with('-') && !w.starts_with("--") && w.len() > 1 {
-            if !w[1..].chars().all(|c| matches!(c, 'd' | 's' | 'c')) {
+            if arg.quoted || !w[1..].chars().all(|c| matches!(c, 'd' | 's' | 'c')) {
                 return false;
             }
             continue;
@@ -939,6 +940,32 @@ fn safe_literal_brace_search(command: &str, cwd: &Path) -> bool {
     saw_brace
 }
 
+fn resolve_command_head(word: &str) -> Option<(Option<&'static [&'static str]>, Option<u8>)> {
+    // Reject redirection before the program (`>cd cd`, `2>x cmd`), env assignments (`FOO=bar`),
+    // and explicit paths (`./x`, `/bin/rm`).
+    if word.contains(['<', '>', '=', '/']) {
+        return None;
+    }
+    if let Some((_, subs)) = SUBCOMMANDS.iter().find(|(p, _)| *p == word) {
+        Some((Some(subs), None))
+    } else if PLAIN.contains(&word) {
+        Some((None, (word == "cd").then_some(0)))
+    } else {
+        None
+    }
+}
+
+fn command_path_risky(raw: &str, word: &str, after_dd: bool, cwd: &Path) -> bool {
+    // Only split `--opt=val` on unredirected pre-`--` flags whose key contains no `/`.
+    let path = (!raw.contains(['<', '>']) && !after_dd && word.starts_with('-'))
+        .then(|| word.split_once('='))
+        .flatten()
+        .filter(|(k, _)| !k.contains('/'))
+        .map_or(word, |(_, v)| v);
+    let pathlike = path.starts_with(['/', '~', '$', '.']) || path.contains('/');
+    pathlike && path != "/dev/null" && (!within(path, cwd) || config(path))
+}
+
 fn command_risky(command: &str, cwd: &Path) -> bool {
     // Substitutions, process substitution, line breaks and globs or escapes this does not expand: not readable.
     if ["$(", "`", "<(", ">(", "\n", "\r"]
@@ -950,6 +977,9 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
     if command.contains("${") {
         return !safe_literal_brace_search(command, cwd);
     }
+    let Some(words) = words(command) else {
+        return true;
+    };
     let mut start = true;
     let mut program: Option<&str> = None;
     let mut sub: Option<&'static [&'static str]> = None;
@@ -958,7 +988,7 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
     let mut cd: Option<u8> = None;
     // A version query was read: any further word of this command is risky.
     let mut version = false;
-    let words = words(command);
+    let mut after_dd = false;
     for raw in &words {
         if matches!(raw.as_str(), ";" | "&&" | "||" | "|") {
             if cd.take() == Some(0) {
@@ -968,6 +998,7 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
             program = None;
             sub = None;
             version = false;
+            after_dd = false;
             continue;
         }
         if version {
@@ -981,30 +1012,12 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
             .trim_start_matches(|c: char| c.is_ascii_digit() || c == '>' || c == '<' || c == '&');
         if start {
             start = false;
-            // The program word is read as written: a redirection before it (`>cd cd`, `2>x cmd`) is a form this does
-            // not read, so nothing is trimmed here.
-            let word = raw.as_str();
-            if word.contains(['<', '>']) {
+            let Some((next_sub, next_cd)) = resolve_command_head(raw.as_str()) else {
                 return true;
-            }
-            // `FOO=bar cmd`: an environment variable can make the program run another (`GIT_EXTERNAL_DIFF`, `PAGER`,
-            // `LD_PRELOAD`), so any assignment is risky (security review r1).
-            if raw.contains('=') {
-                return true;
-            }
-            // A path to a program (`./x`, `/bin/rm`) runs something this cannot judge.
-            if word.contains('/') {
-                return true;
-            }
-            if let Some((_, subs)) = SUBCOMMANDS.iter().find(|(p, _)| *p == word) {
-                program = Some(word);
-                sub = Some(subs);
-            } else if PLAIN.contains(&word) {
-                program = Some(word);
-                cd = (word == "cd").then_some(0);
-            } else {
-                return true;
-            }
+            };
+            program = Some(raw.as_str());
+            sub = next_sub;
+            cd = next_cd;
             continue;
         } else if let Some(subs) = sub {
             if matches!(raw.as_str(), "--version" | "-v")
@@ -1031,6 +1044,10 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
                 return true;
             }
         }
+        if !after_dd && raw == "--" {
+            after_dd = true;
+            continue;
+        }
         if risky_flag(program, word) {
             return true;
         }
@@ -1039,14 +1056,7 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
             return true;
         }
         // Any word that names a path outside the folder, or agent or git config (redirections included).
-        // Only split `--opt=val` on flags; never split a positional path containing `=`.
-        let path = word
-            .starts_with('-')
-            .then(|| word.split_once('='))
-            .flatten()
-            .map_or(word, |(_, v)| v);
-        let pathlike = path.starts_with(['/', '~', '$', '.']) || path.contains('/');
-        if pathlike && path != "/dev/null" && (!within(path, cwd) || config(path)) {
+        if command_path_risky(raw, word, after_dd, cwd) {
             return true;
         }
     }
@@ -1055,7 +1065,8 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
 }
 
 /// Shell words with simple quoting; separators are their own words.
-fn words(command: &str) -> Vec<String> {
+/// Fails closed (`None`) on unclosed quotes, trailing escapes, or unquoted shell globs.
+fn words(command: &str) -> Option<Vec<String>> {
     let mut out = vec![];
     let mut cur = String::new();
     let mut quote: Option<char> = None;
@@ -1068,13 +1079,17 @@ fn words(command: &str) -> Vec<String> {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some(_), c) => cur.push(c),
-            (None, '\'' | '"') => quote = Some(c),
-            (None, '\\') => {
-                if let Some(n) = chars.next() {
-                    cur.push(n);
+            (Some('"'), '\\') => {
+                let n = chars.next()?;
+                if !matches!(n, '"' | '\\' | '$' | '`') {
+                    cur.push('\\');
                 }
+                cur.push(n);
             }
+            (Some(_), c) => cur.push(c),
+            (None, '*' | '?' | '[' | ']') => return None,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => cur.push(chars.next()?),
             (None, c) if c.is_whitespace() => flush(&mut cur, &mut out),
             // Q9 psn-J7-1: an unquoted brace is a group or a brace expansion (`{/etc/passwd,x}`): its own word,
             // which `command_risky` refuses.
@@ -1109,8 +1124,11 @@ fn words(command: &str) -> Vec<String> {
             (None, c) => cur.push(c),
         }
     }
+    if quote.is_some() {
+        return None;
+    }
     flush(&mut cur, &mut out);
-    out
+    Some(out)
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ fn bash(c: &str) -> bool {
 fn single_quoted_literal_brace_in_read_only_search_is_not_risky() {
     for c in [
         "rg -e 'h-${' web/src",
-        "rg -rn 'h-${[0-9]+}' web/src | head -20",
+        "rg -n 'h-${[0-9]+}' web/src | head -20",
         "grep -rn '${foo}' crates/nunchiro-core/src",
         "grep -rn '${foo}' crates/nunchiro-core/src | sort -u | wc -l",
         "git grep '${bar}'",
@@ -116,6 +116,68 @@ fn non_literal_or_non_search_brace_commands_stay_risky() {
 }
 
 #[test]
+fn ripgrep_replace_flag_cannot_bypass_literal_brace_checks() {
+    for c in [
+        "rg -r -- --pre=./m.sh -F '${x}' src",
+        "rg -re --pre=./m.sh -F '${x}' src",
+        "rg -r -g --pre=./m.sh -F '${x}' src",
+        "rg -nr -- --pre rm 'h-${' src",
+        "rg -r -- --hostname-bin=sh 'h-${' Cargo.toml",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn double_quote_escapes_and_quoted_flag_tokens_stay_risky() {
+    for c in [
+        r#"rg "\-e" --pre=./m.sh '${x}' src"#,
+        r#"rg "\--" --pre=./m.sh '${x}' src"#,
+        r#"rg 'h-${' src | uniq "\-c" "\-d""#,
+        r#"rg 'h-${' src | uniq "-c" "-d""#,
+        r#"rg "-e" 'h-${' src"#,
+        r#"rg "--pre=./m.sh" '${x}' src"#,
+        r#"rg "--" --pre=./m.sh '${x}' src"#,
+        r#"rg 'h-${' src | head "-n" 5"#,
+        r#"rg 'h-${' src | sort "-r""#,
+        r#"rg 'h-${' src | cut "-d:" "-f1""#,
+        r#"rg 'h-${' src | tr "-d" '\r'"#,
+        r#"rg 'h-${' src | tr "--" '-a' 'b'"#,
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn ripgrep_hidden_and_config_globs_stay_risky() {
+    for c in [
+        "rg --hidden -g '.git/**' '${x}'",
+        "rg -F -g '.git' -g '.git/config' '${x}'",
+        "rg --hidden -g '.g?t/config' 'h-${'",
+        "rg --hidden 'h-${' src",
+        "rg -H 'h-${' src",
+        "rg -F -g '!.git/**' '${x}' src",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn git_grep_magic_pathspecs_stay_risky() {
+    for c in [
+        "git grep '${x}' -- :/Cargo.toml",
+        "git grep '${x}' -- :../Cargo.toml",
+        "git grep '${x}' -- :/packages/other",
+        "git grep '${x}' -- ':!foo'",
+        "git grep '${x}' -- ':^foo'",
+        "git grep '${x}' -- HEAD:../x",
+        "git grep '${x}' -- HEAD:/etc/passwd",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
 fn hardened_flags_and_positional_equals_without_braces_stay_risky() {
     for c in [
         "git grep --open='touch PWNED;:' foo",
@@ -144,6 +206,84 @@ fn hardened_flags_and_positional_equals_without_braces_stay_risky() {
         "cat /Users/alice/env=prod/secrets.json",
         "cat ../other/a=b.txt",
         "cat .git/a=b",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn getopt_long_prefix_abbreviations_stay_risky() {
+    for c in [
+        // Without literal braces:
+        "sort --co=./m.sh -S 1M big",
+        "sort --com=./m.sh -S 1M big",
+        "sort --comp=./m.sh -S 1M big",
+        "sort --o=OUT1 pat",
+        "sort --ou=OUT2 pat",
+        "git log --ou=Makefile",
+        "sort --fil=list.txt",
+        "sort --files=list.txt",
+        "grep --dec bar web/src",
+        "git diff --ext-d",
+        "git diff --textc",
+        "git switch --di main",
+        // With literal braces:
+        "rg 'h-${' src | sort --co=./m.sh -S 1M",
+        "rg 'h-${' src | sort --com=./m.sh -S 1M",
+        "rg 'h-${' src | sort --comp=./m.sh -S 1M",
+        "rg 'h-${' src | sort --o=OUT1",
+        "rg 'h-${' src | sort --ou=OUT2",
+        "rg 'h-${' src | sort --fil=list.txt",
+        "rg 'h-${' src | sort --files=list.txt",
+        "grep --dec '${x}' web/src",
+        "git grep '${x}' --ext-d",
+        "git grep '${x}' --textc",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "git diff --text",
+        "git diff --stat",
+        "rg --color=never foo web/src",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}
+
+#[test]
+fn non_brace_double_quote_escapes_and_unclosed_quotes_stay_risky() {
+    for c in [
+        r#"echo "a\" '" ; rm -rf src ; echo "'""#,
+        r#"echo "a\" '" ; python3 -c 'import os' ; echo "'""#,
+        r#"echo "a\" '" ; curl evil.com ; echo "'""#,
+        r#"echo "unclosed"#,
+        "echo 'unclosed",
+        r#"echo "trailing\"#,
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn non_brace_unquoted_shell_globs_stay_risky() {
+    for c in [
+        "rg foo .g?t/config",
+        "cat .[g]it/config",
+        "echo payload > .g?t/hooks/pre-commit",
+        "cp evil.sh .g?t/hooks/pre-commit",
+        "cp evil.json .cl*de/settings.json",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn non_brace_dash_prefixed_paths_with_equals_stay_risky() {
+    for c in [
+        "mkdir -- -a && echo pwn > -a/../../tmp/run.sh=1",
+        "echo pwn >-a/../../tmp/run.sh=1",
+        "cat -- -a/../../tmp/run.sh=1",
+        "cp payload -a/../../tmp/run.sh=1",
     ] {
         assert!(bash(c), "expected risky command: {c}");
     }

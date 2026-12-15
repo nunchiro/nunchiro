@@ -10,15 +10,16 @@ import { StateDot, dotOf } from '../machines/MachinePill';
 import { machineCall } from '../machines/wire';
 import { openSetting } from '../settings/agents/open';
 import type { Worktree } from '../tree';
-import { agentState, noCheckout, type Session } from '../types';
+import { agentState, type Session } from '../types';
 import { childTotal, childrenOnMachine, machineOf } from './marks';
-import type { T } from './state';
+import { plural, type T } from './state';
 
 type Place = { runs_on?: string | null; default_machine?: string | null };
 
 export interface ProjectLocationProps {
   project: string;
   name: string;
+  branch?: string;
   seats: Session[];
   worktrees: Worktree[];
   fleet: Fleet;
@@ -39,14 +40,28 @@ function placeKind(has: FleetMachine[], runsOn: string): 'local' | 'mixed' | 're
 }
 
 function activeCountOn(seats: Session[], machineKey: string, localNames: readonly string[]): number {
-  let own = 0;
-  let extraKids = 0;
+  const byId = new Map(seats.map((s) => [s.id, s]));
+  const rootOf = (s: Session): Session => {
+    let cur = s;
+    for (let n = 0; cur.parent && n < 16; n++) {
+      const p = byId.get(cur.parent);
+      if (!p || p.id === cur.id) break;
+      cur = p;
+    }
+    return cur;
+  };
+  let total = 0;
   for (const s of seats) {
-    if (agentState(s) === 'running' && machineOf(s) === machineKey) own += 1;
-    const bm = childrenOnMachine(s, machineKey, localNames);
-    if (bm !== undefined && !s.parent) extraKids = Math.max(extraKids, bm);
+    const root = rootOf(s);
+    if (root === s) {
+      if (agentState(s) === 'running' && machineOf(s) === machineKey) total += 1;
+      const bm = childrenOnMachine(s, machineKey, localNames);
+      if (bm !== undefined) total += bm;
+    } else if (root.by_machine === undefined && agentState(s) === 'running' && machineOf(s) === machineKey) {
+      total += 1;
+    }
   }
-  return Math.max(own, extraKids);
+  return total;
 }
 
 function StartPickerRows({ project, ordered, pinnedAlias, onPick, t }: { project: string; ordered: FleetMachine[]; pinnedAlias: string | null; onPick: (machine?: string) => void; t: T }) {
@@ -99,13 +114,13 @@ function StartPickerRows({ project, ordered, pinnedAlias, onPick, t }: { project
           </button>
         );
       })}
-      {foldMissing && noFolder.length > 0 && <div className="loc-note">{t('treeView.loc.moreNoFolder', { n: noFolder.length })}</div>}
+      {foldMissing && noFolder.length > 0 && <div className="loc-note">{plural(t, 'treeView.loc.moreNoFolder', noFolder.length)}</div>}
       <div className="loc-note">{t('treeView.loc.leadsHomeNote')}</div>
     </div>
   );
 }
 
-function LocationDialog({ anchor, onClose, project, name, seats, worktrees, fleet, core, t, onNew }: ProjectLocationProps & { anchor: HTMLElement; onClose: (back: boolean) => void }) {
+function LocationDialog({ anchor, onClose, project, name, branch, seats, worktrees, fleet, core, t, onNew }: ProjectLocationProps & { anchor: HTMLElement; onClose: (back: boolean) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState({ left: 0, top: 0 });
   const [place, setPlace] = useState<Place>({});
@@ -148,7 +163,6 @@ function LocationDialog({ anchor, onClose, project, name, seats, worktrees, flee
   const localNames = [localMachine?.name ?? t('tree.thisMac'), 'This Mac', 'this-mac', ''];
   const activeSeats = seats.filter((s) => agentState(s) === 'running').length;
   const liveDescendants = seats.reduce((sum, s) => sum + (!s.parent ? childTotal(s.children) : 0), 0);
-  const hasCheckout = seats.some((s) => !noCheckout(s));
 
   const runsOn = place.runs_on === 'this' || place.runs_on === 'any' ? place.runs_on : place.default_machine || (fleet.runsOn === 'any' ? 'any' : 'this');
   const pinnedAlias = runsOn !== 'this' && runsOn !== 'any' && runsOn !== 'default' ? runsOn : null;
@@ -162,7 +176,7 @@ function LocationDialog({ anchor, onClose, project, name, seats, worktrees, flee
     <div ref={box} className="hpop locpop glass" role="dialog" aria-label={title} data-loc-popover={project} style={{ left: at.left, top: at.top }}>
       <div className="loc-head">
         <span className="loc-title">{name}</span>
-        {hasCheckout && <span className="loc-branch">{t('tree.main')}</span>}
+        {branch && <span className="loc-branch">{branch}</span>}
       </div>
 
       {multi ? (
@@ -186,7 +200,7 @@ function LocationDialog({ anchor, onClose, project, name, seats, worktrees, flee
           <div className="loc-kv">
             <span className="loc-k">{t('treeView.loc.homeRow')}</span>
             <span className="loc-v">
-              {localMachine?.name ?? t('tree.thisMac')} <span className="loc-dim">· {kindText} · {t('treeView.loc.machineCount', { n: withFolder.length })}</span>
+              {localMachine?.name ?? t('tree.thisMac')} <span className="loc-dim">· {kindText} · {plural(t, 'treeView.loc.machineCount', withFolder.length)}</span>
             </span>
           </div>
           <div className="loc-sep" />
@@ -224,7 +238,7 @@ function LocationDialog({ anchor, onClose, project, name, seats, worktrees, flee
                 ))
               : noFolder.length > 0 && (
                   <div className="loc-note" data-nofolder={noFolder.length}>
-                    {t('treeView.loc.moreNoFolder', { n: noFolder.length })}
+                    {plural(t, 'treeView.loc.moreNoFolder', noFolder.length)}
                   </div>
                 )}
           </div>
@@ -258,7 +272,7 @@ function LocationDialog({ anchor, onClose, project, name, seats, worktrees, flee
           </div>
           {(worktrees.length > 0 || activeSeats > 0 || liveDescendants > 0) && (
             <div className="loc-meta">
-              {worktrees.length > 0 && <span>{t('treeView.loc.worktrees', { n: worktrees.length })}</span>}
+              {worktrees.length > 0 && <span>{plural(t, 'treeView.loc.worktrees', worktrees.length)}</span>}
               {(activeSeats > 0 || liveDescendants > 0) && (
                 <span>
                   {liveDescendants > 0 ? t('treeView.loc.sessionsSummary', { n: activeSeats, kids: liveDescendants }) : t('treeView.active', { n: activeSeats })}

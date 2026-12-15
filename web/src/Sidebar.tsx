@@ -721,7 +721,7 @@ export function Tree(p: Props) {
                     {!nobars && <HeadBars sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} dim={!collapsed} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
                     {/* V2.5-15: Open in editor and Set icon, hover buttons like "+" */}
                     {p.core && <ProjectTools core={p.core} project={g.project} name={g.name} onError={setToolError} t={t} />}
-                    <ProjectLocationButton project={g.project} name={g.name} seats={seats} worktrees={g.worktrees} fleet={fleet} core={p.core} t={t} onNew={(machine) => askNew(g.project, undefined, machine)} />
+                    <ProjectLocationButton project={g.project} name={g.name} branch={facts?.get(g.project)?.branch} seats={seats} worktrees={g.worktrees} fleet={fleet} core={p.core} t={t} onNew={(machine) => askNew(g.project, undefined, machine)} />
                     {/* F15: an added project with no session leaves the tree the way it came: its own remove */}
                     {!all.length && tree.added?.includes(g.project) && (
                       <button className="ptool pdrop" aria-label={t('tree.removeAdded', { name: g.name })} title={t('tree.removeAdded', { name: g.name })} onClick={() => void p.projects.edit({ op: 'add', project: g.project, added: false })} />

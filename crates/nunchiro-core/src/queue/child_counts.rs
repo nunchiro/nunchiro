@@ -78,14 +78,20 @@ fn add_to_chain(
     } else {
         parent_idx[start]
     };
-    let mut visited = [usize::MAX; MAX_DEPTH];
-    let mut depth = 0;
+    let mut visited = [usize::MAX; MAX_DEPTH + 1];
+    let mut visited_len = 0;
+    if !include_self {
+        visited[0] = start;
+        visited_len = 1;
+    }
+    let mut steps = 0;
     while let Some(idx) = cur {
-        if depth >= MAX_DEPTH || visited[..depth].contains(&idx) {
+        if steps >= MAX_DEPTH || visited[..visited_len].contains(&idx) {
             break;
         }
-        visited[depth] = idx;
-        depth += 1;
+        visited[visited_len] = idx;
+        visited_len += 1;
+        steps += 1;
         totals[idx].add(delta);
         per_machine[idx]
             .entry(machine.to_string())
@@ -124,7 +130,7 @@ fn resolve_parents(
 
 /// Extracts residual provider-native subagent counts already stored in `s.children`
 /// (either from the local snapshot pass or from a remote peer snapshot) without double-counting
-/// same-machine child rows already present in `sessions`.
+/// child rows already present in `sessions`.
 fn compute_residuals(
     sessions: &[Session],
     parent_idx: &[Option<usize>],
@@ -132,11 +138,8 @@ fn compute_residuals(
 ) -> Vec<ChildCounts> {
     let mut direct_child_reported = vec![ChildCounts::default(); sessions.len()];
     for (i, s) in sessions.iter().enumerate() {
-        if !include_local && s.machine.is_none() {
-            continue;
-        }
         if let Some(p) = parent_idx[i]
-            && sessions[p].machine == s.machine
+            && (sessions[p].machine == s.machine || sessions[p].machine.is_some())
         {
             if let Some(own) = classify_child(s) {
                 direct_child_reported[p].add(own);

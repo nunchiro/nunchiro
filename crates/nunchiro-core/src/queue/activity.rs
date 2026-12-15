@@ -1,7 +1,7 @@
 //! Shown-only live working activity (`attention.activity`) and in-memory subagent tracking.
 use crate::api::AgentKind;
-use crate::chat::kids::{KidState, Kids, fold};
-use crate::queue::Queue;
+use crate::chat::kids::fold;
+use crate::queue::{Queue, child_counts::running_subagents};
 use serde_json::Value;
 use std::sync::atomic::Ordering;
 
@@ -67,9 +67,26 @@ fn strip_ansi_and_controls(raw: &str) -> String {
     out
 }
 
+fn is_secret_key(key: &str) -> bool {
+    let normalized = key.to_ascii_lowercase().replace('-', "_");
+    SECRET_KEYS.iter().any(|s| normalized.contains(s))
+}
+
+fn is_home_or_volume_path(path: &str) -> bool {
+    path.starts_with("/Users/") || path.starts_with("/home/") || path.starts_with("/Volumes/")
+}
+
 fn compact_path(path: &str) -> String {
     let trimmed = path.trim();
     let parts: Vec<&str> = trimmed.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() >= 2 && (parts[0] == "Users" || parts[0] == "home") {
+        let rest = &parts[2..];
+        return match rest.len() {
+            0 => "~".to_string(),
+            1 => format!("~/{}", rest[0]),
+            n => format!("{}/{}", rest[n - 2], rest[n - 1]),
+        };
+    }
     if parts.len() >= 2 {
         format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
     } else if let Some(last) = parts.last() {
@@ -106,13 +123,30 @@ fn redact_token(word: &str) -> String {
     if SECRET_PREFIXES.iter().any(|p| lower.starts_with(p)) && bare.len() >= 8 {
         return "[redacted]".into();
     }
-    if let Some((k, _)) = bare.split_once('=') {
-        let kl = k.to_ascii_lowercase();
-        if SECRET_KEYS.iter().any(|s| kl.contains(s)) {
+    if let Some((k, v)) = bare.split_once('=') {
+        if is_secret_key(k) {
             return format!("{k}=[redacted]");
         }
+        let vb = strip_quotes(v);
+        let vl = vb.to_ascii_lowercase();
+        if SECRET_PREFIXES.iter().any(|p| vl.starts_with(p)) && vb.len() >= 8 {
+            return format!("{k}=[redacted]");
+        }
+        if vb.contains("://") && (vb.contains('?') || vb.contains('@')) {
+            return format!("{k}={}", sanitize_url(vb));
+        }
+        if is_home_or_volume_path(vb) {
+            return format!("{k}={}", compact_path(vb));
+        }
     }
-    if bare.starts_with("/Users/") || bare.starts_with("/home/") || bare.starts_with("/Volumes/") {
+    if !bare.contains("://")
+        && let Some((k, v)) = bare.split_once(':')
+        && !v.is_empty()
+        && is_secret_key(k)
+    {
+        return format!("{k}:[redacted]");
+    }
+    if is_home_or_volume_path(bare) {
         return compact_path(bare);
     }
     word.to_string()
@@ -140,17 +174,34 @@ pub(crate) fn sanitize_text(raw: &str) -> String {
             redact_next = true;
             continue;
         }
-        if let Some(k) = bare.strip_suffix(':') {
-            let kl = k.to_ascii_lowercase();
-            if SECRET_KEYS.iter().any(|s| kl.contains(s)) {
-                out.push(word.to_string());
-                redact_next = true;
-                continue;
-            }
+        if let Some(k) = bare.strip_suffix(':')
+            && is_secret_key(k)
+        {
+            out.push(word.to_string());
+            redact_next = true;
+            continue;
+        }
+        if bare.starts_with('-')
+            && !bare.contains('=')
+            && is_secret_key(bare.trim_start_matches('-'))
+        {
+            out.push(word.to_string());
+            redact_next = true;
+            continue;
         }
         out.push(redact_token(word));
     }
     out.join(" ")
+}
+
+/// Sanitizes, redacts, and truncates an activity string to `ACTIVITY_MAX_CHARS`.
+pub(crate) fn sanitize_and_truncate(raw: &str) -> Option<String> {
+    let clean = sanitize_text(raw);
+    if clean.is_empty() {
+        None
+    } else {
+        Some(truncate_chars(&clean, ACTIVITY_MAX_CHARS))
+    }
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -222,15 +273,6 @@ pub(crate) fn format_tool_activity(payload: &Value) -> Option<String> {
     Some(truncate_chars(&combined, ACTIVITY_MAX_CHARS))
 }
 
-fn count_running_kids(kids: &Kids) -> u32 {
-    kids.kids
-        .iter()
-        .filter(|k| {
-            k.state == KidState::Working || (k.state == KidState::Unknown && k.started_at.is_some())
-        })
-        .count() as u32
-}
-
 impl Queue {
     /// Updates shown-only `attention.activity` from main-session tool/turn hooks (throttled to 1/s).
     pub(super) fn note_live_activity(&mut self, id: &str, event: &str, p: &Value, now: u64) {
@@ -262,8 +304,8 @@ impl Queue {
                     self.revision.fetch_add(1, Ordering::SeqCst);
                 }
             }
-            "PostToolUse" | "ToolResult" | "Stop" | "Interrupted" | "SessionEnd"
-            | "UserPromptSubmit" | "CommandDone"
+            "PostToolUse" | "PostToolUseFailure" | "ToolResult" | "Stop" | "Interrupted"
+            | "SessionEnd" | "UserPromptSubmit" | "CommandDone"
                 if self.live_activity.remove(id).is_some() =>
             {
                 self.revision.fetch_add(1, Ordering::SeqCst);
@@ -306,7 +348,7 @@ impl Queue {
                 let had_kids = self
                     .subagents
                     .remove(id)
-                    .is_some_and(|k| count_running_kids(&k) > 0);
+                    .is_some_and(|k| running_subagents(&k) > 0);
                 if had_hooks || had_kids {
                     self.revision.fetch_add(1, Ordering::SeqCst);
                 }
@@ -319,7 +361,7 @@ impl Queue {
                 let had_kids = self
                     .subagents
                     .remove(id)
-                    .is_some_and(|k| count_running_kids(&k) > 0);
+                    .is_some_and(|k| running_subagents(&k) > 0);
                 if had_hooks || had_kids {
                     self.revision.fetch_add(1, Ordering::SeqCst);
                 }
@@ -336,11 +378,11 @@ impl Queue {
         records: &[Value],
     ) {
         let entry = self.subagents.entry(id.into()).or_default();
-        let before = count_running_kids(entry);
+        let before = running_subagents(entry);
         for record in records {
             fold(kind, record, entry);
         }
-        if count_running_kids(entry) != before {
+        if running_subagents(entry) != before {
             self.revision.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -348,7 +390,7 @@ impl Queue {
     /// Running provider-native subagents known in memory for `id` (hooks + observed transcripts).
     pub(crate) fn running_subagents(&self, id: &str) -> u32 {
         let hooks = self.hook_subagents.get(id).map_or(0, |s| s.len() as u32);
-        let folded = self.subagents.get(id).map_or(0, count_running_kids);
+        let folded = self.subagents.get(id).map_or(0, running_subagents);
         hooks.max(folded)
     }
 }

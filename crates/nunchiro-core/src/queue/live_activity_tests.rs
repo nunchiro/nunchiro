@@ -71,13 +71,30 @@ fn activity_populates_throttles_and_clears_on_post_tool_and_stop() {
         .unwrap();
     assert_eq!(q.attention("s").activity, None);
 
-    // Set again then Stop clears it too.
+    // Set again then PostToolUseFailure clears it too.
     q.observe(
         "s",
         "PreToolUse",
         &json!({ "tool_name": "Grep", "tool_input": { "pattern": "ChildCounts" } }),
         "hook",
         t0 + 2_300,
+    )
+    .unwrap();
+    assert_eq!(
+        q.attention("s").activity.as_deref(),
+        Some("Grep: ChildCounts")
+    );
+    q.observe("s", "PostToolUseFailure", &json!({}), "hook", t0 + 2_350)
+        .unwrap();
+    assert_eq!(q.attention("s").activity, None);
+
+    // Set again then Stop clears it too.
+    q.observe(
+        "s",
+        "PreToolUse",
+        &json!({ "tool_name": "Grep", "tool_input": { "pattern": "ChildCounts" } }),
+        "hook",
+        t0 + 2_375,
     )
     .unwrap();
     assert_eq!(
@@ -122,6 +139,103 @@ fn activity_redacts_secrets_bounds_length_and_omits_none() {
     // Omitted when None on wire.
     let wire = serde_json::to_value(Attention::default()).unwrap();
     assert!(wire.get("activity").is_none());
+}
+
+#[test]
+fn activity_redacts_space_separated_secret_flags_and_hyphenated_keys() {
+    // Space-separated secret flags (--password, --token, -password) redact the following value,
+    // while non-secret short flags like -p (cargo test -p core) stay untouched.
+    let cmd = "cli --password hunter2 --token abc123 -password secret99 --auth-token tok456";
+    let formatted = format_tool_activity(&json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": cmd }
+    }))
+    .unwrap();
+    assert!(
+        !formatted.contains("hunter2"),
+        "leaked password: {formatted}"
+    );
+    assert!(!formatted.contains("abc123"), "leaked token: {formatted}");
+    assert!(
+        !formatted.contains("secret99"),
+        "leaked -password: {formatted}"
+    );
+    assert!(
+        !formatted.contains("tok456"),
+        "leaked --auth-token: {formatted}"
+    );
+    assert!(formatted.contains("--password [redacted]"));
+    assert!(formatted.contains("--token [redacted]"));
+
+    // Hyphenated secret keys in headers and key=value pairs.
+    let header_cmd =
+        r#"curl -H "X-Api-Key: secretkey1" api-key=secretkey2 access-token=secretkey3"#;
+    let header_fmt = format_tool_activity(&json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": header_cmd }
+    }))
+    .unwrap();
+    assert!(
+        !header_fmt.contains("secretkey1"),
+        "leaked X-Api-Key: {header_fmt}"
+    );
+    assert!(
+        !header_fmt.contains("secretkey2"),
+        "leaked api-key: {header_fmt}"
+    );
+    assert!(
+        !header_fmt.contains("secretkey3"),
+        "leaked access-token: {header_fmt}"
+    );
+    assert!(header_fmt.contains("api-key=[redacted]"));
+    assert!(header_fmt.contains("access-token=[redacted]"));
+}
+
+#[test]
+fn activity_strips_home_usernames_from_flag_values_and_compact_paths() {
+    // Flag values containing home paths after `=`.
+    let flag_cmd = "aws --config=/Users/alice/.aws/credentials --file=/home/alice/foo"; // personal-data-ok
+    let flag_fmt = format_tool_activity(&json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": flag_cmd }
+    }))
+    .unwrap();
+    assert!(
+        !flag_fmt.contains("alice"),
+        "leaked home username: {flag_fmt}"
+    );
+    assert!(flag_fmt.contains("--config=.aws/credentials"), "{flag_fmt}");
+    assert!(flag_fmt.contains("--file=~/foo"), "{flag_fmt}");
+
+    // Standalone home directory path and direct child under home directory.
+    let cd_fmt = format_tool_activity(&json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": "cd /Users/alice" }
+    }))
+    .unwrap();
+    assert_eq!(cd_fmt, "Bash: cd ~");
+
+    let read_fmt = format_tool_activity(&json!({
+        "tool_name": "Read",
+        "tool_input": { "file_path": "/Users/alice/a.rs" }
+    }))
+    .unwrap();
+    assert!(
+        !read_fmt.contains("alice"),
+        "leaked username in file_path: {read_fmt}"
+    );
+    assert_eq!(read_fmt, "Read: ~/a.rs");
+
+    let linux_read = format_tool_activity(&json!({
+        "tool_name": "Read",
+        "tool_input": { "file_path": "/home/alice/notes.md" } // personal-data-ok
+    }))
+    .unwrap();
+    assert!(
+        !linux_read.contains("alice"),
+        "leaked Linux username in file_path: {linux_read}"
+    );
+    assert_eq!(linux_read, "Read: ~/notes.md");
 }
 
 #[test]

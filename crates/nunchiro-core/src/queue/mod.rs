@@ -33,7 +33,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-mod activity;
+pub(crate) mod activity;
 pub(crate) mod child_counts;
 mod commands;
 mod hooks;

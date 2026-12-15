@@ -233,4 +233,72 @@ fn cycle_and_resumed_parent_links_are_handled_safely() {
         sum_machines(lead.by_machine.as_ref().unwrap()),
         lead.children.unwrap()
     );
+
+    // In an A <-> B cycle, neither node counts itself as its own descendant.
+    let a_row = sessions.iter().find(|s| s.id == "a").unwrap();
+    let b_row = sessions.iter().find(|s| s.id == "b").unwrap();
+    assert_eq!(
+        a_row.children,
+        Some(ChildCounts {
+            running: 1,
+            needs_you: 0,
+            failed: 0,
+        })
+    );
+    assert_eq!(
+        b_row.children,
+        Some(ChildCounts {
+            running: 1,
+            needs_you: 0,
+            failed: 0,
+        })
+    );
+}
+
+#[test]
+fn cross_machine_descendants_under_remote_parent_are_not_double_counted() {
+    // Remote parent on macbook was pushed with children={running: 2}:
+    // 1 provider-native subagent on macbook + 1 cross-machine child `c-local` on This Mac.
+    let mut r_parent = base_session("r-parent", SessionState::Running);
+    r_parent.machine = Some("macbook".into());
+    r_parent.children = Some(ChildCounts {
+        running: 2,
+        needs_you: 0,
+        failed: 0,
+    });
+
+    // Cross-machine child is also present locally on This Mac.
+    let mut c_local = base_session("c-local", SessionState::Running);
+    c_local.parent = Some("r-parent".into());
+
+    let mut sessions = vec![c_local, r_parent];
+    recompute_after_remote_merge(&mut sessions, "This Mac", []);
+
+    let parent = sessions.iter().find(|s| s.id == "r-parent").unwrap();
+    assert_eq!(
+        parent.children,
+        Some(ChildCounts {
+            running: 2,
+            needs_you: 0,
+            failed: 0,
+        })
+    );
+    let bm = parent.by_machine.as_ref().expect("by_machine present");
+    assert_eq!(
+        bm.get("This Mac"),
+        Some(&ChildCounts {
+            running: 1,
+            needs_you: 0,
+            failed: 0,
+        })
+    );
+    assert_eq!(
+        bm.get("macbook"),
+        Some(&ChildCounts {
+            running: 1,
+            needs_you: 0,
+            failed: 0,
+        })
+    );
+    assert_eq!(sum_machines(bm), parent.children.unwrap());
 }

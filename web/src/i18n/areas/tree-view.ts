@@ -40,12 +40,14 @@ declare module '../index' {
     'treeView.loc.kindLocal': true;
     'treeView.loc.kindMixed': true;
     'treeView.loc.kindRemote': true;
-    'treeView.loc.machineCount': true;
+    'treeView.loc.machineCount.one': true;
+    'treeView.loc.machineCount.other': true;
     'treeView.loc.homeTag': true;
     'treeView.loc.ready': true;
     'treeView.loc.readOnlyLink': true;
     'treeView.loc.noFolder': true;
-    'treeView.loc.moreNoFolder': true;
+    'treeView.loc.moreNoFolder.one': true;
+    'treeView.loc.moreNoFolder.other': true;
     'treeView.loc.newSessionOn': true;
     'treeView.loc.newSession': true;
     'treeView.loc.manageFolders': true;
@@ -53,7 +55,8 @@ declare module '../index' {
     'treeView.loc.readOnlyReason': true;
     'treeView.loc.leadsHomeNote': true;
     'treeView.loc.folder': true;
-    'treeView.loc.worktrees': true;
+    'treeView.loc.worktrees.one': true;
+    'treeView.loc.worktrees.other': true;
     'treeView.loc.sessionsSummary': true;
   }
 }
@@ -97,12 +100,14 @@ export const en = {
   'treeView.loc.kindLocal': "local-only",
   'treeView.loc.kindMixed': "mixed",
   'treeView.loc.kindRemote': "remote-only",
-  'treeView.loc.machineCount': "{n} machines",
+  'treeView.loc.machineCount.one': "{n} machine",
+  'treeView.loc.machineCount.other': "{n} machines",
   'treeView.loc.homeTag': "(Home)",
   'treeView.loc.ready': "Ready",
   'treeView.loc.readOnlyLink': "Read only link",
   'treeView.loc.noFolder': "No folder",
-  'treeView.loc.moreNoFolder': "{n} more machines · No folder",
+  'treeView.loc.moreNoFolder.one': "{n} more machine · No folder",
+  'treeView.loc.moreNoFolder.other': "{n} more machines · No folder",
   'treeView.loc.newSessionOn': "+ New session on…",
   'treeView.loc.newSession': "+ New session",
   'treeView.loc.manageFolders': "Manage folders (Settings > Projects)",
@@ -110,7 +115,8 @@ export const en = {
   'treeView.loc.readOnlyReason': "Read only link. Change it in Settings > Machines.",
   'treeView.loc.leadsHomeNote': "Leads and Home bots always start on This Mac.",
   'treeView.loc.folder': "Folder",
-  'treeView.loc.worktrees': "{n} worktrees",
+  'treeView.loc.worktrees.one': "{n} worktree",
+  'treeView.loc.worktrees.other': "{n} worktrees",
   'treeView.loc.sessionsSummary': "{n} active · {kids} running agents",
 };
 export const ko = {
@@ -152,12 +158,14 @@ export const ko = {
   'treeView.loc.kindLocal': "로컬 전용",
   'treeView.loc.kindMixed': "혼합",
   'treeView.loc.kindRemote': "원격 전용",
-  'treeView.loc.machineCount': "머신 {n}대",
+  'treeView.loc.machineCount.one': "머신 {n}대",
+  'treeView.loc.machineCount.other': "머신 {n}대",
   'treeView.loc.homeTag': "(홈)",
   'treeView.loc.ready': "준비됨",
   'treeView.loc.readOnlyLink': "읽기 전용 연결",
   'treeView.loc.noFolder': "폴더 없음",
-  'treeView.loc.moreNoFolder': "머신 {n}대 더 · 폴더 없음",
+  'treeView.loc.moreNoFolder.one': "머신 {n}대 더 · 폴더 없음",
+  'treeView.loc.moreNoFolder.other': "머신 {n}대 더 · 폴더 없음",
   'treeView.loc.newSessionOn': "+ 새 세션 시작 위치…",
   'treeView.loc.newSession': "+ 새 세션",
   'treeView.loc.manageFolders': "폴더 관리 (설정 > 프로젝트)",
@@ -165,8 +173,9 @@ export const ko = {
   'treeView.loc.readOnlyReason': "읽기 전용 연결입니다. 설정 > 머신에서 변경하세요.",
   'treeView.loc.leadsHomeNote': "리더와 홈 봇은 항상 이 Mac에서 시작됩니다.",
   'treeView.loc.folder': "폴더",
-  'treeView.loc.worktrees': "워크트리 {n}개",
-  'treeView.loc.sessionsSummary': "작업 중 {n} · 하위 에이전트 {kids}",
+  'treeView.loc.worktrees.one': "워크트리 {n}개",
+  'treeView.loc.worktrees.other': "워크트리 {n}개",
+  'treeView.loc.sessionsSummary': "작업 중 {n} · 실행 중 에이전트 {kids}",
 };
 export const ja = {
   'treeView.menu': "表示オプション",
@@ -207,12 +216,14 @@ export const ja = {
   'treeView.loc.kindLocal': "ローカルのみ",
   'treeView.loc.kindMixed': "混在",
   'treeView.loc.kindRemote': "リモートのみ",
-  'treeView.loc.machineCount': "{n} 台のマシン",
+  'treeView.loc.machineCount.one': "{n} 台のマシン",
+  'treeView.loc.machineCount.other': "{n} 台のマシン",
   'treeView.loc.homeTag': "(ホーム)",
   'treeView.loc.ready': "準備完了",
   'treeView.loc.readOnlyLink': "読み取り専用リンク",
   'treeView.loc.noFolder': "フォルダーなし",
-  'treeView.loc.moreNoFolder': "他 {n} 台のマシン · フォルダーなし",
+  'treeView.loc.moreNoFolder.one': "他 {n} 台のマシン · フォルダーなし",
+  'treeView.loc.moreNoFolder.other': "他 {n} 台のマシン · フォルダーなし",
   'treeView.loc.newSessionOn': "+ 新しいセッションの実行先…",
   'treeView.loc.newSession': "+ 新しいセッション",
   'treeView.loc.manageFolders': "フォルダーを管理 (設定 > プロジェクト)",
@@ -220,7 +231,8 @@ export const ja = {
   'treeView.loc.readOnlyReason': "読み取り専用リンクです。設定 > マシン で変更してください。",
   'treeView.loc.leadsHomeNote': "リーダーとホームボットは常にこの Mac で開始されます。",
   'treeView.loc.folder': "フォルダー",
-  'treeView.loc.worktrees': "ワークツリー {n} 件",
+  'treeView.loc.worktrees.one': "ワークツリー {n} 件",
+  'treeView.loc.worktrees.other': "ワークツリー {n} 件",
   'treeView.loc.sessionsSummary': "作業中 {n} · 実行中エージェント {kids}",
 };
 export const zhHans = {
@@ -258,24 +270,27 @@ export const zhHans = {
   'treeView.loc.balanced': "均衡",
   'treeView.loc.pinned': "已固定",
   'treeView.loc.anyReady': "任意就绪机器",
-  'treeView.loc.homeRow': "主机",
+  'treeView.loc.homeRow': "主机器",
   'treeView.loc.kindLocal': "仅本地",
   'treeView.loc.kindMixed': "混合",
   'treeView.loc.kindRemote': "仅远程",
-  'treeView.loc.machineCount': "{n} 台机器",
+  'treeView.loc.machineCount.one': "{n} 台机器",
+  'treeView.loc.machineCount.other': "{n} 台机器",
   'treeView.loc.homeTag': "（主机）",
   'treeView.loc.ready': "就绪",
   'treeView.loc.readOnlyLink': "只读链接",
   'treeView.loc.noFolder': "无文件夹",
-  'treeView.loc.moreNoFolder': "另有 {n} 台机器 · 无文件夹",
+  'treeView.loc.moreNoFolder.one': "另有 {n} 台机器 · 无文件夹",
+  'treeView.loc.moreNoFolder.other': "另有 {n} 台机器 · 无文件夹",
   'treeView.loc.newSessionOn': "+ 在以下位置新建会话…",
   'treeView.loc.newSession': "+ 新建会话",
   'treeView.loc.manageFolders': "管理文件夹（设置 > 项目）",
   'treeView.loc.noFolderOn': "{machine} 上没有文件夹",
   'treeView.loc.readOnlyReason': "只读链接。请在 设置 > 机器 中更改。",
-  'treeView.loc.leadsHomeNote': "负责人和主页机器人始终在此 Mac 上启动。",
+  'treeView.loc.leadsHomeNote': "负责人和 Home 机器人始终在此 Mac 上启动。",
   'treeView.loc.folder': "文件夹",
-  'treeView.loc.worktrees': "{n} 个工作树",
+  'treeView.loc.worktrees.one': "{n} 个工作树",
+  'treeView.loc.worktrees.other': "{n} 个工作树",
   'treeView.loc.sessionsSummary': "{n} 个活动 · {kids} 个运行中的代理",
 };
 export const zhHant = {
@@ -317,12 +332,14 @@ export const zhHant = {
   'treeView.loc.kindLocal': "僅本機",
   'treeView.loc.kindMixed': "混合",
   'treeView.loc.kindRemote': "僅遠端",
-  'treeView.loc.machineCount': "{n} 台機器",
+  'treeView.loc.machineCount.one': "{n} 台機器",
+  'treeView.loc.machineCount.other': "{n} 台機器",
   'treeView.loc.homeTag': "（主機）",
   'treeView.loc.ready': "就緒",
   'treeView.loc.readOnlyLink': "唯讀連線",
   'treeView.loc.noFolder': "無資料夾",
-  'treeView.loc.moreNoFolder': "另有 {n} 台機器 · 無資料夾",
+  'treeView.loc.moreNoFolder.one': "另有 {n} 台機器 · 無資料夾",
+  'treeView.loc.moreNoFolder.other': "另有 {n} 台機器 · 無資料夾",
   'treeView.loc.newSessionOn': "+ 於下列位置新增工作階段…",
   'treeView.loc.newSession': "+ 新增工作階段",
   'treeView.loc.manageFolders': "管理資料夾（設定 > 專案）",
@@ -330,7 +347,8 @@ export const zhHant = {
   'treeView.loc.readOnlyReason': "唯讀連線。請在 設定 > 機器 中變更。",
   'treeView.loc.leadsHomeNote': "負責人與首頁機器人一律在此 Mac 上啟動。",
   'treeView.loc.folder': "資料夾",
-  'treeView.loc.worktrees': "{n} 個工作樹",
+  'treeView.loc.worktrees.one': "{n} 個工作樹",
+  'treeView.loc.worktrees.other': "{n} 個工作樹",
   'treeView.loc.sessionsSummary': "{n} 個活動 · {kids} 個執行中的代理",
 };
 export const es = {
@@ -372,12 +390,14 @@ export const es = {
   'treeView.loc.kindLocal': "solo local",
   'treeView.loc.kindMixed': "mixto",
   'treeView.loc.kindRemote': "solo remoto",
-  'treeView.loc.machineCount': "{n} máquinas",
+  'treeView.loc.machineCount.one': "{n} máquina",
+  'treeView.loc.machineCount.other': "{n} máquinas",
   'treeView.loc.homeTag': "(Inicio)",
   'treeView.loc.ready': "Lista",
   'treeView.loc.readOnlyLink': "Enlace de solo lectura",
   'treeView.loc.noFolder': "Sin carpeta",
-  'treeView.loc.moreNoFolder': "{n} máquinas más · Sin carpeta",
+  'treeView.loc.moreNoFolder.one': "{n} máquina más · Sin carpeta",
+  'treeView.loc.moreNoFolder.other': "{n} máquinas más · Sin carpeta",
   'treeView.loc.newSessionOn': "+ Nueva sesión en…",
   'treeView.loc.newSession': "+ Nueva sesión",
   'treeView.loc.manageFolders': "Administrar carpetas (Ajustes > Proyectos)",
@@ -385,7 +405,8 @@ export const es = {
   'treeView.loc.readOnlyReason': "Enlace de solo lectura. Cámbialo en Ajustes > Máquinas.",
   'treeView.loc.leadsHomeNote': "Los líderes y bots de Inicio siempre se inician en este Mac.",
   'treeView.loc.folder': "Carpeta",
-  'treeView.loc.worktrees': "{n} árboles de trabajo",
+  'treeView.loc.worktrees.one': "{n} árbol de trabajo",
+  'treeView.loc.worktrees.other': "{n} árboles de trabajo",
   'treeView.loc.sessionsSummary': "{n} activas · {kids} agentes en ejecución",
 };
 export const fr = {
@@ -427,12 +448,14 @@ export const fr = {
   'treeView.loc.kindLocal': "local uniquement",
   'treeView.loc.kindMixed': "mixte",
   'treeView.loc.kindRemote': "distant uniquement",
-  'treeView.loc.machineCount': "{n} machines",
+  'treeView.loc.machineCount.one': "{n} machine",
+  'treeView.loc.machineCount.other': "{n} machines",
   'treeView.loc.homeTag': "(Accueil)",
   'treeView.loc.ready': "Prête",
   'treeView.loc.readOnlyLink': "Lien en lecture seule",
   'treeView.loc.noFolder': "Aucun dossier",
-  'treeView.loc.moreNoFolder': "{n} autres machines · Aucun dossier",
+  'treeView.loc.moreNoFolder.one': "{n} autre machine · Aucun dossier",
+  'treeView.loc.moreNoFolder.other': "{n} autres machines · Aucun dossier",
   'treeView.loc.newSessionOn': "+ Nouvelle session sur…",
   'treeView.loc.newSession': "+ Nouvelle session",
   'treeView.loc.manageFolders': "Gérer les dossiers (Réglages > Projets)",
@@ -440,7 +463,8 @@ export const fr = {
   'treeView.loc.readOnlyReason': "Lien en lecture seule. Modifiez-le dans Réglages > Machines.",
   'treeView.loc.leadsHomeNote': "Les responsables et bots Accueil démarrent toujours sur ce Mac.",
   'treeView.loc.folder': "Dossier",
-  'treeView.loc.worktrees': "{n} arbres de travail",
+  'treeView.loc.worktrees.one': "{n} arbre de travail",
+  'treeView.loc.worktrees.other': "{n} arbres de travail",
   'treeView.loc.sessionsSummary': "{n} actives · {kids} agents en cours",
 };
 export const pt = {
@@ -482,12 +506,14 @@ export const pt = {
   'treeView.loc.kindLocal': "somente local",
   'treeView.loc.kindMixed': "misto",
   'treeView.loc.kindRemote': "somente remoto",
-  'treeView.loc.machineCount': "{n} máquinas",
+  'treeView.loc.machineCount.one': "{n} máquina",
+  'treeView.loc.machineCount.other': "{n} máquinas",
   'treeView.loc.homeTag': "(Início)",
   'treeView.loc.ready': "Pronta",
   'treeView.loc.readOnlyLink': "Link somente leitura",
   'treeView.loc.noFolder': "Sem pasta",
-  'treeView.loc.moreNoFolder': "Mais {n} máquinas · Sem pasta",
+  'treeView.loc.moreNoFolder.one': "Mais {n} máquina · Sem pasta",
+  'treeView.loc.moreNoFolder.other': "Mais {n} máquinas · Sem pasta",
   'treeView.loc.newSessionOn': "+ Nova sessão em…",
   'treeView.loc.newSession': "+ Nova sessão",
   'treeView.loc.manageFolders': "Gerenciar pastas (Configurações > Projetos)",
@@ -495,6 +521,7 @@ export const pt = {
   'treeView.loc.readOnlyReason': "Link somente leitura. Altere em Configurações > Máquinas.",
   'treeView.loc.leadsHomeNote': "Líderes e bots do Início sempre começam neste Mac.",
   'treeView.loc.folder': "Pasta",
-  'treeView.loc.worktrees': "{n} worktrees",
+  'treeView.loc.worktrees.one': "{n} worktree",
+  'treeView.loc.worktrees.other': "{n} worktrees",
   'treeView.loc.sessionsSummary': "{n} ativas · {kids} agentes em execução",
 };

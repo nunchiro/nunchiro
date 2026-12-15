@@ -133,7 +133,7 @@ function Working({ t, since, activity }: { t: T; since?: number; activity?: stri
       <span className="sr">{t('chat.v25.working')}</span>
       <span className="wtime" aria-hidden>{s < 1 ? t('chat.v25.working') : t('chat.v25.workingFor', { time: elapsed(s) })}</span>
       {activity && (
-        <span className="wact" title={activity}>
+        <span className="wact" aria-hidden="true" title={activity}>
           · {activity}
         </span>
       )}

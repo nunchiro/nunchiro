@@ -193,6 +193,7 @@ test('live_working_activity_renders_inline_and_in_row_tip_without_row_shift', as
   await workRow.click();
   const wact = app.locator(`.chat[data-session="${workId}"] .wline .wact`);
   await expect(wact).toBeVisible();
+  await expect(wact).toHaveAttribute('aria-hidden', 'true');
   await expect(wact).toContainText(activity);
 
   // Clearing activity removes both the inline chat span and the row tip line.
@@ -224,6 +225,7 @@ test('location_popover_has_no_edit_control_and_supports_single_and_multi_machine
   await expect(pop).toBeVisible();
   await expect(pop.locator('input, select, textarea, [contenteditable="true"]')).toHaveCount(0);
   await expect(pop).toContainText('loc-demo');
+  await expect(pop.locator('.loc-branch')).toHaveCount(0);
   await expect(pop).toContainText('+ New session');
   await expect(pop).not.toContainText('Runs on');
   await expect(pop).not.toContainText('★');

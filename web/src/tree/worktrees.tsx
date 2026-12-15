@@ -221,8 +221,8 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
       const asked = sessions.filter((s) => paths.has(s.cwd));
       void Promise.all(
         asked.map((s) =>
-          core.request({ op: 'pr_chip', id: s.id }).then(
-            (r) => [s.cwd, (r as { chip?: { state: string; url: string } | null }).chip] as const,
+          core.prChipOf(s.id).then(
+            (chip) => [s.cwd, chip] as const,
             () => [s.cwd, null] as const,
           ),
         ),

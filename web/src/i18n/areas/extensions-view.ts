@@ -66,6 +66,7 @@ declare module '../index' {
     'extView.onOwn': true;
     'extView.onConfirm': true;
     'extView.claudeOnly': true;
+    'extView.claudeOnlyPlugins': true;
     'extView.hooksCodex': true;
   }
 }
@@ -137,6 +138,7 @@ export const en = {
   'extView.onOwn': "This is your own item. Its files can run commands (plugin hooks, MCP servers). Read them with Edit before turning it on.",
   'extView.onConfirm': "Turn on",
   'extView.claudeOnly': "Skills and hooks you add here reach Claude sessions only. Codex sessions do not load them.",
+  'extView.claudeOnlyPlugins': 'Agent plugins you add here reach Claude sessions only.',
   'extView.hooksCodex': "Codex sessions get them only when your Codex folders hold no hooks or plugins of their own and only the settings Nunchiro knows.",
 };
 
@@ -206,6 +208,7 @@ export const ko = {
   'extView.onOwn': '내가 직접 만든 항목입니다. 파일이 명령을 실행할 수 있습니다(플러그인 훅, MCP 서버). 켜기 전에 편집으로 읽으세요.',
   'extView.onConfirm': '켜기',
   'extView.claudeOnly': '여기서 추가한 스킬과 훅은 Claude 세션에만 적용됩니다. Codex 세션은 불러오지 않습니다.',
+  'extView.claudeOnlyPlugins': '여기서 추가한 에이전트 플러그인은 Claude 세션에만 적용됩니다.',
   'extView.hooksCodex': 'Codex 세션은 내 Codex 폴더에 자체 훅이나 플러그인이 없고 Nunchiro가 아는 설정만 있을 때만 받습니다.',
 };
 
@@ -275,6 +278,7 @@ export const ja = {
   'extView.onOwn': 'これはあなた自身の項目です。ファイルはコマンドを実行できます（プラグインのフック、MCP サーバー）。オンにする前に「編集」で読んでください。',
   'extView.onConfirm': 'オンにする',
   'extView.claudeOnly': 'ここで追加したスキルとフックは Claude セッションにのみ届きます。Codex セッションは読み込みません。',
+  'extView.claudeOnlyPlugins': 'ここで追加したエージェントプラグインは Claude セッションにのみ届きます。',
   'extView.hooksCodex': 'Codex セッションがこれらを受け取るのは、Codex のフォルダーに独自のフックやプラグインがなく、Nunchiro が把握している設定だけのときです。',
 };
 
@@ -344,6 +348,7 @@ export const zhHans = {
   'extView.onOwn': '这是你自己的项目。它的文件可以运行命令（插件钩子、MCP 服务器）。开启前请用“编辑”阅读它们。',
   'extView.onConfirm': '开启',
   'extView.claudeOnly': '在这里添加的技能和钩子只作用于 Claude 会话。Codex 会话不会加载它们。',
+  'extView.claudeOnlyPlugins': '在这里添加的代理插件只作用于 Claude 会话。',
   'extView.hooksCodex': '只有当你的 Codex 文件夹中没有自己的钩子或插件，且只有 Nunchiro 认识的设置时，Codex 会话才会获得它们。',
 };
 
@@ -413,6 +418,7 @@ export const zhHant = {
   'extView.onOwn': '這是你自己的項目。它的檔案可以執行指令（外掛掛鉤、MCP 伺服器）。開啟前請用「編輯」閱讀這些檔案。',
   'extView.onConfirm': '開啟',
   'extView.claudeOnly': '你在這裡新增的技能和掛鉤只會作用於 Claude 工作階段。Codex 工作階段不會載入它們。',
+  'extView.claudeOnlyPlugins': '你在這裡新增的代理外掛只會作用於 Claude 工作階段。',
   'extView.hooksCodex': '只有當你的 Codex 資料夾沒有自己的掛鉤或外掛，且只有 Nunchiro 認得的設定時，Codex 工作階段才會取得它們。',
 };
 
@@ -482,6 +488,7 @@ export const es = {
   'extView.onOwn': 'Este elemento es tuyo. Sus archivos pueden ejecutar comandos (hooks de plugins, servidores MCP). Léelos con Editar antes de activarlo.',
   'extView.onConfirm': 'Activar',
   'extView.claudeOnly': 'Los skills y hooks que añadas aquí solo llegan a las sesiones de Claude. Las sesiones de Codex no los cargan.',
+  'extView.claudeOnlyPlugins': 'Los plugins de agente que añadas aquí solo llegan a las sesiones de Claude.',
   'extView.hooksCodex': 'Las sesiones de Codex los reciben solo cuando tus carpetas de Codex no tienen hooks ni plugins propios y solo los ajustes que Nunchiro conoce.',
 };
 
@@ -551,6 +558,7 @@ export const fr = {
   'extView.onOwn': 'Cet élément est le vôtre. Ses fichiers peuvent exécuter des commandes (hooks de plugin, serveurs MCP). Lisez-les avec Modifier avant de l’activer.',
   'extView.onConfirm': 'Activer',
   'extView.claudeOnly': 'Les skills et hooks ajoutés ici n’atteignent que les sessions Claude. Les sessions Codex ne les chargent pas.',
+  'extView.claudeOnlyPlugins': 'Les plugins d’agent ajoutés ici n’atteignent que les sessions Claude.',
   'extView.hooksCodex': 'Les sessions Codex ne les reçoivent que si vos dossiers Codex ne contiennent ni hooks ni plugins propres, et uniquement les réglages que Nunchiro connaît.',
 };
 
@@ -620,5 +628,6 @@ export const pt = {
   'extView.onOwn': 'Este é um item seu. Os arquivos dele podem executar comandos (hooks de plugin, servidores MCP). Leia-os com Editar antes de ativá-lo.',
   'extView.onConfirm': 'Ativar',
   'extView.claudeOnly': 'Skills e hooks que você adiciona aqui chegam só às sessões do Claude. As sessões do Codex não os carregam.',
+  'extView.claudeOnlyPlugins': 'Plugins de agente que você adiciona aqui chegam só às sessões do Claude.',
   'extView.hooksCodex': 'As sessões do Codex os recebem só quando suas pastas do Codex não têm hooks nem plugins próprios e só as configurações que o Nunchiro conhece.',
 };

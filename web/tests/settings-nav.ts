@@ -28,11 +28,11 @@ export const groupsOf = (nav: Locator) =>
 // 1-click grouped rail: `goPage` clicks `nav button[data-page="<id>"]` directly and waits for aria-current="page".
 // Accepts page ids, current English titles, and legacy titles so existing specs keep working cleanly.
 const TITLE_ID: Record<string, string> = {
-  'Skills & hooks': 'extensions',
+  Extensions: 'extensions',
   Team: 'team',
   'Permissions & Approvals': 'approvals',
   Notes: 'notes',
-  Plugins: 'plugins',
+  'Nunchiro plugins': 'plugins',
   Projects: 'projects',
   'In-app browser': 'inapp-browser',
   Browser: 'inapp-browser',
@@ -55,3 +55,10 @@ export async function goPage(from: Page | Locator, page: string) {
   if ((await btn.getAttribute('aria-current')) !== 'page') await btn.click();
   await expect(btn).toHaveAttribute('aria-current', 'page');
 }
+
+/** Settings > Extensions: shows one of its four tabs. */
+export const extTab = async (app: Page, name: 'Skills' | 'Hooks' | 'Agent plugins' | 'MCP') => {
+  const tab = app.locator('.settings').getByRole('tab', { name, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+};

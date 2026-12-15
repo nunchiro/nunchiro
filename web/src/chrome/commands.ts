@@ -48,6 +48,7 @@ import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } fr
 import { agentOff } from '../settings/agents/newDefaults';
 import { openDiff } from '../diff/Diff';
 import { openPrList } from '../pr/PrView'; // ticket 373
+import { openPrQueue } from '../pr/queue';
 import { copyBuildInfo } from '../features/about';
 import { openSetting } from '../settings/agents/open';
 import { pausedNote, pauseEverything } from './pauseAll';
@@ -378,6 +379,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // v1b-11: `diff.open <path>` for other widgets; from the palette or a key it opens the list.
     { id: 'diff.open', title: t('settings.kbd.cmd.diff.open'), run: (path?: string) => (foldOf('diff') && fold.unfold(foldOf('diff')!), openDiff(path)) },
     { id: 'pr.list', title: t('prChecks.openList'), run: () => openPrList(t) }, // ticket 373: no chip or session needed
+    { id: 'pr.queue', title: t('prQueue.title'), run: openPrQueue },
     { id: 'issues.list', title: t('issues.openList'), run: () => openPrList(t, 'issues') }, // the open issues of the PR list's repositories
     // system4: the path and message menus hand their `data-menu-arg` here (a string: clipboard or opener only). Run without one (palette) they do nothing.
     { id: 'path.copy', title: t('shell.menu.pathCopy'), enabled: false, enabledFor: ({ arg }) => !!arg, run: (arg) => arg && void copyText(arg) },

@@ -307,7 +307,8 @@ const BEFORE: Record<string, string> = {
   'composer.mcp.restarted': 'Added {name}. This session restarted with it.',
   'composer.mcp.sealed': 'Sealed',
   'composer.mcp.kept': 'The conversation is kept.',
-  'composer.mcp.listed': 'Listed in Settings > Skills & hooks, where you can remove it.',
+  'composer.mcp.listed': 'Listed in Settings > Extensions, where you can remove it.',
+  'composer.cmd.claude.reload-plugins': 'Load plugin changes',
   'composer.folder.given': '{folder} · read and write for this conversation',
   'composer.folder.remove': 'Remove',
   // The start screen's composer (areas/composer.ts), all eight languages.

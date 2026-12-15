@@ -1,4 +1,4 @@
-// Ticket 391 follow-up E and F (real-app check 11-10): Settings search on Skills & hooks. The page's alias names hooks and
+// Settings search on Extensions. The page's alias names hooks and
 // orchestration, so every row of the page matched either word and Enter took the first listed (the hook switch). A hit
 // whose own label matches comes first; each hit is titled with its switch's own label.
 import type { Page } from '@playwright/test';
@@ -19,7 +19,7 @@ for (const [query, label] of [
     await openSettings(app);
     const search = app.getByRole('searchbox', { name: 'Search settings' });
     await search.fill(query);
-    await expect(found(app).first()).toHaveText(`${label} · Skills & hooks`);
+    await expect(found(app).first()).toHaveText(`${label} · Extensions`);
     // Every hit on the page is titled with the label its switch shows (the hook hit read the opposite: "Do not add").
     await expect(found(app).filter({ hasText: 'Do not add' })).toHaveCount(0);
     await search.press('Enter');

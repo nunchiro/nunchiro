@@ -84,7 +84,7 @@ declare module '../index' {
 export const en = {
   "field.plugins": "Plugins",
   "searchWords.plugins": "plugins, extensions, add-ons, panels, commands",
-  "plugins.title": "Plugins",
+  "plugins.title": "Nunchiro plugins",
   "plugins.changedByLower": "changed by {name}",
   "plugins.changedBy": "Changed by {name}",
   "plugins.skipped": "{n} of its checks got no time and were skipped since Nunchiro started; those actions went by its on_error.",
@@ -164,7 +164,7 @@ export const en = {
 export const ko = {
   "field.plugins": "플러그인",
   "searchWords.plugins": "플러그인, 확장, 확장 기능, 애드온, 패널, 명령",
-  "plugins.title": "플러그인",
+  "plugins.title": "Nunchiro 플러그인",
   "plugins.changedByLower": "{name}이(가) 바꿈",
   "plugins.changedBy": "{name}이(가) 바꿈",
   "plugins.skipped": "Nunchiro가 시작된 뒤 검사 {n}개가 시간을 받지 못해 건너뛰었고, 그 동작은 on_error대로 처리되었습니다.",
@@ -244,7 +244,7 @@ export const ko = {
 export const ja = {
   "field.plugins": "プラグイン",
   "searchWords.plugins": "プラグイン, 拡張機能, アドオン, パネル, コマンド",
-  "plugins.title": "プラグイン",
+  "plugins.title": "Nunchiro プラグイン",
   "plugins.changedByLower": "{name} が変更",
   "plugins.changedBy": "{name} が変更",
   "plugins.skipped": "Nunchiro の起動以降、チェックのうち {n} 件は時間がなくスキップされました。その操作は on_error に従って処理されました。",
@@ -324,7 +324,7 @@ export const ja = {
 export const zhHans = {
   "field.plugins": "插件",
   "searchWords.plugins": "插件, 扩展, 附加组件, 面板, 命令, plugins, extensions, add-ons",
-  "plugins.title": "插件",
+  "plugins.title": "Nunchiro 插件",
   "plugins.changedByLower": "由 {name} 更改",
   "plugins.changedBy": "由 {name} 更改",
   "plugins.skipped": "自 Nunchiro 启动以来，它有 {n} 次检查没有得到运行时间而被跳过；这些操作按其 on_error 处理。",
@@ -404,7 +404,7 @@ export const zhHans = {
 export const zhHant = {
   "field.plugins": "外掛",
   "searchWords.plugins": "外掛, 擴充功能, 附加元件, 面板, 指令",
-  "plugins.title": "外掛",
+  "plugins.title": "Nunchiro 外掛",
   "plugins.changedByLower": "由 {name} 變更",
   "plugins.changedBy": "由 {name} 變更",
   "plugins.skipped": "自 Nunchiro 啟動以來，它有 {n} 項檢查因時間不足而略過；那些動作依其 on_error 處理。",
@@ -484,7 +484,7 @@ export const zhHant = {
 export const es = {
   "field.plugins": "Plugins",
   "searchWords.plugins": "plugins, extensiones, complementos, paneles, comandos",
-  "plugins.title": "Plugins",
+  "plugins.title": "Plugins de Nunchiro",
   "plugins.changedByLower": "cambiado por {name}",
   "plugins.changedBy": "Cambiado por {name}",
   "plugins.skipped": "{n} de sus comprobaciones no tuvieron tiempo y se omitieron desde que se inició Nunchiro; esas acciones siguieron su on_error.",
@@ -564,7 +564,7 @@ export const es = {
 export const fr = {
   "field.plugins": "Plugins",
   "searchWords.plugins": "plugins, extensions, modules complémentaires, panneaux, commandes",
-  "plugins.title": "Plugins",
+  "plugins.title": "Plugins Nunchiro",
   "plugins.changedByLower": "modifié par {name}",
   "plugins.changedBy": "Modifié par {name}",
   "plugins.skipped": "{n} de ses vérifications n’ont pas eu le temps de s’exécuter et ont été ignorées depuis le démarrage de Nunchiro ; ces actions ont suivi son on_error.",
@@ -644,7 +644,7 @@ export const fr = {
 export const pt = {
   "field.plugins": "Plugins",
   "searchWords.plugins": "plugins, extensões, complementos, painéis, comandos",
-  "plugins.title": "Plugins",
+  "plugins.title": "Plugins do Nunchiro",
   "plugins.changedByLower": "alterado por {name}",
   "plugins.changedBy": "Alterado por {name}",
   "plugins.skipped": "{n} das verificações dele ficaram sem tempo e foram puladas desde que o Nunchiro iniciou; essas ações seguiram o on_error dele.",

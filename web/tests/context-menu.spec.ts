@@ -58,7 +58,7 @@ test('context_menu_keyboard_only', async ({ app, core }) => {
   await app.keyboard.press('Shift+F10');
   await expect(menu(app)).toBeVisible();
   // Look 1117 v5 (A): an idle shell has no turn to stop; it is ended by Close session.
-  expect(await names(app)).toEqual(['New session…', 'Coordinate from this session', 'Give it a bot…', 'Restart session', 'Close session', 'Move to done', 'Rename session', 'Copy path', 'Open session in editor', 'Focus the terminal', 'Open Diff (changes since the session started)', 'Tidy worktrees…']);
+  expect(await names(app)).toEqual(['New session…', 'Lead from this session', 'Give it a bot…', 'Restart session', 'Close session', 'Move to done', 'Rename session', 'Copy path', 'Open session in editor', 'Focus the terminal', 'Open Diff (changes since the session started)', 'Tidy worktrees…']);
   // The first item is current; arrows move; the menu key opens it the same way (below).
   await expect(menu(app)).toHaveAttribute('aria-activedescendant', /.+/);
   await app.keyboard.press('ArrowDown');

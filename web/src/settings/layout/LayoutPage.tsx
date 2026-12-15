@@ -1,13 +1,17 @@
 // Settings · Layout [배치] (SPLITNEW): what a new split opens when a key makes it (⌘D, ⌘⇧D, prefix % or "). A widget
-// dragged onto the session view opens itself. Ticket 872: the Widgets section holds the script widgets switch.
+// dragged onto the session view opens itself. The Widgets section holds the script widgets switch, and under
+// it the Widget library link and each user widget's approval state (approval and on/off stay in the library).
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../../api';
+import type { ApprovalState } from '../../approval/types';
 import { ErrorLine, rawError } from '../../errors';
 import type { Key } from '../../i18n';
+import type { Command } from '../../keys';
+import { useWidgetList } from '../../widgets/api';
 import { DEFAULTS, type NewSplit, type Settings } from '../../settings';
 import { toggleBarsAuto } from '../../layout/bars';
 import { PageSummary } from '../shell/PageActions';
-import { RadioCards, Reset, Row, Sec, Switch } from '../shell/Row';
+import { RadioCards, Reset, Row, Sec, Switch, Why } from '../shell/Row';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 const CHOICES: [NewSplit, Key, Key][] = [
@@ -16,7 +20,7 @@ const CHOICES: [NewSplit, Key, Key][] = [
   ['terminal', 'settings.layout.terminal', 'settings.layout.terminalCap'],
 ];
 
-export function LayoutPage({ t, core, settings, update }: { t: T; core: CoreClient; settings: Settings; update: (patch: Partial<Settings>) => void }) {
+export function LayoutPage({ t, core, settings, update, commands, closeSettings }: { t: T; core: CoreClient; settings: Settings; update: (patch: Partial<Settings>) => void; commands: Command[]; closeSettings: () => void }) {
   // Ticket 250 r3: the final draft's card: the three choices side by side.
   const split = CHOICES.find(([v]) => v === settings.newSplit);
   return (
@@ -51,8 +55,9 @@ export function LayoutPage({ t, core, settings, update }: { t: T; core: CoreClie
           control={<Switch setting="barsAutohide" label={t('shell.chrome.barsAutohide')} checked={settings.bars.barsAuto === true} onChange={() => update({ bars: toggleBarsAuto(settings.bars) })} />}
         />
       </Sec>
-      <Sec id="h-widgets" title={t('settings.section.widgets')}>
+      <Sec id="h-widgets" title={t('settings.section.widgets')} lede={t('settings.extensions.widgetsNote')}>
         <ScriptWidgets core={core} t={t} />
+        <UserWidgets core={core} t={t} commands={commands} closeSettings={closeSettings} />
       </Sec>
     </>
   );
@@ -75,5 +80,38 @@ function ScriptWidgets({ core, t }: { core: CoreClient; t: T }) {
       // Drawn once the core answered, so a jump from the widgets-off note focuses a live box.
       control={on !== null ? <Switch setting="scriptWidgets" label={t('settings.row.scriptWidgets')} checked={on} onChange={(v) => void set(v)} /> : null}
     />
+  );
+}
+
+/** The Widget library, and each user widget with its approval state. */
+function UserWidgets({ core, t, commands, closeSettings }: { core: CoreClient; t: T; commands: Command[]; closeSettings: () => void }) {
+  const { list, error, refresh } = useWidgetList(core);
+  const stateText: Record<ApprovalState, string> = {
+    approved: t('settings.extensions.state.approved'),
+    unapproved: t('settings.extensions.state.unapproved'),
+    changed: t('settings.extensions.state.changed'),
+  };
+  const openLibrary = commands.find((c) => c.id === 'layout.edit');
+  return (
+    <>
+      <Row
+        label={t('settings.extensions.library')}
+        why={!openLibrary && <Why id="why-widget-library" reason={t('settingsWhy.noLibrary')} />}
+        control={
+          <button type="button" className="btn" disabled={!openLibrary} aria-describedby={openLibrary ? undefined : 'why-widget-library'} aria-label={t('settings.extensions.openLibrary')} onClick={() => (closeSettings(), openLibrary?.run())}>
+            {t('settings.row.open')}
+          </button>
+        }
+      />
+      <ErrorLine t={t} error={error} retry={refresh} className="err" />
+      {list?.widgets.length ? (
+        list.widgets.map((w) => {
+          const state = w.state ?? 'unapproved';
+          return <Row key={w.name} setting={`widget:${w.name}`} label={<span className="mono">{w.name}</span>} chip={<span className={`chip ${state === 'approved' ? 'ok' : state === 'changed' ? 'warn' : ''}`}>{stateText[state]}</span>} />;
+        })
+      ) : (
+        !error && <p className="empty">{t('settings.extensions.noWidgets')}</p>
+      )}
+    </>
   );
 }

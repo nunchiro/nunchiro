@@ -13,7 +13,7 @@ import { openSettings } from './settings-modal';
 import { icon } from './d5b';
 import { cardOf, seed } from './fixtures/board/coord';
 import { fakes, gitRepo, PERMISSION, show, asking } from './decision-rows-seed';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 import { pickNunchiro } from './theme-harness';
 
 const SCHEMES = ['dark', 'light'] as const;
@@ -100,7 +100,10 @@ async function settingsPages(app: Page, found: string[]) {
     await expect(app.locator('.settings .phd h1')).toBeVisible();
     // Closed folds hold inputs too (Terminal > Look > Advanced): open every one.
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
-    if (id === 'extensions') await expect(app.locator('form.ext-add input').first()).toBeVisible(); // the MCP form
+    if (id === 'extensions') {
+      await extTab(app, 'MCP');
+      await expect(app.locator('form.ext-add input').first()).toBeVisible(); // the MCP form
+    }
     // The custom provider form holds a command textarea (under + Add agent -> Custom command…).
     if (id === 'providers') {
       await app.locator('#s-accounts [role="option"][data-row="__add__"]').click();
@@ -110,6 +113,7 @@ async function settingsPages(app: Page, found: string[]) {
     found.push(...(await offenders(app, `settings ${id}`, want)));
     // A shipped skill's files open in a textarea.
     if (id === 'extensions') {
+      await extTab(app, 'Skills');
       await app.getByRole('button', { name: 'View the files of Nunchiro skill' }).click();
       await expect(app.locator('.extv-pane textarea')).toBeVisible();
       found.push(...(await offenders(app, 'settings extension file', want)));
@@ -379,6 +383,7 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'lead/goal.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the done lines box of the goal card opens on Edit; named by its aria-label)' },
   'pane/browser/annotate/Annotate.tsx': { count: 1, by: 'inputs_one_style_browser: annotation note' },
   'pane/browser/view/BrowserView.tsx': { count: 2, by: 'inputs_one_style_browser: the space picker; inputs_one_style_unopened: the profile picker' },
+  'pr/PrQueueView.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the State filter of the PR & Merge Queue view; named by its aria-label; tests/pr-queue.spec.ts picks from it)' },
   'pr/PrView.tsx': { count: 1, by: 'inputs_one_style_unopened: merge-method select' },
   'room/RoomView.tsx': { count: 2, by: 'inputs_one_style_unopened: room composer (ticket 571c)' },
   'schedule/ScheduleForm.tsx': { count: 1, by: 'inputs_one_style: schedules widget (the task box, ticket 981; the selects are the kit Select, ticket 991 C15)' },

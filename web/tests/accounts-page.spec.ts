@@ -57,9 +57,9 @@ test('accounts_page: both agent tables render, "the Default account" first and d
     await expect(own.getByText(/remove/i)).toHaveCount(0);
   }
   // The one-line note on a clean start, plain text (V1B-39). Ticket 391 follow-up G: the open card is Codex's, whose note names
-  // its own folder (it showed Claude's text) and the page by its name, Skills & hooks.
+  // its own folder (it showed Claude's text) and the page by its name, Extensions.
   await openAdd(app, 'codex');
-  await expect(app.getByRole('textbox', { name: 'Name' })).toHaveAttribute('title', /A new account starts empty. The config, AGENTS.md and skills from ~\/.codex are not loaded. Add what you need in Skills & hooks./);
+  await expect(app.getByRole('textbox', { name: 'Name' })).toHaveAttribute('title', /A new account starts empty. The config, AGENTS.md and skills from ~\/.codex are not loaded. Add what you need in Extensions./);
   await expect(app.getByRole('link', { name: /Agent extensions/ })).toHaveCount(0);
 });
 

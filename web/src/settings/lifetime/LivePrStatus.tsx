@@ -45,7 +45,7 @@ export function LivePrStatus({ t, core, gh }: { t: T; core: CoreClient; gh?: GhW
   const { machineReadOnly } = useScope();
   const [pr, setPr] = useState<PrLive | null>(null);
   useEffect(() => {
-    core.prLive({ op: 'pr_live' }).then(setPr, () => {});
+    core.prStatus().then(setPr, () => {});
   }, [core]);
   if (!pr) return null;
   // Answering here also answers the chip's one-time offer.

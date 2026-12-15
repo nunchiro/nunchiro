@@ -726,6 +726,7 @@ impl Sessions {
             home_lock: is_home_locked, // ticket 1002
             reach: None,
             effective_grants: effective_grants.cloned(),
+            placed_by: prior_placed_by(&self.entries, &prior_ids),
             browser_epoch: None,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             start_receipt: None,
@@ -747,11 +748,9 @@ impl Sessions {
             // V2.5-30: a resumed run keeps the session that started the run it continues.
             parent: prior_meta(&self.entries, &prior_ids, |m| m.parent.clone()),
             // Ticket 990: a resumed run stays the teammate's seat.
-            teammate: teammate.map(str::to_string).or_else(|| {
-                prior_ids
-                    .iter()
-                    .find_map(|id| self.entries[id].meta.teammate.clone())
-            }),
+            teammate: teammate
+                .map(str::to_string)
+                .or_else(|| prior_meta(&self.entries, &prior_ids, |m| m.teammate.clone())),
             grants_bot: prior_grants_bot(&self.entries, teammate, &prior_ids),
             // Look 1117 v10 N10-S2-3: the room still names the seat by these ids.
             // shortcut: the newest 64 only, so a seat resumed hundreds of times does not grow its row; more if a room outlives that.
@@ -1656,6 +1655,14 @@ pub(super) fn run_sandbox(
     spec
 }
 
+pub(super) fn prior_placed_by(
+    entries: &BTreeMap<String, Entry>,
+    prior_ids: &[String],
+) -> Option<crate::api::PlacedBy> {
+    prior_ids
+        .iter()
+        .find_map(|id| entries[id].meta.placed_by.clone())
+}
 fn prior_grants_bot(
     entries: &BTreeMap<String, Entry>,
     teammate: Option<&str>,

@@ -432,6 +432,98 @@ impl PlacedReply {
             tried: Vec::new(),
         }
     }
+
+    /// Converts a non-default placement reply into concise session snapshot provenance.
+    pub fn to_placed_by(&self) -> Option<crate::api::PlacedBy> {
+        if self.rule == "default_local" || self.rule.is_empty() {
+            return None;
+        }
+        let prefix = format!("{}: ", self.machine);
+        let reason = self
+            .because
+            .iter()
+            .find_map(|line| line.strip_prefix(&prefix))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(160).collect::<String>());
+        Some(crate::api::PlacedBy {
+            rule: self.rule.clone(),
+            reason,
+        })
+    }
+}
+
+pub(crate) const REMOTE_PLACED_CAP: usize = 256;
+
+/// Bounded FIFO cache of hub-recorded `PlacedBy` provenance for remote sessions.
+/// Evicts the oldest entry when full, preferring non-live sessions before live ones.
+#[derive(Debug, Default)]
+pub(crate) struct RemotePlacedBy {
+    next_seq: u64,
+    entries: BTreeMap<String, (u64, crate::api::PlacedBy)>,
+}
+
+impl RemotePlacedBy {
+    pub(crate) fn get(&self, session_id: &str) -> Option<&crate::api::PlacedBy> {
+        self.entries.get(session_id).map(|(_, pb)| pb)
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        session_id: String,
+        placed_by: crate::api::PlacedBy,
+        live_ids: &BTreeSet<&str>,
+    ) {
+        self.insert_capped(session_id, placed_by, live_ids, REMOTE_PLACED_CAP);
+    }
+
+    pub(crate) fn insert_capped(
+        &mut self,
+        session_id: String,
+        placed_by: crate::api::PlacedBy,
+        live_ids: &BTreeSet<&str>,
+        cap: usize,
+    ) {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        if let Some(slot) = self.entries.get_mut(&session_id) {
+            *slot = (seq, placed_by);
+            return;
+        }
+        while cap > 0 && self.entries.len() >= cap {
+            let victim = self
+                .entries
+                .iter()
+                .filter(|(k, _)| !live_ids.contains(k.as_str()))
+                .min_by_key(|(_, (s, _))| *s)
+                .or_else(|| self.entries.iter().min_by_key(|(_, (s, _))| *s))
+                .map(|(k, _)| k.clone());
+            let Some(victim) = victim else {
+                break;
+            };
+            self.entries.remove(&victim);
+        }
+        if cap > 0 {
+            self.entries.insert(session_id, (seq, placed_by));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Clones a cached remote `Session`, filling `placed_by` from the hub's local placement cache when absent.
+pub(crate) fn with_remote_placed_by(
+    row: &crate::api::Session,
+    cache: &RemotePlacedBy,
+) -> crate::api::Session {
+    let mut out = row.clone();
+    if out.placed_by.is_none() {
+        out.placed_by = cache.get(&out.id).cloned();
+    }
+    out
 }
 
 /// Dry-run inputs for `Request::PlaceExplain`.

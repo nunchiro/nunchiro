@@ -23,11 +23,21 @@ import type { Session } from '../types';
 
 const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 
-/** Machine · Branch · Access and the full path: drawn only when 2 or more machines are linked (spec §1.8). */
+const PLACED_RULE_KEY: Record<string, Key> = {
+  balanced: 'inspector.placedRule.balanced',
+  project_pinned: 'inspector.placedRule.project_pinned',
+  named: 'inspector.placedRule.named',
+  continues: 'inspector.placedRule.continues',
+  local_only: 'inspector.placedRule.local_only',
+};
+
+/** Machine · Branch · Access, optional Placed by readout, and the full path: drawn only when 2 or more machines are linked. */
 export function Location({ session, branch, t }: { session: Session; branch: string | null; t: T }) {
   const fleet = useFleet();
   if (!multiMachine(fleet.machines)) return null;
   const at = session.machine ? fleet.machines.find((m) => m.alias === session.machine) : fleet.machines.find((m) => m.local);
+  const placed = session.placed_by && session.placed_by.rule !== 'default_local' ? session.placed_by : null;
+  const ruleLabel = placed ? (PLACED_RULE_KEY[placed.rule] ? t(PLACED_RULE_KEY[placed.rule]) : placed.rule) : null;
   return (
     <div className="insp-loc" aria-label={t('inspector.where')}>
       <div className="insp-loc-cells">
@@ -35,6 +45,17 @@ export function Location({ session, branch, t }: { session: Session; branch: str
         {branch && <span className="insp-mono insp-cut">{branch}</span>}
         {session.machine && <span>{accessLabel(t, at?.access)}</span>}
       </div>
+      {placed && ruleLabel && (
+        <div className="insp-placed" data-placed-rule={placed.rule}>
+          <span className="insp-dim">{t('inspector.placedBy')}</span>
+          <span>{ruleLabel}</span>
+          {placed.reason && (
+            <span className="insp-dim insp-cut" title={placed.reason}>
+              · {placed.reason}
+            </span>
+          )}
+        </div>
+      )}
       <div className="insp-mono insp-path" title={session.cwd}>
         {session.cwd}
       </div>

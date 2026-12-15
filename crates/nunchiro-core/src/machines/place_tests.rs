@@ -2564,3 +2564,232 @@ fn fix1_should_and_nit_guards_label_spoof_machine_limit_continues_access_and_tri
         "expected tried summary when all balanced attempts fail, got: {all_err}"
     );
 }
+
+#[test]
+fn placed_by_provenance_omits_default_local_and_records_rule_and_reason() {
+    let default_reply = PlacedReply::simple(&MachineRef::Local, "default_local", vec![]);
+    assert_eq!(default_reply.to_placed_by(), None);
+
+    let balanced_reply = PlacedReply::simple(
+        &MachineRef::alias("studio"),
+        "balanced",
+        vec![
+            "local: 2 of 4, normal".into(),
+            "studio: 0 of 4, prefer".into(),
+        ],
+    );
+    let pb = balanced_reply
+        .to_placed_by()
+        .expect("non-default placement produces PlacedBy");
+    assert_eq!(pb.rule, "balanced");
+    assert_eq!(pb.reason.as_deref(), Some("0 of 4, prefer"));
+
+    let pinned_reply = PlacedReply::simple(&MachineRef::alias("macbook"), "project_pinned", vec![]);
+    let pinned_pb = pinned_reply.to_placed_by().unwrap();
+    assert_eq!(pinned_pb.rule, "project_pinned");
+    assert_eq!(pinned_pb.reason, None);
+}
+
+#[test]
+fn remote_placed_by_evicts_oldest_and_prefers_non_live_over_live() {
+    let pb = |rule: &str| crate::api::PlacedBy {
+        rule: rule.into(),
+        reason: None,
+    };
+
+    // 1. Evicts oldest insertion ("z-oldest"), NOT lexicographically lowest ("a-newer").
+    let mut cache = RemotePlacedBy::default();
+    let empty_live = BTreeSet::new();
+    cache.insert_capped("z-oldest".into(), pb("balanced"), &empty_live, 2);
+    cache.insert_capped("a-newer".into(), pb("named"), &empty_live, 2);
+    cache.insert_capped("m-newest".into(), pb("continues"), &empty_live, 2);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.get("z-oldest"), None);
+    assert_eq!(cache.get("a-newer"), Some(&pb("named")));
+    assert_eq!(cache.get("m-newest"), Some(&pb("continues")));
+
+    // 2. Prefers evicting an ended/non-live session ("ended-middle") over an older live session.
+    let mut cache = RemotePlacedBy::default();
+    let live: BTreeSet<&str> = ["live-oldest"].into_iter().collect();
+    cache.insert_capped("live-oldest".into(), pb("balanced"), &live, 2);
+    cache.insert_capped("ended-middle".into(), pb("named"), &live, 2);
+    cache.insert_capped("newest".into(), pb("continues"), &live, 2);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.get("live-oldest"), Some(&pb("balanced")));
+    assert_eq!(cache.get("ended-middle"), None);
+    assert_eq!(cache.get("newest"), Some(&pb("continues")));
+
+    // 3. When all cached entries are live, falls back to evicting the oldest live entry.
+    let mut cache = RemotePlacedBy::default();
+    let all_live: BTreeSet<&str> = ["z-live-1", "a-live-2"].into_iter().collect();
+    cache.insert_capped("z-live-1".into(), pb("balanced"), &all_live, 2);
+    cache.insert_capped("a-live-2".into(), pb("named"), &all_live, 2);
+    cache.insert_capped("m-live-3".into(), pb("continues"), &all_live, 2);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.get("z-live-1"), None);
+    assert_eq!(cache.get("a-live-2"), Some(&pb("named")));
+    assert_eq!(cache.get("m-live-3"), Some(&pb("continues")));
+
+    // 4. Updating an existing key refreshes its recency without evicting another entry.
+    let mut cache = RemotePlacedBy::default();
+    cache.insert_capped("first".into(), pb("balanced"), &empty_live, 2);
+    cache.insert_capped("second".into(), pb("named"), &empty_live, 2);
+    cache.insert_capped("first".into(), pb("continues"), &empty_live, 2);
+    cache.insert_capped("third".into(), pb("local_only"), &empty_live, 2);
+    assert_eq!(cache.get("first"), Some(&pb("continues")));
+    assert_eq!(cache.get("second"), None);
+    assert_eq!(cache.get("third"), Some(&pb("local_only")));
+
+    // 5. Default cap stays bounded at REMOTE_PLACED_CAP (256).
+    let mut big = RemotePlacedBy::default();
+    for i in 0..(REMOTE_PLACED_CAP + 10) {
+        big.insert(format!("sess-{i:04}"), pb("balanced"), &empty_live);
+    }
+    assert_eq!(big.len(), REMOTE_PLACED_CAP);
+    assert_eq!(big.get("sess-0000"), None);
+    assert_eq!(big.get("sess-0009"), None);
+    assert_eq!(big.get("sess-0010"), Some(&pb("balanced")));
+    assert_eq!(
+        big.get(&format!("sess-{:04}", REMOTE_PLACED_CAP + 9)),
+        Some(&pb("balanced"))
+    );
+}
+
+#[test]
+fn record_placed_by_persists_local_and_caches_remote_and_skips_default_local() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-record-placed-by-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let proj = home.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let proj = std::fs::canonicalize(&proj).unwrap();
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    let launch = sessions
+        .launch(crate::api::StartSession {
+            kind: AgentKind::Shell,
+            project: proj.clone(),
+            worktree: false,
+            label: "placed-local".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            resume: None,
+            account: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let local_session = sessions.start(&launch).unwrap();
+    let local_id = local_session.id.clone();
+
+    let find_placed = |s: &mut Sessions, id: &str| match s
+        .handle(crate::api::Request::Session(crate::api::SessionReq::List))
+        .unwrap()
+    {
+        crate::api::Reply::Snapshot { sessions, .. } => sessions
+            .into_iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.placed_by),
+        other => panic!("expected Reply::Snapshot, got {other:?}"),
+    };
+
+    // 1. default_local leaves placed_by unset.
+    let mut default_reply = crate::api::Reply::Started {
+        session: local_session.clone(),
+        placed: None,
+    };
+    crate::sessions::placement::record_placed_by(
+        &mut sessions,
+        &mut default_reply,
+        &PlacedReply::simple(&MachineRef::Local, "default_local", vec![]),
+    );
+    let crate::api::Reply::Started { session: s, .. } = &default_reply else {
+        panic!("expected Started");
+    };
+    assert_eq!(s.placed_by, None);
+    assert_eq!(find_placed(&mut sessions, &local_id), None);
+
+    // 2. Non-default local placement updates reply, in-memory entry, and persists on disk.
+    let mut local_reply = crate::api::Reply::Started {
+        session: local_session.clone(),
+        placed: None,
+    };
+    crate::sessions::placement::record_placed_by(
+        &mut sessions,
+        &mut local_reply,
+        &PlacedReply::simple(
+            &MachineRef::Local,
+            "local_only",
+            vec!["local: hands seat".into()],
+        ),
+    );
+    let expected_local = crate::api::PlacedBy {
+        rule: "local_only".into(),
+        reason: Some("hands seat".into()),
+    };
+    let crate::api::Reply::Started { session: s, .. } = &local_reply else {
+        panic!("expected Started");
+    };
+    assert_eq!(s.placed_by.as_ref(), Some(&expected_local));
+    assert_eq!(
+        find_placed(&mut sessions, &local_id).as_ref(),
+        Some(&expected_local)
+    );
+    let _ = sessions.handle(crate::api::Request::Session(
+        crate::api::SessionReq::Close {
+            id: local_id.clone(),
+        },
+    ));
+    drop(sessions);
+
+    // Reloading from disk preserves persisted placed_by.
+    let mut reopened = Sessions::open(&home).unwrap();
+    assert_eq!(
+        find_placed(&mut reopened, &local_id).as_ref(),
+        Some(&expected_local)
+    );
+    drop(reopened);
+
+    // 3. Remote placement records in remote.placed_by cache and hydrates remote.cache rows.
+    let mut sessions = Sessions::open(&home).unwrap();
+    let mut remote_row = local_session.clone();
+    remote_row.id = "remote-sess-1".into();
+    remote_row.machine = Some("studio".into());
+    remote_row.placed_by = None;
+    sessions
+        .remote
+        .cache
+        .insert("studio".into(), vec![remote_row.clone()]);
+
+    let mut remote_reply = crate::api::Reply::Started {
+        session: remote_row.clone(),
+        placed: None,
+    };
+    crate::sessions::placement::record_placed_by(
+        &mut sessions,
+        &mut remote_reply,
+        &PlacedReply::simple(
+            &MachineRef::alias("studio"),
+            "balanced",
+            vec!["studio: 0 of 4, prefer".into()],
+        ),
+    );
+    let expected_remote = crate::api::PlacedBy {
+        rule: "balanced".into(),
+        reason: Some("0 of 4, prefer".into()),
+    };
+    assert_eq!(
+        sessions.remote.placed_by.get("remote-sess-1"),
+        Some(&expected_remote)
+    );
+    assert_eq!(
+        sessions.remote.cache["studio"][0].placed_by.as_ref(),
+        Some(&expected_remote)
+    );
+    let hydrated = with_remote_placed_by(&remote_row, &sessions.remote.placed_by);
+    assert_eq!(hydrated.placed_by.as_ref(), Some(&expected_remote));
+
+    let _ = std::fs::remove_dir_all(&home);
+}

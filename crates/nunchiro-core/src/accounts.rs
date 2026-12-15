@@ -612,6 +612,12 @@ fn folder_account_id(folder: Option<&Path>) -> String {
         .unwrap_or_else(|| OWN.to_string())
 }
 
+fn clear_fingerprint(agent: Agent, id: &str) {
+    if let Ok(mut map) = FINGERPRINTS.lock() {
+        map.remove(&(agent_name(agent), id.to_string()));
+    }
+}
+
 fn record_fingerprint(agent: Agent, id: String, state: SignedIn, fp: Option<String>) {
     let Ok(mut map) = FINGERPRINTS.lock() else {
         return;
@@ -624,10 +630,10 @@ fn record_fingerprint(agent: Agent, id: String, state: SignedIn, fp: Option<Stri
             }
             map.insert(key, hash);
         }
-        (SignedIn::No, _) => {
+        (SignedIn::No, _) | (SignedIn::Yes, None) => {
             map.remove(&key);
         }
-        _ => {}
+        (SignedIn::Unknown, _) => {}
     }
 }
 
@@ -975,7 +981,7 @@ fn login(
     };
     let args = args.iter().map(|a| a.to_string()).collect();
     let label = format!("Login: {}", account.label);
-    tab(
+    let session = tab(
         registry,
         stopping,
         account.agent,
@@ -988,7 +994,9 @@ fn login(
         |sessions, _| {
             sessions.logout_clear(&account.folder);
         },
-    )
+    )?;
+    clear_fingerprint(account.agent, &account.id);
+    Ok(session)
 }
 
 /// A visible shell tab running `args` in account folder `folder`, with only that folder as its config override (`own`:
@@ -1300,6 +1308,7 @@ fn remove(
                     sessions.logout_mark(&folder, &tab.id);
                 },
             )?;
+            clear_fingerprint(agent, id);
             Ok(Reply::AccountLogout { session })
         }
         RemoveStep::Move => {
@@ -1323,6 +1332,7 @@ fn remove(
             }
             sessions.logout_clear(&folder);
             drop(sessions);
+            clear_fingerprint(agent, id);
             Ok(Reply::AccountRemoved { trash })
         }
     }
@@ -1372,6 +1382,7 @@ fn own_tab(
     if let Ok(mut checks) = OWN_CHECKS.entries.lock() {
         checks[agent as usize] = None;
     }
+    clear_fingerprint(agent, OWN);
     Ok(Reply::AccountLogout { session })
 }
 
@@ -1624,7 +1635,8 @@ fn own_folder(agent: Agent) -> Option<PathBuf> {
 
 /// The agent's own status command (`claude auth status --json`, `codex login status`) with PATH, USER and the account's
 /// override only ("Your own": PATH, USER, HOME and the core's own variable, as its sessions get). Its output is parsed to
-/// the signed-in word and, for Claude, the plan word (ticket 323); the rest, email and org included, is dropped.
+/// the signed-in word, Claude's plan word (ticket 323), and a 16-hex SHA-256 account fingerprint hashed from email/org;
+/// raw email and org strings are never stored or returned.
 pub(crate) fn probe(agent: Agent, folder: Option<&Path>) -> SignedIn {
     probe_status(agent, folder, &|| (), None).map_or(SignedIn::Unknown, |a| a.0)
 }

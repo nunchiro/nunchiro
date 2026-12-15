@@ -827,11 +827,11 @@ pub struct Place {
     /// A Reviewer the core starts runs on another model family than the task's writer (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub reviewer_family: bool,
-    /// Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.
+    /// Coordinator turns before a fresh session takes over with a checked handoff (`1..=1000`; 0 is none).
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
-    /// Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).
+    /// Percent of its context at which a coordinator hands over the same way (`50..=95`; 0 off).
     #[serde(
         default = "crate::team::turnover::context_default",
         skip_serializing_if = "crate::team::turnover::is_context_default"

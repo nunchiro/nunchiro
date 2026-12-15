@@ -115,28 +115,6 @@ fn parse_bucket(v: &Value) -> Option<AgyBucket> {
     })
 }
 
-fn parse_agy_fingerprint(v: &Value) -> Option<String> {
-    use sha2::Digest;
-    let acct = v["command"]["data"]
-        .get("account")
-        .or_else(|| v.get("account"))?;
-    let field = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| acct.get(*k)?.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("")
-    };
-    let email = field(&["email", "emailAddress"]).to_ascii_lowercase();
-    let id = field(&["id", "user_id", "account_id"]).to_ascii_lowercase();
-    if email.is_empty() && id.is_empty() {
-        return None;
-    }
-    let canonical = format!("agy:{email}:{id}");
-    let digest = sha2::Sha256::digest(canonical.as_bytes());
-    Some(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
-}
-
 /// Parses stdout of `agy --print /usage --output-format json`.
 pub fn parse_output(stdout: &[u8], now: i64) -> Option<AgyLimits> {
     let v: Value = serde_json::from_slice(stdout).ok()?;
@@ -166,10 +144,10 @@ pub fn parse_output(stdout: &[u8], now: i64) -> Option<AgyLimits> {
             });
         }
     }
-    (!groups.is_empty()).then(|| AgyLimits {
+    (!groups.is_empty()).then_some(AgyLimits {
         updated_at: now,
         groups,
-        account_fingerprint: parse_agy_fingerprint(&v),
+        account_fingerprint: None,
     })
 }
 

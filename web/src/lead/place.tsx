@@ -303,18 +303,26 @@ function OptionalNumberStep({
   onSave: (v: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [badInput, setBadInput] = useState(false);
   const savedText = value === 0 ? '' : String(value);
   const shown = draft ?? savedText;
   const trimmed = shown.trim();
   const parsed = trimmed === '' ? 0 : Number(trimmed);
   const valid =
-    trimmed === '' ||
-    (Number.isInteger(parsed) && (parsed === 0 || (parsed >= min && parsed <= max)));
+    !badInput &&
+    (trimmed === '' ||
+      (Number.isInteger(parsed) && (parsed === 0 || (parsed >= min && parsed <= max))));
+  const currentNum =
+    !badInput && draft !== null && trimmed !== '' && Number.isInteger(parsed) && parsed >= min && parsed <= max
+      ? parsed
+      : value;
 
   const commit = (raw: string) => {
+    if (badInput) return;
     const s = raw.trim();
     if (s === '' || s === '0') {
       setDraft(null);
+      setBadInput(false);
       if (value !== 0) onSave(0);
       return;
     }
@@ -323,28 +331,35 @@ function OptionalNumberStep({
       return;
     }
     setDraft(null);
+    setBadInput(false);
     if (n !== value) onSave(n);
   };
 
   const stepBy = (delta: number) => {
     setDraft(null);
-    if (value === 0) {
+    setBadInput(false);
+    if (currentNum === 0) {
       if (delta > 0) onSave(defaultValue);
       return;
     }
-    const next = Math.min(max, Math.max(min, value + delta));
+    const next = Math.min(max, Math.max(min, currentNum + delta));
     if (next !== value) onSave(next);
   };
 
   const rangeHint = `${min}–${max}${unit ?? ''}`;
   return (
-    <div className="place-num-ctl">
+    <div
+      className="place-num-ctl"
+      onMouseDown={(e) => {
+        if ((e.target as HTMLElement).closest('.sstep > button')) e.preventDefault();
+      }}
+    >
       <StepBox
         t={t}
         label={label}
         unit={value > 0 || trimmed !== '' ? unit : undefined}
-        down={!disabled && value > min ? () => stepBy(-step) : null}
-        up={!disabled && (value === 0 || value < max) ? () => stepBy(step) : null}
+        down={!disabled && currentNum > min ? () => stepBy(-step) : null}
+        up={!disabled && (currentNum === 0 || currentNum < max) ? () => stepBy(step) : null}
       >
         <input
           {...PLAIN}
@@ -361,20 +376,39 @@ function OptionalNumberStep({
           value={shown}
           aria-invalid={!valid}
           title={rangeHint}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
+          onInput={(e) => {
+            setBadInput(e.currentTarget.validity.badInput);
+            setDraft(e.currentTarget.value);
+          }}
+          onChange={(e) => {
+            setBadInput(e.target.validity.badInput);
+            setDraft(e.target.value);
+          }}
+          onBlur={(e) => {
+            const isBad = badInput || e.currentTarget.validity.badInput;
+            if (isBad || (draft !== null && draft.trim() === '')) {
+              setDraft(null);
+              setBadInput(false);
+              if (e.currentTarget.validity.badInput) e.currentTarget.value = savedText;
+              return;
+            }
             if (draft !== null) {
               if (valid) commit(draft);
-              else setDraft(null);
+              else {
+                setDraft(null);
+                setBadInput(false);
+              }
             }
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault();
               commit(shown);
-            } else if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+            } else if (e.key === 'Escape' && !e.nativeEvent.isComposing && (draft !== null || badInput)) {
               e.stopPropagation();
               setDraft(null);
+              setBadInput(false);
+              if (e.currentTarget.validity.badInput) e.currentTarget.value = savedText;
             }
           }}
         />
@@ -383,10 +417,12 @@ function OptionalNumberStep({
         type="button"
         className={`place-off-btn${value === 0 ? ' is-off' : ''}`}
         data-off-toggle
+        aria-label={`${label}: ${t('lead.rules.none')}`}
         aria-pressed={value === 0}
         disabled={disabled}
         onClick={() => {
           setDraft(null);
+          setBadInput(false);
           onSave(value === 0 ? defaultValue : 0);
         }}
       >

@@ -868,3 +868,46 @@ fn parse_fingerprint_hashes_claude_status_identity_without_exposing_raw_fields()
     assert_eq!(parse_fingerprint(Agent::Claude, empty), None);
     assert_eq!(parse_fingerprint(Agent::Codex, a), None);
 }
+
+#[test]
+fn fingerprint_clears_on_signout_and_missing_identity() {
+    let id = "fp-clear-test";
+    record_fingerprint(
+        Agent::Claude,
+        id.to_string(),
+        SignedIn::Yes,
+        Some("1111222233334444".to_string()),
+    );
+    assert_eq!(
+        fingerprint(Agent::Claude, id).as_deref(),
+        Some("1111222233334444")
+    );
+
+    // Status returning SignedIn::Yes with no identity fields must clear stale fingerprint.
+    record_fingerprint(Agent::Claude, id.to_string(), SignedIn::Yes, None);
+    assert_eq!(
+        fingerprint(Agent::Claude, id),
+        None,
+        "(SignedIn::Yes, None) must clear cached fingerprint"
+    );
+
+    // Re-populate and verify SignedIn::No clears it too.
+    record_fingerprint(
+        Agent::Claude,
+        id.to_string(),
+        SignedIn::Yes,
+        Some("5555666677778888".to_string()),
+    );
+    record_fingerprint(Agent::Claude, id.to_string(), SignedIn::No, None);
+    assert_eq!(fingerprint(Agent::Claude, id), None);
+
+    // Re-populate and verify explicit clear_fingerprint (used on login/logout/remove) clears it.
+    record_fingerprint(
+        Agent::Claude,
+        id.to_string(),
+        SignedIn::Yes,
+        Some("9999aaaabbbbcccc".to_string()),
+    );
+    clear_fingerprint(Agent::Claude, id);
+    assert_eq!(fingerprint(Agent::Claude, id), None);
+}

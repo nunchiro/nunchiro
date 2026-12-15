@@ -44,7 +44,9 @@ export interface DedupedAccountLimit {
   machineId: string;
   machineName: string;
   machines: string[];
+  machineIds: string[];
   local: boolean;
+  hasLocal: boolean;
   freshness: MachineFreshness;
   cachedAt: number | null;
   observedAt: number | null;
@@ -58,7 +60,9 @@ export interface DedupedAgyLimit {
   machineId: string;
   machineName: string;
   machines: string[];
+  machineIds: string[];
   local: boolean;
+  hasLocal: boolean;
   freshness: MachineFreshness;
   cachedAt: number | null;
   observedAt: number | null;
@@ -466,20 +470,49 @@ interface FreshnessRank {
   isLive: boolean;
   hasData: boolean;
   observedAt: number | null;
+  minLeftPct: number | null;
   cachedAt: number;
   local: boolean;
   machineId: string;
 }
 
+function rowMinLeftPct(r: FleetAccountRow): number | null {
+  const vals: number[] = [];
+  if (r.session && Number.isFinite(r.session.left_pct)) vals.push(r.session.left_pct);
+  if (r.weekly && Number.isFinite(r.weekly.left_pct)) vals.push(r.weekly.left_pct);
+  if (Array.isArray(r.extra_limits)) {
+    for (const ex of r.extra_limits) {
+      if (Number.isFinite(ex.limit.left_pct)) vals.push(ex.limit.left_pct);
+    }
+  }
+  return vals.length > 0 ? Math.min(...vals) : null;
+}
+
 function isFresherCandidate(cand: FreshnessRank, cur: FreshnessRank): boolean {
-  if (cand.isLive !== cur.isLive) return cand.isLive;
+  // Prefer live over cached ONLY when comparing two snapshots of the same machine.
+  if (cand.machineId === cur.machineId && cand.isLive !== cur.isLive) return cand.isLive;
+  // Across machines, non-empty limit data always beats an empty row.
   if (cand.hasData !== cur.hasData) return cand.hasData;
+  // Newest observation timestamp wins across machines even if cached from an offline peer.
   if (cand.observedAt !== null && cur.observedAt !== null && cand.observedAt !== cur.observedAt) {
     return cand.observedAt > cur.observedAt;
+  }
+  // Fallback for older cores lacking `limits_at`: within a matching reset window, prefer lower left_pct (more used / safer).
+  if (
+    cand.observedAt === null &&
+    cur.observedAt === null &&
+    cand.hasData &&
+    cur.hasData &&
+    cand.minLeftPct !== null &&
+    cur.minLeftPct !== null &&
+    cand.minLeftPct !== cur.minLeftPct
+  ) {
+    return cand.minLeftPct < cur.minLeftPct;
   }
   const candTs = cand.observedAt ?? cand.cachedAt;
   const curTs = cur.observedAt ?? cur.cachedAt;
   if (candTs !== curTs) return candTs > curTs;
+  if (cand.isLive !== cur.isLive) return cand.isLive;
   if (cand.local !== cur.local) return cand.local;
   return cand.machineId.localeCompare(cur.machineId) < 0;
 }
@@ -510,30 +543,41 @@ function validReset(ts: number | undefined | null): number | null {
   return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : null;
 }
 
-function resetsConflict(a: number | undefined | null, b: number | undefined | null): boolean {
-  const ra = validReset(a);
-  const rb = validReset(b);
-  return ra !== null && rb !== null && Math.abs(ra - rb) > RESET_MATCH_TOLERANCE_SEC;
-}
-
 function accountsCanMerge(a: DedupedAccountLimit, b: DedupedAccountLimit): boolean {
   if (a.agent !== b.agent) return false;
   if (a.machineId === b.machineId) return a.row.id === b.row.id;
 
-  const fpA = normFingerprint(a.row.account_fingerprint);
-  const fpB = normFingerprint(b.row.account_fingerprint);
-  if (fpA && fpB) return fpA === fpB;
-
-  if (normalizeLabel(a.displayLabel) !== normalizeLabel(b.displayLabel)) return false;
-  if (resetsConflict(a.row.weekly?.resets_at, b.row.weekly?.resets_at)) return false;
-  if (resetsConflict(a.row.session?.resets_at, b.row.session?.resets_at)) return false;
+  // Check reset-window conflicts first: incompatible resets_at on the same window kind always stay separate,
+  // even when fingerprints match (guards against stale or colliding fingerprints).
+  let overlap = 0;
+  const checkWindow = (raRaw: number | undefined | null, rbRaw: number | undefined | null): boolean => {
+    const ra = validReset(raRaw);
+    const rb = validReset(rbRaw);
+    if (ra === null || rb === null) return true;
+    if (Math.abs(ra - rb) > RESET_MATCH_TOLERANCE_SEC) return false;
+    overlap += 1;
+    return true;
+  };
+  if (!checkWindow(a.row.weekly?.resets_at, b.row.weekly?.resets_at)) return false;
+  if (!checkWindow(a.row.session?.resets_at, b.row.session?.resets_at)) return false;
 
   const extraA = a.row.extra_limits ?? [];
   const extraB = b.row.extra_limits ?? [];
   for (const ea of extraA) {
     const eb = extraB.find((x) => x.key === ea.key);
-    if (eb && resetsConflict(ea.limit.resets_at, eb.limit.resets_at)) return false;
+    if (eb && !checkWindow(ea.limit.resets_at, eb.limit.resets_at)) return false;
   }
+
+  const fpA = normFingerprint(a.row.account_fingerprint);
+  const fpB = normFingerprint(b.row.account_fingerprint);
+  if (fpA && fpB) return fpA === fpB;
+
+  // Match default `own` rows across machines by id even if one machine renamed its local label.
+  const bothOwn = a.row.id === 'own' && b.row.id === 'own';
+  if (!bothOwn && normalizeLabel(a.displayLabel) !== normalizeLabel(b.displayLabel)) return false;
+
+  // When both rows carry limit windows, require at least one overlapping agreeing reset window.
+  if (rowHasLimits(a.row) && rowHasLimits(b.row) && overlap === 0) return false;
   return true;
 }
 
@@ -553,30 +597,32 @@ function agyBucketResetMap(limits: FleetAgyLimits): Map<string, number> {
 function agyCanMerge(a: DedupedAgyLimit, b: DedupedAgyLimit): boolean {
   if (a.machineId === b.machineId) return true;
 
-  const fpA = normFingerprint(a.limits.account_fingerprint);
-  const fpB = normFingerprint(b.limits.account_fingerprint);
-  if (fpA && fpB) return fpA === fpB;
-
   const resetsA = agyBucketResetMap(a.limits);
   const resetsB = agyBucketResetMap(b.limits);
   let overlap = 0;
   for (const [k, ra] of resetsA) {
     const rb = resetsB.get(k);
     if (rb !== undefined) {
-      overlap += 1;
       if (Math.abs(ra - rb) > RESET_MATCH_TOLERANCE_SEC) return false;
+      overlap += 1;
     }
   }
-  if (overlap > 0) return true;
-  if (resetsA.size === 0 && resetsB.size === 0) {
-    const groupsA = new Set(a.limits.groups.map((g) => normalizeLabel(g.name)));
-    return b.limits.groups.some((g) => groupsA.has(normalizeLabel(g.name)));
-  }
-  return false;
+
+  const fpA = normFingerprint(a.limits.account_fingerprint);
+  const fpB = normFingerprint(b.limits.account_fingerprint);
+  if (fpA && fpB) return fpA === fpB;
+
+  return overlap > 0;
 }
 
-function addMachineName(list: string[], name: string): string[] {
-  return list.includes(name) ? list : [...list, name];
+function addMachineEntry(
+  ids: string[],
+  names: string[],
+  machineId: string,
+  machineName: string,
+): { machineIds: string[]; machines: string[] } {
+  if (ids.includes(machineId)) return { machineIds: ids, machines: names };
+  return { machineIds: [...ids, machineId], machines: [...names, machineName] };
 }
 
 /**
@@ -616,6 +662,7 @@ export function dedupeFleetLimits(
         isLive,
         hasData: rowHasLimits(row),
         observedAt,
+        minLeftPct: rowMinLeftPct(row),
         cachedAt,
         local: input.local,
         machineId: input.machineId,
@@ -629,7 +676,9 @@ export function dedupeFleetLimits(
         machineId: input.machineId,
         machineName: input.machineName,
         machines: [input.machineName],
+        machineIds: [input.machineId],
         local: input.local,
+        hasLocal: input.local,
         freshness: effFreshness,
         cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
         observedAt,
@@ -639,12 +688,17 @@ export function dedupeFleetLimits(
         accountGroups.push({ item, rank, order: seq++, members: [item] });
       } else {
         existing.members.push(item);
-        const machines = addMachineName(existing.item.machines, input.machineName);
+        const { machineIds, machines } = addMachineEntry(
+          existing.item.machineIds,
+          existing.item.machines,
+          input.machineId,
+          input.machineName,
+        );
         if (isFresherCandidate(rank, existing.rank)) {
-          existing.item = { ...item, machines };
+          existing.item = { ...item, machines, machineIds };
           existing.rank = rank;
         } else {
-          existing.item = { ...existing.item, machines };
+          existing.item = { ...existing.item, machines, machineIds };
         }
       }
     }
@@ -659,6 +713,7 @@ export function dedupeFleetLimits(
           isLive,
           hasData: true,
           observedAt,
+          minLeftPct: null,
           cachedAt,
           local: input.local,
           machineId: input.machineId,
@@ -670,7 +725,9 @@ export function dedupeFleetLimits(
           machineId: input.machineId,
           machineName: input.machineName,
           machines: [input.machineName],
+          machineIds: [input.machineId],
           local: input.local,
+          hasLocal: input.local,
           freshness: effFreshness,
           cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
           observedAt,
@@ -680,12 +737,17 @@ export function dedupeFleetLimits(
           agyGroups.push({ item, rank, order: seq++, members: [item] });
         } else {
           existing.members.push(item);
-          const machines = addMachineName(existing.item.machines, input.machineName);
+          const { machineIds, machines } = addMachineEntry(
+            existing.item.machineIds,
+            existing.item.machines,
+            input.machineId,
+            input.machineName,
+          );
           if (isFresherCandidate(rank, existing.rank)) {
-            existing.item = { ...item, machines };
+            existing.item = { ...item, machines, machineIds };
             existing.rank = rank;
           } else {
-            existing.item = { ...existing.item, machines };
+            existing.item = { ...existing.item, machines, machineIds };
           }
         }
       }
@@ -695,10 +757,43 @@ export function dedupeFleetLimits(
   const agentRank = (a: AccountAgent) => (a === 'claude' ? 0 : 1);
   const accounts = accountGroups
     .sort((a, b) => agentRank(a.item.agent) - agentRank(b.item.agent) || a.order - b.order)
-    .map((e) => e.item);
+    .map((e) => {
+      const localMember = e.members.find((m) => m.local);
+      if (!localMember) return e.item;
+      if (e.item.local) return { ...e.item, hasLocal: true };
+      // Preserve local identity (key, displayLabel, row.id, symlink/link note) and local controls
+      // while taking only the freshest limit values + freshness badge from the winning snapshot.
+      const mergedRow: FleetAccountRow = {
+        ...localMember.row,
+        session: e.item.row.session,
+        weekly: e.item.row.weekly,
+        extra_limits: e.item.row.extra_limits,
+        limits_at: e.item.row.limits_at,
+        limit_resets: e.item.row.limit_resets,
+        account_fingerprint: e.item.row.account_fingerprint ?? localMember.row.account_fingerprint,
+      };
+      return {
+        ...e.item,
+        key: localMember.key,
+        accountKey: localMember.accountKey,
+        displayLabel: localMember.displayLabel,
+        row: mergedRow,
+        local: true,
+        hasLocal: true,
+      };
+    });
   const agy = agyGroups
     .sort((a, b) => a.order - b.order)
-    .map((e) => e.item);
+    .map((e) => {
+      const localMember = e.members.find((m) => m.local);
+      if (!localMember) return e.item;
+      return {
+        ...e.item,
+        key: localMember.key,
+        accountKey: localMember.accountKey,
+        hasLocal: true,
+      };
+    });
 
   return { accounts, agy };
 }

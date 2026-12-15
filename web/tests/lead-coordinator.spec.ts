@@ -216,6 +216,32 @@ test('team budget and context handover accept custom numeric values, off, reset,
   await expect(ctxIn).toHaveValue('85');
   expect(place(core, project).context_handover).toBe(85);
 
+  // Typing '-' (badInput) sets aria-invalid and blurring restores saved value without saving none (0)
+  await turnsIn.click();
+  await turnsIn.selectText();
+  await turnsIn.press('Backspace');
+  await turnsIn.press('-');
+  await expect(turnsIn).toHaveAttribute('aria-invalid', 'true');
+  await turnsIn.blur();
+  await expect(turnsIn).toHaveValue('200');
+  expect(place(core, project).turn_budget).toBe(200);
+
+  // Clearing to blank and blurring restores saved value without saving none (0)
+  await ctxIn.fill('');
+  await ctxIn.blur();
+  await expect(ctxIn).toHaveValue('85');
+  expect(place(core, project).context_handover).toBe(85);
+
+  // S6: Clicking stepper + steps from the current valid typed draft rather than stale saved value
+  await turnsIn.fill('250');
+  await turnsRow.getByRole('button', { name: /More|Increase|Up|\+/i }).or(turnsRow.locator('.sstep > button').last()).click();
+  await expect.poll(() => place(core, project).turn_budget).toBe(260);
+  await expect(turnsIn).toHaveValue('260');
+
+  // S7: Each None button has a distinct accessible aria-label naming its row
+  await expect(turnsRow.locator('[data-off-toggle]')).toHaveAttribute('aria-label', 'Lead turn budget: None');
+  await expect(ctxRow.locator('[data-off-toggle]')).toHaveAttribute('aria-label', 'Hand over at context: None');
+
   // Turning Off via None button or clearing to blank sets 0 (disabled)
   await turnsRow.locator('[data-off-toggle]').click();
   await expect.poll(() => place(core, project).turn_budget).toBe(0);

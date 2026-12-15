@@ -470,6 +470,10 @@ fn rows_with(
                 .map(|t| extra_ahead(&t.extra, now))
                 .unwrap_or_default();
             let account_fingerprint = crate::accounts::fingerprint(agent, &id);
+            let scanned_limits_at = [found.session.map(|l| l.0), found.weekly.map(|l| l.0)]
+                .into_iter()
+                .flatten()
+                .max();
             rows.push(Row {
                 agent,
                 id,
@@ -491,7 +495,7 @@ fn rows_with(
                     .map(|l| l.1)
                     .or(ahead(told.as_ref().and_then(|t| t.weekly))),
                 extra_limits,
-                limits_at: told.as_ref().map(|t| t.at),
+                limits_at: scanned_limits_at.or_else(|| told.as_ref().map(|t| t.at)),
                 link,
                 unpriced_models: found.unpriced_models.into_iter().collect(),
                 account_fingerprint,

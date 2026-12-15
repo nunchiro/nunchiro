@@ -11423,7 +11423,7 @@
           "type": "boolean"
         },
         "context_handover": {
-          "description": "Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).",
+          "description": "Percent of its context at which a coordinator hands over the same way (`50..=95`; 0 off).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -11561,7 +11561,7 @@
           ]
         },
         "turn_budget": {
-          "description": "Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.\nRead through `Ledger::coordinator_turn_budget`.",
+          "description": "Coordinator turns before a fresh session takes over with a checked handoff (`1..=1000`; 0 is none).\nRead through `Ledger::coordinator_turn_budget`.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

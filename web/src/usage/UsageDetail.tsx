@@ -1350,7 +1350,7 @@ export function UsageLimits({
               agyLimits={card.limits}
               now={now}
               onSpotlightAgy={onSpotlightAgy}
-              cardKey={agyCards.length === 1 && card.local ? 'antigravity:local' : card.key}
+              cardKey={agyCards.length === 1 && (card.hasLocal || card.local) ? 'antigravity:local' : card.key}
               accountLabel={card.accountLabel}
               machineId={card.machineId}
               machineName={card.machineName}

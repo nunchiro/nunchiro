@@ -860,8 +860,8 @@ export function UsagePage({
         staleAt: stale ? (staleByFreshness ? (peerCard.cachedAt ?? updatedMs) : updatedMs) : null,
       };
     }
-    // All machines scope: prefer the local (home) machine's card; otherwise pick the freshest peer card and attribute it.
-    const localCard = cards.find((c) => c.local);
+    // All machines scope: prefer the merged group that includes the local (home) machine; otherwise pick the freshest peer card and attribute it.
+    const localCard = cards.find((c) => c.hasLocal || c.machineIds.includes(THIS_MAC) || c.local);
     const chosen =
       localCard ??
       [...cards].sort((a, b) => {
@@ -880,7 +880,7 @@ export function UsagePage({
       limits: chosen.limits,
       machineId: chosen.machineId,
       machineName: chosen.machineName,
-      showMachine: !chosen.local && chosen.machines.length <= 1,
+      showMachine: !(chosen.hasLocal || chosen.local) && chosen.machines.length <= 1,
       stale,
       staleAt: stale ? (staleByFreshness ? (chosen.cachedAt ?? updatedMs) : updatedMs) : null,
     };

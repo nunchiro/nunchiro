@@ -85,7 +85,7 @@ function ScriptWidgets({ core, t }: { core: CoreClient; t: T }) {
 
 /** The Widget library, and each user widget with its approval state. */
 function UserWidgets({ core, t, commands, closeSettings }: { core: CoreClient; t: T; commands: Command[]; closeSettings: () => void }) {
-  const { list } = useWidgetList(core);
+  const { list, error, refresh } = useWidgetList(core);
   const stateText: Record<ApprovalState, string> = {
     approved: t('settings.extensions.state.approved'),
     unapproved: t('settings.extensions.state.unapproved'),
@@ -103,13 +103,14 @@ function UserWidgets({ core, t, commands, closeSettings }: { core: CoreClient; t
           </button>
         }
       />
+      <ErrorLine t={t} error={error} retry={refresh} className="err" />
       {list?.widgets.length ? (
         list.widgets.map((w) => {
           const state = w.state ?? 'unapproved';
           return <Row key={w.name} setting={`widget:${w.name}`} label={<span className="mono">{w.name}</span>} chip={<span className={`chip ${state === 'approved' ? 'ok' : state === 'changed' ? 'warn' : ''}`}>{stateText[state]}</span>} />;
         })
       ) : (
-        <p className="empty">{t('settings.extensions.noWidgets')}</p>
+        !error && <p className="empty">{t('settings.extensions.noWidgets')}</p>
       )}
     </>
   );

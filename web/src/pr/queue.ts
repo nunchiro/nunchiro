@@ -36,7 +36,7 @@ export interface QueueRow {
 }
 
 /** The transcript is outside text: only a plain https GitHub pull link becomes a row. */
-const PULL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
+const PULL = /^https:\/\/github\.com\/((?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}\/)[\w.-]+)\/pull\/(\d+)$/;
 
 /** A failing check is said before an approval: the row must not read as ready while it is not. */
 const listedState = (p: PrItem): QueueState => (p.draft ? 'draft' : p.checks === 'fail' ? 'checks_fail' : p.review === 'APPROVED' ? 'approved' : p.checks === 'pass' ? 'checks_pass' : 'open');

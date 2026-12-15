@@ -477,7 +477,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
           {s.changed && <span> · {t('settings.extensions.changedOutside')}</span>}
         </>
       }
-      extra={<ReachDots t={t} reach={s.agent === 'nunchiro' ? OWN_MCP : { [s.agent]: 'yes' }} />}
+      extra={<ReachDots t={t} reach={s.agent !== 'nunchiro' ? { [s.agent]: 'yes' } : s.changed ? {} : OWN_MCP} />}
       control={
         remove && !isRemote ? (
           <button className="btn" disabled={busy} onClick={() => removeServer(s)}>
@@ -503,7 +503,8 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
     if (to === 'mcp' && byPointer && list?.own.length === 0) commandField.current?.focus({ preventScroll: true });
   };
   // Owner 11-25 Q3: the open agent session restarts with the server; Restart session resumes its conversation.
-  const live = current && current.kind !== 'shell' && current.state === 'running' && !current.side_chat ? current : null;
+  // Only the agents own MCP servers reach (OWN_MCP): a restart does nothing for any other seat.
+  const live = current && (current.kind === 'claude' || current.kind === 'codex') && current.state === 'running' && !current.side_chat ? current : null;
   // Restart waits until the session is idle: not working, not waiting on a question, not stale. Only a conversation id
   // says it resumes.
   const notIdle = !!live && status(live) !== 'idle';
@@ -527,7 +528,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   const changed = change && (change.removed ?? list?.own.find((s) => s.name === change.name));
   const forProject = changed?.project;
   const forHomeOnly = !!changed?.home_only;
-  const restartable = live && (forHomeOnly ? Boolean(live.home_lock) : !forProject || live.project === forProject);
+  const restartable = live && (forHomeOnly ? Boolean(live.home_lock) : !live.home_lock && (!forProject || live.project === forProject));
   const newProject = forHomeOnly ? (live?.home_lock ? live.project : undefined) : (forProject ?? live?.project);
   // Under the server just added, before the empty field; a removed one says so on top.
   const changeLine = change && (
@@ -570,7 +571,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
         <p className="lede">{t(lede)}</p>
         {/* codex_flags (extensions.rs) passes own MCP servers only; custom folders reach Claude alone. */}
         <p className="lede" data-note="claude-only">
-          {t('extView.claudeOnly')}
+          {t(kind === 'plugin' ? 'extView.claudeOnlyPlugins' : 'extView.claudeOnly')}
         </p>
         {kind === 'plugin' && (
           <p className="lede">

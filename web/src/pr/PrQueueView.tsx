@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CoreClient, type PrItem } from '../api';
 import type { Key, T } from '../i18n';
 import { ErrorLine, rawError } from '../errors';
-import { openExternal } from '../sandbox/link';
+import { openExternal, webUrl } from '../sandbox/link';
 import { sessionName } from '../sessionNames';
 import { openSetting } from '../settings/agents/open';
 import { useCoreFeature } from '../settings/useFeatureSetting';
@@ -141,7 +141,9 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
     return () => ((alive = false), clearInterval(timer));
   }, [local]);
   useEffect(() => {
-    if (read) void local(() => true);
+    let alive = true;
+    if (read) void local(() => alive);
+    return () => void (alive = false);
   }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
   // A modal dialog: the workspace behind is out of reach, Esc closes it, and focus goes back where it was.
   const back = useRef(document.activeElement as HTMLElement | null);
@@ -200,7 +202,7 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
         </div>
         <div className="prq-body">
           {!read && !error && <p className="prq-empty">{t('pr.loading')}</p>}
-          {read && !rows.length && <p className="prq-empty">{t('prQueue.empty')}</p>}
+          {read && !error && !rows.length && <p className="prq-empty">{t('prQueue.empty')}</p>}
           {rows.length > 0 && !shown.length && <p className="prq-empty">{t('prQueue.noMatch')}</p>}
           {shown.length > 0 && (
             <ul aria-label={t('prQueue.title')}>
@@ -224,7 +226,10 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
                           {t('prQueue.go')}
                         </button>
                       )}
-                      <button type="button" className="btn" aria-label={t('prQueue.openOf', { pr: at })} onClick={() => void openExternal(r.url)}>
+                      <button type="button" className="btn" aria-label={t('prQueue.openOf', { pr: at })} onClick={() => {
+                        const url = webUrl(r.url);
+                        if (url) void openExternal(url);
+                      }}>
                         {t('pr.github')}
                       </button>
                     </span>

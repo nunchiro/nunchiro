@@ -70,7 +70,7 @@ fn park(hook: &Mutex<Option<Park>>, id: &str) {
 /// `sun_path` holds 104 bytes with its terminating NUL.
 pub const SOCKET_PATH_MAX: usize = 103;
 /// How long each side waits for the other's hello, and a holder for its core.
-const HELLO_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// V2.5-47: the one answer a peer gets when its check could not finish (the process table changed under load); it
 /// comes as an ERR frame in place of the hello, and the peer may try again. Fixed, so it never says why or who.
 pub(crate) const PEER_CHECK_BUSY: &str = "peer check busy";

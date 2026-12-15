@@ -31,10 +31,17 @@ fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// Origin's default branch name (`main`), read from the local `origin/HEAD`; Err with no origin or no `origin/HEAD`.
 /// Shared with a new worktree's base (ticket 374).
 pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
-    let origin = text(
+    origin_default_within(project, LOCAL)
+}
+
+/// Like [`origin_default`], bounded by a caller-provided timeout.
+pub(crate) fn origin_default_within(project: &Path, timeout: Duration) -> Result<String, String> {
+    let origin = crate::process::git_read(
         project,
         &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-    )?;
+        timeout,
+    )
+    .map(|o| String::from_utf8_lossy(&o).trim().to_string())?;
     origin
         .strip_prefix("refs/remotes/origin/")
         .filter(|b| !b.is_empty())

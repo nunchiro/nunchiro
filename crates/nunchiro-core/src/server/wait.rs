@@ -10,9 +10,12 @@ pub(super) const REPLY_WAIT: Duration = Duration::from_secs(15);
 pub(crate) const CLOSE_REPLY_WAIT: Duration = Duration::from_secs(30);
 /// The same for a request that starts an agent, longer than the core's worst case for it, so a caller never gives up on
 /// a start the core then makes (a retry would make a second seat). A `--worktree` Codex start's own bounds add up to
-/// about 75 s: the base-branch reads (`start_worktree::READ`, 10 s each), `git worktree add` (`GIT_WORKTREE`, 10 s),
-/// `--version` (`VERSION_WAIT`, 3 s), the Codex start check (`outward::CODEX_ASK_DEADLINE`, 10 s) and the holder's
-/// hello (10 s), its folder's record (one `git worktree list`, 10 s). The window's requests go over its WebSocket.
+/// 93 s: pre-add git preparation reads (`start_worktree::GIT_PREP_BUDGET`, 20 s shared deadline across base-branch
+/// discovery and the local-branch check), `git worktree add` (`GIT_WORKTREE_ADD`, 30 s), `--version` (`VERSION_WAIT`,
+/// 3 s), `diff::start` (`diff::START_BUDGET`, 10 s shared deadline), the Codex start check
+/// (`outward::CODEX_ASK_DEADLINE`, 10 s), the holder's hello (`holder::HELLO_WAIT`, 10 s), and its folder's record
+/// (one `git worktree list`, `GIT_WORKTREE`, 10 s). That stays within both `ssh_limit` (115 s) and `START_REPLY_WAIT`
+/// (120 s). The window's requests go over its WebSocket.
 const START_REPLY_WAIT: Duration = Duration::from_secs(120);
 /// A remote `serve restart` (`RemoteService { restart: true }`): the relay waits out the old core (`start_after_exit`,
 /// 40 s) and the next one's startup (5 s), so its caller waits longer than both.

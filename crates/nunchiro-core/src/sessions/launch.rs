@@ -1289,8 +1289,20 @@ impl Launch {
             tokens::outside_home(&self.home, &parent)?;
         }
         self.cwd = start_worktree::folder(&parent, &self.id);
-        let (base, branch) = start_worktree::target(&self.project, &self.cwd);
-        let branch_absent = matches!(local_branch_exists(&self.project, &branch), Ok(false));
+        let prep_deadline = std::time::Instant::now() + start_worktree::GIT_PREP_BUDGET;
+        let (base, branch) = start_worktree::target(&self.project, &self.cwd, prep_deadline)
+            .map_err(|e| format!("worktree start failed: {e}"))?;
+        let branch_left = start_worktree::remaining_budget(prep_deadline)
+            .map_err(|e| format!("worktree start failed: {e}"))?;
+        let branch_absent =
+            match local_branch_exists(&self.project, &branch, branch_left.min(GIT_WORKTREE)) {
+                Ok(exists) => !exists,
+                Err(_) => {
+                    start_worktree::remaining_budget(prep_deadline)
+                        .map_err(|e| format!("worktree start failed: {e}"))?;
+                    false
+                }
+            };
         self.worktree_created = WorktreeCreated::Created {
             branch: branch_absent.then(|| branch.clone()),
         };
@@ -1304,14 +1316,14 @@ impl Launch {
     }
     fn rollback_worktree(&self) {
         let cwd = self.cwd.to_string_lossy();
-        let remove = ["worktree", "remove", "--force", "--", &cwd];
+        let remove = ["worktree", "remove", "--force", "--force", "--", &cwd];
         let removed =
             crate::process::git_worktree_remove(&self.project, &self.cwd, &remove, GIT_WORKTREE);
         if let Err(e) = &removed {
             if self.cwd != self.project
                 && let Ok(meta) = fs::symlink_metadata(&self.cwd)
             {
-                let cleanup = if meta.is_dir() {
+                let cleanup = if !meta.file_type().is_symlink() && meta.is_dir() {
                     fs::remove_dir_all(&self.cwd)
                 } else {
                     fs::remove_file(&self.cwd)
@@ -1320,11 +1332,20 @@ impl Launch {
                     eprintln!("worktree rollback failed: {e}; folder cleanup failed: {rm_err}");
                 }
             }
-            let prune = [&crate::auto_pull::NO_HOOKS[..], &["worktree", "prune"]].concat();
-            let _ = crate::process::git_update(&self.project, &prune, GIT_WORKTREE);
+            // Run double-force remove a second time to clear any locked registration for `cwd`
+            // without touching unrelated absent worktree registrations in the repository.
+            let _ = crate::process::git_worktree_remove(
+                &self.project,
+                &self.cwd,
+                &remove,
+                GIT_WORKTREE,
+            );
         }
         if let Some(branch) = self.worktree_created.branch()
-            && matches!(local_branch_exists(&self.project, branch), Ok(true))
+            && matches!(
+                local_branch_exists(&self.project, branch, GIT_WORKTREE),
+                Ok(true)
+            )
         {
             let delete = ["branch", "-D", "--", branch];
             let args = [&crate::auto_pull::NO_HOOKS[..], &delete].concat();
@@ -1347,12 +1368,16 @@ fn run_worktree_add(
     }
     crate::process::git_worktree_add(project, args, timeout)
 }
-fn local_branch_exists(project: &Path, branch: &str) -> Result<bool, String> {
+fn local_branch_exists(
+    project: &Path,
+    branch: &str,
+    timeout: std::time::Duration,
+) -> Result<bool, String> {
     let full = format!("refs/heads/{branch}");
     let out = crate::process::git_read(
         project,
         &["for-each-ref", "--format=%(refname)", "--", &full],
-        GIT_WORKTREE,
+        timeout,
     )?;
     Ok(String::from_utf8_lossy(&out).lines().any(|l| l == full))
 }

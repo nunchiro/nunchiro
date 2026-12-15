@@ -309,15 +309,26 @@ pub fn facts(dir: &Path) -> Option<GitFacts> {
     })
 }
 
+/// Shared deadline for `diff::start`'s three read-only git calls at session start.
+pub(crate) const START_BUDGET: Duration = GIT_TIMEOUT;
+
 /// Records the start state of `dir`. Runs once at session start, outside the registry lock.
 pub fn start(dir: &Path) -> Base {
+    let deadline = Instant::now() + START_BUDGET;
+    let git_within = |args: &[&str]| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("diff start budget exhausted".into());
+        }
+        crate::process::git_read(dir, args, left)
+    };
     // A folder an enclosing repository ignores is not under version control either.
-    if git(dir, &["rev-parse", "--is-inside-work-tree"]).is_err()
-        || git(dir, &["check-ignore", "-q", "."]).is_ok()
+    if git_within(&["rev-parse", "--is-inside-work-tree"]).is_err()
+        || git_within(&["check-ignore", "-q", "."]).is_ok()
     {
         return Base::NotGit;
     }
-    match git(dir, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]) {
+    match git_within(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]) {
         Ok(out) => Base::Commit {
             sha: String::from_utf8_lossy(&out).trim().to_string(),
         },

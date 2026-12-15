@@ -40,7 +40,7 @@ export function UserWidgets({ core, onGrab, onPick }: { core: ApprovalCore; onGr
   const [message, setMessage] = useState('');
   const ask = () => {
     const el = document.getElementById('composer') as HTMLTextAreaElement | null;
-    if (!el || el.disabled) return setMessage(t('rest.widgets.gallery.noSession'));
+    if (!el || el.disabled || el.closest('[data-landing]')) return setMessage(t('rest.widgets.gallery.noSession'));
     setMessage('');
     el.value = ASK + ASK_REST;
     el.focus();

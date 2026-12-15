@@ -345,8 +345,10 @@ test2('chat diff card: View opens Diff at the file', async ({ page, cc }) => {
   await openChat(page, s.id);
   await chat(page, s.id).locator('.dcard').getByRole('button', { name: 'View' }).click();
   expect(await opened(page)).toEqual([{ path: 'a.txt' }]);
-  await expect(page.locator('[data-path="a.txt"]')).toHaveAttribute('aria-pressed', 'true');
+  const dock = page.getByRole('complementary', { name: 'Diff' });
   await expect(page.getByRole('region', { name: 'Diff of a.txt' })).toBeVisible();
+  if (!(await dock.getByRole('list', { name: 'Changed files' }).isVisible())) await dock.locator('.dpick').click();
+  await expect(dock.locator('[data-path="a.txt"]')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test2('chat diff card: a path outside the session folder or a deleted file opens Diff without a path and says why', async ({ page, cc }) => {

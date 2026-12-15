@@ -14,7 +14,7 @@ import { StopAsk } from '../NewSession';
 import { ErrorLine, rawError } from '../errors';
 import { invoke } from '../pane/browser/control/bridge';
 import { inApp } from '../pane/browser/view/bridge';
-import { Row, Sec, Seg, Why } from '../settings/shell/Row';
+import { Reset, Row, Sec, Seg, Why } from '../settings/shell/Row';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { PAGE, SECTIONS } from './browser-prefs';
 import {
@@ -163,6 +163,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
         <Row
           setting="browserAgentDefault"
           label={t('bprofiles.agentDefaultLabel')}
+          reset={<Reset t={t} label={t('bprofiles.agentDefaultLabel')} show={agentDefaultRead && !isSealed} run={() => setAgentMode('sealed')} />}
           desc={t(isSealed ? 'bprofiles.agentDefaultSealedDesc' : 'bprofiles.agentDefaultSharedDesc')}
           control={
             <Seg

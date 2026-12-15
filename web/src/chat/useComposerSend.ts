@@ -360,7 +360,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // keeps that offer for its release, never its image path lines.
     const offerText = released ? (heldOffers.current.get(target.id) ?? '') : !ho && !row && !retry && target.kind !== 'shell' && typedBox(el) ? typed : '';
     heldOffers.current.delete(target.id);
-    const text = [withRefs(typed, refs), ...saved.paths].filter(Boolean).join('\n');
+    const lead = refs.length ? withRefs(typed, refs) : target.kind === 'shell' ? typed : typed.replace(/\s+$/, '');
+    const text = [lead, ...saved.paths].filter(Boolean).join('\n');
     // v1b-05 (end of block)
     // v25-quiet-chat (ticket 294 item 2): the first message to a session, while a dialog (trust, imports) is still asked, would be taken
     // as its answer. Later messages keep ticket 123's path (the composer sends with `seen`).
@@ -506,7 +507,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const typed = boxText(el);
     // Context chips go after the words, as Enter's send does; a bash command carries none.
     const refs = typed.startsWith('!') ? [] : refsOf(target.id);
-    const text = [withRefs(typed, refs), ...saved.paths].filter(Boolean).join('\n');
+    const lead = refs.length ? withRefs(typed, refs) : target.kind === 'shell' ? typed : typed.replace(/\s+$/, '');
+    const text = [lead, ...saved.paths].filter(Boolean).join('\n');
     el.value = '';
     el.style.height = '';
     el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text

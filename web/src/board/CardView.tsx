@@ -261,7 +261,7 @@ export function CardView({
   // and state are the one button (the tab stop), the rest are its siblings, and a click anywhere still opens the card.
   if (facts || hasChipControls) {
     // tabIndex -1: the menu hands focus back to the card (its data-menu row) when it closes.
-    // Omit role="button"/tabIndex while inline rename is active so the <input> is never nested inside an interactive role.
+    // Omit role="button"/tabIndex while inline rename is active so the rename input is never nested inside an interactive role.
     return (
       <div {...props} tabIndex={-1}>
         <div className="bmain" {...(isRenaming ? {} : { role: 'button', tabIndex: 0, 'aria-label': label })}>{body}</div>

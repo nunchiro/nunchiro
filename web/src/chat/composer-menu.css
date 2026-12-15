@@ -106,7 +106,7 @@
   background: var(--hover);
 }
 .composer-menu .pill[aria-selected='true'] {
-  color: var(--bg);
+  color: var(--panel);
   background: var(--text);
 }
 .composer-menu .pills .cm-hint {

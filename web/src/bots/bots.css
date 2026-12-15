@@ -133,7 +133,7 @@
   border: 1px dashed transparent;
 }
 .bot-face-ctl[data-drop-active] {
-  border-color: var(--accent, var(--ink));
+  border-color: var(--accent, var(--text));
   background: var(--hover, var(--panel));
 }
 .bot-face-acts {
@@ -184,7 +184,7 @@
   cursor: pointer;
 }
 .face-agent-opt[aria-checked='true'] {
-  border-color: var(--accent, var(--ink));
+  border-color: var(--accent, var(--text));
   background: var(--hover, var(--panel));
   font-weight: 600;
 }
@@ -205,7 +205,7 @@
   padding: var(--sp-8, 8px);
   border-radius: var(--r-8);
   border: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--panel);
   color: var(--text);
   font-size: var(--fs-11, 11px);
   line-height: 1.45;
@@ -226,7 +226,7 @@
   color: var(--muted);
 }
 .face-dropzone[data-drop-active] {
-  border-color: var(--accent, var(--ink));
+  border-color: var(--accent, var(--text));
   background: var(--hover, var(--panel));
   color: var(--text);
 }
@@ -249,7 +249,7 @@
   cursor: pointer;
 }
 .face-preset-btn:hover {
-  border-color: var(--accent, var(--ink));
+  border-color: var(--accent, var(--text));
 }
 .face-preset-img {
   display: block;

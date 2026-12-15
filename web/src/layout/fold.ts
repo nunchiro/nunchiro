@@ -48,6 +48,8 @@ export function useFold(body: RefObject<HTMLElement | null>, layout: Layout, edi
     /** Columns the main zone has now; null when it shows neither a terminal nor a chat (Settings, nothing open);
      *  undefined when it cannot tell yet. */
     const columns = () => {
+      // Maximising a side pane hides .layout (pane.css): hold the current folds rather than unfolding a folded sidebar into it.
+      if (body.current?.querySelector(':scope > .sbar [data-side-pane][data-max]')) return undefined;
       const s = st.current;
       const zone = el.querySelector(`[data-zone-id="${CSS.escape(main)}"]`);
       // AGENTVIEW: the side pane's terminal is a part of the session view, not the main zone's width.

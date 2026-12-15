@@ -70,7 +70,7 @@ export function Library({ t, core, bars, layout, onGrab, onAdd, onNest, refused 
   // The agent makes the widget: the card fills the focused session's composer (Enter sends it), as the gallery's card did.
   const ask = () => {
     const el = document.getElementById('composer') as HTMLTextAreaElement | null;
-    if (!el || el.disabled) return setAsked(t('rest.layout.noSession'));
+    if (!el || el.disabled || el.closest('[data-landing]')) return setAsked(t('rest.layout.noSession'));
     setAsked('');
     el.value = ASK + '\nCreate it with `nunchiro widget new <name>`, edit its widget.sh (the Widgets section of the nunchiro skill), and tell me when it is ready so I can allow it.';
     el.focus();

@@ -47,13 +47,23 @@ function shown(el: HTMLElement, r: DOMRect) {
   const rt = Math.min(r.right, innerWidth);
   const b = Math.min(r.bottom, innerHeight);
   if (rt - l < 1 || b - t < 1) return false;
-  return [
-    [(l + rt) / 2, (t + b) / 2],
+  const cx = (l + rt) / 2;
+  const cy = (t + b) / 2;
+  const fast = [
+    [cx, cy],
+    [cx, t + 1],
+    [cx, b - 1],
+    [l + 1, cy],
+    [rt - 1, cy],
     [l + 1, t + 1],
     [rt - 1, t + 1],
     [l + 1, b - 1],
     [rt - 1, b - 1],
   ].some(([x, y]) => shownAt(el, x, y));
+  if (fast) return true;
+  // Partially clipped targets (e.g. a few pixels of a rounded row at a scroll edge) may miss the fixed sample points.
+  for (let y = t + 0.5; y < b; y += 6) for (let x = l + 0.5; x < rt; x += 6) if (shownAt(el, x, y)) return true;
+  return false;
 }
 // The prefix badge is still on screen while hints collect and gone once they show, so it hides nothing.
 const shownAt = (el: HTMLElement, x: number, y: number) => {

@@ -82,7 +82,7 @@ export const whoOf = (s: Session) => sessionName(s);
 
 /** Ticket 1190 (needs 230): the Yes row of Claude's folder-trust question (core `queue::TRUST_YES`), the one dialog choice
  *  the owner's card sends (the core refuses it from agents, the CLI and a paired browser). Its index, or -1. */
-export const trustYes = (d: Decision) => (d.kind === 'dialog' ? d.choices.findIndex((c) => c.label === 'Yes, I trust this folder') : -1);
+export const trustYes = (d: Decision) => (d.kind === 'dialog' ? (d.choices ?? []).findIndex((c) => c.label === 'Yes, I trust this folder') : -1);
 /** Known `OwnerAsk.type` values supported by this window (excluding retired or future kinds). */
 export const KNOWN_OWNER_TYPES = new Set([
   'approval',
@@ -118,7 +118,8 @@ export const KNOWN_OWNER_TYPES = new Set([
 
 /** `t`: the window's language for the labels and notes (ticket 565). */
 export function plan(d: Decision, session: Session | undefined, t: T, v: AskView | undefined = askOf(d.id)): Plan {
-  const persistent = d.choices.filter((c) => c.changes_settings).map((c) => c.label);
+  const choices = d.choices ?? [];
+  const persistent = choices.filter((c) => c.changes_settings).map((c) => c.label);
   // v1a-23: a human action a session asked for. A widget or integration source is reviewed in the permission sheet
   // (the strip's Review button; r2: sources too), so its card sends only Dismiss; verified yes is one click. Never
   // typed into a terminal.
@@ -184,10 +185,10 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
       ],
       terminal: persistent,
     };
-  if (d.kind === 'dialog') return { acts: [{ label: t('own.ans.decline'), answer: { type: 'deny' }, code: 'KeyN' }], terminal: d.choices.map((c) => c.label) };
+  if (d.kind === 'dialog') return { acts: [{ label: t('own.ans.decline'), answer: { type: 'deny' }, code: 'KeyN' }], terminal: choices.map((c) => c.label) };
   if (d.kind !== 'question') return { acts: [], terminal: [], note: t('settings.err.version') };
   const acts: Act[] = [];
-  d.choices.forEach((c, index) => {
+  choices.forEach((c, index) => {
     if (!c.changes_settings && index < 9 && !takesText(c.label)) acts.push({ label: `${index + 1} ${c.label}`, answer: { type: 'choose', index }, code: `Digit${index + 1}` });
   });
   acts.push({ label: t('own.ans.cancel'), answer: { type: 'deny' }, code: 'KeyN' });

@@ -240,45 +240,57 @@ test('reset_every_row: every switch, select, stepper and choice on every Setting
     await goPage(app, id);
     await expect(app.locator(`#snav-${id}`)).toHaveAttribute('aria-current', 'page');
     await app.waitForTimeout(500); // the page's core reads settle
-    // Every closed fold and add form opened first.
-    const closed = body(app).locator('[aria-expanded="false"]:not([role="combobox"], [aria-haspopup])'); // a picker or menu is not a fold
-    for (let n = await closed.count(); n > 0; n--) {
-      const next = closed.first();
-      if (!(await next.isVisible()) || (await next.isDisabled())) break;
-      await next.click();
-    }
-    // And every <details> (the terminal page's "More", the hint page's "Advanced").
-    await body(app).locator('details:not([open])').evaluateAll((els) => els.forEach((e) => e.setAttribute('open', '')));
-    await app.waitForTimeout(200);
-    const all = body(app).locator(CONTROLS);
-    for (let i = 0, n = await all.count(); i < n; i++) {
-      const c = all.nth(i);
-      let key = `${id}: control ${i}`;
-      try {
-        if (i >= (await all.count()) || !(await c.isVisible()) || (await c.isDisabled()) || (await c.getAttribute('aria-disabled')) === 'true') continue;
-        const kind: Kind = (await c.getAttribute('role')) === 'switch' ? 'switch' : (await c.getAttribute('role')) === 'radiogroup' ? 'group' : (await c.evaluate((e) => e.tagName)) === 'SELECT' ? 'select' : 'number';
-        const row = c.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " srow ") or contains(concat(" ", normalize-space(@class), " "), " prv-ln ")][1]');
-        const lone = await c.evaluate((e) => `${e.closest('section')?.querySelector('h2')?.textContent ?? '?'} / ${e.getAttribute('aria-label') ?? e.getAttribute('name') ?? e.className}`);
-        // A row with no name of its own (an add form's field, #43) goes by its card and label, as a control outside a row.
-        const label = row.locator('.snm > span, .prv-k > span').first();
-        const name = ((await label.count()) ? await label.textContent() : null) ?? lone;
-        key = `${id}: ${name.trim()}${(await row.count()) ? '' : ' (no row)'}`;
-        const exempt = EXEMPT.find((e) => e.match.test(key));
-        if (exempt) { matched.add(exempt.match); continue; }
-        if (!(await row.count())) { bad.push(key); continue; }
-        const reset = row.locator('.sreset');
-        const was = await shows(c, kind);
-        if ((await reset.count()) > 0) { bad.push(`${key}: reset shown before any change`); continue; }
-        if (!(await change(c, kind))) continue;
-        const came = await reset.first().waitFor({ timeout: 2500 }).then(() => true, () => false);
-        if (!came) { bad.push(`${key}: no reset after a change (${kind})`); await put(c, kind, was).catch(() => {}); continue; }
-        await reset.first().click();
-        const back = await expect.poll(() => shows(c, kind), { timeout: 3000 }).toBe(was).then(() => true, () => false);
-        const gone = await expect(reset).toHaveCount(0, { timeout: 3000 }).then(() => true, () => false);
-        driven.push(key);
-        if (!back || !gone) { bad.push(`${key}: reset ${back ? '' : 'did not bring the first value back'}${gone ? '' : ' did not go away'}`); await put(c, kind, was).catch(() => {}); }
-      } catch (e) {
-        bad.push(`${key}: could not be driven: ${String((e as Error).message).replace(/\s+/g, ' ').slice(0, 1200)}`);
+    // Pages with in-page tabs (e.g. Extensions: Skills / Hooks / Plugins / MCP) walk each tab so controls on non-default tabs are checked too.
+    const tabs = body(app).locator('[role="tablist"] [role="tab"]');
+    const tabCount = await tabs.count();
+    for (let t = 0; t < Math.max(1, tabCount); t++) {
+      if (tabCount > 0) {
+        const tab = tabs.nth(t);
+        if (await tab.isVisible()) {
+          await tab.click();
+          await app.waitForTimeout(250);
+        }
+      }
+      // Every closed fold and add form opened first.
+      const closed = body(app).locator('[aria-expanded="false"]:not([role="combobox"], [aria-haspopup])'); // a picker or menu is not a fold
+      for (let n = await closed.count(); n > 0; n--) {
+        const next = closed.first();
+        if (!(await next.isVisible()) || (await next.isDisabled())) break;
+        await next.click();
+      }
+      // And every <details> (the terminal page's "More", the hint page's "Advanced").
+      await body(app).locator('details:not([open])').evaluateAll((els) => els.forEach((e) => e.setAttribute('open', '')));
+      await app.waitForTimeout(200);
+      const all = body(app).locator(CONTROLS);
+      for (let i = 0, n = await all.count(); i < n; i++) {
+        const c = all.nth(i);
+        let key = `${id}: control ${i}`;
+        try {
+          if (i >= (await all.count()) || !(await c.isVisible()) || (await c.isDisabled()) || (await c.getAttribute('aria-disabled')) === 'true') continue;
+          const kind: Kind = (await c.getAttribute('role')) === 'switch' ? 'switch' : (await c.getAttribute('role')) === 'radiogroup' ? 'group' : (await c.evaluate((e) => e.tagName)) === 'SELECT' ? 'select' : 'number';
+          const row = c.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " srow ") or contains(concat(" ", normalize-space(@class), " "), " prv-ln ")][1]');
+          const lone = await c.evaluate((e) => `${e.closest('section')?.querySelector('h2')?.textContent ?? '?'} / ${e.getAttribute('aria-label') ?? e.getAttribute('name') ?? e.className}`);
+          // A row with no name of its own (an add form's field, #43) goes by its card and label, as a control outside a row.
+          const label = row.locator('.snm > span, .prv-k > span').first();
+          const name = ((await label.count()) ? await label.textContent() : null) ?? lone;
+          key = `${id}: ${name.trim()}${(await row.count()) ? '' : ' (no row)'}`;
+          const exempt = EXEMPT.find((e) => e.match.test(key));
+          if (exempt) { matched.add(exempt.match); continue; }
+          if (!(await row.count())) { bad.push(key); continue; }
+          const reset = row.locator('.sreset');
+          const was = await shows(c, kind);
+          if ((await reset.count()) > 0) { bad.push(`${key}: reset shown before any change`); continue; }
+          if (!(await change(c, kind))) continue;
+          const came = await reset.first().waitFor({ timeout: 2500 }).then(() => true, () => false);
+          if (!came) { bad.push(`${key}: no reset after a change (${kind})`); await put(c, kind, was).catch(() => {}); continue; }
+          await reset.first().click();
+          const back = await expect.poll(() => shows(c, kind), { timeout: 3000 }).toBe(was).then(() => true, () => false);
+          const gone = await expect(reset).toHaveCount(0, { timeout: 3000 }).then(() => true, () => false);
+          driven.push(key);
+          if (!back || !gone) { bad.push(`${key}: reset ${back ? '' : 'did not bring the first value back'}${gone ? '' : ' did not go away'}`); await put(c, kind, was).catch(() => {}); }
+        } catch (e) {
+          bad.push(`${key}: could not be driven: ${String((e as Error).message).replace(/\s+/g, ' ').slice(0, 1200)}`);
+        }
       }
     }
   }

@@ -23,7 +23,7 @@ import type { Session } from '../../types';
 import { RefreshIcon } from '../git/logos';
 import { DOCS, INSTALL } from '../onboarding/state';
 import { StrokeIcon } from '../shell/NavIcon';
-import { Row, Switch } from '../shell/Row';
+import { Reset, Row, Switch } from '../shell/Row';
 import { useScope } from '../shell/scope';
 import { useCoreFeature } from '../useFeatureSetting';
 import { AcpLogin, AcpLoginChip } from './acpSignIn';
@@ -957,6 +957,7 @@ export function ProviderSplit(p: SplitProps) {
                 setting="providers.auto_update_idle"
                 label={t('providerUpdate.autoIdleLabel')}
                 chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
+                reset={<Reset t={t} label={t('providerUpdate.autoIdleLabel')} show={!isRemote && autoUpdateIdle} run={() => void setAutoUpdateIdle(null)} />}
                 desc={
                   autoUpdateErr ? (
                     <span role="alert" title={autoUpdateErr}>

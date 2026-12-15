@@ -116,9 +116,17 @@ test('chat_controls_reachable: composer box on the chat background', async ({ pa
   const bg = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await bg('.composer')).toBe(await bg(`.chat[data-session="${s.id}"]`)); // no band between pane and composer
   await page.mouse.click(5, 5);
-  // Ticket 1041 (polish-1121 .comp): a tint step, no border and no shadow.
+  // Raised composer surface with one 1px inset --line hairline (no outer border).
   await expect.poll(() => box.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
-  expect(await box.evaluate((el) => [getComputedStyle(el).boxShadow, getComputedStyle(el).borderTopWidth])).toEqual(['none', '0px']);
+  const line = await page.evaluate(() => {
+    const p = document.createElement('i');
+    p.style.color = 'var(--line)';
+    document.body.append(p);
+    const c = getComputedStyle(p).color;
+    p.remove();
+    return c;
+  });
+  expect(await box.evaluate((el) => [getComputedStyle(el).boxShadow, getComputedStyle(el).borderTopWidth])).toEqual([`${line} 0px 0px 0px 1px inset`, '0px']);
 });
 
 test('empty_state_hint_keeps_its_size', async ({ page, chatCore }) => {

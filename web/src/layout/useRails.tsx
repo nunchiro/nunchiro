@@ -224,6 +224,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   /** The pane widget hosted in side `sd` right now (when no bar widget or exclusive right view owns it), or null. */
   const paneOn = (sd: Side, b = bars): 'terminal' | 'browser' | 'preview' | null => {
     if (sd === 'right' && overSide) return null;
+    if (paneState.you && !paneSession && browserSide === sd) return 'browser';
     if (b.active[sd]) return null;
     return paneSide === sd ? paneKind : null;
   };
@@ -286,7 +287,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   useEffect(() => void (paneState.you && overSide && closeOver()), [paneState.you]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The single occupant shown in side `sd`'s slot, or null. Guarantees at most one lit icon per side. */
   const shownOn = (sd: Side, b = bars): string | null =>
-    sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : b.active[sd] ?? paneOn(sd, b);
+    sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : paneOn(sd, b) ?? b.active[sd];
   const pressed = (w: string) => {
     if (w === 'team') return teamSide;
     if (w === 'schedules') return schedSide;
@@ -358,7 +359,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       }
       if (browserTab) return openBrowserTab();
       if (paneOn(browserSide) === 'browser') return showYou(false);
-      clearBarSide(browserSide);
+      if (browserSide === 'right' && overSide) closeOver();
       return showYou(true);
     }
     const key = foldOf(w);
@@ -367,6 +368,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (kindOf(w) === 'board' && !Object.values(bars.active).includes(w)) return toggleBoard();
     const sd = where(bars, w);
     if (sd === 'right' && overSide && bars.active.right === w) return closeOver(); // it was under the Team view (or Schedules)
+    if (sd === browserSide && paneState.you && !paneSession && bars.active[sd] === w) return showYou(false); // it was under the user's Browser
     if (sd) closePaneOn(sd);
     if (kindOf(w) === 'diff' && sd && bars.active[sd] !== w) return openDiff();
     const opening = !pressed(w);
@@ -380,6 +382,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     const key = foldOf(w);
     if (key) return fold.unfold(key);
     if (where(bars, w) === 'right' && overSide && bars.active.right === w) closeOver(); // look v10 N10-S2-1: it was under the Team view (or Schedules), as iconClick
+    if (where(bars, w) === browserSide && paneState.you && !paneSession && bars.active[browserSide] === w) showYou(false);
     showWidget(w, toggleIt);
   };
   showDecisions.current = openCmd('decisions');

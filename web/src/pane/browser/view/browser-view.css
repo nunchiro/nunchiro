@@ -159,6 +159,8 @@
   padding: 16px;
   text-align: center;
   overflow: auto;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .bview .bfail-title {
   font-weight: 600;

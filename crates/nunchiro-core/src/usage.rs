@@ -166,6 +166,10 @@ pub struct Row {
     /// Models seen in the last 7 days that `PRICES` does not list: the page says "cost unknown for" them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unpriced_models: Vec<String>,
+    /// Optional non-secret cross-machine account fingerprint (16-char SHA-256 hex prefix derived from status identity,
+    /// never containing tokens or raw email/org). Absent when unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_fingerprint: Option<String>,
 }
 /// Why a link in the user's own default folder was or was not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,6 +469,7 @@ fn rows_with(
                 .as_ref()
                 .map(|t| extra_ahead(&t.extra, now))
                 .unwrap_or_default();
+            let account_fingerprint = crate::accounts::fingerprint(agent, &id);
             rows.push(Row {
                 agent,
                 id,
@@ -489,6 +494,7 @@ fn rows_with(
                 limits_at: told.as_ref().map(|t| t.at),
                 link,
                 unpriced_models: found.unpriced_models.into_iter().collect(),
+                account_fingerprint,
             });
         }
         budget.partial |= prov.partial;

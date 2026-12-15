@@ -552,8 +552,14 @@ fn the_context_handover_rule() {
         turnover::context_ready(fill(190_000, 200_000), 90, Some(now - 4 * hour), now),
         Some(95)
     );
-    assert!(turnover::context_choice("75").is_err());
+    assert_eq!(turnover::context_choice("75"), Ok(75));
+    assert_eq!(turnover::context_choice("85"), Ok(85));
+    assert_eq!(turnover::context_choice("50"), Ok(50));
+    assert_eq!(turnover::context_choice("95"), Ok(95));
+    assert!(turnover::context_choice("49").is_err());
+    assert!(turnover::context_choice("96").is_err());
     assert_eq!(turnover::context_choice("none"), Ok(0));
+    assert_eq!(turnover::context_choice("0"), Ok(0));
 }
 
 /// A context handover that ended before a card of its own appeared clears the place's time (so a later pass tries

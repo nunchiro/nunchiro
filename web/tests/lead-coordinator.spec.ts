@@ -161,13 +161,79 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await expect(family).toBeChecked();
   await family.click();
   await expect.poll(() => place(core, project).reviewer_family).toBe(false);
-  await sec.locator('[name="place-turns"][value="0"]').click({ force: true });
+  await sec.locator('[data-row="turn-budget"] [data-off-toggle]').click();
   await expect.poll(() => place(core, project).turn_budget).toBe(0);
   // Saved in the project's playbook file, which Open as file opens.
   await sec.getByRole('button', { name: 'Open as file' }).click();
   const file = path.join(project, '.nunchiro/playbook.toml');
   await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8')).toContain('into_main_ask = false');
   await expect.poll(() => core.opened()).toContain('playbook.toml');
+});
+
+test('team budget and context handover accept custom numeric values, off, reset, and reject invalid input', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  await openSettings(app);
+  await goPage(app, 'team');
+  const sec = app.locator('.settings .place-sec');
+  const pick = sec.locator('.place-pick button').first();
+  if (await pick.isVisible()) await pick.click();
+
+  const turnsRow = sec.locator('[data-row="turn-budget"]');
+  const ctxRow = sec.locator('[data-row="context-handover"]');
+  const turnsIn = turnsRow.locator('input[name="place-turns"][type="number"]');
+  const ctxIn = ctxRow.locator('input[name="place-context"][type="number"]');
+
+  // Default values displayed in compact numeric controls (150 turns, 80%)
+  await expect(turnsIn).toHaveValue('150');
+  await expect(ctxIn).toHaveValue('80');
+  await expect(ctxRow.locator('.unit')).toHaveText('%');
+
+  // Custom values save cleanly to core & playbook.toml
+  await turnsIn.fill('200');
+  await turnsIn.press('Enter');
+  await expect.poll(() => place(core, project).turn_budget).toBe(200);
+
+  await ctxIn.fill('85');
+  await ctxIn.press('Enter');
+  await expect.poll(() => place(core, project).context_handover).toBe(85);
+
+  const file = path.join(project, '.nunchiro/playbook.toml');
+  await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8')).toContain('coordinator_turn_budget = 200');
+  await expect.poll(() => fs.readFileSync(file, 'utf8')).toContain('coordinator_context_handover = 85');
+
+  // Invalid values are rejected (aria-invalid while typing, never persisted, reverted on blur)
+  await turnsIn.fill('5000');
+  await expect(turnsIn).toHaveAttribute('aria-invalid', 'true');
+  await turnsIn.press('Enter');
+  await turnsIn.blur();
+  await expect(turnsIn).toHaveValue('200');
+  expect(place(core, project).turn_budget).toBe(200);
+
+  await ctxIn.fill('30');
+  await expect(ctxIn).toHaveAttribute('aria-invalid', 'true');
+  await ctxIn.press('Enter');
+  await ctxIn.blur();
+  await expect(ctxIn).toHaveValue('85');
+  expect(place(core, project).context_handover).toBe(85);
+
+  // Turning Off via None button or clearing to blank sets 0 (disabled)
+  await turnsRow.locator('[data-off-toggle]').click();
+  await expect.poll(() => place(core, project).turn_budget).toBe(0);
+  await expect(turnsIn).toHaveValue('');
+
+  await ctxIn.fill('');
+  await ctxIn.press('Enter');
+  await expect.poll(() => place(core, project).context_handover).toBe(0);
+  await expect(ctxIn).toHaveValue('');
+
+  // Reset buttons restore defaults (150 and 80; core omits default values on wire)
+  await turnsRow.locator('button.sreset').click();
+  await expect.poll(() => place(core, project).turn_budget ?? 150).toBe(150);
+  await expect(turnsIn).toHaveValue('150');
+
+  await ctxRow.locator('button.sreset').click();
+  await expect.poll(() => place(core, project).context_handover ?? 80).toBe(80);
+  await expect(ctxIn).toHaveValue('80');
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.

@@ -1569,6 +1569,13 @@
     },
     "AgyLimits": {
       "properties": {
+        "account_fingerprint": {
+          "description": "Optional non-secret cross-machine account fingerprint (16-char SHA-256 hex prefix) when reported by the CLI.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "groups": {
           "items": {
             "$ref": "#/$defs/AgyGroup"
@@ -26143,6 +26150,13 @@
     },
     "UsageRow": {
       "properties": {
+        "account_fingerprint": {
+          "description": "Optional non-secret cross-machine account fingerprint (16-char SHA-256 hex prefix derived from status identity,\nnever containing tokens or raw email/org). Absent when unavailable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "agent": {
           "$ref": "#/$defs/AccountsAgent"
         },

@@ -801,6 +801,7 @@ export function UsagePage({
         displayLabel,
         machineId: item.machineId,
         machineName: item.machineName,
+        machines: item.machines,
         local: item.local,
         freshness: item.freshness,
         cachedAt: item.cachedAt,
@@ -879,7 +880,7 @@ export function UsagePage({
       limits: chosen.limits,
       machineId: chosen.machineId,
       machineName: chosen.machineName,
-      showMachine: !chosen.local,
+      showMachine: !chosen.local && chosen.machines.length <= 1,
       stale,
       staleAt: stale ? (staleByFreshness ? (chosen.cachedAt ?? updatedMs) : updatedMs) : null,
     };

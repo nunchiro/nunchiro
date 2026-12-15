@@ -43,6 +43,7 @@ export interface DedupedAccountLimit {
   displayLabel: string;
   machineId: string;
   machineName: string;
+  machines: string[];
   local: boolean;
   freshness: MachineFreshness;
   cachedAt: number | null;
@@ -56,6 +57,7 @@ export interface DedupedAgyLimit {
   accountLabel?: string;
   machineId: string;
   machineName: string;
+  machines: string[];
   local: boolean;
   freshness: MachineFreshness;
   cachedAt: number | null;
@@ -491,13 +493,98 @@ function resolveDisplayLabel(row: FleetAccountRow, labels?: Account[]): string {
   return row.id === 'own' ? 'Default' : row.id.slice(0, 8);
 }
 
+/** Clock/rounding tolerance (seconds) when matching window reset timestamps across machines. */
+const RESET_MATCH_TOLERANCE_SEC = 120;
+
+function normalizeLabel(label: string): string {
+  return label.trim().toLowerCase();
+}
+
+function normFingerprint(fp: string | undefined | null): string | null {
+  if (typeof fp !== 'string') return null;
+  const trimmed = fp.trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function validReset(ts: number | undefined | null): number | null {
+  return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : null;
+}
+
+function resetsConflict(a: number | undefined | null, b: number | undefined | null): boolean {
+  const ra = validReset(a);
+  const rb = validReset(b);
+  return ra !== null && rb !== null && Math.abs(ra - rb) > RESET_MATCH_TOLERANCE_SEC;
+}
+
+function accountsCanMerge(a: DedupedAccountLimit, b: DedupedAccountLimit): boolean {
+  if (a.agent !== b.agent) return false;
+  if (a.machineId === b.machineId) return a.row.id === b.row.id;
+
+  const fpA = normFingerprint(a.row.account_fingerprint);
+  const fpB = normFingerprint(b.row.account_fingerprint);
+  if (fpA && fpB) return fpA === fpB;
+
+  if (normalizeLabel(a.displayLabel) !== normalizeLabel(b.displayLabel)) return false;
+  if (resetsConflict(a.row.weekly?.resets_at, b.row.weekly?.resets_at)) return false;
+  if (resetsConflict(a.row.session?.resets_at, b.row.session?.resets_at)) return false;
+
+  const extraA = a.row.extra_limits ?? [];
+  const extraB = b.row.extra_limits ?? [];
+  for (const ea of extraA) {
+    const eb = extraB.find((x) => x.key === ea.key);
+    if (eb && resetsConflict(ea.limit.resets_at, eb.limit.resets_at)) return false;
+  }
+  return true;
+}
+
+function agyBucketResetMap(limits: FleetAgyLimits): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const g of limits.groups) {
+    const gKey = normalizeLabel(g.name);
+    for (const b of g.buckets) {
+      if (b.disabled) continue;
+      const r = validReset(b.resets_at);
+      if (r !== null) out.set(`${gKey}\0${b.id}\0${b.window}`, r);
+    }
+  }
+  return out;
+}
+
+function agyCanMerge(a: DedupedAgyLimit, b: DedupedAgyLimit): boolean {
+  if (a.machineId === b.machineId) return true;
+
+  const fpA = normFingerprint(a.limits.account_fingerprint);
+  const fpB = normFingerprint(b.limits.account_fingerprint);
+  if (fpA && fpB) return fpA === fpB;
+
+  const resetsA = agyBucketResetMap(a.limits);
+  const resetsB = agyBucketResetMap(b.limits);
+  let overlap = 0;
+  for (const [k, ra] of resetsA) {
+    const rb = resetsB.get(k);
+    if (rb !== undefined) {
+      overlap += 1;
+      if (Math.abs(ra - rb) > RESET_MATCH_TOLERANCE_SEC) return false;
+    }
+  }
+  if (overlap > 0) return true;
+  if (resetsA.size === 0 && resetsB.size === 0) {
+    const groupsA = new Set(a.limits.groups.map((g) => normalizeLabel(g.name)));
+    return b.limits.groups.some((g) => groupsA.has(normalizeLabel(g.name)));
+  }
+  return false;
+}
+
+function addMachineName(list: string[], name: string): string[] {
+  return list.includes(name) ? list : [...list, name];
+}
+
 /**
- * Collate account-scoped limits (Claude, Codex, Antigravity) per machine across the fleet.
- * Until core sends a verified cross-machine account identity, cards are keyed per machine
- * (`(machineId, agent, id)` for Claude/Codex, `machineId` for Antigravity) so accounts on
- * different machines never hide each other and percentages are NEVER summed.
- * For the same machine/account, live snapshots strictly beat cached snapshots (even post-reset empty),
- * and expired cached windows (`resets_at < now`) are dropped.
+ * Collate and deduplicate account-scoped limits (Claude, Codex, Antigravity) across the fleet.
+ * Same-account cards across machines merge when their verified `account_fingerprint` matches,
+ * or (when unavailable) when `(agent, normalized displayLabel)` matches and overlapping reset
+ * timestamps agree within ±120s — keeping the single freshest snapshot (never summing percentages)
+ * while preserving distinct accounts as separate cards.
  */
 export function dedupeFleetLimits(
   inputs: FleetLimitsInput[],
@@ -507,8 +594,8 @@ export function dedupeFleetLimits(
   agy: DedupedAgyLimit[];
 } {
   const nowSec = now / 1000;
-  const accountWinners = new Map<string, { item: DedupedAccountLimit; rank: FreshnessRank; order: number }>();
-  const agyWinners = new Map<string, { item: DedupedAgyLimit; rank: FreshnessRank; order: number }>();
+  const accountGroups: { item: DedupedAccountLimit; rank: FreshnessRank; order: number; members: DedupedAccountLimit[] }[] = [];
+  const agyGroups: { item: DedupedAgyLimit; rank: FreshnessRank; order: number; members: DedupedAgyLimit[] }[] = [];
   let seq = 0;
 
   for (const input of inputs) {
@@ -541,16 +628,24 @@ export function dedupeFleetLimits(
         displayLabel,
         machineId: input.machineId,
         machineName: input.machineName,
+        machines: [input.machineName],
         local: input.local,
         freshness: effFreshness,
         cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
         observedAt,
       };
-      const existing = accountWinners.get(key);
+      const existing = accountGroups.find((g) => g.members.every((m) => accountsCanMerge(item, m)));
       if (!existing) {
-        accountWinners.set(key, { item, rank, order: seq++ });
-      } else if (isFresherCandidate(rank, existing.rank)) {
-        accountWinners.set(key, { item, rank, order: existing.order });
+        accountGroups.push({ item, rank, order: seq++, members: [item] });
+      } else {
+        existing.members.push(item);
+        const machines = addMachineName(existing.item.machines, input.machineName);
+        if (isFresherCandidate(rank, existing.rank)) {
+          existing.item = { ...item, machines };
+          existing.rank = rank;
+        } else {
+          existing.item = { ...existing.item, machines };
+        }
       }
     }
 
@@ -574,26 +669,34 @@ export function dedupeFleetLimits(
           limits: agyLimits,
           machineId: input.machineId,
           machineName: input.machineName,
+          machines: [input.machineName],
           local: input.local,
           freshness: effFreshness,
           cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
           observedAt,
         };
-        const existing = agyWinners.get(key);
+        const existing = agyGroups.find((g) => g.members.every((m) => agyCanMerge(item, m)));
         if (!existing) {
-          agyWinners.set(key, { item, rank, order: seq++ });
-        } else if (isFresherCandidate(rank, existing.rank)) {
-          agyWinners.set(key, { item, rank, order: existing.order });
+          agyGroups.push({ item, rank, order: seq++, members: [item] });
+        } else {
+          existing.members.push(item);
+          const machines = addMachineName(existing.item.machines, input.machineName);
+          if (isFresherCandidate(rank, existing.rank)) {
+            existing.item = { ...item, machines };
+            existing.rank = rank;
+          } else {
+            existing.item = { ...existing.item, machines };
+          }
         }
       }
     }
   }
 
   const agentRank = (a: AccountAgent) => (a === 'claude' ? 0 : 1);
-  const accounts = [...accountWinners.values()]
+  const accounts = accountGroups
     .sort((a, b) => agentRank(a.item.agent) - agentRank(b.item.agent) || a.order - b.order)
     .map((e) => e.item);
-  const agy = [...agyWinners.values()]
+  const agy = agyGroups
     .sort((a, b) => a.order - b.order)
     .map((e) => e.item);
 

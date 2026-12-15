@@ -1,8 +1,10 @@
 //! A place's defaults (`Place::default`) and the serde helpers its fields name.
 use super::*;
 
-/// The choices of `Place.turn_budget` (0: no budget), and its default.
+/// Suggested choices of `Place.turn_budget` (0: no budget), its allowed range, and its default.
 pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
+pub const TURN_BUDGET_MIN: u32 = 1;
+pub const TURN_BUDGET_MAX: u32 = 1000;
 const TURN_BUDGET: u32 = 150;
 pub(super) fn budget_default() -> u32 {
     TURN_BUDGET

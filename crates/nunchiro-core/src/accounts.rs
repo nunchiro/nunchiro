@@ -14,7 +14,7 @@ pub const CONFIG_ENV: [&str; 3] = [
 ];
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     ffi::{CStr, CString, OsString},
     fs,
     io::Read,
@@ -599,6 +599,46 @@ pub(crate) fn check_own_rows_soon(home: &Path) {
     check_own_soon(home, Agent::Claude);
     check_own_soon(home, Agent::Codex);
 }
+/// Non-secret cross-machine account fingerprints (16-char SHA-256 hex prefix) captured from the agent's own status
+/// command (`claude auth status --json`). Never holds raw emails, org names, or any credentials (ADR #0001).
+const MAX_FINGERPRINTS: usize = 128;
+static FINGERPRINTS: Mutex<BTreeMap<(&'static str, String), String>> = Mutex::new(BTreeMap::new());
+
+fn folder_account_id(folder: Option<&Path>) -> String {
+    folder
+        .and_then(|f| f.file_name())
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| OWN.to_string())
+}
+
+fn record_fingerprint(agent: Agent, id: String, state: SignedIn, fp: Option<String>) {
+    let Ok(mut map) = FINGERPRINTS.lock() else {
+        return;
+    };
+    let key = (agent_name(agent), id);
+    match (state, fp) {
+        (SignedIn::Yes, Some(hash)) => {
+            if map.len() >= MAX_FINGERPRINTS && !map.contains_key(&key) {
+                map.clear();
+            }
+            map.insert(key, hash);
+        }
+        (SignedIn::No, _) => {
+            map.remove(&key);
+        }
+        _ => {}
+    }
+}
+
+/// Returns the last observed non-secret account fingerprint for `(agent, id)`, if available.
+pub(crate) fn fingerprint(agent: Agent, id: &str) -> Option<String> {
+    FINGERPRINTS
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&(agent_name(agent), id.to_string())).cloned())
+}
+
 /// Checks `agent`'s "Your own" row on its own thread, one at a time per agent, into `CORE_CHECKS`.
 pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
     static RUNNING: [std::sync::atomic::AtomicBool; 2] = [
@@ -611,14 +651,16 @@ pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
     }
     std::thread::spawn(move || {
         // The flag clears on a panic too, so a later pick starts the check again.
-        let state = std::panic::catch_unwind(|| {
-            probe_runs(agent, PROBE_TIMEOUT, || {
+        let result = std::panic::catch_unwind(|| {
+            probe_runs_with_fp(agent, PROBE_TIMEOUT, || {
                 probe_command(agent, None, |key| std::env::var_os(key))
             })
-            .0
         });
-        if let (Ok(state), Ok(mut c)) = (state, CORE_CHECKS.lock()) {
-            c[agent as usize] = Some(state);
+        if let Ok((state, _plan, fp)) = result {
+            record_fingerprint(agent, OWN.to_string(), state, fp);
+            if let Ok(mut c) = CORE_CHECKS.lock() {
+                c[agent as usize] = Some(state);
+            }
         }
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
     });
@@ -1597,9 +1639,11 @@ fn probe_status(
 ) -> Option<Answer> {
     let _slot = PROBES.take(wait)?;
     slotted();
-    Some(probe_runs(agent, PROBE_TIMEOUT, || {
+    let (state, plan, fp) = probe_runs_with_fp(agent, PROBE_TIMEOUT, || {
         probe_command(agent, folder, |key| std::env::var_os(key))
-    }))
+    });
+    record_fingerprint(agent, folder_account_id(folder), state, fp);
+    Some((state, plan))
 }
 /// The status command, its program found on the PATH the probe gets (ticket 424: started by posix_spawn, not a fork).
 fn probe_command(
@@ -1628,11 +1672,21 @@ fn probe_command(
 /// that gave no answer (it did not start, did not end inside `limit`, or was killed before it printed anything: a busy
 /// machine) is run once more, so one probe is at most `PROBE_RUNS` runs and about `PROBE_RUNS * limit` long. Any answer,
 /// signed out or printed before a kill included, is kept as it is.
+#[cfg(test)]
 fn probe_runs(
     agent: Agent,
     limit: Duration,
     command: impl Fn() -> Command,
 ) -> (SignedIn, Option<String>) {
+    let (state, plan, _fp) = probe_runs_with_fp(agent, limit, command);
+    (state, plan)
+}
+
+fn probe_runs_with_fp(
+    agent: Agent,
+    limit: Duration,
+    command: impl Fn() -> Command,
+) -> (SignedIn, Option<String>, Option<String>) {
     for _ in 0..PROBE_RUNS {
         if let Ok(out) = LIVE_PROBES.run(command(), limit)
             // Round 2: killed by a signal before it printed anything is no answer either (seen under load), so it is
@@ -1643,10 +1697,39 @@ fn probe_runs(
             let plan = (state == SignedIn::Yes)
                 .then(|| parse_plan(agent, &out.stdout))
                 .flatten();
-            return (state, plan);
+            let fp = (state == SignedIn::Yes)
+                .then(|| parse_fingerprint(agent, &out.stdout))
+                .flatten();
+            return (state, plan, fp);
         }
     }
-    (SignedIn::Unknown, None)
+    (SignedIn::Unknown, None, None)
+}
+
+/// Derives an opaque 16-hex-char SHA-256 fingerprint from non-secret account identity fields in Claude's status JSON
+/// (`email`, `orgId`/`organizationUuid`, `accountUuid`). Never reads secrets or exposes raw email/org values.
+pub fn parse_fingerprint(agent: Agent, stdout: &[u8]) -> Option<String> {
+    use sha2::Digest;
+    if agent != Agent::Claude {
+        return None;
+    }
+    let status = serde_json::from_slice::<serde_json::Value>(stdout).ok()?;
+    let field = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| status.get(*k)?.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+    };
+    let email = field(&["email", "emailAddress"]).to_ascii_lowercase();
+    let org = field(&["orgId", "organizationUuid"]).to_ascii_lowercase();
+    let account = field(&["accountUuid", "accountId"]).to_ascii_lowercase();
+    if email.is_empty() && org.is_empty() && account.is_empty() {
+        return None;
+    }
+    let canonical = format!("claude:{email}:{org}:{account}");
+    let digest = sha2::Sha256::digest(canonical.as_bytes());
+    Some(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
 }
 
 /// Ticket 323: `subscriptionType` from Claude's status JSON, only as a plain word, so a changed field can never carry

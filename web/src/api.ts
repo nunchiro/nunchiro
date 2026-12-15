@@ -301,6 +301,8 @@ export interface AccountUsage {
   extra_limits?: ExtraUsageLimit[];
   /** Ticket 1036: when Claude Code last handed this Claude account's limits to its status line (epoch seconds). */
   limits_at?: number;
+  /** Optional non-secret cross-machine account fingerprint (SHA-256 hex prefix). */
+  account_fingerprint?: string;
 }
 export interface ExtraUsageLimit {
   key: string;
@@ -331,6 +333,8 @@ export interface AgyLimitGroup {
 export interface AgyLimits {
   updated_at: number;
   groups: AgyLimitGroup[];
+  /** Optional non-secret cross-machine account fingerprint (SHA-256 hex prefix). */
+  account_fingerprint?: string;
 }
 /** Ticket 178 finding 20: one browser sign-in attempt (account_signin.rs `State`). */
 /** Ticket 370: `projects::clone::State`. `detail` is only for `other`, with any credentials removed by the core. */

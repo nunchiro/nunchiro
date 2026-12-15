@@ -1,7 +1,6 @@
 // Pure unit tests for multi-machine usage aggregation, offline snapshot cache, and account-deduped limits.
 import { expect, test } from '@playwright/test';
 import type { AccountUsage, Detail } from '../src/usage/UsageDetail';
-import type { AgyLimits } from '../src/api';
 import {
   LIVE_STALE_AFTER_MS,
   dedupeFleetLimits,
@@ -192,7 +191,7 @@ test('mergeDetails sums totals, provider splits, series buckets, models by (prov
   expect(merged.folders.find((f) => f.machine_id === 'build-vps')?.key).toBe('/home/user/nunchiro'); // personal-data-ok
 });
 
-test('M1: dedupeFleetLimits keeps per-machine cards separate for core-shaped rows and Antigravity limits without hiding accounts', () => {
+test('M1: dedupeFleetLimits merges same-account cards across machines and keeps distinct accounts separate', () => {
   const rowBase = (overrides: Partial<AccountUsage>): AccountUsage => ({
     agent: 'claude',
     id: 'own',
@@ -208,78 +207,252 @@ test('M1: dedupeFleetLimits keeps per-machine cards separate for core-shaped row
   const reset5h = nowSec + 3 * 3600;
   const reset7d = nowSec + 4 * 86_400;
 
-  const agyLocal: AgyLimits = {
-    updated_at: nowSec - 100,
-    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 80, resets_at: reset5h }] }],
-  };
-  const agyPeer: AgyLimits = {
-    updated_at: nowSec - 20,
-    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 15, resets_at: reset5h }] }],
-  };
+  // (a) Same default Claude account on This Mac & macbook with matching resets_at (within ±120s),
+  //     Codex Default with no limit records on both machines, and Antigravity with matching bucket resets_at -> merged into 1 card each.
+  const shared = dedupeFleetLimits(
+    [
+      {
+        machineId: 'this-mac',
+        machineName: 'This Mac',
+        local: true,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            limits_at: nowSec - 10,
+            weekly: { left_pct: 92, resets_at: reset7d },
+          }),
+          rowBase({ agent: 'codex', id: 'own' }),
+        ],
+        agyLimits: {
+          updated_at: nowSec - 100,
+          groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 80, resets_at: reset5h }] }],
+        },
+      },
+      {
+        machineId: 'macbook',
+        machineName: 'macbook',
+        local: false,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            limits_at: nowSec - 45,
+            weekly: { left_pct: 93, resets_at: reset7d + 45 },
+          }),
+          rowBase({ agent: 'codex', id: 'own' }),
+        ],
+        agyLimits: {
+          updated_at: nowSec - 15,
+          groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 75, resets_at: reset5h - 30 }] }],
+        },
+      },
+    ],
+    nowSec * 1000,
+  );
 
-  const res = dedupeFleetLimits([
-    {
-      machineId: 'this-mac',
-      machineName: 'This Mac',
-      local: true,
-      freshness: 'live',
-      cachedAt: nowSec * 1000,
-      rows: [
-        // Real core-shaped Row: no email/account_id/label, id === 'own', 20% used (80% left)
-        rowBase({
-          agent: 'claude',
-          id: 'own',
-          limits_at: nowSec - 10,
-          weekly: { left_pct: 80, resets_at: reset7d },
-        }),
-        rowBase({
-          agent: 'codex',
-          id: 'own',
-          session: { left_pct: 85, resets_at: reset5h },
-        }),
-      ],
-      agyLimits: agyLocal,
-    },
-    {
-      machineId: 'macbook',
-      machineName: 'MacBook Pro',
-      local: false,
-      freshness: 'live',
-      cachedAt: nowSec * 1000,
-      rows: [
-        // Second Mac's own Claude account at 95% used (5% left) -> MUST NOT be hidden behind This Mac's 20%!
-        rowBase({
-          agent: 'claude',
-          id: 'own',
-          limits_at: nowSec - 50,
-          weekly: { left_pct: 5, resets_at: reset7d },
-        }),
-        rowBase({
-          agent: 'codex',
-          id: 'own',
-          session: { left_pct: 40, resets_at: reset5h },
-        }),
-      ],
-      agyLimits: agyPeer,
-    },
-  ]);
+  const sharedClaude = shared.accounts.filter((a) => a.agent === 'claude');
+  expect(sharedClaude).toHaveLength(1);
+  // Freshest live snapshot wins (This Mac observedAt is newer); percentages are never summed.
+  expect(sharedClaude[0]!.machineId).toBe('this-mac');
+  expect(sharedClaude[0]!.row.weekly?.left_pct).toBe(92);
+  expect(sharedClaude[0]!.machines).toEqual(['This Mac', 'macbook']);
 
-  // Both machines' Claude `own` accounts render separately (neither hides the other, never summed)
-  const claudeCards = res.accounts.filter((a) => a.agent === 'claude');
-  expect(claudeCards).toHaveLength(2);
-  expect(claudeCards.find((c) => c.machineId === 'this-mac')?.row.weekly?.left_pct).toBe(80);
-  expect(claudeCards.find((c) => c.machineId === 'macbook')?.row.weekly?.left_pct).toBe(5);
+  const sharedCodex = shared.accounts.filter((a) => a.agent === 'codex');
+  expect(sharedCodex).toHaveLength(1);
+  expect(sharedCodex[0]!.machines).toEqual(['This Mac', 'macbook']);
 
-  // Both machines' Codex `own` accounts render separately
-  const codexCards = res.accounts.filter((a) => a.agent === 'codex');
-  expect(codexCards).toHaveLength(2);
-  expect(codexCards.find((c) => c.machineId === 'this-mac')?.row.session?.left_pct).toBe(85);
-  expect(codexCards.find((c) => c.machineId === 'macbook')?.row.session?.left_pct).toBe(40);
+  // Antigravity: merged into 1 card keeping fresher macbook live snapshot
+  expect(shared.agy).toHaveLength(1);
+  expect(shared.agy[0]!.machineId).toBe('macbook');
+  expect(shared.agy[0]!.limits.groups[0]!.buckets[0]!.left_pct).toBe(75);
+  expect(shared.agy[0]!.machines).toEqual(['This Mac', 'macbook']);
 
-  // Both machines' Antigravity limits render separately keyed by machineId
-  expect(res.agy).toHaveLength(2);
-  expect(res.agy.find((c) => c.machineId === 'this-mac')?.limits.groups[0]!.buckets[0]!.left_pct).toBe(80);
-  expect(res.agy.find((c) => c.machineId === 'macbook')?.limits.groups[0]!.buckets[0]!.left_pct).toBe(15);
+  // (b) Same Default label on two machines with DIFFERENT resets_at (> 120s apart) -> stays 2 separate cards!
+  const distinctByReset = dedupeFleetLimits(
+    [
+      {
+        machineId: 'this-mac',
+        machineName: 'This Mac',
+        local: true,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            limits_at: nowSec - 10,
+            weekly: { left_pct: 80, resets_at: reset7d },
+          }),
+          rowBase({
+            agent: 'codex',
+            id: 'own',
+            session: { left_pct: 85, resets_at: reset5h },
+          }),
+        ],
+        agyLimits: {
+          updated_at: nowSec - 100,
+          groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 80, resets_at: reset5h }] }],
+        },
+      },
+      {
+        machineId: 'macbook',
+        machineName: 'MacBook Pro',
+        local: false,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            limits_at: nowSec - 50,
+            weekly: { left_pct: 5, resets_at: reset7d + 3600 },
+          }),
+          rowBase({
+            agent: 'codex',
+            id: 'own',
+            session: { left_pct: 40, resets_at: reset5h + 600 },
+          }),
+        ],
+        agyLimits: {
+          updated_at: nowSec - 20,
+          groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 15, resets_at: reset5h + 1800 }] }],
+        },
+      },
+    ],
+    nowSec * 1000,
+  );
+
+  const distinctClaude = distinctByReset.accounts.filter((a) => a.agent === 'claude');
+  expect(distinctClaude).toHaveLength(2);
+  expect(distinctClaude.find((c) => c.machineId === 'this-mac')?.row.weekly?.left_pct).toBe(80);
+  expect(distinctClaude.find((c) => c.machineId === 'macbook')?.row.weekly?.left_pct).toBe(5);
+
+  const distinctCodex = distinctByReset.accounts.filter((a) => a.agent === 'codex');
+  expect(distinctCodex).toHaveLength(2);
+  expect(distinctCodex.find((c) => c.machineId === 'this-mac')?.row.session?.left_pct).toBe(85);
+  expect(distinctCodex.find((c) => c.machineId === 'macbook')?.row.session?.left_pct).toBe(40);
+
+  expect(distinctByReset.agy).toHaveLength(2);
+  expect(distinctByReset.agy.find((c) => c.machineId === 'this-mac')?.limits.groups[0]!.buckets[0]!.left_pct).toBe(80);
+  expect(distinctByReset.agy.find((c) => c.machineId === 'macbook')?.limits.groups[0]!.buckets[0]!.left_pct).toBe(15);
+
+  // (c) Explicit account_fingerprint overrides heuristic: different fingerprints stay separate even with identical resets_at;
+  //     matching fingerprints merge even with different labels or resets_at.
+  const byFingerprint = dedupeFleetLimits(
+    [
+      {
+        machineId: 'this-mac',
+        machineName: 'This Mac',
+        local: true,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            account_fingerprint: 'aaaaaaaaaaaaaaaa',
+            limits_at: nowSec - 10,
+            weekly: { left_pct: 80, resets_at: reset7d },
+          }),
+        ],
+        agyLimits: null,
+      },
+      {
+        machineId: 'macbook',
+        machineName: 'MacBook Pro',
+        local: false,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            account_fingerprint: 'bbbbbbbbbbbbbbbb',
+            limits_at: nowSec - 5,
+            weekly: { left_pct: 10, resets_at: reset7d },
+          }),
+        ],
+        agyLimits: null,
+      },
+    ],
+    nowSec * 1000,
+  );
+  expect(byFingerprint.accounts).toHaveLength(2);
+
+  const sameFingerprint = dedupeFleetLimits(
+    [
+      {
+        machineId: 'this-mac',
+        machineName: 'This Mac',
+        local: true,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            account_fingerprint: 'cccccccccccccccc',
+            limits_at: nowSec - 30,
+            weekly: { left_pct: 82, resets_at: reset7d },
+          }),
+        ],
+        agyLimits: null,
+      },
+      {
+        machineId: 'macbook',
+        machineName: 'MacBook Pro',
+        local: false,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'work-id',
+            account_fingerprint: 'cccccccccccccccc',
+            limits_at: nowSec - 5,
+            weekly: { left_pct: 79, resets_at: reset7d + 500 },
+          }),
+        ],
+        agyLimits: null,
+      },
+    ],
+    nowSec * 1000,
+  );
+  expect(sameFingerprint.accounts).toHaveLength(1);
+  expect(sameFingerprint.accounts[0]!.machineId).toBe('macbook');
+  expect(sameFingerprint.accounts[0]!.row.weekly?.left_pct).toBe(79);
+  expect(sameFingerprint.accounts[0]!.machines).toEqual(['This Mac', 'MacBook Pro']);
+
+  // (d) Single-machine input returns just that machine's card cleanly
+  const singleMac = dedupeFleetLimits(
+    [
+      {
+        machineId: 'macbook',
+        machineName: 'macbook',
+        local: false,
+        freshness: 'live',
+        cachedAt: nowSec * 1000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            limits_at: nowSec - 15,
+            weekly: { left_pct: 93, resets_at: reset7d },
+          }),
+        ],
+        agyLimits: null,
+      },
+    ],
+    nowSec * 1000,
+  );
+  expect(singleMac.accounts).toHaveLength(1);
+  expect(singleMac.accounts[0]!.machineId).toBe('macbook');
+  expect(singleMac.accounts[0]!.machines).toEqual(['macbook']);
 });
 
 test('M2: live post-reset empty limits beat stale cached non-empty limits and expired cached windows are dropped', () => {

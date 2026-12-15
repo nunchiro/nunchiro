@@ -24,8 +24,10 @@ pub(crate) fn rules_with_budget(ledger: &crate::ledger::Ledger, p: &Path) -> Str
     }
 }
 
-/// The choices of `Place.context_handover` (percent of the coordinator's context; 0 off), and its default.
+/// Suggested choices of `Place.context_handover` (percent of the coordinator's context; 0 off), its allowed range, and its default.
 pub const CONTEXT_HANDOVERS: [u32; 4] = [70, 80, 90, 0];
+pub const CONTEXT_MIN: u32 = 50;
+pub const CONTEXT_MAX: u32 = 95;
 pub const CONTEXT_DEFAULT: u32 = 80;
 /// A place hands over on its context at most once in this long (ms), whatever the fill says after.
 const CONTEXT_EVERY_MS: u64 = 4 * 60 * 60 * 1000;
@@ -48,18 +50,18 @@ pub(crate) fn context_default() -> u32 {
 pub(crate) fn is_context_default(at: &u32) -> bool {
     *at == CONTEXT_DEFAULT
 }
-/// The user's word for `context-handover`.
+/// The user's word for `context-handover` (`50..=95`, or `"none"` / `"0"` for off).
 pub(crate) fn context_choice(text: &str) -> Result<u32, String> {
-    let at = if text == "none" {
-        0
-    } else {
-        text.parse().unwrap_or(1)
-    };
-    CONTEXT_HANDOVERS
-        .contains(&at)
-        .then_some(at)
+    let trimmed = text.trim();
+    if trimmed == "none" || trimmed == "0" {
+        return Ok(0);
+    }
+    trimmed
+        .parse::<u32>()
+        .ok()
+        .filter(|at| (CONTEXT_MIN..=CONTEXT_MAX).contains(at))
         .ok_or_else(|| {
-            "the coordinator's context handover is at 70, 80 or 90 percent, or none".into()
+            format!("the coordinator's context handover is {CONTEXT_MIN} to {CONTEXT_MAX} percent, or none")
         })
 }
 /// The context rule: the percent of its window a coordinator has used (`used_percentage` when the agent reported it,

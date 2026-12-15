@@ -842,3 +842,29 @@ fn the_core_s_own_checks_never_answer_the_window() {
     );
     CORE_CHECKS.lock().unwrap()[Agent::Codex as usize] = None;
 }
+
+#[test]
+fn parse_fingerprint_hashes_claude_status_identity_without_exposing_raw_fields() {
+    let a = br#"{"loggedIn":true,"email":"Alice@Example.com","orgId":"org-123","subscriptionType":"max"}"#;
+    let b = br#"{"loggedIn":true,"email":" alice@example.com ","orgId":"ORG-123","subscriptionType":"pro"}"#;
+    let c = br#"{"loggedIn":true,"email":"bob@example.com","orgId":"org-123"}"#;
+    let empty = br#"{"loggedIn":true,"subscriptionType":"max"}"#;
+
+    let fp_a = parse_fingerprint(Agent::Claude, a).expect("fingerprint for a");
+    let fp_b = parse_fingerprint(Agent::Claude, b).expect("fingerprint for b");
+    let fp_c = parse_fingerprint(Agent::Claude, c).expect("fingerprint for c");
+
+    assert_eq!(
+        fp_a, fp_b,
+        "normalized email+org produce identical fingerprint"
+    );
+    assert_ne!(
+        fp_a, fp_c,
+        "different account produces different fingerprint"
+    );
+    assert_eq!(fp_a.len(), 16);
+    assert!(fp_a.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(!fp_a.contains("alice") && !fp_a.contains("org-123"));
+    assert_eq!(parse_fingerprint(Agent::Claude, empty), None);
+    assert_eq!(parse_fingerprint(Agent::Codex, a), None);
+}

@@ -473,19 +473,20 @@ test('limits_keeps_per_machine_cards_with_chips_for_real_core_payloads', async (
       agent: 'claude',
       id: 'own',
       limits_at: nowSec - 60,
-      session: { left_pct: 5, resets_at: reset5h },
-      weekly: { left_pct: 5, resets_at: reset7d },
+      // Distinct reset times (> 120s apart) prove a separate subscription account on macbook-pro.
+      session: { left_pct: 5, resets_at: reset5h + 1800 },
+      weekly: { left_pct: 5, resets_at: reset7d + 3600 },
     }),
   ];
 
-  // Real core-shaped AgyLimits payloads (no email/account metadata) on two machines
+  // Real core-shaped AgyLimits payloads with distinct reset times on two machines
   const localAgy: AgyLimits = {
     updated_at: nowSec - 30,
     groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 85, resets_at: reset5h }] }],
   };
   const macbookAgy: AgyLimits = {
     updated_at: nowSec - 90,
-    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 25, resets_at: reset5h }] }],
+    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 25, resets_at: reset5h + 1800 }] }],
   };
 
   await routeFleetUsage(
@@ -497,7 +498,7 @@ test('limits_keeps_per_machine_cards_with_chips_for_real_core_payloads', async (
   const root = await openUsage(app);
   await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
 
-  // Claude: BOTH machines' `own` accounts render with machine chips (neither hides the 95% account, never summed)
+  // Claude: BOTH machines' distinct `own` accounts render with machine chips (neither hides the 95% account, never summed)
   const claudeCards = root.locator('[data-limit^="claude:"]');
   await expect(claudeCards).toHaveCount(2);
   const localClaude = root.locator('[data-limit^="claude:"][data-limit-source="this-mac"]');
@@ -507,11 +508,88 @@ test('limits_keeps_per_machine_cards_with_chips_for_real_core_payloads', async (
   await expect(peerClaude).toContainText('95% used · 5% left');
   await expect(peerClaude.locator('[data-limit-source-chip]')).toContainText('from macbook-pro');
 
-  // Antigravity: BOTH machines' limits render separately with machine chips
+  // Antigravity: BOTH machines' distinct limits render separately with machine chips
   const agyCards = root.locator('[data-limit^="antigravity:"]');
   await expect(agyCards).toHaveCount(2);
   await expect(root.locator('[data-limit^="antigravity:"][data-limit-source="this-mac"]')).toContainText('15% used · 85% left');
   await expect(root.locator('[data-limit^="antigravity:"][data-limit-source="macbook-pro"]')).toContainText('75% used · 25% left');
+});
+
+test('limits_deduplicates_same_account_across_machines_and_updates_account_count', async ({ app, core }) => {
+  const demo = core.project('limits-dedup');
+  core.shell(demo, 'alpha');
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const reset5h = nowSec + 3 * 3600;
+  const reset7d = nowSec + 4 * 86_400;
+
+  // Same subscription account reported on both This Mac and macbook-pro (matching resets_at within ±120s)
+  const localRows = [
+    makeAccountRow({
+      agent: 'claude',
+      id: 'own',
+      limits_at: nowSec - 10,
+      weekly: { left_pct: 92, resets_at: reset7d },
+    }),
+    makeAccountRow({
+      agent: 'codex',
+      id: 'own',
+    }),
+  ];
+  const macbookRows = [
+    makeAccountRow({
+      agent: 'claude',
+      id: 'own',
+      limits_at: nowSec - 60,
+      weekly: { left_pct: 93, resets_at: reset7d + 30 },
+    }),
+    makeAccountRow({
+      agent: 'codex',
+      id: 'own',
+    }),
+  ];
+  const localAgy: AgyLimits = {
+    updated_at: nowSec - 90,
+    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 80, resets_at: reset5h }] }],
+  };
+  const macbookAgy: AgyLimits = {
+    updated_at: nowSec - 10,
+    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 76, resets_at: reset5h - 20 }] }],
+  };
+
+  await routeFleetUsage(
+    app,
+    [{ machine: 'macbook-pro', online: true, access: 'auto', rows: macbookRows, agyLimits: macbookAgy }],
+    { rows: localRows, agyLimits: localAgy },
+  );
+
+  const root = await openUsage(app);
+  await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
+
+  // Deduplicated summary counter shows 2 accounts (Claude + Codex), not 4
+  await expect(app.locator('.settings .ssum')).toContainText('Accounts 2');
+
+  // Claude, Codex, and Antigravity each render ONCE under All machines with calm "All machines" chip
+  const claudeCards = root.locator('[data-limit^="claude:"]');
+  await expect(claudeCards).toHaveCount(1);
+  await expect(claudeCards).toContainText('8% used · 92% left');
+  await expect(claudeCards.locator('[data-limit-source-chip]')).toHaveText('All machines');
+
+  const codexCards = root.locator('[data-limit^="codex:"]');
+  await expect(codexCards).toHaveCount(1);
+  await expect(codexCards.locator('[data-limit-source-chip]')).toHaveText('All machines');
+
+  const agyCards = root.locator('[data-limit^="antigravity:"]');
+  await expect(agyCards).toHaveCount(1);
+  // Fresher macbook-pro live snapshot wins (24% used · 76% left)
+  await expect(agyCards).toContainText('24% used · 76% left');
+  await expect(agyCards.locator('[data-limit-source-chip]')).toHaveText('All machines');
+
+  // Filtering to a single machine still shows that machine's card accurately
+  await root.locator('[data-usage-machine-select]').selectOption('macbook-pro');
+  await expect(root.locator('[data-limit^="claude:"]')).toHaveCount(1);
+  await expect(root.locator('[data-limit^="claude:"]')).toContainText('7% used · 93% left');
+  await expect(root.locator('[data-limit^="claude:"] [data-limit-source-chip]')).toHaveCount(0);
 });
 
 test('S2: online_peer_shows_explicit_loading_and_error_cues_never_mislabeled_offline', async ({ app, core }) => {

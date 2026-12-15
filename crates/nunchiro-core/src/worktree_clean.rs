@@ -1,5 +1,11 @@
 //! V2-8a: worktree facts and loss (read-only `git`), the window's one-field create, and the opt-in auto-clean of
 //! merged worktrees. Every `git` and `gh` call is a fixed argv with no shell; branch and URL pieces are single args.
+mod blockers;
+mod linked;
+
+pub use blockers::{blocker_reason_for, describe_loss_blocker};
+pub use linked::{linked_git_worktree, linked_parent_repo};
+
 use crate::api::{BranchRef, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 use crate::sessions::{Sessions, WorktreePlan};
 use std::{
@@ -71,6 +77,7 @@ pub(crate) fn facts(path: &Path, project: &Path) -> Result<WorktreeFacts, String
         uncommitted: uncommitted as u32,
         unpushed: count.trim().parse().map_err(|_| "invalid commit count")?,
         upstream,
+        auto_clean_blocked: None,
     })
 }
 
@@ -886,12 +893,22 @@ pub struct Candidate {
 #[derive(Default)]
 pub struct Cleaner {
     seen: BTreeMap<PathBuf, u64>,
+    deferred: BTreeMap<PathBuf, String>,
 }
 impl Cleaner {
+    /// Latest human-readable blocker reasons for merged worktrees deferred by auto-clean.
+    pub fn deferred(&self) -> &BTreeMap<PathBuf, String> {
+        &self.deferred
+    }
+    /// Exact blocker reason recorded for `path` on the latest pass, if any.
+    pub fn blocker_reason(&self, path: &Path) -> Option<&str> {
+        self.deferred.get(path).map(String::as_str)
+    }
     /// The folders due now. Off, or a condition failing once, forgets the time seen.
     pub fn due(&mut self, on: bool, now_ms: u64, all: &[Candidate]) -> Vec<PathBuf> {
         if !on {
             self.seen.clear();
+            self.deferred.clear();
             return vec![];
         }
         let ok: Vec<&Candidate> = all
@@ -927,57 +944,59 @@ pub fn pass(
         return vec![];
     }
     if !on {
+        blockers::clear_blockers(home, &cleaner.deferred);
         cleaner.due(false, now_ms, &[]);
         return vec![];
     }
     let Ok((list, _, _)) = WorktreePlan::owner(home, root, "list", None).run() else {
         return vec![];
     };
-    let candidates: Vec<Candidate> = list
-        .iter()
-        .filter(|w| !w.missing)
-        .map(|w| {
-            let uncommitted = w.facts.as_ref().map_or(1, |f| f.uncommitted);
-            let running = running.iter().any(|r| r.starts_with(&w.path));
-            Candidate {
-                path: w.path.clone(),
-                merged: uncommitted == 0 && !running && !stop() && merged(&w.project, &w.branch),
-                uncommitted,
-                running,
-            }
-        })
-        .collect();
+    let (candidates, mut deferred) = blockers::evaluate_candidates(&list, running, stop);
     let mut done = vec![];
     for path in cleaner.due(true, now_ms, &candidates) {
         let Some(w) = list.iter().find(|w| w.path == path) else {
             continue;
         };
-        // Stopping: nothing new starts; a removal already started runs to its end (the core waits for it).
-        if stop() || reserve(&path).is_err() {
+        if stop() {
             continue;
         }
-        // Merged means the branch's commits are in the base; they also stay on the kept branch. Only those are
-        // excused (never an uncommitted file, never a detached HEAD), read again at the moment of removal below.
-        let excuse = loss(&path, &w.project).ok().filter(|l| {
-            l.uncommitted_total == 0
-                && l.ignored_total == 0
-                && l.kept_on.as_deref() == Some(w.branch.as_str())
-        });
+        if let Err(err) = reserve(&path) {
+            deferred.insert(path, blockers::describe_reserve_blocker(&err));
+            continue;
+        }
+        let excuse = match blockers::check_due_loss(&path, &w.project, &w.branch) {
+            Ok(l) => Some(l),
+            Err(reason) => {
+                release(&path);
+                deferred.insert(path, reason);
+                continue;
+            }
+        };
         let mut plan = WorktreePlan::owner(home, root, "remove", Some(path.clone()));
         plan.excuse(excuse);
         let removed = plan.run();
         release(&path);
-        if let Ok((_, _, None)) = removed {
-            done.push(WorktreeCleaned {
+        match removed {
+            Ok((_, _, None)) => done.push(WorktreeCleaned {
                 id: 0,
                 project: w.project.clone(),
-                path: path.clone(),
+                path,
                 branch: w.branch.clone(),
                 label: w.label.clone(),
                 at_ms: now_ms,
-            });
+            }),
+            Ok((_, _, Some(l))) => {
+                let reason = describe_loss_blocker(&l, &w.branch)
+                    .unwrap_or_else(|| "worktree has unsaved work".into());
+                deferred.insert(path, reason);
+            }
+            Err(e) => {
+                deferred.insert(path, format!("remove failed: {e}"));
+            }
         }
     }
+    blockers::finalize_pass(home, &list, &cleaner.deferred, &deferred);
+    cleaner.deferred = deferred;
     done
 }
 

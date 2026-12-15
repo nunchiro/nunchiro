@@ -188,6 +188,7 @@ impl Sessions {
         // An account's Login or Logout tab runs in the account's config folder, which is no project (nightly 11-19:
         // closing the login filed that folder in the tree, accounts-login-filing).
         let account_tab = self.entry(id)?.meta.account_tab;
+        let linked = self.entry(id)?.linked.clone();
         // V2-6d: a stopped or done session goes in two phases (its turn is over, so nothing is lost by waiting).
         let reply = if !self.entry(id)?.meta.side_chat
             && self.entry(id)?.meta.state != SessionState::Running
@@ -202,7 +203,7 @@ impl Sessions {
             reply
         };
         if reply.is_ok() && !account_tab {
-            self.keep_project_head(&project);
+            self.keep_project_head(&project, linked.as_deref());
         }
         if reply.is_ok() {
             self.coordinator_left(id);
@@ -214,8 +215,20 @@ impl Sessions {
     /// it as added. Remove from tree closes every session first and un-adds it last. The Home folder is no project row.
     /// Q9 en-b-J6-1: a pinned, grouped or named project is filed as added too, else the row's removal (close_later,
     /// finish_close) leaves it unknown and the next edit's or start's prune drops its pin, group and name.
-    fn keep_project_head(&mut self, project: &Path) {
-        let Some(name) = project.to_str() else {
+    fn keep_project_head(&mut self, project: &Path, linked: Option<&Path>) {
+        let live_in_project = self
+            .entries
+            .values()
+            .any(|e| e.meta.project == project && e.meta.state != SessionState::Closed);
+        if live_in_project {
+            return;
+        }
+        // Never pin a linked git worktree as a standalone project; keep its parent repo instead when valid.
+        let resolved_parent = linked
+            .map(Path::to_path_buf)
+            .or_else(|| crate::worktree_clean::linked_parent_repo(project));
+        let target = resolved_parent.as_deref().unwrap_or(project);
+        let Some(name) = target.to_str() else {
             return;
         };
         let Ok(tree) = &self.tree else {
@@ -225,11 +238,13 @@ impl Sessions {
         let live = self
             .entries
             .values()
-            .any(|e| e.meta.project == project && e.meta.state != SessionState::Closed);
+            .any(|e| e.meta.project == target && e.meta.state != SessionState::Closed);
         if added
             || live
-            || crate::team::Team::open(&self.home).home() == project
-            || crate::agent_canary::turn_folder(&self.home, project)
+            || crate::team::Team::open(&self.home).home() == target
+            || crate::agent_canary::turn_folder(&self.home, target)
+            || crate::tree::is_scratch_path(target)
+            || crate::tree::folder_state(target) == crate::tree::FolderState::Missing
         {
             return;
         }
@@ -237,8 +252,7 @@ impl Sessions {
             project: name.into(),
             added: true,
         };
-        // No folder check here (Q9 en-b-J6-2: under the registry lock; the path came from a session). A full tree is
-        // refused: the head then goes as before.
+        // A full tree is refused: the head then goes as before.
         if let Ok(next) = tree.edited(&add, None)
             && next.save_and_notify(&self.home).is_ok()
         {

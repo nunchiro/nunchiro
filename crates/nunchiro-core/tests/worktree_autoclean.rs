@@ -477,3 +477,109 @@ fn a_stopping_core_starts_no_removal() {
     );
     assert!(done.is_empty() && path.exists());
 }
+
+#[test]
+fn auto_clean_surfaces_exact_blocker_reasons_for_deferred_merged_worktrees() {
+    let core = Core::new();
+    fs::write(core.repo.join(".git/info/exclude"), ".scratch/\n").unwrap();
+
+    // 1. Merged worktree with untracked BRIEF.md and REPORT.md.
+    let untracked = core.merged_worktree("with-brief");
+    fs::write(untracked.join("BRIEF.md"), "brief\n").unwrap();
+    fs::write(untracked.join("REPORT.md"), "report\n").unwrap();
+
+    // 2. Merged worktree with gitignored .scratch/ leftovers.
+    let scratch = core.merged_worktree("with-scratch");
+    fs::create_dir_all(scratch.join(".scratch")).unwrap();
+    fs::write(scratch.join(".scratch/notes.md"), "notes\n").unwrap();
+
+    // 3. Merged worktree with dirty tracked file.
+    let dirty = core.merged_worktree("with-dirty");
+    fs::write(dirty.join("a.txt"), "modified\n").unwrap();
+
+    // 4. Merged worktree with an active session.
+    let active = core.merged_worktree("with-session");
+
+    let mut c = Cleaner::default();
+    assert!(
+        core.pass(&mut c, true, T0, std::slice::from_ref(&active))
+            .is_empty()
+    );
+    assert!(
+        core.pass(&mut c, true, T0 + DELAY_MS, std::slice::from_ref(&active))
+            .is_empty()
+    );
+    for p in [&untracked, &scratch, &dirty, &active] {
+        assert!(p.exists(), "blocked worktree {} was removed", p.display());
+    }
+
+    // `worktree list` surfaces exact human-readable blocker reasons on `facts.auto_clean_blocked`.
+    let listed = core.wt("list", json!({})).unwrap();
+    let blocker_of = |path: &Path| -> Option<String> {
+        listed["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["path"].as_str() == path.to_str())
+            .and_then(|w| w["facts"]["auto_clean_blocked"].as_str())
+            .map(String::from)
+    };
+
+    let b_untracked = blocker_of(&untracked).unwrap_or_default();
+    assert!(
+        b_untracked.contains("untracked")
+            && b_untracked.contains("BRIEF.md")
+            && b_untracked.contains("REPORT.md"),
+        "expected untracked BRIEF.md/REPORT.md blocker, got: {b_untracked:?} (list: {listed})"
+    );
+
+    let b_scratch = blocker_of(&scratch).unwrap_or_default();
+    assert!(
+        b_scratch.contains(".scratch"),
+        "expected .scratch blocker, got: {b_scratch:?} (list: {listed})"
+    );
+
+    let b_dirty = blocker_of(&dirty).unwrap_or_default();
+    assert!(
+        b_dirty.contains("dirty") && b_dirty.contains("a.txt"),
+        "expected dirty working tree blocker naming a.txt, got: {b_dirty:?} (list: {listed})"
+    );
+
+    let b_active = blocker_of(&active).unwrap_or_default();
+    assert!(
+        b_active.contains("active session"),
+        "expected active session blocker, got: {b_active:?} (list: {listed})"
+    );
+
+    // Cleaner in-memory state matches the persisted facts blockers.
+    assert_eq!(c.blocker_reason(&untracked), Some(b_untracked.as_str()));
+    assert_eq!(c.blocker_reason(&scratch), Some(b_scratch.as_str()));
+    assert_eq!(c.blocker_reason(&dirty), Some(b_dirty.as_str()));
+    assert_eq!(c.blocker_reason(&active), Some(b_active.as_str()));
+
+    // Clearing BRIEF.md and REPORT.md allows auto-clean to proceed and remove the worktree.
+    fs::remove_file(untracked.join("BRIEF.md")).unwrap();
+    fs::remove_file(untracked.join("REPORT.md")).unwrap();
+    assert!(
+        core.pass(
+            &mut c,
+            true,
+            T0 + DELAY_MS + 1,
+            std::slice::from_ref(&active)
+        )
+        .is_empty()
+    );
+    assert_eq!(c.blocker_reason(&untracked), None);
+    let done = core.pass(
+        &mut c,
+        true,
+        T0 + 2 * DELAY_MS + 1,
+        std::slice::from_ref(&active),
+    );
+    assert_eq!(
+        done.iter().map(|d| d.path.clone()).collect::<Vec<_>>(),
+        vec![untracked.clone()]
+    );
+    assert!(!untracked.exists());
+    assert_eq!(c.blocker_reason(&untracked), None);
+}

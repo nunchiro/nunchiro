@@ -18,9 +18,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The longest `.git`, `gitdir` or `commondir` file read; git writes one path and a newline.
-const LINK_MAX: u64 = 4096;
-
 /// Maps read in order: the first that holds an entry for a folder decides it.
 type Layers<'a> = [&'a BTreeMap<PathBuf, bool>];
 
@@ -77,62 +74,13 @@ pub(super) fn resolve(home: &Path, user_home: Option<&Path>, project: &Path) -> 
     // An unknown user home or Nunchiro home cannot be told apart from the worktree or its parent.
     let user_home = fs::canonicalize(user_home?).ok()?;
     let nunchiro_home = fs::canonicalize(home).ok()?;
-    let (worktree, parent) = git_linkage(project)?;
+    let (worktree, parent) = crate::worktree_clean::linked_git_worktree(project)?;
     let refused = [&worktree, &parent].into_iter().any(|folder| {
         *folder == user_home
             || folder.starts_with(&nunchiro_home)
             || crate::home_lock::in_home(home, folder)
-    })
-        // Git never makes a worktree that holds its own main checkout: one that does was made by hand.
-        || parent.starts_with(&worktree);
+    });
     (!refused).then_some(parent)
-}
-
-/// The worktree and the canonical main checkout it is linked from, when `project` is a canonical linked worktree
-/// whose linkage checks out both ways. One hop only: the parent is the folder that holds the common `.git` folder
-/// itself, so it is never a linked worktree and is never resolved again.
-fn git_linkage(project: &Path) -> Option<(PathBuf, PathBuf)> {
-    // A path through a symlink would borrow the linkage (and miss the exact entry) of the folder it points at.
-    let worktree = fs::canonicalize(project).ok().filter(|w| w == project)?;
-    let dot_git = worktree.join(".git");
-    // `link` refuses a symlinked `.git`: one could borrow another checkout's linkage.
-    let admin = fs::canonicalize(link(&dot_git, "gitdir: ")?).ok()?;
-    let worktrees = admin.parent()?;
-    let common = worktrees.parent()?;
-    // A bare repository's common folder is not named `.git`: it has no checkout to read.
-    if worktrees.file_name()? != "worktrees" || common.file_name()? != ".git" || !admin.is_dir() {
-        return None;
-    }
-    // Git writes `commondir` (`../..`); when present it must lead to the same common folder.
-    match fs::symlink_metadata(admin.join("commondir")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return None,
-        Ok(_) => {
-            let named = fs::canonicalize(link(&admin.join("commondir"), "")?).ok()?;
-            if named != common {
-                return None;
-            }
-        }
-    }
-    // The back-pointer: a `.git` file copied from a real worktree names an admin folder that names another folder.
-    let back = fs::canonicalize(link(&admin.join("gitdir"), "")?).ok()?;
-    if back != dot_git {
-        return None;
-    }
-    Some((worktree, common.parent()?.to_path_buf()))
-}
-
-/// The path a git link file holds after `prefix`, resolved from the file's folder. None for a file that is not a regular
-/// file (judged on the opened handle; a link or a FIFO is refused at once), is over `LINK_MAX`, or does not hold one
-/// such line.
-fn link(file: &Path, prefix: &str) -> Option<PathBuf> {
-    let bytes = crate::store::read_capped(crate::store::open_regular(file).ok()?, LINK_MAX).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let path = text.strip_prefix(prefix)?.trim_end_matches(['\n', '\r']);
-    if path.is_empty() || path.contains(['\n', '\r']) {
-        return None;
-    }
-    Some(file.parent()?.join(path))
 }
 
 /// `key` is the canonical `folder` in another spelling: equal by components (a trailing slash), or resolving to it on

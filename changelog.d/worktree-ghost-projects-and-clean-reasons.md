@@ -1,0 +1,2 @@
+- Closing the last session in a deleted folder, temporary `.scratch/` workspace, or linked git worktree no longer pins that path into `tree.toml` as a standalone ghost project; manual linked git worktrees group under their parent repository instead.
+- Worktree auto-clean now records and surfaces the exact human-readable blocker reason (such as untracked files, `.scratch/` leftovers, dirty working tree changes, or active sessions) in worktree facts and logs when deferring removal of a merged worktree.

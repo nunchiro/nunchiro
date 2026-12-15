@@ -533,6 +533,144 @@ fn start_prompt_refusal_names_the_started_session() {
 }
 
 #[test]
+fn start_prompt_refusal_preserves_agent_blocked_exit_code_and_empty_label() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+
+    let (guard, proj) = spawn_core("start-prompt-code");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+    let sh = "/bin/sh";
+
+    let run_with_code = |args: &[&str]| {
+        let out = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(args)
+            .env("NUNCHIRO_HOME", h)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // 1. Start a session with a fixed receipt, then put it into `blocked` state via AskUserQuestion hook.
+    let receipt = "start-prompt-blocked-rcpt";
+    let started: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "agent",
+            "start",
+            "blocked-worker",
+            "--kind",
+            "shell",
+            "--project",
+            p,
+            "--receipt",
+            receipt,
+            "--",
+            sh,
+        ],
+    ))
+    .unwrap();
+    let sid = started["session"]["id"]
+        .as_str()
+        .expect("started session id");
+
+    let token = fs::read_to_string(h.join("core.token")).unwrap();
+    let mut sock = UnixStream::connect(h.join("core.sock")).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    writeln!(
+        sock,
+        "{}",
+        serde_json::json!({
+            "token": token,
+            "request": {
+                "op": "hook",
+                "id": sid,
+                "event": "PreToolUse",
+                "payload": {"tool_name": "AskUserQuestion", "tool_input": {"questions": []}}
+            }
+        })
+    )
+    .unwrap();
+    let mut reply_line = String::new();
+    BufReader::new(sock).read_line(&mut reply_line).unwrap();
+    let reply: Result<Value, String> = serde_json::from_str(&reply_line).unwrap();
+    reply.expect("AskUserQuestion hook must succeed");
+
+    // 2. Re-running `agent start --receipt ... --prompt ...` returns the blocked session and hits `agent_blocked`.
+    //    The wrapped error must preserve the leading `agent_blocked:` code so the CLI exits with code 2.
+    let (code, _out, err) = run_with_code(&[
+        "agent",
+        "start",
+        "blocked-worker",
+        "--kind",
+        "shell",
+        "--project",
+        p,
+        "--receipt",
+        receipt,
+        "--prompt",
+        "hello",
+        "--",
+        sh,
+    ]);
+    assert_eq!(
+        code,
+        Some(2),
+        "agent_blocked on start --prompt must exit with code 2: {err}"
+    );
+    assert!(
+        err.starts_with(&format!(
+            "nunchiro: agent_blocked: started session {sid} (blocked-worker), but its prompt was refused:"
+        )),
+        "stderr must lead with agent_blocked and name the started session: {err}"
+    );
+
+    // 3. Empty label must format cleanly without empty parentheses `()`.
+    let (empty_code, _out, empty_err) = run_with_code(&[
+        "agent",
+        "start",
+        "",
+        "--kind",
+        "shell",
+        "--project",
+        p,
+        "--prompt",
+        "bad\x07text",
+        "--",
+        sh,
+    ]);
+    assert_eq!(empty_code, Some(1), "uncoded refusal exits 1: {empty_err}");
+    assert!(
+        empty_err.contains("started session ")
+            && empty_err.contains(", but its prompt was refused:")
+            && !empty_err.contains("()"),
+        "empty label must not emit (): {empty_err}"
+    );
+    let empty_sid = empty_err
+        .split("started session ")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .expect("session id in empty-label refusal");
+
+    for close_id in [sid, empty_sid] {
+        let (close_ok, _, close_err) = cli(h, &["session", "close", close_id]);
+        assert!(
+            close_ok,
+            "session {close_id} should be closeable: {close_err}"
+        );
+    }
+}
+
+#[test]
 fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
     let h = home::short("m2rev");
     let proj = h.join("proj");

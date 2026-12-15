@@ -274,6 +274,7 @@ impl Input {
         restricted: bool,
         bracketed_paste: bool,
     ) -> Result<Self, String> {
+        let bracketed_paste = bracketed_paste && send.keys.is_empty();
         let mut input = self.clone();
         let mut composer = screen.lines().rev().find_map(|line| {
             line.trim_start()
@@ -349,7 +350,7 @@ impl Input {
             input.submit(
                 composer.as_deref(),
                 restricted,
-                bracketed_paste && earlier_visible && send.keys.is_empty(),
+                bracketed_paste && earlier_visible,
             )?;
         }
         Ok(input)

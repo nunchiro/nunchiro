@@ -508,7 +508,9 @@ options are refused. Dialogs accept only explicit Esc/deny. Questions use their 
 numbered choices. For token callers to Claude, every Enter/submit checks the composed
 input from tracked text and the current readable composer, including split sends and
 embedded newlines. Unicode format/zero-width characters are removed for this check;
-after trimming/lowercasing, slash command words must be exactly `/clear` or `/compact`.
+after trimming/lowercasing, slash command words must be exactly `/clear` or `/compact`,
+except inner lines of a bracketed paste after visible text starting with a word holding
+two or more `/` (such as `//...` or `/path/...`) with no hidden or control characters.
 Raw owner `send_text`/`send_keys` writes make Claude composer tracking uncertain until a successful write ends in Enter (`\r`); an owner submission then resets tracking for later token prompts. Failed/partial writes remain uncertain.
 Interrupting nonempty tracked input or making unverifiable edits keeps the guard uncertain until a token-less owner submits a replacement. An old empty prompt on screen cannot establish that Esc/Ctrl+C cleared the composer. Token-less owner
 submissions keep user authority. Esc and Ctrl+C reach working agents immediately.

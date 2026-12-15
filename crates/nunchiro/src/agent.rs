@@ -863,6 +863,24 @@ fn inject_start_flags(
     Some(start.project.clone())
 }
 
+fn format_start_prompt_refusal(session: &Session, err: &str) -> String {
+    let target = if session.label.trim().is_empty() {
+        session.id.clone()
+    } else {
+        format!("{} ({})", session.id, session.label)
+    };
+    if let Some(code) = WireRefusalCode::parse(err) {
+        let code = code.as_str();
+        let detail = err
+            .strip_prefix(code)
+            .and_then(|rest| rest.strip_prefix(": "))
+            .unwrap_or(err);
+        format!("{code}: started session {target}, but its prompt was refused: {detail}")
+    } else {
+        format!("started session {target}, but its prompt was refused: {err}")
+    }
+}
+
 fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut m2 = parse_start_m2(tail)?;
     let clean_needs = nunchiro_core::machines::policy::validate_needs(&m2.needs)?;
@@ -933,12 +951,7 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
                     text,
                 }),
             )
-            .map_err(|e| {
-                format!(
-                    "started session {} ({}), but its prompt was refused: {e}",
-                    session.id, session.label
-                )
-            })?;
+            .map_err(|e| format_start_prompt_refusal(session, &e))?;
         }
     }
     let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;

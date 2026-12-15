@@ -84,6 +84,7 @@ fn paste_inner_slash_refuses_all_adversarial_inputs() {
         ("fullwidth_second_slash", "done\n/\u{ff0f}x"),
         ("cr_on_line", "done\n//x\r/model"),
         ("cr_before_double_slash", "done\n\r//x"),
+        ("cr_trailing_in_paste", "done\n//x\r"),
         ("nel_on_line", "done\n//x\u{0085}/model"),
         ("line_sep_before_double_slash", "done\n\u{2028}//x"),
         ("line_sep_after_double_slash", "done\n//x\u{2028}/model"),

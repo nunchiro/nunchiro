@@ -172,7 +172,7 @@ fn daily(
     if who.session.is_some() && operation != "daily" {
         return Err(
             "only the user moves a kind between a card and the Digest, or sets when the Digest \
-                    shows (Settings > General > What comes to you)"
+                    shows (Settings > Notifications > What comes to you)"
                 .into(),
         );
     }

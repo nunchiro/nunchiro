@@ -98,7 +98,7 @@ test('accounts-provider-off: Codex off leaves every new-session surface and a ru
   await expect(dlg.getByRole('option', { name: /^Codex/ })).toHaveCount(1);
 });
 
-const ALL_OFF = 'Claude and Codex are turned off in Settings > Accounts.';
+const ALL_OFF = 'Claude and Codex are turned off in Settings > Providers.';
 async function turnOff(app: Page, ...names: string[]) {
   await openAccounts(app);
   for (const name of names) {
@@ -148,7 +148,7 @@ test('accounts-provider-off: the schedule form leaves out an agent that is off',
 test('accounts-provider-off: a widget cannot start an agent that is off', () => {
   const act = (start: string) => parse({ nunchiro: 1, id: 1, method: 'act', params: { text: 'go', start } });
   publishFeatures({ 'agents.off': ['codex'] }, () => {}, false);
-  expect(act('codex')).toEqual({ id: 1, error: 'codex is turned off in Settings > Accounts' });
+  expect(act('codex')).toEqual({ id: 1, error: 'codex is turned off in Settings > Providers' });
   expect(act('claude')).toEqual({ id: 1, method: 'act', text: 'go', target: { start: 'claude' } });
   publishFeatures({}, () => {}, false);
 });

@@ -4,11 +4,13 @@
 // 3. Bans dead `--traffic-light-x`/`--traffic-light-y` tokens and direct `backdrop-filter: var(--glass-blur)` bypasses.
 // 4. Locks Design Book v0.5 token sync in web/src/book-tokens.css and web/src/themes/nunchiro.ts.
 // 5. Locks Design Book M04 Idle/Resting icon (`#st-idle`) and proves all contrast pairs in docs/design/design-book/index.html pass.
+// 6. Enforces that every user-facing `Settings > <Title>` reference across web, Rust, and guides names a live Settings rail page.
 import { expect, test } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { findStaleRailTitlesInText, liveRailTitles, scanRepoForStaleRailTitles, stripRustComments, stripTsComments } from './settings-rail-titles';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const SRC = join(REPO, 'web/src');
@@ -158,4 +160,65 @@ test('design_book_m04_idle_icon_and_all_contrast_pairs_pass', () => {
   }
   expect(total).toBeGreaterThan(200);
   expect(failures).toEqual([]);
+});
+
+test('settings_rail_title_parser_self_test: accepts live rail paths and rejects stale Settings > titles', () => {
+  const live = new Set(liveRailTitles(REPO).values());
+  expect(live.size).toBe(21);
+  expect(live.has('Extensions')).toBe(true);
+  expect(live.has('Nunchiro plugins')).toBe(true);
+  expect(live.has('Keyboard')).toBe(true);
+  expect(live.has('Git & worktrees')).toBe(true);
+  expect(live.has('Phone & web access')).toBe(false);
+
+  const validSamples = [
+    'Change keys in Settings > Keyboard',
+    'Turn on in Settings > Layout > Widgets',
+    'Fix the script in Settings › Git & worktrees, then retry.',
+    'Runs with the mode in Settings > Permissions & Approvals and its lock.',
+    'Update Nunchiro there (Settings > Machines shows the command).',
+    'Turn it off in Settings > Nunchiro plugins.',
+    'Allow notifications in System Settings > Notifications > Nunchiro.',
+    'Turn on Remote Login in macOS Settings > General > Sharing.',
+  ].join('\n');
+  expect(findStaleRailTitlesInText('valid.txt', validSamples, live)).toEqual([]);
+
+  const staleSamples = [
+    'no split key bound (Settings > Keys)',
+    'edit in Settings > Skills & hooks.',
+    'open Settings > Phone & web access',
+    'set Settings > Git & Worktrees > Folder for new worktrees',
+    'Open Settings › Git',
+    'turned off in Settings -> Accounts.',
+    'press Run check on its row in Settings → Agents',
+    'review and turn it on in Settings > Plugins (or CLI)',
+    'Codex resets are off (Settings > Accounts & Usage > Show Codex resets)',
+  ].join('\n');
+  const stale = findStaleRailTitlesInText('stale.txt', staleSamples, live);
+  expect(stale.map((h) => `${h.line}:${h.segment}`)).toEqual([
+    '1:Keys',
+    '2:Skills & hooks',
+    '3:Phone & web access',
+    '4:Git & Worktrees',
+    '5:Git',
+    '6:Accounts',
+    '7:Agents',
+    '8:Plugins',
+    '9:Accounts & Usage',
+  ]);
+
+  // Comments in TS and Rust are ignored without shifting reported line numbers (including after regex/char quotes).
+  const tsSample = 'const re = /[^\'"<>]+/g;\n// old Settings > Keys\nconst ok = "Settings > Keyboard";\nconst bad = "Settings > Keys";\n';
+  expect(findStaleRailTitlesInText('sample.ts', stripTsComments(tsSample), live).map((h) => `${h.line}:${h.segment}`)).toEqual([
+    '4:Keys',
+  ]);
+  const rsSample = 'let q = \'"\';\n/* old Settings > Plugins */\nconst A: &str = "Settings > Extensions";\nconst B: &str = "Settings > Plugins";\n';
+  expect(findStaleRailTitlesInText('sample.rs', stripRustComments(rsSample), live).map((h) => `${h.line}:${h.segment}`)).toEqual([
+    '4:Plugins',
+  ]);
+});
+
+test('settings_rail_titles_match_live_nav: every Settings > <Title> across web, Rust, and guides names a live rail page', () => {
+  const stale = scanRepoForStaleRailTitles(REPO).map((h) => `${h.file}:${h.line}: ${h.segment}`);
+  expect(stale).toEqual([]);
 });

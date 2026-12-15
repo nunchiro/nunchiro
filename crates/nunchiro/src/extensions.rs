@@ -71,7 +71,7 @@ pub fn run(
             format!("skills/{name}/SKILL.md")
         };
         println!(
-            "created {dir}/{name}; edit {file} there or in the window (Settings > Skills & hooks). It is off: turn it on with `nunchiro extensions on custom:{name}`"
+            "created {dir}/{name}; edit {file} there or in the window (Settings > Extensions). It is off: turn it on with `nunchiro extensions on custom:{name}`"
         );
         return Ok(());
     }

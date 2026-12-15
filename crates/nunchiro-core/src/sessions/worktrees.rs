@@ -328,7 +328,7 @@ fn make_root(root: &Path, base: Option<&Path>) -> Result<PathBuf, String> {
 /// Ticket 1083: what the unset default was called from ticket 1061 until 1083 (beside the repository); its records keep working.
 pub(super) const PREVIOUS_DEFAULT_DIR: &str = "../.worktrees";
 /// Ticket 1061: appended to a worktree folder error, so the line names the setting that moves the folder.
-const WORKTREES_DIR_HINT: &str = "; set Settings > Git & Worktrees > Folder for new worktrees (worktrees_dir) to a folder you can write";
+const WORKTREES_DIR_HINT: &str = "; set Settings > Git & worktrees > Folder for new worktrees (worktrees_dir) to a folder you can write";
 /// v25f: the root `project`'s worktrees go under: the setting, a relative one joined to the project (lexically: the
 /// check above allows only one leading `..`). Ticket 1083: unset is `<user home>/nunchiro/worktrees`: visible, not a `.nunchiro*` name (peer.rs owner_home()
 /// reads those as the data folder), and never inside the data folder (a debug core there refuses the window).

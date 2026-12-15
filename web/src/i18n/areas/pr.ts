@@ -76,7 +76,7 @@ export const en = {
   'issues.start': 'Start a session on this issue',
   'issues.noProject': 'No project here has {repo} as its origin, so a session cannot start from this issue.',
   'issues.noWorktree': 'The worktree for this issue was not made.',
-  'issues.noAgent': 'A session starts from an issue with Claude or Codex as the default agent. Choose one in Settings › Agents.',
+  'issues.noAgent': 'A session starts from an issue with Claude or Codex as the default agent. Choose one in Settings › Providers.',
   'pr.close': 'Close',
   'pr.loading': 'Loading with the GitHub CLI (gh)…',
   'pr.off': 'The PR view uses the GitHub CLI (gh) on this Mac. Turn on live PR status to use it.',
@@ -183,7 +183,7 @@ export const ko = {
   'issues.start': '이 이슈로 세션 시작',
   'issues.noProject': '{repo}을(를) origin으로 가진 프로젝트가 없어 이 이슈로 세션을 시작할 수 없습니다.',
   'issues.noWorktree': '이 이슈의 워크트리를 만들지 못했습니다.',
-  'issues.noAgent': '이슈에서 세션을 시작하려면 기본 에이전트가 Claude나 Codex여야 합니다. 설정 › 에이전트에서 고르세요.',
+  'issues.noAgent': '이슈에서 세션을 시작하려면 기본 에이전트가 Claude나 Codex여야 합니다. 설정 › 프로바이더에서 고르세요.',
 };
 export const ja = {
   'pr.dialog': 'プルリクエスト',
@@ -244,7 +244,7 @@ export const ja = {
   'issues.start': 'この Issue でセッションを開始',
   'issues.noProject': '{repo} を origin とするプロジェクトがここにないため、この Issue からセッションを開始できません。',
   'issues.noWorktree': 'この Issue のワークツリーは作成されませんでした。',
-  'issues.noAgent': 'Issue からのセッションは、デフォルトのエージェントが Claude か Codex のときに開始します。設定 › エージェントで選んでください。',
+  'issues.noAgent': 'Issue からのセッションは、デフォルトのエージェントが Claude か Codex のときに開始します。設定 › プロバイダーで選んでください。',
 };
 export const zhHans = {
   'pr.dialog': '拉取请求',
@@ -305,7 +305,7 @@ export const zhHans = {
   'issues.start': '针对此议题启动会话',
   'issues.noProject': '这里没有以 {repo} 为 origin 的项目，因此无法从此议题启动会话。',
   'issues.noWorktree': '没有创建此议题的工作树。',
-  'issues.noAgent': '从议题启动会话需要默认代理为 Claude 或 Codex。请在“设置 › 代理”中选择。',
+  'issues.noAgent': '从议题启动会话需要默认代理为 Claude 或 Codex。请在“设置 › 提供方”中选择。',
 };
 export const zhHant = {
   'pr.dialog': 'Pull Request',
@@ -366,7 +366,7 @@ export const zhHant = {
   'issues.start': '針對此 issue 啟動工作階段',
   'issues.noProject': '這裡沒有以 {repo} 為來源的專案，因此無法從此 issue 啟動工作階段。',
   'issues.noWorktree': '未建立此 issue 的工作樹。',
-  'issues.noAgent': '從 issue 啟動工作階段時，預設代理須為 Claude 或 Codex。請在「設定 › 代理」中選擇其一。',
+  'issues.noAgent': '從 issue 啟動工作階段時，預設代理須為 Claude 或 Codex。請在「設定 › 提供者」中選擇其一。',
 };
 export const es = {
   'pr.dialog': 'Pull request',
@@ -427,7 +427,7 @@ export const es = {
   'issues.start': 'Iniciar una sesión sobre esta issue',
   'issues.noProject': 'Ningún proyecto de aquí tiene {repo} como origen, así que no se puede iniciar una sesión desde esta issue.',
   'issues.noWorktree': 'No se creó el árbol de trabajo para esta issue.',
-  'issues.noAgent': 'Una sesión se inicia desde una issue con Claude o Codex como agente predeterminado. Elige uno en Ajustes › Agentes.',
+  'issues.noAgent': 'Una sesión se inicia desde una issue con Claude o Codex como agente predeterminado. Elige uno en Ajustes › Proveedores.',
 };
 export const fr = {
   'pr.dialog': 'Pull request',
@@ -488,7 +488,7 @@ export const fr = {
   'issues.start': 'Démarrer une session sur cette issue',
   'issues.noProject': 'Aucun projet ici n’a {repo} comme origine, une session ne peut donc pas démarrer depuis cette issue.',
   'issues.noWorktree': 'L’arbre de travail de cette issue n’a pas été créé.',
-  'issues.noAgent': 'Une session démarre depuis une issue avec Claude ou Codex comme agent par défaut. Choisissez-en un dans Réglages › Agents.',
+  'issues.noAgent': 'Une session démarre depuis une issue avec Claude ou Codex comme agent par défaut. Choisissez-en un dans Réglages › Fournisseurs.',
 };
 export const pt = {
   'pr.dialog': 'Pull request',
@@ -549,6 +549,6 @@ export const pt = {
   'issues.start': 'Iniciar uma sessão nesta issue',
   'issues.noProject': 'Nenhum projeto aqui tem {repo} como origem, então não é possível iniciar uma sessão a partir desta issue.',
   'issues.noWorktree': 'A árvore de trabalho desta issue não foi criada.',
-  'issues.noAgent': 'Uma sessão a partir de uma issue começa com o Claude ou o Codex como agente padrão. Escolha um em Configurações › Agentes.',
+  'issues.noAgent': 'Uma sessão a partir de uma issue começa com o Claude ou o Codex como agente padrão. Escolha um em Configurações › Provedores.',
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

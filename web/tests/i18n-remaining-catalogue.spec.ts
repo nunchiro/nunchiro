@@ -463,7 +463,7 @@ const BEFORE: [string, Record<string, string | number> | undefined, string][] = 
   ["settings.layout.chooserCap", undefined, "The new split first shows a list (the chooser): pick an agent, a terminal or a widget there."],
   ["settings.layout.chooserName", undefined, "Chooser"],
   ["settings.layout.newSplit", undefined, "Open in a new split"],
-  ["settings.layout.noKey", undefined, "no split key bound (Settings › Keys)"],
+  ["settings.layout.noKey", undefined, "no split key bound (Settings › Keyboard)"],
   ["settings.layout.terminal", undefined, "Terminal"],
   ["settings.layout.terminalCap", undefined, "A new shell in this session’s folder."],
   ["settings.libraries.auto", undefined, "Auto-allow (cdnjs only)"],

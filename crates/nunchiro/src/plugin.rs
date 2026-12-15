@@ -145,7 +145,7 @@ fn text(o: nunchiro_core::widgets::Output) -> String {
 fn new(home: &Path, id: &str, with: &[&str]) -> Result<(), String> {
     let dir = plugins::scaffold(home, id, with)?;
     println!(
-        "created {}: edit plugin.toml, run `nunchiro plugin check {id}`, then review and turn it on in Settings > Plugins (or `nunchiro plugin allow {id}` and `nunchiro plugin on {id}`)",
+        "created {}: edit plugin.toml, run `nunchiro plugin check {id}`, then review and turn it on in Settings > Nunchiro plugins (or `nunchiro plugin allow {id}` and `nunchiro plugin on {id}`)",
         dir.display()
     );
     Ok(())

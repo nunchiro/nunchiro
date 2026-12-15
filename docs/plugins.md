@@ -21,7 +21,7 @@ then start and use a core of their own for that folder (`nunchiro serve stop --y
 
 ```console
 $ nunchiro plugin new hello --with command,setting
-created ~/.nunchiro/plugins/hello: edit plugin.toml, run `nunchiro plugin check hello`, then review and turn it on in Settings > Plugins (or `nunchiro plugin allow hello` and `nunchiro plugin on hello`)
+created ~/.nunchiro/plugins/hello: edit plugin.toml, run `nunchiro plugin check hello`, then review and turn it on in Settings > Nunchiro plugins (or `nunchiro plugin allow hello` and `nunchiro plugin on hello`)
 ```
 
 (The line names the full path of your `NUNCHIRO_HOME`.) It writes `plugin.toml` and `command.sh`, and never replaces a file. The manifest:

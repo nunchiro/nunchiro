@@ -371,7 +371,7 @@ pub(crate) fn setup(
             if in_file && !approved && !confirmed {
                 // The request carries no origin, so a typed entry equal to a file entry gets this same refusal.
                 return Err(
-                    "this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Agents (an entry you typed here that matches the file counts as that entry)".into(),
+                    "this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Providers (an entry you typed here that matches the file counts as that entry)".into(),
                 );
             }
             let mut check = probe::check(home, &entry)?;

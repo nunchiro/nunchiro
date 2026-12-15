@@ -64,7 +64,15 @@ fn typing(f: &mut Flood) {
 /// The owner's last key was `TYPING_QUIET` ago.
 fn quiet(f: &mut Flood) {
     let id = f.id.clone();
-    if let Some(t) = f.core.typing_until.get_mut(&id) {
+    if let Some(t) = f
+        .core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .typing_until
+        .as_mut()
+    {
         *t = std::time::Instant::now() - std::time::Duration::from_millis(1);
     }
 }
@@ -203,10 +211,8 @@ fn nothing_is_pasted_into_a_box_that_holds_text() {
         // His words stay his: he pressed a key just now, so the homecoming (#36: after SWITCH_SETTLE of a still screen it
         // clears the box with Ctrl+U) does not start. Under load the flushes below came later than that 100 ms.
         let id = f.id.clone();
-        f.core.typing_until.insert(
-            id,
-            std::time::Instant::now() + std::time::Duration::from_secs(3600),
-        );
+        f.core.entries.get_mut(&id).unwrap().delivery.typing_until =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
         let mine = owner_prompt(&mut f, "my prompt");
         let line = agent_line(&mut f, "agent line");
         for _ in 0..3 {
@@ -400,7 +406,7 @@ fn the_user_row_still_goes_first() {
     f.core.flush_delivery().unwrap();
     assert_eq!(got(&f), paste_1085("mine"));
     assert_eq!(status(&f, &wake.id), "queued");
-    assert!(f.core.pending_enter.contains_key(&id));
+    assert!(f.core.entries[&id].delivery.pending_enter.is_some());
 }
 
 #[test]
@@ -452,10 +458,13 @@ fn direct_holds_other_senders_and_expires() {
     f.core
         .handle(text_request(&f, "\x1b[A", false, &[]))
         .unwrap();
-    assert!(f.core.direct_until[&id] > std::time::Instant::now() + DIRECT_QUIET / 2);
+    assert!(
+        f.core.entries[&id].delivery.direct_until.unwrap()
+            > std::time::Instant::now() + DIRECT_QUIET / 2
+    );
     // (The key marked the box edited by hand; the agent drew it empty again.)
-    f.core.entries.get_mut(&id).unwrap().input = Default::default();
-    *f.core.direct_until.get_mut(&id).unwrap() = std::time::Instant::now();
+    f.core.entries.get_mut(&id).unwrap().delivery.input = Default::default();
+    f.core.entries.get_mut(&id).unwrap().delivery.direct_until = Some(std::time::Instant::now());
     quiet(&mut f);
     f.core.flush_delivery().unwrap();
     assert!(String::from_utf8_lossy(&got(&f)).ends_with("\x1b[200~agent line\x1b[201~"));
@@ -469,7 +478,7 @@ fn the_owners_prompt_goes_while_direct_is_on_and_the_box_is_empty() {
     assert_eq!(mine.status, "attempting");
     assert_eq!(got(&f), paste_1085("my prompt"));
     direct(&mut f, false);
-    assert!(f.core.direct_until.is_empty());
+    assert!(f.core.entries[&f.id].delivery.direct_until.is_none());
 }
 
 #[test]
@@ -693,19 +702,12 @@ fn deliver_idle_fast_path_returns_false_cleanly() {
     let mut f = seat("gap-idle-deliver", AgentKind::Claude, &claude_box(""));
     f.core.tick().unwrap();
     f.core.deny_notes.insert("stale-send".into());
-    f.core
-        .inflight_at
-        .insert("gone-session".into(), std::time::Instant::now());
     assert!(
         !f.core.has_delivery_work(),
         "idle seat should have no delivery work"
     );
     assert_eq!(f.core.deliver(), Ok(false));
     assert!(f.core.deny_notes.is_empty(), "stale send set pruned");
-    assert!(
-        !f.core.inflight_at.contains_key("gone-session"),
-        "gone session inflight_at pruned"
-    );
     assert!(f.core.next_deadline().is_none(), "no timers on idle seat");
 }
 
@@ -828,18 +830,32 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
     // 5. `hand_sent` (HAND_PROOF = 15s)
     let mut f = seat("dl-hand", AgentKind::Claude, &claude_box(""));
     f.core.tick().unwrap();
-    f.core.hand_sent.insert(
-        f.id.clone(),
-        ("s1".into(), 0, false, queue::now_ms(), Instant::now()),
-    );
+    f.core.entries.get_mut(&f.id).unwrap().delivery.hand_sent = Some(HandSent {
+        send_id: "s1".into(),
+        completion_seq: 0,
+        working: false,
+        at_ms: queue::now_ms(),
+        at: Instant::now(),
+    });
     in_band(
         "hand_sent",
         f.core.next_deadline().expect("hand_sent deadline"),
         HAND_PROOF,
     );
-    f.core.hand_sent.get_mut(&f.id).unwrap().4 -= HAND_PROOF + Duration::from_millis(10);
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .hand_sent
+        .as_mut()
+        .unwrap()
+        .at -= HAND_PROOF + Duration::from_millis(10);
     f.core.deliver().unwrap();
-    assert!(f.core.hand_sent.is_empty(), "expired hand_sent settled");
+    assert!(
+        f.core.entries[&f.id].delivery.hand_sent.is_none(),
+        "expired hand_sent settled"
+    );
 
     // 6. `typing_until` (5s), `direct_until` (60s), and `retry_at` (12s) with queued send
     let mut f = seat("dl-typing", AgentKind::Claude, &claude_box(""));
@@ -855,11 +871,9 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
         f.core.next_deadline().expect("typing_until deadline"),
         TYPING_QUIET,
     );
-    f.core.typing_until.clear();
+    f.core.entries.get_mut(&f.id).unwrap().delivery.typing_until = None;
     let base = Instant::now();
-    f.core
-        .direct_until
-        .insert(f.id.clone(), base + DIRECT_QUIET);
+    f.core.entries.get_mut(&f.id).unwrap().delivery.direct_until = Some(base + DIRECT_QUIET);
     in_band(
         "direct_until",
         f.core.next_deadline().expect("direct_until deadline"),
@@ -926,19 +940,21 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
     f.core.tick().unwrap();
     let off = f.core.entries[&f.id].observer.output_offset;
     let now = Instant::now();
-    f.core.pending_enter.insert(
-        f.id.clone(),
-        PendingEnter {
-            send: "s-pe".into(),
-            input: Default::default(),
-            offset: off,
-            written: now,
-            last: off,
-            quiet: now,
-            held: false,
-            over_suggestion: false,
-        },
-    );
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter = Some(PendingEnter {
+        send: "s-pe".into(),
+        input: Default::default(),
+        offset: off,
+        written: now,
+        last: off,
+        quiet: now,
+        held: false,
+        over_suggestion: false,
+    });
     in_band(
         "pending_enter (no echo)",
         f.core.next_deadline().expect("pending_enter deadline"),
@@ -969,7 +985,7 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
         SUBMIT_CHECK,
     );
     // Drop `submitted` so the underlying L6-2 contract deadline (`INFLIGHT_IDLE = 15s`) is observed directly.
-    f.core.submitted.clear();
+    f.core.entries.get_mut(&f.id).unwrap().delivery.submitted = None;
     in_band(
         "contract",
         f.core.next_deadline().expect("contract deadline"),
@@ -1063,7 +1079,7 @@ fn redrawing_seat(name: &str, before: &str, after: &str) -> Flood {
 /// Ticks until the pending Enter is gone, at most 2 s: inside the settle time, so never the deadline's Enter.
 fn tick_until_entered(f: &mut Flood) {
     let start = std::time::Instant::now();
-    while f.core.pending_enter.contains_key(&f.id) && start.elapsed().as_secs() < 2 {
+    while f.core.entries[&f.id].delivery.pending_enter.is_some() && start.elapsed().as_secs() < 2 {
         std::thread::sleep(std::time::Duration::from_millis(50));
         f.core.tick().unwrap();
     }
@@ -1071,9 +1087,20 @@ fn tick_until_entered(f: &mut Flood) {
 /// The pending Enter's settle time has passed; one pass decides it.
 fn past_deadline(f: &mut Flood) {
     let id = f.id.clone();
-    f.core.pending_enter.get_mut(&id).unwrap().written -= SETTLE * (PASTE_WAIT + 1);
+    f.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written -= SETTLE * (PASTE_WAIT + 1);
     f.core.flush_enters().unwrap();
-    assert!(!f.core.pending_enter.contains_key(&id), "decided");
+    assert!(
+        f.core.entries[&id].delivery.pending_enter.is_none(),
+        "decided"
+    );
 }
 
 #[test]
@@ -1153,7 +1180,13 @@ fn faint_suggestion_with_nothing_drawn_drops_the_enter() {
         &claude_box(&faint("/model")),
     );
     assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
-    let send = f.core.pending_enter[&f.id].send.clone();
+    let send = f.core.entries[&f.id]
+        .delivery
+        .pending_enter
+        .as_ref()
+        .unwrap()
+        .send
+        .clone();
     past_deadline(&mut f);
     assert_eq!(
         got(&f),
@@ -1174,7 +1207,13 @@ fn faint_suggestion_redrawn_with_the_paste_lets_the_enter_go() {
         &claude_box("worker w1 done"),
     );
     assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
-    let send = f.core.pending_enter[&f.id].send.clone();
+    let send = f.core.entries[&f.id]
+        .delivery
+        .pending_enter
+        .as_ref()
+        .unwrap()
+        .send
+        .clone();
     tick_until_entered(&mut f);
     assert_eq!(
         got(&f),
@@ -1201,7 +1240,7 @@ fn faint_suggestion_that_starts_the_message_never_releases_the_enter() {
         "the suggestion is no echo of the paste"
     );
     // A loaded machine may pass the settle time inside the ticks above; the Enter is then dropped already.
-    if f.core.pending_enter.contains_key(&f.id) {
+    if f.core.entries[&f.id].delivery.pending_enter.is_some() {
         past_deadline(&mut f);
     }
     assert_eq!(got(&f), paste_1085("commit this and push"), "no Enter");
@@ -1271,11 +1310,19 @@ fn faint_suggestion_drawn_after_the_settle_time_still_gets_its_enter() {
     );
     assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
     let id = f.id.clone();
-    f.core.pending_enter.get_mut(&id).unwrap().written -= SETTLE + SETTLE / 6;
+    f.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written -= SETTLE + SETTLE / 6;
     // The draw is not read yet: this pass sees no echo past the settle time.
     f.core.flush_enters().unwrap();
     assert!(
-        f.core.pending_enter.contains_key(&id),
+        f.core.entries[&id].delivery.pending_enter.is_some(),
         "waits for a slow draw"
     );
     tick_until_entered(&mut f);
@@ -1295,7 +1342,12 @@ fn an_owner_prompt_over_a_faint_suggestion_keeps_the_deadline_enter() {
     let mine = owner_prompt(&mut f, "my words");
     f.core.flush_delivery().unwrap();
     assert!(
-        !f.core.pending_enter[&f.id].over_suggestion,
+        !f.core.entries[&f.id]
+            .delivery
+            .pending_enter
+            .as_ref()
+            .unwrap()
+            .over_suggestion,
         "the owner's send reads the row as before"
     );
     past_deadline(&mut f);

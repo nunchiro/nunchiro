@@ -2554,13 +2554,21 @@ fn pasted_then_flooded(name: &str, settle_ago: std::time::Duration) -> (Flood, S
         panic!("the prompt was not taken")
     };
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the paste waits for its Enter"
     );
     wait_end(&f, PROMPT.len() + burst.len());
     // `written` was stamped when the prompt went in; the flood above can take longer than ENTER_CATCH_UP on a
     // loaded host, so age it from now.
-    f.core.pending_enter.get_mut(&f.id).unwrap().written = std::time::Instant::now() - settle_ago;
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written = std::time::Instant::now() - settle_ago;
     (f, send.id)
 }
 // CHAT-MODELIST r2 (security review MUST 1): while a mode walk runs, nothing but the walk's own Shift+Tab is typed:
@@ -2829,7 +2837,12 @@ fn a_codex_async_answer_goes_into_the_turn_that_waits_for_it() {
         ),
         ("beta", "user", "delivered")
     );
-    assert!(f.core.pending_enter.is_empty());
+    assert!(
+        f.core
+            .entries
+            .values()
+            .all(|e| e.delivery.pending_enter.is_none())
+    );
     f.core.tick().unwrap();
     assert!(f.core.steers.is_empty(), "forgotten with its row");
 }
@@ -2920,19 +2933,21 @@ fn a_refused_pick_does_not_lift_the_hold() {
     });
     let now = std::time::Instant::now();
     // A pending Enter makes the press busy: refused after the old code had cleared the error.
-    f.core.pending_enter.insert(
-        f.id.clone(),
-        PendingEnter {
-            send: "s".into(),
-            input: Default::default(),
-            offset: 0,
-            written: now,
-            last: 0,
-            quiet: now,
-            held: false,
-            over_suggestion: false,
-        },
-    );
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter = Some(PendingEnter {
+        send: "s".into(),
+        input: Default::default(),
+        offset: 0,
+        written: now,
+        last: 0,
+        quiet: now,
+        held: false,
+        over_suggestion: false,
+    });
     let refused = f.core.set_mode("user", &f.id, "plan");
     assert!(refused.is_err(), "{refused:?}");
     assert!(f.core.walk_hold(&f.id), "the refused pick left the hold on");
@@ -2998,7 +3013,7 @@ fn a_send_right_after_paste_mode_arrives_waits_for_its_enter() {
     };
     drop(release);
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the text and its Enter went in one write"
     );
 }
@@ -3031,7 +3046,7 @@ fn a_send_right_after_paste_mode_ends_writes_its_enter_at_once() {
     };
     drop(release);
     assert!(
-        !f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_none(),
         "the send still waited for an Enter after paste mode ended"
     );
 }
@@ -3062,7 +3077,7 @@ fn an_echoed_enter_waits_for_a_quiet_screen() {
         panic!("the prompt was not taken")
     };
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the paste went as a bracketed paste"
     );
     wait_end(&f, PROMPT.len() + boxed.len());
@@ -3077,13 +3092,21 @@ fn an_echoed_enter_waits_for_a_quiet_screen() {
     // The box holds the paste, but the output only just changed: no Enter on this pass.
     f.core.flush_delivery().unwrap();
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the Enter went on a fresh frame"
     );
     fs::write(f.home.join("more"), "").unwrap();
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
     catch_up(&mut f);
-    f.core.pending_enter.get_mut(&f.id).unwrap().written -= SETTLE;
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written -= SETTLE;
     f.core.flush_delivery().unwrap();
     let row = send_row(&f, &send.id);
     // Ticket 1094: the user's own message waits in the queue again, never left failed with its words in the box.
@@ -3122,23 +3145,39 @@ fn the_enter_waits_for_output_that_arrived_after_the_read() {
         panic!("the prompt was not taken")
     };
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the paste went as a bracketed paste"
     );
     wait_end(&f, PROMPT.len() + boxed.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // sees the box change: not quiet yet
     // The box has been quiet long enough; the dialog lands after this pass's read, before its write.
-    f.core.pending_enter.get_mut(&f.id).unwrap().quiet -= SWITCH_SETTLE;
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .quiet -= SWITCH_SETTLE;
     fs::write(f.home.join("more"), "").unwrap();
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
     f.core.flush_enters().unwrap();
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the Enter went with output unread"
     );
     catch_up(&mut f);
-    f.core.pending_enter.get_mut(&f.id).unwrap().written -= SETTLE;
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written -= SETTLE;
     f.core.flush_enters().unwrap();
     let row = send_row(&f, &send.id);
     // Ticket 1094: the user's own message waits in the queue again, never left failed with its words in the box.
@@ -3157,7 +3196,7 @@ fn a_dropped_enter_goes_on_when_the_record_cannot_be_written() {
     let (mut f, send) = pasted_then_flooded("enter-unwritable", std::time::Duration::ZERO);
     fs::create_dir(f.home.join(crate::record::FILE)).unwrap();
     let mut passes = 0;
-    while f.core.pending_enter.contains_key(&f.id) {
+    while f.core.entries[&f.id].delivery.pending_enter.is_some() {
         f.core.flush_delivery().unwrap();
         passes += 1;
         assert!(passes <= 40, "the Enter never resolved");
@@ -3179,7 +3218,7 @@ fn a_pending_enter_waits_while_the_observer_is_behind_then_honors_the_dialog() {
         "the burst is unread while the echoed paste shows in the composer"
     );
     let mut passes = 0;
-    while f.core.pending_enter.contains_key(&f.id) {
+    while f.core.entries[&f.id].delivery.pending_enter.is_some() {
         f.core.flush_delivery().unwrap();
         passes += 1;
         assert!(passes <= 40, "the Enter never resolved");
@@ -3222,7 +3261,7 @@ fn a_pending_enter_that_cannot_catch_up_in_time_is_dropped() {
     );
     assert!(behind(&f));
     f.core.flush_delivery().unwrap();
-    assert!(!f.core.pending_enter.contains_key(&f.id));
+    assert!(f.core.entries[&f.id].delivery.pending_enter.is_none());
     let row = send_row(&f, &send);
     // Ticket 1094: the user's own message waits again (here the screen was behind); the composer says why. The saved
     // mark is one every core loads (r3: "enter_dropped_behind" stopped the next start).
@@ -3864,7 +3903,12 @@ fn seat_is_idle_only_after_a_turn_finished_since_its_last_input() {
     let reset = |f: &mut Flood| {
         // `input` is Claude's own guard (any write makes it uncertain); reset to read the mark alone, which is all
         // a Codex seat has.
-        f.core.entries.get_mut(&f.id.clone()).unwrap().input = Default::default();
+        f.core
+            .entries
+            .get_mut(&f.id.clone())
+            .unwrap()
+            .delivery
+            .input = Default::default();
     };
     let send = |f: &mut Flood, text: &str| {
         f.core
@@ -3910,7 +3954,7 @@ fn seat_is_idle_only_after_a_turn_finished_since_its_last_input() {
     reset(&mut f);
     hook(&mut f, "Stop");
     assert!(!f.core.seat_idle(&id), "typed during the turn");
-    f.core.composed.insert(id.clone(), "half a sentence".into());
+    f.core.entries.get_mut(&id).unwrap().delivery.composed = Some("half a sentence".into());
     turn(&mut f);
     turn(&mut f);
     assert!(!f.core.seat_idle(&id), "composer text not entered");
@@ -6063,7 +6107,15 @@ fn t1094_a_users_message_dropped_by_the_picker_waits_again() {
     fs::write(f.home.join("more"), "").unwrap();
     wait_end(&f, PROMPT.len() + boxed.len() + picker.len());
     catch_up(&mut f);
-    f.core.pending_enter.get_mut(&f.id).unwrap().written -= SETTLE;
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written -= SETTLE;
     f.core.flush_enters().unwrap();
     let row = send_row(&f, &send.id);
     assert_eq!(row.status, "queued", "{row:?}");
@@ -6094,15 +6146,25 @@ fn t1094_an_idle_agent_never_holds_a_delivery_for_ever() {
     catch_up(&mut f);
     let id = f.id.clone();
     // As after a second dropped Enter on main: in flight at completion_seq 0, idle, no turn will ever end.
-    f.core.delivery_inflight.insert(id.clone(), 0);
     f.core
-        .inflight_at
-        .insert(id.clone(), std::time::Instant::now());
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .mark_inflight(0, None, None);
     f.core.prompt_as_user(&id, "next".into()).unwrap();
     f.core.tick().unwrap();
     assert_eq!(got(&f), b"", "held while the in-flight write is fresh");
     let past = std::time::Instant::now() - INFLIGHT_IDLE;
-    f.core.inflight_at.insert(id.clone(), past);
+    f.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .inflight
+        .as_mut()
+        .unwrap()
+        .at = past;
     w14_tick_until(&mut f, 20, "the idle agent never took the message", |f| {
         rows(f)
             .iter()
@@ -6176,7 +6238,15 @@ fn t1094_a_dropped_message_is_not_pasted_again_behind_hand_typed_words() {
     wait_end(&f, PROMPT.len() + boxed.len() + own.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet -= SWITCH_SETTLE;
     f.core.flush_enters().unwrap();
@@ -6188,6 +6258,7 @@ fn t1094_a_dropped_message_is_not_pasted_again_behind_hand_typed_words() {
         .entries
         .get_mut(&f.id)
         .unwrap()
+        .delivery
         .input
         .mark_uncertain();
     // The script's first read may swallow the first paste; count the copies written after the drop.
@@ -6203,7 +6274,7 @@ fn t1094_a_dropped_message_is_not_pasted_again_behind_hand_typed_words() {
     );
     assert_eq!(send_row(&f, &send.id).status, "queued");
     // His own Enter sent his words and the agent drew its box empty; the message goes now.
-    f.core.entries.get_mut(&f.id).unwrap().input = Default::default();
+    f.core.entries.get_mut(&f.id).unwrap().delivery.input = Default::default();
     fs::write(f.home.join("sent"), "").unwrap();
     wait_end(&f, PROMPT.len() + boxed.len() + own.len() + empty.len());
     catch_up(&mut f);
@@ -6249,7 +6320,15 @@ fn t1094_his_own_enter_sends_the_dropped_copy_once() {
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet -= SWITCH_SETTLE;
     f.core.flush_enters().unwrap();
@@ -6341,7 +6420,15 @@ fn t1094_a_proven_box_without_a_turn_goes_again() {
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet -= SWITCH_SETTLE;
     f.core.flush_enters().unwrap();
@@ -6386,9 +6473,20 @@ fn t1094_a_proven_box_without_a_turn_goes_again() {
         "no turn yet: not delivered, and not pasted"
     );
     assert_eq!(copies(&f), first);
-    f.core.hand_sent.get_mut(&f.id).unwrap().4 -= HAND_PROOF;
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .hand_sent
+        .as_mut()
+        .unwrap()
+        .at -= HAND_PROOF;
     f.core.flush_delivery().unwrap();
-    assert!(!f.core.hand_sent.contains_key(&f.id), "the proof failed");
+    assert!(
+        f.core.entries[&f.id].delivery.hand_sent.is_none(),
+        "the proof failed"
+    );
     assert_ne!(send_row(&f, &send.id).status, "delivered");
     assert_eq!(copies(&f), first + 1, "it goes again");
 }
@@ -6429,7 +6527,15 @@ fn t1094_his_enter_on_words_that_only_look_like_the_message() {
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet -= SWITCH_SETTLE;
     f.core.flush_enters().unwrap();
@@ -6455,7 +6561,7 @@ fn t1094_his_enter_on_words_that_only_look_like_the_message() {
     catch_up(&mut f);
     raw(&mut f, "\r");
     assert!(
-        !f.core.hand_sent.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.hand_sent.is_none(),
         "no proof from a look-alike box"
     );
     // The agent drew its box empty after his Enter.
@@ -6481,8 +6587,12 @@ fn t1094_his_enter_on_words_that_only_look_like_the_message() {
 fn t1094_typed_words_past_the_send_limit_prove_nothing() {
     let mut f = unobserved("t1094-typed-cap", b"");
     let id = f.id.clone();
-    f.core.copy_left.insert(id.clone(), "row".into());
-    f.core.hand_typed.insert(id.clone(), Some(String::new()));
+    f.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .set_dropped_copy("row".into());
     // Ticket 1142 (CI "uncertain"): the first write could beat the fixture's `stty raw` and reader (`got` is made by
     // the reader's own redirect), and a plain 32 KiB write must pass the 1 KiB terminal queue within the holder's
     // 100 ms bound. So each write waits until the reader has every earlier byte, and a chunk goes as a bracketed paste
@@ -6510,28 +6620,56 @@ fn t1094_typed_words_past_the_send_limit_prove_nothing() {
     raw(&mut f, &chunk);
     raw(&mut f, &chunk);
     assert_eq!(
-        f.core.hand_typed[&id].as_ref().map(String::len),
+        f.core.entries[&id]
+            .delivery
+            .dropped_copy
+            .as_ref()
+            .and_then(|c| c.hand_typed.as_ref())
+            .map(String::len),
         Some(crate::delivery::SEND_LIMIT),
         "kept up to the limit"
     );
     raw(&mut f, "b");
-    assert_eq!(f.core.hand_typed[&id], None, "past the limit: unprovable");
+    assert_eq!(
+        f.core.entries[&id]
+            .delivery
+            .dropped_copy
+            .as_ref()
+            .and_then(|c| c.hand_typed.as_ref()),
+        None,
+        "past the limit: unprovable"
+    );
     raw(&mut f, &chunk);
-    assert_eq!(f.core.hand_typed[&id], None, "and it stays so");
+    assert_eq!(
+        f.core.entries[&id]
+            .delivery
+            .dropped_copy
+            .as_ref()
+            .and_then(|c| c.hand_typed.as_ref()),
+        None,
+        "and it stays so"
+    );
 }
 /// Round 6: the in-flight time of a session that is gone does not stay for ever.
 #[test]
 fn t1094_inflight_times_of_gone_sessions_are_dropped() {
     let mut f = unobserved("t1094-inflight-gone", b"");
     f.core
-        .inflight_at
-        .insert("gone".into(), std::time::Instant::now());
-    f.core
-        .inflight_at
-        .insert(f.id.clone(), std::time::Instant::now());
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .mark_inflight(0, None, None);
     f.core.flush_delivery().unwrap();
-    assert!(!f.core.inflight_at.contains_key("gone"));
-    assert!(f.core.inflight_at.contains_key(&f.id));
+    assert!(f.core.entries[&f.id].delivery.inflight.is_some());
+    // Closing drops in-flight state by construction (lives on Entry, not a standalone map).
+    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
+    assert!(
+        f.core
+            .entries
+            .values()
+            .all(|e| e.delivery.inflight.is_none())
+    );
 }
 /// Ticket 1094 r6 (lead): what proves a dropped copy in the box, and what does not.
 #[test]
@@ -6585,7 +6723,15 @@ fn t1094_the_window_enter_after_a_cleared_copy_takes_nothing() {
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet -= SWITCH_SETTLE;
     f.core.flush_enters().unwrap();
@@ -6676,7 +6822,15 @@ fn t1094_an_empty_box_releases_the_dropped_message() {
     wait_end(&f, PROMPT.len() + boxed.len() + own.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet -= SWITCH_SETTLE;
     f.core.flush_enters().unwrap();
@@ -6687,6 +6841,7 @@ fn t1094_an_empty_box_releases_the_dropped_message() {
         .entries
         .get_mut(&f.id)
         .unwrap()
+        .delivery
         .input
         .mark_uncertain();
     let copies = |f: &Flood| got(f).windows(2).filter(|w| w == b"hi").count();
@@ -6853,6 +7008,7 @@ fn steer_refusal_before_a_write_stays_plain() {
         .entries
         .get_mut(&f.id)
         .unwrap()
+        .delivery
         .input
         .mark_uncertain();
     let refused = steer(&mut f, "bad \u{1} text", &[]).unwrap_err();
@@ -7141,7 +7297,12 @@ fn screen_hook_never_changes_what_is_typed() {
                 .collect::<Vec<_>>(),
             _ => panic!(),
         };
-        assert!(f.core.delivery_inflight.is_empty());
+        assert!(
+            f.core
+                .entries
+                .values()
+                .all(|e| e.delivery.inflight.is_none())
+        );
         assert_eq!(fs::read(f.home.join("typed")).unwrap_or_default(), b"");
         let home = fs::canonicalize(&f.home).unwrap();
         let now = queue::now_ms() as i64 / 1000;
@@ -7870,7 +8031,11 @@ fn exit_walks_only_own_queue() {
     let (mut core, home, target, other, _) = exited_with_queue("walk300", 50);
     queue_many(&mut core, &other, ["user", "user"], 50);
     // The other agent is mid-turn, so nothing is typed into it this tick.
-    core.delivery_inflight.insert(other.clone(), u64::MAX);
+    core.entries
+        .get_mut(&other)
+        .unwrap()
+        .delivery
+        .mark_inflight(u64::MAX, None, None);
     let before = (queue_of(&core, &other), lock_work(&core));
     core.flush_delivery().unwrap();
     assert_eq!(since(before.1, &core)[1], 50);
@@ -7975,7 +8140,11 @@ fn idle_tick_clones_no_sends() {
     queue_many(&mut core, &target, ["user", &sender], 30);
     queue_many(&mut core, &sender, ["user", "user"], 30);
     for id in [&target, &sender] {
-        core.delivery_inflight.insert(id.clone(), u64::MAX);
+        core.entries
+            .get_mut(id)
+            .unwrap()
+            .delivery
+            .mark_inflight(u64::MAX, None, None);
     }
     let before = [queue_of(&core, &target), queue_of(&core, &sender)];
     core.flush_delivery().unwrap();
@@ -8042,7 +8211,7 @@ fn deny_note_dropped_when_send_left_queue() {
     core.flush_delivery().unwrap();
     assert_eq!(core.deny_notes, [held.id.clone()].into());
     core.entry(&target).unwrap().switch = None;
-    core.mark_send(&target, &held.id, "canceled").unwrap();
+    send::mark_send(&mut core, &target, &held.id, "canceled").unwrap();
     core.flush_delivery().unwrap();
     assert!(core.deny_notes.is_empty());
     finish(core, home);
@@ -8074,7 +8243,9 @@ fn flush_delivery_order_unchanged() {
         queued(&mut core, "user", &live),
     ];
     for _ in 0..rows.len() {
-        core.delivery_inflight.clear();
+        for entry in core.entries.values_mut() {
+            entry.delivery.inflight = None;
+        }
         core.flush_delivery().unwrap();
     }
     let log = |status: &str, id: &str| -> Vec<String> {
@@ -8106,12 +8277,12 @@ fn as_json(sends: &[crate::delivery::Send]) -> Vec<serde_json::Value> {
 // `mark_send` and miss the exit cancel.
 #[test]
 fn cancel_own_queue_uses_shared_retire() {
-    let source = include_str!("../sessions.rs");
-    // shortcut: a body ends at its first 4-space `}` line and a comment naming a step fails it; parse with syn if
-    // these methods move into an impl block of their own.
+    let send = include_str!("send.rs");
     let body = |name: &str| {
-        let start = source.find(&format!("fn {name}(")).unwrap();
-        &source[start..start + source[start..].find("\n    }\n").unwrap()]
+        let start = send.find(&format!("fn {name}(")).unwrap();
+        let rest = &send[start..];
+        let end = rest.find("\n}\n").unwrap_or(rest.len());
+        &rest[..end]
     };
     for name in ["cancel_own_queue", "mark_send"] {
         let body = body(name);
@@ -8120,13 +8291,7 @@ fn cancel_own_queue_uses_shared_retire() {
             assert!(!body.contains(step), "{name} repeats {step}");
         }
     }
-    // The one definition lives beside the other send steps.
-    let send = include_str!("send.rs");
-    assert_eq!(
-        source.matches(concat!("fn ", "retire_send(")).count()
-            + send.matches(concat!("fn ", "retire_send(")).count(),
-        1
-    );
+    assert_eq!(send.matches(concat!("fn ", "retire_send(")).count(), 1);
 }
 // Ticket 300 twin: an exit cancels the queued rows in queue order and drops their widget hashes; a row still
 // attempting stays with its hash; a row `mark_send` cancels is logged the same way.
@@ -8154,7 +8319,7 @@ fn exit_cancel_rows_match_mark_send() {
         core.widget_hashes.keys().collect::<Vec<_>>(),
         [&sends[1].id]
     );
-    core.mark_send(&target, &sends[1].id, "canceled").unwrap();
+    send::mark_send(&mut core, &target, &sends[1].id, "canceled").unwrap();
     want.push(crate::delivery::Send {
         status: "canceled".into(),
         ..sends[1].clone()
@@ -8177,11 +8342,11 @@ fn retire_step_never_crosses_sessions() {
         core.widget_hashes.insert(id.clone(), "hash".into());
     }
     assert_eq!(
-        core.mark_send(&other, &send.id, "canceled"),
+        send::mark_send(&mut core, &other, &send.id, "canceled"),
         Err("send not found".into())
     );
     assert_eq!(status_of(&core, &target, &send.id), "queued");
-    core.mark_send(&target, &send.id, "delivered").unwrap();
+    send::mark_send(&mut core, &target, &send.id, "delivered").unwrap();
     assert_eq!(status_of(&core, &target, &send.id), "delivered");
     assert_eq!(
         queue_of(&core, &other),
@@ -8199,7 +8364,11 @@ fn exit_retire_keeps_other_sessions_queue() {
     let theirs = queue_many(&mut core, &other, ["user", "user"], 3);
     core.widget_hashes
         .insert(theirs[1].id.clone(), "hash".into());
-    core.delivery_inflight.insert(other.clone(), u64::MAX);
+    core.entries
+        .get_mut(&other)
+        .unwrap()
+        .delivery
+        .mark_inflight(u64::MAX, None, None);
     let before = queue_of(&core, &other);
     core.flush_delivery().unwrap();
     assert_eq!(queue_of(&core, &other), before);
@@ -8219,7 +8388,11 @@ fn exit_retire_keeps_other_sessions_queue() {
 fn exit_does_not_block_other_sessions_lock_hold() {
     let (mut core, home, _, other, _) = exited_with_queue("exitlock300", 50);
     let pending = queued(&mut core, "user", &other);
-    core.delivery_inflight.insert(other.clone(), u64::MAX);
+    core.entries
+        .get_mut(&other)
+        .unwrap()
+        .delivery
+        .mark_inflight(u64::MAX, None, None);
     let registry = std::sync::Mutex::new(core);
     let (locked, held) = std::sync::mpsc::channel();
     let held_work =
@@ -8367,7 +8540,11 @@ fn delivery_loop_clones_only_used_fields() {
     let (mut core, home, target, sender) = two_shells("clones300");
     let sends = queue_many(&mut core, &target, ["user", &sender], 50);
     core.entry(&target).unwrap().meta.send_queue[25].remote = None;
-    core.delivery_inflight.insert(target.clone(), u64::MAX);
+    core.entries
+        .get_mut(&target)
+        .unwrap()
+        .delivery
+        .mark_inflight(u64::MAX, None, None);
     let before = lock_work(&core);
     core.flush_delivery().unwrap();
     assert_eq!(since(before, &core)[2], 1);
@@ -8454,7 +8631,11 @@ fn exit_tick_saves_once() {
     use std::sync::atomic::Ordering::SeqCst;
     let (mut core, home, target, sender) = two_shells("exit999");
     let sends = queue_many(&mut core, &target, ["user", &sender], 20);
-    core.delivery_inflight.insert(target.clone(), u64::MAX); // held while it runs: no tick delivers one
+    core.entries
+        .get_mut(&target)
+        .unwrap()
+        .delivery
+        .mark_inflight(u64::MAX, None, None); // held while it runs: no tick delivers one
     let pid = core.entries[&target].meta.pid.unwrap();
     let before = core.saves.load(SeqCst);
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
@@ -8479,7 +8660,11 @@ fn exit_tick_saves_once() {
 fn exit_tick_save_failure_is_retried() {
     let (mut core, home, target, sender) = two_shells("exit999r");
     let sends = queue_many(&mut core, &target, ["user", &sender], 5);
-    core.delivery_inflight.insert(target.clone(), u64::MAX);
+    core.entries
+        .get_mut(&target)
+        .unwrap()
+        .delivery
+        .mark_inflight(u64::MAX, None, None);
     // sessions.json cannot be written (a folder where its file goes).
     fs::remove_file(home.join("sessions.json")).unwrap();
     fs::create_dir(home.join("sessions.json")).unwrap();
@@ -11349,6 +11534,7 @@ mod codex_start_gate_tests; // the mark of a Codex start whose launch read no co
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
+mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
 mod hands_lifecycle_tests;
@@ -12129,13 +12315,17 @@ fn a_queued_core_line_to_a_seat_whose_token_was_revoked_is_not_delivered() {
     let (mut core, home, builder, lead) = core_seats("coreline1081queued");
     for target in [builder.clone(), lead.clone()] {
         // Not ready: a send on its way holds the queue.
-        core.delivery_inflight.insert(target.clone(), u64::MAX);
+        core.entries
+            .get_mut(&target)
+            .unwrap()
+            .delivery
+            .mark_inflight(u64::MAX, None, None);
         core.core_line(&target, CORE_LINE.into()).unwrap();
         let rows = core_rows_of(&core, &target);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].status, "queued");
         core.entry(&target).unwrap().meta.token_origin = Some("token-revoked".into());
-        core.delivery_inflight.remove(&target);
+        core.entries.get_mut(&target).unwrap().delivery.inflight = None;
         core.flush_delivery().unwrap();
         assert_eq!(
             status_of(&core, &target, &rows[0].id),
@@ -12215,9 +12405,20 @@ fn paste_1085(text: &str) -> Vec<u8> {
 /// Writes the pending Enter now (as at its settle deadline).
 fn enter_1085(f: &mut Flood) {
     let id = f.id.clone();
-    f.core.pending_enter.get_mut(&id).unwrap().written -= SETTLE * (PASTE_WAIT + 1);
+    f.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap()
+        .written -= SETTLE * (PASTE_WAIT + 1);
     f.core.flush_enters().unwrap();
-    assert!(!f.core.pending_enter.contains_key(&id), "the Enter went");
+    assert!(
+        f.core.entries[&id].delivery.pending_enter.is_none(),
+        "the Enter went"
+    );
 }
 fn owner_sends_1085(f: &mut Flood) {
     f.core
@@ -12276,7 +12477,7 @@ fn t1085_a_dropped_automatic_line_is_cleared_and_goes_after_the_owner() {
             .observe(&id, "PermissionRequest", &tool, "hook", now)
             .unwrap();
         f.core.flush_enters().unwrap();
-        assert!(!f.core.pending_enter.contains_key(&id));
+        assert!(f.core.entries[&id].delivery.pending_enter.is_none());
         let auto = rows(&f).into_iter().find(|s| s.content == text).unwrap();
         assert_eq!(
             auto.status, "queued",
@@ -12370,7 +12571,15 @@ fn t1085_words_typed_by_hand_are_never_cleared() {
 }
 /// The agent echoed the paste (its output moved past the paste's offset) and has been quiet since.
 fn echoed_paste(f: &mut Flood) {
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.offset = enter.offset.saturating_sub(1);
     enter.quiet -= SWITCH_SETTLE;
 }
@@ -12426,7 +12635,7 @@ fn a_dropped_automatic_line_left_in_an_idle_box_is_cleared_and_sent_again() {
     let id = f.id.clone();
     let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
     assert_eq!(row.status, "queued");
-    assert!(f.core.left_typed.contains(&id));
+    assert!(f.core.entries[&id].delivery.left_typed);
     assert_ne!(
         f.core
             .gap_hold(&id, &row.id, &row.sender, row.submit, &row.content),
@@ -12677,7 +12886,7 @@ fn lead_closes_only_a_proven_empty_first_run_directly() {
         !core.empty_session(&target.id, at),
         "even unsubmitted keys or a draft need a card"
     );
-    core.touched.remove(&target.id);
+    core.entries.get_mut(&target.id).unwrap().delivery.touched = None;
     core.entries
         .get_mut(&target.id)
         .unwrap()
@@ -12863,7 +13072,7 @@ fn t1121_a_repaste_never_glues() {
         .find(|s| s.content == "hi there")
         .unwrap();
     f.core.drops.insert(row.id.clone(), 1);
-    f.core.left_typed.insert(id.clone());
+    f.core.entries.get_mut(&id).unwrap().delivery.left_typed = true;
     hook(&mut f, "Stop");
     for _ in 0..5 {
         f.core.tick().unwrap();
@@ -12944,7 +13153,7 @@ fn a_dropped_row_is_never_pasted_again_behind_other_words() {
             .find(|s| s.content == "reply ok #9")
             .unwrap();
         f.core.drops.insert(row.id.clone(), 1);
-        f.core.left_typed.insert(id.clone());
+        f.core.entries.get_mut(&id).unwrap().delivery.left_typed = true;
         hook(&mut f, "Stop");
         for _ in 0..5 {
             f.core.tick().unwrap();
@@ -12982,7 +13191,10 @@ fn hand_typed_words_mark_a_codex_box_edited() {
     let mut f = codex("codex-stopped", "");
     let id = f.id.clone();
     stop_keys(&mut f, &["esc"], &[]).unwrap();
-    assert!(f.core.entries[&id].input.edited(), "the Stop marks it");
+    assert!(
+        f.core.entries[&id].delivery.input.edited(),
+        "the Stop marks it"
+    );
     assert!(!f.core.box_edited(&id), "an empty box holds no words");
 }
 /// Ticket 1121 (review r1): at exactly REPASTES drops the row still goes into an empty box, once; one drop more stops it
@@ -13028,7 +13240,7 @@ fn t1121_a_later_row_waits_for_a_read_box() {
     // One finished turn: an idle agent is ready though its box does not read (the incident's seats).
     hook(&mut f, "UserPromptSubmit");
     hook(&mut f, "Stop");
-    f.core.left_typed.insert(id.clone());
+    f.core.entries.get_mut(&id).unwrap().delivery.left_typed = true;
     f.core.prompt_as_user(&id, "new words".into()).unwrap();
     let row = rows(&f)
         .into_iter()
@@ -13066,7 +13278,7 @@ fn t1121_a_later_row_waits_for_a_read_box() {
         got(f).windows(9).any(|w| w == b"fresh one")
     });
     assert!(
-        !f.core.left_typed.contains(&id),
+        !f.core.entries[&id].delivery.left_typed,
         "the fresh send cleared the copy tracking"
     );
     // Review r2: the stopped row stays stopped once nothing guards the box any more.
@@ -13143,16 +13355,31 @@ fn t1121_box_proof_waits_for_unread_output() {
     wait_end(&f, PROMPT.len() + boxed.len());
     catch_up(&mut f);
     f.core.flush_enters().unwrap(); // the box shows the paste: held
-    assert!(f.core.pending_enter[&f.id].held);
+    assert!(
+        f.core.entries[&f.id]
+            .delivery
+            .pending_enter
+            .as_ref()
+            .unwrap()
+            .held
+    );
     // The dialog is drawn and not read yet; the paste is late and the output is not quiet.
     fs::write(f.home.join("more"), "").unwrap();
     wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
-    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    let enter = f
+        .core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .delivery
+        .pending_enter
+        .as_mut()
+        .unwrap();
     enter.written -= SETTLE;
     enter.quiet = std::time::Instant::now();
     f.core.flush_enters().unwrap();
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        f.core.entries[&f.id].delivery.pending_enter.is_some(),
         "the Enter waits for the unread output"
     );
     assert!(!got(&f).contains(&b'\r'), "no Enter past unread output");

@@ -278,13 +278,11 @@ impl Sessions {
             schedules: crate::schedule::Schedules::load(home), // V2.5-11
             schedule_reruns: vec![],
             trigger_starts: vec![],
-            delivery_inflight: BTreeMap::new(),
             wakes: BTreeMap::new(),
             breaker_turn_seen,
             breaker_crash_seen,
             room: room::State::default(),
             folder_grants: BTreeMap::new(),
-            pending_enter: BTreeMap::new(),                // v1a-15
             size_waits: BTreeMap::new(),                   // ticket 1137
             widget_hashes: BTreeMap::new(),                // v1b-20
             deny_notes: std::collections::BTreeSet::new(), // V2-8e
@@ -293,21 +291,14 @@ impl Sessions {
             core_rows: std::collections::BTreeSet::new(),
             memory_rows: std::collections::BTreeSet::new(),
             joined_rows: BTreeMap::new(),
-            left_typed: std::collections::BTreeSet::new(),
             retried: std::collections::BTreeSet::new(),
-            inflight_at: BTreeMap::new(),
             retry_at: BTreeMap::new(),
             drops: BTreeMap::new(),
-            copy_left: BTreeMap::new(),
-            hand_typed: BTreeMap::new(),
             spent: std::collections::BTreeSet::new(),
             clean_wait: BTreeMap::new(),
-            hand_sent: BTreeMap::new(),
-            typing_until: BTreeMap::new(),
             now_rows: std::collections::BTreeSet::new(),
             later_rows: BTreeMap::new(),
             attached: std::collections::BTreeSet::new(),
-            direct_until: BTreeMap::new(),
             homing: BTreeMap::new(),
             drafts_home: home::load_aside(home),
             home_ask: std::collections::BTreeSet::new(),
@@ -329,10 +320,6 @@ impl Sessions {
             left: false,                     // v2-1b
             switch_hooks: None,
             halted: false,
-            composed: Default::default(),
-            held_enter: Default::default(),
-            submitted: Default::default(),
-            touched: Default::default(),
             acp_loading: BTreeMap::new(),
             held_rows: Default::default(),
             outbox_sending: Default::default(),
@@ -722,7 +709,7 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         token_hash: None, // V2-1b
         stale: None,      // V2-1b
         observer: waiting::Observer::default(),
-        input: crate::delivery::Input::default(),
+        delivery: EntryDelivery::default(),
         // v1a-10
         switch: None,
         walk: None,

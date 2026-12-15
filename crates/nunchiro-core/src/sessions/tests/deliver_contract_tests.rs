@@ -71,7 +71,7 @@ fn entered_prompt(name: &str, text: &str, paste_mode: bool) -> (Flood, String) {
         panic!("prompt was not taken");
     };
     if paste_mode {
-        assert!(f.core.pending_enter.contains_key(&f.id));
+        assert!(f.core.entries[&f.id].delivery.pending_enter.is_some());
         f.core
             .entries
             .get_mut(&f.id)
@@ -79,11 +79,19 @@ fn entered_prompt(name: &str, text: &str, paste_mode: bool) -> (Flood, String) {
             .observer
             .screen
             .feed(&box_bytes(text, true));
-        let pe = f.core.pending_enter.get_mut(&f.id).unwrap();
+        let pe = f
+            .core
+            .entries
+            .get_mut(&f.id)
+            .unwrap()
+            .delivery
+            .pending_enter
+            .as_mut()
+            .unwrap();
         pe.written = Instant::now() - (SETTLE + Duration::from_millis(100));
         pe.quiet = Instant::now() - (SWITCH_SETTLE + Duration::from_millis(100));
         f.core.flush_delivery().unwrap();
-        assert!(!f.core.pending_enter.contains_key(&f.id));
+        assert!(f.core.entries[&f.id].delivery.pending_enter.is_none());
     } else {
         f.core
             .entries
@@ -120,7 +128,7 @@ fn a_receipt_ends_the_enter_check_and_marks_the_send_submitted() {
         1,
         "a receipt at or after the Enter must stop any second CR"
     );
-    assert!(!f.core.submitted.contains_key(&f.id));
+    assert!(f.core.entries[&f.id].delivery.submitted.is_none());
     let row = send_record(&f.home, &send).expect("record row");
     assert_eq!(row["state"], "submitted", "row: {row}");
     assert!(row.get("reason").is_none(), "row: {row}");
@@ -141,7 +149,7 @@ fn a_receipt_ends_the_enter_check_and_marks_the_send_submitted() {
     f2.core.flush_delivery().unwrap();
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(cr_count(&f2), 1, "a turn after Enter stops any second CR");
-    assert!(!f2.core.submitted.contains_key(&f2.id));
+    assert!(f2.core.entries[&f2.id].delivery.submitted.is_none());
     let row2 = send_record(&f2.home, &send2).expect("record row");
     assert_eq!(row2["state"], "submitted", "row: {row2}");
     assert!(row2.get("reason").is_none(), "row: {row2}");
@@ -193,7 +201,7 @@ fn an_enter_check_never_presses_enter_on_a_dialog_or_picker() {
         1,
         "picker must end Enter check with zero further CR"
     );
-    assert!(!f.core.submitted.contains_key(&f.id));
+    assert!(f.core.entries[&f.id].delivery.submitted.is_none());
 
     // Case 2: dialog_up seen before SUBMIT_CHECK must end the check immediately (never wait and press later).
     let (mut f2, _send2) = entered_prompt("contract-dialog", "hi", false);
@@ -206,7 +214,7 @@ fn an_enter_check_never_presses_enter_on_a_dialog_or_picker() {
         .feed(&dialog_after(0));
     // First pass before SUBMIT_CHECK elapses: dialog gate must remove the check right away.
     f2.core.flush_delivery().unwrap();
-    assert!(!f2.core.submitted.contains_key(&f2.id));
+    assert!(f2.core.entries[&f2.id].delivery.submitted.is_none());
     // Even if the box later shows `hi` again past SUBMIT_CHECK, no further CR is written.
     f2.core
         .entries
@@ -240,7 +248,7 @@ fn an_enter_check_never_presses_enter_on_a_dialog_or_picker() {
         1,
         "pending card must end Enter check with zero further CR"
     );
-    assert!(!f3.core.submitted.contains_key(&f3.id));
+    assert!(f3.core.entries[&f3.id].delivery.submitted.is_none());
 }
 
 #[test]
@@ -265,7 +273,7 @@ fn a_new_agent_process_ends_the_check_and_marks_the_send_uncertain() {
         0,
         "new agent process must receive zero further CR"
     );
-    assert!(!f.core.submitted.contains_key(&f.id));
+    assert!(f.core.entries[&f.id].delivery.submitted.is_none());
     let row = send_record(&f.home, &send).expect("record row");
     assert_eq!(row["state"], "uncertain", "row: {row}");
     assert_eq!(row["reason"], "incarnation", "row: {row}");
@@ -284,7 +292,7 @@ fn an_owner_key_ends_the_check_and_the_send_still_resolves() {
             composer: false,
         }))
         .unwrap();
-    assert!(!f.core.submitted.contains_key(&f.id));
+    assert!(f.core.entries[&f.id].delivery.submitted.is_none());
     // Contract must remain and resolve once INFLIGHT_IDLE elapses with no turn.
     f.core
         .age_contract(&send, INFLIGHT_IDLE + Duration::from_secs(1));

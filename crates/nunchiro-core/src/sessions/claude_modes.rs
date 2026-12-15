@@ -510,7 +510,7 @@ impl Sessions {
         }
         self.current(id)?; // v1a-19 r3
         // v1a-15: the pending Enter would land in the picker.
-        if self.pending_enter.contains_key(id) {
+        if self.entry(id)?.delivery.pending_enter.is_some() {
             return Err("a prompt is being submitted; switch when it is idle".into());
         }
         let meta = self.entry(id)?.meta.clone();

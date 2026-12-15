@@ -147,11 +147,7 @@ impl Sessions {
             && a.observer_error.is_none()
             && registered > 0
             && now.saturating_sub(registered.max(a.last_activity)) >= 10 * 60_000
-            && !self.touched.contains_key(id)
-            && !self.composed.contains_key(id)
-            && !self.submitted.contains_key(id)
-            && !self.pending_enter.contains_key(id)
-            && !self.delivery_inflight.contains_key(id)
+            && e.delivery.is_untouched()
             && e.meta.send_log.is_empty()
             && e.meta.send_queue.is_empty()
     }
@@ -179,10 +175,10 @@ impl Sessions {
     /// `window`: the window's own Close (http), which keeps a running session's row and so its done tab; any other
     /// close marks the row `closed_by_command` (ticket 1013 F6).
     pub(crate) fn close(&mut self, id: &str, owner: bool, window: bool) -> Response {
-        self.held_enter.remove(id);
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.delivery.clear_on_close_start();
+        }
         self.forget_home(id); // words left in its box that never came home
-        self.composed.remove(id); // ticket 990: typed and never entered; nothing keeps it after the close
-        self.touched.remove(id);
         self.acp_loading.remove(id); // a resume closed before its load ended: the rows it continued stay
         let project = self.entry(id)?.meta.project.clone();
         // An account's Login or Logout tab runs in the account's config folder, which is no project (nightly 11-19:

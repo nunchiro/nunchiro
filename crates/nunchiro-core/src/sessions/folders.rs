@@ -191,8 +191,9 @@ impl Sessions {
             self.folder_grants.remove(id);
             return Ok(());
         }
-        let idle = !self.queue.attention(id).working && !self.pending_enter.contains_key(id);
+        let working = self.queue.attention(id).working;
         let entry = self.entry(id)?;
+        let idle = !working && entry.delivery.pending_enter.is_none();
         let text = entry.observer.screen.text();
         // An empty box, or one that shows only Claude's faint suggested prompt (typing replaces it).
         let at_box = composer(&text, entry.meta.kind)

@@ -9,6 +9,6 @@ r4_mutex_sessions_refs 262
 r5_tauri_json_op 33
 r5_web_op_literals 489
 r7_include_str_rs 60
-r8_sessions_fields 82
+r8_sessions_fields 69
 r8_sessions_impl_files 39
-r8_sessions_visible_methods 412
+r8_sessions_visible_methods 410

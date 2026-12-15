@@ -872,7 +872,7 @@ fn stop_prior_seat(sessions: &mut Sessions, old_id: &str, owner: bool) -> Result
         entry.meta.pid = None;
         entry.meta.holder_status = None;
         entry.meta.state = resumable(&entry.meta);
-        cancel_queue(&mut entry.meta);
+        cancel_queue(entry);
         cap_log(&mut entry.meta.send_log);
         sessions.queue.close(old_id, false)?;
         remove_hooks(&sessions.home, old_id)?;

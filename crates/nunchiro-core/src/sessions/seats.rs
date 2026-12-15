@@ -617,8 +617,8 @@ impl Sessions {
                 "skipped: the seat is on no open task of a place with auto-advance on",
             ))
     }
-    /// Ticket 1056 + 1081: a queued wake or core line no longer to be written: a wake line's worker was closed or its
-    /// task closed; a core line's target fails `core_may` now.
+    /// A queued wake or core line no longer to be written: a wake line's worker was closed, its
+    /// task closed, or its recorded wake state is stale; a core line's target fails `core_may` now.
     pub(super) fn row_gone(&self, id: &str, row: &crate::delivery::Send) -> bool {
         if self.memory_rows.contains(&row.id) {
             return false;
@@ -626,7 +626,15 @@ impl Sessions {
         if self.core_rows.contains(&row.id) {
             return self.core_may(id).is_err();
         }
-        self.wake_gone(&row.sender)
+        if self.joined_rows.contains_key(&row.id)
+            || self
+                .joined_rows
+                .values()
+                .any(|joined| joined.iter().any(|j| j == &row.id))
+        {
+            return false;
+        }
+        self.wake_gone(&row.sender) || wake::wake_stale(self, id, row)
     }
     /// A start that waited for memory tells its asker how it ended (`pressure::wait`): a line as `CORE` through the
     /// normal send path, queued behind the user's rows as a wake line is. Unlike `core_line` it needs no task.

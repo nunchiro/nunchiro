@@ -1,0 +1,411 @@
+//! Stale parent-wake cancellation tests: queued wake provenance, eager 1-tick cancellation while a
+//! parent is busy, `row_gone` integration, and safety invariants for non-wake / attempting / joined rows.
+use super::tests::{Fix, statuses};
+use super::*;
+
+fn busy_pair(name: &str) -> (Fix, String, String) {
+    let (mut f, parent, child) = Fix::pair(name);
+    f.core.queue.acp_turn(&parent, true).unwrap();
+    (f, parent, child)
+}
+
+fn future_utc_limit_line(now_s: i64) -> String {
+    let hour = ((now_s / 3600 + 2) % 24 + 24) % 24;
+    let label = match hour {
+        0 => "12am".to_string(),
+        1..=11 => format!("{hour}am"),
+        12 => "12pm".to_string(),
+        h => format!("{}pm", h - 12),
+    };
+    format!("You've hit your limit · resets {label} (UTC)")
+}
+
+#[test]
+fn stale_blocked_permission_wake_canceled_in_one_tick_while_parent_busy() {
+    let (mut f, parent, child) = busy_pair("stale-perm");
+    let item = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Permission, "run cargo test".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    let send_id = f.core.entries[&parent].meta.send_queue[0].id.clone();
+    assert_eq!(
+        f.core.entries[&parent].delivery.wake_keys.get(&send_id),
+        Some(&(child.clone(), Reached::BlockedPermission, 0))
+    );
+
+    // Permission answered and child resumes working while parent stays busy.
+    f.core.queue.remove(&item).unwrap();
+    f.core.queue.acp_turn(&child, true).unwrap();
+    f.core.wake_parents();
+
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+    assert_eq!(
+        statuses(&f, &parent),
+        [("worker w1 blocked (permission)".into(), "canceled".into())]
+    );
+}
+
+#[test]
+fn stale_blocked_question_wake_canceled_in_one_tick_while_parent_busy() {
+    let (mut f, parent, child) = busy_pair("stale-question");
+    let item = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Question, "which option?".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    // Question answered and child resumes working while parent stays busy.
+    f.core.queue.remove(&item).unwrap();
+    f.core.queue.acp_turn(&child, true).unwrap();
+    f.core.wake_parents();
+
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+    assert_eq!(
+        statuses(&f, &parent),
+        [("worker w1 blocked (question)".into(), "canceled".into())]
+    );
+}
+
+#[test]
+fn stale_done_wake_canceled_on_reprompt_and_new_completion_seq() {
+    let (mut f, parent, child) = busy_pair("stale-done");
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    // Re-prompting the child starts a new turn; 1 tick cancels the stale Done wake.
+    f.core.queue.acp_turn(&child, true).unwrap();
+    f.core.wake_parents();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+    assert_eq!(
+        statuses(&f, &parent),
+        [(
+            "worker w1 ended a turn (no report yet)".into(),
+            "canceled".into()
+        )]
+    );
+
+    // Finish turn 2 -> new Done wake queued at seq=2; advancing to seq=3 marks it stale in row_gone.
+    f.core.queue.acp_turn(&child, false).unwrap();
+    f.core.wake_parents();
+    let row = f.core.entries[&parent].meta.send_queue[0].clone();
+    assert!(!wake_stale(&f.core, &parent, &row));
+    assert!(!f.core.row_gone(&parent, &row));
+
+    f.finish_turn(&child);
+    assert!(wake_stale(&f.core, &parent, &row));
+    assert!(f.core.row_gone(&parent, &row));
+
+    // Parent becomes idle before wake_parents runs: deliver() cancels the stale row via row_gone.
+    f.core.queue.acp_turn(&parent, false).unwrap();
+    f.finish_turn(&parent);
+    f.core.deliver().unwrap();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+    assert!(
+        f.core.entries[&parent]
+            .meta
+            .send_log
+            .iter()
+            .all(|s| s.status == "canceled"),
+        "{:?}",
+        statuses(&f, &parent)
+    );
+}
+
+#[test]
+fn stale_closed_child_wake_canceled_in_one_tick_while_parent_busy() {
+    let (mut f, parent, child) = busy_pair("stale-closed");
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    f.core.handle(Request::Close { id: child.clone() }).unwrap();
+    f.core.wake_parents();
+
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+    assert_eq!(
+        statuses(&f, &parent),
+        [(
+            "worker w1 ended a turn (no report yet)".into(),
+            "canceled".into()
+        )]
+    );
+}
+
+#[test]
+fn closing_parent_clears_tracked_wake_keys() {
+    let (mut f, parent, child) = busy_pair("parent-close-clears");
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].delivery.wake_keys.len(), 1);
+
+    f.core
+        .handle(Request::Close { id: parent.clone() })
+        .unwrap();
+    assert!(
+        f.core
+            .entries
+            .get(&parent)
+            .is_none_or(|e| e.delivery.wake_keys.is_empty())
+    );
+}
+
+#[test]
+fn stale_quota_held_wake_canceled_when_resumed_while_parent_busy() {
+    let (mut f, parent, child) = busy_pair("stale-quota");
+    f.core.entries.get_mut(&child).unwrap().meta.kind = AgentKind::Claude;
+    let now_s = queue::now_ms() as i64 / 1000;
+    let limit_line = future_utc_limit_line(now_s);
+    crate::usage::observe_limit(
+        &f.home,
+        &child,
+        AgentKind::Claude,
+        None,
+        &limit_line,
+        now_s,
+        &|_| 0,
+    );
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    let send_id = f.core.entries[&parent].meta.send_queue[0].id.clone();
+    assert_eq!(
+        f.core.entries[&parent].delivery.wake_keys.get(&send_id),
+        Some(&(child.clone(), Reached::QuotaHeld, 0))
+    );
+
+    // Still quota held: preserved across ticks.
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    // Quota cleared and child resumes: canceled eagerly in 1 tick while parent stays busy.
+    crate::usage::observe_limit(&f.home, &child, AgentKind::Claude, None, "", now_s, &|_| 0);
+    f.core.queue.acp_turn(&child, true).unwrap();
+    f.core.wake_parents();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+    assert_eq!(
+        statuses(&f, &parent),
+        [(
+            "worker w1 reached its usage limit (quota held)".into(),
+            "canceled".into()
+        )]
+    );
+}
+
+#[test]
+fn terminal_exited_and_failed_wakes_preserved_while_parent_busy() {
+    let (mut f, parent, w1) = busy_pair("keep-terminal");
+    let w2 = f.session("w2", &f.home.join("w2"));
+    f.core.grants.parents.insert(w2.clone(), parent.clone());
+    f.core.entries.get_mut(&w1).unwrap().meta.state = SessionState::Failed;
+    f.core.entries.get_mut(&w2).unwrap().meta.state = SessionState::Exited;
+
+    f.core.wake_parents();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 2);
+    assert_eq!(f.core.entries[&parent].delivery.wake_keys.len(), 2);
+    for row in &f.core.entries[&parent].meta.send_queue {
+        assert!(!wake_stale(&f.core, &parent, row));
+        assert!(!f.core.row_gone(&parent, row));
+    }
+
+    // Closing one ended worker eagerly cancels only its wake; the other stays queued.
+    f.core.handle(Request::Close { id: w2.clone() }).unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w1 failed"
+    );
+}
+
+#[test]
+fn asks_lead_wake_preserved_when_raw_done_same_seq_and_canceled_when_working() {
+    use crate::room::{By, Draft, Kind, Log};
+    let (mut f, parent, child) = busy_pair("asks-lead-stale");
+    f.core.entries.get_mut(&child).unwrap().meta.parent = Some(parent.clone());
+    let log = Log::open(&f.core.home, &f.core.room_project(&child).unwrap());
+    let ask = log
+        .add(Draft {
+            kind: Kind::Ask,
+            from: child.clone(),
+            to: parent.clone(),
+            thread: Some(format!("q-{child}")),
+            reply_to: None,
+            body: "proceed with A or B?".into(),
+            created_by: By::Agent,
+            peers: false,
+        })
+        .unwrap();
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    let row = f.core.entries[&parent].meta.send_queue[0].clone();
+    assert_eq!(
+        f.core.entries[&parent].delivery.wake_keys.get(&row.id),
+        Some(&(child.clone(), Reached::AsksLead, 1))
+    );
+
+    // Child's raw state is (Done, 1) with the same completion_seq: must NOT be canceled.
+    let snap = f.core.snapshot_session(&f.core.entries[&child].meta);
+    assert_eq!(reached(&snap), Some(Reached::Done));
+    assert_eq!(snap.completion_seq, 1);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert!(!wake_stale(&f.core, &parent, &row));
+    assert!(!f.core.row_gone(&parent, &row));
+
+    // Lead replies and child starts working: 1 tick eagerly cancels the AsksLead wake.
+    log.add(Draft {
+        kind: Kind::Reply,
+        from: parent.clone(),
+        to: child.clone(),
+        thread: Some(format!("q-{child}")),
+        reply_to: Some(ask.id),
+        body: "use A".into(),
+        created_by: By::Agent,
+        peers: false,
+    })
+    .unwrap();
+    f.core.queue.acp_turn(&child, true).unwrap();
+    f.core.wake_parents();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+    assert!(f.core.entries[&parent].delivery.wake_keys.is_empty());
+}
+
+#[test]
+fn wake_replace_preserved_while_parent_busy() {
+    let (mut f, parent, child) = busy_pair("busy-replace");
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    let first_id = f.core.entries[&parent].meta.send_queue[0].id.clone();
+    assert_eq!(
+        f.core.entries[&parent].delivery.wake_keys.get(&first_id),
+        Some(&(child.clone(), Reached::Done, 1))
+    );
+
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    let queue = &f.core.entries[&parent].meta.send_queue;
+    assert_eq!(queue.len(), 1);
+    let second_id = queue[0].id.clone();
+    assert_ne!(first_id, second_id);
+    assert_eq!(
+        f.core.entries[&parent].delivery.wake_keys.get(&second_id),
+        Some(&(child.clone(), Reached::Done, 2))
+    );
+    assert!(
+        !f.core.entries[&parent]
+            .delivery
+            .wake_keys
+            .contains_key(&first_id)
+    );
+    assert_eq!(
+        f.core.entries[&parent]
+            .meta
+            .send_log
+            .iter()
+            .filter(|s| s.status == "canceled")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn never_cancels_attempting_joined_core_memory_or_user_rows() {
+    let (mut f, parent, child) = busy_pair("safety-invariants");
+    let w2 = f.session("w2", &f.home.join("w2"));
+    f.core.grants.parents.insert(w2.clone(), parent.clone());
+
+    // Set up an open auto-advance task so `core_line` succeeds on `parent`.
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    ledger
+        .set_rule(&f.home, |p| {
+            p.auto = true;
+            Ok(())
+        })
+        .unwrap();
+    let (task, _) = ledger.make(&f.home, None, "t", &[], false, 1).unwrap();
+    ledger
+        .seat_on(&task.id, &parent, "coord", None, 1, &|_| true)
+        .unwrap();
+
+    // Queue user prompt, memory_line, core_line, and two worker wakes on the busy parent.
+    f.core
+        .handle(Request::AgentPrompt {
+            id: parent.clone(),
+            text: "owner prompt".into(),
+        })
+        .unwrap();
+    f.core.memory_line(&parent, "memory note".into()).unwrap();
+    f.core.core_line(&parent, "core nudge".into()).unwrap();
+    f.finish_turn(&child);
+    f.finish_turn(&w2);
+    f.core.wake_parents();
+
+    let w1_row_id = f.core.entries[&parent]
+        .meta
+        .send_queue
+        .iter()
+        .find(|s| s.sender == child)
+        .unwrap()
+        .id
+        .clone();
+    let w2_row_id = f.core.entries[&parent]
+        .meta
+        .send_queue
+        .iter()
+        .find(|s| s.sender == w2)
+        .unwrap()
+        .id
+        .clone();
+
+    // Mark w1's wake as `attempting` and mark w2's wake as a `joined_rows` batch head.
+    f.core
+        .finish_send(&parent, &w1_row_id, "attempting")
+        .unwrap();
+    f.core
+        .joined_rows
+        .insert(w2_row_id.clone(), vec!["joined-child".into()]);
+
+    // Close both workers so their wakes would be stale if unprotected.
+    f.core.handle(Request::Close { id: child.clone() }).unwrap();
+    f.core.handle(Request::Close { id: w2.clone() }).unwrap();
+    f.core.wake_parents();
+
+    // None of the 5 rows (user, memory, core, attempting wake, joined batch head) may be canceled.
+    let ids: Vec<String> = f.core.entries[&parent]
+        .meta
+        .send_queue
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 5, "{:?}", statuses(&f, &parent));
+    assert!(ids.contains(&w1_row_id));
+    assert!(ids.contains(&w2_row_id));
+    for row in &f.core.entries[&parent].meta.send_queue {
+        assert!(
+            !wake_stale(&f.core, &parent, row),
+            "row {row:?} flagged stale"
+        );
+    }
+    let w2_row = f.core.entries[&parent]
+        .meta
+        .send_queue
+        .iter()
+        .find(|s| s.id == w2_row_id)
+        .unwrap()
+        .clone();
+    assert!(!f.core.row_gone(&parent, &w2_row));
+    assert!(f.core.entries[&parent].meta.send_log.is_empty());
+}

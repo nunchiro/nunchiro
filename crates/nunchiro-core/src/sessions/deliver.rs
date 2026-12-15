@@ -725,6 +725,7 @@ impl Sessions {
         self.joined_rows.clear();
         for entry in self.entries.values_mut() {
             entry.delivery.clear_dropped_copy();
+            entry.delivery.wake_keys.clear();
         }
     }
     /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.

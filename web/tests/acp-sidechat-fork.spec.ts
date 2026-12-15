@@ -111,3 +111,166 @@ test('acp_sidechat_and_fork_parity: Side chat opens read-only, Fork works on ACP
   expect(forkSession.effort).toBe('high');
   await expect(app.locator('[data-handoff-chip]')).toBeVisible();
 });
+
+test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wrapped remote start', async ({ app, core }) => {
+  core.shell(core.project('local'), 'alpha');
+  let sideStarted = false;
+  const remoteStarts: Record<string, unknown>[] = [];
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      const r = msg.request as
+        | { op?: string; id?: string; machine?: string; request?: { op?: string; session?: Record<string, unknown> } }
+        | undefined;
+
+      if (msg.chat === 'remote-acp-1') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'chat_page',
+                session: 'remote-acp-1',
+                page: {
+                  schema_version: 1,
+                  generation: 1,
+                  events: [
+                    { schema_version: 1, cursor: 1, data: { kind: 'message', role: 'user', text: 'Inspect remote ACP' } },
+                    { schema_version: 1, cursor: 2, data: { kind: 'message', role: 'assistant', text: 'Remote ACP reply' } },
+                  ],
+                  before: null,
+                  end: 2,
+                  banner: null,
+                  skipped: 0,
+                },
+              },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (msg.chat === 'remote-acp-side-1') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'chat_page',
+                session: 'remote-acp-side-1',
+                page: { schema_version: 1, generation: 1, events: [], before: null, end: 0, banner: null, skipped: 0 },
+              },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (r?.op === 'handoff_preview' && r.id === 'remote-acp-1') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: { Ok: { type: 'handoff', text: 'Remote ACP handoff summary', bytes: 26, prompts: 1, files: [] } },
+          }),
+        );
+        return;
+      }
+
+      if (r?.op === 'pr_chip' && r.id === 'remote-acp-1') {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'pr_chip', chip: null } } }));
+        return;
+      }
+
+      if (r?.op === 'remote' && r.machine === 'macbook' && r.request?.op === 'start') {
+        sideStarted = true;
+        remoteStarts.push(r as Record<string, unknown>);
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'started',
+                session: {
+                  id: 'remote-acp-side-1',
+                  kind: 'acp',
+                  acp_agent: 'opencode',
+                  project: '/srv/app',
+                  cwd: '/srv/app',
+                  label: 'Side chat',
+                  state: 'running',
+                  machine: 'macbook',
+                  side_chat: true,
+                  read_only: true,
+                  side_parent: 'remote-acp-1',
+                  attention: { working: false, waiting: false, stalled: false, completion_seq: 0, last_activity: 1 },
+                  pending: [],
+                  untested: false,
+                },
+              },
+            },
+          }),
+        );
+        return;
+      }
+
+      server.send(raw);
+    });
+
+    server.onMessage((raw) => {
+      const msg = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (msg?.event === 'snapshot') {
+        const like = msg.sessions[0] as Record<string, unknown>;
+        const remote = {
+          ...like,
+          id: 'remote-acp-1',
+          kind: 'acp',
+          acp_agent: 'opencode',
+          project: '/srv/app',
+          cwd: '/srv/app',
+          label: 'remote opencode',
+          machine: 'macbook',
+          pending: [],
+        };
+        const extras = sideStarted
+          ? [{ ...remote, id: 'remote-acp-side-1', label: 'Side chat', side_chat: true, read_only: true, side_parent: 'remote-acp-1' }]
+          : [];
+        return ws.send(JSON.stringify({ ...msg, sessions: [...msg.sessions, remote, ...extras] }));
+      }
+      ws.send(raw);
+    });
+  });
+
+  await openWindow(app);
+  core.shell(core.project('local'), 'beta');
+
+  const nav = app.getByRole('navigation', { name: 'Projects' });
+  await nav.getByRole('button', { name: /^remote opencode,/ }).click();
+
+  const chat = app.locator('.chat[data-session="remote-acp-1"]');
+  await expect(chat).toBeVisible();
+  await expect(chat.getByText('Remote ACP reply')).toBeVisible();
+
+  const sideBtn = app.getByRole('button', { name: 'Side chat' });
+  await expect(sideBtn).toBeVisible();
+  await sideBtn.click();
+
+  await expect.poll(() => remoteStarts.length).toBe(1);
+  const sent = remoteStarts[0] as { op: string; machine: string; request: { op: string; session: { kind: string; project: string; args: string[] } } };
+  expect(sent.op).toBe('remote');
+  expect(sent.machine).toBe('macbook');
+  expect(sent.request.op).toBe('start');
+  expect(sent.request.session.kind).toBe('acp');
+  expect(sent.request.session.project).toBe('/srv/app');
+  expect(sent.request.session.args.slice(0, 4)).toEqual([
+    'opencode',
+    '--nunchiro-read-only',
+    '--nunchiro-side-chat',
+    'remote-acp-1',
+  ]);
+  expect(sent.request.session.args[4]).toBeTruthy();
+
+  await expect(app.locator('[data-side-chat]')).toBeVisible();
+  await expect(app.locator('button.ch.perm[disabled]')).toHaveText('Read-only');
+});

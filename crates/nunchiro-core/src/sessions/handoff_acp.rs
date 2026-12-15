@@ -376,17 +376,19 @@ fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp
     }
 }
 
-fn acp_launch_agent(start: &StartSession, read_only: bool) -> Result<&str, String> {
+fn acp_launch_agent(launch: &Launch) -> Result<&str, String> {
+    let start = &launch.start;
     match start.args.as_slice() {
         [name] => Ok(name.as_str()),
         [name, flag, ..]
             if flag == SIDE_CHAT_ARG
                 && matches!(start.args.len(), 2..=4)
-                && read_only
+                && launch.read_only
                 && start.resume.is_none()
                 && !name.is_empty()
                 && !name.starts_with('-') =>
         {
+            launch.check_acp_side_chat_sandbox()?;
             Ok(name.as_str())
         }
         args if args.iter().any(|a| a == SIDE_CHAT_ARG) => {
@@ -449,7 +451,7 @@ impl Sessions {
             return Err("a token session runs only Claude".into()); // ticket 573
         }
         let start = &launch.start;
-        let name = acp_launch_agent(start, launch.read_only)?;
+        let name = acp_launch_agent(launch)?;
         if start.account.is_some() || launch.account.is_some() || launch.config.is_some() {
             return Err("an ACP agent has no account; it signs in on its own".into());
         }

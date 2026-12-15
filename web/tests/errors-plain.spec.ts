@@ -242,6 +242,9 @@ test('errors_plain_core_reply: the known core replies map to their lines, anythi
   expect(tipError(t, 'not found')).toBe(`${t('err.missing')} ${t('err.missing.todo')}`);
   // A group line (ticket 601) is shared by many reasons and says "Details below": the tooltip keeps the reason (web widget act, ticket 730).
   expect(tipError(t, 'no session named nobody')).toBe(`${t('err.h.actRefused')} (no session named nobody)`);
+  // Both current and older remote core Side chat refusal strings map to the same plain group line.
+  expect(explainError(t, 'Side chat requires Claude, Codex, or an ACP agent')).toMatchObject({ what: t('err.h.notFor'), known: true });
+  expect(explainError(t, 'Side chat requires Claude or Codex')).toMatchObject({ what: t('err.h.notFor'), known: true });
 });
 
 

@@ -179,6 +179,7 @@ impl Client {
             env,
             out: out.clone(),
             list: Mutex::new(BTreeMap::new()),
+            read_only,
             readonly_policy,
             home_lock,
             daily_write_allow: daily_write_allow.clone(),
@@ -591,6 +592,9 @@ impl Reader {
                         .map(|()| Value::Null),
                     );
                 }
+            }
+            "terminal/create" if self.read_only => {
+                reply(Err("read-only session cannot create terminals".into()));
             }
             // Ticket 1149: a command that acts outward (a publish, a release) waits for the owner's card
             // (`Acp::answer` makes the terminal on a yes); any other runs as before.
@@ -1008,6 +1012,7 @@ struct Terminals {
     env: Vec<(String, String)>,
     out: SyncSender<Value>,
     list: Mutex<BTreeMap<String, Arc<Terminal>>>,
+    read_only: bool,
     readonly_policy: Option<String>,
     home_lock: bool,
     daily_write_allow: Option<Vec<PathBuf>>,
@@ -1121,6 +1126,9 @@ impl Terminals {
         }
     }
     fn create(&self, params: &Value) -> Result<Value, String> {
+        if self.read_only {
+            return Err("read-only session cannot create terminals".into());
+        }
         if self.home_lock {
             crate::sandbox::daily::require_daily_seatbelt()?;
             if self.readonly_policy.is_none() {
@@ -1306,13 +1314,13 @@ pub(super) fn fit(v: &mut Value) -> bool {
     false
 }
 
-/// The `initialize` request. NIT-1: a read-only seat is not offered `fs/write_text_file`, which it would be refused.
+/// The `initialize` request: a read-only seat is offered neither file writes nor client terminals.
 fn initialize_request(read_only: bool) -> serde_json::Value {
     json!({"jsonrpc":"2.0","id":INITIALIZE,"method":"initialize","params":{
         "protocolVersion": PROTOCOL,
         "clientCapabilities": {
             "fs": {"readTextFile": true, "writeTextFile": !read_only},
-            "terminal": true,
+            "terminal": !read_only,
             "elicitation": {"url": {}},
         },
         "clientInfo": {"name": "nunchiro", "version": env!("CARGO_PKG_VERSION")},
@@ -1324,13 +1332,15 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    /// NIT-1: a read-only seat's `initialize` advertises no file writes.
+    /// A read-only seat's `initialize` advertises neither file writes nor client terminals.
     #[test]
     fn nit1_read_only_initialize_offers_no_write_text_file() {
-        let fs = |ro: bool| initialize_request(ro)["params"]["clientCapabilities"]["fs"].clone();
-        assert_eq!(fs(true)["writeTextFile"], false);
-        assert_eq!(fs(false)["writeTextFile"], true);
-        assert_eq!(fs(true)["readTextFile"], true);
+        let caps = |ro: bool| initialize_request(ro)["params"]["clientCapabilities"].clone();
+        assert_eq!(caps(true)["fs"]["writeTextFile"], false);
+        assert_eq!(caps(false)["fs"]["writeTextFile"], true);
+        assert_eq!(caps(true)["fs"]["readTextFile"], true);
+        assert_eq!(caps(true)["terminal"], false);
+        assert_eq!(caps(false)["terminal"], true);
     }
 
     type Race = Box<dyn FnOnce()>;
@@ -1793,52 +1803,6 @@ mod tests {
         assert_eq!(got, small);
     }
 
-    #[test]
-    fn daily_write_allows_workspace_and_grants_and_denies_other_paths() {
-        let base = std::env::temp_dir().join(format!(
-            "nunchiro-acp-daily-{}",
-            crate::store::new_id().unwrap()
-        ));
-        let home = base.join("nunchiro");
-        let workspace = home.join("daily-workspace");
-        let granted = base.join("granted");
-        let other = base.join("other");
-        std::fs::create_dir_all(&workspace).unwrap();
-        std::fs::create_dir_all(&granted).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        let allow = vec![
-            std::fs::canonicalize(&workspace).unwrap(),
-            std::fs::canonicalize(&granted).unwrap(),
-        ];
-        assert!(
-            write(
-                &workspace,
-                std::slice::from_ref(&home),
-                Some(&allow),
-                &json!({"path": workspace.join("note.txt"), "content": "ok"}),
-            )
-            .is_ok()
-        );
-        assert!(
-            write(
-                &home,
-                std::slice::from_ref(&home),
-                Some(&allow),
-                &json!({"path": home.join("settings.json"), "content": "nope"}),
-            )
-            .is_err()
-        );
-        assert!(
-            write(
-                &other,
-                &[home],
-                Some(&allow),
-                &json!({"path": other.join("out.txt"), "content": "nope"}),
-            )
-            .is_err()
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
     /// A reader with an open session "s" whose queued events come back on the receiver.
     fn open_reader() -> (Reader, Receiver<Event>) {
         let (out, _outgoing) = mpsc::sync_channel(8);
@@ -1854,6 +1818,7 @@ mod tests {
                 env: vec![],
                 out,
                 list: Mutex::new(BTreeMap::new()),
+                read_only: false,
                 readonly_policy: None,
                 home_lock: false,
                 daily_write_allow: None,

@@ -301,6 +301,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^step_stale: /, 'step.err.stale'],
   [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
+  // Older remote cores return this wording when refusing a Side chat on an unsupported agent kind.
+  [/^Side chat requires Claude or Codex$/, 'err.h.notFor'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).
   ...GROUP_ROWS,
 ];

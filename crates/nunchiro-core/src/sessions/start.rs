@@ -215,9 +215,6 @@ impl Sessions {
         }
         Ok(launch)
     }
-    fn side_parent_live(&self, entry: &Entry) -> bool {
-        self.agent_running(entry) && (entry.meta.kind != AgentKind::Acp || entry.acp.is_some())
-    }
     fn check_side_resume(&self, start: &StartSession) -> Result<(), String> {
         if let Some(resume) = &start.resume
             && self
@@ -251,7 +248,7 @@ impl Sessions {
             && !self
                 .entries
                 .get(&parent)
-                .is_some_and(|e| self.side_parent_live(e))
+                .is_some_and(|e| e.side_parent_attached() && self.agent_running(e))
         {
             return Err("Side chat parent is not running".into());
         }

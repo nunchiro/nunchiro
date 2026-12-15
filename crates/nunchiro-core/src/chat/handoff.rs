@@ -343,9 +343,13 @@ pub fn outgoing(text: &str) -> String {
 }
 
 /// ACP feeds emit assistant replies as `message` (`role: "assistant"`) without a separate Stop `final_text`.
+/// Core-generated notice/error rows carry `"notice": true` and stay out of promoted handoff results.
 pub fn promote_assistant_messages(events: &mut [Value]) {
     for data in events {
-        if data["kind"] == "message" && data["role"] == "assistant" {
+        if data["kind"] == "message"
+            && data["role"] == "assistant"
+            && data["notice"].as_bool() != Some(true)
+        {
             data["kind"] = Value::from("final_text");
         }
     }

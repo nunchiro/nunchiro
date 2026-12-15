@@ -136,6 +136,7 @@ fn daily_home_root_allows_sibling_workspace_and_grants_for_read_write_and_termin
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             out,
             list: Mutex::new(BTreeMap::new()),
+            read_only: false,
             readonly_policy: Some(policy),
             home_lock: true,
             daily_write_allow: write_allow.clone(),
@@ -214,6 +215,7 @@ fn acp_daily_tmpdir_redirects_env_and_terminal_for_writable_and_readonly() {
             env,
             out,
             list: Mutex::new(BTreeMap::new()),
+            read_only: false,
             readonly_policy: Some(policy),
             home_lock: true,
             daily_write_allow: write_allow,
@@ -267,6 +269,7 @@ fn acp_daily_terminal_strips_dangerous_env_overrides() {
         ],
         out,
         list: Mutex::new(BTreeMap::new()),
+        read_only: false,
         readonly_policy: Some(policy),
         home_lock: true,
         daily_write_allow: write_allow,
@@ -855,6 +858,53 @@ fn antigravity_spawn_fails_closed_when_seats_parent_is_symlink() {
     assert!(
         daily_res.is_err(),
         "DailyLock spawn must fail closed when <home>/antigravity-seats is a symlink"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn daily_write_allows_workspace_and_grants_and_denies_other_paths() {
+    let base = std::env::temp_dir().join(format!(
+        "nunchiro-acp-daily-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let home = base.join("nunchiro");
+    let workspace = home.join("daily-workspace");
+    let granted = base.join("granted");
+    let other = base.join("other");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&granted).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let allow = vec![
+        std::fs::canonicalize(&workspace).unwrap(),
+        std::fs::canonicalize(&granted).unwrap(),
+    ];
+    assert!(
+        write(
+            &workspace,
+            std::slice::from_ref(&home),
+            Some(&allow),
+            &json!({"path": workspace.join("note.txt"), "content": "ok"}),
+        )
+        .is_ok()
+    );
+    assert!(
+        write(
+            &home,
+            std::slice::from_ref(&home),
+            Some(&allow),
+            &json!({"path": home.join("settings.json"), "content": "nope"}),
+        )
+        .is_err()
+    );
+    assert!(
+        write(
+            &other,
+            &[home],
+            Some(&allow),
+            &json!({"path": other.join("out.txt"), "content": "nope"}),
+        )
+        .is_err()
     );
     let _ = std::fs::remove_dir_all(&base);
 }

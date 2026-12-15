@@ -749,7 +749,7 @@ impl super::Acp {
                 self.send_best_effort_revert(target, ceiling);
             }
             self.flush();
-            self.push(json!({"kind":"message","role":"assistant",
+            self.push(json!({"kind":"message","role":"assistant","notice":true,
                 "text":"Mode change failed: mode switch timed out"}));
             if let Some(meta) = meta {
                 self.apply_want(meta);
@@ -832,7 +832,7 @@ impl super::Acp {
                 Ok(effective) => meta.ran_mode = Some(effective.as_str().into()),
                 Err(error) => {
                     self.flush();
-                    self.push(json!({"kind":"message","role":"assistant",
+                    self.push(json!({"kind":"message","role":"assistant","notice":true,
                         "text":format!("Mode change failed: {error}")}));
                 }
             }

@@ -656,7 +656,9 @@ struct Core {
 }
 impl Core {
     fn new() -> Self {
-        let home = home::short("handoff");
+        Self::with_home(home::short("handoff"))
+    }
+    fn with_home(home: PathBuf) -> Self {
         fs::create_dir_all(home.join("bin")).unwrap();
         let fake = home.join("bin/claude");
         fs::write(&fake, b"#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"2.1.310 (Claude Code)\"; exit; fi\nexec /bin/cat\n").unwrap();
@@ -1083,6 +1085,9 @@ fn outgoing_redacts_an_ansi_coloured_secret() {
 impl Core {
     fn approve_fake_acp(&self, name: &str, extra_modes: &[&str]) -> PathBuf {
         let log = self.home.join(format!("{name}.log"));
+        self.approve_fake_acp_with_log(name, log, extra_modes)
+    }
+    fn approve_fake_acp_with_log(&self, name: &str, log: PathBuf, extra_modes: &[&str]) -> PathBuf {
         let script =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
         let mut args = vec![script.display().to_string(), log.display().to_string()];
@@ -1108,7 +1113,7 @@ impl Core {
     fn start_acp_project(&self, project: PathBuf, args: Vec<String>) -> Result<Session, String> {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1123,7 +1128,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )? {
             Reply::Started { session, .. } => Ok(session),
             other => panic!("unexpected start reply: {other:?}"),
@@ -1134,7 +1139,8 @@ impl Core {
             &format!("ACP session {id} completion_seq >= {want}"),
             Duration::from_secs(20),
             || {
-                let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot)
+                let Ok(Reply::Snapshot { sessions, .. }) =
+                    call(&self.home, Request::Session(SessionReq::Snapshot))
                 else {
                     return false;
                 };
@@ -1148,10 +1154,10 @@ impl Core {
     fn send_acp_prompt(&self, id: &str, text: &str, expected_seq: u64) {
         call(
             &self.home,
-            Request::AgentPrompt {
+            Request::Session(SessionReq::AgentPrompt {
                 id: id.into(),
                 text: text.into(),
-            },
+            }),
         )
         .unwrap();
         self.wait_acp_completions(id, expected_seq);
@@ -1312,16 +1318,18 @@ fn acp_side_chat_enforces_readonly_and_parent_lifecycle() {
     // Ending the parent closes the ACP SideChat and refuses opening a new one for it.
     call(
         &core.home,
-        Request::Close {
+        Request::Session(SessionReq::Close {
             id: parent.id.clone(),
-        },
+        }),
     )
     .unwrap();
     home::wait_for(
         "ACP SideChat closes with ended parent",
         Duration::from_secs(10),
         || {
-            let Ok(Reply::Snapshot { sessions, .. }) = call(&core.home, Request::Snapshot) else {
+            let Ok(Reply::Snapshot { sessions, .. }) =
+                call(&core.home, Request::Session(SessionReq::Snapshot))
+            else {
                 return false;
             };
             sessions
@@ -1347,4 +1355,175 @@ fn acp_side_chat_enforces_readonly_and_parent_lifecycle() {
         ended_err.contains("parent is not running"),
         "expected ended parent refusal, got: {ended_err}"
     );
+}
+
+#[test]
+fn acp_side_chat_refuses_non_outward_terminal_create_write() {
+    let core = Core::new();
+    let project = home::short("acp-term-ro");
+    let log = PathBuf::from(format!(
+        "/tmp/nunchiro-acp-side-term-{}.log",
+        std::process::id()
+    ));
+    core.approve_fake_acp_with_log("fakeacp", log.clone(), &[]);
+    let parent = core
+        .start_acp_project(project.clone(), vec!["fakeacp".into()])
+        .unwrap();
+    core.send_acp_prompt(&parent.id, "say:parent-ready", 1);
+
+    // Clear log before starting the Side chat so `initialize` captured below is strictly the Side chat's.
+    let _ = fs::write(&log, "");
+    let side = core
+        .start_acp_project(
+            project.clone(),
+            vec![
+                "fakeacp".into(),
+                READ_ONLY_ARG.into(),
+                SIDE_CHAT_ARG.into(),
+                parent.id.clone(),
+                "slot-term".into(),
+            ],
+        )
+        .unwrap();
+
+    let target = project.join("escaped-via-terminal.txt");
+    core.send_acp_prompt(&side.id, &format!("term-touch:{}", target.display()), 1);
+
+    let recorded = fs::read_to_string(&log).unwrap_or_default();
+    let _ = fs::remove_file(&log);
+    let init: Value = recorded
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|m| m["method"] == "initialize")
+        .unwrap_or_else(|| panic!("expected initialize request in log:\n{recorded}"));
+    assert_eq!(
+        init["params"]["clientCapabilities"]["terminal"],
+        json!(false),
+        "read-only ACP Side chat must advertise terminal=false in initialize: {init}"
+    );
+    assert!(
+        !target.exists(),
+        "non-outward terminal/create must be refused and must not create {}",
+        target.display()
+    );
+    let page = core.window(json!({"op":"chat_page","id":side.id}));
+    let texts: Vec<&str> = page["Ok"]["page"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["data"]["text"].as_str())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.starts_with("term-refused:")),
+        "expected terminal/create refusal error reply, got chat texts: {texts:?}"
+    );
+}
+
+#[test]
+fn acp_side_chat_seatbelt_blocks_direct_file_write() {
+    if !nunchiro_core::sandbox::seatbelt_available() {
+        return;
+    }
+    let core = Core::new();
+    let project = home::short("acp-sb-ro");
+    core.approve_fake_acp("fakeacp", &[]);
+    let parent = core
+        .start_acp_project(project.clone(), vec!["fakeacp".into()])
+        .unwrap();
+    core.send_acp_prompt(&parent.id, "say:parent-ready", 1);
+
+    // orch.seatbelt is left at default "off"; ACP Side chat must STILL enforce macOS Seatbelt.
+    let side = core
+        .start_acp_project(
+            project.clone(),
+            vec![
+                "fakeacp".into(),
+                READ_ONLY_ARG.into(),
+                SIDE_CHAT_ARG.into(),
+                parent.id.clone(),
+                "slot-sb".into(),
+            ],
+        )
+        .unwrap();
+
+    let target = project.join("escaped-direct-write.txt");
+    core.send_acp_prompt(&side.id, &format!("direct-write:{}", target.display()), 1);
+
+    assert!(
+        !target.exists(),
+        "Seatbelt must block direct file write inside checkout: {}",
+        target.display()
+    );
+    let page = core.window(json!({"op":"chat_page","id":side.id}));
+    let texts: Vec<&str> = page["Ok"]["page"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["data"]["text"].as_str())
+        .collect();
+    assert!(
+        texts.contains(&"direct-blocked:1"),
+        "expected EPERM (errno 1) from macOS Seatbelt on direct write, got: {texts:?}"
+    );
+}
+
+#[test]
+fn acp_side_chat_refused_when_home_inside_checkout() {
+    let checkout = home::short("acp-ho");
+    let nhome = checkout.join("h");
+    fs::create_dir_all(&nhome).unwrap();
+    let core = Core::with_home(nhome);
+    core.approve_fake_acp("fakeacp", &[]);
+    let parent = core
+        .start_acp_project(checkout.clone(), vec!["fakeacp".into()])
+        .unwrap();
+    core.send_acp_prompt(&parent.id, "say:parent-ready", 1);
+
+    let err = core
+        .start_acp_project(
+            checkout,
+            vec![
+                "fakeacp".into(),
+                READ_ONLY_ARG.into(),
+                SIDE_CHAT_ARG.into(),
+                parent.id.clone(),
+                "slot-failclosed".into(),
+            ],
+        )
+        .expect_err("ACP Side chat must fail closed when Nunchiro home sits inside checkout");
+    assert!(
+        err.to_ascii_lowercase().contains("side chat")
+            || err.to_ascii_lowercase().contains("seatbelt")
+            || err.to_ascii_lowercase().contains("read-only"),
+        "expected clear read-only/Seatbelt fail-closed error, got: {err}"
+    );
+}
+
+#[test]
+fn acp_promote_skips_core_notice_assistant_rows() {
+    let mut ev = vec![
+        user("inspect the build"),
+        json!({"kind":"message","role":"assistant","notice":true,"text":"Agent error: connection reset"}),
+        json!({"kind":"message","role":"assistant","notice":true,"text":"Mode change failed: mode switch refused"}),
+        json!({"kind":"message","role":"assistant","notice":true,"text":"The model fast was not set (unavailable); this agent runs on its own choice."}),
+        json!({"kind":"message","role":"assistant","text":"Build passes with zero warnings."}),
+    ];
+    handoff::promote_assistant_messages(&mut ev);
+    let h = handoff::build(&ev, "ACP", "sess-1", Path::new("/project"), false);
+    assert!(
+        h.text.contains("Build passes with zero warnings."),
+        "real assistant reply must be promoted into ## Results:\n{}",
+        h.text
+    );
+    for excluded in [
+        "Agent error: connection reset",
+        "Mode change failed: mode switch refused",
+        "The model fast was not set",
+    ] {
+        assert!(
+            !h.text.contains(excluded),
+            "core-generated notice row `{excluded}` must not be promoted into ## Results:\n{}",
+            h.text
+        );
+    }
 }

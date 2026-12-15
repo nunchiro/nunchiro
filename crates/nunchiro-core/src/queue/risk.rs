@@ -392,7 +392,7 @@ fn tokenize_brace_command(command: &str) -> Option<Vec<BraceSegment>> {
             (None, '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>' | '*' | '?' | '[' | ']') => {
                 return None;
             }
-            (None, '#') if !cur.in_word => return None,
+            (None, '#' | '=') if !cur.in_word => return None,
             (None, '\'' | '"') => {
                 (quote, cur.in_word, cur.quoted, prev_sq_dollar) = (Some(c), true, true, false);
             }
@@ -1028,10 +1028,62 @@ fn command_path_risky(word: &str, cwd: &Path) -> bool {
             .any(|(i, _)| bad_path(&word[i + 1..], cwd))
 }
 
-fn git_colon_risky(program: Option<&str>, subcmd: Option<&str>, word: &str) -> bool {
+fn safe_git_colon_flag(word: &str) -> bool {
+    [
+        "--format=",
+        "--pretty=",
+        "--date=",
+        "--since=",
+        "--until=",
+        "--after=",
+        "--before=",
+        "--grep=",
+    ]
+    .iter()
+    .any(|p| word.starts_with(p))
+}
+
+#[derive(Copy, Clone, Default)]
+struct GitGrepState {
+    after_dd: bool,
+    seen_pattern: bool,
+}
+
+impl GitGrepState {
+    fn is_pattern_word(&mut self, word: &str) -> bool {
+        if !self.after_dd && word == "--" {
+            self.after_dd = true;
+            return false;
+        }
+        if !self.after_dd && word.starts_with('-') && word.len() > 1 {
+            let key = word.split_once('=').map_or(word, |(k, _)| k);
+            if matches!(key, "-e" | "-f" | "--regexp" | "--file")
+                || word.starts_with("-e")
+                || word.starts_with("-f")
+                || (key.len() >= 5 && "--regexp".starts_with(key))
+            {
+                self.seen_pattern = true;
+            }
+            return false;
+        }
+        let first = !self.seen_pattern;
+        self.seen_pattern = true;
+        first && !word.starts_with('-')
+    }
+}
+
+fn git_colon_risky(
+    program: Option<&str>,
+    subcmd: Option<&str>,
+    word: &str,
+    git_grep_pattern: bool,
+) -> bool {
     program == Some("git")
         && (word.starts_with(':')
-            || (subcmd != Some("commit") && !word.starts_with('-') && word.contains(':')))
+            || (subcmd != Some("commit")
+                && !git_grep_pattern
+                && !safe_git_colon_flag(word)
+                && word.contains(':')))
 }
 
 struct Word {
@@ -1082,6 +1134,7 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
     let mut program: Option<&str> = None;
     let mut sub: Option<&'static [&'static str]> = None;
     let mut subcmd: Option<&str> = None;
+    let mut git_grep = GitGrepState::default();
     // Q9 psn-J7-2: `cd` with no folder (or `-`) goes outside, and the later paths are judged against `cwd`: it takes
     // exactly one folder, which the path check below keeps inside. The count of words after `cd`.
     let mut cd: Option<u8> = None;
@@ -1092,7 +1145,8 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
             if cd.take() == Some(0) {
                 return true;
             }
-            (start, program, sub, subcmd, version) = (true, None, None, None, false);
+            (start, program, sub, subcmd, git_grep, version) =
+                (true, None, None, None, GitGrepState::default(), false);
             continue;
         }
         if version {
@@ -1133,7 +1187,9 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
                 return true;
             }
         }
-        if risky_flag(program, word) || git_colon_risky(program, subcmd, word) {
+        let git_grep_pattern =
+            program == Some("git") && subcmd == Some("grep") && git_grep.is_pattern_word(word);
+        if risky_flag(program, word) || git_colon_risky(program, subcmd, word, git_grep_pattern) {
             return true;
         }
         // `make VAR=value` overrides a variable such as SHELL; other programs take no such words.
@@ -1151,7 +1207,8 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
 
 /// Shell words with quote provenance; unquoted separators and redirection operators are their own words.
 /// Fails closed (`None`) on unclosed quotes, trailing escapes, unescaped `$` outside single quotes,
-/// word-initial `#` comments, POSIX clobber redirections (`>|`), or unquoted shell globs.
+/// word-initial `#` comments or `=` zsh command expansions, non-space/tab whitespace or control
+/// characters, clobber redirections (`>|`, `>!`), or unquoted shell globs.
 fn words(command: &str) -> Option<Vec<Word>> {
     let mut out = vec![];
     let mut cur = WordBuf::default();
@@ -1170,14 +1227,15 @@ fn words(command: &str) -> Option<Vec<Word>> {
             }
             (Some(_), c) => cur.push(c, true),
             (None, '*' | '?' | '[' | ']' | '$') => return None,
-            (None, '#') if !cur.in_word => return None,
+            (None, '#' | '=') if !cur.in_word => return None,
             (None, '\'' | '"') => {
                 quote = Some(c);
                 cur.in_word = true;
                 cur.quoted = true;
             }
             (None, '\\') => cur.push(chars.next()?, true),
-            (None, c) if c.is_whitespace() => cur.flush(&mut out),
+            (None, ' ' | '\t') => cur.flush(&mut out),
+            (None, c) if c.is_whitespace() || c.is_control() => return None,
             // Q9 psn-J7-1: an unquoted brace is a group or a brace expansion (`{/etc/passwd,x}`): its own word,
             // which `command_risky` refuses.
             (None, ';' | '(' | ')' | '{' | '}') => {
@@ -1189,7 +1247,7 @@ fn words(command: &str) -> Option<Vec<Word>> {
             }
             // Q9 psn-J7-1: flush each unquoted redirection operator (`>`, `>>`, `2>`, `2>&`, `&>`, `<`, `<>`) as its
             // own word so target paths (including digit-prefixed paths like `>1/../../...`) are checked intact.
-            // Fail closed on POSIX clobber (`>|`).
+            // Fail closed on clobber redirections (`>|`, `>!`).
             (None, '<' | '>') => {
                 let keep_prefix = !cur.quoted
                     && ((c == '>' && cur.text == "&")
@@ -1211,7 +1269,7 @@ fn words(command: &str) -> Option<Vec<Word>> {
                         cur.push(chars.next().unwrap(), false);
                     }
                 }
-                if chars.peek() == Some(&'|') {
+                if matches!(chars.peek(), Some('|' | '!')) {
                     return None;
                 }
                 cur.flush(&mut out);

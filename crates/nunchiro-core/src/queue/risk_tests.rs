@@ -452,3 +452,115 @@ fn git_colon_pathspecs_and_brace_rev_expressions_stay_risky() {
         assert!(!bash(c), "expected safe command: {c}");
     }
 }
+
+#[test]
+fn zsh_clobber_redirections_stay_risky() {
+    for c in [
+        "echo hi >!/etc/passwd",
+        "echo hi >!.git/hooks/pre-commit",
+        r#"echo hi >!"/etc/passwd""#,
+        "echo hi >!../out",
+        "echo hi >>!/tmp/x",
+        "echo hi >&!/tmp/x",
+        "echo hi &>&!/tmp/x",
+        "echo hi &>>!/tmp/x",
+        "echo hi &>!/tmp/x",
+        "echo hi 2>!/tmp/x",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn non_ascii_and_control_whitespace_outside_quotes_stay_risky() {
+    for c in [
+        "echo hi > a\u{00a0}/../../w/proj/escaped",
+        "git show 'HEAD^{/!-'\u{00a0}'---}:.claude/settings.json'",
+        "echo hi > a\x0b/../../w/proj/escaped",
+        "echo hi > a\x0c/../../w/proj/escaped",
+        "echo hi > a\u{3000}/../../w/proj/escaped",
+        "ls\u{00a0}src",
+        "ls\x0bsrc",
+        "ls\x0csrc",
+        "ls\u{3000}src",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn git_colon_flag_exemption_is_narrowed_to_safe_options() {
+    for c in [
+        "git log -L1,50:../.ENV",
+        "git log -L1,50:../../app/run.ts",
+        "git log -L:func:../file",
+        "git log -n 1 -L1,2:../Cargo.toml",
+        "git log -L1,50:Cargo.toml",
+        "git log --unknown=a:b",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "git log --format=%H:%s",
+        "git log --pretty=format:%H:%s",
+        "git log --date=format:%H:%M",
+        "git log --since=2026-01-01T00:00:00",
+        "git log --until=2026-01-01T12:00:00",
+        "git log --after=2026-01-01T00:00:00",
+        "git log --before=2026-01-01T12:00:00",
+        "git log --grep=fix:foo",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}
+
+#[test]
+fn zsh_word_initial_equals_expansion_stays_risky() {
+    for c in [
+        "cp src/x =rg",
+        "echo x >=rg",
+        "cat =true",
+        "head < =ls",
+        "rg 'h-${' =ls",
+        "grep '${x}' =rg",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "echo '=rg'",
+        r#"echo "=rg""#,
+        "rg --color=never foo src",
+        "rg --color=never 'h-${' src",
+        "echo a=b",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}
+
+#[test]
+fn git_grep_first_positional_colon_pattern_is_safe_but_rev_paths_stay_risky() {
+    for c in [
+        "git grep -n 'Path::new' src",
+        "git grep 'queue::risk'",
+        "git grep -n -- 'Path::new' src",
+        "git grep -n 'Path::new' src && git grep 'queue::risk'",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+    for c in [
+        "git grep 'pat' HEAD:../Cargo.toml",
+        "git grep 'pat' :./../Cargo.toml",
+        "git grep ':./../Cargo.toml'",
+        "git grep --regexp=secret HEAD:../Cargo.toml",
+        "git grep --regexp secret HEAD:../Cargo.toml",
+        "git grep --reg=secret HEAD:../Cargo.toml",
+        "git grep --file=pat.txt HEAD:../Cargo.toml",
+        "git grep -e secret HEAD:../Cargo.toml",
+        "git grep -f pat.txt HEAD:../Cargo.toml",
+        "git grep - HEAD:../Cargo.toml",
+        "git grep -- '-n' HEAD:../Cargo.toml",
+        "git grep -- '-' HEAD:../Cargo.toml",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}

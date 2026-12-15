@@ -72,6 +72,17 @@ case $base in 0.*) title="$title (pre-release)" ;; esac
 publish() { "$@" gh release create "v$base" --repo "$REPO" --target "$(git rev-parse HEAD)" --title "$title" --notes-file "$notes" --latest "$dest/$DMG" "$dest/$ARCHIVE" "$dest/latest.json" "$dest"/sbom-*.cdx.json; }
 show() { printf 'command:'; for a; do case $a in *[!A-Za-z0-9_./:=-]*) printf " '%s'" "$a" ;; *) printf ' %s' "$a" ;; esac; done; echo; }
 if [ "$after" = --publish ]; then
+  if [ -d changelog.d ]; then
+    leftover=""
+    for f in changelog.d/*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      case "${f##*/}" in
+        README.md) continue ;;
+      esac
+      leftover="${leftover:+$leftover, }${f#changelog.d/}"
+    done
+    [ -z "$leftover" ] || die "unfolded changelog fragments remain in changelog.d/ ($leftover); fold them first (python3 -B scripts/changelog-fold.py --version $base)"
+  fi
   awk -v v="$base" '/^## /{ if (on) exit; on = ($0 == "## " v || index($0, "## " v " ") == 1); next } on' CHANGELOG.md |
     sed -e '/./,$!d' > "$notes"
   grep -q . "$notes" || die "CHANGELOG.md has no section \"## $base\" with text; fold them in first (python3 -B scripts/changelog-fold.py --version $base, in the version pull request)"

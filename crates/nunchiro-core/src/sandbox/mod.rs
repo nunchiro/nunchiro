@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod daily;
+#[cfg(test)]
+mod policy_tests;
 pub mod proxy;
 pub mod readonly;
 pub use daily::{
@@ -157,6 +159,11 @@ fn policy(p: &Profile, port: u16) -> Result<String, String> {
             ".netrc",
             ".git-credentials",
             "Library/Keychains",
+            ".npmrc",
+            ".cargo/credentials.toml",
+            ".pypirc",
+            ".gemini",
+            ".config/gcloud",
         ])
         .map(|d| p.user_home.join(d))
         .collect();

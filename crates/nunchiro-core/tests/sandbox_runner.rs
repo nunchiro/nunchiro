@@ -107,6 +107,29 @@ fn sandbox_denied_credential_store_reads() {
         denied_read(name);
     }
 }
+fn denied_file_read(rel: &str) {
+    let h = Home::new();
+    let secret = h.0.join("fake-home").join(rel);
+    if let Some(parent) = secret.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(&secret, "SECRET-SENTINEL").unwrap();
+    let proof = h.proof(&format!(
+        "if /bin/cat '{}' ; then exit 42; fi\necho DENIED\n",
+        secret.display()
+    ));
+    assert_eq!(sandbox::run(&h.profile(), &proof).unwrap(), b"DENIED\n");
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "SECRET-SENTINEL");
+}
+#[test]
+fn sandbox_denied_package_and_cloud_credential_reads() {
+    for file in [".npmrc", ".cargo/credentials.toml", ".pypirc"] {
+        denied_file_read(file);
+    }
+    for dir in [".gemini", ".config/gcloud"] {
+        denied_read(dir);
+    }
+}
 #[test]
 fn sandbox_denied_write_outside_cache() {
     let h = Home::new();

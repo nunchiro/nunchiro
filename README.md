@@ -9,6 +9,15 @@ and Markdown that an agent writes open as cards in the chat. Every permission re
 lands in one queue, so nothing waiting on you gets buried. Nunchiro uses your own `claude` and `codex` installs and
 sign-ins; it does not call a model itself.
 
+Nunchiro enforces safety boundaries through its central permission queue, fail-closed outward guards, pre-write secret
+checks, and macOS Seatbelt isolation for approved script widgets, board integration sources, and read-only/daily-lock
+probes. Coding agents themselves still run on your Mac using your local CLI installs and sign-ins rather than full
+OS-level container sandboxing.
+
+If you enable everyday-life bots or Mac app control, Nunchiro stages a separate background helper (`Nunchiro Hands.app`)
+that holds its own optional macOS permissions (Calendar, Reminders, Automation for Notes, Accessibility, and Screen
+Recording). None of these permissions are requested unless you use those features.
+
 <!-- Screenshot: the main window with a few sessions in the tree, one chat open and one request in the queue.
      Add it as docs/screenshot.png (taken on a clean test home) and put the image line here. -->
 
@@ -24,7 +33,7 @@ when that identity is missing). A build from source does not update from the Rel
 
 ## Requirements
 
-- macOS on Apple silicon. Intel Macs and older macOS versions are not tested.
+- macOS 15 (Sequoia) or later on Apple silicon. Intel Macs and older macOS versions are not supported.
 - Claude Code (`claude`) and/or Codex (`codex`), installed and signed in by you.
 - To build: Xcode Command Line Tools, rustup (it installs the toolchain pinned in `rust-toolchain.toml`), Node and
   pnpm 10.

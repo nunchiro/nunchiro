@@ -28,6 +28,9 @@ declare module '../index' {
     'chat.held.stopped': true;
     // Ticket 1191: a message held for a stuck agent (English only until ticket 1035).
     'chat.held.stuck': true;
+    'chat.held.stopping': true;
+    'chat.held.stopSlow': true;
+    'chat.held.switch': true;
     'knock.why.stuck': true;
     // needs 168: the plan strip above the composer.
     'chat.plan.region': true;
@@ -95,6 +98,9 @@ export const en = {
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:', // ticket 1094
   'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:', // ticket 1121
   'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Cancel send puts it back in the box:', // ticket 1191
+  'chat.held.stopping': 'Stopping the turn. This goes in next.',
+  'chat.held.stopSlow': 'The agent has not stopped yet. Your message is kept and goes in when it does.',
+  'chat.held.switch': 'Waiting for the model change.',
   'knock.why.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again.', // ticket 1191
   'chat.held.second': 'One message is already waiting; yours stays in the box.',
   'chat.held.lead': 'Waiting for the agent to be ready:', 'chat.held.card': 'Held until you answer:', 'chat.held.cancel': 'Cancel send', 'chat.held.cancelTip': 'Cancel send: put the words back in the box (Esc)',

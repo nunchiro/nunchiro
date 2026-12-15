@@ -24,6 +24,12 @@ declare module '../index' {
     'pk.fastest': true;
     'pk.ultracodeOn': true;
     'pk.notRead': true;
+    'pk.nextTurn': true;
+    'pk.nextTurnCodex': true;
+    'pk.pendingNext': true;
+    'pk.pendingApplying': true;
+    'pk.pendingFailed': true;
+    'pk.keepModel': true;
   }
 }
 
@@ -50,6 +56,12 @@ export const en = {
   'pk.fastest': 'uses limits fastest',
   'pk.ultracodeOn': 'Claude plans larger tasks as workflows, at this level.',
   'pk.notRead': 'not read yet',
+  'pk.nextTurn': 'Applies when this turn ends.',
+  'pk.nextTurnCodex': 'Applies when this turn ends. Codex restarts in the same conversation.',
+  'pk.pendingNext': '{from} → {to} · next turn',
+  'pk.pendingApplying': 'Switching to {to}…',
+  'pk.pendingFailed': 'Not switched: {reason}. Still on {model}.',
+  'pk.keepModel': 'Keep {model}',
 };
 export const ko = {
   'pk.more': '다른 모델',

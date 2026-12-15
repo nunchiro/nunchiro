@@ -196,7 +196,10 @@ test('picker: the reason a switch cannot start', () => {
   expect(blocked(t, session({}), false, false)).toBe('disconnected from Nunchiro');
   expect(blocked(t, session({}), true, true)).toBe('switching…');
   expect(blocked(t, session({ state: 'exited' }), true, false)).toBe('the session is not running');
-  expect(blocked(t, session({ attention: { working: true } }), true, false)).toBe('switch when the agent is idle (now working)');
+  expect(blocked(t, session({ attention: { working: true } }), true, false)).toBeNull();
+  expect(blocked(t, session({ attention: { waiting: true } }), true, false)).toBeNull();
+  expect(blocked(t, session({ pending_switch: { model: 'sonnet', effort: null, state: 'applying', at: 1 } }), true, false)).toBe('switching…');
+  expect(blocked(t, session({ attention: { stale: true } }), true, false)).toBe('switch when the agent is idle (now stale)');
   expect(blocked(t, session({}), true, false)).toBeNull();
 });
 
@@ -205,8 +208,8 @@ test('picker_reason_follows_the_window_language: Korean reasons, the status word
   const t = makeT('ko', 'en');
   const session = (over: object) => ({ state: 'running', pending: [], attention: { working: false, waiting: false, stale: false, failed: false }, ...over }) as unknown as Session;
   expect(blocked(t, session({ state: 'exited' }), true, false)).toBe('세션이 실행 중이 아닙니다');
-  expect(blocked(t, session({ attention: { working: true } }), true, false)).toBe(`에이전트가 쉬고 있을 때 바꾸세요 (지금: ${t('mw.status.working')})`);
-  expect(t('mw.status.working')).not.toBe('working');
+  expect(blocked(t, session({ attention: { stale: true } }), true, false)).toBe(`에이전트가 쉬고 있을 때 바꾸세요 (지금: ${t('mw.status.stale')})`);
+  expect(t('mw.status.stale')).not.toBe('stale');
 });
 
 test('picker: Hangul composition survives opening the menu; prefix keys still work from the menu', async ({ app, core, browserName }) => {

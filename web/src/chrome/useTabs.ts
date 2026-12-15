@@ -10,6 +10,7 @@ import { replace as replaceSplit, sessionOf, useSplits } from '../split/store';
 import { sessionName } from '../Sidebar';
 import { restartable, restarting, restartRequest } from './restart';
 import { getDraft, setDraft } from '../composer-drafts';
+import { moveQueue } from '../chat/queued';
 import { forgetClosed, noteClosed, takeClosed, useClosed, type Closed } from './closedTabs';
 import { show as paneShow } from '../pane/store';
 import { queueBrowserGo } from '../tree/browserGo';
@@ -323,11 +324,39 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
       }
     }
     // W35 Fable review MUST 2: a model replacement (a Codex switch, a fast mode restart) keeps the box's draft, as the
-    // window's own restart does (above); before the box meets the new id.
-    if (modelReplacement) setDraft(next, getDraft(old));
+    // window's own restart does (above); before the box meets the new id. Also move any local queued rows before
+    // useComposerSend's ended-session cleanup runs.
+    if (modelReplacement) {
+      moveQueue(old, next);
+      const draft = getDraft(old);
+      if (draft) {
+        setDraft(next, draft);
+        setDraft(old, '');
+      }
+    }
     setTabs((t) => t.map((x) => (x === old ? next : x)).filter((x, i, a) => a.indexOf(x) === i));
     setActive((a) => (a === old ? next : a));
   };
+  // Delayed Codex model switch: no synchronous `started` reply, so follow when the old session leaves and a live session
+  // lists it in `resumed_from`. Runs before useComposerSend's ended-session cleanup so local rows and draft move intact.
+  const hadPending = useRef(new Set<string>());
+  useEffect(() => {
+    for (const oldId of [...hadPending.current]) {
+      const old = byId.get(oldId);
+      if (!old || old.state !== 'running') {
+        const next = [...byId.values()].find((s) => s.state === 'running' && s.resumed_from?.includes(oldId));
+        if (next) {
+          hadPending.current.delete(oldId);
+          follow(oldId, next.id, true);
+        }
+      } else if (!old.pending_switch) {
+        hadPending.current.delete(oldId);
+      }
+    }
+    for (const s of byId.values()) {
+      if (s.state === 'running' && s.pending_switch) hadPending.current.add(s.id);
+    }
+  }, [byId]); // eslint-disable-line react-hooks/exhaustive-deps
   // A session started without leaving the current view joins the tabs (a repeat is not doubled).
   const addTab = (id: string) => setTabs((tabs) => (tabs.includes(id) ? tabs : [...tabs, id]));
   // Sixth look: a seat replaced for another level takes its tab along (lead.ts `useSeatFollow`).

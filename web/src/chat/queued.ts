@@ -144,6 +144,23 @@ export function takeAll(id: string): string {
   return change(id, () => ({ rows: [] })) ? text : '';
 }
 
+/** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs. */
+export function moveQueue(oldId: string, newId: string): void {
+  if (oldId === newId) return;
+  const all = { ...read() };
+  const q = all[oldId];
+  if (!q?.rows.length) return;
+  const existing = all[newId];
+  all[newId] = existing ? { ...existing, rows: [...q.rows, ...existing.rows] } : q;
+  delete all[oldId];
+  try {
+    localStorage.setItem(KEY, JSON.stringify(all));
+  } catch {
+    return;
+  }
+  emit();
+}
+
 /** A release the core refused goes back on top, paused: a refusal that repeats must not be retried on every snapshot. */
 export const putBack = (id: string, row: Row) => change(id, (q) => ({ rows: [row, ...q.rows], paused: true }));
 

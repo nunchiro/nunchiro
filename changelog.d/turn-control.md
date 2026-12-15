@@ -1,0 +1,3 @@
+- **Mid-turn steer for ACP agents:** Sending a message now while an ACP agent is working queues it visibly, asks the agent to stop its current turn, refuses in-flight permission prompts during the stop, and delivers your message once the turn ends.
+- **Mid-turn model and effort switching:** Picking a different model or effort while Claude, Codex, or an ACP agent is busy queues the change for the next turn boundary, shows a pending indicator with cancel, and carries over queued messages, drafts, and parent/child wakes across Codex and Claude Fast-mode restarts.
+- **`nunchiro session send-text` for ACP agents:** Sending text to a live ACP session delivers one prompt directly (with `\x1b` alone stopping the turn and control keys returning a clear error).

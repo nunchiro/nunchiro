@@ -315,7 +315,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   const stopAgent = (target: Session) => {
     if (escBusy.current) return;
     escBusy.current = true;
-    void interruptTurn(core, target)
+    void interruptTurn(core, target, rowsToDraft)
       .catch((e) => setPaneNote(errorNote(t('err.note.notStopped', { error: notePlain(t, e) }), e)))
       .finally(() => (escBusy.current = false));
   };

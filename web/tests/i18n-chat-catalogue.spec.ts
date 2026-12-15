@@ -324,6 +324,11 @@ const BEFORE: Record<string, string> = {
   'composer.landing.agent': 'Agent',
   'composer.landing.worktree': 'Worktree',
   'chat.remote.olderProtocol': 'Older Nunchiro on {machine} does not support chat yet. Showing raw terminal.',
+  // Turn control (English-only): ACP steer and pending model switch hold copy.
+  'composer.steerNowTitleAcp': 'Send now. The agent is asked to stop its turn, then this message goes in.',
+  'chat.held.stopping': 'Stopping the turn. This goes in next.',
+  'chat.held.stopSlow': 'The agent has not stopped yet. Your message is kept and goes in when it does.',
+  'chat.held.switch': 'Waiting for the model change.',
 };
 
 const src = path.resolve(import.meta.dirname, '../src');

@@ -17,6 +17,8 @@ import { isImportedTab } from '../firstrun/imported';
 import { fetchDaily, inDigest, lastDaily, onDaily } from '../digest/digest';
 import { rawError } from '../errors';
 import { isRestart, restarting } from './restart';
+import { getDraft, setDraft } from '../composer-drafts';
+import { moveQueue } from '../chat/queued';
 import { hintTray } from './trayHint';
 import { isIdleParkEvent, windowFocused } from './idlePark';
 import { commandClosed } from './closedTabs';
@@ -94,6 +96,14 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       // tab came back unshown at the end and the pane read "No session open".
       const heir = new Map(list.flatMap((s) => (s.resumed_from ?? []).filter((old) => !known.has(old)).map((old) => [old, s.id] as const)));
       if (heir.size) {
+        for (const [old, next] of heir) {
+          moveQueue(old, next);
+          const draft = getDraft(old);
+          if (draft && !getDraft(next)) {
+            setDraft(next, draft);
+            setDraft(old, '');
+          }
+        }
         setTabs((t) => (t.some((id) => heir.has(id)) ? t.map((id) => heir.get(id) ?? id).filter((x, i, a) => a.indexOf(x) === i) : t));
         setActive((a) => (a && heir.get(a)) ?? a);
       }

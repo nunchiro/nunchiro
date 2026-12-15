@@ -7,7 +7,7 @@ r2_legacy_request_variants 233
 r3_transport_request_refs 514
 r4_mutex_sessions_refs 262
 r5_tauri_json_op 33
-r5_web_op_literals 490
+r5_web_op_literals 489
 r7_include_str_rs 61
 r8_sessions_fields 82
 r8_sessions_impl_files 39

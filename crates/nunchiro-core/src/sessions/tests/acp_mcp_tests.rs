@@ -122,9 +122,18 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
         .owner_start()
         .prepare()
         .unwrap();
-    let first = core.spawn_acp(&launch).unwrap();
+    let first = core.start(&launch).unwrap();
     assert_eq!(
         first.effective_grants.as_ref().unwrap().mcp_servers,
+        vec!["alpha-tools".to_string()]
+    );
+    assert_eq!(
+        core.entries[&first.id]
+            .meta
+            .effective_grants
+            .as_ref()
+            .unwrap()
+            .mcp_servers,
         vec!["alpha-tools".to_string()]
     );
 
@@ -179,7 +188,20 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
         .owner_start()
         .prepare()
         .unwrap();
-    let resumed = core.spawn_acp(&resume_launch).unwrap();
+    let resumed = core.start(&resume_launch).unwrap();
+    assert_eq!(
+        resumed.effective_grants.as_ref().unwrap().mcp_servers,
+        vec!["alpha-tools".to_string()]
+    );
+    assert_eq!(
+        core.entries[&resumed.id]
+            .meta
+            .effective_grants
+            .as_ref()
+            .unwrap()
+            .mcp_servers,
+        vec!["alpha-tools".to_string()]
+    );
     assert_eq!(
         resumed.placed_by.as_ref(),
         Some(&expected_placed),
@@ -358,7 +380,24 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
         .owner_start();
     l_quiet.teammate = Some(quiet_bot_id);
     let l_quiet = l_quiet.prepare().unwrap();
-    let s_quiet = core.spawn_acp(&l_quiet).unwrap();
+    let s_quiet = core.start(&l_quiet).unwrap();
+    assert!(
+        s_quiet
+            .effective_grants
+            .as_ref()
+            .unwrap()
+            .mcp_servers
+            .is_empty()
+    );
+    assert!(
+        core.entries[&s_quiet.id]
+            .meta
+            .effective_grants
+            .as_ref()
+            .unwrap()
+            .mcp_servers
+            .is_empty()
+    );
     let quiet_opened = wait_opened(&mut core, &s_quiet.id);
     assert_eq!(quiet_opened["params"]["mcpServers"], serde_json::json!([]));
     core.close_now(&s_quiet.id, true).unwrap();
@@ -379,9 +418,18 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
         .owner_start();
     l_opted.teammate = Some(opted_bot_id);
     let l_opted = l_opted.prepare().unwrap();
-    let s_opted = core.spawn_acp(&l_opted).unwrap();
+    let s_opted = core.start(&l_opted).unwrap();
     assert_eq!(
         s_opted.effective_grants.as_ref().unwrap().mcp_servers,
+        vec!["home-granted".to_string()]
+    );
+    assert_eq!(
+        core.entries[&s_opted.id]
+            .meta
+            .effective_grants
+            .as_ref()
+            .unwrap()
+            .mcp_servers,
         vec!["home-granted".to_string()]
     );
     let opted_opened = wait_opened(&mut core, &s_opted.id);

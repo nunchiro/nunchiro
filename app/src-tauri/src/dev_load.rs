@@ -136,12 +136,12 @@ fn origins_for(source: Option<&Source>, existing: Option<&str>) -> Option<String
     })
 }
 
-/// Develop > Reload UI (Cmd+R), only while dev web-load is on.
+/// Develop > Reload UI, only while dev web-load is on (Window > Reload Window owns CmdOrCtrl+R).
 pub fn menu(app: &AppHandle) -> tauri::Result<Option<Submenu<tauri::Wry>>> {
     if ACTIVE.get().is_none() {
         return Ok(None);
     }
-    let reload = MenuItem::with_id(app, RELOAD, "Reload UI", true, Some("CmdOrCtrl+R"))?;
+    let reload = MenuItem::with_id(app, RELOAD, "Reload UI", true, None::<&str>)?;
     Submenu::with_items(app, "Develop", true, &[&reload]).map(Some)
 }
 

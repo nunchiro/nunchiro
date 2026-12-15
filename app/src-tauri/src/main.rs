@@ -32,6 +32,7 @@ mod drop_image;
 mod fonts; // v1a-67
 mod gate_shot; // ticket 464 follow-up: a gate run's page picture
 mod idle_park; // idle CPU: the caret stops while nobody types
+mod menu_submenus;
 mod open_apps; // read-only macOS open apps & windows bridge for @ mentions
 mod passwd; // V2.5-34 r2
 mod permissions; // ticket 252
@@ -891,9 +892,17 @@ fn close_main(app: &AppHandle) {
     }
 }
 
+/// Reloads the `main` webview in place (preserving modal state and reconnecting to core).
+fn reload_main(app: &AppHandle) {
+    if let Some(page) = app.get_webview("main") {
+        let _ = page.reload();
+    }
+}
+
 /// Close Window lives on Cmd+Shift+W (needs 166): Cmd+W belongs to the page's `tab.close`, and muda's predefined
 /// close item held a fixed Cmd+W that raced the page. The menu must never carry `CmdOrCtrl+W` again.
 const CLOSE_WINDOW_ACCELERATOR: &str = "CmdOrCtrl+Shift+W";
+const RELOAD_WINDOW_ACCELERATOR: &str = "CmdOrCtrl+R";
 const QUIT_ALL_ACCELERATOR: &str = "CmdOrCtrl+Alt+Q";
 const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
 const SETTINGS_ACCELERATOR: &str = "CmdOrCtrl+,";
@@ -956,6 +965,7 @@ enum MenuAct {
     QuitAll,
     Quit,
     CloseMain,
+    ReloadWindow,
     About,
     Settings,
     Waiting,
@@ -973,6 +983,7 @@ fn menu_act(id: &str) -> Option<MenuAct> {
         "quit_all" => Some(MenuAct::QuitAll),
         "quit" => Some(MenuAct::Quit),
         "close_window" => Some(MenuAct::CloseMain),
+        "reload_window" => Some(MenuAct::ReloadWindow),
         _ => VIEW_COMMANDS
             .iter()
             .map(|(c, _, _)| *c)
@@ -1321,49 +1332,6 @@ fn set_start_at_login<R: tauri::Runtime>(
     )
 }
 
-fn file_and_edit_menus(
-    app: &AppHandle,
-    files: &[MenuItem<tauri::Wry>],
-    edits: &[MenuItem<tauri::Wry>],
-) -> tauri::Result<(Submenu<tauri::Wry>, Submenu<tauri::Wry>)> {
-    let sep_a = PredefinedMenuItem::separator(app)?;
-    let sep_b = PredefinedMenuItem::separator(app)?;
-    let mut file_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = Vec::new();
-    for (idx, item) in files.iter().enumerate() {
-        if idx == 3 {
-            file_items.push(&sep_a);
-        } else if idx == 5 {
-            file_items.push(&sep_b);
-        }
-        file_items.push(item);
-    }
-    let file = Submenu::with_items(app, "File", true, &file_items)?;
-    // Without an Edit menu macOS drops Cmd+C/V/X/A/Z in the webview.
-    let undo = PredefinedMenuItem::undo(app, None)?;
-    let redo = PredefinedMenuItem::redo(app, None)?;
-    let sep_e1 = PredefinedMenuItem::separator(app)?;
-    let cut = PredefinedMenuItem::cut(app, None)?;
-    let copy = PredefinedMenuItem::copy(app, None)?;
-    let paste = PredefinedMenuItem::paste(app, None)?;
-    let select_all = PredefinedMenuItem::select_all(app, None)?;
-    let sep_e2 = PredefinedMenuItem::separator(app)?;
-    let mut edit_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![
-        &undo,
-        &redo,
-        &sep_e1,
-        &cut,
-        &copy,
-        &paste,
-        &select_all,
-        &sep_e2,
-    ];
-    for item in edits {
-        edit_items.push(item);
-    }
-    let edit = Submenu::with_items(app, "Edit", true, &edit_items)?;
-    Ok((file, edit))
-}
-
 fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let quit_all = MenuItem::with_id(
         app,
@@ -1410,6 +1378,14 @@ fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 Some(CLOSE_WINDOW_ACCELERATOR),
             )?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "reload_window",
+                "Reload Window",
+                true,
+                Some(RELOAD_WINDOW_ACCELERATOR),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::bring_all_to_front(app, None)?,
         ],
     )?;
@@ -1447,30 +1423,8 @@ fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         page(&VIEW_BARS)?,
         page(&HELP_COMMANDS)?,
     );
-    let (file, edit) = file_and_edit_menus(app, &files, &edits)?;
-    let view = Submenu::with_items(
-        app,
-        "View",
-        true,
-        &[
-            &pages[0],
-            &pages[1],
-            &PredefinedMenuItem::separator(app)?,
-            &pages[2],
-            &pages[3],
-            &pages[4],
-            &PredefinedMenuItem::separator(app)?,
-            &bars[0],
-            &bars[1],
-            &bars[2],
-            &PredefinedMenuItem::separator(app)?,
-            &zoom[0],
-            &zoom[1],
-            &zoom[2],
-            &PredefinedMenuItem::separator(app)?,
-            &go_to_tab,
-        ],
-    )?;
+    let (file, edit) = menu_submenus::file_and_edit_menus(app, &files, &edits)?;
+    let view = menu_submenus::view_menu(app, &pages, &bars, &zoom, &go_to_tab)?;
     let help = Submenu::with_items(app, "Help", true, &[&helps[0]])?;
     #[cfg(all(debug_assertions, dev))]
     if let Some(develop) = dev_load::menu(app)? {
@@ -1711,6 +1665,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         Some(MenuAct::QuitAll) => ask_quit(app),
         Some(MenuAct::Quit) => quit_key(app),
         Some(MenuAct::CloseMain) => close_main(app),
+        Some(MenuAct::ReloadWindow) => reload_main(app),
         Some(MenuAct::About) => show_page(app, ABOUT_SCRIPT),
         Some(MenuAct::Settings) => show_page(app, SETTINGS_SCRIPT),
         Some(MenuAct::Waiting) => show_page(app, WAITING_SCRIPT),

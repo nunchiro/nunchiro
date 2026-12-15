@@ -561,7 +561,9 @@ fn pump_acp_entry(
             if acp.handshaken() && acp_loading.contains_key(&entry.meta.id) {
                 acp_settled.push((entry.meta.id.clone(), true));
             }
-            return Ok(before != acp_meta_key(&entry.meta) || acp.take_mode_dirty());
+            return Ok(before != acp_meta_key(&entry.meta)
+                || acp.take_mode_dirty()
+                || acp.take_steer_dirty());
         }
         Ok(false) => resumable(&entry.meta),
         Err(reason) => {

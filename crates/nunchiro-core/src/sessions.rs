@@ -31,6 +31,7 @@ use std::{
 };
 // Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
 mod account_use;
+mod acp_steer;
 mod agent_calls;
 pub(crate) mod answer;
 mod close;
@@ -164,8 +165,7 @@ struct Entry {
     stale: Option<Stale>,
     observer: waiting::Observer,
     delivery: EntryDelivery,
-    // v1a-10: Claude model switch in flight, advanced by `tick` from the screen;
-    // launch extra args (`None` on restored or resumed sessions).
+    // v1a-10: Claude switch in flight (`tick`); launch extra args (`None` on restored/resumed).
     switch: Option<Switch>,
     args: Option<Vec<String>>,
     read_only: bool, // ORCH-2 K3: preserved when `--env` or `resume` clears `args`

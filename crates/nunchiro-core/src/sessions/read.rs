@@ -748,6 +748,7 @@ impl Sessions {
             .filter(|s| s.status == "queued")
             .filter_map(|s| {
                 let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
+                    .or_else(|| acp_steer::send_wait(self, &meta.id, &s.id))
                     .or_else(|| self.gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content))
                     .or_else(|| blocked.then_some("dialog"))
                     .or_else(|| meta.attention.working.then_some("turn"))?;

@@ -128,43 +128,7 @@ impl Sessions {
         submit: bool,
         status: &str,
     ) -> Result<crate::delivery::Send, String> {
-        self.touch_input(id); // ticket 992: a prompt or keys on their way into the box
-        let attention = self.queue.attention(id);
-        let send = crate::delivery::Send {
-            completion_seq: attention.completion_seq,
-            last_activity: attention.last_activity,
-            id: store::new_id()?,
-            sender: sender.into(),
-            at: queue::now_ms(),
-            content: content.clone(),
-            keys,
-            submit,
-            status: status.into(),
-            settle: None, // v1a-15
-            // Ticket 76: the flush reads this, not the lasting set (a peer may later forward under the same id).
-            remote: (sender != "user").then(|| self.grants.remote.contains(sender)),
-            replaced: crate::plugins::take_replaced(sender, id, &content),
-        };
-        // Ticket 1056: the user's words go ahead of every queued worker wake line, whatever its age.
-        let wake_rows = &self.wake_rows;
-        let ahead = (sender == "user")
-            .then(|| {
-                self.entries
-                    .get(id)?
-                    .meta
-                    .send_queue
-                    .iter()
-                    .position(|s| s.status == "queued" && wake_rows.contains(&s.id))
-            })
-            .flatten();
-        let queue = &mut self.entry(id)?.meta.send_queue;
-        let at = ahead.unwrap_or(queue.len());
-        queue.insert(at, send.clone());
-        if let Err(e) = self.save() {
-            self.entry(id)?.meta.send_queue.remove(at);
-            return Err(e);
-        }
-        Ok(send)
+        begin_send_at(self, sender, id, content, keys, submit, status, None)
     }
     pub(super) fn finish_send(&mut self, id: &str, send: &str, status: &str) -> Result<(), String> {
         mark_send(self, id, send, status)?;
@@ -637,10 +601,12 @@ impl Sessions {
         if !self.entry(id)?.agent_live() {
             return Err("agent is not running".into());
         }
-        // A kind with no interrupt to press keeps the queue and says so: an ACP agent takes keys only to cancel, the
-        // delivery path refuses more than one prompt, and a shell has no turn to interrupt.
-        if self.entry(id)?.acp.is_some() || meta.kind == AgentKind::Shell {
+        // A shell has no turn to interrupt; an ACP agent queues the steer row and sends `session/cancel`.
+        if meta.kind == AgentKind::Shell {
             return Err(crate::delivery::NO_INTERRUPT.into());
+        }
+        if self.entry(id)?.acp.is_some() {
+            return acp_steer::acp_steer(self, sender, id, text);
         }
         crate::delivery::check_text(meta.kind, &text)?;
         self.current(id)?;
@@ -1107,6 +1073,9 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
         crate::record::count(&sessions.home, false, false, true);
     }
     sessions.finish_send(id, send, "canceled")?;
+    if let Some(acp) = sessions.entries.get_mut(id).and_then(|e| e.acp.as_mut()) {
+        acp.steer_drop(send);
+    }
     Ok(Reply::Ack)
 }
 
@@ -1448,6 +1417,63 @@ pub(super) fn mark_send(
     }
     row.status = status.into();
     Ok(())
+}
+
+/// `begin_send` with an optional explicit queue index (used by `acp_steer` to order steer rows).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn begin_send_at(
+    sessions: &mut Sessions,
+    sender: &str,
+    id: &str,
+    content: String,
+    keys: Vec<String>,
+    submit: bool,
+    status: &str,
+    explicit_at: Option<usize>,
+) -> Result<crate::delivery::Send, String> {
+    sessions.touch_input(id); // ticket 992: a prompt or keys on their way into the box
+    let attention = sessions.queue.attention(id);
+    let send = crate::delivery::Send {
+        completion_seq: attention.completion_seq,
+        last_activity: attention.last_activity,
+        id: store::new_id()?,
+        sender: sender.into(),
+        at: queue::now_ms(),
+        content: content.clone(),
+        keys,
+        submit,
+        status: status.into(),
+        settle: None, // v1a-15
+        // Ticket 76: the flush reads this, not the lasting set (a peer may later forward under the same id).
+        remote: (sender != "user").then(|| sessions.grants.remote.contains(sender)),
+        replaced: crate::plugins::take_replaced(sender, id, &content),
+    };
+    let at = match explicit_at {
+        Some(pos) => pos.min(sessions.entry(id)?.meta.send_queue.len()),
+        None => {
+            // Ticket 1056: the user's words go ahead of every queued worker wake line, whatever its age.
+            let wake_rows = &sessions.wake_rows;
+            let ahead = (sender == "user")
+                .then(|| {
+                    sessions
+                        .entries
+                        .get(id)?
+                        .meta
+                        .send_queue
+                        .iter()
+                        .position(|s| s.status == "queued" && wake_rows.contains(&s.id))
+                })
+                .flatten();
+            ahead.unwrap_or_else(|| sessions.entries[id].meta.send_queue.len())
+        }
+    };
+    let queue = &mut sessions.entry(id)?.meta.send_queue;
+    queue.insert(at, send.clone());
+    if let Err(e) = sessions.save() {
+        sessions.entry(id)?.meta.send_queue.remove(at);
+        return Err(e);
+    }
+    Ok(send)
 }
 
 /// Cancels an ended session's queued sends in FIFO order through `retire_send`.

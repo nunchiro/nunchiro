@@ -62,8 +62,8 @@ pub enum Event {
     ConfigSet(Result<Value, String>),
     /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
     ModeSet(Result<Option<String>, String>),
-    /// A prompt's response: `(stop_reason, optional_usage)`, or the error.
-    TurnEnd(Result<(String, Option<crate::usage::PromptUsage>), String>),
+    /// A prompt's response: prompt id plus `(stop_reason, optional_usage)` or the error.
+    TurnEnd { prompt: u64, end: Result<(String, Option<crate::usage::PromptUsage>), String> },
     /// The agent's stdout closed.
     Closed,
 }
@@ -254,7 +254,7 @@ impl Client {
             mpsc::TrySendError::Disconnected(_) => "agent is not running".into(),
         })
     }
-    pub fn prompt(&mut self, session: &str, text: &str) -> Result<(), String> {
+    pub fn prompt(&mut self, session: &str, text: &str) -> Result<u64, String> {
         let id = self.next;
         self.next += 1;
         self.prompting.store(id, Ordering::SeqCst);
@@ -265,7 +265,7 @@ impl Client {
         if sent.is_err() {
             self.prompting.store(0, Ordering::SeqCst);
         }
-        sent
+        sent.map(|()| id)
     }
     /// `value` is one the agent reported for `config` (`Acp::set_model` checks).
     pub fn set_config_option(
@@ -511,7 +511,7 @@ impl Reader {
                     },
                     Err,
                 );
-                let _ = self.tell.send(Event::TurnEnd(end));
+                let _ = self.tell.send(Event::TurnEnd { prompt: id, end });
                 true
             }
             _ => {

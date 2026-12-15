@@ -19,6 +19,7 @@ pub mod probe;
 pub(crate) use outside::runs_of;
 use outside::{call_reads, terminal_reads};
 mod steer;
+pub(crate) use steer::StopPhase;
 mod switch;
 pub(crate) mod turn;
 
@@ -595,6 +596,9 @@ pub(crate) struct Acp {
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
     prompting: bool,
+    prompt_id: u64,
+    steer: Option<steer::Steer>,
+    steer_dirty: bool,
     /// When this registry first saw the agent exited.
     exited: Option<std::time::Instant>,
     /// The turn ended while a request of it was still open: done once the last one is answered.
@@ -701,6 +705,9 @@ impl Acp {
             tool_kinds: BTreeMap::new(),
             chunk: None,
             prompting: false,
+            prompt_id: 0,
+            steer: None,
+            steer_dirty: false,
             exited: None,
             ended: false,
             spawned_args: args,
@@ -816,6 +823,7 @@ impl Acp {
         self.last_ceiling = (ceiling, allow_full);
         self.expire_startup_mode_timeout();
         self.expire_mode_timeout(Some(meta));
+        self.tick_steer_slow();
         let id = meta.id.clone();
         let runs = runs_of(meta);
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
@@ -876,9 +884,15 @@ impl Acp {
                     self.apply_want(meta);
                     self.apply_startup_mode_if_idle(meta, ceiling);
                 }
-                Event::TurnEnd(end) => {
+                Event::TurnEnd { prompt, end } => {
                     self.flush();
                     self.prompting = false;
+                    if self.prompt_id == prompt {
+                        self.prompt_id = 0;
+                    }
+                    if self.steer.as_ref().is_some_and(|s| s.prompt == prompt) {
+                        self.steer = None;
+                    }
                     let state = match &end {
                         Ok((reason, _)) if reason == "cancelled" => "interrupted",
                         Ok(_) => "completed",
@@ -943,6 +957,17 @@ impl Acp {
         params: Value,
         auto_allow: bool,
     ) {
+        // UX-MID-01 §4.3: a turn being stopped for a steer must get no new permission (before auto-allow, no card).
+        if self.steer.is_some() {
+            let ask = Ask {
+                rpc,
+                options: (method == "session/request_permission")
+                    .then(|| params["options"].as_array().cloned().unwrap_or_default()),
+                terminal: (method == "terminal/create").then_some(params),
+            };
+            let _ = self.refuse(&ask);
+            return;
+        }
         // An elicitation is answered like a permission (allow once or reject once), under the same rule
         // for session callers (`grants::check_answer`).
         let terminal = (method == "terminal/create").then(|| params.clone());
@@ -1174,7 +1199,8 @@ impl Acp {
         self.flush();
         self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));
         self.push(json!({"kind":"message","role":"user","text":text}));
-        self.client.prompt(&session, text)?;
+        let prompt_id = self.client.prompt(&session, text)?;
+        self.prompt_id = prompt_id;
         self.prompting = true;
         self.ended = false;
         queue.acp_turn(&meta.id, true)

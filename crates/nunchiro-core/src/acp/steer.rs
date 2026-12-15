@@ -1,8 +1,105 @@
-//! ACP turn cancellation and mid-turn steer state.
+//! ACP turn cancellation and mid-turn steer state (UX-MID-01 Part C / §4.1).
 use super::{Acp, Ask, NOT_ALLOWED, refusal};
 use crate::queue::Queue;
+use std::time::{Duration, Instant};
+
+/// A stop asked for so that a waiting message can go in. In memory; ends with the prompt it names.
+pub(super) struct Steer {
+    pub(super) send: String,
+    pub(super) prompt: u64,
+    pub(super) at: Instant,
+    pub(super) slow_told: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopPhase {
+    Stopping,
+    Slow,
+}
+
+/// Display only. No delivery decision reads it.
+const STEER_SLOW: Duration = Duration::from_secs(10);
+
+fn steer_slow() -> Duration {
+    std::env::var("NUNCHIRO_STEER_SLOW_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .map_or(STEER_SLOW, |ms| Duration::from_millis(ms.max(50)))
+}
 
 impl Acp {
+    pub fn prompting(&self) -> bool {
+        self.prompting
+    }
+
+    /// Ok(true): one `session/cancel` was written. Ok(false): a stop for this prompt is already on its way.
+    pub fn steer(&mut self, queue: &mut Queue, send: &str) -> Result<bool, String> {
+        let _ = self.session.as_ref().ok_or("agent is starting")?;
+        if let Some(st) = self.steer.as_mut()
+            && st.prompt == self.prompt_id
+        {
+            if st.send.is_empty() {
+                st.send = send.to_string();
+            }
+            return Ok(false);
+        }
+        self.cancel(queue)?;
+        self.steer = Some(Steer {
+            send: send.to_string(),
+            prompt: self.prompt_id,
+            at: Instant::now(),
+            slow_told: false,
+        });
+        Ok(true)
+    }
+
+    pub fn steer_phase(&self) -> Option<(&str, StopPhase)> {
+        let st = self.steer.as_ref()?;
+        if st.send.is_empty() {
+            return None;
+        }
+        let phase = if st.slow_told || st.at.elapsed() >= steer_slow() {
+            StopPhase::Slow
+        } else {
+            StopPhase::Stopping
+        };
+        Some((&st.send, phase))
+    }
+
+    /// Stop phase for an active steer, even if the first row was dropped while another steer row waits behind it.
+    pub fn steer_stop_phase(&self) -> Option<StopPhase> {
+        let st = self.steer.as_ref()?;
+        Some(if st.slow_told || st.at.elapsed() >= steer_slow() {
+            StopPhase::Slow
+        } else {
+            StopPhase::Stopping
+        })
+    }
+
+    /// The row was taken back. The turn still stops; from here it is an ordinary Stop.
+    pub fn steer_drop(&mut self, send: &str) {
+        if let Some(st) = self.steer.as_mut()
+            && st.send == send
+        {
+            st.send.clear();
+        }
+    }
+
+    /// Reports one revision bump when an active steer crosses `STEER_SLOW`.
+    pub(super) fn tick_steer_slow(&mut self) {
+        if let Some(st) = self.steer.as_mut()
+            && !st.slow_told
+            && st.at.elapsed() >= steer_slow()
+        {
+            st.slow_told = true;
+            self.steer_dirty = true;
+        }
+    }
+
+    pub fn take_steer_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.steer_dirty)
+    }
+
     /// Cancels the turn: every open permission answers `cancelled` (an elicitation `cancel`), then `session/cancel`.
     /// Requests the agent makes after this reach the queue like any other.
     pub fn cancel(&mut self, queue: &mut Queue) -> Result<(), String> {
@@ -14,6 +111,7 @@ impl Acp {
         }
         self.client.cancel(&session)
     }
+
     /// What an unanswerable, cancelled or denied request gets: `refusal`, or (ticket 1149) an error for a terminal.
     pub(super) fn refuse(&self, ask: &Ask) -> Result<(), String> {
         match ask.terminal {

@@ -536,7 +536,8 @@ impl Sessions {
         // Ticket 1191: a stopped agent takes nothing, as in `send_ready`.
         let blocked = crate::delivery::blocked(&self.queue.items_of(id)) || self.seat_stuck(id);
         let entry = self.entry(id)?;
-        Ok(!blocked
+        Ok(entry.acp.is_none()
+            && !blocked
             && !entry.observer.behind
             && !shown_settling(entry)
             && composer(&entry.observer.screen.text(), entry.meta.kind).is_some())

@@ -64,7 +64,7 @@ ALL_OPTIONS = [
 TRY_PROMPT = "Reply with the one word: ready."
 next_id = [0]
 waiting = {}  # our request id -> callback(message)
-prompt = {"id": None, "session": None}
+prompt = {"id": None, "session": None, "mode": None}
 
 
 LOCK = threading.Lock()
@@ -94,6 +94,7 @@ def end_turn(reason="end_turn", extra=None):
             result.update(extra)
         send({"jsonrpc": "2.0", "id": prompt["id"], "result": result})
         prompt["id"] = None
+        prompt["mode"] = None
 
 
 def update(session, body):
@@ -112,7 +113,7 @@ def permission(session, then):
 def on_prompt(message):
     params = message["params"]
     session = params["sessionId"]
-    prompt["id"], prompt["session"] = message["id"], session
+    prompt["id"], prompt["session"], prompt["mode"] = message["id"], session, None
     text = params["prompt"][0].get("text", "")
     if text == TRY_PROMPT:
         # The test message: `try-silent` never ends the turn, `try-empty` ends it with no text, `try-error` answers an
@@ -166,6 +167,22 @@ def on_prompt(message):
                 lambda m: end_turn())
     elif text == "cancel-me":
         permission(session, lambda m: None)
+    elif text == "hold":
+        prompt["mode"] = "hold"
+    elif text == "hold-finish":
+        prompt["mode"] = "hold-finish"
+    elif text == "hold-ask":
+        prompt["mode"] = "hold-ask"
+    elif text.startswith("hold-deaf:"):
+        prompt["mode"] = "hold-deaf"
+        gate = text[10:]
+        pid = prompt["id"]
+        def release_deaf():
+            while not os.path.exists(gate):
+                time.sleep(0.01)
+            if prompt["id"] == pid:
+                end_turn("cancelled")
+        threading.Thread(target=release_deaf, daemon=True).start()
     elif text.startswith("edit:"):
         path = text[5:]
         body = "hello\nworld\n"
@@ -480,6 +497,10 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_config_option" and "set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "model unavailable"}})
+    elif method == "session/set_config_option" and "set-model-fails" in MODES and message["params"].get("configId") == "model":
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "model unavailable"}})
+    elif method == "session/set_config_option" and "set-effort-fails" in MODES and message["params"].get("configId") == "think":
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "thinking unavailable"}})
     elif method == "session/set_config_option" and "set-hang" in MODES:
         continue
     elif method == "session/set_config_option":
@@ -488,7 +509,17 @@ for line in sys.stdin:
     elif method == "session/prompt":
         on_prompt(message)
     elif method == "session/cancel":
-        # A request during cancel: the client must still show it.
-        permission(message["params"]["sessionId"], lambda m: end_turn("cancelled"))
+        mode = prompt["mode"]
+        if mode == "hold":
+            end_turn("cancelled")
+        elif mode == "hold-finish":
+            end_turn("end_turn")
+        elif mode == "hold-deaf":
+            pass
+        elif mode == "hold-ask":
+            permission(message["params"]["sessionId"], lambda m: end_turn("cancelled"))
+        else:
+            # A request during cancel: the client must still show it.
+            permission(message["params"]["sessionId"], lambda m: end_turn("cancelled"))
     elif rid is not None:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "method not found"}})

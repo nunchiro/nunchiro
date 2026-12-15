@@ -2684,14 +2684,16 @@ fn record_placed_by_persists_local_and_caches_remote_and_skips_default_local() {
     let local_session = sessions.start(&launch).unwrap();
     let local_id = local_session.id.clone();
 
-    let find_placed =
-        |s: &mut Sessions, id: &str| match s.handle(crate::api::Request::List).unwrap() {
-            crate::api::Reply::Snapshot { sessions, .. } => sessions
-                .into_iter()
-                .find(|row| row.id == id)
-                .and_then(|row| row.placed_by),
-            other => panic!("expected Reply::Snapshot, got {other:?}"),
-        };
+    let find_placed = |s: &mut Sessions, id: &str| match s
+        .handle(crate::api::Request::Session(crate::api::SessionReq::List))
+        .unwrap()
+    {
+        crate::api::Reply::Snapshot { sessions, .. } => sessions
+            .into_iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.placed_by),
+        other => panic!("expected Reply::Snapshot, got {other:?}"),
+    };
 
     // 1. default_local leaves placed_by unset.
     let mut default_reply = crate::api::Reply::Started {
@@ -2735,9 +2737,11 @@ fn record_placed_by_persists_local_and_caches_remote_and_skips_default_local() {
         find_placed(&mut sessions, &local_id).as_ref(),
         Some(&expected_local)
     );
-    let _ = sessions.handle(crate::api::Request::Close {
-        id: local_id.clone(),
-    });
+    let _ = sessions.handle(crate::api::Request::Session(
+        crate::api::SessionReq::Close {
+            id: local_id.clone(),
+        },
+    ));
     drop(sessions);
 
     // Reloading from disk preserves persisted placed_by.

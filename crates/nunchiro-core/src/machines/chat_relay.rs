@@ -194,6 +194,69 @@ pub(crate) fn read_chat_live_slot(
     }
 }
 
+/// True when `request` is a mutating remote start whose ambiguous/unknown `Ok` reply must
+/// never silently succeed without recording started state.
+pub(super) fn is_mutating_start(request: &Request) -> bool {
+    match request {
+        Request::Start { .. }
+        | Request::StartAnyway { .. }
+        | Request::MachineStart { .. }
+        | Request::Admit { .. } => true,
+        Request::Forwarded { request, .. } => is_mutating_start(request),
+        _ => false,
+    }
+}
+
+fn unknown_start_reply_error(alias: &str, kind: &str) -> String {
+    RefusalCode::StartOutcomeUnknown.format(&format!(
+        "machine {alias}: unrecognized remote reply variant `{kind}` after start"
+    ))
+}
+
+/// Fail closed on `Ok(Reply::UnknownVariant(_))` for mutating remote starts so `finish_dispatch`
+/// never returns `Ok` without recording started state.
+pub(super) fn reject_unknown_start_reply(
+    alias: &str,
+    request: &Request,
+    response: crate::api::Response,
+) -> crate::api::Response {
+    match response {
+        Ok(Reply::UnknownVariant(u)) if is_mutating_start(request) => {
+            Err(unknown_start_reply_error(alias, &u.kind))
+        }
+        other => other,
+    }
+}
+
+/// Decode a remote peer's stdout JSON line via [`crate::api::decode_response`], preserving
+/// forward-compatible `Reply::UnknownVariant` for non-start replies from newer peers while
+/// mapping unknown `Ok` replies to mutating start requests (`Start`, `StartAnyway`,
+/// `MachineStart`, `Admit`) onto `start_outcome_unknown` and classifying invalid UTF-8,
+/// malformed envelopes, or malformed known variants as transport errors.
+pub(super) fn decode_remote_reply(
+    alias: &str,
+    request: &Request,
+    stdout: &[u8],
+) -> Result<Reply, super::SendError> {
+    let line = std::str::from_utf8(stdout)
+        .map_err(|e| {
+            format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
+        })
+        .map_err(super::SendError::Transport)?;
+    let reply: crate::api::Response = crate::api::decode_response(line)
+        .map_err(|e| {
+            format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
+        })
+        .map_err(super::SendError::Transport)?;
+    match reply {
+        Ok(Reply::UnknownVariant(u)) if is_mutating_start(request) => Err(
+            super::SendError::Transport(unknown_start_reply_error(alias, &u.kind)),
+        ),
+        Ok(reply) => Ok(reply),
+        Err(err) => Err(super::SendError::Remote(err)),
+    }
+}
+
 pub(crate) fn map_remote_send_error(
     alias: &str,
     wrapped: bool,
@@ -205,22 +268,40 @@ pub(crate) fn map_remote_send_error(
         return e;
     }
     let lower = e.to_ascii_lowercase();
-    let unknown_wrap = lower.contains("unknown variant `admit`")
-        || lower.contains("unknown variant `machine_start`")
-        || (wrapped && lower.contains("malformed request"));
+    let unknown_wrap = nunchiro_wire::is_unknown_variant_of(&e, "admit")
+        || nunchiro_wire::is_unknown_variant_of(&e, "machine_start")
+        || (wrapped
+            && (nunchiro_wire::CoreRefusalCode::parse(&e)
+                == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest)
+                || lower.contains("malformed request")));
     if wrapped && unknown_wrap {
         RefusalCode::UnsupportedVersion.format(&format!(
             "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
         ))
-    } else if window_answer && lower.contains("unknown variant `window_answer`") {
+    } else if window_answer && nunchiro_wire::is_unknown_variant_of(&e, "window_answer") {
         format!("update Nunchiro on {alias} to approve folder trust from here")
-    } else if !is_transport && window_answer && e == crate::server::TRUST_WINDOW_ONLY {
+    } else if !is_transport
+        && window_answer
+        && nunchiro_wire::CoreRefusalCode::parse(&e)
+            == Some(nunchiro_wire::CoreRefusalCode::TrustWindowOnly)
+    {
         format!(
             "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
         )
     } else if is_transport && wrapped {
         crate::api::refusal::classify_remote_start_error(alias, &e)
+    } else if nunchiro_wire::CoreRefusalCode::parse(&e)
+        == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest)
+    {
+        // Never relay bare `malformed request` or `malformed_request:` from an untrusted remote
+        // peer unchanged: local WS refusal framing must never tell the user to restart their local
+        // daemon for a remote peer error.
+        format!("machine {alias}: {e}")
     } else {
         e
     }
 }
+
+#[cfg(test)]
+#[path = "chat_relay_tests.rs"]
+mod tests;

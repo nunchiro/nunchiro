@@ -11837,7 +11837,15 @@ fn core_line_to_a_ready_seat_with_a_revoked_token_is_not_written() {
     for target in [builder.clone(), lead.clone()] {
         core.entry(&target).unwrap().meta.token_origin = Some("token-revoked".into());
         let sent = core.core_line(&target, CORE_LINE.into());
-        assert!(sent.is_err(), "{target}: {sent:?}");
+        assert!(
+            matches!(
+                sent,
+                Err(crate::liveness::CoreLineErr::Skipped(
+                    "skipped: the seat's token was revoked"
+                ))
+            ),
+            "{target}: {sent:?}"
+        );
         assert!(
             core_rows_of(&core, &target).is_empty(),
             "{target}: nothing typed"

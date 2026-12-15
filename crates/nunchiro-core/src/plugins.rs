@@ -1515,7 +1515,7 @@ pub(crate) fn check_start(
     });
     gates(home, GateOn::SessionStart, event).map(|_| ()).map_err(|(plugin, reason)| {
         match asker {
-            Asker::Owner => format!("{plugin}{STOPPED_START}{reason}"),
+            Asker::Owner => format_owner_stop(&plugin, &reason),
             _ => format!(
                 "Not started. The plugin \"{plugin}\" refused it: {}. Only the owner can start it anyway.",
                 reason.trim_end_matches('.')
@@ -1525,6 +1525,17 @@ pub(crate) fn check_start(
 }
 /// The words the window reads to offer Start anyway on the owner's start a check stopped.
 pub const STOPPED_START: &str = " stopped this start: ";
+
+/// Format the owner-facing start-stopped refusal without letting an untrusted plugin name forge a
+/// leading `"<code>: "` or legacy refusal prefix.
+pub(crate) fn format_owner_stop(plugin: &str, reason: &str) -> String {
+    let msg = format!("{plugin}{STOPPED_START}{reason}");
+    if plugin.contains(':') || nunchiro_wire::WireRefusalCode::parse(&msg).is_some() {
+        format!("\"{plugin}\"{STOPPED_START}{reason}")
+    } else {
+        msg
+    }
+}
 
 /// Before a message an agent, a schedule or a token sends is delivered: the text to deliver (replaced or not), or the
 /// refusal. Never called for what the owner types.

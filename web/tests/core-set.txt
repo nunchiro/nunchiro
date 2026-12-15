@@ -88,6 +88,7 @@ after-reading-calm.spec.ts
 # one is a button, a widget item, a backdrop or a listed non-control, and that role=button elements take keys.
 semantic-controls.spec.ts
 design-foundation-lint.spec.ts
+wire-refusals-compat.spec.ts
 
 # onboarding adds the picked folder without starting; Skills & hooks opens at its top
 onboarding-folder-skills-top.spec.ts

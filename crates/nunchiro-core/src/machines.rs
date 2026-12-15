@@ -273,6 +273,7 @@ fn ssh_limit(request: &Request) -> Duration {
     }
 }
 
+#[derive(Debug)]
 enum SendError {
     Local(String),
     Transport(String),
@@ -325,7 +326,7 @@ fn send_raw(
     // A private stdin file avoids putting prompts or delegation metadata in SSH's argv.
     let result = (|| {
         let bytes = serde_json::to_vec(
-            &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL,"request":request}),
+            &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL,"request":&request}),
         )
         .map_err(|e| SendError::Local(e.to_string()))?;
         let file = request_file(&path, &bytes).map_err(|e| SendError::Local(e.to_string()))?;
@@ -345,12 +346,7 @@ fn send_raw(
             .env_remove("NUNCHIRO_MACHINE")
             .stdin(Stdio::from(file));
         let stdout = run_ssh_transport(alias, command, limit).map_err(SendError::Transport)?;
-        let reply: Response = serde_json::from_slice(&stdout)
-            .map_err(|e| {
-                format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
-            })
-            .map_err(SendError::Transport)?;
-        reply.map_err(SendError::Remote)
+        chat_relay::decode_remote_reply(alias, &request, &stdout)
     })();
     let _ = fs::remove_file(path);
     result
@@ -723,7 +719,7 @@ fn finish_dispatch(
     {
         *mark = channel::Mark::Sent;
     }
-    let mut reply = sent?;
+    let mut reply = chat_relay::reject_unknown_start_reply(alias, request, sent)?;
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -1117,7 +1113,12 @@ fn status_for_alias(
     let status = match (&channel, &error) {
         (_, None) => "reachable",
         (Some(c), _) if c.state == ChannelState::VersionMismatch => "version_mismatch",
-        (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
+        (None, Some(e))
+            if RefusalCode::parse(e) == Some(RefusalCode::UnsupportedVersion)
+                || e.contains("version mismatch") =>
+        {
+            "version_mismatch"
+        }
         _ => "unreachable",
     };
     Ok(build_status(

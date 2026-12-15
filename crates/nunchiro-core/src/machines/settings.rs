@@ -223,21 +223,24 @@ pub(crate) fn dispatch(
     }));
 
     let master_path = master.and_then(|slot| channel::control_path(home, slot).ok());
-    let reply = super::send(home, &machine, wire, master_path.as_deref()).map_err(|e| {
-        if RefusalCode::parse(&e).is_some() {
-            e
-        } else if e.contains("machine_settings")
-            || e.contains("unknown variant")
-            || e.contains("version mismatch")
-        {
-            RefusalCode::UnsupportedVersion.format(&format!(
-                "{machine} runs an older Nunchiro that does not support remote settings. Update Nunchiro there."
-            ))
-        } else {
-            crate::api::refusal::classify_remote_error(&machine, &e)
-        }
-    })?;
+    let reply = super::send(home, &machine, wire, master_path.as_deref())
+        .map_err(|e| map_dispatch_error(&machine, e))?;
     Ok(reply)
+}
+
+pub(super) fn map_dispatch_error(machine: &str, e: String) -> String {
+    if RefusalCode::parse(&e).is_some() {
+        e
+    } else if e.contains("machine_settings")
+        || e.contains("unknown variant")
+        || e.contains("version mismatch")
+    {
+        RefusalCode::UnsupportedVersion.format(&format!(
+            "{machine} runs an older Nunchiro that does not support remote settings. Update Nunchiro there."
+        ))
+    } else {
+        crate::api::refusal::classify_remote_error(machine, &e)
+    }
 }
 
 #[cfg(test)]

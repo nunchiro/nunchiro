@@ -523,3 +523,34 @@ fn startup_waits_for_winning_core_when_loser_exits_core_already_running() {
         "expected wait_for_core_startup to wait for winner core: {res:?}"
     );
 }
+
+#[test]
+fn reject_unknown_reply_fails_closed_and_is_unknown_variant_is_exact() {
+    let decoded =
+        nunchiro_core::api::decode_response(r#"{"Ok":{"type":"future_reply_v99","ok":true}}"#)
+            .unwrap();
+    let err = reject_unknown_reply(decoded)
+        .expect_err("CLI call wrapper must fail closed on Reply::UnknownVariant");
+    assert!(
+        err.contains("future_reply_v99"),
+        "error should name unknown reply kind: {err}"
+    );
+    assert!(matches!(
+        reject_unknown_reply(Ok(Reply::Ack)),
+        Ok(Reply::Ack)
+    ));
+    assert_eq!(
+        reject_unknown_reply(Err("offline: down".into())).unwrap_err(),
+        "offline: down"
+    );
+
+    assert!(nunchiro_core::api::refusal::is_unknown_variant_error(
+        "unknown variant `exit_if_idle`, expected one of `list`"
+    ));
+    assert!(
+        !nunchiro_core::api::refusal::is_unknown_variant_error(
+            "unsupported_version: remote studio is older"
+        ),
+        "update_core / wait_until_idle fallback must match only `unknown variant`"
+    );
+}

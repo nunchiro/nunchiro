@@ -7,7 +7,7 @@ import { accountName } from '../api';
 import { DecisionCard } from '../chat/DecisionCard';
 import { plain } from '../chat/pending';
 import { whoOf, type Answer } from '../queue/answer';
-import { asks, waitingCount } from '../tree/decisions';
+import { asks, isUnknownOwnerAsk, waitingCount } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
 import { age, basename } from '../tree';
 import { withResumed, type Decision, type Session } from '../types';
@@ -30,6 +30,7 @@ import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
 import { SkillDiffCard } from './SkillDiffCard';
 import { AfterReading, HandoffCard, LeaseCard, StepCard } from './StepCard';
+import { UnknownOwnerCard } from './UnknownOwnerCard';
 
 /** A jump from a decision row: the session to show first, and a number that changes with each jump. */
 export interface Ask {
@@ -260,6 +261,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff');
   const machinePolicies = owner.filter((d) => d.owner?.type === 'machine_policy');
+  const unknownAsks = owner.filter(isUnknownOwnerAsk);
   const count = waitingCount(sessions, owner);
   // Every owner card says what its session read from outside first ("after reading: web").
   const read = (d: Decision, card: ReactElement) => (
@@ -381,6 +383,12 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
             read(
               d,
               <SetupCard d={d} core={core} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {unknownAsks.map((d) =>
+            read(
+              d,
+              <UnknownOwnerCard d={d} t={t} />,
             ),
           )}
           {waiting.map((s) => (

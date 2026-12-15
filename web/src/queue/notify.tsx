@@ -3,7 +3,7 @@
 // settings: it is a window preference, and the core and the agent CLI never read it.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Key, T } from '../i18n';
-import { kindKey, type BoardDecision, type Decision, type Session } from '../types';
+import { safeKindKey, type BoardDecision, type Decision, type Session } from '../types';
 import { boardWho } from './board'; // v1b-18
 import { emitQueueFocus } from '../decisions/useDecisionJump';
 import { cue } from '../sound'; // v1a-38
@@ -50,7 +50,7 @@ function tool(d: Decision) {
 export function note(s: Session, d: Decision, t: T) {
   const name = s.label || s.kind;
   const project = s.project.replace(/\/+$/, '').split('/').pop() || s.project;
-  const kind = t(kindKey[d.kind]);
+  const kind = t(safeKindKey(d.kind));
   return { title: `${name} · ${kind}`, body: [kind, name, project, tool(d)].filter(Boolean).join(' · ') };
 }
 

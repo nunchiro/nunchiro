@@ -102,22 +102,39 @@ fn env_set(names: &[String]) -> BTreeMap<String, bool> {
         .collect()
 }
 
-fn read(home: &Path, agent: &str) -> Result<Stored, String> {
+enum ReadErr {
+    Damaged(String),
+    Other(String),
+}
+
+impl ReadErr {
+    fn into_string(self) -> String {
+        match self {
+            Self::Damaged(s) | Self::Other(s) => s,
+        }
+    }
+}
+
+fn read_typed(home: &Path, agent: &str) -> Result<Stored, ReadErr> {
     let bytes = match crate::store::read_regular(&file(home, agent)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Stored::default()),
-        Err(e) => return Err(format!("{agent} command: {e}")),
+        Err(e) => return Err(ReadErr::Other(format!("{agent} command: {e}"))),
     };
-    let stored: Stored =
-        serde_json::from_slice(&bytes).map_err(|_| format!("{agent} {DAMAGED}"))?;
+    let stored: Stored = serde_json::from_slice(&bytes)
+        .map_err(|_| ReadErr::Damaged(format!("{agent} {DAMAGED}")))?;
     if stored.version != VERSION {
         // Not damaged: a newer Nunchiro wrote it, and a check must not rewrite it without its approved command.
-        return Err(format!(
+        return Err(ReadErr::Other(format!(
             "{agent} command: version {} is not read here",
             stored.version
-        ));
+        )));
     }
     Ok(stored)
+}
+
+fn read(home: &Path, agent: &str) -> Result<Stored, String> {
+    read_typed(home, agent).map_err(ReadErr::into_string)
 }
 fn save(home: &Path, agent: &str, stored: &Stored) -> Result<(), String> {
     crate::store::private_dir(&folder(home))?;
@@ -249,9 +266,10 @@ pub fn command_check(
     let _file = lock()?;
     // A damaged file must not block the repair: the check and grant replace it. Q9 tt-J11-2: a file that could not be
     // read is not damaged, and rewriting it would drop the approved command.
-    let mut stored = match read(home, agent) {
-        Err(e) if !e.ends_with(DAMAGED) => return Err(e),
-        read => read.unwrap_or_default(),
+    let mut stored = match read_typed(home, agent) {
+        Ok(stored) => stored,
+        Err(ReadErr::Damaged(_)) => Stored::default(),
+        Err(ReadErr::Other(e)) => return Err(e),
     };
     stored.pending = Some(entry);
     save(home, agent, &stored)?;

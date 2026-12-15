@@ -126,6 +126,10 @@ pub enum Kind {
     Stale,
     /// v1a-23: a human action a session asked for (widget approval, verified yes); answered by the owner only.
     Owner,
+    /// Forward-compatible fallback for a future `Kind` from a newer core (ADR 0004). Never offers actions.
+    #[serde(other)]
+    #[cfg_attr(test, schemars(skip))]
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

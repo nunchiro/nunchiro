@@ -83,6 +83,39 @@ export const whoOf = (s: Session) => sessionName(s);
 /** Ticket 1190 (needs 230): the Yes row of Claude's folder-trust question (core `queue::TRUST_YES`), the one dialog choice
  *  the owner's card sends (the core refuses it from agents, the CLI and a paired browser). Its index, or -1. */
 export const trustYes = (d: Decision) => (d.kind === 'dialog' ? d.choices.findIndex((c) => c.label === 'Yes, I trust this folder') : -1);
+/** Known `OwnerAsk.type` values supported by this window (excluding retired or future kinds). */
+export const KNOWN_OWNER_TYPES = new Set([
+  'approval',
+  'setup',
+  'permission_answers',
+  'lead_accounts',
+  'codex_reset',
+  'loop',
+  'roadmap',
+  'tidy',
+  'stall',
+  'merge',
+  'bot',
+  'face_offer',
+  'install',
+  'goal',
+  'schedule',
+  'outward',
+  'night_tidy',
+  'session_close',
+  'playbook',
+  'goal_end',
+  'trigger',
+  'design',
+  'seal_agent_browser',
+  'skill_diff',
+  'step',
+  'lease',
+  'handoff',
+  'machine_policy',
+  'item_ask',
+]);
+
 /** `t`: the window's language for the labels and notes (ticket 565). */
 export function plan(d: Decision, session: Session | undefined, t: T, v: AskView | undefined = askOf(d.id)): Plan {
   const persistent = d.choices.filter((c) => c.changes_settings).map((c) => c.label);
@@ -116,7 +149,10 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
     // yes names the project folder the core resolved). Their yes stays here; after outside content it is a click, no Y key.
     if (d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts')
       return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: d.after_reading ? '' : 'KeyY' }, dismiss], terminal: [] };
-    // Every other interactive card kind, and any kind added later: the strip/tree row shows one cut line, so it offers
+    // Unrecognized future or retired owner ask kinds fail closed as read-only (matching UnknownOwnerCard).
+    if (!d.owner || !KNOWN_OWNER_TYPES.has(d.owner.type))
+      return { acts: [], terminal: [], note: t('settings.err.version') };
+    // Every other known interactive card kind: the strip/tree row shows one cut line, so it offers
     // only the kind's own no (never an unconfirmed Y key) and prompts opening the card directly (no bounce to Decisions).
     const no: Record<string, Key> = {
       merge: 'notes.merge.notYet',
@@ -124,7 +160,7 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
       outward: 'outbox.card.discard',
       night_tidy: 'tidy.night.discard',
     };
-    return { acts: [{ ...dismiss, label: t(no[d.owner?.type ?? ''] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('decisions.openCard') };
+    return { acts: [{ ...dismiss, label: t(no[d.owner.type] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('decisions.openCard') };
   }
   // v1b-18: a board item is only ever marked resolved in Nunchiro; nothing reaches a terminal or the integration.
   if (d.kind === 'board') return { acts: [{ label: t('own.ans.resolved'), answer: { type: 'resolved' }, code: 'KeyR' }], terminal: [] };
@@ -149,6 +185,7 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
       terminal: persistent,
     };
   if (d.kind === 'dialog') return { acts: [{ label: t('own.ans.decline'), answer: { type: 'deny' }, code: 'KeyN' }], terminal: d.choices.map((c) => c.label) };
+  if (d.kind !== 'question') return { acts: [], terminal: [], note: t('settings.err.version') };
   const acts: Act[] = [];
   d.choices.forEach((c, index) => {
     if (!c.changes_settings && index < 9 && !takesText(c.label)) acts.push({ label: `${index + 1} ${c.label}`, answer: { type: 'choose', index }, code: `Digit${index + 1}` });

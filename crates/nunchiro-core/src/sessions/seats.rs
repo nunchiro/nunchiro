@@ -591,23 +591,27 @@ impl Sessions {
     /// before its queued row is written. The line is the core's, sent under no seat's or token's identity, so it goes
     /// only to a live session that is a seat (or the lead's seat, a Lead bot's or the coordinator session) of an open task, in a place that still exists with
     /// auto-advance on, and whose own token (or the token it was started under) is not revoked.
-    pub(crate) fn core_may(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn core_may(&self, id: &str) -> Result<(), crate::liveness::CoreLineErr> {
+        use crate::liveness::CoreLineErr;
         let meta = &self
             .entries
             .get(id)
             .filter(|e| e.agent_live())
-            .ok_or("skipped: the seat is not running")?
+            .ok_or(CoreLineErr::Skipped("skipped: the seat is not running"))?
             .meta;
         if self
             .token_origin(meta)
             .is_some_and(|t| crate::tokens::by_caller(&self.home, &t).is_none())
         {
-            return Err("skipped: the seat's token was revoked".into());
+            return Err(CoreLineErr::Skipped(
+                "skipped: the seat's token was revoked",
+            ));
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
         // The lead key is a Lead bot's id, or the session itself while the user has it coordinate the task's place.
         ledger
-            .list()?
+            .list()
+            .map_err(CoreLineErr::Failed)?
             .iter()
             .filter(|t| t.closed.is_none())
             .filter(|t| {
@@ -619,9 +623,9 @@ impl Sessions {
             })
             .any(|t| t.place.is_dir() && ledger.place(&t.place).auto)
             .then_some(())
-            .ok_or_else(|| {
-                "skipped: the seat is on no open task of a place with auto-advance on".into()
-            })
+            .ok_or(CoreLineErr::Skipped(
+                "skipped: the seat is on no open task of a place with auto-advance on",
+            ))
     }
     /// Ticket 1056 + 1081: a queued wake or core line no longer to be written: a wake line's worker was closed or its
     /// task closed; a core line's target fails `core_may` now.
@@ -647,9 +651,14 @@ impl Sessions {
     }
     /// Ticket 1081: a line the core itself types into `id` through the normal send path, as `CORE` (no seat's or
     /// token's identity is borrowed). `core_may` decides before the write here and before a queued row is written
-    /// (`row_gone`). A queued one waits behind the user's own rows as a worker's wake line does (ticket 1056), and
-    /// replaces an older queued core line there.
-    pub(crate) fn core_line(&mut self, id: &str, text: String) -> Result<(), String> {
+    /// (`row_gone`). Distinguishes benign TOCTOU skips from delivery failures so callers never pollute project
+    /// rooms on a skip.
+    pub(crate) fn core_line(
+        &mut self,
+        id: &str,
+        text: String,
+    ) -> Result<(), crate::liveness::CoreLineErr> {
+        use crate::liveness::CoreLineErr;
         self.core_may(id)?;
         let older: Vec<String> = self
             .entries
@@ -665,13 +674,16 @@ impl Sessions {
                     .collect()
             })
             .unwrap_or_default();
-        if let Reply::Delivery { send } = self.send_line(CORE, id, text)?
+        if let Reply::Delivery { send } = self
+            .send_line(CORE, id, text)
+            .map_err(CoreLineErr::Failed)?
             && send.status == "queued"
         {
             self.wake_rows.insert(send.id.clone());
             self.core_rows.insert(send.id);
             for old in older {
-                self.finish_send(id, &old, "canceled")?;
+                self.finish_send(id, &old, "canceled")
+                    .map_err(CoreLineErr::Failed)?;
             }
         }
         Ok(())
@@ -1275,9 +1287,15 @@ impl Sessions {
     /// and goes in once the agent takes input, as the window's held message does.
     pub(crate) fn prompt_as_user(&mut self, id: &str, text: String) -> Result<(), String> {
         match self.send("user", id, text.clone(), vec![], true) {
-            Err(e) if e == "agent_blocked" || e == "screen not current, try again" => self
-                .begin_send("user", id, text, vec![], true, "queued")
-                .map(|_| ()),
+            Err(e)
+                if matches!(
+                    CoreRefusalCode::parse(&e),
+                    Some(CoreRefusalCode::AgentBlocked | CoreRefusalCode::ScreenNotCurrent)
+                ) =>
+            {
+                self.begin_send("user", id, text, vec![], true, "queued")
+                    .map(|_| ())
+            }
             sent => sent.map(|_| ()),
         }
     }

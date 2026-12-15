@@ -15,7 +15,7 @@ fn default_true() -> bool {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     SessionContext {
         used: u64,
@@ -898,6 +898,27 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "is_false")]
         applies_after_restart: bool,
     },
+    /// Forward-compatible fallback for unrecognized future `Reply` variants decoded by older
+    /// clients via [`decode_response`] (ADR 0004). Serializes its preserved `raw` JSON payload
+    /// cleanly instead of panicking or failing.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    UnknownVariant(nunchiro_wire::UnknownVariant),
+}
+
+impl Serialize for Reply {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::UnknownVariant(u) => u.raw.serialize(serializer),
+            known => Self::serialize(known, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Reply {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
 }
 
 impl Reply {
@@ -910,6 +931,17 @@ impl Reply {
 }
 
 pub type Response = Result<Reply, String>;
+
+/// Decode a `Response` JSON line with forward-compatible unknown-variant handling (ADR 0004):
+/// unrecognized future `Reply` `"type"` tags decode into `Ok(Reply::UnknownVariant(_))`, while
+/// malformed envelopes or malformed payloads for a known `Reply` tag still fail closed.
+pub fn decode_response(line: &str) -> Result<Response, String> {
+    match nunchiro_wire::decode_wire_response::<Reply>(line)? {
+        Ok(nunchiro_wire::WireReply::Known(reply)) => Ok(Ok(reply)),
+        Ok(nunchiro_wire::WireReply::Unknown(unknown)) => Ok(Ok(Reply::UnknownVariant(unknown))),
+        Err(err) => Ok(Err(err)),
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

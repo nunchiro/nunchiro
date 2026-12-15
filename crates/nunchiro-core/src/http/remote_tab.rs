@@ -234,7 +234,7 @@ pub(super) fn try_chat_text_frame(
         } else {
             Ok(Reply::Ack)
         };
-        return Some(Some(serde_json::json!({"id":frame.id,"response":response})));
+        return Some(Some(super::refusal::reply_frame(frame.id, &response)));
     }
     None
 }
@@ -251,7 +251,7 @@ pub(super) fn handle_chat_frame(
     if env.owner
         && let Some(alias) = holder(env.registry, &chat)
     {
-        let ack = |response: Response| Some(serde_json::json!({"id":frame_id,"response":response}));
+        let ack = |response: Response| Some(super::refusal::reply_frame(frame_id, &response));
         if before.is_none()
             && !remote_chat_watches.contains(&chat)
             && chat_watches.len() + remote_chat_watches.len() >= super::MAX_WATCHES
@@ -286,7 +286,7 @@ pub(super) fn handle_chat_frame(
         }
         Ok(reply)
     })();
-    Some(serde_json::json!({"id":frame_id,"response":response}))
+    Some(super::refusal::reply_frame(frame_id, &response))
 }
 /// Owner-window `SessionContext { refresh: false }` dispatch for a remote session (`refresh: true` stays local-only).
 pub(super) fn try_session_context(
@@ -311,7 +311,7 @@ pub(super) fn try_session_context(
         Ok(()) => Some(None),
         Err(busy) => {
             let response: Response = Err(busy);
-            Some(Some(serde_json::json!({"id":frame_id,"response":response})))
+            Some(Some(super::refusal::reply_frame(frame_id, &response)))
         }
     }
 }
@@ -561,8 +561,7 @@ fn handle_chat(
             ended_initial = true;
         }
     }
-    let response = serde_json::to_value(reply).unwrap_or_default();
-    let text = serde_json::json!({"id":frame,"response":response}).to_string();
+    let text = super::refusal::reply_frame(frame, &reply).to_string();
     let out = if ended_initial {
         Out::ChatEnded(id, text)
     } else {
@@ -626,7 +625,7 @@ fn handle_call(
     }
     let response = dispatch_tab_request(registry, home, alias, *request, stopping);
     for frame in frames {
-        let text = serde_json::json!({"id":frame,"response":response}).to_string();
+        let text = super::refusal::reply_value_frame(frame, &response).to_string();
         if outbox.send(Out::Text(text)).is_err() {
             return false;
         }

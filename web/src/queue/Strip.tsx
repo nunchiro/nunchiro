@@ -6,11 +6,11 @@
 // Child session asks (carrying `session.parent`) show as `Lead ▸ child` and open the child thread.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
-import { CHECK_MS, checking, kindKey, withResumed, type Decision, type Session } from '../types';
+import { CHECK_MS, checking, kindKey, safeKindKey, withResumed, type Decision, type Session } from '../types';
 import { answerOnce, plan, summary, withNote, type Act } from './answer';
 import { boardWho, resolveBoard } from './board'; // v1b-18
 import { BOARD_LEVEL, NotifyLevel, type Level } from './notify'; // v1b-18
-import { tEn } from '../i18n';
+import { tEn, type Key } from '../i18n';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { sessionName } from '../Sidebar';
 import { openExternal } from '../sandbox/link'; // v1b-18
@@ -317,7 +317,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
         tabIndex={0}
         onFocus={() => want?.id !== id && setWant({ id, n: want?.n ?? 0, at: Date.now() })}
         role="group"
-        aria-label={`${who}, ${project ? base(project) : ''}: ${t(kindKey[d.kind])}. ${text}`}
+        aria-label={`${who}, ${project ? base(project) : ''}: ${t(safeKindKey(d.kind))}. ${text}`}
         onKeyDown={(e) => {
           // A key that belongs to an IME composition is the IME's, never an answer (keyCode 229 alone is not
           // composing: a Korean input source sends it for every key, 07a).
@@ -329,7 +329,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           if (act) e.preventDefault(), send(d, act);
         }}
       >
-        <span className="tg">{t(`a11y.chip.${d.kind}`)}</span>
+        <span className="tg">{t((Object.hasOwn(kindKey, d.kind) ? `a11y.chip.${d.kind}` : 'a11y.chip.owner') as Key)}</span>
         <span className="who" data-lineage={isChild ? 'child' : undefined}>{who}</span>
         <span className="what" title={d.text}>
           {text}

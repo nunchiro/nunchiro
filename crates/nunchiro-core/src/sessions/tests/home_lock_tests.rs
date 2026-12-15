@@ -120,10 +120,14 @@ fn home_seat_starts_locked_in_the_chosen_mode() {
         launch.permission.clone()
     };
     let off = crate::home_lock::CONNECTORS_OFF_KEY;
+    // Retired `home.connectors_off` is ignored during launch (grants.json and NO_MCP_ARG govern isolation).
     for value in [
         None,
         Some(serde_json::json!(null)),
         Some(serde_json::json!(false)),
+        Some(serde_json::json!(true)),
+        Some(serde_json::json!("yes")),
+        Some(serde_json::json!(1)),
     ] {
         match &value {
             Some(v) => core.settings.features.insert(off.into(), v.clone()),
@@ -132,26 +136,14 @@ fn home_seat_starts_locked_in_the_chosen_mode() {
         assert!(neither(&prepared(&core, true, None).0), "{value:?}");
         assert!(neither(&side_chat(&core)), "{value:?}");
     }
-    for value in [
-        serde_json::json!(true),
-        serde_json::json!("yes"),
-        serde_json::json!(1),
-    ] {
-        core.settings.features.insert(off.into(), value.clone());
-        for owner in [true, false] {
-            let (cut, _) = prepared(&core, owner, None);
-            assert!(both(&cut) && locked(&cut), "{value}: {cut:?}");
-        }
-        let side = side_chat(&core);
-        assert!(both(&side), "{value}: side chat {side:?}");
-        let project_off = core
-            .launch(claude_start(&home, &[]))
-            .owner_start()
-            .prepare()
-            .unwrap();
-        assert!(neither(&project_off.permission), "{value}");
-    }
     core.settings.features.remove(off);
+    // Explicit NO_MCP_ARG clamps a Home seat to strict empty MCP config.
+    let no_mcp_launch = core
+        .launch(at(&seat, &[crate::api::NO_MCP_ARG]))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert!(both(&no_mcp_launch.permission) && locked(&no_mcp_launch.permission));
     let patch = LifetimePatch {
         features: Some([(off.to_string(), serde_json::json!("yes"))].into()),
         ..Default::default()
@@ -476,13 +468,11 @@ fn a_home_seats_child_inherits_the_lock() {
         .prepare()
         .unwrap();
     assert!(!locked(&free.permission));
-    // Connectors off, layer 2: the lock hook of a seat started then refuses every MCP tool (`--no-mcp`).
-    core.settings
-        .features
-        .insert(crate::home_lock::CONNECTORS_OFF_KEY.into(), true.into());
+    // Explicit no-MCP, layer 2: the lock hook of a seat started with NO_MCP_ARG refuses every MCP tool (`--no-mcp`).
     let mut cut = core
         .launch(StartSession {
             project: seat.clone(),
+            args: vec![crate::api::NO_MCP_ARG.into()],
             ..claude_start(&home, &[])
         })
         .owner_start()
@@ -862,11 +852,17 @@ fn locked_home_seat_mounts_only_home_only_mcp_and_prompts_in_hook() {
         Decision::Deny(_)
     ));
 
-    // Connectors off: strict empty MCP config, home_only denied in launch flags, not mounted, and denied in hook.
-    core.settings
-        .features
-        .insert(CONNECTORS_OFF_KEY.into(), serde_json::json!(true));
-    let cut = prepare_home(&core);
+    // Explicit NO_MCP_ARG: strict empty MCP config, home_only denied in launch flags, not mounted, and denied in hook.
+    let _ = CONNECTORS_OFF_KEY;
+    let cut = core
+        .launch(StartSession {
+            project: seat.clone(),
+            args: vec![crate::api::NO_MCP_ARG.into()],
+            ..claude_start(&home, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
     assert!(cut.permission.iter().any(|a| a == "--strict-mcp-config"));
     let deny_cut = cut
         .permission

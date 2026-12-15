@@ -1294,15 +1294,27 @@ pub fn claude_home_only_mcp_flags(home: &Path) -> Vec<OsString> {
 
 /// Inline `--mcp-config` containing only verified sealed own servers explicitly named in `allowed`.
 pub fn claude_mcp_flags_by_names(home: &Path, allowed: &[String]) -> Vec<OsString> {
+    claude_mcp_config_flag(sealed_specs_by_names(home, allowed))
+        .into_iter()
+        .collect()
+}
+
+/// Verified sealed own MCP server definitions `(name, command, args)` matching `allowed`, in sorted order.
+/// Returns empty when `allowed` is empty or when the seal key is absent/invalid (fail-closed).
+pub fn sealed_specs_by_names(
+    home: &Path,
+    allowed: &[String],
+) -> Vec<(String, String, Vec<String>)> {
     if allowed.is_empty() {
         return Vec::new();
     }
-    let picked = sealed(home)
+    let mut picked: Vec<(String, String, Vec<String>)> = sealed(home)
         .into_iter()
         .filter(|(name, _)| allowed.iter().any(|a| a == name))
         .map(|(name, (c, a, _, _))| (name, c, a))
         .collect();
-    claude_mcp_config_flag(picked).into_iter().collect()
+    picked.sort_by(|a, b| a.0.cmp(&b.0));
+    picked
 }
 
 /// Claude custom `--plugin-dir` flags for enabled custom extensions (without `--mcp-config`).

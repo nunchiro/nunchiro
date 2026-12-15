@@ -1,9 +1,8 @@
-//! SET-PARITY-01: the four security settings `nunchiro diagnose` reports. Each value is judged by the check the settings
+//! The active security settings `nunchiro diagnose` reports. Each value is judged by the check the settings
 //! save itself runs, so a mode added there is known here too.
 use serde_json::Value;
 
-pub const SECURITY_FLAGS: [&str; 4] = [
-    super::REACH_KEY,
+pub const SECURITY_FLAGS: [&str; 3] = [
     crate::browser::AGENT_DEFAULT_KEY,
     crate::home_lock::MODE_KEY,
     crate::agent_permission::FEATURE_KEY,
@@ -13,7 +12,6 @@ pub const SECURITY_FLAGS: [&str; 4] = [
 /// `full-access` counts as known whether or not Allow Full access is off: this judges the shape, not the lock.
 pub fn security_value_known(key: &str, value: &Value) -> bool {
     match key {
-        k if k == super::REACH_KEY => super::check_reach_flag(value).is_ok(),
         k if k == crate::browser::AGENT_DEFAULT_KEY => {
             crate::browser::check_agent_default(value).is_ok()
         }

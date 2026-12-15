@@ -19,7 +19,6 @@ import { registerSettingsPage, type PageContext } from './registry';
 import { BotsMoved } from '../bots/BotsMoved'; // ticket 1168
 import { openBots } from '../bots/bots';
 import { PauseRow } from '../settings/approvals/PauseRow';
-import { ReachOffRow } from '../settings/approvals/ReachOffRow';
 
 const PAGE = 'approvals';
 type Mode = 'ask' | 'accept-edits' | 'full-access' | 'full-access-shell';
@@ -52,7 +51,6 @@ function useAllowFull(core: CoreClient) {
 
 function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, 'core' | 't' | 'closeSettings' | 'sessions'>) {
   const [mode, setMode, error, , modeRead] = useCoreFeature<string>('home.chief_mode', 'ask');
-  const [legacyConnectorsOff, setLegacyConnectorsOff, legacyConnectorsErr] = useCoreFeature<boolean>('home.connectors_off', false);
   const full = useAllowFull(core);
   const allowFull = full.on !== false;
   const [team, setTeam] = useState<Team | null>(null);
@@ -82,7 +80,6 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
   return (
     <div>
       <PageSummary parts={[[t('approvals.sum.full'), full.on !== null && t(full.on ? 'approvals.sum.on' : 'approvals.sum.off')], [t('summary.mode'), modeRead && names[value]]]} />
-      <ReachOffRow t={t} />
       <Sec label={t('approvals.full.section')}>
         <Row
           label={t('approvals.full.label')}
@@ -168,23 +165,6 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
             </button>
           }
         />
-        {legacyConnectorsOff && (
-          <Row
-            setting="legacyHomeConnectors"
-            label={t('assistants.legacyConnectors.label')}
-            desc={
-              <>
-                {t('assistants.legacyConnectors.desc')}
-                {legacyConnectorsErr && <span role="alert"> {legacyConnectorsErr}</span>}
-              </>
-            }
-            control={
-              <button type="button" className="btn" data-legacy-connectors-clear onClick={() => void setLegacyConnectorsOff(false)}>
-                {t('assistants.legacyConnectors.clear')}
-              </button>
-            }
-          />
-        )}
       </Sec>
     </div>
   );

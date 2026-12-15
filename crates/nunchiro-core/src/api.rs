@@ -28,6 +28,18 @@ pub use session_types::BoardTaskRequest;
 #[cfg(test)]
 mod schema_tests;
 
+/// Concise placement provenance captured when a session is placed by a non-default rule.
+/// Omitted when absent or on the single-machine default local path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PlacedBy {
+    /// Placement rule identifier (`balanced`, `project_pinned`, `named`, `continues`, `local_only`).
+    pub rule: String,
+    /// Optional concise placement reason (never includes secrets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Session {
@@ -167,13 +179,16 @@ pub struct Session {
     /// core at spawn, never taken from a request. Omitted when false (an older row reads as a writer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
-    /// Derived capabilities reach when `life.reach` is `"on"`; absent when off or on older rows.
+    /// Derived capabilities reach; absent on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<crate::caps::Reach>,
     /// Resolved read-only launch grants (`mcp_servers`, `skills`, `native_mcp`, `home_connectors`);
     /// populated at launch/snapshot, omitted when absent on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_grants: Option<EffectiveGrants>,
+    /// Concise placement provenance when placed by a non-default rule; omitted when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placed_by: Option<PlacedBy>,
     /// Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_epoch: Option<u64>,

@@ -1,3 +1,4 @@
 {
-  "{}: expected \"off\" or \"on\"": "guard: Settings writes only \"off\", \"on\", or null for life.reach; only a hand-crafted request trips this validation"
+  "{}: retired; reach enforcement is always on": "guard: life.reach is retired; Settings never writes non-null values for it",
+  "{}: retired; configure per-bot grants instead": "guard: home.connectors_off is retired; Settings never writes non-null values for it"
 }

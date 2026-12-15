@@ -165,7 +165,6 @@ pub(crate) struct State {
     pub callers: BTreeMap<String, Caller>,
     pub children: BTreeMap<(String, String), Child>,
     pub cache: BTreeMap<String, Vec<Session>>,
-    // V2-12m-a: aliases whose channel thread runs; a stopping core waits until it is empty.
     pub refreshing: BTreeSet<String>,
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
     pub next_slot: usize,
@@ -178,10 +177,10 @@ pub(crate) struct State {
     pub pinned: BTreeMap<String, Arc<AtomicBool>>,
     pub last_used: BTreeMap<String, Arc<AtomicU64>>,
     pub channels: BTreeMap<String, Channel>,
-    // V2-12m-a: answers sent per alias, until a push no longer holds them (r3: or a second push still does).
     pub answered: BTreeMap<String, BTreeMap<String, channel::Mark>>,
     pub routes: routes::RouteStore,
     pub health: BTreeMap<String, health::Snapshot>,
+    pub placed_by: BTreeMap<String, crate::api::PlacedBy>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1647,7 +1646,7 @@ pub(crate) fn snapshot(
                         && !sessions.is_local(&row.id)
                         && ids.insert(row.id.clone())
                 })
-                .cloned(),
+                .map(|row| place::with_remote_placed_by(row, &sessions.remote.placed_by)),
         );
     }
     // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.

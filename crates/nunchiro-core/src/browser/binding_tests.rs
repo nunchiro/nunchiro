@@ -60,22 +60,22 @@ fn seed_sealed_with_profiles(core: &mut Sessions) {
 }
 
 #[test]
-fn life_reach_is_off_by_default_and_turns_on_explicitly() {
+fn life_reach_is_retired_and_always_enforced() {
     let home = scratch("reach-default");
     let proj = scratch("reach-proj");
+    // Legacy settings.json on disk containing `life.reach = "off"` still loads cleanly and keeps Reach active.
+    fs::write(
+        home.join("settings.json"),
+        r#"{"features":{"life.reach":"off","home.connectors_off":true,"browser.agent_default":"sealed"}}"#,
+    )
+    .unwrap();
     let mut core = Sessions::open(&home).unwrap();
 
-    // Absent key defaults to "off"; the owner turns reach on explicitly.
-    assert!(!core.reach_enabled());
-    assert!(!reach_enabled(&BTreeMap::new()));
-    core.handle(Request::QuitSettings {
-        patch: LifetimePatch {
-            features: Some([(REACH_KEY.to_string(), json!("on"))].into()),
-            ..Default::default()
-        },
-    })
-    .unwrap();
     assert!(core.reach_enabled());
+    assert!(reach_enabled(&BTreeMap::new()));
+    assert!(reach_enabled(
+        &[(REACH_KEY.to_string(), json!("off"))].into()
+    ));
 
     let mut launch = core.launch(StartSession {
         account: None,
@@ -99,15 +99,11 @@ fn life_reach_is_off_by_default_and_turns_on_explicitly() {
         })
     );
 
-    // Explicit `"off"` rolls back Reach cleanly.
-    save_features(&mut core, vec![(REACH_KEY, json!("off"))]).unwrap();
-    assert!(!core.reach_enabled());
-    assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
-
-    // Clearing to null restores the default (`"off"`).
+    // Non-null writes to retired `life.reach` are refused; `null` clears the legacy key cleanly.
+    assert!(save_features(&mut core, vec![(REACH_KEY, json!("off"))]).is_err());
+    assert!(save_features(&mut core, vec![(REACH_KEY, json!("on"))]).is_err());
     save_features(&mut core, vec![(REACH_KEY, Value::Null)]).unwrap();
-    assert!(!core.reach_enabled());
-    assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
+    assert!(core.reach_enabled());
 }
 
 #[test]
@@ -434,13 +430,6 @@ fn bound_home_bot_derives_named_reach_and_unbound_stays_none() {
     crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
         .unwrap();
     let mut core = Sessions::open(&home).unwrap();
-    core.handle(Request::QuitSettings {
-        patch: LifetimePatch {
-            features: Some([(REACH_KEY.to_string(), json!("on"))].into()),
-            ..Default::default()
-        },
-    })
-    .unwrap();
     seed_sealed_with_profiles(&mut core);
     save_features(
         &mut core,

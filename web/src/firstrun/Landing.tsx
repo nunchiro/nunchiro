@@ -14,7 +14,7 @@ export function Landing({ t, line, keys, onKeySheet, onNewSession, other }: { t:
         <circle cx="5" cy="5.25" r="2.5" fill="currentColor" stroke="none" />
       </svg>
       <p>{line}</p>
-      <button className="btn p" onClick={onNewSession ?? askAddProject}>
+      <button className="btn p" onClick={onNewSession ?? (() => askAddProject())}>
         {t(onNewSession ? 'empty.startSession' : 'landing.addProject')}
       </button>
       {other && (

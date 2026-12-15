@@ -1,6 +1,6 @@
 // Ticket 259: a new worktree's agent starts only once its setup scripts let it. One wait for every create-then-start path
 // (the tree's create card and +, the New session window, the PR dialog's issue start).
-import type { CoreClient } from '../api';
+import { CoreRefusal, type CoreClient } from '../api';
 import type { SetupStatus } from '../approval/types';
 
 const SETUP_POLL_MS = 1000;
@@ -18,4 +18,12 @@ export async function setupGate(core: Pick<CoreClient, 'request'>, path: string,
     if (agent === 'user' || Date.now() > until) return (left(), false);
     await new Promise((r) => window.setTimeout(r, SETUP_POLL_MS));
   }
+}
+
+/** A new worktree of `project` with the core's own name and base: its path. */
+export async function makeWorktree(core: CoreClient, project: string) {
+  const r = await core.worktree({ operation: 'create', project, from: '', branch: null, base: '' });
+  const at = r.worktrees?.at(-1)?.path;
+  if (!at) throw new CoreRefusal('worktree create returned no worktree');
+  return at;
 }

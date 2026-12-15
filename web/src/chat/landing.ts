@@ -7,12 +7,15 @@ import { getDraft, setDraft } from '../composer-drafts';
 import { errorNote, heldNote, notePlain, rawError, type Note } from '../errors';
 import { withoutEnvValues } from '../features/pasted-server';
 import type { T } from '../i18n';
-import { askNew, quickStart, type QuickKind } from '../NewSession';
+import { askNew, quickStart, type QuickKind, type StartPicks } from '../NewSession';
+import type { Pick } from '../picker/catalog';
 import { agentOff } from '../settings/agents/newDefaults';
 import { sessionName } from '../Sidebar';
+import { makeWorktree, setupGate } from '../tree/setupGate';
 import { agentState, type Session } from '../types';
 import { agentName } from './conversation';
 import { holdText } from './held';
+import type { Mode } from './perm-chip';
 import { GATE } from './useComposerSend';
 
 /** The start screen's draft (composer-drafts.ts); no session has this id. */
@@ -61,7 +64,42 @@ export const useLandingBusy = () => useSyncExternalStore(subscribe, () => busy);
 /** The owner took the held prompt back with its Cancel: its words are in that session's box now. */
 export const forgetPrompt = (send: string) => save(load().filter((h) => h.send !== send));
 
-type Start = { core: CoreClient; ordered: Session[]; kind: QuickKind; open: (s: Session) => void; setNote: (note: Note) => void; t: T };
+/** What the start screen's chips say for the next start, kept while another tab is in front. Absent: the default. */
+export type LandingPicks = {
+  /** Picked while `over` was the tree's selected project: another selection there takes the start screen with it. */
+  project?: { path: string; over: string | null };
+  /** An agent the owner picked. Absent: the default, which Settings may change. */
+  kind?: QuickKind;
+  /** The agent `model`, `effort` and `mode` were picked for. */
+  for?: QuickKind;
+  model?: Pick;
+  effort?: Pick;
+  mode?: Mode;
+};
+let picks: LandingPicks = {};
+export const pickLanding = (next: LandingPicks) => {
+  // A pick for another agent starts over: the last agent's model, level and mode are not this one's.
+  const other = next.for && next.for !== picks.for ? { model: undefined, effort: undefined, mode: undefined } : {};
+  picks = { ...picks, ...other, ...next };
+  emit();
+};
+export const useLandingPicks = () => useSyncExternalStore(subscribe, () => picks);
+
+/** A worktree made for a start that then failed: the next press starts in it instead of making a second one. */
+let made: { project: string; path: string } | undefined;
+
+type Start = { core: CoreClient; ordered: Session[]; kind: QuickKind; picked?: StartPicks; /** Read again right before the start; false stops it, with why said. */ check?: () => Promise<boolean>; worktree?: boolean; onWorktree?: (path: string) => void; open: (s: Session) => void; setNote: (note: Note) => void; t: T };
+
+/** The new worktree a start of `project` runs in, once its setup scripts let an agent start; else none, with why said. */
+async function worktreeFor(d: Start, project: string) {
+  const reuse = made?.project === project && (await d.core.worktree({ operation: 'list', project })).worktrees?.some((w) => w.path === made?.path);
+  if (!reuse) {
+    made = { project, path: await makeWorktree(d.core, project) };
+    d.onWorktree?.(made.path);
+  }
+  const at = made!.path;
+  return (await setupGate(d.core, at, () => d.setNote(d.t('setupScripts.agentLeft')))) ? at : undefined;
+}
 
 /** A screen not settled yet refuses before writing: a few retries get the words into the core's queue, tracked here. */
 async function firstPrompt(core: CoreClient, s: Session, text: string) {
@@ -85,7 +123,10 @@ export async function startFromLanding(d: Start, project: string, anyway = false
   try {
     let s: Session | undefined;
     try {
-      s = await quickStart(d.core, d.ordered, null, d.kind, project, anyway);
+      if (d.check && !(await d.check())) return;
+      const folder = d.worktree ? await worktreeFor(d, project) : undefined;
+      if (d.worktree && !folder) return;
+      s = await quickStart(d.core, d.ordered, null, d.kind, project, anyway, false, { ...d.picked, folder });
     } catch (e) {
       const agent = isAcp(d.kind) ? agentName('acp', d.kind.slice(4)) : agentName(d.kind);
       d.setNote(heldNote(d.t, e, agent, () => void startFromLanding(d, project, true)) ?? errorNote(d.t('composer.backgroundFailed', { error: notePlain(d.t, e) }), e));
@@ -93,6 +134,9 @@ export async function startFromLanding(d: Start, project: string, anyway = false
     }
     // Nothing started: with the agent off, New tab says which are (an unapproved ACP default opens it by itself).
     if (!s) return void (agentOff(d.kind) && askNew(project));
+    // The picks were for this start: the next one begins at the defaults again (a mode never carries over).
+    made = undefined;
+    picks = {};
     try {
       const reply = await firstPrompt(d.core, s, text);
       if (reply.send?.status === 'queued') save([...load(), { id: s.id, send: reply.send.id, text, at: Date.now() }]);

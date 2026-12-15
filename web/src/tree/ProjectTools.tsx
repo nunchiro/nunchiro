@@ -6,7 +6,7 @@ import { Icon, type IconName } from '../icons/Icon';
 import { pickFolder } from '../pickFolder';
 import { TREE_SET } from '../tree';
 import { askNewAfterAdd } from '../firstrun/added';
-import { ErrorDetails, lineError, rawError } from '../errors';
+import { ErrorDetails, lineError, plainError, rawError } from '../errors';
 import { enT, type T } from './state';
 
 const ICON_MAX = 256 << 10;
@@ -89,6 +89,13 @@ export function ProjectTools({ core, project, name, onError, t = enT }: { core: 
   );
 }
 
+/** Files `path` in the tree and answers it as the core spells it (canonical: a link or /var is resolved). */
+async function fileFolder(core: CoreClient, path: string) {
+  const tree = await core.treeEdit({ op: 'add', project: path, added: true });
+  window.dispatchEvent(new CustomEvent(TREE_SET, { detail: tree }));
+  return tree.added?.at(-1) ?? path;
+}
+
 /** Add project: the chooser (Browse folder first and focused, as Orca's add-repo-local-start-actions.ts and AddRepoStartSteps.tsx;
  * behaviour taken, no code. Orca: MIT License, Copyright (c) 2026 Lovecast Inc.). Create new asks a name and a location:
  * the core makes the folder and its Git repository (`project_create`), the tree gets it, and New session then opens on it, where the first agent is picked.
@@ -103,7 +110,7 @@ export function defaultParent(projects: string[] = []) {
   return [...n].sort((x, y) => y[1] - x[1])[0]?.[0] ?? '~/Projects';
 }
 
-export function ProjectWizard({ core, onClose, projects, t = enT }: { core: CoreClient; onClose: () => void; projects?: string[]; t?: T }) {
+export function ProjectWizard({ core, onClose, onAdded, projects, t = enT }: { core: CoreClient; onClose: () => void; onAdded?: (path: string) => void; projects?: string[]; t?: T }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
   const [location, setLocation] = useState(() => defaultParent(projects));
@@ -125,15 +132,29 @@ export function ProjectWizard({ core, onClose, projects, t = enT }: { core: Core
   const typed = name.trim();
   const root = location.trim().replace(/\/+$/, '') || location.trim();
   const canCreate = !!typed && !!location.trim() && !busy && !made;
-  const open = (path: string) => (onClose(), askNewAfterAdd(path));
+  const [browseError, setBrowseError] = useState('');
+  const open = (path: string) => (onClose(), (onAdded ?? askNewAfterAdd)(path));
+  // With `onAdded`, Browse folder adds here: New tab's folder panel would take the owner off the opener.
+  const browseAdd = async () => {
+    setBrowseError('');
+    // With no folder panel (a browser window), New tab is where a path can be typed.
+    const path = await pickFolder().catch(() => undefined);
+    if (path === undefined) return (onClose(), askNewAfterAdd(''));
+    if (!path) return;
+    try {
+      open(await fileFolder(core, path));
+    } catch (e) {
+      setBrowseError(t('err.note.notAdded', { error: plainError(t, e) }));
+    }
+  };
   // F15: in the tree before the popover opens, so dismissing it keeps the project. The folder exists either way, so a
   // failed add or a Git warning stays here and says so.
   const addToTree = async (done: Made) => {
     setBusy(true);
     setMade({ ...done, addFail: undefined });
     try {
-      const tree = await core.treeEdit({ op: 'add', project: done.path, added: true });
-      window.dispatchEvent(new CustomEvent(TREE_SET, { detail: tree }));
+      done = { ...done, path: await fileFolder(core, done.path) };
+      setMade({ ...done, addFail: undefined });
     } catch (e) {
       setMade({ ...done, addFail: rawError(e) });
       setBusy(false);
@@ -161,7 +182,7 @@ export function ProjectWizard({ core, onClose, projects, t = enT }: { core: Core
       () => setPickError(true),
     );
   const onEnter = (e: KeyboardEvent) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && canCreate && (e.preventDefault(), void create());
-  if (cloning) return <CloneStep core={core} onClose={onClose} onBack={() => setStep('choose')} projects={projects} t={t} />;
+  if (cloning) return <CloneStep core={core} onClose={onClose} onAdded={onAdded} onBack={() => setStep('choose')} projects={projects} t={t} />;
   const dialogProps = { ref: dialog, className: 'modal newsess', onCancel: (e: SyntheticEvent) => (e.preventDefault(), onClose()), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
   if (step === 'choose')
     return (
@@ -169,10 +190,15 @@ export function ProjectWizard({ core, onClose, projects, t = enT }: { core: Core
         <b>{t('landing.addProject')}</b>
         {/* The dialog opens on its first control, so this order is also the focus: Enter on Browse folder is the folder panel. */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-6)' }}>
-          <AddOption autoFocus icon="file-directory" title={t('projects.add.browse')} note={t('projects.add.browseNote')} kbd="Enter" onClick={() => (onClose(), askNewAfterAdd(''))} />
+          <AddOption autoFocus icon="file-directory" title={t('projects.add.browse')} note={t('projects.add.browseNote')} kbd="Enter" onClick={() => (onAdded ? void browseAdd() : (onClose(), askNewAfterAdd('')))} />
           <AddOption icon="plus" title={t('projects.add.create')} note={t('projects.add.createNote')} onClick={() => setStep('create')} />
           <AddOption icon="git-branch" title={t('projects.add.clone')} note={t('projects.add.cloneNote')} onClick={askClone} />
         </div>
+        {browseError && (
+          <span className="conflict" role="alert">
+            {browseError}
+          </span>
+        )}
         <div className="row">
           <button className="btn" onClick={onClose}>
             {t('projects.wizard.cancel')}
@@ -312,7 +338,7 @@ const GLYPH = { width: 'var(--sp-16)', height: 'var(--sp-16)', display: 'block' 
 /** The clone step (#clone #cloning #clonefail): one job per dialog, and closing the dialog cancels it. Fields ported from
  * Orca's AddRepoCloneStep.tsx to this dialog's markup; Retry follows T3 Code's ProjectCloneToastCoordinator.tsx.
  * Orca: MIT License, Copyright (c) 2026 Lovecast Inc. T3 Code: MIT License, Copyright (c) 2026 T3 Tools Inc. */
-export function CloneStep({ core, onClose, onBack, projects, t = enT }: { core: CoreClient; onClose: () => void; onBack?: () => void; projects?: string[]; t?: T }) {
+export function CloneStep({ core, onClose, onBack, onAdded, projects, t = enT }: { core: CoreClient; onClose: () => void; onAdded?: (path: string) => void; onBack?: () => void; projects?: string[]; t?: T }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [url, setUrl] = useState('');
   const [parent, setParent] = useState(() => defaultParent(projects));
@@ -351,8 +377,7 @@ export function CloneStep({ core, onClose, onBack, projects, t = enT }: { core: 
     setAddFail(null);
     setRun({ job: '', stage: null, percent: 100 });
     try {
-      const tree = await core.treeEdit({ op: 'add', project: path, added: true });
-      window.dispatchEvent(new CustomEvent(TREE_SET, { detail: tree }));
+      path = await fileFolder(core, path);
     } catch (e) {
       if (live.current) {
         setRun(null);
@@ -362,7 +387,7 @@ export function CloneStep({ core, onClose, onBack, projects, t = enT }: { core: 
     }
     if (!live.current) return;
     onClose();
-    askNewAfterAdd(path); // ticket 479: after onboarding's Add project, its found agent leads
+    (onAdded ?? askNewAfterAdd)(path); // ticket 479: after onboarding's Add project, its found agent leads
   };
   const clone = async () => {
     setFail(null);

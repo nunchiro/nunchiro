@@ -6663,7 +6663,9 @@ fn t1094_inflight_times_of_gone_sessions_are_dropped() {
     f.core.flush_delivery().unwrap();
     assert!(f.core.entries[&f.id].delivery.inflight.is_some());
     // Closing drops in-flight state by construction (lives on Entry, not a standalone map).
-    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
+    f.core
+        .handle(Request::Session(SessionReq::Close { id: f.id.clone() }))
+        .unwrap();
     assert!(
         f.core
             .entries

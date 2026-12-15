@@ -42,10 +42,10 @@ fn normal_send_persists_send_log_and_records_incarnation() {
 
     let Reply::Delivery { send } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "hello delivery".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -100,10 +100,10 @@ fn queued_send_while_busy_and_blocked_flushes_when_prompt_returns() {
         .unwrap();
     let Reply::Delivery { send: busy_send } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "after busy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -152,10 +152,10 @@ fn queued_send_while_busy_and_blocked_flushes_when_prompt_returns() {
 
     let Reply::Delivery { send: owner_send } = f2
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f2.id.clone(),
             text: "after dialog".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected queued delivery reply");
@@ -180,10 +180,10 @@ fn inflight_delivery_prevents_back_to_back_sends_until_turn_or_idle() {
     // First send delivers immediately and puts the session in flight at current completion_seq.
     let Reply::Delivery { send: first } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "first msg".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -194,10 +194,10 @@ fn inflight_delivery_prevents_back_to_back_sends_until_turn_or_idle() {
     // Second send before completion_seq advances must queue (no duplicate/back-to-back write).
     let Reply::Delivery { send: second } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "second msg".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -242,10 +242,10 @@ fn inflight_delivery_prevents_back_to_back_sends_until_turn_or_idle() {
     // A third send while in-flight is also released once INFLIGHT_IDLE elapses on an idle composer.
     let Reply::Delivery { send: third } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "third msg".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -278,10 +278,10 @@ fn steer_now_interrupts_working_codex_cancels_pending_enter_and_flushes_followup
     // Queue a paste whose Enter is still pending.
     let Reply::Delivery { send: pending } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "initial paste".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -302,11 +302,11 @@ fn steer_now_interrupts_working_codex_cancels_pending_enter_and_flushes_followup
         .unwrap();
     let Reply::Delivery { send: followup } = f
         .core
-        .handle(Request::SteerNow {
+        .handle(Request::Chat(ChatReq::SteerNow {
             id: f.id.clone(),
             text: "followup task".into(),
             seen: vec![],
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -357,20 +357,20 @@ fn cancel_send_ended_agent_and_restart_cancel_queued_rows() {
 
     let Reply::Delivery { send: s1 } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "cancel me".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected queued send");
     };
     let Reply::Delivery { send: s2 } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "drop on end".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected queued send");
@@ -378,18 +378,18 @@ fn cancel_send_ended_agent_and_restart_cancel_queued_rows() {
 
     // Explicit CancelSend retires s1 and refuses a second cancel.
     f.core
-        .handle(Request::CancelSend {
+        .handle(Request::Chat(ChatReq::CancelSend {
             id: f.id.clone(),
             send: s1.id.clone(),
-        })
+        }))
         .unwrap();
     assert_eq!(send_row(&f, &s1.id).status, "canceled");
     assert_eq!(
         f.core
-            .handle(Request::CancelSend {
+            .handle(Request::Chat(ChatReq::CancelSend {
                 id: f.id.clone(),
                 send: s1.id.clone(),
-            })
+            }))
             .unwrap_err(),
         "send not found"
     );
@@ -401,26 +401,35 @@ fn cancel_send_ended_agent_and_restart_cancel_queued_rows() {
     assert_eq!(send_row(&f, &s2.id).status, "canceled");
     assert_eq!(got(&f), b"");
 
-    // Restarting with interrupted queued/attempting rows cancels them instead of replaying.
-    let mut meta = f.core.entries[&f.id].meta.clone();
-    meta.send_queue.push(crate::delivery::Send {
-        id: crate::store::new_id().unwrap(),
-        sender: "user".into(),
-        at: queue::now_ms(),
-        completion_seq: 0,
-        last_activity: 0,
-        content: "never replay".into(),
-        keys: vec![],
-        submit: true,
-        status: "attempting".into(),
-        settle: None,
-        remote: None,
-        replaced: None,
-    });
-    cancel_queue(&mut meta);
-    assert!(meta.send_queue.is_empty());
-    assert_eq!(meta.send_log.last().unwrap().status, "canceled");
-    assert_eq!(meta.send_log.last().unwrap().content, "never replay");
+    // Restarting (`Sessions::open`) with interrupted queued/attempting rows on disk cancels them
+    // instead of replaying, and constructs fresh untouched `EntryDelivery` state.
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .meta
+        .send_queue
+        .push(crate::delivery::Send {
+            id: crate::store::new_id().unwrap(),
+            sender: "user".into(),
+            at: queue::now_ms(),
+            completion_seq: 0,
+            last_activity: 0,
+            content: "never replay".into(),
+            keys: vec![],
+            submit: true,
+            status: "attempting".into(),
+            settle: None,
+            remote: None,
+            replaced: None,
+        });
+    f.core.save().unwrap();
+    let reopened = Sessions::open(&f.home).unwrap();
+    let entry = &reopened.entries[&f.id];
+    assert!(entry.meta.send_queue.is_empty());
+    assert_eq!(entry.meta.send_log.last().unwrap().status, "canceled");
+    assert_eq!(entry.meta.send_log.last().unwrap().content, "never replay");
+    assert!(entry.delivery.is_untouched());
 }
 
 #[test]
@@ -430,10 +439,10 @@ fn pending_enter_drop_retry_and_settle_timeout_outcomes() {
     f.core.observe().unwrap();
     let Reply::Delivery { send: user_send } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "blocked paste".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected attempting send");
@@ -462,10 +471,10 @@ fn pending_enter_drop_retry_and_settle_timeout_outcomes() {
     f2.core.observe().unwrap();
     let Reply::Delivery { send: timeout_send } = f2
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f2.id.clone(),
             text: "silent paste".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected attempting send");
@@ -519,10 +528,10 @@ fn owner_prompt_jumps_ahead_of_queued_wake_rows() {
 
     let Reply::Delivery { send: user_send } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "owner priority".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected queued send");
@@ -543,10 +552,10 @@ fn close_and_incarnation_change_do_not_leak_inflight_state() {
     // Deliver a prompt so EntryDelivery records in-flight correlation with send_id & incarnation.
     let Reply::Delivery { send } = f
         .core
-        .handle(Request::AgentPrompt {
+        .handle(Request::Session(SessionReq::AgentPrompt {
             id: f.id.clone(),
             text: "first incarnation".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected delivery reply");
@@ -581,11 +590,51 @@ fn close_and_incarnation_change_do_not_leak_inflight_state() {
     );
 
     // Closing the session clears all transient delivery state on the Entry.
-    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
-    if let Some(entry) = f.core.entries.get(&f.id) {
-        assert!(entry.delivery.inflight.is_none());
-        assert!(entry.delivery.pending_enter.is_none());
-        assert!(entry.delivery.submitted.is_none());
-        assert!(entry.delivery.is_untouched());
-    }
+    f.core
+        .handle(Request::Session(SessionReq::Close { id: f.id.clone() }))
+        .unwrap();
+    let entry = &f.core.entries[&f.id];
+    assert!(entry.delivery.inflight.is_none());
+    assert!(entry.delivery.pending_enter.is_none());
+    assert!(entry.delivery.submitted.is_none());
+    assert!(entry.delivery.is_untouched());
+}
+
+#[test]
+fn close_during_pending_enter_cancels_attempting_row_and_clears_exit_blockers() {
+    let mut f = unobserved("char-close-pending-enter", &composer_bytes("", true));
+    f.core.observe().unwrap();
+
+    // Paste-mode prompt yields an `attempting` row with `pending_enter` set.
+    let Reply::Delivery { send } = f
+        .core
+        .handle(Request::Session(SessionReq::AgentPrompt {
+            id: f.id.clone(),
+            text: "in-flight paste before close".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected delivery reply");
+    };
+    assert_eq!(send.status, "attempting");
+    assert!(f.core.entries[&f.id].delivery.pending_enter.is_some());
+    assert_eq!(f.core.exit_blockers(0), 1);
+
+    // Closing the session while Enter is pending must not strand the `attempting` row.
+    f.core
+        .handle(Request::Session(SessionReq::Close { id: f.id.clone() }))
+        .unwrap();
+    f.core.flush_delivery().unwrap();
+
+    let entry = &f.core.entries[&f.id];
+    assert!(entry.delivery.pending_enter.is_none());
+    assert!(entry.meta.send_queue.is_empty());
+    let logged = entry
+        .meta
+        .send_log
+        .iter()
+        .find(|s| s.id == send.id)
+        .expect("canceled row must be recorded in send_log");
+    assert_eq!(logged.status, "canceled");
+    assert_eq!(f.core.exit_blockers(0), 0);
 }

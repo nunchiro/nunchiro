@@ -4,7 +4,7 @@
 819 crates/nunchiro-core/src/http/mod.rs::serve
 794 crates/nunchiro-core/src/server.rs::connection
 800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
-436 crates/nunchiro-core/src/sessions.rs::Sessions::handle
+424 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 583 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 350 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
@@ -12,7 +12,7 @@
 266 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
 251 crates/nunchiro-core/src/http/answer.rs::answer
-228 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
+224 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 257 crates/nunchiro-core/src/team.rs::open_seat
 248 crates/nunchiro-core/src/server/listen.rs::serve_locked
 248 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe

@@ -26,6 +26,8 @@ impl Sessions {
             return Ok(std::collections::BTreeSet::new());
         }
         let mut delivered = std::collections::BTreeSet::new();
+        // Write each pending Enter once the agent echoed the paste into its composer, or at the settle
+        // deadline when nothing was drawn since the paste; the session takes no other queued send this tick.
         let settle = settle_duration();
         for id in pending_ids {
             delivered.insert(id.clone());
@@ -39,32 +41,52 @@ impl Sessions {
             if offset != enter.last {
                 (enter.last, enter.quiet) = (offset, std::time::Instant::now());
             }
+            // The screen is read only once output stayed quiet; a frame may land in more than one
+            // read (the box first, a dialog under it after).
             let settled = enter.quiet.elapsed() >= SWITCH_SETTLE;
             let entry = &self.entries[&id];
+            // An Enter is never written into the shell an agent left.
             let live = entry.agent_live();
             let enter = entry.delivery.pending_enter.as_ref().unwrap();
+            // Echo counts once observe fed it, so the activity it caused is behind the baseline below.
             let echoed = entry.observer.output_offset > enter.offset;
             let late = enter.written.elapsed() >= settle;
             let screen = entry.observer.screen.text();
+            // Only the composer showing this paste counts; a dialog cursor row (`❯ 1. Yes`) does not.
             let paste = meta
                 .send_queue
                 .iter()
                 .find(|s| s.id == enter.send)
                 .map_or("", |s| s.content.as_str());
+            // An answer that goes into a running turn (`steers`): a working Codex redraws about 30 times a second, so
+            // its output is never quiet. The input box showing the paste on an earlier pass and on this one stands in
+            // for quiet: a frame cut in two by a read is whole by the next pass.
             let steer = self.steers.contains(&enter.send);
+            // A wholly faint box row is the agent's suggestion, never the paste drawn: a suggestion whose words start the
+            // paste would read as showing it, and Enter would accept the suggestion. `holding` needs `shows`.
             let faint = entry.observer.screen.composer_faint();
             let shown_row = composer(&screen, meta.kind);
             let shows = !faint && shown_row.as_deref().is_some_and(|c| holds_paste(c, paste));
+            // The box showed the paste on an earlier pass and now shows exactly it, every row, past the settle time:
+            // Enter goes even when output is never quiet (e.g. an animated footer row redrawing while the agent is idle).
+            // Unread output still holds it back: a dialog or a draft drawn in it would take the Enter.
             let proven = enter.held
                 && late
                 && box_text(&screen, meta.kind).is_some_and(|t| same_words(&t, paste));
             let holding = (settled || steer && enter.held || proven) && shows;
+            // The composer shows words that are not this paste. An empty composer, or none on the screen, is a paste
+            // not drawn yet: on a loaded machine an agent may draw it after the settle deadline, so that case waits
+            // `PASTE_WAIT` settle times instead of dropping Enter prematurely.
             let other = settled && shown_row.is_some_and(|c| !c.trim().is_empty()) && !shows;
             let held = enter.held || shows;
             let slow = enter.written.elapsed() >= settle * PASTE_WAIT;
+            // The agent began a turn between the paste and its Enter (e.g. a wake line right behind another):
+            // nothing is judged while it works. A working agent's screen is not its composer, so judging it would
+            // misread the paste as lost and drop Enter; Enter goes once the turn ends and the composer holds the paste.
             if live && snapshot.attention.working && !steer {
                 continue;
             }
+            // Enter on anything but the composer answers it (e.g. a dialog's default choice or the model picker).
             let dropped = if !live {
                 None
             } else if crate::delivery::blocked(&snapshot.pending) {
@@ -74,20 +96,26 @@ impl Sessions {
             } else if screen.lines().any(|l| l.trim() == "Select model") {
                 Some("enter_dropped_picker")
             } else if entry.observer.behind {
+                // Screen is not current; a dialog may sit in the unfed output.
                 (enter.written.elapsed() >= ENTER_CATCH_UP).then_some(BEHIND)
             } else if echoed
                 && !holding
                 && late
                 && (other || held && settled && !shows || dialog_up(&screen, meta.kind) || slow)
             {
+                // Composer holds other words, showed the paste and lost it, a dialog is up, or the paste never showed.
                 Some("enter_dropped_composer")
             } else if late && dialog_up(&screen, meta.kind) {
+                // No echo and a dialog is on the screen: the deadline's Enter would answer it.
                 Some("enter_dropped_blocked")
             } else if enter.over_suggestion && !(echoed && holding) && slow {
+                // The paste went over a faint suggestion and the box never showed it: Enter could accept the suggestion.
                 Some("enter_dropped_composer")
             } else {
                 None
             };
+            // Output that arrived after this pass's read is unread; the next pass decides on it.
+            // So is a screen that just changed and reads as a dialog outside the prompt region (`shown_settling`).
             let unread = entry
                 .pty
                 .as_ref()
@@ -96,7 +124,9 @@ impl Sessions {
                 && dropped.is_none()
                 && (entry.observer.behind
                     || unread
+                    // A paste over a suggestion waits past the settle time too: its Enter needs the box to show it.
                     || !(echoed && holding) && (!late || enter.over_suggestion)
+                    // Echo of something, the paste not in the composer yet: wait for it (the drop above ends the wait).
                     || echoed && !holding)
             {
                 if shows {
@@ -120,6 +150,7 @@ impl Sessions {
                 .take()
                 .unwrap();
             let entry = self.entry(&id)?;
+            // A stop or restore already finished the row; nothing is left to write.
             let Some(row) = entry
                 .meta
                 .send_queue
@@ -129,12 +160,15 @@ impl Sessions {
                 continue;
             };
             if !live {
+                // Nothing is written, so the cancel waits for the delivery pass's one save.
                 send::mark_send(self, &id, &enter.send, "canceled")?;
                 self.unsaved
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 continue;
             }
             if let Some(reason) = dropped {
+                // An automatic line stays typed in the box and is cleared before the next submit;
+                // only marks every core loads are saved (BEHIND is logged only and maps to composer drop for users).
                 let automatic = row.sender != "user";
                 row.settle = crate::delivery::saved_mark(reason)
                     .or_else(|| (!automatic).then(|| "enter_dropped_composer".into()));
@@ -187,6 +221,8 @@ impl Sessions {
         let delivery = &mut self.entry(id)?.delivery;
         delivery.left_typed = true;
         if !automatic {
+            // A user message is never left failed out of sight with its words typed in the box:
+            // it waits in the queue with exponential backoff (`RETRY_FIRST`..=`RETRY_MAX`) after the first retry.
             delivery.set_dropped_copy(send_id.into());
             let n = self.drops.entry(send_id.into()).or_insert(0);
             *n = n.saturating_add(1);
@@ -306,6 +342,7 @@ impl Sessions {
             }
             if queued && started {
                 self.drops.remove(&hand.send_id);
+                // His own Enter sent it, so it needed a person (counted already if the core had given up on it).
                 if !self.spent.contains(&hand.send_id) {
                     crate::record::count(&self.home, false, false, true);
                 }
@@ -325,8 +362,12 @@ impl Sessions {
     /// after it, or until the agent, with no turn running, shows its input box INFLIGHT_IDLE after the write: an idle
     /// agent that took no turn from it (a dropped or refused submit) never holds every later send for ever.
     pub(super) fn delivery_open(&self, id: &str, snapshot: &Session) -> bool {
+        // A folder the owner named is being added: its message waits until the seat can reach it.
         !self.granting(id)
             && self.entries.get(id).is_none_or(|e| {
+                if e.delivery.inflight.is_none() {
+                    return true;
+                }
                 let inc = incarnation_of(e);
                 let visible = composer(&e.observer.screen.text(), e.meta.kind).is_some();
                 e.delivery
@@ -753,11 +794,7 @@ impl Sessions {
             // The row under the walk; a canceled row leaves the queue, so the next one moves into its place.
             let mut at = 0;
             while let Some(send) = self.entries[&id].meta.send_queue.get(at) {
-                if send.status != "queued"
-                    || self.entries[&id]
-                        .delivery
-                        .is_inflight_send(&send.id, incarnation_of(&self.entries[&id]).as_deref())
-                {
+                if send.status != "queued" {
                     at += 1;
                     continue;
                 }
@@ -776,6 +813,8 @@ impl Sessions {
                     && send.submit
                     && self.box_edited(&id)
                     && !self.entries[&id].observer.clear_box;
+                // A user row dropped again waits out its own retry time; newer messages go meanwhile.
+                // If the owner's own Enter may have sent it, wait for turn-start proof (`settle_hand_sent`).
                 let later = self
                     .retry_at
                     .get(&send.id)
@@ -785,9 +824,13 @@ impl Sessions {
                         .hand_sent
                         .as_ref()
                         .is_some_and(|h| h.send_id == send.id);
+                // Drops so far of a row whose Enter was dropped, and its words (guarded below).
                 let again = (self.drops.get(&send.id).copied())
                     .or_else(|| self.retried.contains(&send.id).then_some(1))
                     .map(|n| (n, send.content.clone()));
+                // Hold any later submit while the box may still hold a dropped copy: pasting into an
+                // unread box would skip Ctrl+U and glue new words onto that copy. A stopped row stays
+                // stopped even if a later send cleared the copy tracking.
                 let entry_delivery = &self.entries[&id].delivery;
                 let guard = (again.is_some()
                     || self.spent.contains(&send.id)

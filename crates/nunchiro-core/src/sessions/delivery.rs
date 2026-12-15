@@ -15,6 +15,8 @@ pub(super) struct Inflight {
     /// Monotonic time when this delivery entered flight (for idle release).
     pub(super) at: Instant,
     /// Send/request ID that put this session in flight, if initiated by a tracked send.
+    /// Kept for diagnostics and test correlation even when `delivery_open` only checks `incarnation`.
+    #[allow(dead_code)]
     pub(super) send_id: Option<String>,
     /// Agent process incarnation (`pid:started`) that received the send.
     pub(super) incarnation: Option<String>,
@@ -112,18 +114,6 @@ impl EntryDelivery {
             send_id,
             incarnation,
         });
-    }
-
-    /// Whether `send_id` is already the active in-flight send for `current_incarnation`.
-    pub(super) fn is_inflight_send(
-        &self,
-        send_id: &str,
-        current_incarnation: Option<&str>,
-    ) -> bool {
-        self.inflight.as_ref().is_some_and(|f| {
-            f.send_id.as_deref() == Some(send_id)
-                && (f.incarnation.is_none() || f.incarnation.as_deref() == current_incarnation)
-        })
     }
 
     /// Whether this session may take its next queued send: no in-flight submit, the previous
@@ -237,11 +227,12 @@ impl EntryDelivery {
         self.touched = None;
     }
 
-    /// Clears all transient delivery state once a session transitions to `Closed`.
+    /// Clears transient delivery state once a session transitions to `Closed`.
+    /// Leaves `pending_enter` intact so `flush_enters`'s `!live` branch cancels the `attempting`
+    /// row (and any joined rows) in `send_queue` instead of stranding them.
     pub(super) fn clear_on_closed(&mut self) {
         self.clear_on_close_start();
         self.inflight = None;
-        self.pending_enter = None;
         self.submitted = None;
         self.left_typed = false;
         self.dropped_copy = None;

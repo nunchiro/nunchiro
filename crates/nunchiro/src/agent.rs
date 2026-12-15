@@ -932,7 +932,13 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
                     id: session.id.clone(),
                     text,
                 }),
-            )?;
+            )
+            .map_err(|e| {
+                format!(
+                    "started session {} ({}), but its prompt was refused: {e}",
+                    session.id, session.label
+                )
+            })?;
         }
     }
     let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;

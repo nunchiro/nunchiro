@@ -487,6 +487,52 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
 }
 
 #[test]
+fn start_prompt_refusal_names_the_started_session() {
+    let (guard, proj) = spawn_core("start-prompt-err");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+    let sh = "/bin/sh";
+
+    let (ok, _out, err) = cli(
+        h,
+        &[
+            "agent",
+            "start",
+            "prompt-orphan",
+            "--kind",
+            "shell",
+            "--project",
+            p,
+            "--prompt",
+            "bad\x07text",
+            "--",
+            sh,
+        ],
+    );
+    assert!(!ok, "refused --prompt must exit non-zero");
+    assert!(
+        err.contains("started session ")
+            && err.contains("(prompt-orphan), but its prompt was refused:"),
+        "prompt refusal must name the started session id and label: {err}"
+    );
+    let started_id = err
+        .split("started session ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("session id in prompt refusal error");
+    assert!(
+        !started_id.is_empty(),
+        "started session id must not be empty: {err}"
+    );
+
+    let (close_ok, _, close_err) = cli(h, &["session", "close", started_id]);
+    assert!(
+        close_ok,
+        "reported session id {started_id} should be closeable: {close_err}"
+    );
+}
+
+#[test]
 fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
     let h = home::short("m2rev");
     let proj = h.join("proj");

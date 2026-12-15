@@ -4,6 +4,10 @@
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(test)]
+#[path = "risk_tests.rs"]
+mod risk_tests;
+
 /// Programs that only read, or write inside the folder, when every path they name is inside it (no `awk` or `sed`:
 /// their scripts can run commands).
 const PLAIN: &[&str] = &[
@@ -241,13 +245,220 @@ fn normal(path: &Path) -> PathBuf {
     out
 }
 
+/// Like `within`, for a single-quoted literal argument where the shell cannot expand `$`.
+fn within_literal(path: &str, cwd: &Path) -> bool {
+    if path.starts_with('~') || path.is_empty() || broad(cwd) {
+        return false;
+    }
+    let root = normal(cwd);
+    normal(&root.join(path)).starts_with(&root)
+}
+
+/// Read-only pipeline/chain companions allowed alongside a single-quoted `${` search command
+/// (never allowed to carry `${` themselves).
+const SAFE_BRACE_COMPANIONS: &[&str] = &["head", "tail", "wc", "cut", "tr", "sort", "uniq", "cat"];
+
+struct BraceToken {
+    text: String,
+    quoted: bool,
+    has_brace_dollar: bool,
+}
+
+fn risky_flag(program: Option<&str>, word: &str) -> bool {
+    let pattern_flag =
+        matches!(program, Some("grep" | "rg")) && matches!(word, "-e" | "-f" | "-i" | "-C");
+    let long =
+        word.starts_with("--") && LONG.contains(&word.split_once('=').map_or(word, |(k, _)| k));
+    let short = !word.starts_with("--")
+        && word.len() > 1
+        && word.starts_with('-')
+        && !word[1..].starts_with(|c: char| c.is_ascii_digit())
+        && word[1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .any(|c| SHORT.contains(&c));
+    (long || short || FLAGS.contains(&word)) && !pattern_flag
+}
+
+#[derive(Default)]
+struct BraceWord {
+    text: String,
+    in_word: bool,
+    quoted: bool,
+    has_brace_dollar: bool,
+}
+
+impl BraceWord {
+    fn flush(&mut self, segs: &mut [Vec<BraceToken>]) {
+        if self.in_word {
+            segs.last_mut()
+                .expect("non-empty segments")
+                .push(BraceToken {
+                    text: std::mem::take(&mut self.text),
+                    quoted: std::mem::take(&mut self.quoted),
+                    has_brace_dollar: std::mem::take(&mut self.has_brace_dollar),
+                });
+            self.in_word = false;
+        }
+    }
+}
+
+const STDERR_DEV_NULL: &str = "2>/dev/null";
+
+fn is_stderr_dev_null_word(tail: &str) -> bool {
+    tail.strip_prefix(STDERR_DEV_NULL).is_some_and(|rest| {
+        matches!(
+            rest.chars().next(),
+            None | Some(' ' | '\t' | ';' | '|' | '&')
+        )
+    })
+}
+
+/// Strictly tokenizes a command containing `${` into pipeline/statement segments.
+/// Fails closed (`None`) on unbalanced quotes, any `$` outside single quotes, comments,
+/// subshells/groups, backgrounding, or any redirection other than an exact post-head `2>/dev/null`.
+fn tokenize_brace_command(command: &str) -> Option<Vec<Vec<BraceToken>>> {
+    let mut segments: Vec<Vec<BraceToken>> = vec![vec![]];
+    let mut cur = BraceWord::default();
+    let (mut quote, mut prev_sq_dollar) = (None, false);
+    let mut chars = command.char_indices().peekable();
+    while let Some((idx, c)) = chars.next() {
+        match (quote, c) {
+            (Some('\''), '\'') => (quote, prev_sq_dollar) = (None, false),
+            (Some('\''), c) => {
+                if prev_sq_dollar && c == '{' {
+                    cur.has_brace_dollar = true;
+                }
+                prev_sq_dollar = c == '$';
+                cur.text.push(c);
+            }
+            (Some('"'), '"') => quote = None,
+            (Some('"'), '$' | '`') => return None,
+            (Some('"'), '\\') => {
+                let (_, n) = chars.next()?;
+                if matches!(n, '$' | '`') {
+                    return None;
+                }
+                cur.text.push(n);
+            }
+            (Some(_), c) => cur.text.push(c),
+            (None, '2')
+                if !cur.in_word
+                    && !segments.last()?.is_empty()
+                    && is_stderr_dev_null_word(&command[idx..]) =>
+            {
+                for _ in 0..STDERR_DEV_NULL.len() - 1 {
+                    chars.next();
+                }
+            }
+            (None, '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>') => return None,
+            (None, '#') if !cur.in_word => return None,
+            (None, '\'' | '"') => {
+                (quote, cur.in_word, cur.quoted, prev_sq_dollar) = (Some(c), true, true, false);
+            }
+            (None, '\\') => {
+                let (_, n) = chars.next()?;
+                if matches!(n, '$' | '`') {
+                    return None;
+                }
+                cur.text.push(n);
+                (cur.in_word, cur.quoted) = (true, true);
+            }
+            (None, ';') => {
+                cur.flush(&mut segments);
+                segments.push(vec![]);
+            }
+            (None, '&') => {
+                if !matches!(chars.peek(), Some(&(_, '&'))) {
+                    return None;
+                }
+                chars.next();
+                cur.flush(&mut segments);
+                segments.push(vec![]);
+            }
+            (None, '|') => {
+                if matches!(chars.peek(), Some(&(_, '&'))) {
+                    return None;
+                }
+                if matches!(chars.peek(), Some(&(_, '|'))) {
+                    chars.next();
+                }
+                cur.flush(&mut segments);
+                segments.push(vec![]);
+            }
+            (None, ' ' | '\t') => cur.flush(&mut segments),
+            (None, c) if c.is_whitespace() || c.is_control() => return None,
+            (None, c) => {
+                cur.text.push(c);
+                cur.in_word = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    cur.flush(&mut segments);
+    (!segments.iter().any(Vec::is_empty)).then_some(segments)
+}
+
+/// Returns `true` only when every `${` in `command` is inside a properly closed single-quoted
+/// literal argument of a safe read-only search command (`rg`, `grep`, `git grep`), and every
+/// piped/chained segment is either a safe read-only search or a read-only filter with safe flags
+/// and in-folder paths.
+fn safe_literal_brace_search(command: &str, cwd: &Path) -> bool {
+    let Some(segments) = tokenize_brace_command(command) else {
+        return false;
+    };
+    let mut saw_brace = false;
+    for seg in &segments {
+        let head = &seg[0];
+        if head.quoted || head.text.contains(['=', '/']) {
+            return false;
+        }
+        let (program, is_search, args) = match head.text.as_str() {
+            "rg" | "grep" => (head.text.as_str(), true, &seg[1..]),
+            "git" if seg.get(1).is_some_and(|t| !t.quoted && t.text == "grep") => {
+                ("git", true, &seg[2..])
+            }
+            p if SAFE_BRACE_COMPANIONS.contains(&p) => (p, false, &seg[1..]),
+            _ => return false,
+        };
+        if !is_search && seg.iter().any(|t| t.has_brace_dollar) {
+            return false;
+        }
+        for arg in args {
+            let word = arg.text.as_str();
+            if risky_flag(Some(program), word) {
+                return false;
+            }
+            let path = word.split_once('=').map_or(word, |(_, v)| v);
+            if arg.has_brace_dollar {
+                saw_brace = true;
+                let pathlike = path.starts_with(['/', '~', '.']) || path.contains('/');
+                if pathlike && (!within_literal(path, cwd) || config(path)) {
+                    return false;
+                }
+            } else {
+                let pathlike = path.starts_with(['/', '~', '$', '.']) || path.contains('/');
+                if pathlike && path != "/dev/null" && (!within(path, cwd) || config(path)) {
+                    return false;
+                }
+            }
+        }
+    }
+    saw_brace
+}
+
 fn command_risky(command: &str, cwd: &Path) -> bool {
     // Substitutions, process substitution, line breaks and globs or escapes this does not expand: not readable.
-    if ["$(", "`", "<(", ">(", "\n", "\r", "${"]
+    if ["$(", "`", "<(", ">(", "\n", "\r"]
         .iter()
         .any(|s| command.contains(s))
     {
         return true;
+    }
+    if command.contains("${") {
+        return !safe_literal_brace_search(command, cwd);
     }
     let mut start = true;
     let mut program: Option<&str> = None;
@@ -330,19 +541,7 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
                 return true;
             }
         }
-        let pattern_flag =
-            matches!(program, Some("grep" | "rg")) && matches!(word, "-e" | "-f" | "-i" | "-C");
-        let long =
-            word.starts_with("--") && LONG.contains(&word.split_once('=').map_or(word, |(k, _)| k));
-        let short = !word.starts_with("--")
-            && word.len() > 1
-            && word.starts_with('-')
-            && !word[1..].starts_with(|c: char| c.is_ascii_digit())
-            && word[1..]
-                .chars()
-                .take_while(|c| c.is_ascii_alphabetic())
-                .any(|c| SHORT.contains(&c));
-        if (long || short || FLAGS.contains(&word)) && !pattern_flag {
+        if risky_flag(program, word) {
             return true;
         }
         // `make VAR=value` overrides a variable such as SHELL; other programs take no such words.

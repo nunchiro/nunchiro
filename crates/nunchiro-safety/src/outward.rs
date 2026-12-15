@@ -640,8 +640,20 @@ pub fn publishes(command: &str) -> bool {
     }
 }
 
+const STDERR_DEV_NULL: &str = "2>/dev/null";
+
+fn is_stderr_dev_null_word(tail: &str) -> bool {
+    tail.strip_prefix(STDERR_DEV_NULL).is_some_and(|rest| {
+        matches!(
+            rest.chars().next(),
+            None | Some(' ' | '\t' | ';' | '\n' | '|' | '&')
+        )
+    })
+}
+
 /// Tokenizes `command` into statements (split only on unquoted `\n`, `;`, and `&&`) of simple commands
-/// (split on unquoted `|` / `||`). Fails closed (`None`) on complex or ambiguous shell syntax.
+/// (split on unquoted `|` / `||`). Skips the exact unquoted whole word `2>/dev/null` and fails closed
+/// (`None`) on every other redirection or complex/ambiguous shell syntax.
 pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
     if command.contains('\r') || command.contains("<<") {
         return None;
@@ -649,7 +661,7 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
     let mut statements: Vec<Vec<Vec<String>>> = vec![vec![vec![]]];
     let mut has_pipe = false;
     let (mut word, mut in_word, mut quote) = (String::new(), false, None);
-    let mut chars = command.chars().peekable();
+    let mut chars = command.char_indices().peekable();
     let flush = |word: &mut String, in_word: &mut bool, stmts: &mut [Vec<Vec<String>>]| {
         if *in_word {
             stmts
@@ -660,17 +672,22 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
             *in_word = false;
         }
     };
-    while let Some(c) = chars.next() {
+    while let Some((idx, c)) = chars.next() {
         match (quote, c) {
             (Some('\''), '\'') => quote = None,
             (Some('\''), c) => word.push(c),
             (Some('"'), '"') => quote = None,
             (Some('"'), '$' | '`') => return None,
             (Some('"'), '\\') => match chars.next()? {
-                '\n' => {}
-                n => word.push(n),
+                (_, '\n') => {}
+                (_, n) => word.push(n),
             },
             (Some(_), c) => word.push(c),
+            (None, '2') if !in_word && is_stderr_dev_null_word(&command[idx..]) => {
+                for _ in 0..STDERR_DEV_NULL.len() - 1 {
+                    chars.next();
+                }
+            }
             (None, '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>') => return None,
             (None, '#') if !in_word => return None,
             (None, '\'' | '"') => {
@@ -678,8 +695,8 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
                 in_word = true;
             }
             (None, '\\') => match chars.next()? {
-                '\n' => {}
-                n => {
+                (_, '\n') => {}
+                (_, n) => {
                     word.push(n);
                     in_word = true;
                 }
@@ -689,7 +706,7 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
                 statements.push(vec![vec![]]);
             }
             (None, '&') => {
-                if chars.peek() != Some(&'&') {
+                if !matches!(chars.peek(), Some(&(_, '&'))) {
                     return None;
                 }
                 chars.next();
@@ -697,10 +714,10 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
                 statements.push(vec![vec![]]);
             }
             (None, '|') => {
-                if chars.peek() == Some(&'&') {
+                if matches!(chars.peek(), Some(&(_, '&'))) {
                     return None;
                 }
-                if chars.peek() == Some(&'|') {
+                if matches!(chars.peek(), Some(&(_, '|'))) {
                     chars.next();
                 }
                 has_pipe = true;

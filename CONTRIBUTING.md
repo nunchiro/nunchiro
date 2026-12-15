@@ -30,7 +30,7 @@ review time is the limit: a small pull request with a clear reason gets in faste
 - **Write for users** in the pull request text: what changes for someone using Nunchiro. When users can see the
   change, add its line as a new file `changelog.d/<short-slug>.md` (see [changelog.d/README.md](changelog.d/README.md));
   do not edit CHANGELOG.md, which changes only at a version bump.
-- **Strings:** new interface text is English only for now; the other languages are filled in one pass before a release.
+- **Strings:** existing translations stay intact; new interface text is English-first and falls back to English until the other languages are filled in before a release.
 - **Waits in tests:** a Rust test that waits for something uses `wait_until` or `wait_for` from
   `crates/nunchiro-core/tests/fixtures/home.rs`, which names what it waited for and what it last saw. Hand-written
   `Instant::now() + ...` deadlines in tests may only become fewer (`scripts/test-deadlines.py`).

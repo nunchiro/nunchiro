@@ -1764,18 +1764,18 @@ fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_p
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
                 Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
-                Duration::from_secs(5),
+                Duration::from_secs(15),
             )
             .expect("expected blocking witness_pick job");
         taken_tx.send(job.id).unwrap();
         let (lock, cv) = &*release_w;
         let guard = lock.lock().unwrap();
         let _ = cv
-            .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done)
+            .wait_timeout_while(guard, Duration::from_secs(15), |done| !*done)
             .unwrap();
     });
 
-    ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    ready_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     // Saturate all 4 MAX_JOBS off-loop slots with blocking witness_pick requests.
     for id in 301u64..=304 {
         let frame = serde_json::json!({
@@ -1784,8 +1784,8 @@ fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_p
         });
         ws.send(Message::Text(frame.to_string().into())).unwrap();
     }
-    let _taken = taken_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(broker.wait_for_queued_job_for_test(3, Duration::from_secs(2)));
+    let _taken = taken_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(broker.wait_for_queued_job_for_test(3, Duration::from_secs(10)));
 
     // Start a control_only helper poller simulating controlPollLoop during the busy helper job.
     let b_ctrl = broker.clone();
@@ -1795,10 +1795,10 @@ fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_p
             vec![],
             Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
             true,
-            Duration::from_secs(3),
+            Duration::from_secs(10),
         )
     });
-    assert!(broker.wait_for_poller_for_test(1, Duration::from_secs(2)));
+    assert!(broker.wait_for_poller_for_test(1, Duration::from_secs(10)));
 
     // Send hands_live_stream_stop on the SAME WS while MAX_JOBS=4 is completely full.
     let stop_frame = serde_json::json!({

@@ -279,8 +279,9 @@ test('errors_plain_rest_lines: the diff list, the patch and the layout lines lea
     expect(odd).toContain(t('err.failed'));
     expect(odd).not.toMatch(RAW);
     expect(odd).not.toContain('exit status 3');
-    // Every new line exists in every language (no English fallback).
-    for (const k of Object.keys(rest.en)) expect((rest as unknown as Record<string, Record<string, string>>)[lang === 'zh-Hans' ? 'zhHans' : lang === 'zh-Hant' ? 'zhHant' : lang][k], `${lang} ${k}`).toBeTruthy();
+    // Every defined line is non-empty; keys absent from a non-English table fall back to English until translated.
+    const restTable = (rest as unknown as Record<string, Record<string, string>>)[lang === 'zh-Hans' ? 'zhHans' : lang === 'zh-Hant' ? 'zhHant' : lang];
+    for (const k of Object.keys(rest.en)) if (lang === 'en' || k in restTable) expect(restTable[k]?.trim(), `${lang} ${k}`).toBeTruthy();
     // A one-line place (layout strip, toast) keeps an unknown reason readable in brackets after the plain line.
     expect(t('err.layoutTrees', { n: 2, error: tipError(t, 'core disconnected') })).not.toContain('core disconnected');
   }

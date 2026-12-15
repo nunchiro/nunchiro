@@ -63,7 +63,7 @@ overlap-check.spec.ts
 hint-labels.spec.ts | no two default bindings share a chord
 home-guard.spec.ts | spec-home-guard: no spec runs the nunchiro binary
 i18n-glossary-terms.spec.ts
-i18n-translations.spec.ts | cjk_punctuation|all_keys_all_languages
+i18n-translations.spec.ts | cjk_punctuation|all_keys_all_languages|english_fallback_exemption
 
 # ticket 377 / records-1114b: a lane landed an i18n key without its catalogue row and main went red on the remaining-catalogue spec,
 # because the gate's web set held no catalogue spec. Pure checks over the source and the tables (no page); the three take 7.5 s of test time together (chromium, 11 tests, 2026-11-14).

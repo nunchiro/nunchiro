@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { LANGUAGES, resolveLanguage, type Key } from '../src/i18n';
 import { EN, TABLES, htmlLang, makeT } from './i18n-tables';
+import { scanKoreanEnglish } from './fixtures/ui-scan';
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-// IN2: every language has every English key (a missing line would show English), holds no key English lacks, and the
-// lines it has are whole with English's placeholders. A new English key fails here until all seven languages have it.
-test('all_keys_all_languages: every key in every language, none outside English, placeholders match', () => {
+// English-first: non-English tables hold no key English lacks, and every key they do define is non-empty with English's
+// placeholders. Keys absent from a non-English table fall back to English until translated.
+test('all_keys_all_languages: no orphan keys outside English, no empty lines, placeholders match', () => {
   const keys = Object.keys(EN).sort() as Key[];
   for (const { id } of LANGUAGES) {
     if (id === 'system') continue;
@@ -17,8 +18,6 @@ test('all_keys_all_languages: every key in every language, none outside English,
     expect(have.filter((key) => !table[key]?.trim()), `${id}: empty lines`).toEqual([]);
     expect(have.filter((key) => placeholders(table[key]!).join() !== placeholders(EN[key]).join()), `${id}: placeholders unlike English`).toEqual([]);
     expect(htmlLang(id, 'en')).toBe(id);
-    if (id === 'en') continue;
-    expect(keys.filter((k) => !(k in table)), `${id}: missing keys`).toEqual([]);
   }
 });
 
@@ -84,4 +83,42 @@ test('cjk_punctuation: no ASCII comma, colon, semicolon, question mark or parent
     }
   }
   expect(bad).toEqual([]);
+});
+
+test('english_fallback_exemption: fixed English-only lines are exempt, placeholder templates still scan captured text, raw keys stay flagged', () => {
+  const en = {
+    'settings.fixed': 'New English feature',
+    'settings.onlyPlaceholder': '{name}',
+    'settings.twoPlaceholders': '{n} {state}',
+    'settings.mixed': 'Open {name} now',
+    'settings.translated': 'Check for update',
+  };
+  const locale = {
+    'settings.translated': '업데이트 확인',
+  };
+  const scan = (text: string) => scanKoreanEnglish([{ text, from: text }], { en, locale });
+
+  // 1) A fixed English-only line is exempt.
+  expect(scan('New English feature')).toEqual([]);
+  // 2) Placeholder-only English-only keys ({name}, {n} {state}) do NOT exempt arbitrary English text.
+  expect(scan('Check for update')).toEqual([
+    'Check (Check for update)',
+    'for (Check for update)',
+    'update (Check for update)',
+  ]);
+  expect(
+    scanKoreanEnglish([{ text: 'Check for update', from: 'Check for update' }], {
+      en: { 'settings.pair': '{n} {state}' },
+      locale: {},
+    }),
+  ).toEqual(['Check (Check for update)', 'for (Check for update)', 'update (Check for update)']);
+  // Mixed fixed + placeholder exempts the fixed English words while still scanning captured placeholder text.
+  expect(scan('Open Check for update now')).toEqual([
+    'Check (Open Check for update now)',
+    'for (Open Check for update now)',
+    'update (Open Check for update now)',
+  ]);
+  expect(scan('Open Claude now')).toEqual([]);
+  // 3) A raw key is still flagged.
+  expect(scan('settings.foo.bar')).toEqual(['settings.foo.bar (settings.foo.bar)']);
 });

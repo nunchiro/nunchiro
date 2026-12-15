@@ -309,9 +309,11 @@ fn acp_config_options_mode_switches_live_and_unadvertised_plan_is_refused() {
 fn remote_origin_authorize_enforces_allow_full_and_link_ceiling_on_set_mode() {
     let (home, _project) = acp_home("remote-origin");
     let mut core = Sessions::open(&home).unwrap();
-    let set = |mode: &str| Request::SetMode {
-        id: "s1".into(),
-        mode: mode.into(),
+    let set = |mode: &str| {
+        Request::Permission(crate::api::PermissionReq::SetMode {
+            id: "s1".into(),
+            mode: mode.into(),
+        })
     };
     let set_access = |c: &mut Sessions, access: crate::machines::MachineAccess| {
         c.settings.machines.insert(

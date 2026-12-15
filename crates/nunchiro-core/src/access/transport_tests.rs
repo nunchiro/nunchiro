@@ -22,7 +22,10 @@ fn wait_for_socket(home: &Path) {
     let sock = home.join("core.sock");
     let tok = home.join("core.token");
     for _ in 0..250 {
-        if sock.exists() && tok.exists() && crate::server::call(home, Request::List).is_ok() {
+        if sock.exists()
+            && tok.exists()
+            && crate::server::call(home, Request::Session(crate::api::SessionReq::List)).is_ok()
+        {
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -49,9 +52,9 @@ fn deny_at_transport_cases(home: &Path) -> Vec<(&'static str, Request, &'static 
         ),
         (
             "StartAnyway",
-            Request::StartAnyway {
+            Request::Session(crate::api::SessionReq::StartAnyway {
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
             "Only you can start a session anyway; a session cannot",
         ),
         (
@@ -63,18 +66,18 @@ fn deny_at_transport_cases(home: &Path) -> Vec<(&'static str, Request, &'static 
         ),
         (
             "FolderOffer",
-            Request::FolderOffer {
+            Request::Session(crate::api::SessionReq::FolderOffer {
                 id: "s1".into(),
                 text: "check /tmp".into(),
-            },
+            }),
             "folder access is given and removed in the Nunchiro window only",
         ),
         (
             "FolderRemove",
-            Request::FolderRemove {
+            Request::Session(crate::api::SessionReq::FolderRemove {
                 id: "s1".into(),
                 folder: home.to_path_buf(),
-            },
+            }),
             "folder access is given and removed in the Nunchiro window only",
         ),
         (
@@ -125,14 +128,29 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
     // 1. Read token and real local session token both authenticate and succeed on `List`;
     // `TokenList` (Never) is refused.
     assert!(matches!(
-        crate::server::call_with_token(&home.path, &read_secret, Request::List),
+        crate::server::call_with_token(
+            &home.path,
+            &read_secret,
+            Request::Session(crate::api::SessionReq::List)
+        ),
         Ok(Reply::Snapshot { .. })
     ));
     assert!(matches!(
-        crate::server::call_with_token(&home.path, session_secret, Request::List),
+        crate::server::call_with_token(
+            &home.path,
+            session_secret,
+            Request::Session(crate::api::SessionReq::List)
+        ),
         Ok(Reply::Snapshot { .. })
     ));
-    assert!(crate::server::call_with_token(&home.path, &read_secret, Request::TokenList).is_err());
+    assert!(
+        crate::server::call_with_token(
+            &home.path,
+            &read_secret,
+            Request::Token(crate::api::TokenReq::TokenList)
+        )
+        .is_err()
+    );
 
     // 2. All 10 `DenyAtTransport` variants are refused over the live Unix socket for BOTH
     // a real local session caller token (proving transport/handler refusal, not `tokens::never`)
@@ -159,21 +177,21 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
     // 3. Nested envelopes (`Admit`, `MachineStart`, `MachineSettings`, `StartOrWait`) refused for
     // non-owner on real socket; `StartOrWait` also refused on owner socket (WindowOnly).
     let nested_non_owner = [
-        Request::Admit {
+        Request::Machine(crate::api::MachineReq::Admit {
             cap: Some(2),
             start: Box::new(sample_start_req(AgentKind::Claude)),
-        },
-        Request::MachineStart {
+        }),
+        Request::Machine(crate::api::MachineReq::MachineStart {
             access: crate::machines::MachineAccess::ApprovalRequired,
             start: Box::new(sample_start_req(AgentKind::Claude)),
-        },
-        Request::MachineSettings {
+        }),
+        Request::Machine(crate::api::MachineReq::MachineSettings {
             machine: "peer".into(),
             inner: Box::new(Request::AccountList),
-        },
-        Request::StartOrWait {
+        }),
+        Request::Session(crate::api::SessionReq::StartOrWait {
             start: Box::new(sample_start_req(AgentKind::Claude)),
-        },
+        }),
     ];
     for req in nested_non_owner {
         assert!(
@@ -184,25 +202,25 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
     assert!(
         crate::server::call(
             &home.path,
-            Request::StartOrWait {
+            Request::Session(crate::api::SessionReq::StartOrWait {
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            }
+            })
         )
         .is_err(),
         "StartOrWait must be refused on owner socket (WindowOnly)"
     );
 
     // 4. Hook own-id vs foreign-id and empty/invalid tokens on the live Unix socket.
-    let own_hook = Request::Hook {
+    let own_hook = Request::Session(crate::api::SessionReq::Hook {
         id: "local-sess-1".into(),
         event: "Stop".into(),
         payload: serde_json::json!({}),
-    };
-    let foreign_hook = Request::Hook {
+    });
+    let foreign_hook = Request::Session(crate::api::SessionReq::Hook {
         id: "other-session".into(),
         event: "Stop".into(),
         payload: serde_json::json!({}),
-    };
+    });
     assert!(
         crate::server::call_with_token(&home.path, session_secret, own_hook).is_ok(),
         "live socket must allow a session's own Hook via authorize_hook"
@@ -216,9 +234,13 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
     );
     for bad_token in ["", "not-a-valid-token"] {
         assert_eq!(
-            crate::server::call_with_token(&home.path, bad_token, Request::List)
-                .err()
-                .as_deref(),
+            crate::server::call_with_token(
+                &home.path,
+                bad_token,
+                Request::Session(crate::api::SessionReq::List)
+            )
+            .err()
+            .as_deref(),
             Some("unauthorized"),
             "live socket must refuse empty/invalid token {bad_token:?}"
         );
@@ -226,11 +248,19 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
 
     // 5. Token revocation immediately refuses previously allowed `List` with `"unauthorized"`.
     crate::tokens::revoke(&home.path, &read_tok.id).unwrap();
-    let revoked_res = crate::server::call_with_token(&home.path, &read_secret, Request::List);
+    let revoked_res = crate::server::call_with_token(
+        &home.path,
+        &read_secret,
+        Request::Session(crate::api::SessionReq::List),
+    );
     assert_eq!(revoked_res.err().as_deref(), Some("unauthorized"));
 
     crate::tokens::revoke(&home.path, &full_tok.id).unwrap();
-    let revoked_full = crate::server::call_with_token(&home.path, &full_secret, Request::List);
+    let revoked_full = crate::server::call_with_token(
+        &home.path,
+        &full_secret,
+        Request::Session(crate::api::SessionReq::List),
+    );
     assert_eq!(revoked_full.err().as_deref(), Some("unauthorized"));
 
     // Clean shutdown of the test core.
@@ -265,16 +295,16 @@ fn paired_browser_role_enforces_watch_answer_reply_and_owner_card_isolation() {
 
     // Watch allowed (`List`, `BotFaceGet { id, stage: None }`, `SessionContext { refresh: false }`).
     for req in [
-        Request::List,
+        Request::Session(crate::api::SessionReq::List),
         Request::BotFaceGet {
             id: Some("bot-1".into()),
             stage: None,
             sha16: "0123456789abcdef".into(),
         },
-        Request::SessionContext {
+        Request::Chat(crate::api::ChatReq::SessionContext {
             id: "s1".into(),
             refresh: false,
-        },
+        }),
     ] {
         assert_eq!(access_row(&req).paired_browser, BrowserAccess::Watch);
         assert!(role.check(&frame(&req), &registry).is_ok());
@@ -287,18 +317,18 @@ fn paired_browser_role_enforces_watch_answer_reply_and_owner_card_isolation() {
             stage: Some("stg-1".into()),
             sha16: "0123456789abcdef".into(),
         },
-        Request::SessionContext {
+        Request::Chat(crate::api::ChatReq::SessionContext {
             id: "s1".into(),
             refresh: true,
-        },
-        Request::SendText {
+        }),
+        Request::Chat(crate::api::ChatReq::SendText {
             id: "s1".into(),
             text: "\x1b[Z".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
-        Request::TokenList,
+        }),
+        Request::Token(crate::api::TokenReq::TokenList),
     ] {
         assert_eq!(access_row(&req).paired_browser, BrowserAccess::Deny);
         assert!(role.check(&frame(&req), &registry).is_err());
@@ -306,34 +336,34 @@ fn paired_browser_role_enforces_watch_answer_reply_and_owner_card_isolation() {
 
     // Reply allowed for plain text and lone ESC.
     for text in ["hello", "\x1b"] {
-        let req = Request::SendText {
+        let req = Request::Chat(crate::api::ChatReq::SendText {
             id: "s1".into(),
             text: text.into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        };
+        });
         assert_eq!(access_row(&req).paired_browser, BrowserAccess::Reply);
         assert!(role.check(&frame(&req), &registry).is_ok());
     }
 
     // Answer: allowed for non-owner item, refused for owner waiting card.
-    let agent_answer = Request::Answer {
+    let agent_answer = Request::Approval(crate::api::ApprovalReq::Answer {
         item: "agent-item-99".into(),
         answer: crate::queue::Answer::Deny,
         confirmed: false,
-    };
+    });
     assert_eq!(
         access_row(&agent_answer).paired_browser,
         BrowserAccess::Answer
     );
     assert!(role.check(&frame(&agent_answer), &registry).is_ok());
 
-    let owner_answer = Request::Answer {
+    let owner_answer = Request::Approval(crate::api::ApprovalReq::Answer {
         item: owner_item,
         answer: crate::queue::Answer::AllowOnce,
         confirmed: true,
-    };
+    });
     assert_eq!(
         role.check(&frame(&owner_answer), &registry),
         Err("answer this on the Mac".into())
@@ -342,14 +372,23 @@ fn paired_browser_role_enforces_watch_answer_reply_and_owner_card_isolation() {
 
 #[test]
 fn authorize_binds_classified_request_for_core_and_hands_wire_enums() {
-    let authed_req =
-        authorize(Request::List, CallerClass::OwnerSocket).expect("owner socket allowed on List");
-    assert_eq!(authed_req.access(), access_row(&Request::List));
-    assert!(matches!(authed_req.into_request(), Request::List));
+    let authed_req = authorize(
+        Request::Session(crate::api::SessionReq::List),
+        CallerClass::OwnerSocket,
+    )
+    .expect("owner socket allowed on List");
+    assert_eq!(
+        authed_req.access(),
+        access_row(&Request::Session(crate::api::SessionReq::List))
+    );
+    assert!(matches!(
+        authed_req.into_request(),
+        Request::Session(crate::api::SessionReq::List)
+    ));
 
     assert_eq!(
         authorize(
-            Request::TokenList,
+            Request::Token(crate::api::TokenReq::TokenList),
             CallerClass::SessionAgent { home_locked: false }
         )
         .unwrap_err(),

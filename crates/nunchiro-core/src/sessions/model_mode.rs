@@ -919,7 +919,10 @@ impl Sessions {
 
 /// True when `request` is `Request::SetMode` (kept in domain layer for transport relay checks).
 pub(crate) fn is_set_mode_request(request: &Request) -> bool {
-    matches!(request, Request::SetMode { .. })
+    matches!(
+        request,
+        Request::Permission(crate::api::PermissionReq::SetMode { .. })
+    )
 }
 
 /// Dispatches an owner socket request with the eagerly-computed fail-closed `from_relay` flag,
@@ -929,14 +932,19 @@ pub(crate) fn handle_heard_with_relay(
     request: Request,
     from_relay: bool,
 ) -> Response {
-    if from_relay && matches!(request, Request::SetMode { .. }) {
+    if from_relay
+        && matches!(
+            request,
+            Request::Permission(crate::api::PermissionReq::SetMode { .. })
+        )
+    {
         if !crate::access::access_row(&request).idle_read {
             sessions.changed();
         }
         if sessions.left {
             return Err("core is stopping".into());
         }
-        let Request::SetMode { id, mode } = request else {
+        let Request::Permission(crate::api::PermissionReq::SetMode { id, mode }) = request else {
             unreachable!();
         };
         return sessions.set_mode_inner("user", &id, &mode, true);

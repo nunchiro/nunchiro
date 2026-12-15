@@ -61,7 +61,7 @@ impl Core {
             .unwrap();
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
-        while call(&core.home, Request::Snapshot).is_err() {
+        while call(&core.home, Request::Session(SessionReq::Snapshot)).is_err() {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(20));
         }
@@ -174,7 +174,7 @@ fn first_run_detect_refuses_a_session_token() {
     let core = Core::new("frtok");
     let started = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -189,7 +189,7 @@ fn first_run_detect_refuses_a_session_token() {
                 resume: None,
                 account: None,
             },
-        },
+        }),
     );
     assert!(matches!(started, Ok(Reply::Started { .. })), "{started:?}");
     let token_file = core.home.join("token");

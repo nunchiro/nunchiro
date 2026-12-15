@@ -339,10 +339,10 @@ fn acp_start(core: &mut Sessions, root: &Path, project: &Path) -> (String, PathB
     (seat.id, root.join("agent.log"))
 }
 fn prompt(core: &mut Sessions, id: &str, text: &str) {
-    let prompt = Request::AgentPrompt {
+    let prompt = Request::Session(crate::api::SessionReq::AgentPrompt {
         id: id.into(),
         text: text.into(),
-    };
+    });
     core.handle(prompt).unwrap();
 }
 /// An ACP seat of the fake agent in `project`, with the verified-yes switch set on `repo` first, and its log.
@@ -354,10 +354,10 @@ fn acp_seat(
 ) -> (Sessions, String, PathBuf) {
     let mut core = acp_core(root, serde_json::json!({}));
     if repo_on {
-        let request = Request::PermissionAnswers {
+        let request = Request::Permission(crate::api::PermissionReq::PermissionAnswers {
             project: repo.to_path_buf(),
             on: true,
-        };
+        });
         core.handle(request).unwrap();
     }
     let (id, log) = acp_start(&mut core, root, project);
@@ -367,7 +367,9 @@ fn acp_seat(
 fn ask_outcome(core: &mut Sessions, id: &str, log: &Path) -> Option<String> {
     let mut outcome = None;
     crate::sessions::tests::wait_for("the permission ask answered or queued", &mut || {
-        let Ok(Reply::Snapshot { sessions, .. }) = core.handle(Request::List) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            core.handle(Request::Session(crate::api::SessionReq::List))
+        else {
             return false;
         };
         core.flush_delivery().unwrap(); // the prompt waits for the handshake
@@ -413,7 +415,9 @@ fn answers_on_in_linked_worktree_uses_parent_answers() {
     // Off while the ask arrives, so it waits as a card.
     let (mut core, id, log) = acp_seat(root, &repo, &wt, false);
     assert_eq!(ask_outcome(&mut core, &id, &log), None);
-    let Ok(Reply::Snapshot { sessions, .. }) = core.handle(Request::List) else {
+    let Ok(Reply::Snapshot { sessions, .. }) =
+        core.handle(Request::Session(crate::api::SessionReq::List))
+    else {
         panic!("no snapshot")
     };
     let item = sessions.iter().find(|s| s.id == id).unwrap().pending[0]
@@ -423,16 +427,18 @@ fn answers_on_in_linked_worktree_uses_parent_answers() {
         id: id.clone(),
         project: wt.clone(),
     };
-    let answer = Request::Answer {
+    let answer = Request::Approval(crate::api::ApprovalReq::Answer {
         item,
         answer: crate::queue::Answer::AllowOnce,
         confirmed: false,
-    };
+    });
     let before = core.check_agent(&caller, &answer);
-    core.handle(Request::PermissionAnswers {
-        project: repo.clone(),
-        on: true,
-    })
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: repo.clone(),
+            on: true,
+        },
+    ))
     .unwrap();
     let after = core.check_agent(&caller, &answer);
     let _ = core.close(&id, true, true);
@@ -448,7 +454,9 @@ fn answers_on_in_linked_worktree_uses_parent_answers() {
 fn card(core: &mut Sessions, id: &str) -> String {
     let mut item = None;
     crate::sessions::tests::wait_for("a waiting card", &mut || {
-        let Ok(Reply::Snapshot { sessions, .. }) = core.handle(Request::List) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            core.handle(Request::Session(crate::api::SessionReq::List))
+        else {
             return false;
         };
         core.flush_delivery().unwrap();
@@ -467,11 +475,11 @@ fn agent_allows(core: &Sessions, id: &str, project: &Path, item: String) -> Resu
         id: id.into(),
         project: project.to_path_buf(),
     };
-    let answer = Request::Answer {
+    let answer = Request::Approval(crate::api::ApprovalReq::Answer {
         item,
         answer: crate::queue::Answer::AllowOnce,
         confirmed: false,
-    };
+    });
     core.check_agent(&caller, &answer)
 }
 const DISABLED: &str = "permission_answers_disabled";
@@ -599,10 +607,10 @@ fn permission_answers_input_name_still_accepted() {
     assert_eq!(file["agent_answers"][key], true, "{file}");
     // A file that never held the new key keeps the old shape, which an older core can still read.
     let other = init_repo(&root.join("other"));
-    let off = Request::PermissionAnswers {
+    let off = Request::Permission(crate::api::PermissionReq::PermissionAnswers {
         project: other.clone(),
         on: false,
-    };
+    });
     let dir2 = scratch("input-name-2");
     let mut core2 = acp_core(&dir2.0, serde_json::json!({}));
     core2.handle(off).unwrap();
@@ -885,10 +893,12 @@ fn remote_caller_card_answer_reads_exact_path() {
     let (mut core, id, log) = acp_seat(root, &repo, &wt, false);
     assert_eq!(ask_outcome(&mut core, &id, &log), None);
     let item = card(&mut core, &id);
-    core.handle(Request::PermissionAnswers {
-        project: repo.clone(),
-        on: true,
-    })
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: repo.clone(),
+            on: true,
+        },
+    ))
     .unwrap();
     // A peer's caller naming the local worktree's path: its repository's switch is not read for it.
     core.grants.remote.insert("peer-caller".into());
@@ -922,7 +932,7 @@ fn remote_call_leaves_acp_auto_allow_alone() {
     core.remote.callers.insert(caller.id.clone(), remote);
     let mut answered = None;
     crate::sessions::tests::wait_for("the ask answered or queued in a remote call", &mut || {
-        let _ = core.handle_remote_agent(&caller, Request::List);
+        let _ = core.handle_remote_agent(&caller, Request::Session(crate::api::SessionReq::List));
         core.flush_delivery().unwrap();
         answered = fs::read_to_string(&log)
             .unwrap_or_default()
@@ -962,10 +972,12 @@ fn writing_the_switch_removes_other_spellings() {
         core.settings.agent_answers_exact(&project),
         "a trailing slash names the same folder"
     );
-    core.handle(Request::PermissionAnswers {
-        project: project.clone(),
-        on: false,
-    })
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: false,
+        },
+    ))
     .unwrap();
     let file: Value =
         serde_json::from_slice(&fs::read(root.join("home/settings.json")).unwrap()).unwrap();
@@ -994,10 +1006,12 @@ fn turning_off_clears_an_agent_answers_on() {
     let on_both =
         serde_json::json!({"permission_answers": {key: true}, "agent_answers": {key: true}});
     let mut core = acp_core(root, on_both);
-    core.handle(Request::PermissionAnswers {
-        project: project.clone(),
-        on: false,
-    })
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: false,
+        },
+    ))
     .unwrap();
     assert!(!core.settings.agent_answers_exact(&project));
     let file: Value =
@@ -1021,10 +1035,12 @@ fn writing_the_switch_keeps_another_path_with_the_same_inode() {
         root,
         serde_json::json!({"permission_answers": off, "agent_answers": off}),
     );
-    core.handle(Request::PermissionAnswers {
-        project: a.clone(),
-        on: true,
-    })
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: a.clone(),
+            on: true,
+        },
+    ))
     .unwrap();
     let file: Value =
         serde_json::from_slice(&fs::read(root.join("home/settings.json")).unwrap()).unwrap();

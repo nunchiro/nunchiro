@@ -473,13 +473,13 @@ fn a_window_takes_the_registry_only_for_output_it_watches_and_once_per_batch() {
     // The replay frame for A: the watch is live.
     while !matches!(ws.read().unwrap(), Message::Binary(_)) {}
     let feed = |id: &str| {
-        let request = crate::api::Request::SendText {
+        let request = crate::api::Request::Chat(crate::api::ChatReq::SendText {
             id: id.into(),
             text: "go\n".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        };
+        });
         registry.lock().unwrap().handle(request).unwrap();
     };
     let counts = super::output_counts(&home);
@@ -1077,8 +1077,9 @@ fn http_handoff_refused_while_stopping() {
     let count = match registry
         .lock()
         .unwrap()
-        .handle(crate::api::Request::Snapshot)
-    {
+        .handle(crate::api::Request::Session(
+            crate::api::SessionReq::Snapshot,
+        )) {
         Ok(crate::api::Reply::Snapshot { sessions, .. }) => sessions.len(),
         other => panic!("{other:?}"),
     };
@@ -1141,7 +1142,9 @@ fn snapshot_answered_while_stalled(
                 registry
                     .lock()
                     .unwrap()
-                    .handle(crate::api::Request::Snapshot)
+                    .handle(crate::api::Request::Session(
+                        crate::api::SessionReq::Snapshot,
+                    ))
                     .is_ok(),
             )
         });
@@ -1278,7 +1281,9 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
     let _ = registry
         .lock()
         .unwrap()
-        .handle(crate::api::Request::Close { id: id.clone() });
+        .handle(crate::api::Request::Session(
+            crate::api::SessionReq::Close { id: id.clone() },
+        ));
     let _ = std::fs::remove_dir_all(&home);
 }
 

@@ -455,7 +455,7 @@ fn queue_connect_frame_id(read: &Result<Message, tungstenite::Error>) -> Option<
     match serde_json::from_str::<Frame>(text) {
         Ok(Frame {
             id,
-            request: Some(Request::QueueConnect),
+            request: Some(Request::Approval(ApprovalReq::QueueConnect)),
             watch: None,
             unwatch: None,
             layout_save: None,
@@ -475,7 +475,7 @@ fn handle_queue_connect(
     queue_beat_at: &mut Option<Instant>,
 ) -> Result<(), String> {
     let response: Response = match registry.lock() {
-        Ok(mut r) => r.handle(Request::QueueConnect),
+        Ok(mut r) => r.handle(Request::Approval(ApprovalReq::QueueConnect)),
         Err(_) => Err("session registry unavailable".into()),
     };
     if response.is_ok() {
@@ -627,11 +627,18 @@ fn close_reply<S: std::io::Read + std::io::Write>(
 fn is_machine_frame(req: &Option<Request>) -> bool {
     matches!(
         req,
-        Some(
-            Request::MachineSettings { .. }
-                | Request::MachinePolicy { .. }
-                | Request::Remote { .. }
-        )
+        Some(Request::Machine(
+            MachineReq::ForgetMachine { .. }
+                | MachineReq::MachineSettings { .. }
+                | MachineReq::MachinePolicy { .. }
+                | MachineReq::Remote { .. }
+                | MachineReq::MachineStatus { .. }
+                | MachineReq::MachineDetails { .. }
+                | MachineReq::MachineAliases
+                | MachineReq::MachineProbe { .. }
+                | MachineReq::MachineShare
+                | MachineReq::MachineTrust { .. }
+        ))
     )
 }
 
@@ -644,18 +651,22 @@ fn spawn_machine_frame(
 ) -> Option<serde_json::Value> {
     let (registry, stopping) = (registry.clone(), stopping.clone());
     let home = home.to_path_buf();
-    match frame.request {
-        Some(Request::MachineSettings { machine, inner }) => jobs.spawn(frame.id, move || {
+    let Some(Request::Machine(req)) = frame.request else {
+        unreachable!()
+    };
+    jobs.spawn(frame.id, move || match req {
+        MachineReq::ForgetMachine { alias } => crate::sessions::forget_machine(&registry, &alias),
+        MachineReq::MachineSettings { machine, inner } => {
             crate::machines::settings::dispatch(&registry, &home, true, machine, *inner, &stopping)
-        }),
-        Some(Request::MachinePolicy { action }) => jobs.spawn(frame.id, move || {
+        }
+        MachineReq::MachinePolicy { action } => {
             crate::sessions::machine_links::dispatch_policy(&home, true, "", action, || {
                 registry
                     .lock()
                     .map_err(|_| "session registry unavailable".into())
             })
-        }),
-        Some(Request::Remote { machine, request }) => jobs.spawn(frame.id, move || {
+        }
+        MachineReq::Remote { machine, request } => {
             {
                 let guard = registry
                     .lock()
@@ -663,9 +674,20 @@ fn spawn_machine_frame(
                 crate::machines::check_route_mismatch(&guard, &machine, &request)?;
             }
             crate::server::remote_from_owner(&registry, &home, "", machine, *request, &stopping)
-        }),
-        _ => unreachable!(),
-    }
+        }
+        MachineReq::MachineStatus { label, retry } => {
+            crate::machines::status(&registry, &home, label, retry)
+        }
+        MachineReq::MachineDetails { alias } => crate::machines::discovery::reply(&registry, alias),
+        MachineReq::MachineProbe { host, user, port } => {
+            crate::machines::aliases::probe(&host, user.as_deref(), port)
+        }
+        MachineReq::MachineShare => crate::machines::share::reply(),
+        MachineReq::MachineTrust { alias, link } => {
+            crate::machines::share::trust(&registry, &home, &alias, &link)
+        }
+        _ => crate::machines::aliases::reply(&registry, &home),
+    })
 }
 
 fn send_reply(
@@ -984,11 +1006,11 @@ fn serve(
                     Ok(frame)
                         if matches!(
                             frame.request,
-                            Some(
-                                Request::Start { .. }
-                                    | Request::StartOrWait { .. }
-                                    | Request::StartAnyway { .. }
-                            )
+                            Some(Request::Session(
+                                SessionReq::Start { .. }
+                                    | SessionReq::StartOrWait { .. }
+                                    | SessionReq::StartAnyway { .. }
+                            ))
                         ) && crate::plugins::start_checks_on(home) =>
                     {
                         let (registry, stopping, home) =
@@ -1031,7 +1053,9 @@ fn serve(
                     Ok(frame)
                         if matches!(
                             frame.request,
-                            Some(Request::SetupStatus { .. } | Request::SetupGrant { .. })
+                            Some(Request::Approval(
+                                ApprovalReq::SetupStatus { .. } | ApprovalReq::SetupGrant { .. }
+                            ))
                         ) =>
                     {
                         let registry = registry.clone();
@@ -1085,8 +1109,15 @@ fn serve(
                             crate::git_write::answer(&registry, request)
                         })
                     }
-                    Ok(frame) if matches!(frame.request, Some(Request::SessionContext { .. })) => {
-                        let Some(Request::SessionContext { id, refresh }) = frame.request else {
+                    Ok(frame)
+                        if matches!(
+                            frame.request,
+                            Some(Request::Chat(ChatReq::SessionContext { .. }))
+                        ) =>
+                    {
+                        let Some(Request::Chat(ChatReq::SessionContext { id, refresh })) =
+                            frame.request
+                        else {
                             unreachable!()
                         };
                         remote_tab::try_session_context(
@@ -1103,63 +1134,8 @@ fn serve(
                             })
                         })
                     }
-                    Ok(frame) if matches!(frame.request, Some(Request::ForgetMachine { .. })) => {
-                        let registry = registry.clone();
-                        let Some(Request::ForgetMachine { alias }) = frame.request else {
-                            unreachable!()
-                        };
-                        jobs.spawn(frame.id, move || {
-                            crate::sessions::forget_machine(&registry, &alias)
-                        })
-                    }
                     Ok(frame) if is_machine_frame(&frame.request) => {
                         spawn_machine_frame(&mut jobs, frame, registry, home, stopping)
-                    }
-                    Ok(frame) if matches!(frame.request, Some(Request::MachineStatus { .. })) => {
-                        let registry = registry.clone();
-                        let home = home.to_path_buf();
-                        let Some(Request::MachineStatus { label, retry }) = frame.request else {
-                            unreachable!()
-                        };
-                        jobs.spawn(frame.id, move || {
-                            crate::machines::status(&registry, &home, label, retry)
-                        })
-                    }
-                    Ok(frame) if matches!(frame.request, Some(Request::MachineDetails { .. })) => {
-                        let registry = registry.clone();
-                        let request = frame.request.unwrap();
-                        jobs.spawn(frame.id, move || {
-                            let Request::MachineDetails { alias } = request else {
-                                unreachable!()
-                            };
-                            crate::machines::discovery::reply(&registry, alias)
-                        })
-                    }
-                    // v25f: the Add form's suggestions read files and its Test waits on ssh: off this loop too.
-                    Ok(frame)
-                        if matches!(
-                            frame.request,
-                            Some(
-                                Request::MachineAliases
-                                    | Request::MachineProbe { .. }
-                                    | Request::MachineShare
-                                    | Request::MachineTrust { .. }
-                            )
-                        ) =>
-                    {
-                        let registry = registry.clone();
-                        let home = home.to_path_buf();
-                        let request = frame.request.unwrap();
-                        jobs.spawn(frame.id, move || match request {
-                            Request::MachineProbe { host, user, port } => {
-                                crate::machines::aliases::probe(&host, user.as_deref(), port)
-                            }
-                            Request::MachineShare => crate::machines::share::reply(),
-                            Request::MachineTrust { alias, link } => {
-                                crate::machines::share::trust(&registry, &home, &alias, &link)
-                            }
-                            _ => crate::machines::aliases::reply(&registry, &home),
-                        })
                     }
                     // Ticket 370: `git init` and the first commit, each with a limit: off this loop.
                     Ok(frame) if matches!(frame.request, Some(Request::ProjectCreate { .. })) => {
@@ -1302,12 +1278,12 @@ fn serve(
                     Ok(Frame {
                         id,
                         request:
-                            Some(Request::AgentCommandCheck {
+                            Some(Request::Approval(ApprovalReq::AgentCommandCheck {
                                 agent,
                                 path,
                                 args,
                                 env,
-                            }),
+                            })),
                         ..
                     }) => {
                         let home = home.to_path_buf();
@@ -1318,7 +1294,7 @@ fn serve(
                     }
                     Ok(Frame {
                         id: frame,
-                        request: Some(Request::Subagents { id, open }), // Q9 psn-J12-5: off this loop (`KidReads`)
+                        request: Some(Request::Chat(ChatReq::Subagents { id, open })), // Q9 psn-J12-5: off this loop (`KidReads`)
                         ..
                     }) => {
                         if kid_reads.is_none() {
@@ -1714,11 +1690,11 @@ fn remote_route(
 /// keep answering them normally.
 fn wrap_remote_trust_answer(registry: &Mutex<Sessions>, request: Request) -> Request {
     match request {
-        Request::Answer {
+        Request::Approval(ApprovalReq::Answer {
             item,
             answer,
             confirmed,
-        } if registry.lock().ok().is_some_and(|sessions| {
+        }) if registry.lock().ok().is_some_and(|sessions| {
             sessions
                 .remote
                 .cache
@@ -1728,11 +1704,11 @@ fn wrap_remote_trust_answer(registry: &Mutex<Sessions>, request: Request) -> Req
                 .is_some_and(|d| crate::queue::trusts_folder(d, &answer))
         }) =>
         {
-            Request::WindowAnswer {
+            Request::Approval(ApprovalReq::WindowAnswer {
                 item,
                 answer,
                 confirmed,
-            }
+            })
         }
         other => other,
     }

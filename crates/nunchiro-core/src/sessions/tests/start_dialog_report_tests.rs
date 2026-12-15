@@ -30,13 +30,13 @@ const REPORTS: [&str; 10] = [
     "\x1b[O",
 ];
 fn report_typed(f: &mut Flood, text: &str) -> Response {
-    f.core.handle(Request::SendText {
+    f.core.handle(Request::Chat(crate::api::ChatReq::SendText {
         id: f.id.clone(),
         text: text.into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    })
+    }))
 }
 
 /// A window passes xterm.js's answers on as typed input. An agent that does not read one as an answer may take its
@@ -89,11 +89,11 @@ fn the_owners_card_deny_reaches_the_dialog_after_dropped_reports() {
     }
     let item = f.core.queue.items_of(&f.id)[0].id.clone();
     f.core
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item,
             answer: queue::Answer::Deny,
             confirmed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(
         got(&f),

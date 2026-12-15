@@ -654,7 +654,7 @@ mod op {
             let until = Instant::now() + Duration::from_secs(30);
             while !core.home.join("window.json").exists()
                 || !matches!(
-                    call(&core.home, Request::Snapshot),
+                    call(&core.home, Request::Session(SessionReq::Snapshot)),
                     Ok(Reply::Snapshot { .. })
                 )
             {

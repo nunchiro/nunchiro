@@ -317,20 +317,24 @@ fn hands_seat_is_never_placed_remotely() {
         })
         .unwrap();
     sessions
-        .handle(crate::api::Request::AddMachine {
-            alias: "studio".into(),
-            host: "studio.local".into(),
-            user: None,
-            port: None,
-            replace: false,
-        })
+        .handle(crate::api::Request::Machine(
+            crate::api::MachineReq::AddMachine {
+                alias: "studio".into(),
+                host: "studio.local".into(),
+                user: None,
+                port: None,
+                replace: false,
+            },
+        ))
         .unwrap();
     sessions
-        .handle(crate::api::Request::MachineSet {
-            alias: "studio".into(),
-            access: Some(crate::machines::MachineAccess::FullAccess),
-            projects: Some(BTreeMap::from([(local_proj.clone(), remote_proj.clone())])),
-        })
+        .handle(crate::api::Request::Machine(
+            crate::api::MachineReq::MachineSet {
+                alias: "studio".into(),
+                access: Some(crate::machines::MachineAccess::FullAccess),
+                projects: Some(BTreeMap::from([(local_proj.clone(), remote_proj.clone())])),
+            },
+        ))
         .unwrap();
 
     // 1. Real Hands start request (`HANDS_ARG`) classifies as SeatClass::Hands via the single
@@ -360,12 +364,12 @@ fn hands_seat_is_never_placed_remotely() {
         "expected local_only refusal for Hands start, got: {remote_start_err}"
     );
 
-    let owner_remote_req = crate::api::Request::Start {
+    let owner_remote_req = crate::api::Request::Session(crate::api::SessionReq::Start {
         session: hands_start.clone(),
         folder: None,
         env: BTreeMap::new(),
         receipt: Some("rcpt-hands-1".into()),
-    };
+    });
     let auth_err = sessions
         .remote_authorize(None, "studio", Some(4), &owner_remote_req)
         .unwrap_err();
@@ -485,56 +489,58 @@ fn hands_seat_is_never_placed_remotely() {
     let mut dest_hands_start = hands_start.clone();
     dest_hands_start.resume = None;
     dest_hands_start.args = vec![crate::api::HANDS_ARG.into()];
-    let raw_hands_req = crate::api::Request::Start {
+    let raw_hands_req = crate::api::Request::Session(crate::api::SessionReq::Start {
         session: dest_hands_start.clone(),
         folder: None,
         env: BTreeMap::new(),
         receipt: None,
-    };
-    let raw_resume_req = crate::api::Request::Start {
+    });
+    let raw_resume_req = crate::api::Request::Session(crate::api::SessionReq::Start {
         session: hands_start.clone(),
         folder: None,
         env: BTreeMap::new(),
         receipt: None,
-    };
+    });
     for (label, wrapped) in [
         (
             "MachineStart+HANDS_ARG",
-            crate::api::Request::MachineStart {
+            crate::api::Request::Machine(crate::api::MachineReq::MachineStart {
                 access: crate::machines::MachineAccess::FullAccess,
                 start: Box::new(raw_hands_req.clone()),
-            },
+            }),
         ),
         (
             "Admit+HANDS_ARG",
-            crate::api::Request::Admit {
+            crate::api::Request::Machine(crate::api::MachineReq::Admit {
                 cap: Some(4),
                 start: Box::new(raw_hands_req.clone()),
-            },
+            }),
         ),
         (
             "Admit+MachineStart+HANDS_ARG",
-            crate::api::Request::Admit {
+            crate::api::Request::Machine(crate::api::MachineReq::Admit {
                 cap: Some(4),
-                start: Box::new(crate::api::Request::MachineStart {
-                    access: crate::machines::MachineAccess::FullAccess,
-                    start: Box::new(raw_hands_req),
-                }),
-            },
+                start: Box::new(crate::api::Request::Machine(
+                    crate::api::MachineReq::MachineStart {
+                        access: crate::machines::MachineAccess::FullAccess,
+                        start: Box::new(raw_hands_req),
+                    },
+                )),
+            }),
         ),
         (
             "MachineStart+ResumeHands",
-            crate::api::Request::MachineStart {
+            crate::api::Request::Machine(crate::api::MachineReq::MachineStart {
                 access: crate::machines::MachineAccess::FullAccess,
                 start: Box::new(raw_resume_req.clone()),
-            },
+            }),
         ),
         (
             "Admit+ResumeHands",
-            crate::api::Request::Admit {
+            crate::api::Request::Machine(crate::api::MachineReq::Admit {
                 cap: Some(4),
                 start: Box::new(raw_resume_req),
-            },
+            }),
         ),
     ] {
         let err =
@@ -1555,7 +1561,7 @@ fn deterministic_tiebreakers_demotions_local_then_alias() {
 fn place_start_reply_wait_covers_start_and_reconcile_budget() {
     use crate::api::{Request, StartSession};
     use crate::server::wait::reply_wait;
-    let start = Request::Start {
+    let start = Request::Session(crate::api::SessionReq::Start {
         session: StartSession {
             kind: AgentKind::Claude,
             project: PathBuf::from("/tmp/p"),
@@ -1570,12 +1576,12 @@ fn place_start_reply_wait_covers_start_and_reconcile_budget() {
         folder: None,
         env: BTreeMap::new(),
         receipt: None,
-    };
-    let placed = Request::PlaceStart {
+    });
+    let placed = Request::Machine(crate::api::MachineReq::PlaceStart {
         machine: Some("auto".into()),
         needs: vec![],
         start: Box::new(start.clone()),
-    };
+    });
     let start_wait = reply_wait(&start);
     let place_wait = reply_wait(&placed);
     assert!(
@@ -1754,19 +1760,19 @@ fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
     let canon_remote = std::fs::canonicalize(&remote_proj).unwrap();
 
     let mut s = Sessions::open(&home).unwrap();
-    s.handle(Request::AddMachine {
+    s.handle(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "studio".into(),
         host: "studio.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
-    s.handle(Request::MachineSet {
+    s.handle(Request::Machine(crate::api::MachineReq::MachineSet {
         alias: "studio".into(),
         access: Some(crate::machines::MachineAccess::Auto),
         projects: Some(BTreeMap::from([(canon_proj.clone(), canon_remote)])),
-    })
+    }))
     .unwrap();
 
     // (a) Cached remote session on offline `studio` with agent conversation UUID `conv-rem-1`.
@@ -1934,19 +1940,19 @@ fn remote_session_cannot_chain_onto_second_peer() {
     crate::machines::policy::save_v2(&home, &v2).unwrap();
 
     let mut s = Sessions::open(&home).unwrap();
-    s.handle(Request::AddMachine {
+    s.handle(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "peer-b".into(),
         host: "peer-b.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
-    s.handle(Request::MachineSet {
+    s.handle(Request::Machine(crate::api::MachineReq::MachineSet {
         alias: "peer-b".into(),
         access: Some(crate::machines::MachineAccess::FullAccess),
         projects: Some(BTreeMap::from([(canon_proj.clone(), canon_b)])),
-    })
+    }))
     .unwrap();
     s.remote.channels.insert(
         "peer-b".into(),
@@ -2158,19 +2164,19 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
     let canon_remote = std::fs::canonicalize(&remote_proj).unwrap();
 
     let mut s = Sessions::open(&home).unwrap();
-    s.handle(Request::AddMachine {
+    s.handle(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "studio".into(),
         host: "studio.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
-    s.handle(Request::MachineSet {
+    s.handle(Request::Machine(crate::api::MachineReq::MachineSet {
         alias: "studio".into(),
         access: Some(MachineAccess::FullAccess),
         projects: Some(BTreeMap::from([(canon_proj.clone(), canon_remote.clone())])),
-    })
+    }))
     .unwrap();
     // Direct check_access_ceiling enforces allow_full_access=false and all modes!
     let skip_only = mk(AgentKind::Claude, &["--dangerously-skip-permissions"]);
@@ -2198,12 +2204,12 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
             None,
             "studio",
             None,
-            &Request::Start {
+            &Request::Session(crate::api::SessionReq::Start {
                 session: skip_start.clone(),
                 folder: None,
                 env: BTreeMap::new(),
                 receipt: None,
-            },
+            }),
         )
         .unwrap_err();
     assert_eq!(
@@ -2224,17 +2230,17 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
             Some(&lead_caller),
             "studio",
             None,
-            &Request::Start {
+            &Request::Session(crate::api::SessionReq::Start {
                 session: clean_lead_start,
                 folder: None,
                 env: BTreeMap::new(),
                 receipt: None,
-            },
+            }),
         )
         .unwrap();
     match wrapped {
-        Request::Admit { start, .. } => match *start {
-            Request::Forwarded { caller, .. } => {
+        Request::Machine(crate::api::MachineReq::Admit { start, .. }) => match *start {
+            Request::Machine(crate::api::MachineReq::Forwarded { caller, .. }) => {
                 assert_eq!(
                     caller.access,
                     Some(MachineAccess::Auto),
@@ -2247,11 +2253,11 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
     }
 
     // On Manual link, Codex `--approve-for-me`, Claude `--permission-mode dontAsk`, and `--allowedTools Bash` MUST be refused!
-    s.handle(Request::MachineSet {
+    s.handle(Request::Machine(crate::api::MachineReq::MachineSet {
         alias: "studio".into(),
         access: Some(MachineAccess::ApprovalRequired),
         projects: None,
-    })
+    }))
     .unwrap();
     for (kind, args) in [
         (AgentKind::Codex, &["--approve-for-me"][..]),
@@ -2265,12 +2271,12 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
                 None,
                 "studio",
                 None,
-                &Request::Start {
+                &Request::Session(crate::api::SessionReq::Start {
                     session: req_s,
                     folder: None,
                     env: BTreeMap::new(),
                     receipt: None,
-                },
+                }),
             )
             .unwrap_err();
         assert_eq!(

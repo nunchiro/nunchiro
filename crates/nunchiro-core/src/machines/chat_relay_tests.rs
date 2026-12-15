@@ -36,7 +36,7 @@ fn map_remote_send_error_preserves_wrapped_malformed_guidance_and_scopes_unwrapp
 }
 
 fn sample_start_request() -> Request {
-    Request::Start {
+    Request::Session(crate::api::SessionReq::Start {
         session: crate::api::StartSession {
             kind: crate::api::AgentKind::Claude,
             project: std::path::PathBuf::from("/tmp/proj"),
@@ -51,13 +51,17 @@ fn sample_start_request() -> Request {
         folder: None,
         env: Default::default(),
         receipt: None,
-    }
+    })
 }
 
 #[test]
 fn decode_remote_reply_distinguishes_newer_peer_unknown_reply_from_older_peer_error() {
     let newer = br#"{"Ok":{"type":"future_remote_reply_v99","count":3}}"#;
-    match decode_remote_reply("studio", &Request::List, newer) {
+    match decode_remote_reply(
+        "studio",
+        &Request::Session(crate::api::SessionReq::List),
+        newer,
+    ) {
         Ok(Reply::UnknownVariant(u)) => {
             assert_eq!(u.kind, "future_remote_reply_v99");
             assert_eq!(u.raw["count"], 3);
@@ -66,7 +70,11 @@ fn decode_remote_reply_distinguishes_newer_peer_unknown_reply_from_older_peer_er
     }
 
     let older = br#"{"Err":"unknown variant `machine_start`, expected one of `list`"}"#;
-    match decode_remote_reply("studio", &Request::List, older) {
+    match decode_remote_reply(
+        "studio",
+        &Request::Session(crate::api::SessionReq::List),
+        older,
+    ) {
         Err(super::super::SendError::Remote(msg)) => {
             assert!(msg.contains("unknown variant `machine_start`"));
         }
@@ -74,7 +82,11 @@ fn decode_remote_reply_distinguishes_newer_peer_unknown_reply_from_older_peer_er
     }
 
     let malformed_known = br#"{"Ok":{"type":"session_model"}}"#;
-    match decode_remote_reply("studio", &Request::List, malformed_known) {
+    match decode_remote_reply(
+        "studio",
+        &Request::Session(crate::api::SessionReq::List),
+        malformed_known,
+    ) {
         Err(super::super::SendError::Transport(msg)) => {
             assert!(msg.contains("invalid or oversized remote reply"));
         }
@@ -90,30 +102,30 @@ fn remote_mutating_start_unknown_ok_reply_maps_to_start_outcome_unknown() {
         ("start", sample_start_request(), false),
         (
             "start_anyway",
-            Request::StartAnyway {
+            Request::Session(crate::api::SessionReq::StartAnyway {
                 start: Box::new(sample_start_request()),
-            },
+            }),
             false,
         ),
         (
             "machine_start",
-            Request::MachineStart {
+            Request::Machine(crate::api::MachineReq::MachineStart {
                 access: super::super::MachineAccess::Auto,
                 start: Box::new(sample_start_request()),
-            },
+            }),
             true,
         ),
         (
             "admit",
-            Request::Admit {
+            Request::Machine(crate::api::MachineReq::Admit {
                 cap: Some(4),
                 start: Box::new(sample_start_request()),
-            },
+            }),
             true,
         ),
         (
             "forwarded_start",
-            Request::Forwarded {
+            Request::Machine(crate::api::MachineReq::Forwarded {
                 caller: super::super::Caller {
                     id: "lead-1".into(),
                     project: std::path::PathBuf::from("/tmp/proj"),
@@ -122,7 +134,7 @@ fn remote_mutating_start_unknown_ok_reply_maps_to_start_outcome_unknown() {
                     access: None,
                 },
                 request: Box::new(sample_start_request()),
-            },
+            }),
             false,
         ),
     ];

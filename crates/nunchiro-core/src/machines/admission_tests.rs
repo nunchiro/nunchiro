@@ -58,16 +58,16 @@ fn default_remote_start(
         })?;
     let mut remote_session = session.clone();
     remote_session.project = mapped.clone();
-    let start = Request::Start {
+    let start = Request::Session(crate::api::SessionReq::Start {
         session: remote_session,
         folder: None,
         env: start_env.clone(),
         receipt: receipt.map(str::to_string),
-    };
+    });
     let routed = if anyway {
-        Request::StartAnyway {
+        Request::Session(crate::api::SessionReq::StartAnyway {
             start: Box::new(start),
-        }
+        })
     } else {
         start
     };
@@ -207,46 +207,49 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
 
     let mut sessions = Sessions::open(dir.as_path()).unwrap();
     sessions
-        .handle(Request::AddMachine {
+        .handle(Request::Machine(crate::api::MachineReq::AddMachine {
             alias: "mbp".into(),
             host: "mbp.local".into(),
             user: None,
             port: None,
             replace: false,
-        })
+        }))
         .unwrap();
     sessions
-        .handle(Request::MachineSet {
+        .handle(Request::Machine(crate::api::MachineReq::MachineSet {
             alias: "mbp".into(),
             access: Some(MachineAccess::ApprovalRequired),
             projects: Some(BTreeMap::from([(local_proj.clone(), remote_proj.clone())])),
-        })
+        }))
         .unwrap();
     sessions
-        .handle(Request::MachineMetaSet {
+        .handle(Request::Machine(crate::api::MachineReq::MachineMetaSet {
             target: MetaTarget::Alias {
                 alias: "mbp".into(),
             },
             role_note: None,
             max_workers: Some(Some(3)),
             display_name: None,
-        })
+        }))
         .unwrap();
 
     // 1. Owner start -> wrapped in Admit { cap: Some(3), start: MachineStart { .. } }
-    let start_req = Request::Start {
+    let start_req = Request::Session(crate::api::SessionReq::Start {
         session: dummy_start(remote_proj.clone(), AgentKind::Claude),
         folder: None,
         env: BTreeMap::new(),
         receipt: Some("rcpt-owner-1".into()),
-    };
+    });
     let wrapped = sessions
         .remote_authorize(None, "mbp", Some(3), &start_req)
         .unwrap();
     match wrapped {
-        Request::Admit { cap, start } => {
+        Request::Machine(crate::api::MachineReq::Admit { cap, start }) => {
             assert_eq!(cap, Some(3));
-            assert!(matches!(*start, Request::MachineStart { .. }));
+            assert!(matches!(
+                *start,
+                Request::Machine(crate::api::MachineReq::MachineStart { .. })
+            ));
         }
         other => panic!("expected Admit wrapping MachineStart, got {other:?}"),
     }
@@ -259,12 +262,12 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
             None,
             "mbp",
             Some(3),
-            &Request::Start {
+            &Request::Session(crate::api::SessionReq::Start {
                 session: bypass,
                 folder: None,
                 env: BTreeMap::new(),
                 receipt: None,
-            },
+            }),
         )
         .unwrap_err();
     assert_eq!(
@@ -294,10 +297,10 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         .remote_authorize(Some(&mapped_caller), "mbp", Some(3), &start_req)
         .unwrap();
     match wrapped_session {
-        Request::Admit { cap, start } => {
+        Request::Machine(crate::api::MachineReq::Admit { cap, start }) => {
             assert_eq!(cap, Some(3));
             match *start {
-                Request::Forwarded { request, .. } => {
+                Request::Machine(crate::api::MachineReq::Forwarded { request, .. }) => {
                     assert_eq!(admission::start_receipt_of(&request), Some("rcpt-owner-1"));
                 }
                 other => panic!("expected Forwarded inside Admit, got {other:?}"),
@@ -307,10 +310,10 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
     }
 
     // 5. Direct Admit from caller is refused
-    let bad_admit = Request::Admit {
+    let bad_admit = Request::Machine(crate::api::MachineReq::Admit {
         cap: Some(1),
         start: Box::new(start_req),
-    };
+    });
     assert!(
         sessions
             .remote_authorize(None, "mbp", Some(3), &bad_admit)
@@ -327,13 +330,13 @@ fn admit_wire_downgrade_fails_closed_as_unsupported_version() {
         Start {},
         MachineStart {},
     }
-    let req = Request::Admit {
+    let req = Request::Machine(crate::api::MachineReq::Admit {
         cap: Some(2),
-        start: Box::new(Request::MachineStart {
+        start: Box::new(Request::Machine(crate::api::MachineReq::MachineStart {
             access: MachineAccess::ApprovalRequired,
-            start: Box::new(Request::List),
-        }),
-    };
+            start: Box::new(Request::Session(crate::api::SessionReq::List)),
+        })),
+    });
     let wire = serde_json::to_string(&req).unwrap();
     let err = serde_json::from_str::<LegacyRequest>(&wire)
         .err()
@@ -404,7 +407,7 @@ fn staff_seat_up_emits_non_empty_core_receipt_on_start() {
         receipt: None,
     };
     let res = crate::ledger::seat_up(staff_reply, None, &mut |req| match req {
-        Request::Start { receipt, .. } => {
+        Request::Session(crate::api::SessionReq::Start { receipt, .. }) => {
             seen_receipt = receipt;
             Ok(Reply::Started {
                 session: fake_session.clone(),
@@ -769,12 +772,12 @@ fn default_remote_start_routes_mapped_project_and_refuses_unmapped_without_fallb
     .expect("mapped project with default_machine must route to mbp");
     assert_eq!(routed.0, "mbp");
     match routed.1 {
-        Request::Start {
+        Request::Session(crate::api::SessionReq::Start {
             session,
             folder,
             receipt,
             ..
-        } => {
+        }) => {
             assert_eq!(session.project, PathBuf::from("/tmp/remote-repo"));
             assert!(session.worktree);
             assert!(folder.is_none());
@@ -1032,22 +1035,22 @@ fn a_peer_card_yes_is_the_owner_s_after_outside_content() {
     let remote_proj = PathBuf::from("/srv/proj");
     let mut sessions = Sessions::open(dir.as_path()).unwrap();
     for request in [
-        Request::AddMachine {
+        Request::Machine(crate::api::MachineReq::AddMachine {
             alias: "mbp".into(),
             host: "mbp.local".into(),
             user: None,
             port: None,
             replace: false,
-        },
-        Request::MachineSet {
+        }),
+        Request::Machine(crate::api::MachineReq::MachineSet {
             alias: "mbp".into(),
             access: Some(MachineAccess::FullAccess),
             projects: Some(BTreeMap::from([(local_proj.clone(), remote_proj.clone())])),
-        },
-        Request::PermissionAnswers {
+        }),
+        Request::Permission(crate::api::PermissionReq::PermissionAnswers {
             project: local_proj.clone(),
             on: true,
-        },
+        }),
     ] {
         sessions.handle(request).unwrap();
     }
@@ -1061,10 +1064,12 @@ fn a_peer_card_yes_is_the_owner_s_after_outside_content() {
         }))
         .unwrap()
     };
-    let answer = |answer| Request::Answer {
-        item: "d1".into(),
-        answer,
-        confirmed: true,
+    let answer = |answer| {
+        Request::Approval(crate::api::ApprovalReq::Answer {
+            item: "d1".into(),
+            answer,
+            confirmed: true,
+        })
     };
     let caller = Caller {
         id: "lead-1".into(),
@@ -1136,22 +1141,22 @@ fn a_caller_that_read_outside_content_forwards_no_yes_to_a_peer() {
     let remote_proj = PathBuf::from("/srv/proj");
     let mut sessions = Sessions::open(dir.as_path()).unwrap();
     for request in [
-        Request::AddMachine {
+        Request::Machine(crate::api::MachineReq::AddMachine {
             alias: "mbp".into(),
             host: "mbp.local".into(),
             user: None,
             port: None,
             replace: false,
-        },
-        Request::MachineSet {
+        }),
+        Request::Machine(crate::api::MachineReq::MachineSet {
             alias: "mbp".into(),
             access: Some(MachineAccess::FullAccess),
             projects: Some(BTreeMap::from([(local_proj.clone(), remote_proj.clone())])),
-        },
-        Request::PermissionAnswers {
+        }),
+        Request::Permission(crate::api::PermissionReq::PermissionAnswers {
             project: local_proj.clone(),
             on: true,
-        },
+        }),
     ] {
         sessions.handle(request).unwrap();
     }
@@ -1186,22 +1191,24 @@ fn a_caller_that_read_outside_content_forwards_no_yes_to_a_peer() {
             project: remote_proj.clone(),
         },
     );
-    let answer = |answer| Request::Answer {
-        item: "d1".into(),
-        answer,
-        confirmed: true,
+    let answer = |answer| {
+        Request::Approval(crate::api::ApprovalReq::Answer {
+            item: "d1".into(),
+            answer,
+            confirmed: true,
+        })
     };
     let keys = [
-        Request::SendKeys {
+        Request::Chat(crate::api::ChatReq::SendKeys {
             id: "w1".into(),
             keys: vec!["1".into()],
             seen: vec![],
             composer: false,
-        },
-        Request::AgentKeys {
+        }),
+        Request::Session(crate::api::SessionReq::AgentKeys {
             id: "w1".into(),
             keys: vec!["1".into()],
-        },
+        }),
     ];
     let sent = |sessions: &mut Sessions, request: &Request| match sessions.remote_authorize(
         Some(&caller),
@@ -1209,7 +1216,9 @@ fn a_caller_that_read_outside_content_forwards_no_yes_to_a_peer() {
         None,
         request,
     ) {
-        Ok(Request::Forwarded { caller, .. }) => (caller.permission_answers, caller.after_reading),
+        Ok(Request::Machine(crate::api::MachineReq::Forwarded { caller, .. })) => {
+            (caller.permission_answers, caller.after_reading)
+        }
         other => panic!("{other:?}"),
     };
     use crate::team::Source;

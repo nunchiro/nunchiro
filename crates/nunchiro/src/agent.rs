@@ -71,11 +71,11 @@ fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let call_read = |id: String| {
         super::call(
             home,
-            Request::AgentRead {
+            Request::Session(SessionReq::AgentRead {
                 id,
                 source: source.into(),
                 lines,
-            },
+            }),
         )
     };
     let reply = if can_direct_id(name) {
@@ -114,20 +114,20 @@ fn dispatch_prompt(
     if command == "prompt" && can_direct_id(name) {
         return match super::call(
             home,
-            Request::AgentPrompt {
+            Request::Session(SessionReq::AgentPrompt {
                 id: name.into(),
                 text: text.into(),
-            },
+            }),
         ) {
             Ok(reply) => Ok((name.to_string(), reply)),
             Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
                 let id = resolve(home, name)?.id;
                 let reply = super::call(
                     home,
-                    Request::AgentPrompt {
+                    Request::Session(SessionReq::AgentPrompt {
                         id: id.clone(),
                         text: text.into(),
-                    },
+                    }),
                 )?;
                 Ok((id, reply))
             }
@@ -141,15 +141,15 @@ fn dispatch_prompt(
     let submit = command == "prompt" || b.kind != AgentKind::Shell;
     let id = b.id.clone();
     let request = if submit {
-        Request::AgentPrompt {
+        Request::Session(SessionReq::AgentPrompt {
             id: id.clone(),
             text: text.into(),
-        }
+        })
     } else {
-        Request::AgentSend {
+        Request::Session(SessionReq::AgentSend {
             id: id.clone(),
             text: text.into(),
-        }
+        })
     };
     let reply = super::call(home, request)?;
     Ok((id, reply))
@@ -170,7 +170,9 @@ fn first_wait_session(home: &Path, name: &str) -> Result<Session, String> {
 }
 
 fn resolve(home: &Path, name: &str) -> Result<Session, String> {
-    let Reply::Snapshot { mut sessions, .. } = super::call(home, Request::Snapshot)? else {
+    let Reply::Snapshot { mut sessions, .. } =
+        super::call(home, Request::Session(SessionReq::Snapshot))?
+    else {
         return Err("invalid snapshot reply".into());
     };
     if let Some(at) = sessions.iter().position(|s| s.id == name) {
@@ -204,7 +206,10 @@ fn resolve(home: &Path, name: &str) -> Result<Session, String> {
     Err("agent not found in grants".into())
 }
 fn get(home: &Path, id: &str) -> Result<Session, String> {
-    match super::call(home, Request::AgentGet { id: id.into() })? {
+    match super::call(
+        home,
+        Request::Session(SessionReq::AgentGet { id: id.into() }),
+    )? {
         Reply::Agent { session } => Ok(session),
         _ => Err("invalid agent reply".into()),
     }
@@ -525,8 +530,8 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
                     _ => return Err("unknown agent list option".into()),
                 }
             }
-            let Reply::Snapshot { sessions, .. } = super::call(home, Request::AgentList { mine })?
-            else {
+            let req = SessionReq::AgentList { mine }.into();
+            let Reply::Snapshot { sessions, .. } = super::call(home, req)? else {
                 return Err("invalid list reply".into());
             };
             if json {
@@ -546,10 +551,10 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             let session = resolve(home, name)?;
             let reply = super::call(
                 home,
-                Request::AgentKeys {
+                Request::Session(SessionReq::AgentKeys {
                     id: session.id,
                     keys: keys.iter().map(|k| (*k).into()).collect(),
-                },
+                }),
             )?;
             println!(
                 "{}",
@@ -708,16 +713,16 @@ fn cancel_agent(home: &Path, name: &str, send: &str) -> Result<(), String> {
     let session = resolve(home, name)?;
     super::call(
         home,
-        Request::CancelSend {
+        Request::Chat(ChatReq::CancelSend {
             id: session.id,
             send: send.into(),
-        },
+        }),
     )?;
     Ok(())
 }
 
 fn close_agent(home: &Path, name: &str) -> Result<(), String> {
-    let call_close = |id: String| super::call(home, Request::Close { id });
+    let call_close = |id: String| super::call(home, Request::Session(SessionReq::Close { id }));
     if can_direct_id(name) {
         match call_close(name.into()) {
             Err(e) if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::SessionNotFound) => {
@@ -842,9 +847,9 @@ fn inject_start_flags(
     keep_open: bool,
 ) -> Option<std::path::PathBuf> {
     let start = match req {
-        Request::Start { session, .. } => session,
-        Request::StartAnyway { start } => match start.as_mut() {
-            Request::Start { session, .. } => session,
+        Request::Session(SessionReq::Start { session, .. }) => session,
+        Request::Session(SessionReq::StartAnyway { start }) => match start.as_mut() {
+            Request::Session(SessionReq::Start { session, .. }) => session,
             _ => return None,
         },
         _ => return None,
@@ -902,11 +907,11 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
         || !clean_needs.is_empty()
         || std::env::var_os("NUNCHIRO_TOKEN").is_none()
     {
-        Request::PlaceStart {
+        Request::Machine(MachineReq::PlaceStart {
             machine: target_machine,
             needs: clean_needs,
             start: Box::new(req),
-        }
+        })
     } else {
         req
     };
@@ -923,10 +928,10 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
         if let Some(text) = m2.prompt {
             super::call_local(
                 home,
-                Request::AgentPrompt {
+                Request::Session(SessionReq::AgentPrompt {
                     id: session.id.clone(),
                     text,
-                },
+                }),
             )?;
         }
     }
@@ -963,11 +968,11 @@ fn failover_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> 
     let call_failover = |id: String| {
         super::call(
             home,
-            Request::AgentFailover {
+            Request::Session(SessionReq::AgentFailover {
                 id,
                 account: account.clone(),
                 model: model.clone(),
-            },
+            }),
         )
     };
     let reply = if can_direct_id(name) {

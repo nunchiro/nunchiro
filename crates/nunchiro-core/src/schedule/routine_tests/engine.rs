@@ -23,7 +23,7 @@ fn item(source: InputSource, id: &str, payload: serde_json::Value) -> KeyedItem 
 
 fn no_sessions(registry: &Mutex<Sessions>) -> bool {
     matches!(
-        registry.lock().unwrap().handle(Request::List).unwrap(),
+        registry.lock().unwrap().handle(Request::Session(crate::api::SessionReq::List)).unwrap(),
         Reply::Snapshot { sessions, .. } if sessions.is_empty()
     )
 }

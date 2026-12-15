@@ -82,7 +82,7 @@ impl Core {
     fn poll_legacy(&self) {
         for _ in 0..20 {
             assert!(matches!(
-                self.request(Request::Snapshot),
+                self.request(Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             ));
         }

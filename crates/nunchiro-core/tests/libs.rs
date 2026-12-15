@@ -1418,7 +1418,7 @@ impl Core {
     fn session_token(&self) -> String {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1437,7 +1437,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -1446,10 +1446,10 @@ impl Core {
         loop {
             let Reply::Output { data, .. } = call(
                 &self.home,
-                Request::Read {
+                Request::Session(nunchiro_core::api::SessionReq::Read {
                     id: session.id.clone(),
                     after: 0,
-                },
+                }),
             )
             .unwrap() else {
                 panic!()

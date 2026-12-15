@@ -801,10 +801,10 @@ fn a_renamed_teammates_open_seat_takes_the_new_name() {
     let (other, other_seat) = add("Other");
     reg.lock()
         .unwrap()
-        .handle(Request::Label {
+        .handle(Request::Session(crate::api::SessionReq::Label {
             id: other_seat.clone(),
             label: "my own tab name".into(),
-        })
+        }))
         .unwrap();
     rename(&chief, "Jarvis");
     rename(&other, "Friday");
@@ -951,13 +951,15 @@ fn an_acp_seat_opens_at_its_levels_model_and_thinking_level() {
 
     // The picker's switch: a thinking level the agent listed is set, any other keeps the refusal.
     let switch = |effort: &str| {
-        reg.lock().unwrap().handle(Request::SwitchModel {
-            id: seat.id.clone(),
-            model: None,
-            effort: Some(effort.into()),
-            fast: None,
-            ultracode: None,
-        })
+        reg.lock()
+            .unwrap()
+            .handle(Request::Session(crate::api::SessionReq::SwitchModel {
+                id: seat.id.clone(),
+                model: None,
+                effort: Some(effort.into()),
+                fast: None,
+                ultracode: None,
+            }))
     };
     assert_eq!(
         switch("ultra").unwrap_err(),
@@ -1431,7 +1433,10 @@ fn a_stuck_lead_is_left_open_until_the_owner_closes_it() {
             // Other ops run during the wait, and a second press is refused.
             for _ in 0..5 {
                 let at = std::time::Instant::now();
-                reg.lock().unwrap().handle(Request::List).unwrap();
+                reg.lock()
+                    .unwrap()
+                    .handle(Request::Session(crate::api::SessionReq::List))
+                    .unwrap();
                 assert!(
                     at.elapsed() < std::time::Duration::from_millis(500),
                     "the wait held the core"

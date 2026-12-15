@@ -3,11 +3,11 @@ use super::*;
 
 /// Each call from its own subagent, so they run side by side (one agent's next call ends its last one).
 fn mac(f: &mut Flood, event: &str, call: &str, command: &str) -> Response {
-    f.core.handle(Request::Hook {
+    f.core.handle(Request::Session(crate::api::SessionReq::Hook {
         id: f.id.clone(),
         event: event.into(),
         payload: serde_json::json!({"tool_use_id": call, "agent_id": call, "tool_input": {"command": command}}),
-    })
+    }))
 }
 fn decision(reply: Response) -> serde_json::Value {
     match reply {
@@ -64,7 +64,7 @@ fn an_agent_cannot_run_now() {
         id: f.id.clone(),
         project: f.core.entries[&f.id].meta.project.clone(),
     };
-    let now = Request::MacRunNow { id: f.id.clone() };
+    let now = Request::Session(crate::api::SessionReq::MacRunNow { id: f.id.clone() });
     assert_eq!(
         f.core.check_agent(&caller, &now).unwrap_err(),
         "operation not granted"

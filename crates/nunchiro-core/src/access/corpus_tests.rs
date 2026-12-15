@@ -27,12 +27,12 @@ pub(super) fn sample_start(kind: AgentKind) -> StartSession {
 }
 
 pub(super) fn sample_start_req(kind: AgentKind) -> Request {
-    Request::Start {
+    Request::Session(crate::api::SessionReq::Start {
         session: sample_start(kind),
         folder: None,
         env: BTreeMap::new(),
         receipt: None,
-    }
+    })
 }
 
 pub(super) fn sample_acp_entry() -> crate::acp::config::Entry {
@@ -228,98 +228,107 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ("AcpAgents", Request::AcpAgents),
         (
             "AddMachine",
-            Request::AddMachine {
+            Request::Machine(crate::api::MachineReq::AddMachine {
                 alias: "peer".into(),
                 host: "peer.local".into(),
                 user: None,
                 port: None,
                 replace: false,
-            },
+            }),
         ),
         (
             "Admit",
-            Request::Admit {
+            Request::Machine(crate::api::MachineReq::Admit {
                 cap: Some(4),
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
         ),
         (
             "AgentCommandCheck",
-            Request::AgentCommandCheck {
+            Request::Approval(crate::api::ApprovalReq::AgentCommandCheck {
                 agent: AgentKind::Claude,
                 path: "/usr/bin/true".into(),
                 args: vec![],
                 env: vec![],
-            },
+            }),
         ),
         (
             "AgentCommandGrant",
-            Request::AgentCommandGrant {
+            Request::Approval(crate::api::ApprovalReq::AgentCommandGrant {
                 agent: AgentKind::Claude,
                 hash: "deadbeef".into(),
-            },
+            }),
         ),
         (
             "AgentCommandReset",
-            Request::AgentCommandReset {
+            Request::Approval(crate::api::ApprovalReq::AgentCommandReset {
                 agent: AgentKind::Claude,
                 draft_only: false,
-            },
+            }),
         ),
         (
             "AgentCommandStatus",
-            Request::AgentCommandStatus {
+            Request::Approval(crate::api::ApprovalReq::AgentCommandStatus {
                 agent: AgentKind::Claude,
-            },
+            }),
         ),
         (
             "AgentFailover",
-            Request::AgentFailover {
+            Request::Session(crate::api::SessionReq::AgentFailover {
                 id: "s1".into(),
                 account: None,
                 model: None,
-            },
+            }),
         ),
-        ("AgentGet", Request::AgentGet { id: "s1".into() }),
+        (
+            "AgentGet",
+            Request::Session(crate::api::SessionReq::AgentGet { id: "s1".into() }),
+        ),
         (
             "AgentKeys",
-            Request::AgentKeys {
+            Request::Session(crate::api::SessionReq::AgentKeys {
                 id: "s1".into(),
                 keys: vec!["enter".into()],
-            },
+            }),
         ),
-        ("AgentList", Request::AgentList { mine: false }),
+        (
+            "AgentList",
+            Request::Session(crate::api::SessionReq::AgentList { mine: false }),
+        ),
         ("AgentModels", Request::AgentModels),
-        ("AgentPermissionGet", Request::AgentPermissionGet),
+        (
+            "AgentPermissionGet",
+            Request::Permission(crate::api::PermissionReq::AgentPermissionGet),
+        ),
         (
             "AgentPermissionSet",
-            Request::AgentPermissionSet {
+            Request::Permission(crate::api::PermissionReq::AgentPermissionSet {
                 agent: AgentKind::Claude,
                 choice: PermissionChoice::Ask,
                 acp_agent: None,
-            },
+            }),
         ),
         (
             "AgentPrompt",
-            Request::AgentPrompt {
+            Request::Session(crate::api::SessionReq::AgentPrompt {
                 id: "s1".into(),
                 text: "hello".into(),
-            },
+            }),
         ),
         (
             "AgentRead",
-            Request::AgentRead {
+            Request::Session(crate::api::SessionReq::AgentRead {
                 id: "s1".into(),
                 source: "screen".into(),
                 lines: 20,
-            },
+            }),
         ),
         (
             "AgentSend",
-            Request::AgentSend {
+            Request::Session(crate::api::SessionReq::AgentSend {
                 id: "s1".into(),
                 text: "hello".into(),
-            },
+            }),
         ),
         (
             "AgentUpdateCancel",
@@ -336,23 +345,23 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ("AgentUpdateState", Request::AgentUpdateState),
         (
             "Answer",
-            Request::Answer {
+            Request::Approval(crate::api::ApprovalReq::Answer {
                 item: "item-1".into(),
                 answer: crate::queue::Answer::Deny,
                 confirmed: false,
-            },
+            }),
         ),
         (
             "ApprovalGrant",
-            Request::ApprovalGrant {
+            Request::Approval(crate::api::ApprovalReq::ApprovalGrant {
                 name: "w1".into(),
                 level: crate::approval::Level::Read,
                 hash: "deadbeef".into(),
-            },
+            }),
         ),
         (
             "ApprovalStatus",
-            Request::ApprovalStatus { name: "w1".into() },
+            Request::Approval(crate::api::ApprovalReq::ApprovalStatus { name: "w1".into() }),
         ),
         (
             "BoardAdd",
@@ -536,22 +545,31 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ("BotTemplates", Request::BotTemplates),
         (
             "CancelSend",
-            Request::CancelSend {
+            Request::Chat(crate::api::ChatReq::CancelSend {
                 id: "s1".into(),
                 send: "send-1".into(),
-            },
+            }),
         ),
         (
             "ChatPage",
-            Request::ChatPage {
+            Request::Chat(crate::api::ChatReq::ChatPage {
                 id: "s1".into(),
                 before: None,
                 after: None,
-            },
+            }),
         ),
-        ("Close", Request::Close { id: "s1".into() }),
-        ("CloseIdle", Request::CloseIdle { id: "s1".into() }),
-        ("CloseUndo", Request::CloseUndo { id: "s1".into() }),
+        (
+            "Close",
+            Request::Session(crate::api::SessionReq::Close { id: "s1".into() }),
+        ),
+        (
+            "CloseIdle",
+            Request::Session(crate::api::SessionReq::CloseIdle { id: "s1".into() }),
+        ),
+        (
+            "CloseUndo",
+            Request::Session(crate::api::SessionReq::CloseUndo { id: "s1".into() }),
+        ),
         ("CodexResetLog", Request::CodexResetLog),
         (
             "CodexResetRead",
@@ -574,49 +592,49 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "DiffFile",
-            Request::DiffFile {
+            Request::Chat(crate::api::ChatReq::DiffFile {
                 session: "s1".into(),
                 path: "README.md".into(),
                 scope: crate::diff::Scope::default(),
-            },
+            }),
         ),
         (
             "DiffList",
-            Request::DiffList {
+            Request::Chat(crate::api::ChatReq::DiffList {
                 session: "s1".into(),
                 scope: crate::diff::Scope::default(),
                 git: false,
                 fresh: false,
-            },
+            }),
         ),
         (
             "Direct",
-            Request::Direct {
+            Request::Chat(crate::api::ChatReq::Direct {
                 id: "s1".into(),
                 on: true,
-            },
+            }),
         ),
         (
             "DraftPutBack",
-            Request::DraftPutBack {
+            Request::Chat(crate::api::ChatReq::DraftPutBack {
                 id: "s1".into(),
                 words: "hi".into(),
-            },
+            }),
         ),
         (
             "DraftTaken",
-            Request::DraftTaken {
+            Request::Chat(crate::api::ChatReq::DraftTaken {
                 id: "s1".into(),
                 at: 1,
-            },
+            }),
         ),
         ("EditorApps", Request::EditorApps),
         (
             "Events",
-            Request::Events {
+            Request::Session(crate::api::SessionReq::Events {
                 project: None,
                 since: None,
-            },
+            }),
         ),
         ("Exit", Request::Exit),
         ("ExitBlockers", Request::ExitBlockers { holder_floor: 1 }),
@@ -704,37 +722,37 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ("FirstRun", Request::FirstRun),
         (
             "FolderOffer",
-            Request::FolderOffer {
+            Request::Session(crate::api::SessionReq::FolderOffer {
                 id: "s1".into(),
                 text: "check /tmp".into(),
-            },
+            }),
         ),
         (
             "FolderProbe",
-            Request::FolderProbe {
+            Request::Machine(crate::api::MachineReq::FolderProbe {
                 repos: vec!["github.com/org/repo".into()],
                 hints: vec![],
-            },
+            }),
         ),
         (
             "FolderRemove",
-            Request::FolderRemove {
+            Request::Session(crate::api::SessionReq::FolderRemove {
                 id: "s1".into(),
                 folder: proj.clone(),
-            },
+            }),
         ),
         (
             "ForgetMachine",
-            Request::ForgetMachine {
+            Request::Machine(crate::api::MachineReq::ForgetMachine {
                 alias: "peer".into(),
-            },
+            }),
         ),
         (
             "Forwarded",
-            Request::Forwarded {
+            Request::Machine(crate::api::MachineReq::Forwarded {
                 caller: sample_remote_caller(),
-                request: Box::new(Request::List),
-            },
+                request: Box::new(Request::Session(crate::api::SessionReq::List)),
+            }),
         ),
         (
             "GitCommit",
@@ -761,47 +779,47 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "HandoffPreview",
-            Request::HandoffPreview {
+            Request::Chat(crate::api::ChatReq::HandoffPreview {
                 id: "s1".into(),
                 through: None,
                 last_five: false,
-            },
+            }),
         ),
         (
             "HandoffSend",
-            Request::HandoffSend {
+            Request::Chat(crate::api::ChatReq::HandoffSend {
                 from: "s1".into(),
                 to: AgentKind::Claude,
                 text: "continue".into(),
                 acp_agent: None,
-            },
+            }),
         ),
-        ("Health", Request::Health),
+        ("Health", Request::Machine(crate::api::MachineReq::Health)),
         (
             "Hook",
-            Request::Hook {
+            Request::Session(crate::api::SessionReq::Hook {
                 id: "s1".into(),
                 event: "Stop".into(),
                 payload: serde_json::json!({}),
-            },
+            }),
         ),
         (
             "ImagePut",
-            Request::ImagePut {
+            Request::Chat(crate::api::ChatReq::ImagePut {
                 session: "s1".into(),
                 upload: "u1".into(),
                 offset: 0,
                 chunk_b64: String::new(),
                 last: true,
                 sha256: "0".repeat(64),
-            },
+            }),
         ),
         (
             "Label",
-            Request::Label {
+            Request::Session(crate::api::SessionReq::Label {
                 id: "s1".into(),
                 label: "work".into(),
-            },
+            }),
         ),
         ("Layout", Request::Layout { args: vec![] }),
         (
@@ -819,86 +837,107 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "LimitResume",
-            Request::LimitResume {
+            Request::Session(crate::api::SessionReq::LimitResume {
                 id: "s1".into(),
                 on: true,
-            },
+            }),
         ),
-        ("Links", Request::Links),
-        ("List", Request::List),
-        ("MacRunNow", Request::MacRunNow { id: "s1".into() }),
-        ("MachineAliases", Request::MachineAliases),
-        ("MachineDetails", Request::MachineDetails { alias: None }),
-        ("MachineList", Request::MachineList),
+        ("Links", Request::Machine(crate::api::MachineReq::Links)),
+        ("List", Request::Session(crate::api::SessionReq::List)),
+        (
+            "MacRunNow",
+            Request::Session(crate::api::SessionReq::MacRunNow { id: "s1".into() }),
+        ),
+        (
+            "MachineAliases",
+            Request::Machine(crate::api::MachineReq::MachineAliases),
+        ),
+        (
+            "MachineDetails",
+            Request::Machine(crate::api::MachineReq::MachineDetails { alias: None }),
+        ),
+        (
+            "MachineList",
+            Request::Machine(crate::api::MachineReq::MachineList),
+        ),
         (
             "MachineMetaSet",
-            Request::MachineMetaSet {
+            Request::Machine(crate::api::MachineReq::MachineMetaSet {
                 target: crate::machines::meta::MetaTarget::ThisMac,
                 role_note: None,
                 max_workers: None,
                 display_name: None,
-            },
+            }),
         ),
         (
             "MachinePolicy",
-            Request::MachinePolicy {
+            Request::Machine(crate::api::MachineReq::MachinePolicy {
                 action: crate::machines::policy::Action::Unlink {
                     from: None,
                     to: "peer".into(),
                 },
-            },
+            }),
         ),
         (
             "MachineProbe",
-            Request::MachineProbe {
+            Request::Machine(crate::api::MachineReq::MachineProbe {
                 host: "peer.local".into(),
                 user: None,
                 port: None,
-            },
+            }),
         ),
         (
             "MachineSet",
-            Request::MachineSet {
+            Request::Machine(crate::api::MachineReq::MachineSet {
                 alias: "peer".into(),
                 access: None,
                 projects: None,
-            },
+            }),
         ),
         (
             "MachineSettings",
-            Request::MachineSettings {
+            Request::Machine(crate::api::MachineReq::MachineSettings {
                 machine: "peer".into(),
                 inner: Box::new(Request::AccountList),
-            },
+            }),
         ),
-        ("MachineShare", Request::MachineShare),
+        (
+            "MachineShare",
+            Request::Machine(crate::api::MachineReq::MachineShare),
+        ),
         (
             "MachineStart",
-            Request::MachineStart {
+            Request::Machine(crate::api::MachineReq::MachineStart {
                 access: crate::machines::MachineAccess::ApprovalRequired,
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
         ),
         (
             "MachineStatus",
-            Request::MachineStatus {
+            Request::Machine(crate::api::MachineReq::MachineStatus {
                 label: None,
                 retry: false,
-            },
+            }),
         ),
         (
             "MachineTrust",
-            Request::MachineTrust {
+            Request::Machine(crate::api::MachineReq::MachineTrust {
                 alias: "peer".into(),
                 link: "ssh://peer".into(),
-            },
+            }),
         ),
         (
             "MemoryWaitCancel",
-            Request::MemoryWaitCancel { id: "w1".into() },
+            Request::Session(crate::api::SessionReq::MemoryWaitCancel { id: "w1".into() }),
         ),
-        ("MemoryWaitGo", Request::MemoryWaitGo { id: "w1".into() }),
-        ("MemoryWaitList", Request::MemoryWaitList),
+        (
+            "MemoryWaitGo",
+            Request::Session(crate::api::SessionReq::MemoryWaitGo { id: "w1".into() }),
+        ),
+        (
+            "MemoryWaitList",
+            Request::Session(crate::api::SessionReq::MemoryWaitList),
+        ),
         (
             "Note",
             Request::Note {
@@ -920,29 +959,29 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "OutboxSpend",
-            Request::OutboxSpend {
+            Request::Approval(crate::api::ApprovalReq::OutboxSpend {
                 tool: "gmail_send".into(),
                 args_hash: "deadbeef".into(),
-            },
+            }),
         ),
         (
             "OutboxStage",
-            Request::OutboxStage {
+            Request::Approval(crate::api::ApprovalReq::OutboxStage {
                 tool: "gmail_send".into(),
                 args: serde_json::json!({}),
                 source: None,
-            },
+            }),
         ),
         (
             "PermissionAnswers",
-            Request::PermissionAnswers {
+            Request::Permission(crate::api::PermissionReq::PermissionAnswers {
                 project: proj.clone(),
                 on: false,
-            },
+            }),
         ),
         (
             "PlaceExplain",
-            Request::PlaceExplain {
+            Request::Machine(crate::api::MachineReq::PlaceExplain {
                 project: proj.clone(),
                 machine: None,
                 needs: vec![],
@@ -950,15 +989,15 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 kind: None,
                 continues: None,
                 class: None,
-            },
+            }),
         ),
         (
             "PlaceStart",
-            Request::PlaceStart {
+            Request::Machine(crate::api::MachineReq::PlaceStart {
                 machine: Some("local".into()),
                 needs: vec![],
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
         ),
         (
             "Plugin",
@@ -1084,7 +1123,10 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 to: "/tmp/b".into(),
             },
         ),
-        ("QueueConnect", Request::QueueConnect),
+        (
+            "QueueConnect",
+            Request::Approval(crate::api::ApprovalReq::QueueConnect),
+        ),
         (
             "QuitSettings",
             Request::QuitSettings {
@@ -1093,10 +1135,10 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "Read",
-            Request::Read {
+            Request::Session(crate::api::SessionReq::Read {
                 id: "s1".into(),
                 after: 0,
-            },
+            }),
         ),
         (
             "ReceiptUndo",
@@ -1106,19 +1148,22 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "Remote",
-            Request::Remote {
+            Request::Machine(crate::api::MachineReq::Remote {
                 machine: "peer".into(),
-                request: Box::new(Request::List),
-            },
+                request: Box::new(Request::Session(crate::api::SessionReq::List)),
+            }),
         ),
-        ("RemoteService", Request::RemoteService { restart: false }),
+        (
+            "RemoteService",
+            Request::Machine(crate::api::MachineReq::RemoteService { restart: false }),
+        ),
         (
             "Resize",
-            Request::Resize {
+            Request::Session(crate::api::SessionReq::Resize {
                 id: "s1".into(),
                 cols: 80,
                 rows: 24,
-            },
+            }),
         ),
         (
             "Role",
@@ -1236,80 +1281,83 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "SendAttach",
-            Request::SendAttach {
+            Request::Chat(crate::api::ChatReq::SendAttach {
                 id: "s1".into(),
                 send: "send-1".into(),
-            },
+            }),
         ),
         (
             "SendDetach",
-            Request::SendDetach {
+            Request::Chat(crate::api::ChatReq::SendDetach {
                 id: "s1".into(),
                 send: "send-1".into(),
-            },
+            }),
         ),
         (
             "SendKeys",
-            Request::SendKeys {
+            Request::Chat(crate::api::ChatReq::SendKeys {
                 id: "s1".into(),
                 keys: vec!["enter".into()],
                 seen: vec![],
                 composer: false,
-            },
+            }),
         ),
         (
             "SendLater",
-            Request::SendLater {
+            Request::Chat(crate::api::ChatReq::SendLater {
                 id: "s1".into(),
                 send: "send-1".into(),
-            },
+            }),
         ),
         (
             "SendNow",
-            Request::SendNow {
+            Request::Chat(crate::api::ChatReq::SendNow {
                 id: "s1".into(),
                 send: "send-1".into(),
-            },
+            }),
         ),
         (
             "SendText",
-            Request::SendText {
+            Request::Chat(crate::api::ChatReq::SendText {
                 id: "s1".into(),
                 text: "hello".into(),
                 seen: vec![],
                 composer: false,
                 unheard: false,
-            },
+            }),
         ),
         (
             "SessionContext",
-            Request::SessionContext {
+            Request::Chat(crate::api::ChatReq::SessionContext {
                 id: "s1".into(),
                 refresh: false,
-            },
+            }),
         ),
         (
             "SessionTidy",
-            Request::SessionTidy {
+            Request::Session(crate::api::SessionReq::SessionTidy {
                 id: "s1".into(),
                 why: "done".into(),
-            },
+            }),
         ),
         (
             "SetMode",
-            Request::SetMode {
+            Request::Permission(crate::api::PermissionReq::SetMode {
                 id: "s1".into(),
                 mode: "manual".into(),
-            },
+            }),
         ),
         (
             "SetupGrant",
-            Request::SetupGrant {
+            Request::Approval(crate::api::ApprovalReq::SetupGrant {
                 path: proj.clone(),
                 hash: "deadbeef".into(),
-            },
+            }),
         ),
-        ("SetupStatus", Request::SetupStatus { path: proj.clone() }),
+        (
+            "SetupStatus",
+            Request::Approval(crate::api::ApprovalReq::SetupStatus { path: proj.clone() }),
+        ),
         (
             "SkillPropose",
             Request::SkillPropose {
@@ -1324,47 +1372,53 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 name: "demo".into(),
             },
         ),
-        ("Snapshot", Request::Snapshot),
+        (
+            "Snapshot",
+            Request::Session(crate::api::SessionReq::Snapshot),
+        ),
         ("Start", sample_start_req(AgentKind::Claude)),
         (
             "StartAnyway",
-            Request::StartAnyway {
+            Request::Session(crate::api::SessionReq::StartAnyway {
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
         ),
         (
             "StartOrWait",
-            Request::StartOrWait {
+            Request::Session(crate::api::SessionReq::StartOrWait {
                 start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
         ),
         (
             "SteerNow",
-            Request::SteerNow {
+            Request::Chat(crate::api::ChatReq::SteerNow {
                 id: "s1".into(),
                 text: "steer".into(),
                 seen: vec![],
-            },
+            }),
         ),
         ("Stop", Request::Stop),
         (
             "Subagents",
-            Request::Subagents {
+            Request::Chat(crate::api::ChatReq::Subagents {
                 id: "s1".into(),
                 open: None,
-            },
+            }),
         ),
         (
             "SwitchModel",
-            Request::SwitchModel {
+            Request::Session(crate::api::SessionReq::SwitchModel {
                 id: "s1".into(),
                 model: None,
                 effort: None,
                 fast: None,
                 ultracode: None,
-            },
+            }),
         ),
-        ("TakeBack", Request::TakeBack { id: "s1".into() }),
+        (
+            "TakeBack",
+            Request::Chat(crate::api::ChatReq::TakeBack { id: "s1".into() }),
+        ),
         (
             "Task",
             Request::Task {
@@ -1397,14 +1451,17 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "TokenCreate",
-            Request::TokenCreate {
+            Request::Token(crate::api::TokenReq::TokenCreate {
                 scope: crate::tokens::Scope::Read,
                 project: None,
                 expires_in_ms: None,
-            },
+            }),
         ),
-        ("TokenList", Request::TokenList),
-        ("TokenRevoke", Request::TokenRevoke { id: "tok-1".into() }),
+        ("TokenList", Request::Token(crate::api::TokenReq::TokenList)),
+        (
+            "TokenRevoke",
+            Request::Token(crate::api::TokenReq::TokenRevoke { id: "tok-1".into() }),
+        ),
         (
             "TreeEdit",
             Request::TreeEdit {
@@ -1431,7 +1488,10 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 task: "run".into(),
             },
         ),
-        ("Typing", Request::Typing { id: "s1".into() }),
+        (
+            "Typing",
+            Request::Chat(crate::api::ChatReq::Typing { id: "s1".into() }),
+        ),
         (
             "UsageDetail",
             Request::UsageDetail {
@@ -1477,11 +1537,11 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "WindowAnswer",
-            Request::WindowAnswer {
+            Request::Approval(crate::api::ApprovalReq::WindowAnswer {
                 item: "item-1".into(),
                 answer: crate::queue::Answer::AllowOnce,
                 confirmed: true,
-            },
+            }),
         ),
         ("WindowAuth", Request::WindowAuth),
         (
@@ -1505,7 +1565,10 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
 pub(super) fn dynamic_corpus() -> Vec<(&'static str, Request)> {
     let proj = PathBuf::from("/tmp/nunchiro-corpus-project");
     vec![
-        ("AgentList[mine=true]", Request::AgentList { mine: true }),
+        (
+            "AgentList[mine=true]",
+            Request::Session(crate::api::SessionReq::AgentList { mine: true }),
+        ),
         (
             "BotExport[with_memory=true]",
             Request::BotExport {
@@ -1616,38 +1679,38 @@ pub(super) fn dynamic_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "Forwarded[Start]",
-            Request::Forwarded {
+            Request::Machine(crate::api::MachineReq::Forwarded {
                 caller: sample_remote_caller(),
                 request: Box::new(sample_start_req(AgentKind::Claude)),
-            },
+            }),
         ),
         (
             "Forwarded[TokenCreate]",
-            Request::Forwarded {
+            Request::Machine(crate::api::MachineReq::Forwarded {
                 caller: sample_remote_caller(),
-                request: Box::new(Request::TokenCreate {
+                request: Box::new(Request::Token(crate::api::TokenReq::TokenCreate {
                     scope: crate::tokens::Scope::Read,
                     project: None,
                     expires_in_ms: None,
-                }),
-            },
+                })),
+            }),
         ),
         (
             "MachinePolicy[Propose]",
-            Request::MachinePolicy {
+            Request::Machine(crate::api::MachineReq::MachinePolicy {
                 action: crate::machines::policy::Action::Propose {
                     target: crate::machines::meta::MetaTarget::ThisMac,
                     patch: crate::machines::policy::PolicyPatch::default(),
                     reason: "load".into(),
                 },
-            },
+            }),
         ),
         (
             "PermissionAnswers[on=true]",
-            Request::PermissionAnswers {
+            Request::Permission(crate::api::PermissionReq::PermissionAnswers {
                 project: proj.clone(),
                 on: true,
-            },
+            }),
         ),
         (
             "QuitSettings[asks_leads_any]",
@@ -1673,30 +1736,30 @@ pub(super) fn dynamic_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "SendText[lone_esc]",
-            Request::SendText {
+            Request::Chat(crate::api::ChatReq::SendText {
                 id: "s1".into(),
                 text: "\x1b".into(),
                 seen: vec![],
                 composer: false,
                 unheard: false,
-            },
+            }),
         ),
         (
             "SendText[shift_tab_esc]",
-            Request::SendText {
+            Request::Chat(crate::api::ChatReq::SendText {
                 id: "s1".into(),
                 text: "\x1b[Z".into(),
                 seen: vec![],
                 composer: false,
                 unheard: false,
-            },
+            }),
         ),
         (
             "SessionContext[refresh=true]",
-            Request::SessionContext {
+            Request::Chat(crate::api::ChatReq::SessionContext {
                 id: "s1".into(),
                 refresh: true,
-            },
+            }),
         ),
         (
             "Worktree[branches]",

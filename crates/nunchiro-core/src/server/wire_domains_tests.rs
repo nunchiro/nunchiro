@@ -305,13 +305,13 @@ fn hands_helper_peer_refused_with_hands_denied_across_all_socket_domains_while_h
             &quitting,
             token,
             token,
-            Request::SendText {
+            Request::Chat(crate::api::ChatReq::SendText {
                 id: "s1".into(),
                 text: "rm -rf /".into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         )
         .unwrap_err();
         assert!(err.contains("hands_denied"), "legacy SendText: {err}");
@@ -471,8 +471,12 @@ fn remote_flagged_session_caller_is_refused_on_page_list_get_and_put() {
 
     {
         let mut reg = sessions.lock().unwrap();
-        let _ = reg.handle(Request::Close { id: remote_id });
-        let _ = reg.handle(Request::Close { id: local_id });
+        let _ = reg.handle(Request::Session(crate::api::SessionReq::Close {
+            id: remote_id,
+        }));
+        let _ = reg.handle(Request::Session(crate::api::SessionReq::Close {
+            id: local_id,
+        }));
     }
     let _ = std::fs::remove_dir_all(&home);
 }

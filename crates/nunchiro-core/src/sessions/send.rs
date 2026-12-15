@@ -1013,3 +1013,36 @@ pub(super) fn suggestion_cleared(screen: &str, at: usize) -> String {
         _ => screen.into(),
     }
 }
+
+pub(super) fn handle_chat_knock(sessions: &mut Sessions, chat: ChatReq) -> Response {
+    match chat {
+        ChatReq::Typing { id } => {
+            sessions.entry(&id)?;
+            sessions.typing(&id);
+            Ok(Reply::Ack)
+        }
+        ChatReq::SendNow { id, send } => sessions.knock_choice(&id, &send, Knock::Now),
+        ChatReq::SendLater { id, send } => sessions.knock_choice(&id, &send, Knock::Later),
+        ChatReq::SendAttach { id, send } => sessions.knock_choice(&id, &send, Knock::Attach),
+        ChatReq::SendDetach { id, send } => sessions.knock_choice(&id, &send, Knock::Detach),
+        ChatReq::Direct { id, on } => {
+            sessions.entry(&id)?;
+            if on {
+                sessions
+                    .direct_until
+                    .insert(id, std::time::Instant::now() + DIRECT_QUIET);
+            } else if sessions.direct_until.remove(&id).is_some() {
+                sessions.home_ask.insert(id); // what he left in the box comes home once he stops
+            }
+            Ok(Reply::Ack)
+        }
+        ChatReq::DraftTaken { id, at } => sessions.draft_taken(&id, at),
+        ChatReq::DraftPutBack { id, words } => sessions.draft_put_back(&id, words),
+        ChatReq::TakeBack { id } => sessions.take_back(&id),
+        ChatReq::DiffList { .. } | ChatReq::DiffFile { .. } => {
+            Err("diff requests run outside the registry lock".into())
+        }
+        ChatReq::ImagePut { .. } => Err("image uploads run outside the registry lock".into()),
+        _ => unreachable!("earlier ChatReq arms handled in Sessions::handle"),
+    }
+}

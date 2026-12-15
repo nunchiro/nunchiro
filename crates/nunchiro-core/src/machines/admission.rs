@@ -1,7 +1,7 @@
 //! SET-2: destination atomic worker admission, 90 s reservation lease, off-lock RAII SlotGuard, and target resolution.
 use super::{MachineAccess, meta};
 use crate::{
-    api::{AgentKind, RefusalCode, Request, Session, StartSession},
+    api::{AgentKind, MachineReq, RefusalCode, Request, Session, SessionReq, StartSession},
     grants::Caller,
     sessions::Sessions,
 };
@@ -188,7 +188,7 @@ pub(crate) fn unwrap_admit(
     request: Request,
     owner: bool,
 ) -> Result<(Request, Option<u32>, bool), String> {
-    let Request::Admit { cap, start } = request else {
+    let Request::Machine(MachineReq::Admit { cap, start }) = request else {
         return Ok((request, None, false));
     };
     if !owner {
@@ -202,16 +202,20 @@ pub(crate) fn unwrap_admit(
     }
     let valid_inner = matches!(
         *start,
-        Request::Start { .. }
-            | Request::StartAnyway { .. }
-            | Request::MachineStart { .. }
-            | Request::Forwarded { .. }
+        Request::Session(SessionReq::Start { .. })
+            | Request::Session(SessionReq::StartAnyway { .. })
+            | Request::Machine(MachineReq::MachineStart { .. })
+            | Request::Machine(MachineReq::Forwarded { .. })
     );
     if !valid_inner {
         return Err("admit carries a start request only".into());
     }
-    if let Request::Forwarded { request: inner, .. } = &*start
-        && !matches!(**inner, Request::Start { .. } | Request::StartAnyway { .. })
+    if let Request::Machine(MachineReq::Forwarded { request: inner, .. }) = &*start
+        && !matches!(
+            **inner,
+            Request::Session(SessionReq::Start { .. })
+                | Request::Session(SessionReq::StartAnyway { .. })
+        )
     {
         return Err("admit carries a start request only".into());
     }
@@ -266,16 +270,20 @@ pub(crate) fn unwrap_explicit_local(
     home: &Path,
     request: Request,
 ) -> Result<(Request, bool), String> {
-    let Request::Remote { machine, request } = request else {
+    let Request::Machine(MachineReq::Remote { machine, request }) = request else {
         return Ok((request, false));
     };
     if !super::place::is_local_word(&machine)
         || !matches!(
             *request,
-            Request::Start { .. } | Request::StartAnyway { .. }
+            Request::Session(SessionReq::Start { .. })
+                | Request::Session(SessionReq::StartAnyway { .. })
         )
     {
-        return Ok((Request::Remote { machine, request }, false));
+        return Ok((
+            Request::Machine(MachineReq::Remote { machine, request }),
+            false,
+        ));
     }
     let known = crate::machines::known(home)?;
     let is_paired = registry
@@ -285,7 +293,10 @@ pub(crate) fn unwrap_explicit_local(
         .iter()
         .any(|a| a == &machine);
     if is_paired {
-        return Ok((Request::Remote { machine, request }, false));
+        return Ok((
+            Request::Machine(MachineReq::Remote { machine, request }),
+            false,
+        ));
     }
     Ok((*request, true))
 }
@@ -293,12 +304,11 @@ pub(crate) fn unwrap_explicit_local(
 #[cfg(test)]
 pub(crate) fn start_receipt_of(request: &Request) -> Option<&str> {
     match request {
-        Request::Start { receipt, .. } => receipt.as_deref(),
-        Request::StartAnyway { start } => start_receipt_of(start),
-        Request::MachineStart { start, .. } | Request::Admit { start, .. } => {
-            start_receipt_of(start)
-        }
-        Request::Forwarded { request, .. } => start_receipt_of(request),
+        Request::Session(SessionReq::Start { receipt, .. }) => receipt.as_deref(),
+        Request::Session(SessionReq::StartAnyway { start }) => start_receipt_of(start),
+        Request::Machine(MachineReq::MachineStart { start, .. })
+        | Request::Machine(MachineReq::Admit { start, .. }) => start_receipt_of(start),
+        Request::Machine(MachineReq::Forwarded { request, .. }) => start_receipt_of(request),
         _ => None,
     }
 }
@@ -338,12 +348,12 @@ pub(crate) fn split_start_request(
 ) -> Result<std::ops::ControlFlow<StartRequest, Request>, String> {
     use std::ops::ControlFlow;
     match request {
-        Request::Start {
+        Request::Session(SessionReq::Start {
             session,
             folder,
             env,
             receipt,
-        } => Ok(ControlFlow::Break(StartRequest {
+        }) => Ok(ControlFlow::Break(StartRequest {
             session,
             folder,
             env,
@@ -353,18 +363,18 @@ pub(crate) fn split_start_request(
             anyway: false,
             from_place_start: false,
         })),
-        Request::PlaceStart {
+        Request::Machine(MachineReq::PlaceStart {
             machine,
             needs,
             start,
-        } => {
+        }) => {
             let (inner, anyway) = crate::pressure::unwrap_anyway(*start, owner)?;
-            let Request::Start {
+            let Request::Session(SessionReq::Start {
                 session,
                 folder,
                 env,
                 receipt,
-            } = inner
+            }) = inner
             else {
                 return Err("place_start carries a start request only".into());
             };
@@ -390,10 +400,12 @@ const PLACE_RECONCILE_WAIT: Duration = Duration::from_secs(90);
 /// Unwrap start-envelope wrappers (`PlaceStart`, `StartAnyway`, `MachineStart`, `Admit`) for reply timeout calculation.
 pub(crate) fn start_envelope_inner(request: &Request) -> Option<(&Request, Duration)> {
     match request {
-        Request::PlaceStart { start, .. } => Some((start, PLACE_RECONCILE_WAIT)),
-        Request::StartAnyway { start }
-        | Request::MachineStart { start, .. }
-        | Request::Admit { start, .. } => Some((start, Duration::ZERO)),
+        Request::Machine(MachineReq::PlaceStart { start, .. }) => {
+            Some((start, PLACE_RECONCILE_WAIT))
+        }
+        Request::Session(SessionReq::StartAnyway { start })
+        | Request::Machine(MachineReq::MachineStart { start, .. })
+        | Request::Machine(MachineReq::Admit { start, .. }) => Some((start, Duration::ZERO)),
         _ => None,
     }
 }
@@ -657,16 +669,15 @@ pub(crate) fn claim_or_wait_receipt<'a>(
                 );
             }
             ClaimOutcome::Started(id) => {
-                let reply =
-                    sessions
-                        .handle(crate::api::Request::AgentGet { id })
-                        .map(|r| match r {
-                            crate::api::Reply::Agent { session } => crate::api::Reply::Started {
-                                session,
-                                placed: None,
-                            },
-                            r => r,
-                        })?;
+                let reply = sessions
+                    .handle(crate::api::Request::Session(SessionReq::AgentGet { id }))
+                    .map(|r| match r {
+                        crate::api::Reply::Agent { session } => crate::api::Reply::Started {
+                            session,
+                            placed: None,
+                        },
+                        r => r,
+                    })?;
                 return Ok((sessions, Some(reply)));
             }
             ClaimOutcome::InFlight if std::time::Instant::now() < until => {
@@ -804,29 +815,29 @@ mod tests {
 
     #[test]
     fn unwrap_admit_rejects_non_owner_and_non_start_variants() {
-        let bad = Request::Admit {
+        let bad = Request::Machine(MachineReq::Admit {
             cap: Some(2),
-            start: Box::new(Request::List),
-        };
+            start: Box::new(Request::Session(SessionReq::List)),
+        });
         assert!(unwrap_admit(bad.clone(), false).is_err());
         assert!(unwrap_admit(bad, true).is_err());
 
-        let nested = Request::Admit {
+        let nested = Request::Machine(MachineReq::Admit {
             cap: Some(2),
-            start: Box::new(Request::Admit {
+            start: Box::new(Request::Machine(MachineReq::Admit {
                 cap: Some(1),
-                start: Box::new(Request::List),
-            }),
-        };
+                start: Box::new(Request::Session(SessionReq::List)),
+            })),
+        });
         assert!(unwrap_admit(nested, true).is_err());
 
-        let zero = Request::Admit {
+        let zero = Request::Machine(MachineReq::Admit {
             cap: Some(0),
-            start: Box::new(Request::MachineStart {
+            start: Box::new(Request::Machine(MachineReq::MachineStart {
                 access: MachineAccess::ApprovalRequired,
-                start: Box::new(Request::List),
-            }),
-        };
+                start: Box::new(Request::Session(SessionReq::List)),
+            })),
+        });
         assert!(unwrap_admit(zero, true).is_err());
     }
 }

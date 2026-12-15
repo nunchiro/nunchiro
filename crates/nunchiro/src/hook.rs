@@ -139,11 +139,11 @@ pub(crate) fn exchange(
         .map_err(|e| e.to_string())?;
     let envelope = Envelope {
         token,
-        request: Request::Hook {
+        request: Request::Session(nunchiro_core::api::SessionReq::Hook {
             id: event.session_id.clone(),
             event: event.event.clone(),
             payload: event.payload.clone(),
-        },
+        }),
     };
     let mut envelope = serde_json::to_value(&envelope).map_err(|e| e.to_string())?;
     envelope["started_ms"] = started_ms.into();
@@ -577,11 +577,11 @@ fn tell(home: &Path, payload: serde_json::Value) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let envelope = Envelope {
         token,
-        request: Request::Hook {
+        request: Request::Session(nunchiro_core::api::SessionReq::Hook {
             id,
             event: "StatusLine".into(),
             payload,
-        },
+        }),
     };
     let mut bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
     bytes.push(b'\n');

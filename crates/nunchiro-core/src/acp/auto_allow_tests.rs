@@ -258,10 +258,12 @@ for line in sys.stdin:
     crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
 
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
-    core.handle(crate::api::Request::PermissionAnswers {
-        project: project.clone(),
-        on: true,
-    })
+    core.handle(crate::api::Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: true,
+        },
+    ))
     .unwrap();
     let start = crate::api::StartSession {
         kind: crate::api::AgentKind::Acp,
@@ -282,7 +284,7 @@ for line in sys.stdin:
     let mut queued = Vec::new();
     while started.elapsed() < Duration::from_secs(10) {
         if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
-            core.handle(crate::api::Request::List)
+            core.handle(crate::api::Request::Session(crate::api::SessionReq::List))
         {
             queued = sessions
                 .into_iter()
@@ -410,10 +412,12 @@ for line in sys.stdin:
     let view = crate::approval::agent_status(&home, "fake_acp").unwrap();
     crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
-    core.handle(crate::api::Request::PermissionAnswers {
-        project: project.clone(),
-        on,
-    })
+    core.handle(crate::api::Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on,
+        },
+    ))
     .unwrap();
     let start = crate::api::StartSession {
         kind: crate::api::AgentKind::Acp,
@@ -433,7 +437,7 @@ for line in sys.stdin:
     let mut queued = Vec::new();
     while started.elapsed() < Duration::from_secs(10) {
         if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
-            core.handle(crate::api::Request::List)
+            core.handle(crate::api::Request::Session(crate::api::SessionReq::List))
         {
             queued = sessions
                 .into_iter()

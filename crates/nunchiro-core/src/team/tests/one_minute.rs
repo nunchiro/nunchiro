@@ -368,11 +368,13 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
             .collect()
     };
     let answer = |reg: &Reg, item: &Value, answer: crate::queue::Answer| {
-        reg.lock().unwrap().handle(Request::Answer {
-            item: item["id"].as_str().unwrap().into(),
-            answer,
-            confirmed: true,
-        })
+        reg.lock()
+            .unwrap()
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+                item: item["id"].as_str().unwrap().into(),
+                answer,
+                confirmed: true,
+            }))
     };
     let notes = |what: &str| {
         crate::room::Log::open(&home, &proj)
@@ -501,11 +503,14 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
     let card = cards(&reg);
     assert_eq!(card.len(), 1, "the offer is still waiting");
     // A yes that does not say it was given on the card (the answer strip's, a key's) makes no bot and leaves the card.
-    let off_card = reg.lock().unwrap().handle(Request::Answer {
-        item: card[0]["id"].as_str().unwrap().into(),
-        answer: crate::queue::Answer::AllowOnce,
-        confirmed: false,
-    });
+    let off_card = reg
+        .lock()
+        .unwrap()
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+            item: card[0]["id"].as_str().unwrap().into(),
+            answer: crate::queue::Answer::AllowOnce,
+            confirmed: false,
+        }));
     assert!(
         off_card.as_ref().is_err_and(|e| e.contains("on its card")),
         "{off_card:?}"

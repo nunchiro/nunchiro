@@ -99,7 +99,8 @@ impl Sessions {
         request: &Request,
     ) -> Result<(), String> {
         match request {
-            Request::ScheduleList | Request::SessionTidy { .. } => {
+            Request::ScheduleList
+            | Request::Session(crate::api::SessionReq::SessionTidy { .. }) => {
                 self.schedule_reach(caller).map(drop)
             }
             Request::Routine { action } if !action.is_mutation() => {

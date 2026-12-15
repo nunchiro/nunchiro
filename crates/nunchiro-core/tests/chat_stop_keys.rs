@@ -37,7 +37,10 @@ impl Core {
             .unwrap();
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
-        while !matches!(core.request(Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+        while !matches!(
+            core.request(Request::Session(SessionReq::Snapshot)),
+            Ok(Reply::Snapshot { .. })
+        ) {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
@@ -47,7 +50,7 @@ impl Core {
         call(&self.home, r)
     }
     fn start(&self, kind: AgentKind) -> Session {
-        match self.request(Request::Start {
+        match self.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -62,13 +65,16 @@ impl Core {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Ok(Reply::Started { session, .. }) => session,
             other => panic!("start failed: {other:?}"),
         }
     }
     fn session(&self, id: &str) -> Session {
-        match self.request(Request::Snapshot).unwrap() {
+        match self
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        {
             Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
             _ => panic!(),
         }
@@ -86,14 +92,14 @@ impl Core {
     }
     /// The window's raw key path (`send_keys`), the one Stop and Esc use: ungated, written straight to the PTY.
     fn agent_keys(&self, id: &str, keys: &[&str]) -> Response {
-        self.request(Request::AgentKeys {
+        self.request(Request::Session(SessionReq::AgentKeys {
             id: id.into(),
             keys: keys.iter().map(|k| k.to_string()).collect(),
-        })
+        }))
     }
     /// As the window sends them: with the pending item ids it has drawn for the session (ticket 115).
     fn keys(&self, id: &str, keys: &[&str]) -> Response {
-        self.request(Request::SendKeys {
+        self.request(Request::Chat(ChatReq::SendKeys {
             id: id.into(),
             keys: keys.iter().map(|k| k.to_string()).collect(),
             seen: self
@@ -103,7 +109,7 @@ impl Core {
                 .map(|p| p.id.clone())
                 .collect(),
             composer: false,
-        })
+        }))
     }
 }
 impl Drop for Core {
@@ -117,13 +123,13 @@ impl Drop for Core {
 
 fn dialog(core: &Core, id: &str) {
     core.wait("the box", || core.session(id).permission_mode.is_some());
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: id.into(),
         text: "D".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     core.wait("the dialog", || {
         core.session(id)
@@ -143,10 +149,10 @@ fn key_gating_unchanged() {
     let enter = core.agent_keys(&id, &["enter"]).unwrap_err();
     assert!(enter.contains("agent_blocked"), "{enter}");
     let text = core
-        .request(Request::AgentSend {
+        .request(Request::Session(SessionReq::AgentSend {
             id: id.clone(),
             text: "hello".into(),
-        })
+        }))
         .unwrap_err();
     assert!(text.contains("agent_blocked"), "{text}");
     let compound = core.agent_keys(&id, &["esc", "enter"]).unwrap_err();

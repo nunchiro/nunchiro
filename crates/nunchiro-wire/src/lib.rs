@@ -4,18 +4,25 @@
 //! the off-by-default `schema` feature used only by tests). Never depends on `nunchiro-core`.
 #![forbid(unsafe_code)]
 
+pub mod approval;
 pub mod browser;
+pub mod chat;
 pub mod envelope;
-mod flat;
+#[doc(hidden)]
+pub mod flat;
 pub mod hands;
 pub mod page;
+pub mod permission;
 pub mod refusal;
 pub mod session;
 pub mod settings;
 pub mod step;
+pub mod token;
 pub mod worktree;
 
+pub use approval::{APPROVAL_ALL_OPS, Answer, ApprovalReq, Level as ApprovalLevel};
 pub use browser::{BROWSER_ALL_OPS, BrowserReq, Verb};
+pub use chat::{CHAT_ALL_OPS, ChatReq, DiffScope};
 pub use envelope::{
     UnknownVariant, WireEnvelope, WireReply, WireResponse, decode_tagged_reply,
     decode_wire_response,
@@ -28,6 +35,7 @@ pub use nunchiro_vocab::{
     Refusal, RemoveStep, SessionState, SkipPermissions,
 };
 pub use page::{PAGE_ALL_OPS, PageChanges, PageData, PageItem, PageMeta, PageReq, PageTemplate};
+pub use permission::{PERMISSION_ALL_OPS, PermissionReq};
 pub use refusal::{
     CoreRefusalCode, RefusalCode, WireRefusalCode, WsRefusal, is_unknown_variant_error,
     is_unknown_variant_of, is_unsupported_version_error, ws_refusal_frame, ws_reply_frame,
@@ -40,4 +48,5 @@ pub use settings::{
     KNOWN_FEATURES, LifetimePatch, LifetimeSettings, OrchestrationPatch, OrchestrationSettings,
 };
 pub use step::{Field, HandoffReason, STEP_ALL_OPS, StepReq};
+pub use token::{Scope as TokenScope, TOKEN_ALL_OPS, TokenReq};
 pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};

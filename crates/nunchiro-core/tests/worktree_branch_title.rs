@@ -100,12 +100,12 @@ impl Core {
             effort: None,
             resume: None,
         };
-        let request = Request::Start {
+        let request = Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: Some(folder.to_path_buf()),
             session,
-        };
+        });
         match call(&self.home, request) {
             Ok(Reply::Started { session, .. }) => {
                 assert_eq!(session.cwd, folder);
@@ -116,15 +116,17 @@ impl Core {
     }
     /// Claude's own prompt hook: the session's first one gives it its title.
     fn prompt(&self, id: &str, text: &str) {
-        let request = Request::Hook {
+        let request = Request::Session(SessionReq::Hook {
             id: id.into(),
             event: "UserPromptSubmit".into(),
             payload: json!({ "prompt": text }),
-        };
+        });
         call(&self.home, request).unwrap();
     }
     fn label(&self, id: &str) -> String {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&self.home, Request::Session(SessionReq::Snapshot))
+        else {
             panic!("snapshot");
         };
         sessions.into_iter().find(|s| s.id == id).unwrap().label

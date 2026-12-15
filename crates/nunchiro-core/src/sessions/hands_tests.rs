@@ -290,24 +290,24 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
         sessions
             .lock()
             .unwrap()
-            .handle(Request::Answer {
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: card_id.clone(),
                 answer: Answer::AllowOnce,
                 confirmed: false,
-            })
+            }))
             .is_err()
     );
     assert_eq!(
         sessions
             .lock()
             .unwrap()
-            .handle(Request::Answer {
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: card_id.clone(),
                 answer: Answer::DenyWith {
                     text: "wait".into(),
                 },
                 confirmed: false,
-            })
+            }))
             .unwrap_err(),
         STEP_NO_TEXT
     );
@@ -317,11 +317,11 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
         sessions
             .lock()
             .unwrap()
-            .handle(Request::Answer {
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: card_id,
                 answer: Answer::AllowOnce,
                 confirmed: true,
-            })
+            }))
             .unwrap(),
         Reply::Ack
     ));
@@ -594,11 +594,11 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
     sessions
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: step_card_id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
     let exec_res = hands::handle_request(
         &home.0,
@@ -639,11 +639,11 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
     sessions
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: drift_card_id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
     match hands::handle_request(
         &home.0,
@@ -731,22 +731,22 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
         sessions
             .lock()
             .unwrap()
-            .handle(Request::Answer {
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: pay_card_id.clone(),
                 answer: Answer::AllowOnce,
                 confirmed: true,
-            })
+            }))
             .unwrap_err(),
         PAY_NO_YES
     );
     sessions
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: pay_card_id,
             answer: Answer::Deny,
             confirmed: false,
-        })
+        }))
         .unwrap();
 
     helper.join().unwrap();
@@ -905,11 +905,11 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
     // Kill-switch not ready refuses approving the open Lease card fail-closed.
     lease::for_home(&home.0).set_kill_switch_ready(false);
     let ks_err = core
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id.clone(),
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap_err();
     assert_eq!(
         HandsRefusalCode::parse(&ks_err),
@@ -920,11 +920,11 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
     // Revoking the app while the Lease card is open refuses granting the lease fail-closed.
     AllowlistStore::with_lock(&home.0, |s| s.revoke("com.apple.TextEdit", 2_000)).unwrap();
     let rev_err = core
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap_err();
     assert_eq!(
         HandsRefusalCode::parse(&rev_err),
@@ -1316,11 +1316,11 @@ fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
     sessions
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
     let drift_res = hands::handle_request(
         &home.0,
@@ -3471,11 +3471,11 @@ fn multi_lease_expiry_and_session_close_evict_only_expired_bundle_and_denied_lea
     assert!(
         pending_hands_approval_for_request(
             &core,
-            &Request::Answer {
+            &Request::Approval(crate::api::ApprovalReq::Answer {
                 item: lease_card.clone(),
                 answer: Answer::AllowOnce,
                 confirmed: false,
-            },
+            }),
         )
         .is_none(),
         "unconfirmed AllowOnce must NOT trigger off-lock arming"
@@ -3483,19 +3483,19 @@ fn multi_lease_expiry_and_session_close_evict_only_expired_bundle_and_denied_lea
     assert!(
         pending_hands_approval_for_request(
             &core,
-            &Request::Answer {
+            &Request::Approval(crate::api::ApprovalReq::Answer {
                 item: lease_card.clone(),
                 answer: Answer::AllowOnce,
                 confirmed: true,
-            },
+            }),
         )
         .is_some()
     );
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: lease_card,
         answer: Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert!(
         !leases.is_kill_switch_ready(),

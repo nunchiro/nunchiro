@@ -1240,17 +1240,17 @@ mod tests {
         let scope = crate::diff::Scope::Session;
         let session = "s".to_string();
         for request in [
-            Request::DiffList {
+            Request::Chat(crate::api::ChatReq::DiffList {
                 session: session.clone(),
                 scope,
                 git: true,
                 fresh: false,
-            },
-            Request::DiffFile {
+            }),
+            Request::Chat(crate::api::ChatReq::DiffFile {
                 session,
                 path: "a.txt".into(),
                 scope,
-            },
+            }),
         ] {
             let _ = crate::diff::run(dir.clone(), Some(base.clone()), request);
         }
@@ -1321,12 +1321,12 @@ mod tests {
         std::fs::write(inner.join(".gitattributes"), "*.txt filter=evil2\n").unwrap();
         std::fs::write(inner.join("a.txt"), "c\n").unwrap();
         let _ = crate::diff::facts(&top);
-        let request = Request::DiffList {
+        let request = Request::Chat(crate::api::ChatReq::DiffList {
             session: "s".into(),
             scope: crate::diff::Scope::Session,
             git: true,
             fresh: false,
-        };
+        });
         let _ = crate::diff::run(top.clone(), Some(base), request);
         let _ = crate::worktree_clean::facts(&top, &top);
         let _ = crate::worktree_clean::loss(&top, &top);

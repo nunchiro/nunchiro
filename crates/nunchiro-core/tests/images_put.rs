@@ -305,24 +305,29 @@ fn images_put_over_the_socket_needs_a_known_session_and_the_owner() {
         process,
     };
     let until = Instant::now() + Duration::from_secs(30);
-    while !matches!(call(&home, Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+    while !matches!(
+        call(&home, Request::Session(SessionReq::Snapshot)),
+        Ok(Reply::Snapshot { .. })
+    ) {
         assert!(Instant::now() < until, "core did not become ready");
         thread::sleep(Duration::from_millis(10));
     }
     assert!(!home.join("images/old/.part-up-old-0001").exists());
     let bytes = png(2000);
-    let req = |session: &str| Request::ImagePut {
-        session: session.into(),
-        upload: "up-sock-0001".into(),
-        offset: 0,
-        chunk_b64: b64(&bytes),
-        last: true,
-        sha256: hex(&bytes),
+    let req = |session: &str| {
+        Request::Chat(ChatReq::ImagePut {
+            session: session.into(),
+            upload: "up-sock-0001".into(),
+            offset: 0,
+            chunk_b64: b64(&bytes),
+            last: true,
+            sha256: hex(&bytes),
+        })
     };
     assert_eq!(call(&home, req("nope")).unwrap_err(), "session not found");
     let Reply::Started { session, .. } = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -337,7 +342,7 @@ fn images_put_over_the_socket_needs_a_known_session_and_the_owner() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -350,10 +355,10 @@ fn images_put_over_the_socket_needs_a_known_session_and_the_owner() {
     };
     assert_eq!(fs::read(&path).unwrap(), bytes);
     // Remote forwarding is refused: owner-local only.
-    let remote = Request::Remote {
+    let remote = Request::Machine(MachineReq::Remote {
         machine: "m".into(),
         request: Box::new(req(&session.id)),
-    };
+    });
     assert!(
         call(&home, remote)
             .unwrap_err()

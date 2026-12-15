@@ -9,7 +9,9 @@ impl Sessions {
         caller: &crate::grants::Caller,
         request: &Request,
     ) -> Response {
-        let Request::OutboxStage { tool, args, source } = request else {
+        let Request::Approval(crate::api::ApprovalReq::OutboxStage { tool, args, source }) =
+            request
+        else {
             return Err("not an outbox request".into());
         };
         let from = self.home_lead_caller(caller)?;

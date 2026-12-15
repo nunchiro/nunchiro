@@ -62,22 +62,28 @@ fn origin_refuses_remote_set_mode_and_shift_tab_above_eff_access() {
     ));
     fs::create_dir_all(&home).unwrap();
     let mut core = Sessions::open(&home).unwrap();
-    let set_mode = |mode: &str| Request::SetMode {
-        id: "s1".into(),
-        mode: mode.into(),
+    let set_mode = |mode: &str| {
+        Request::Permission(crate::api::PermissionReq::SetMode {
+            id: "s1".into(),
+            mode: mode.into(),
+        })
     };
-    let send_keys = |k: &str| Request::SendKeys {
-        id: "s1".into(),
-        keys: vec![k.into()],
-        seen: vec![],
-        composer: false,
+    let send_keys = |k: &str| {
+        Request::Chat(crate::api::ChatReq::SendKeys {
+            id: "s1".into(),
+            keys: vec![k.into()],
+            seen: vec![],
+            composer: false,
+        })
     };
-    let send_text = |t: &str| Request::SendText {
-        id: "s1".into(),
-        text: t.into(),
-        seen: vec![],
-        composer: false,
-        unheard: false,
+    let send_text = |t: &str| {
+        Request::Chat(crate::api::ChatReq::SendText {
+            id: "s1".into(),
+            text: t.into(),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        })
     };
     let set_box_access = |core: &mut Sessions, access: MachineAccess| {
         core.settings.machines.insert(
@@ -226,36 +232,36 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
 
     // Carbon S1.2: every newly forwardable session-targeted op must trigger route mismatch against "other".
     let ops: Vec<Request> = vec![
-        Request::ChatPage {
+        Request::Chat(crate::api::ChatReq::ChatPage {
             id: "s-rem".into(),
             before: None,
             after: None,
-        },
-        Request::SessionContext {
+        }),
+        Request::Chat(crate::api::ChatReq::SessionContext {
             id: "s-rem".into(),
             refresh: false,
-        },
+        }),
         Request::PrChip { id: "s-rem".into() },
-        Request::SetMode {
+        Request::Permission(crate::api::PermissionReq::SetMode {
             id: "s-rem".into(),
             mode: "plan".into(),
-        },
-        Request::HandoffPreview {
+        }),
+        Request::Chat(crate::api::ChatReq::HandoffPreview {
             id: "s-rem".into(),
             through: None,
             last_five: true,
-        },
-        Request::DiffList {
+        }),
+        Request::Chat(crate::api::ChatReq::DiffList {
             session: "s-rem".into(),
             scope: Default::default(),
             git: false,
             fresh: false,
-        },
-        Request::DiffFile {
+        }),
+        Request::Chat(crate::api::ChatReq::DiffFile {
             session: "s-rem".into(),
             path: "a.rs".into(),
             scope: Default::default(),
-        },
+        }),
         Request::FilesList {
             root: "s-rem".into(),
             path: String::new(),
@@ -295,11 +301,11 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
     assert_eq!(
         machines::route_owner_request(
             &core,
-            &Request::ChatPage {
+            &Request::Chat(crate::api::ChatReq::ChatPage {
                 id: "s-ghost".into(),
                 before: None,
                 after: None
-            }
+            })
         ),
         None,
         "unlisted alias must be rejected by route_owner_request"
@@ -316,11 +322,11 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
     assert_eq!(
         machines::route_owner_request(
             &core,
-            &Request::ChatPage {
+            &Request::Chat(crate::api::ChatReq::ChatPage {
                 id: "s-ro".into(),
                 before: None,
                 after: None
-            }
+            })
         ),
         Some("ro-box".into())
     );

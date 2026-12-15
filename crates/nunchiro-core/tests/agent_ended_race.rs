@@ -54,7 +54,7 @@ fn core(tag: &str, tail: &str) -> home::ServeGuard {
 fn start(home: &Path) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -69,7 +69,7 @@ fn start(home: &Path) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
@@ -77,7 +77,8 @@ fn start(home: &Path) -> Session {
 }
 
 fn sessions(home: &Path) -> Vec<Session> {
-    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Session(SessionReq::Snapshot))
+    else {
         panic!("snapshot")
     };
     sessions

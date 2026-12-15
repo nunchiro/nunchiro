@@ -13,11 +13,11 @@ pub(crate) fn pending_hands_approval_for_request(
     sessions: &Sessions,
     request: &crate::api::Request,
 ) -> Option<(PathBuf, String, String)> {
-    let crate::api::Request::Answer {
+    let crate::api::Request::Approval(crate::api::ApprovalReq::Answer {
         item,
         answer: Answer::AllowOnce,
         confirmed: true,
-    } = request
+    }) = request
     else {
         return None;
     };

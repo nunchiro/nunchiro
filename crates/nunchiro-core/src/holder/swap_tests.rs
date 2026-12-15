@@ -14,17 +14,17 @@ fn wait(what: &str, mut ok: impl FnMut() -> bool) {
 }
 
 fn output(core: &mut Sessions, id: &str) -> String {
-    match core.handle(Request::Read {
+    match core.handle(Request::Session(SessionReq::Read {
         id: id.into(),
         after: 0,
-    }) {
+    })) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         other => panic!("{other:?}"),
     }
 }
 
 fn session(core: &mut Sessions, id: &str) -> Session {
-    match core.handle(Request::Snapshot).unwrap() {
+    match core.handle(Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
         _ => panic!(),
     }
@@ -77,13 +77,13 @@ fn a_running_session_survives_the_core_swap() {
     assert_eq!(back.state, SessionState::Running);
     assert_eq!(back.pid, started.pid, "the same agent, not a new one");
     assert!(output(&mut core, &started.id).contains("before"));
-    core.handle(Request::SendText {
+    core.handle(Request::Chat(ChatReq::SendText {
         id: started.id.clone(),
         text: "after\r".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    })
+    }))
     .unwrap();
     wait("input reaches the agent", || {
         fs::read_to_string(&typed).is_ok_and(|t| t.contains("after"))

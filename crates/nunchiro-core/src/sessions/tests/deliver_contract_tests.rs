@@ -61,10 +61,13 @@ fn snapshot_list(core: &Sessions) -> Vec<Session> {
 fn entered_prompt(name: &str, text: &str, paste_mode: bool) -> (Flood, String) {
     let mut f = unobserved(name, &box_bytes("", paste_mode));
     f.core.observe().unwrap();
-    let Ok(Reply::Delivery { send }) = f.core.handle(Request::AgentPrompt {
-        id: f.id.clone(),
-        text: text.into(),
-    }) else {
+    let Ok(Reply::Delivery { send }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
+                id: f.id.clone(),
+                text: text.into(),
+            }))
+    else {
         panic!("prompt was not taken");
     };
     if paste_mode {
@@ -274,12 +277,12 @@ fn an_owner_key_ends_the_check_and_the_send_still_resolves() {
     let (mut f, send) = entered_prompt("contract-owner-key", "hi", false);
     // Owner key runs `submitted.remove(&id)` at sessions.rs:982.
     f.core
-        .handle(Request::SendKeys {
+        .handle(Request::Chat(crate::api::ChatReq::SendKeys {
             id: f.id.clone(),
             keys: vec!["left".into()],
             seen: vec![],
             composer: false,
-        })
+        }))
         .unwrap();
     assert!(!f.core.submitted.contains_key(&f.id));
     // Contract must remain and resolve once INFLIGHT_IDLE elapses with no turn.
@@ -339,10 +342,13 @@ fn a_receipt_older_than_the_enter_cancels_nothing() {
         Instant::now() - Duration::from_secs(10),
         &HOOK_SERIAL,
     );
-    let Ok(Reply::Delivery { .. }) = f.core.handle(Request::AgentPrompt {
-        id: f.id.clone(),
-        text: "hi".into(),
-    }) else {
+    let Ok(Reply::Delivery { .. }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
+                id: f.id.clone(),
+                text: "hi".into(),
+            }))
+    else {
         panic!("prompt was not taken");
     };
     f.core

@@ -188,8 +188,9 @@ fn has_live_session(registry: &Mutex<Sessions>, name: &str) -> Result<bool, Stri
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
-    let Ok(Reply::Snapshot { sessions, .. }) = sessions.handle(crate::api::Request::Snapshot)
-    else {
+    let Ok(Reply::Snapshot { sessions, .. }) = sessions.handle(crate::api::Request::Session(
+        crate::api::SessionReq::Snapshot,
+    )) else {
         return Ok(false);
     };
     Ok(sessions.iter().any(|s| {

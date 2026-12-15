@@ -33,14 +33,18 @@ fn health_snapshot_reports_v1_facts_without_leaking_paths() {
 fn health_and_folder_probe_use_quick_ssh_bound() {
     let quick = std::time::Duration::from_secs(6);
     assert_eq!(
-        crate::machines::ssh_limit(&crate::api::Request::Health),
+        crate::machines::ssh_limit(&crate::api::Request::Machine(
+            crate::api::MachineReq::Health
+        )),
         quick
     );
     assert_eq!(
-        crate::machines::ssh_limit(&crate::api::Request::FolderProbe {
-            repos: vec!["github.com/org/repo".into()],
-            hints: vec![],
-        }),
+        crate::machines::ssh_limit(&crate::api::Request::Machine(
+            crate::api::MachineReq::FolderProbe {
+                repos: vec!["github.com/org/repo".into()],
+                hints: vec![],
+            }
+        )),
         quick
     );
 }

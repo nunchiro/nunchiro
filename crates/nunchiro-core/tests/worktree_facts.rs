@@ -210,7 +210,7 @@ impl Core {
     fn agent_token(&self) -> (String, String) {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -229,7 +229,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -238,10 +238,10 @@ impl Core {
         loop {
             let Reply::Output { data, .. } = call(
                 &self.home,
-                Request::Read {
+                Request::Session(SessionReq::Read {
                     id: session.id.clone(),
                     after: 0,
-                },
+                }),
             )
             .unwrap() else {
                 panic!()
@@ -626,7 +626,8 @@ fn rename_label_only_inline() {
     };
     let before = git_state();
     let sessions = |c: &Core| {
-        serde_json::to_value(call(&c.home, Request::Snapshot).unwrap()).unwrap()["sessions"]
+        serde_json::to_value(call(&c.home, Request::Session(SessionReq::Snapshot)).unwrap())
+            .unwrap()["sessions"]
             .as_array()
             .unwrap()
             .len()
@@ -1094,7 +1095,7 @@ fn worktree_ops_not_for_agent_tokens() {
     }
     let s = core.op(json!({"op":"quit_settings","patch":{}})).unwrap();
     assert_eq!(s["settings"]["auto_clean_worktrees"], false, "{s}");
-    call(&core.home, Request::Close { id }).unwrap();
+    call(&core.home, Request::Session(SessionReq::Close { id })).unwrap();
 }
 
 // Ticket 374 (security r2): a session token's create with an empty base runs no network fetch and is refused as before
@@ -1125,7 +1126,7 @@ fn token_create_with_empty_base_fetches_nothing() {
         "a session token fetched"
     );
     assert!(!branch_exists(&core.repo, "tok"));
-    call(&core.home, Request::Close { id }).unwrap();
+    call(&core.home, Request::Session(SessionReq::Close { id })).unwrap();
 }
 
 #[test]
@@ -1194,7 +1195,7 @@ fn adopt_session_worktree_then_rename_and_remove_ask() {
     let core = Core::new();
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1209,7 +1210,7 @@ fn adopt_session_worktree_then_rename_and_remove_ask() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -1255,7 +1256,11 @@ fn adopt_session_worktree_then_rename_and_remove_ask() {
     core.wt("rename", json!({"path":path,"label":"Login fix"}))
         .unwrap();
     assert_eq!(core.row(&path).unwrap()["label"], "Login fix");
-    call(&core.home, Request::Close { id: session.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: session.id }),
+    )
+    .unwrap();
     fs::write(session.cwd.join("lost.txt"), "x").unwrap();
     let asked = core.wt("remove", json!({"path":path})).unwrap();
     assert_eq!(asked["loss"]["uncommitted_total"], 1, "{asked}");
@@ -1272,7 +1277,7 @@ fn remove_refused_while_session_runs() {
     let core = Core::new();
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1287,7 +1292,7 @@ fn remove_refused_while_session_runs() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -1299,7 +1304,11 @@ fn remove_refused_while_session_runs() {
     assert!(session.cwd.exists());
     assert!(core.row(&path).is_some());
     // Closed: the same clean folder goes.
-    call(&core.home, Request::Close { id: session.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: session.id }),
+    )
+    .unwrap();
     core.wt("remove", json!({"path":path})).unwrap();
     assert!(!session.cwd.exists());
 }
@@ -1309,7 +1318,7 @@ fn closed_session_worktree(core: &Core) -> PathBuf {
     let start = |project: PathBuf, worktree: bool| {
         let Reply::Started { session, .. } = call(
             &core.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1324,7 +1333,7 @@ fn closed_session_worktree(core: &Core) -> PathBuf {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -1333,14 +1342,18 @@ fn closed_session_worktree(core: &Core) -> PathBuf {
     };
     let first = start(core.repo.clone(), true);
     core.wt("adopt", json!({"path":first.cwd})).unwrap();
-    call(&core.home, Request::Close { id: first.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: first.id }),
+    )
+    .unwrap();
     first.cwd
 }
 
 fn start_in(core: &Core, project: PathBuf) -> Session {
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1355,7 +1368,7 @@ fn start_in(core: &Core, project: PathBuf) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -1369,7 +1382,11 @@ fn assert_remove_refused_then_allowed(core: &Core, wt: &Path, session: Session) 
     assert!(err.contains("close live worktree sessions first"), "{err}");
     assert!(wt.exists());
     assert!(core.row(&path).is_some());
-    call(&core.home, Request::Close { id: session.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: session.id }),
+    )
+    .unwrap();
     core.wt("remove", json!({"path":path})).unwrap();
     assert!(!wt.exists());
 }
@@ -1383,16 +1400,16 @@ fn remove_closes_ended_sessions_in_the_worktree() {
     // The shell ends on its own: an ended row in the worktree, as after Stop.
     call(
         &core.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: ended.id.clone(),
             text: "\u{4}".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
+        }),
     )
     .unwrap();
-    let state = || match call(&core.home, Request::Snapshot).unwrap() {
+    let state = || match call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions
             .into_iter()
             .find(|s| s.id == ended.id)
@@ -1418,12 +1435,12 @@ fn remove_drops_the_rows_it_was_told_to_stop_first() {
     let running = start_in(&core, wt.clone());
     call(
         &core.home,
-        Request::Close {
+        Request::Session(SessionReq::Close {
             id: running.id.clone(),
-        },
+        }),
     )
     .unwrap();
-    let listed = || match call(&core.home, Request::Snapshot).unwrap() {
+    let listed = || match call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions.into_iter().any(|s| s.id == running.id),
         _ => panic!(),
     };
@@ -1697,7 +1714,7 @@ fn session_worktree_checkout_runs_no_hook_filter_or_fsmonitor() {
     let marker = armed(&core);
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1712,13 +1729,17 @@ fn session_worktree_checkout_runs_no_hook_filter_or_fsmonitor() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
     };
     let ran = fs::read_to_string(&marker).unwrap_or_default();
-    call(&core.home, Request::Close { id: session.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: session.id }),
+    )
+    .unwrap();
     assert_eq!(ran, "");
     assert_eq!(
         fs::read_to_string(session.cwd.join("a.txt")).unwrap(),
@@ -1738,7 +1759,7 @@ fn session_worktree_starts_at_default_branch_tip_on_a_branch() {
     git(&core.repo, &["checkout", "-q", "--detach", &old]);
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1753,14 +1774,18 @@ fn session_worktree_starts_at_default_branch_tip_on_a_branch() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
     };
     let head = git(&session.cwd, &["rev-parse", "HEAD"]).trim().to_string();
     let branch = git(&session.cwd, &["symbolic-ref", "--short", "HEAD"]);
-    call(&core.home, Request::Close { id: session.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: session.id }),
+    )
+    .unwrap();
     assert_eq!(head, tip);
     assert!(branch.trim().starts_with("nunchiro/"), "{branch}");
     assert_eq!(git(&core.repo, &["rev-parse", "HEAD"]).trim(), old);

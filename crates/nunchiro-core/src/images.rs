@@ -101,14 +101,14 @@ fn dir(path: &Path) -> Result<(), String> {
 
 pub fn run(home: &Path, request: crate::api::Request) -> Response {
     match request {
-        crate::api::Request::ImagePut {
+        crate::api::Request::Chat(crate::api::ChatReq::ImagePut {
             session,
             upload,
             offset,
             chunk_b64,
             last,
             sha256,
-        } => put(home, &session, &upload, offset, &chunk_b64, last, &sha256),
+        }) => put(home, &session, &upload, offset, &chunk_b64, last, &sha256),
         _ => Err("not an image request".into()),
     }
 }

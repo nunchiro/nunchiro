@@ -557,7 +557,7 @@ impl Role {
         // C2: an owner item (turning on permission answers, a widget or source approval) is a grant, so it is
         // answered on the Mac only; a browser answers what agents asked.
         if let Ok(Frame {
-            request: Some(Request::Answer { item, .. }),
+            request: Some(Request::Approval(crate::api::ApprovalReq::Answer { item, .. })),
             ..
         }) = serde_json::from_str::<Frame>(text)
             && lock(registry).queue.owner_decision(&item).is_some()
@@ -567,7 +567,7 @@ impl Role {
         // Ticket 1190 (needs 230) & DF-02: Yes to a folder-trust question (local or pushed from a remote Mac) is
         // the owner's click in the Mac window only.
         if let Ok(Frame {
-            request: Some(Request::Answer { item, answer, .. }),
+            request: Some(Request::Approval(crate::api::ApprovalReq::Answer { item, answer, .. })),
             ..
         }) = serde_json::from_str::<Frame>(text)
         {

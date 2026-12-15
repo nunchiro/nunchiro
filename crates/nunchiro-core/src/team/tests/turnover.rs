@@ -148,7 +148,7 @@ fn until_logged(
                 .into_iter()
                 .rev()
                 .collect();
-            let sessions = match reg.lock().map(|mut s| s.handle(crate::api::Request::List)) {
+            let sessions = match reg.lock().map(|mut s| s.handle(crate::api::Request::Session(crate::api::SessionReq::List))) {
                 Ok(Ok(crate::api::Reply::Snapshot { sessions, .. })) => sessions
                     .iter()
                     .map(|s| {

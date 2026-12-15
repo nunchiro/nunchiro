@@ -391,7 +391,7 @@ fn swap_blockers_counts_live_chats_and_unreachable_holders() {
 fn session_start_env_takes_key_value_pairs() {
     let parse_args = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     let start = ["session", "start", "--project", "/tmp"];
-    let Ok(Request::Start { env, .. }) = parse_args(
+    let Ok(Request::Session(nunchiro_core::api::SessionReq::Start { env, .. })) = parse_args(
         &[
             &start[..],
             &["--env", "A=1", "--env", "B=x=y", "--env", "C="],
@@ -416,15 +416,20 @@ fn session_start_env_takes_key_value_pairs() {
 #[test]
 fn session_start_anyway_wraps_the_start() {
     let parse_args = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-    let Ok(Request::StartAnyway { start }) =
+    let Ok(Request::Session(nunchiro_core::api::SessionReq::StartAnyway { start })) =
         parse_args(&["session", "start", "--anyway", "--project", "/tmp"])
     else {
         panic!("not a start anyway");
     };
-    assert!(matches!(*start, Request::Start { .. }));
+    assert!(matches!(
+        *start,
+        Request::Session(nunchiro_core::api::SessionReq::Start { .. })
+    ));
     assert!(matches!(
         parse_args(&["session", "start", "--project", "/tmp"]),
-        Ok(Request::Start { .. })
+        Ok(Request::Session(
+            nunchiro_core::api::SessionReq::Start { .. }
+        ))
     ));
 }
 
@@ -432,11 +437,11 @@ fn session_start_anyway_wraps_the_start() {
 #[test]
 fn session_start_agent_acp_names_the_entry_and_takes_no_args() {
     let parse_args = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-    let Ok(Request::Start {
+    let Ok(Request::Session(nunchiro_core::api::SessionReq::Start {
         session,
         folder: None,
         ..
-    }) = parse_args(&[
+    })) = parse_args(&[
         "session",
         "start",
         "--agent",

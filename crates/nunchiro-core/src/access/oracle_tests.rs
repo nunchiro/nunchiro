@@ -245,7 +245,11 @@ fn oracle_peer_local_only_matches_legacy_remote_from_owner_on_all_variants() {
     for (label, req) in all_corpus() {
         let row = access_row(&req);
 
-        let legacy_local_only = if let Request::Forwarded { request: inner, .. } = &req {
+        let legacy_local_only = if let Request::Machine(crate::api::MachineReq::Forwarded {
+            request: inner,
+            ..
+        }) = &req
+        {
             let res = crate::server::remote_from_owner(
                 &sessions,
                 &home.path,
@@ -347,25 +351,41 @@ enum ServerAgentBypass {
 
 fn classify_server_agent_bypass(req: &Request) -> Option<ServerAgentBypass> {
     match req {
-        Request::Health => Some(ServerAgentBypass::PreLockHealth),
-        Request::Links => Some(ServerAgentBypass::PreLockLinks),
-        Request::MachinePolicy {
+        Request::Machine(crate::api::MachineReq::Health) => Some(ServerAgentBypass::PreLockHealth),
+        Request::Machine(crate::api::MachineReq::Links) => Some(ServerAgentBypass::PreLockLinks),
+        Request::Machine(crate::api::MachineReq::MachinePolicy {
             action: crate::machines::policy::Action::Propose { .. },
-        } => Some(ServerAgentBypass::PreLockMachinePolicyPropose),
-        Request::MachinePolicy { .. } => Some(ServerAgentBypass::PreLockMachinePolicyOwnerOnly),
-        Request::PlaceExplain { .. } => Some(ServerAgentBypass::PreLockPlaceExplain),
-        Request::MachineList => Some(ServerAgentBypass::PreLockMachineList),
-        Request::FolderProbe { .. } => Some(ServerAgentBypass::PreLockFolderProbe),
-        Request::AgentRead { source, .. } if source == "transcript" => {
+        }) => Some(ServerAgentBypass::PreLockMachinePolicyPropose),
+        Request::Machine(crate::api::MachineReq::MachinePolicy { .. }) => {
+            Some(ServerAgentBypass::PreLockMachinePolicyOwnerOnly)
+        }
+        Request::Machine(crate::api::MachineReq::PlaceExplain { .. }) => {
+            Some(ServerAgentBypass::PreLockPlaceExplain)
+        }
+        Request::Machine(crate::api::MachineReq::MachineList) => {
+            Some(ServerAgentBypass::PreLockMachineList)
+        }
+        Request::Machine(crate::api::MachineReq::FolderProbe { .. }) => {
+            Some(ServerAgentBypass::PreLockFolderProbe)
+        }
+        Request::Session(crate::api::SessionReq::AgentRead { source, .. })
+            if source == "transcript" =>
+        {
             Some(ServerAgentBypass::UnderLockTranscriptRead)
         }
         Request::BotMemory { .. } if crate::chat::recall::asked(req) => {
             Some(ServerAgentBypass::UnderLockChatRecall)
         }
-        Request::Events { .. } => Some(ServerAgentBypass::UnderLockEvents),
+        Request::Session(crate::api::SessionReq::Events { .. }) => {
+            Some(ServerAgentBypass::UnderLockEvents)
+        }
         Request::Worktree { .. } => Some(ServerAgentBypass::UnderLockWorktree),
-        Request::Hook { .. } => Some(ServerAgentBypass::UnderLockHook),
-        Request::Remote { .. } => Some(ServerAgentBypass::SessionRemote),
+        Request::Session(crate::api::SessionReq::Hook { .. }) => {
+            Some(ServerAgentBypass::UnderLockHook)
+        }
+        Request::Machine(crate::api::MachineReq::Remote { .. }) => {
+            Some(ServerAgentBypass::SessionRemote)
+        }
         _ => None,
     }
 }
@@ -394,7 +414,8 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
         match classify_server_agent_bypass(&req) {
             Some(ServerAgentBypass::SessionRemote) => {
                 assert_eq!(row.agent_session, AgentAccess::AllowWithCheck);
-                let Request::Remote { machine, request } = &req else {
+                let Request::Machine(crate::api::MachineReq::Remote { machine, request }) = &req
+                else {
                     unreachable!();
                 };
                 assert_eq!(
@@ -413,7 +434,7 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
             Some(ServerAgentBypass::PreLockMachinePolicyPropose) => {
                 assert_eq!(row.agent_session, AgentAccess::AllowWithCheck);
                 assert_eq!(row.owner, OwnerAccess::SessionOnly);
-                let Request::MachinePolicy { action } = req else {
+                let Request::Machine(crate::api::MachineReq::MachinePolicy { action }) = req else {
                     unreachable!();
                 };
                 let registry = Mutex::new(Sessions::open(&home.path).unwrap());
@@ -433,7 +454,7 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
             }
             Some(ServerAgentBypass::PreLockMachinePolicyOwnerOnly) => {
                 assert_eq!(row.agent_session, AgentAccess::Deny);
-                let Request::MachinePolicy { action } = req else {
+                let Request::Machine(crate::api::MachineReq::MachinePolicy { action }) = req else {
                     unreachable!();
                 };
                 let registry = Mutex::new(Sessions::open(&home.path).unwrap());
@@ -490,16 +511,16 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
                     AgentAccess::AllowWithCheck,
                     "Hook must allow a session's own token via authorize_hook on {label}"
                 );
-                let own_hook = Request::Hook {
+                let own_hook = Request::Session(crate::api::SessionReq::Hook {
                     id: caller.id.clone(),
                     event: "Stop".into(),
                     payload: serde_json::json!({}),
-                };
-                let other_hook = Request::Hook {
+                });
+                let other_hook = Request::Session(crate::api::SessionReq::Hook {
                     id: "other-session".into(),
                     event: "Stop".into(),
                     payload: serde_json::json!({}),
-                };
+                });
                 assert!(
                     core.authorize_hook("local-session-tok", &own_hook),
                     "authorize_hook must allow a session token's own Hook on {label}"
@@ -542,7 +563,8 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
             AgentAccess::DenyAtTransport => {
                 assert!(!legacy_ask);
                 let expected = match &req {
-                    Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
+                    Request::Session(crate::api::SessionReq::FolderOffer { .. })
+                    | Request::Session(crate::api::SessionReq::FolderRemove { .. }) => {
                         "folder access is given and removed in the Nunchiro window only"
                     }
                     Request::RoomRead { .. } | Request::RoomPin { .. } => {
@@ -567,7 +589,9 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
                 assert!(!legacy_ask);
                 let requires_lead_seat = matches!(
                     &req,
-                    Request::ScheduleList | Request::SessionTidy { .. } | Request::Routine { .. }
+                    Request::ScheduleList
+                        | Request::Session(crate::api::SessionReq::SessionTidy { .. })
+                        | Request::Routine { .. }
                 );
                 if requires_lead_seat {
                     assert_eq!(
@@ -702,20 +726,32 @@ fn oracle_agent_remote_and_underlock_bypass_routes() {
     let (_, full_secret) = crate::tokens::create(&home.path, Scope::Full, None, None).unwrap();
     let mut s = Sessions::open(&home.path).unwrap();
 
-    let remote_req = Request::Remote {
+    let remote_req = Request::Machine(crate::api::MachineReq::Remote {
         machine: "peer".into(),
-        request: Box::new(Request::List),
-    };
+        request: Box::new(Request::Session(crate::api::SessionReq::List)),
+    });
     assert!(matches!(
         crate::machines::split_session_remote(&s, remote_req.clone()),
-        std::ops::ControlFlow::Break((ref m, Request::List, true)) if m == "peer"
+        std::ops::ControlFlow::Break((ref m, Request::Session(crate::api::SessionReq::List), true)) if m == "peer"
     ));
     assert_eq!(
-        crate::server::check_session_remote_caller(&s, "worker-tok", "peer", &Request::List, true),
+        crate::server::check_session_remote_caller(
+            &s,
+            "worker-tok",
+            "peer",
+            &Request::Session(crate::api::SessionReq::List),
+            true
+        ),
         Ok("worker-1".into())
     );
     assert_eq!(
-        crate::server::check_session_remote_caller(&s, &full_secret, "peer", &Request::List, true),
+        crate::server::check_session_remote_caller(
+            &s,
+            &full_secret,
+            "peer",
+            &Request::Session(crate::api::SessionReq::List),
+            true
+        ),
         Err("operation not granted to a token on another machine".into())
     );
     let locked_caller = s.agent_caller("locked-tok").unwrap();
@@ -734,9 +770,9 @@ fn oracle_agent_remote_and_underlock_bypass_routes() {
     s.remote
         .routes
         .record("remote-s1", "peer-box", None, Some(canon_proj.clone()), 1);
-    let sticky_req = Request::AgentGet {
+    let sticky_req = Request::Session(crate::api::SessionReq::AgentGet {
         id: "remote-s1".into(),
-    };
+    });
     assert!(matches!(
         crate::machines::split_session_remote(&s, sticky_req.clone()),
         std::ops::ControlFlow::Break((ref m, _, false)) if m == "peer-box"
@@ -770,21 +806,21 @@ fn oracle_agent_remote_and_underlock_bypass_routes() {
     assert!(
         s.check_agent(
             &worker,
-            &Request::Events {
+            &Request::Session(crate::api::SessionReq::Events {
                 project: None,
                 since: None
-            }
+            })
         )
         .is_ok()
     );
     assert!(
         s.check_reader(
             &worker,
-            &Request::AgentRead {
+            &Request::Session(crate::api::SessionReq::AgentRead {
                 id: "worker-1".into(),
                 source: "transcript".into(),
                 lines: 10,
-            }
+            })
         )
         .is_ok()
     );
@@ -797,11 +833,11 @@ fn oracle_agent_remote_and_underlock_bypass_routes() {
     };
     assert!(crate::chat::recall::asked(&recall_req));
     assert!(s.check_agent(&worker, &recall_req).is_ok());
-    let hook_req = Request::Hook {
+    let hook_req = Request::Session(crate::api::SessionReq::Hook {
         id: "worker-1".into(),
         event: "Stop".into(),
         payload: serde_json::json!({}),
-    };
+    });
     assert_eq!(
         access_row(&hook_req).agent_session,
         AgentAccess::AllowWithCheck
@@ -837,62 +873,76 @@ fn oracle_home_locked_matches_legacy_check_locked_on_all_variants() {
             HomeLockedAccess::AllowWithCheck => {
                 // Verify dynamic variants pass `check_locked` when targeting self / Home folder.
                 let self_req = match &req {
-                    Request::AgentSend { text, .. } => Request::AgentSend {
-                        id: caller.id.clone(),
-                        text: text.clone(),
-                    },
-                    Request::AgentPrompt { text, .. } => Request::AgentPrompt {
-                        id: caller.id.clone(),
-                        text: text.clone(),
-                    },
-                    Request::SteerNow { text, seen, .. } => Request::SteerNow {
-                        id: caller.id.clone(),
-                        text: text.clone(),
-                        seen: seen.clone(),
-                    },
-                    Request::CancelSend { send, .. } => Request::CancelSend {
-                        id: caller.id.clone(),
-                        send: send.clone(),
-                    },
-                    Request::AgentRead { source, lines, .. } => Request::AgentRead {
+                    Request::Session(crate::api::SessionReq::AgentSend { text, .. }) => {
+                        Request::Session(crate::api::SessionReq::AgentSend {
+                            id: caller.id.clone(),
+                            text: text.clone(),
+                        })
+                    }
+                    Request::Session(crate::api::SessionReq::AgentPrompt { text, .. }) => {
+                        Request::Session(crate::api::SessionReq::AgentPrompt {
+                            id: caller.id.clone(),
+                            text: text.clone(),
+                        })
+                    }
+                    Request::Chat(crate::api::ChatReq::SteerNow { text, seen, .. }) => {
+                        Request::Chat(crate::api::ChatReq::SteerNow {
+                            id: caller.id.clone(),
+                            text: text.clone(),
+                            seen: seen.clone(),
+                        })
+                    }
+                    Request::Chat(crate::api::ChatReq::CancelSend { send, .. }) => {
+                        Request::Chat(crate::api::ChatReq::CancelSend {
+                            id: caller.id.clone(),
+                            send: send.clone(),
+                        })
+                    }
+                    Request::Session(crate::api::SessionReq::AgentRead {
+                        source, lines, ..
+                    }) => Request::Session(crate::api::SessionReq::AgentRead {
                         id: caller.id.clone(),
                         source: source.clone(),
                         lines: *lines,
-                    },
-                    Request::AgentGet { .. } => Request::AgentGet {
-                        id: caller.id.clone(),
-                    },
-                    Request::Read { after, .. } => Request::Read {
-                        id: caller.id.clone(),
-                        after: *after,
-                    },
-                    Request::Start { .. } => {
+                    }),
+                    Request::Session(crate::api::SessionReq::AgentGet { .. }) => {
+                        Request::Session(crate::api::SessionReq::AgentGet {
+                            id: caller.id.clone(),
+                        })
+                    }
+                    Request::Session(crate::api::SessionReq::Read { after, .. }) => {
+                        Request::Session(crate::api::SessionReq::Read {
+                            id: caller.id.clone(),
+                            after: *after,
+                        })
+                    }
+                    Request::Session(crate::api::SessionReq::Start { .. }) => {
                         let home_dir = crate::team::Team::open(&home.path).home();
                         std::fs::create_dir_all(&home_dir).unwrap();
                         let mut s = sample_start(AgentKind::Claude);
                         s.project = home_dir;
-                        Request::Start {
+                        Request::Session(crate::api::SessionReq::Start {
                             session: s,
                             folder: None,
                             env: BTreeMap::new(),
                             receipt: None,
-                        }
+                        })
                     }
-                    Request::PlaceStart { .. } => {
+                    Request::Machine(crate::api::MachineReq::PlaceStart { .. }) => {
                         let home_dir = crate::team::Team::open(&home.path).home();
                         std::fs::create_dir_all(&home_dir).unwrap();
                         let mut s = sample_start(AgentKind::Claude);
                         s.project = home_dir;
-                        Request::PlaceStart {
+                        Request::Machine(crate::api::MachineReq::PlaceStart {
                             machine: Some("local".into()),
                             needs: vec![],
-                            start: Box::new(Request::Start {
+                            start: Box::new(Request::Session(crate::api::SessionReq::Start {
                                 session: s,
                                 folder: None,
                                 env: BTreeMap::new(),
                                 receipt: None,
-                            }),
-                        }
+                            })),
+                        })
                     }
                     other => other.clone(),
                 };
@@ -1053,24 +1103,24 @@ fn oracle_outside_tokens_match_legacy_check_token_and_check_agent_on_all_variant
 #[test]
 fn oracle_all_eight_nested_box_request_envelopes() {
     let start_req = sample_start_req(AgentKind::Claude);
-    let anyway_start = Request::StartAnyway {
+    let anyway_start = Request::Session(crate::api::SessionReq::StartAnyway {
         start: Box::new(start_req.clone()),
-    };
-    let machine_start = Request::MachineStart {
+    });
+    let machine_start = Request::Machine(crate::api::MachineReq::MachineStart {
         access: crate::machines::MachineAccess::ApprovalRequired,
         start: Box::new(start_req.clone()),
-    };
-    let fwd_start = Request::Forwarded {
+    });
+    let fwd_start = Request::Machine(crate::api::MachineReq::Forwarded {
         caller: sample_remote_caller(),
         request: Box::new(start_req.clone()),
-    };
+    });
 
     // 1. Admit
     assert_eq!(
-        access_row(&Request::Admit {
+        access_row(&Request::Machine(crate::api::MachineReq::Admit {
             cap: Some(2),
             start: Box::new(start_req.clone())
-        })
+        }))
         .nested_check,
         NestedCheck::AdmitStart
     );
@@ -1080,36 +1130,36 @@ fn oracle_all_eight_nested_box_request_envelopes() {
         machine_start.clone(),
         fwd_start.clone(),
     ] {
-        let req = Request::Admit {
+        let req = Request::Machine(crate::api::MachineReq::Admit {
             cap: Some(2),
             start: Box::new(valid_inner),
-        };
+        });
         assert!(crate::machines::admission::unwrap_admit(req.clone(), true).is_ok());
         assert!(crate::machines::admission::unwrap_admit(req, false).is_err());
     }
     for invalid_inner in [
-        Request::List,
-        Request::Forwarded {
+        Request::Session(crate::api::SessionReq::List),
+        Request::Machine(crate::api::MachineReq::Forwarded {
             caller: sample_remote_caller(),
-            request: Box::new(Request::List),
-        },
-        Request::Admit {
+            request: Box::new(Request::Session(crate::api::SessionReq::List)),
+        }),
+        Request::Machine(crate::api::MachineReq::Admit {
             cap: Some(1),
             start: Box::new(start_req.clone()),
-        },
+        }),
     ] {
-        let req = Request::Admit {
+        let req = Request::Machine(crate::api::MachineReq::Admit {
             cap: Some(2),
             start: Box::new(invalid_inner),
-        };
+        });
         assert!(crate::machines::admission::unwrap_admit(req, true).is_err());
     }
     assert!(
         crate::machines::admission::unwrap_admit(
-            Request::Admit {
+            Request::Machine(crate::api::MachineReq::Admit {
                 cap: Some(0),
                 start: Box::new(start_req.clone()),
-            },
+            }),
             true
         )
         .is_err()
@@ -1124,30 +1174,30 @@ fn oracle_all_eight_nested_box_request_envelopes() {
     assert!(crate::machines::unwrap_machine_start(machine_start, false).is_err());
     assert!(
         crate::machines::unwrap_machine_start(
-            Request::MachineStart {
+            Request::Machine(crate::api::MachineReq::MachineStart {
                 access: crate::machines::MachineAccess::ApprovalRequired,
                 start: Box::new(anyway_start.clone()),
-            },
+            }),
             true
         )
         .is_ok()
     );
     assert!(
         crate::machines::unwrap_machine_start(
-            Request::MachineStart {
+            Request::Machine(crate::api::MachineReq::MachineStart {
                 access: crate::machines::MachineAccess::ApprovalRequired,
-                start: Box::new(Request::List),
-            },
+                start: Box::new(Request::Session(crate::api::SessionReq::List)),
+            }),
             true
         )
         .is_err()
     );
 
     // 3. MachineSettings
-    let ms = Request::MachineSettings {
+    let ms = Request::Machine(crate::api::MachineReq::MachineSettings {
         machine: "peer".into(),
         inner: Box::new(Request::AccountList),
-    };
+    });
     assert_eq!(
         access_row(&ms).nested_check,
         NestedCheck::MachineSettingsInner
@@ -1202,53 +1252,53 @@ fn oracle_all_eight_nested_box_request_envelopes() {
     assert!(crate::pressure::unwrap_anyway(anyway_start.clone(), false).is_err());
     assert!(
         crate::pressure::unwrap_anyway(
-            Request::StartAnyway {
-                start: Box::new(Request::List)
-            },
+            Request::Session(crate::api::SessionReq::StartAnyway {
+                start: Box::new(Request::Session(crate::api::SessionReq::List))
+            }),
             true
         )
         .is_err()
     );
 
     // 5. PlaceStart
-    let place_ok = Request::PlaceStart {
+    let place_ok = Request::Machine(crate::api::MachineReq::PlaceStart {
         machine: Some("local".into()),
         needs: vec![],
         start: Box::new(start_req.clone()),
-    };
+    });
     assert_eq!(
         access_row(&place_ok).nested_check,
         NestedCheck::PlaceStartInner
     );
     assert!(crate::machines::admission::split_start_request(place_ok, false).is_ok());
-    let place_anyway = Request::PlaceStart {
+    let place_anyway = Request::Machine(crate::api::MachineReq::PlaceStart {
         machine: Some("local".into()),
         needs: vec![],
         start: Box::new(anyway_start),
-    };
+    });
     assert!(crate::machines::admission::split_start_request(place_anyway.clone(), true).is_ok());
     assert!(crate::machines::admission::split_start_request(place_anyway, false).is_err());
-    let place_bad = Request::PlaceStart {
+    let place_bad = Request::Machine(crate::api::MachineReq::PlaceStart {
         machine: Some("local".into()),
         needs: vec![],
-        start: Box::new(Request::List),
-    };
+        start: Box::new(Request::Session(crate::api::SessionReq::List)),
+    });
     assert!(crate::machines::admission::split_start_request(place_bad, true).is_err());
 
     // 6. StartOrWait
-    let sow = Request::StartOrWait {
+    let sow = Request::Session(crate::api::SessionReq::StartOrWait {
         start: Box::new(start_req),
-    };
+    });
     assert_eq!(access_row(&sow).nested_check, NestedCheck::StartOrWaitInner);
     assert_eq!(access_row(&sow).owner, OwnerAccess::WindowOnly);
     assert_eq!(access_row(&sow).agent_session, AgentAccess::Deny);
 
     // 7. Remote & 8. Forwarded
     assert_eq!(
-        access_row(&Request::Remote {
+        access_row(&Request::Machine(crate::api::MachineReq::Remote {
             machine: "peer".into(),
-            request: Box::new(Request::List),
-        })
+            request: Box::new(Request::Session(crate::api::SessionReq::List)),
+        }))
         .nested_check,
         NestedCheck::RemoteInner
     );
@@ -1261,22 +1311,22 @@ fn oracle_all_eight_nested_box_request_envelopes() {
         PeerAccess::WritableOnly
     );
     assert_eq!(
-        access_row(&Request::Forwarded {
+        access_row(&Request::Machine(crate::api::MachineReq::Forwarded {
             caller: sample_remote_caller(),
-            request: Box::new(Request::Health),
-        })
+            request: Box::new(Request::Machine(crate::api::MachineReq::Health)),
+        }))
         .peer_machine,
         PeerAccess::ReadOnly
     );
     assert_eq!(
-        access_row(&Request::Forwarded {
+        access_row(&Request::Machine(crate::api::MachineReq::Forwarded {
             caller: sample_remote_caller(),
-            request: Box::new(Request::TokenCreate {
+            request: Box::new(Request::Token(crate::api::TokenReq::TokenCreate {
                 scope: Scope::Read,
                 project: None,
                 expires_in_ms: None,
-            }),
-        })
+            })),
+        }))
         .peer_machine,
         PeerAccess::LocalOnly
     );
@@ -1293,12 +1343,12 @@ fn oracle_all_eight_nested_box_request_envelopes() {
     assert!(
         core.check_agent(
             &caller,
-            &Request::Start {
+            &Request::Session(crate::api::SessionReq::Start {
                 session: skip_claude,
                 folder: None,
                 env: BTreeMap::new(),
                 receipt: None,
-            }
+            })
         )
         .is_err()
     );
@@ -1307,12 +1357,12 @@ fn oracle_all_eight_nested_box_request_envelopes() {
     assert!(
         core.check_agent(
             &caller,
-            &Request::Start {
+            &Request::Session(crate::api::SessionReq::Start {
                 session: bypass_codex,
                 folder: None,
                 env: BTreeMap::new(),
                 receipt: None,
-            }
+            })
         )
         .is_err()
     );

@@ -160,7 +160,7 @@ fn search(
     let Reply::Snapshot { sessions: rows, .. } = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
-        .handle(Request::List)?
+        .handle(Request::Session(crate::api::SessionReq::List))?
     else {
         return Err("session list unavailable".into());
     };

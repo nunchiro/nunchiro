@@ -49,11 +49,11 @@ pub(crate) fn try_answer_request_off_lock(
     if stopping.load(Ordering::SeqCst) {
         return None;
     }
-    let Request::Answer {
+    let Request::Approval(crate::api::ApprovalReq::Answer {
         item,
         answer,
         confirmed,
-    } = request
+    }) = request
     else {
         return None;
     };

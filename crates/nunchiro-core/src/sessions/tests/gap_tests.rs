@@ -32,13 +32,21 @@ fn agent_line(f: &mut Flood, text: &str) -> crate::delivery::Send {
     sent(f.core.send(&id, &id, text.into(), vec![], true))
 }
 fn owner_prompt(f: &mut Flood, text: &str) -> crate::delivery::Send {
-    sent(f.core.handle(Request::AgentPrompt {
-        id: f.id.clone(),
-        text: text.into(),
-    }))
+    sent(
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
+                id: f.id.clone(),
+                text: text.into(),
+            })),
+    )
 }
 fn wait_of(f: &mut Flood, send: &str) -> Option<String> {
-    let Ok(Reply::Agent { session }) = f.core.handle(Request::AgentGet { id: f.id.clone() }) else {
+    let Ok(Reply::Agent { session }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentGet {
+                id: f.id.clone(),
+            }))
+    else {
         panic!("no session")
     };
     session.send_waits.get(send).cloned()
@@ -47,7 +55,11 @@ fn status(f: &Flood, send: &str) -> String {
     send_row(f, send).status
 }
 fn typing(f: &mut Flood) {
-    f.core.handle(Request::Typing { id: f.id.clone() }).unwrap();
+    f.core
+        .handle(Request::Chat(crate::api::ChatReq::Typing {
+            id: f.id.clone(),
+        }))
+        .unwrap();
 }
 /// The owner's last key was `TYPING_QUIET` ago.
 fn quiet(f: &mut Flood) {
@@ -152,10 +164,13 @@ fn keys_and_text_without_enter_are_no_prompt_delivered() {
         f.core
             .send("user", &id, String::new(), vec!["down".into()], false),
     );
-    let text = sent(f.core.handle(Request::AgentSend {
-        id: id.clone(),
-        text: "abc".into(),
-    }));
+    let text = sent(
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentSend {
+                id: id.clone(),
+                text: "abc".into(),
+            })),
+    );
     for _ in 0..3 {
         f.core.flush_delivery().unwrap();
     }
@@ -239,20 +254,20 @@ fn send_now_skips_the_typing_wait() {
     f.core.flush_delivery().unwrap();
     assert_eq!(got(&f), b"");
     f.core
-        .handle(Request::SendNow {
+        .handle(Request::Chat(crate::api::ChatReq::SendNow {
             id: f.id.clone(),
             send: line.id.clone(),
-        })
+        }))
         .unwrap();
     f.core.flush_delivery().unwrap();
     assert_eq!(got(&f), paste_1085("agent line"), "goes while he types");
     // His own prompt never waits for him: no choice to make on it.
     typing(&mut f);
     let mine = owner_prompt(&mut f, "mine");
-    let refused = f.core.handle(Request::SendNow {
+    let refused = f.core.handle(Request::Chat(crate::api::ChatReq::SendNow {
         id: f.id.clone(),
         send: mine.id,
-    });
+    }));
     assert!(refused.is_err(), "{refused:?}");
 }
 
@@ -262,10 +277,10 @@ fn later_waits_for_the_turn_after_the_owners_next_prompt() {
     typing(&mut f);
     let line = agent_line(&mut f, "agent line");
     f.core
-        .handle(Request::SendLater {
+        .handle(Request::Chat(crate::api::ChatReq::SendLater {
             id: f.id.clone(),
             send: line.id.clone(),
-        })
+        }))
         .unwrap();
     quiet(&mut f);
     f.core.flush_delivery().unwrap();
@@ -290,10 +305,10 @@ fn an_attached_message_goes_under_the_owners_next_prompt() {
     typing(&mut f);
     let line = agent_line(&mut f, "agent words");
     f.core
-        .handle(Request::SendAttach {
+        .handle(Request::Chat(crate::api::ChatReq::SendAttach {
             id: id.clone(),
             send: line.id.clone(),
-        })
+        }))
         .unwrap();
     quiet(&mut f);
     f.core.flush_delivery().unwrap();
@@ -323,14 +338,14 @@ fn an_attached_message_goes_under_the_owners_next_prompt() {
     typing(&mut f);
     let other = agent_line(&mut f, "more words");
     for request in [
-        Request::SendAttach {
+        Request::Chat(crate::api::ChatReq::SendAttach {
             id: id.clone(),
             send: other.id.clone(),
-        },
-        Request::SendDetach {
+        }),
+        Request::Chat(crate::api::ChatReq::SendDetach {
             id: id.clone(),
             send: other.id.clone(),
-        },
+        }),
     ] {
         f.core.handle(request).unwrap();
     }
@@ -349,23 +364,23 @@ fn the_new_requests_are_the_owners_only() {
     };
     let send = line.id.clone();
     for request in [
-        Request::Typing { id: id.clone() },
-        Request::SendNow {
+        Request::Chat(crate::api::ChatReq::Typing { id: id.clone() }),
+        Request::Chat(crate::api::ChatReq::SendNow {
             id: id.clone(),
             send: send.clone(),
-        },
-        Request::SendLater {
+        }),
+        Request::Chat(crate::api::ChatReq::SendLater {
             id: id.clone(),
             send: send.clone(),
-        },
-        Request::SendAttach {
+        }),
+        Request::Chat(crate::api::ChatReq::SendAttach {
             id: id.clone(),
             send: send.clone(),
-        },
-        Request::SendDetach {
+        }),
+        Request::Chat(crate::api::ChatReq::SendDetach {
             id: id.clone(),
             send: send.clone(),
-        },
+        }),
     ] {
         let refused = f.core.handle_agent(&peer, request.clone());
         assert!(refused.is_err(), "{request:?}: {refused:?}");
@@ -415,10 +430,10 @@ fn an_attached_senders_name_carries_no_control_character() {
 
 fn direct(f: &mut Flood, on: bool) {
     f.core
-        .handle(Request::Direct {
+        .handle(Request::Chat(crate::api::ChatReq::Direct {
             id: f.id.clone(),
             on,
-        })
+        }))
         .unwrap();
 }
 
@@ -460,7 +475,12 @@ fn the_owners_prompt_goes_while_direct_is_on_and_the_box_is_empty() {
 #[test]
 fn at_box_reads_the_input_box_and_no_question() {
     let mut f = seat("gap-at-box", AgentKind::Claude, &claude_box(""));
-    let Ok(Reply::Agent { session }) = f.core.handle(Request::AgentGet { id: f.id.clone() }) else {
+    let Ok(Reply::Agent { session }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentGet {
+                id: f.id.clone(),
+            }))
+    else {
         panic!("no session")
     };
     assert!(session.at_box);
@@ -469,7 +489,12 @@ fn at_box_reads_the_input_box_and_no_question() {
         AgentKind::Claude,
         &String::from_utf8(dialog_after(0)).unwrap(),
     );
-    let Ok(Reply::Agent { session }) = g.core.handle(Request::AgentGet { id: g.id.clone() }) else {
+    let Ok(Reply::Agent { session }) =
+        g.core
+            .handle(Request::Session(crate::api::SessionReq::AgentGet {
+                id: g.id.clone(),
+            }))
+    else {
         panic!("no session")
     };
     assert!(!session.at_box);
@@ -789,7 +814,11 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
     let mut f = seat("dl-closing", AgentKind::Claude, &claude_box(""));
     f.core.entries.get_mut(&f.id).unwrap().meta.state = SessionState::Exited;
     f.core.entries.get_mut(&f.id).unwrap().pty = None;
-    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
+    f.core
+        .handle(Request::Session(crate::api::SessionReq::Close {
+            id: f.id.clone(),
+        }))
+        .unwrap();
     in_band(
         "closing",
         f.core.next_deadline().expect("closing deadline"),

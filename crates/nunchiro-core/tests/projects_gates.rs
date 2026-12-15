@@ -40,7 +40,7 @@ fn project_ops_refuse_a_session_token() {
     let _core = home::spawn_serve(&home, &[]);
     let started = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -59,7 +59,7 @@ fn project_ops_refuse_a_session_token() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap();
     let Reply::Started { session, .. } = started else {
@@ -69,10 +69,10 @@ fn project_ops_refuse_a_session_token() {
     let token = loop {
         if let Ok(Reply::Output { data, .. }) = call(
             &home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: session.id.clone(),
                 after: 0,
-            },
+            }),
         ) && let Some(t) = String::from_utf8_lossy(&data)
             .lines()
             .find_map(|l| l.split_once("TOKEN:").map(|(_, t)| t.trim().to_string()))
@@ -121,7 +121,7 @@ fn a_test_core_records_open_in_editor_and_spawns_nothing() {
     let _core = home::spawn_serve(&home, &[("PATH", &path)]);
     call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -136,7 +136,7 @@ fn a_test_core_records_open_in_editor_and_spawns_nothing() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap();
     let owner = std::fs::read_to_string(home.join("core.token")).unwrap();
@@ -162,7 +162,7 @@ fn open_in_editor_accepts_a_legacy_root_worktree() {
     let _core = home::spawn_serve(&home, &[]);
     call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -177,7 +177,7 @@ fn open_in_editor_accepts_a_legacy_root_worktree() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap();
     let wt = home

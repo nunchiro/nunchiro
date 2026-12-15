@@ -71,16 +71,7 @@ impl SubjectKind {
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// What a user may grant. Never (answer decisions, change settings, touch agent config) has no API,
-/// so it is not a level; `Act` implies `Read`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "ApprovalLevel"))]
-#[serde(rename_all = "snake_case")]
-pub enum Level {
-    Read,
-    Act,
-}
+pub use nunchiro_wire::approval::Level;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

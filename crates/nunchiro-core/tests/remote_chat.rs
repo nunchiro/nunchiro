@@ -277,13 +277,13 @@ fn remote_chat_page_context_diff_and_set_mode_relay_over_owner_ws() {
 
     let refresh_err = server::call(
         &h.guard.home,
-        Request::Remote {
+        Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "macbook".into(),
-            request: Box::new(Request::SessionContext {
+            request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: REMOTE_SESSION.into(),
                 refresh: true,
-            }),
-        },
+            })),
+        }),
     )
     .unwrap_err();
     assert_eq!(
@@ -357,15 +357,15 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
     // Pure session reads allowed on ReadOnly links (`PrChip` is WritableOnly because `read_pr_chip`
     // spawns `gh pr view` and writes Work Items via `Ledger::observe_pr_open`).
     for req in [
-        Request::ChatPage {
+        Request::Chat(nunchiro_core::api::ChatReq::ChatPage {
             id: "s1".into(),
             before: None,
             after: None,
-        },
-        Request::SessionContext {
+        }),
+        Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
             id: "s1".into(),
             refresh: false,
-        },
+        }),
     ] {
         assert!(read_only::is_read(&req), "expected ReadOnly read: {req:?}");
         assert!(
@@ -377,38 +377,38 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
     // Mutations, repo/diff/file reads, PrChip, HandoffPreview, SetMode, and refresh=true MUST be refused.
     for req in [
         Request::PrChip { id: "s1".into() },
-        Request::SessionContext {
+        Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
             id: "s1".into(),
             refresh: true,
-        },
-        Request::HandoffPreview {
+        }),
+        Request::Chat(nunchiro_core::api::ChatReq::HandoffPreview {
             id: "s1".into(),
             through: None,
             last_five: true,
-        },
-        Request::DiffList {
+        }),
+        Request::Chat(nunchiro_core::api::ChatReq::DiffList {
             session: "s1".into(),
             scope: Default::default(),
             git: false,
             fresh: false,
-        },
-        Request::DiffFile {
+        }),
+        Request::Chat(nunchiro_core::api::ChatReq::DiffFile {
             session: "s1".into(),
             path: "a.rs".into(),
             scope: Default::default(),
-        },
-        Request::SetMode {
+        }),
+        Request::Permission(nunchiro_core::api::PermissionReq::SetMode {
             id: "s1".into(),
             mode: "plan".into(),
-        },
-        Request::SendText {
+        }),
+        Request::Chat(nunchiro_core::api::ChatReq::SendText {
             id: "s1".into(),
             text: "hi".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
-        Request::Close { id: "s1".into() },
+        }),
+        Request::Session(nunchiro_core::api::SessionReq::Close { id: "s1".into() }),
     ] {
         assert!(!read_only::is_read(&req), "must NOT be ReadOnly: {req:?}");
         let err = read_only::check_read_only_send(&dir, "vps", &req).unwrap_err();

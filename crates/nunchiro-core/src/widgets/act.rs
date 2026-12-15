@@ -2,6 +2,7 @@
 //! the core's own cached run and sends it through the V1A-04 delivery path as `widget:<name>`. The window sends
 //! only the row index and the run it saw; it never supplies text. Owner only, like `widget_run`: a session token is
 //! refused by `grants::request_target`, which names no widget op.
+use crate::api::SessionReq;
 use crate::{
     api::{AgentKind, Reply, Request, Response, Session, SessionState, StartSession},
     approval::{self, Level},
@@ -238,6 +239,14 @@ fn recent() -> &'static Recent {
 
 /// Owner-only dispatch for `widget_act` (server.rs and http/mod.rs, after their auth checks). `stopping` is the
 /// socket server's flag (the window path has none, as for its `start`).
+fn snapshot_sessions(sessions: &mut Sessions) -> Result<Vec<Session>, String> {
+    let Reply::Snapshot { sessions: all, .. } = sessions.handle(SessionReq::Snapshot.into())?
+    else {
+        return Err("unexpected snapshot reply".into());
+    };
+    Ok(all)
+}
+
 pub(crate) fn handle(
     home: &Path,
     registry: &Mutex<Sessions>,
@@ -280,10 +289,7 @@ pub(crate) fn handle(
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let (enabled, all) = {
         let mut sessions = lock()?;
-        let Reply::Snapshot { sessions: all, .. } = sessions.handle(Request::Snapshot)? else {
-            return Err("unexpected snapshot reply".into());
-        };
-        (sessions.script_widgets(), all)
+        (sessions.script_widgets(), snapshot_sessions(&mut sessions)?)
     };
     if !enabled {
         return Err(super::OFF.into());
@@ -361,10 +367,7 @@ pub(crate) fn handle(
                     return Err("core is stopping".into());
                 }
                 // v1b-21: counted under the lock that starts, so two clicks never pass the cap together.
-                let Reply::Snapshot { sessions: now, .. } = sessions.handle(Request::Snapshot)?
-                else {
-                    return Err("unexpected snapshot reply".into());
-                };
+                let now = snapshot_sessions(&mut sessions)?;
                 let running = now
                     .iter()
                     .filter(|s| {
@@ -447,10 +450,7 @@ fn web_act(
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let (enabled, all) = {
         let mut sessions = lock()?;
-        let Reply::Snapshot { sessions: all, .. } = sessions.handle(Request::Snapshot)? else {
-            return Err("unexpected snapshot reply".into());
-        };
-        (sessions.web_widgets(), all)
+        (sessions.web_widgets(), snapshot_sessions(&mut sessions)?)
     };
     if !enabled {
         return Err(super::web::OFF.into());
@@ -520,7 +520,8 @@ fn web_act(
                 if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
                     return Err("core is stopping".into());
                 }
-                let Reply::Snapshot { sessions: now, .. } = sessions.handle(Request::Snapshot)?
+                let Reply::Snapshot { sessions: now, .. } =
+                    sessions.handle(SessionReq::Snapshot.into())?
                 else {
                     return Err("unexpected snapshot reply".into());
                 };

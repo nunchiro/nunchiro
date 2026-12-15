@@ -38,17 +38,7 @@ pub enum Base {
     NotGit,
 }
 
-/// Ticket 374: what a diff request compares with. `Branch` is where HEAD left origin's default branch, from the
-/// last fetched origin (no network); behaviour from t3code apps/web/src/components/DiffPanel.tsx:678-700 (MIT).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "DiffScope"))]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-    #[default]
-    Session,
-    Branch,
-}
+pub use nunchiro_wire::chat::DiffScope as Scope;
 
 /// Whether the Branch scope can compare in this folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,11 +372,11 @@ static LISTS: LazyLock<Mutex<Lists>> = LazyLock::new(Default::default);
 /// facts read (HEAD's branch, origin's, packed refs, the config). A list a person asked for (`fresh`) runs git and
 /// replaces the kept one; the Branch list and every patch always run git.
 pub fn run(dir: PathBuf, base: Option<Base>, request: Request) -> Response {
-    let Request::DiffList {
+    let Request::Chat(crate::api::ChatReq::DiffList {
         scope: Scope::Session,
         git: facts,
         ..
-    } = request
+    }) = request
     else {
         return read(dir, base, request);
     };
@@ -403,7 +393,10 @@ pub fn run(dir: PathBuf, base: Option<Base>, request: Request) -> Response {
     // Read before git runs: a change while it runs makes the next stamp differ.
     let stamp = stamp::stamp(&dir, before.iter().map(String::as_str));
     // A list a person asked for (`fresh`) reads git and replaces the kept one.
-    let fresh = matches!(request, Request::DiffList { fresh: true, .. });
+    let fresh = matches!(
+        request,
+        Request::Chat(crate::api::ChatReq::DiffList { fresh: true, .. })
+    );
     if !fresh
         && let (Some(k), Some(now)) = (kept, stamp)
         && k.stamp == now
@@ -473,7 +466,8 @@ pub fn run(dir: PathBuf, base: Option<Base>, request: Request) -> Response {
 /// One diff request, read from git.
 fn read(dir: PathBuf, mut base: Option<Base>, request: Request) -> Response {
     let scope = match &request {
-        Request::DiffList { scope, .. } | Request::DiffFile { scope, .. } => *scope,
+        Request::Chat(crate::api::ChatReq::DiffList { scope, .. })
+        | Request::Chat(crate::api::ChatReq::DiffFile { scope, .. }) => *scope,
         _ => Scope::Session,
     };
     // RC2b item 7: `start` runs once, so one failed git call there (a timeout under load, PATH)
@@ -486,14 +480,16 @@ fn read(dir: PathBuf, mut base: Option<Base>, request: Request) -> Response {
     // A list says whether Branch can compare; a Branch list where it cannot falls back to the session's changes.
     let branch = (base != Some(Base::NotGit)
         && (scope == Scope::Branch
-            || matches!(request, Request::DiffList { .. })
+            || matches!(request, Request::Chat(crate::api::ChatReq::DiffList { .. }))
             || matches!(base, Some(Base::Commit { .. }))))
     .then(|| branch(&dir));
     if let (Scope::Branch, Some(Branch::Ready { default })) = (scope, &branch) {
         base = Some(Base::Commit {
             sha: fork_point(&dir, default)?,
         });
-    } else if scope == Scope::Branch && matches!(request, Request::DiffFile { .. }) {
+    } else if scope == Scope::Branch
+        && matches!(request, Request::Chat(crate::api::ChatReq::DiffFile { .. }))
+    {
         return Err("no branch to compare with".into());
     } else if let (Some(Base::Commit { sha }), Some(Branch::Ready { default })) = (&base, &branch)
         && valid_sha(sha)
@@ -514,7 +510,7 @@ fn read(dir: PathBuf, mut base: Option<Base>, request: Request) -> Response {
         }
     };
     match request {
-        Request::DiffList { git: asked, .. } => {
+        Request::Chat(crate::api::ChatReq::DiffList { git: asked, .. }) => {
             let (files, truncated) = match &reference {
                 Some(r) => changes(&dir, r)?,
                 None => (vec![], false),
@@ -533,7 +529,7 @@ fn read(dir: PathBuf, mut base: Option<Base>, request: Request) -> Response {
                 git,
             })
         }
-        Request::DiffFile { path, .. } => {
+        Request::Chat(crate::api::ChatReq::DiffFile { path, .. }) => {
             if missing {
                 return Err(GONE.into());
             }
@@ -923,12 +919,12 @@ mod tests {
     }
 
     fn list(dir: &Path, base: Base) -> (Option<Base>, Vec<Change>) {
-        let request = Request::DiffList {
+        let request = Request::Chat(crate::api::ChatReq::DiffList {
             session: "s".into(),
             scope: Scope::Session,
             git: false,
             fresh: false,
-        };
+        });
         match run(dir.to_path_buf(), Some(base), request).unwrap() {
             Reply::Diff { base, files, .. } => (base, files),
             other => panic!("not a diff reply: {other:?}"),
@@ -973,11 +969,11 @@ mod tests {
             "the default branch's own commits are not the session's"
         );
         assert_eq!(base, Some(Base::Commit { sha: fork.clone() }));
-        let file = Request::DiffFile {
+        let file = Request::Chat(crate::api::ChatReq::DiffFile {
             session: "s".into(),
             path: "landed.txt".into(),
             scope: Scope::Session,
-        };
+        });
         assert!(run(dir.clone(), Some(Base::Commit { sha: stale }), file).is_err());
 
         // A start after the branch point (the session's own commit) stays the base.
@@ -1018,11 +1014,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("a.txt", "M")]
         );
-        let request = Request::DiffFile {
+        let request = Request::Chat(crate::api::ChatReq::DiffFile {
             session: "s".into(),
             path: "a.txt".into(),
             scope: Scope::Session,
-        };
+        });
         match run(dir.clone(), Some(Base::NotGit), request).unwrap() {
             Reply::DiffFile(p) => assert!(p.patch.unwrap().contains("+changed"), "patch"),
             other => panic!("not a patch reply: {other:?}"),
@@ -1288,12 +1284,12 @@ mod tests {
             .trim()
             .to_string();
         let facts_of = |asked: bool| {
-            let request = Request::DiffList {
+            let request = Request::Chat(crate::api::ChatReq::DiffList {
                 session: "s".into(),
                 scope: Scope::Session,
                 git: asked,
                 fresh: false,
-            };
+            });
             match run(
                 dir.clone(),
                 Some(Base::Commit { sha: sha.clone() }),

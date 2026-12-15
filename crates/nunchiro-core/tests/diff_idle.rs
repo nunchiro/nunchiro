@@ -68,12 +68,12 @@ fn diff_list_runs_git_only_after_a_change_or_the_fallback() {
     unsafe { std::env::set_var("PATH", format!("{}:{path}", bin.display())) };
 
     let ask = |git: bool| {
-        let request = Request::DiffList {
+        let request = Request::Chat(nunchiro_core::api::ChatReq::DiffList {
             session: "s".into(),
             scope: Scope::Session,
             git,
             fresh: false,
-        };
+        });
         match diff::run(
             dir.clone(),
             Some(Base::Commit { sha: sha.clone() }),

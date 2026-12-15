@@ -117,11 +117,11 @@ fn existing_install_keeps_built_in_until_card_is_answered() {
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     assert!(read_features(&mut core)["browser.agent_default"].is_null());
     assert_eq!(core.queue.owner_items().len(), 1);
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card_id,
         answer: crate::queue::Answer::AllowOnce,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert_eq!(read_features(&mut core)["browser.agent_default"], "sealed");
     assert!(core.queue.owner_items().is_empty());
@@ -140,11 +140,11 @@ fn existing_install_card_no_writes_built_in_and_never_repeats() {
     std::fs::write(home.join("settings.json"), "{}").unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     let card_id = core.queue.owner_items()[0].id.clone();
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card_id,
         answer: crate::queue::Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert_eq!(
         read_features(&mut core)["browser.agent_default"],

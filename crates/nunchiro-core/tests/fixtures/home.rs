@@ -283,7 +283,10 @@ fn spawn_serve_to(home: &Path, envs: &[(&str, &str)], stderr: Stdio) -> ServeGua
     };
     // A panic here drops `guard`, which stops this daemon by its PID.
     wait_until("the core to become ready", Duration::from_secs(5), || {
-        match nunchiro_core::server::call(home, nunchiro_core::api::Request::Snapshot) {
+        match nunchiro_core::server::call(
+            home,
+            nunchiro_core::api::Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+        ) {
             Ok(nunchiro_core::api::Reply::Snapshot { .. }) => Ok(()),
             Ok(_) => Err("a reply other than Snapshot".to_string()),
             Err(e) => Err(e),

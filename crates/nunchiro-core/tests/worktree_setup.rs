@@ -79,7 +79,9 @@ impl Core {
             repo,
             process,
         };
-        until("core ready", || call(&core.home, Request::Snapshot).is_ok());
+        until("core ready", || {
+            call(&core.home, Request::Session(SessionReq::Snapshot)).is_ok()
+        });
         core
     }
     fn json(&self, request: Value) -> Result<Value, String> {
@@ -114,7 +116,8 @@ impl Core {
         self.json(json!({"op":"setup_grant","path":path,"hash":hash}))
     }
     fn snapshot(&self) -> Value {
-        serde_json::to_value(call(&self.home, Request::Snapshot).unwrap()).unwrap()
+        serde_json::to_value(call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap())
+            .unwrap()
     }
     fn tabs(&self, path: &Path, label: &str) -> Vec<Value> {
         self.snapshot()["sessions"]

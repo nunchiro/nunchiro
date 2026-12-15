@@ -151,7 +151,7 @@ pub(crate) fn switch_model_checked(
 ) -> Response {
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let row = match &request {
-        Request::SwitchModel { id, .. } => {
+        Request::Session(crate::api::SessionReq::SwitchModel { id, .. }) => {
             let sessions = lock()?;
             snapshot_codex_switch(&sessions, id)
         }

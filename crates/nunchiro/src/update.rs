@@ -108,7 +108,7 @@ fn owner_only(session: bool) -> Result<(), String> {
 /// connecting process (`inside_token`): from inside a session the owner token is that session's caller, so an
 /// owner-only request is refused. `TokenList` is owner-only and reads only; no core answering refuses too.
 fn owner_by_process(home: &Path) -> Result<(), String> {
-    call(home, Request::TokenList).map(|_| ()).map_err(|e| {
+    call(home, Request::Token(nunchiro_core::api::TokenReq::TokenList)).map(|_| ()).map_err(|e| {
         format!("refused: `nunchiro update` is for the owner, not for a session; use Settings > About ({e})")
     })
 }
@@ -791,7 +791,7 @@ fn core_commit(home: &Path) -> Option<String> {
 /// leaving the old commit in `core.start.json` with nothing serving. `call_once_value`: never starts a core and stays
 /// forward-compatible when a newer core emits new `OwnerAsk` or `Snapshot` variants.
 fn live_commit(home: &Path) -> Option<String> {
-    crate::call_once_value(home, Request::List)
+    crate::call_once_value(home, Request::Session(nunchiro_core::api::SessionReq::List))
         .ok()
         .is_some_and(|v| v["type"].as_str() == Some("snapshot"))
         .then(|| core_commit(home))
@@ -1163,10 +1163,10 @@ fn replace_core(home: &Path, bundle: &Path, commit: &str, before: &[String]) -> 
         let lost: Vec<&String> = before
             .iter()
             .filter(|id| {
-                let read = Request::Read {
+                let read = Request::Session(nunchiro_core::api::SessionReq::Read {
                     id: (*id).clone(),
                     after: 0,
-                };
+                });
                 !after.contains(id)
                     || crate::call_value(home, read)
                         .ok()
@@ -1190,7 +1190,7 @@ fn replace_core(home: &Path, bundle: &Path, commit: &str, before: &[String]) -> 
 /// The ids of the sessions that run now. Reads raw JSON so an older CLI verifying a newer core after hot-swap does
 /// not fail deserializing newly added `OwnerAsk` variants or snapshot fields.
 fn sessions(home: &Path) -> Result<Vec<String>, String> {
-    let reply = crate::call_value(home, Request::List)?;
+    let reply = crate::call_value(home, Request::Session(nunchiro_core::api::SessionReq::List))?;
     if reply["type"].as_str() != Some("snapshot") {
         return Err(format!("unexpected reply {reply}"));
     }

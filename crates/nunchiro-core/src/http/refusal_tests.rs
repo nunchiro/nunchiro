@@ -305,7 +305,11 @@ fn unix_socket_client_handles_newer_core_unknown_reply_and_older_core_legacy_ref
         });
         let _ = writeln!(server_stream, "{reply}");
     });
-    let response = crate::server::call_on_for_test(client_stream, "tok", Request::List);
+    let response = crate::server::call_on_for_test(
+        client_stream,
+        "tok",
+        Request::Session(crate::api::SessionReq::List),
+    );
     peer.join().unwrap();
     match response {
         Ok(Reply::UnknownVariant(u)) => {
@@ -329,8 +333,12 @@ fn unix_socket_client_handles_newer_core_unknown_reply_and_older_core_legacy_ref
             let reply = json!({ "Err": wire_owned });
             let _ = writeln!(server_stream, "{reply}");
         });
-        let err = crate::server::call_on_for_test(client_stream, "tok", Request::List)
-            .expect_err("expected refusal");
+        let err = crate::server::call_on_for_test(
+            client_stream,
+            "tok",
+            Request::Session(crate::api::SessionReq::List),
+        )
+        .expect_err("expected refusal");
         peer.join().unwrap();
         assert_eq!(err, wire);
         assert_eq!(CoreRefusalCode::parse(&err), Some(expected));

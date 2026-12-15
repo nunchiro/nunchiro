@@ -74,13 +74,13 @@ fn apply_folder_flag(
     let abs = std::fs::canonicalize(&proj).unwrap_or(proj);
     super::call_local(
         home,
-        Request::MachinePolicy {
+        Request::Machine(nunchiro_core::api::MachineReq::MachinePolicy {
             action: Action::FolderSet {
                 machine: machine.clone(),
                 project: abs,
                 remote_path: remote_path.clone(),
             },
-        },
+        }),
     )?;
     match remote_path {
         Some(p) => println!("mapped {machine}={}", p.display()),
@@ -136,7 +136,11 @@ fn folders(home: &Path, args: &[&str]) -> Result<(), String> {
     if let Some(machine) = remove_machine {
         return apply_folder_flag(home, project, machine, None);
     }
-    let Reply::Machines { machines, .. } = super::call_local(home, Request::MachineList)? else {
+    let Reply::Machines { machines, .. } = super::call_local(
+        home,
+        Request::Machine(nunchiro_core::api::MachineReq::MachineList),
+    )?
+    else {
         return Err("unexpected machine list reply".into());
     };
     let projects = collect_projects(home, project, &machines)?;
@@ -174,7 +178,10 @@ fn collect_projects(
             set.insert(local_dir.clone());
         }
     }
-    if let Ok(Reply::Snapshot { sessions, .. }) = super::call_local(home, Request::Snapshot) {
+    if let Ok(Reply::Snapshot { sessions, .. }) = super::call_local(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    ) {
         for s in sessions {
             if s.machine.is_none() {
                 set.insert(s.project);
@@ -222,13 +229,15 @@ fn probe_all_machines(
     for m in machines {
         let reply = super::call_local(
             home,
-            Request::Remote {
+            Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: m.machine.clone(),
-                request: Box::new(Request::FolderProbe {
-                    repos: repos.clone(),
-                    hints: hints.clone(),
-                }),
-            },
+                request: Box::new(Request::Machine(
+                    nunchiro_core::api::MachineReq::FolderProbe {
+                        repos: repos.clone(),
+                        hints: hints.clone(),
+                    },
+                )),
+            }),
         );
         let parsed = match reply {
             Ok(Reply::FolderProbe { probe }) => Ok(probe),

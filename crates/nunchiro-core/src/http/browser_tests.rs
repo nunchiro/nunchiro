@@ -1480,10 +1480,12 @@ fn browser_role_refuses_pr_branch() {
 #[test]
 fn browser_role_refuses_limit_resume() {
     assert_eq!(
-        crate::access::access_row(&crate::api::Request::LimitResume {
-            id: "x".into(),
-            on: true,
-        })
+        crate::access::access_row(&crate::api::Request::Session(
+            crate::api::SessionReq::LimitResume {
+                id: "x".into(),
+                on: true,
+            }
+        ))
         .paired_browser,
         crate::access::BrowserAccess::Deny
     );

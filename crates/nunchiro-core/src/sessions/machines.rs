@@ -1,5 +1,53 @@
 //! Remote machines: saved aliases, forwarding rights and the remote children this registry owns.
 use super::*;
+use crate::api::{ApprovalReq, ChatReq, MachineReq, PermissionReq, SessionReq};
+
+fn check_remote_start_project(
+    sessions: &Sessions,
+    alias: &str,
+    caller: &crate::grants::Caller,
+    session: &StartSession,
+    access: crate::machines::MachineAccess,
+    allow_full: bool,
+) -> Result<PathBuf, String> {
+    let mapped = sessions
+        .mapped_remote_project(alias, &caller.project)
+        .ok_or_else(|| {
+            RefusalCode::ProjectNotAllowed.format("remote project is not mapped for this caller")
+        })?;
+    if !mapped.is_absolute() || session.project != mapped {
+        return Err(RefusalCode::ProjectNotAllowed.format("outside remote project mapping"));
+    }
+    crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
+    Ok(mapped)
+}
+
+fn effective_access(
+    access: crate::machines::MachineAccess,
+    allow_full: bool,
+) -> crate::machines::MachineAccess {
+    if !allow_full && access == crate::machines::MachineAccess::FullAccess {
+        crate::machines::MachineAccess::Auto
+    } else {
+        access
+    }
+}
+
+/// Free function (not an `impl Sessions` method) so `Sessions` method count stays within ratchet.
+fn wrap_remote_start(
+    cap: Option<u32>,
+    access: crate::machines::MachineAccess,
+    request: &Request,
+) -> Request {
+    let start = MachineReq::MachineStart {
+        access,
+        start: Box::new(request.clone()),
+    };
+    Request::Machine(MachineReq::Admit {
+        cap,
+        start: Box::new(start.into()),
+    })
+}
 
 /// Check whether `alias` has running sessions or in-progress starts that block removal/unlink.
 /// Free function (not an `impl Sessions` method) so `Sessions` method count stays within ratchet.
@@ -395,28 +443,55 @@ impl Sessions {
     /// `AddMachine` and `MachineSet`: one arm in `handle`.
     pub(super) fn machine_request(&mut self, request: Request) -> Response {
         match request {
-            Request::AddMachine {
+            Request::Machine(MachineReq::AddMachine {
                 alias,
                 host,
                 user,
                 port,
                 replace,
-            } => self.add_machine(alias, host, user, port, replace),
-            Request::MachineSet {
+            }) => self.add_machine(alias, host, user, port, replace),
+            Request::Machine(MachineReq::MachineSet {
                 alias,
                 access,
                 projects,
-            } => self.machine_set(alias, access, projects),
-            Request::MachineMetaSet {
+            }) => self.machine_set(alias, access, projects),
+            Request::Machine(MachineReq::MachineMetaSet {
                 target,
                 role_note,
                 max_workers,
                 display_name,
-            } => self.machine_meta_set(target, role_note, max_workers, display_name),
-            Request::Links => {
+            }) => self.machine_meta_set(target, role_note, max_workers, display_name),
+            Request::Machine(MachineReq::Links) => {
                 let (machine_id, links) = super::machine_links::link_views(self, &self.home)?;
                 Ok(Reply::Links { machine_id, links })
             }
+            Request::Machine(MachineReq::MachineList) => crate::machines::list_cached(self, None),
+            Request::Machine(MachineReq::ForgetMachine { .. }) => {
+                Err("machine removal requires unlocked owner dispatch".into())
+            }
+            Request::Machine(
+                MachineReq::MachineDetails { .. }
+                | MachineReq::MachineAliases
+                | MachineReq::MachineProbe { .. }
+                | MachineReq::MachineShare
+                | MachineReq::MachineTrust { .. },
+            ) => Err("machine discovery requires unlocked owner dispatch".into()),
+            Request::Machine(
+                MachineReq::RemoteService { .. }
+                | MachineReq::Remote { .. }
+                | MachineReq::Forwarded { .. }
+                | MachineReq::MachineStatus { .. }
+                | MachineReq::Health
+                | MachineReq::FolderProbe { .. }
+                | MachineReq::MachinePolicy { .. }
+                | MachineReq::PlaceExplain { .. }
+                | MachineReq::PlaceStart { .. },
+            ) => Err("transport requires owner dispatch".into()),
+            Request::Machine(
+                MachineReq::MachineStart { .. }
+                | MachineReq::Admit { .. }
+                | MachineReq::MachineSettings { .. },
+            ) => Err("start requires launch preparation".into()),
             _ => Err("not a machine settings request".into()),
         }
     }
@@ -659,44 +734,28 @@ impl Sessions {
         request: &Request,
     ) -> Result<Request, String> {
         let allow_full = crate::machines::policy::allow_full_access_unlocked(&self.home);
-        let eff_access = if !allow_full && access == crate::machines::MachineAccess::FullAccess {
-            crate::machines::MachineAccess::Auto
-        } else {
-            access
-        };
+        let eff_access = effective_access(access, allow_full);
         // The other Mac's core enforces this machine's access and cap on the owner's starts there.
         match request {
-            Request::Start { session, .. } => {
+            Request::Session(SessionReq::Start { session, .. }) => {
                 crate::sessions::placement::check_start_may_remote(
                     self, &self.home, None, session,
                 )?;
                 crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
-                Ok(Request::Admit {
-                    cap: alias_cap,
-                    start: Box::new(Request::MachineStart {
-                        access: eff_access,
-                        start: Box::new(request.clone()),
-                    }),
-                })
+                Ok(wrap_remote_start(alias_cap, eff_access, request))
             }
-            Request::StartAnyway { start } => {
-                if let Request::Start { session, .. } = &**start {
+            Request::Session(SessionReq::StartAnyway { start }) => {
+                if let Request::Session(SessionReq::Start { session, .. }) = &**start {
                     crate::sessions::placement::check_start_may_remote(
                         self, &self.home, None, session,
                     )?;
                     crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
                 }
-                Ok(Request::Admit {
-                    cap: alias_cap,
-                    start: Box::new(Request::MachineStart {
-                        access: eff_access,
-                        start: Box::new(request.clone()),
-                    }),
-                })
+                Ok(wrap_remote_start(alias_cap, eff_access, request))
             }
             // Origin enforces its effective link ceiling and Allow Full access lock
             // on relayed SetMode (ACP + Claude) and raw Shift+Tab before forwarding over SSH.
-            Request::SetMode { mode, .. } => {
+            Request::Permission(PermissionReq::SetMode { mode, .. }) => {
                 let canon = crate::caps::canonical::from_native(AgentKind::Acp, mode)
                     .or_else(|| crate::caps::canonical::from_native(AgentKind::Claude, mode));
                 if (canon == Some(crate::api::CanonicalMode::FullAccess)
@@ -717,20 +776,23 @@ impl Sessions {
                 }
                 Ok(request.clone())
             }
-            Request::SendKeys { keys, .. } | Request::AgentKeys { keys, .. }
+            Request::Chat(ChatReq::SendKeys { keys, .. })
+            | Request::Session(SessionReq::AgentKeys { keys, .. })
                 if eff_access < crate::machines::MachineAccess::FullAccess
                     && keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab")) =>
             {
                 Err("caps_escalation_denied: change this session's mode from its mode list".into())
             }
-            Request::SendText { text, .. }
+            Request::Chat(ChatReq::SendText { text, .. })
                 if eff_access < crate::machines::MachineAccess::FullAccess
                     && super::seats::has_shift_tab_seq(text) =>
             {
                 Err("caps_escalation_denied: change this session's mode from its mode list".into())
             }
-            Request::MachineStart { .. } => Err("machine_start is made by this core".into()),
-            Request::Admit { .. } => Err("admit is made by this core".into()),
+            Request::Machine(MachineReq::MachineStart { .. }) => {
+                Err("machine_start is made by this core".into())
+            }
+            Request::Machine(MachineReq::Admit { .. }) => Err("admit is made by this core".into()),
             _ => Ok(request.clone()),
         }
     }
@@ -760,7 +822,9 @@ impl Sessions {
         crate::sessions::placement::check_caller_may_remote(self, &self.home, &caller.id)?;
         if matches!(
             request,
-            Request::Health | Request::Links | Request::FolderProbe { .. }
+            Request::Machine(
+                MachineReq::Health | MachineReq::Links | MachineReq::FolderProbe { .. }
+            )
         ) {
             return Ok(request.clone());
         }
@@ -773,29 +837,18 @@ impl Sessions {
             )?;
         }
         let allow_full = crate::machines::policy::allow_full_access_unlocked(&self.home);
-        let eff_access = if !allow_full && access == crate::machines::MachineAccess::FullAccess {
-            crate::machines::MachineAccess::Auto
-        } else {
-            access
-        };
-        let is_start = matches!(request, Request::Start { .. });
-        let project = if let Request::Start { session, .. } = request {
-            let mapped = self
-                .mapped_remote_project(alias, &caller.project)
-                .ok_or_else(|| {
-                    RefusalCode::ProjectNotAllowed
-                        .format("remote project is not mapped for this caller")
-                })?;
-            if !mapped.is_absolute() || session.project != mapped {
-                return Err(RefusalCode::ProjectNotAllowed.format("outside remote project mapping"));
-            }
-            crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
-            mapped
-        } else if matches!(request, Request::List | Request::Snapshot) {
+        let eff_access = effective_access(access, allow_full);
+        let is_start = matches!(request, Request::Session(SessionReq::Start { .. }));
+        let project = if let Request::Session(SessionReq::Start { session, .. }) = request {
+            check_remote_start_project(self, alias, caller, session, access, allow_full)?
+        } else if matches!(
+            request,
+            Request::Session(SessionReq::List | SessionReq::Snapshot)
+        ) {
             self.mapped_remote_project(alias, &caller.project)
                 .ok_or("remote project is not mapped for this caller")?
         } else {
-            let id = if let Request::Answer { item, answer, .. } = request {
+            let id = if let Request::Approval(ApprovalReq::Answer { item, answer, .. }) = request {
                 self.remote
                     .cache
                     .get(alias)
@@ -834,7 +887,7 @@ impl Sessions {
                 .clone()
         };
         let after_reading = self.read_outside(&caller.id);
-        let forwarded = Request::Forwarded {
+        let forwarded = Request::Machine(MachineReq::Forwarded {
             caller: crate::machines::Caller {
                 id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
                 project,
@@ -850,14 +903,16 @@ impl Sessions {
                     .then_some(eff_access),
             },
             request: Box::new(request.clone()),
-        };
-        if is_start {
-            return Ok(Request::Admit {
+        });
+        Ok(if is_start {
+            MachineReq::Admit {
                 cap: alias_cap,
                 start: Box::new(forwarded),
-            });
-        }
-        Ok(forwarded)
+            }
+            .into()
+        } else {
+            forwarded
+        })
     }
     // v1a-06
     pub(crate) fn remote_child(

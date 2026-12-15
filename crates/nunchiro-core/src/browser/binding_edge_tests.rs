@@ -501,7 +501,9 @@ fn spawn_preserves_launch_teammate_without_prior_runs() {
     let session = core.start(&launch).unwrap();
     launch.committed = true;
     assert_eq!(session.teammate.as_deref(), Some("bot-handoff"));
-    let _ = core.handle(Request::Close { id: session.id });
+    let _ = core.handle(Request::Session(crate::api::SessionReq::Close {
+        id: session.id,
+    }));
 }
 
 #[test]

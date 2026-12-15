@@ -913,10 +913,10 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
         for _ in 0..200 {
             if let Ok(Reply::Output { data, .. }) = nunchiro_core::server::call(
                 &home,
-                Request::Read {
+                Request::Session(nunchiro_core::api::SessionReq::Read {
                     id: sid.to_string(),
                     after: 0,
-                },
+                }),
             ) && let Some(t) = String::from_utf8_lossy(&data)
                 .lines()
                 .find_map(|l| l.split_once("TOKEN:").map(|(_, t)| t.trim().to_string()))
@@ -940,7 +940,7 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
     let start_seat = |label: &str| -> (String, String) {
         let Reply::Started { session, .. } = nunchiro_core::server::call(
             &home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -955,7 +955,7 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!("expected Started");

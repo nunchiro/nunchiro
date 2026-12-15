@@ -1,5 +1,6 @@
 //! Requests from session callers: who the caller is, what it may ask, and how its own requests run.
 use super::*;
+use crate::api::{ApprovalReq, ChatReq, MachineReq, PermissionReq, SessionReq};
 impl Sessions {
     /// v1a-23: the leader pid of each live local session, with its token (the owner peer check names the caller).
     pub(crate) fn live_leaders(&mut self) -> Result<BTreeMap<u32, (u32, Option<String>)>, String> {
@@ -91,9 +92,9 @@ impl Sessions {
             }
             crate::access::AgentAccess::DenyAtTransport => {
                 return Err(match request {
-                    Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
-                        "folder access is given and removed in the Nunchiro window only".into()
-                    }
+                    Request::Session(
+                        SessionReq::FolderOffer { .. } | SessionReq::FolderRemove { .. },
+                    ) => "folder access is given and removed in the Nunchiro window only".into(),
                     Request::RoomRead { .. } | Request::RoomPin { .. } => {
                         "the whole room is the owner's to read".into()
                     }
@@ -106,20 +107,21 @@ impl Sessions {
             // Pre-`check_agent` bypass routes (`authorize_hook`, `split_session_remote`,
             // `dispatch_policy`): if they reach `check_agent` directly (e.g. a foreign-id `Hook`
             // that failed `authorize_hook`, or a `Forwarded` inner request), fail closed here.
-            Request::Hook { .. } | Request::Remote { .. } | Request::MachinePolicy { .. } => {
+            Request::Session(SessionReq::Hook { .. })
+            | Request::Machine(MachineReq::Remote { .. } | MachineReq::MachinePolicy { .. }) => {
                 Err("operation not granted".into())
             }
             // Ticket 362: a session caller's child never has Skip permissions (or Codex's bypass) in reach, whatever it
             // asks for.
-            Request::Start { session, .. }
+            Request::Session(SessionReq::Start { session, .. })
                 if (session.kind == AgentKind::Claude && reaches_skip(&session.args))
                     || (session.kind == AgentKind::Codex
                         && reaches_codex_bypass(&session.args)) =>
             {
                 Err("operation not granted".into())
             }
-            Request::Start { session, .. } => self.check_token_model(session),
-            Request::Answer { item, answer, .. } => {
+            Request::Session(SessionReq::Start { session, .. }) => self.check_token_model(session),
+            Request::Approval(ApprovalReq::Answer { item, answer, .. }) => {
                 // V2-8e: its risk, for check_answer, and what either session read from outside.
                 let decision = self.annotated_for(&caller.id, self.queue.decision(item)?);
                 crate::grants::check_answer(
@@ -135,14 +137,14 @@ impl Sessions {
             {
                 Err("operation not granted".into())
             }
-            Request::PlaceStart { machine, start, .. } => {
+            Request::Machine(MachineReq::PlaceStart { machine, start, .. }) => {
                 self.check_place_start_agent(caller, machine.as_deref(), start)
             }
             // Ticket 286 r6 (Codex security review of 1a7025d4): a session caller closes only itself and the sessions
             // it started (their stored `parent`, which outlives a core restart, or a run it resumed: `started_by`); a
             // user tab or another parent's worker stays the owner's to close. Remote callers already passed
             // `check_owned` (their own workers only).
-            Request::Close { id }
+            Request::Session(SessionReq::Close { id })
                 if *id != caller.id
                     && self
                         .entries
@@ -169,7 +171,7 @@ impl Sessions {
             return Err("operation not granted".into());
         }
         match start {
-            Request::Start { .. } => self.check_agent(caller, start),
+            Request::Session(SessionReq::Start { .. }) => self.check_agent(caller, start),
             _ => Err("operation not granted".into()),
         }
     }
@@ -204,7 +206,7 @@ impl Sessions {
                     .is_some_and(|e| e.meta.home_lock && self.started_by(&e.meta, &caller.id))
         };
         match request {
-            Request::Remote { .. } | Request::PlaceStart { .. } => {
+            Request::Machine(MachineReq::Remote { .. } | MachineReq::PlaceStart { .. }) => {
                 check_locked_remote(self, caller, request, refused)
             }
             _ if crate::access::access_row(request).home_locked
@@ -215,12 +217,12 @@ impl Sessions {
             // A child is a Claude start in the Home folder itself (Fable review R1a, final S6: not a subfolder, whose
             // own `.claude` the parent could have written) with no arguments, env, folder or worktree;
             // `launch_as` locks it.
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 session,
                 folder,
                 env,
                 ..
-            } if session.kind != AgentKind::Claude
+            }) if session.kind != AgentKind::Claude
                 || !session.args.is_empty()
                 || !env.is_empty()
                 || folder.is_some()
@@ -230,17 +232,16 @@ impl Sessions {
             {
                 refused()
             }
-            Request::AgentSend { id, .. }
-            | Request::AgentPrompt { id, .. }
-            | Request::SteerNow { id, .. }
-            | Request::CancelSend { id, .. }
-            | Request::AgentRead { id, .. }
-            | Request::Read { id, .. }
+            Request::Session(
+                SessionReq::AgentSend { id, .. } | SessionReq::AgentPrompt { id, .. },
+            )
+            | Request::Chat(ChatReq::SteerNow { id, .. } | ChatReq::CancelSend { id, .. })
+            | Request::Session(SessionReq::AgentRead { id, .. } | SessionReq::Read { id, .. })
                 if !own(id) =>
             {
                 refused()
             }
-            Request::AgentGet { id } if id != "self" && !own(id) => refused(),
+            Request::Session(SessionReq::AgentGet { id }) if id != "self" && !own(id) => refused(),
             _ => Ok(()),
         }
     }
@@ -253,18 +254,23 @@ impl Sessions {
         request: &Request,
     ) -> Result<(), String> {
         let target = match request {
-            Request::AgentSend { id, .. }
-            | Request::AgentPrompt { id, .. }
-            | Request::SteerNow { id, .. }
-            | Request::AgentKeys { id, .. }
-            | Request::SendText { id, .. }
-            | Request::SendKeys { id, .. }
-            | Request::CancelSend { id, .. }
-            | Request::AgentFailover { id, .. } => id.clone(),
-            Request::Answer { item, .. } => match self.queue.decision(item) {
-                Ok(d) => d.session_id,
-                Err(_) => return Ok(()), // not an agent's item: answering it reaches no seat
-            },
+            Request::Session(
+                SessionReq::AgentSend { id, .. } | SessionReq::AgentPrompt { id, .. },
+            )
+            | Request::Chat(ChatReq::SteerNow { id, .. })
+            | Request::Session(SessionReq::AgentKeys { id, .. })
+            | Request::Chat(
+                ChatReq::SendText { id, .. }
+                | ChatReq::SendKeys { id, .. }
+                | ChatReq::CancelSend { id, .. },
+            )
+            | Request::Session(SessionReq::AgentFailover { id, .. }) => id.clone(),
+            Request::Approval(ApprovalReq::Answer { item, .. }) => {
+                match self.queue.decision(item) {
+                    Ok(d) => d.session_id,
+                    Err(_) => return Ok(()), // not an agent's item: answering it reaches no seat
+                }
+            }
             _ => return Ok(()),
         };
         let from_its_lead = self.locked(&caller.id)
@@ -318,7 +324,7 @@ impl Sessions {
                 })
             };
         let ask = match request {
-            Request::ApprovalGrant { name, level, .. } => approval(
+            Request::Approval(ApprovalReq::ApprovalGrant { name, level, .. }) => approval(
                 SubjectKind::Widget,
                 name,
                 *level,
@@ -330,9 +336,11 @@ impl Sessions {
                 *level,
                 crate::approval::source_status(&self.home, name),
             ),
-            Request::PermissionAnswers { project, on: true } => fs::canonicalize(project)
-                .map(|project| queue::OwnerAsk::PermissionAnswers { project })
-                .map_err(|e| e.to_string()),
+            Request::Permission(PermissionReq::PermissionAnswers { project, on: true }) => {
+                fs::canonicalize(project)
+                    .map(|project| queue::OwnerAsk::PermissionAnswers { project })
+                    .map_err(|e| e.to_string())
+            }
             Request::QuitSettings { patch } if crate::account_near::asks_leads_any(patch) => {
                 Ok(queue::OwnerAsk::LeadAccounts)
             }
@@ -363,9 +371,9 @@ impl Sessions {
         })
     }
     fn check_owned(&self, caller: &crate::grants::Caller, request: &Request) -> Result<(), String> {
-        if let Request::Start {
+        if let Request::Session(SessionReq::Start {
             session, folder, ..
-        } = request
+        }) = request
         {
             let project = fs::canonicalize(&session.project).map_err(|e| e.to_string())?;
             // v1a-16
@@ -389,12 +397,12 @@ impl Sessions {
         }
         if matches!(
             request,
-            Request::List | Request::Snapshot | Request::AgentList { .. } // V2.5-30: filtered by `owns`
-            | Request::Events { .. } // ticket 573: filtered by `owned_sessions`
+            Request::Session(SessionReq::List | SessionReq::Snapshot | SessionReq::AgentList { .. }) // V2.5-30: filtered by `owns`
+            | Request::Session(SessionReq::Events { .. }) // ticket 573: filtered by `owned_sessions`
         ) {
             return Ok(());
         }
-        let id = if let Request::Answer { item, answer, .. } = request {
+        let id = if let Request::Approval(ApprovalReq::Answer { item, answer, .. }) = request {
             let decision = self.annotated_for(&caller.id, self.queue.decision(item)?); // V2-8e
             crate::grants::check_answer(
                 &decision,
@@ -403,7 +411,7 @@ impl Sessions {
                 self.settings.agent_answers_exact(&caller.project),
             )?;
             decision.session_id
-        } else if matches!(request, Request::AgentGet { id } if id == "self") {
+        } else if matches!(request, Request::Session(SessionReq::AgentGet { id }) if id == "self") {
             caller.id.clone()
         } else {
             crate::grants::request_target(request)
@@ -866,7 +874,7 @@ impl Sessions {
         caller: &crate::grants::Caller,
         request: &mut Request,
     ) -> Result<(), String> {
-        if let Request::AgentGet { id } = request
+        if let Request::Session(SessionReq::AgentGet { id }) = request
             && id == "self"
         {
             *id = caller.id.clone();
@@ -883,6 +891,38 @@ impl Sessions {
         crate::machines::list_cached(self, Some(&caller.project))
     }
 
+    fn answer_as_agent(
+        &mut self,
+        caller: &crate::grants::Caller,
+        item: &str,
+        answer: &crate::queue::Answer,
+        confirmed: bool,
+    ) -> Response {
+        let target = self.queue.decision(item)?.session_id;
+        let send = self.begin_send(
+            &caller.id,
+            &target,
+            format!(
+                "answer: {}",
+                serde_json::to_string(answer).map_err(|e| e.to_string())?
+            ),
+            vec![],
+            false,
+            "attempting",
+        )?;
+        let result = self.answer(item, answer.clone(), confirmed);
+        self.finish_send(
+            &target,
+            &send.id,
+            if result.is_ok() {
+                "delivered"
+            } else {
+                "failed"
+            },
+        )?;
+        result
+    }
+
     pub(crate) fn handle_agent(
         &mut self,
         caller: &crate::grants::Caller,
@@ -893,18 +933,22 @@ impl Sessions {
         self.observe()?;
         self.prepare_agent_call(caller, &mut request)?;
         match &request {
-            Request::MachineList => return self.agent_machine_list(caller),
-            Request::AgentSend { id, text } | Request::SendText { id, text, .. } => {
+            Request::Machine(MachineReq::MachineList) => {
+                return self.agent_machine_list(caller);
+            }
+            Request::Session(SessionReq::AgentSend { id, text })
+            | Request::Chat(ChatReq::SendText { id, text, .. }) => {
                 return self.send(&caller.id, id, text.clone(), vec![], false);
             }
-            Request::AgentPrompt { id, text } => {
+            Request::Session(SessionReq::AgentPrompt { id, text }) => {
                 return self.agent_prompt(&caller.id, id, text.clone());
             }
             // v25-sendkeys: a session caller's steer takes the same checks as its own Esc and prompt.
-            Request::SteerNow { id, text, seen } => {
+            Request::Chat(ChatReq::SteerNow { id, text, seen }) => {
                 return self.steer_now(&caller.id, id, text.clone(), seen);
             }
-            Request::SendKeys { id, keys, .. } | Request::AgentKeys { id, keys } => {
+            Request::Chat(ChatReq::SendKeys { id, keys, .. })
+            | Request::Session(SessionReq::AgentKeys { id, keys }) => {
                 // v1a-23: the target's project; r2 (S1): a remote caller also needs the flag its machine delegated
                 // (`remote_policy` puts it on `caller.project`), never only this machine's own setting.
                 let enabled = self.answers_on(id)
@@ -912,35 +956,11 @@ impl Sessions {
                         || self.settings.agent_answers_exact(&caller.project));
                 return self.agent_keys(&caller.id, id, keys.clone(), enabled);
             }
-            Request::Answer {
+            Request::Approval(ApprovalReq::Answer {
                 item,
                 answer,
                 confirmed,
-            } => {
-                let target = self.queue.decision(item)?.session_id;
-                let send = self.begin_send(
-                    &caller.id,
-                    &target,
-                    format!(
-                        "answer: {}",
-                        serde_json::to_string(answer).map_err(|e| e.to_string())?
-                    ),
-                    vec![],
-                    false,
-                    "attempting",
-                )?;
-                let result = self.answer(item, answer.clone(), *confirmed);
-                self.finish_send(
-                    &target,
-                    &send.id,
-                    if result.is_ok() {
-                        "delivered"
-                    } else {
-                        "failed"
-                    },
-                )?;
-                return result;
-            }
+            }) => return self.answer_as_agent(caller, item, answer, *confirmed),
             // Ticket 993: only what the caller may read (`check_agent` refused every session that is no lead's seat).
             Request::ScheduleList
             | Request::SchedulePropose { .. }
@@ -954,19 +974,21 @@ impl Sessions {
             _ if self.is_bot_seat_call(&request) => {
                 return self.handle_bot_seat_call(caller, &request);
             }
-            Request::OutboxStage { .. } => return self.outbox_stage(caller, &request), // ticket 1002
-            Request::OutboxSpend { tool, args_hash } => {
+            Request::Approval(ApprovalReq::OutboxStage { .. }) => {
+                return self.outbox_stage(caller, &request);
+            } // ticket 1002
+            Request::Approval(ApprovalReq::OutboxSpend { tool, args_hash }) => {
                 return self.outbox_spend(caller, tool, args_hash);
             }
             // V2-1b: a session caller's close never ends an agent its holder no longer answers for.
-            Request::Close { id } => {
+            Request::Session(SessionReq::Close { id }) => {
                 self.not_the_coordinator(id)?;
                 return self.close(id, false, false);
             }
-            Request::SessionTidy { id, why } => {
+            Request::Session(SessionReq::SessionTidy { id, why }) => {
                 return self.tidy_session(caller, id, why, queue::now_ms());
             }
-            Request::Resize { id, cols, rows } => {
+            Request::Session(SessionReq::Resize { id, cols, rows }) => {
                 // v1a-75: a session agent's resize never arms the V1A-71 grace, or it could keep a gone prompt's card.
                 // Nor does it keep the screen for `restore_undrawn` (which holds the card and arms that grace): after
                 // an agent's resize the screen is blank until the agent redraws, as before (Codex look on wave 14).
@@ -991,9 +1013,15 @@ impl Sessions {
         {
             return self.board(crate::board::rights::Writer::Session(&caller.id), request);
         }
-        if let Request::List | Request::Snapshot | Request::AgentList { .. } = request {
+        if let Request::Session(
+            SessionReq::List | SessionReq::Snapshot | SessionReq::AgentList { .. },
+        ) = request
+        {
             // V2.5-30: `--mine` is the caller's direct children; the caller is the token's or the peer-checked session.
-            let mine = matches!(request, Request::AgentList { mine: true });
+            let mine = matches!(
+                request,
+                Request::Session(SessionReq::AgentList { mine: true })
+            );
             self.refresh()?;
             self.observe()?;
             return Ok(Reply::Snapshot {
@@ -1042,7 +1070,7 @@ impl Sessions {
     }
     pub fn authorize_hook(&self, token: &str, request: &Request) -> bool {
         match request {
-            Request::Hook { id, .. } => self
+            Request::Session(SessionReq::Hook { id, .. }) => self
                 .entries
                 .get(id)
                 .is_some_and(|e| token_matches(e, token)),
@@ -1071,10 +1099,12 @@ fn check_locked_remote(
     refused: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     match request {
-        Request::Remote { .. } => Err(crate::machines::place::local_only_refusal(
-            crate::machines::place::SeatClass::ChiefOfStaff,
-        )),
-        Request::PlaceStart { machine, start, .. } => {
+        Request::Machine(MachineReq::Remote { .. }) => {
+            Err(crate::machines::place::local_only_refusal(
+                crate::machines::place::SeatClass::ChiefOfStaff,
+            ))
+        }
+        Request::Machine(MachineReq::PlaceStart { machine, start, .. }) => {
             if let Some(m) = machine.as_deref().map(str::trim).filter(|s| !s.is_empty())
                 && !crate::machines::place::is_local_word(m)
                 && !m.eq_ignore_ascii_case("auto")
@@ -1084,7 +1114,7 @@ fn check_locked_remote(
                 ));
             }
             match start.as_ref() {
-                Request::Start { .. } => sessions.check_locked(caller, start),
+                Request::Session(SessionReq::Start { .. }) => sessions.check_locked(caller, start),
                 _ => refused(),
             }
         }

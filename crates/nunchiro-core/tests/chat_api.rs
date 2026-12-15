@@ -4,11 +4,11 @@ fn chat_request_and_reply_are_serde_compatible() {
     let request: Request = serde_json::from_str(r#"{"op":"chat_page","id":"session-1"}"#).unwrap();
     assert!(matches!(
         request,
-        Request::ChatPage {
+        Request::Chat(ChatReq::ChatPage {
             before: None,
             after: None,
             ..
-        }
+        })
     ));
 }
 

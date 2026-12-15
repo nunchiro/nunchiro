@@ -280,12 +280,14 @@ fn home_codex_model_switch_refreshes_the_seat_home_and_refuses_in_mains_words() 
     core.entries.get_mut(&id).unwrap().meta.agent_session_id =
         Some("019a0000-0000-7000-8000-000000000002".into());
     let registry = std::sync::Mutex::new(core);
-    let switch = || Request::SwitchModel {
-        id: id.clone(),
-        model: None,
-        effort: Some("high".into()),
-        fast: None,
-        ultracode: None,
+    let switch = || {
+        Request::Session(crate::api::SessionReq::SwitchModel {
+            id: id.clone(),
+            model: None,
+            effort: Some("high".into()),
+            fast: None,
+            ultracode: None,
+        })
     };
     {
         let _guard = crate::sandbox::daily::override_seatbelt_available(false);
@@ -461,11 +463,11 @@ fn a_home_codex_seat_reports_its_conversation_through_its_trusted_hooks() {
     assert!(command.ends_with(" hook SessionStart"), "{hook}");
     // What that hook hands the core when it runs.
     let conversation = "019a0000-0000-7000-8000-000000000009";
-    core.handle(Request::Hook {
+    core.handle(Request::Session(crate::api::SessionReq::Hook {
         id: id.clone(),
         event: "SessionStart".into(),
         payload: serde_json::json!({"session_id": conversation}),
-    })
+    }))
     .unwrap();
     let reported = core.entries[&id].meta.agent_session_id.clone();
     assert_eq!(reported.as_deref(), Some(conversation));
@@ -720,13 +722,13 @@ fn a_home_codex_model_switch_after_a_reload_restarts_clean_at_accept_edits() {
     entry.meta.agent_session_id = Some("019a0000-0000-7000-8000-00000000000b".into());
     fs::remove_file(own.join("argv.log")).unwrap();
     let registry = std::sync::Mutex::new(core);
-    let switch = Request::SwitchModel {
+    let switch = Request::Session(crate::api::SessionReq::SwitchModel {
         id: id.clone(),
         model: None,
         effort: Some("high".into()),
         fast: None,
         ultracode: None,
-    };
+    });
     let switched = crate::sessions::switch_model(&registry, switch);
     assert!(switched.is_ok(), "{switched:?}");
     let argv = argv(&own);

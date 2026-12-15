@@ -14,7 +14,7 @@ use std::{
 fn shell(home: &Path, script: &str) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -29,7 +29,7 @@ fn shell(home: &Path, script: &str) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -38,7 +38,7 @@ fn shell(home: &Path, script: &str) -> Session {
     }
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -95,30 +95,34 @@ fn resume_during_pending_close_refused() {
     let _core = home::spawn_serve(&home, &[]);
     let id = ended(&home);
     let before = rows(&home).into_iter().find(|s| s.id == id).unwrap();
-    call(&home, Request::Close { id: id.clone() }).unwrap();
+    call(
+        &home,
+        Request::Session(SessionReq::Close { id: id.clone() }),
+    )
+    .unwrap();
     for request in [
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.clone(),
             after: 0,
-        },
-        Request::SendText {
+        }),
+        Request::Chat(ChatReq::SendText {
             id: id.clone(),
             text: "x".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
-        Request::Label {
+        }),
+        Request::Session(SessionReq::Label {
             id: id.clone(),
             label: "x".into(),
-        },
+        }),
     ] {
         let error = call(&home, request).unwrap_err();
         assert!(error.contains("not found"), "{error}");
     }
     let resumed = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -133,7 +137,7 @@ fn resume_during_pending_close_refused() {
                 effort: None,
                 resume: Some(id.clone()),
             },
-        },
+        }),
     );
     let Ok(Reply::Started { session: fresh, .. }) = resumed else {
         panic!("{resumed:?}")
@@ -141,7 +145,10 @@ fn resume_during_pending_close_refused() {
     assert_ne!(fresh.id, id, "a new session, never the pending row");
     assert!(rows(&home).iter().all(|s| s.id != id));
     assert!(matches!(
-        call(&home, Request::CloseUndo { id: id.clone() }),
+        call(
+            &home,
+            Request::Session(SessionReq::CloseUndo { id: id.clone() })
+        ),
         Ok(Reply::Ack)
     ));
     let after = rows(&home).into_iter().find(|s| s.id == id).unwrap();
@@ -181,12 +188,12 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
     };
     let Ok(Reply::Started { session: first, .. }) = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
             session: start(None),
-        },
+        }),
     ) else {
         panic!("start failed")
     };
@@ -199,13 +206,13 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
             typed = Some(Instant::now());
             let _ = call(
                 &home,
-                Request::SendText {
+                Request::Chat(ChatReq::SendText {
                     id: id.clone(),
                     text: "exit\r".into(),
                     composer: false,
                     unheard: false,
                     seen: vec![],
-                },
+                }),
             );
         }
         rows(&home)
@@ -215,24 +222,32 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
     wait("no scrollback file", || {
         home.join("scrollback").join(&id).exists()
     });
-    call(&home, Request::Close { id: id.clone() }).unwrap();
+    call(
+        &home,
+        Request::Session(SessionReq::Close { id: id.clone() }),
+    )
+    .unwrap();
     fs::write(home.join("keep"), "").unwrap();
     let Ok(Reply::Started {
         session: resumed, ..
     }) = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
             session: start(Some(conversation.clone())),
-        },
+        }),
     )
     else {
         panic!("resume failed")
     };
     assert_ne!(resumed.id, id);
-    let error = call(&home, Request::CloseUndo { id: id.clone() }).unwrap_err();
+    let error = call(
+        &home,
+        Request::Session(SessionReq::CloseUndo { id: id.clone() }),
+    )
+    .unwrap_err();
     assert_eq!(
         error,
         "this session was resumed meanwhile; it can no longer be undone"

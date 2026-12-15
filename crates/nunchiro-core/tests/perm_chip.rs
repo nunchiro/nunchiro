@@ -53,7 +53,10 @@ impl Core {
             .unwrap();
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
-        while !matches!(core.request(Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+        while !matches!(
+            core.request(Request::Session(SessionReq::Snapshot)),
+            Ok(Reply::Snapshot { .. })
+        ) {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
@@ -69,7 +72,7 @@ impl Core {
         self.start_resume(kind, args, None)
     }
     fn start_resume(&self, kind: AgentKind, args: &[&str], resume: Option<&str>) -> Session {
-        match self.request(Request::Start {
+        match self.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -84,7 +87,7 @@ impl Core {
                 effort: None,
                 resume: resume.map(str::to_string),
             },
-        }) {
+        })) {
             Ok(Reply::Started { session, .. }) => session,
             other => panic!("start failed: {other:?}"),
         }
@@ -140,7 +143,10 @@ impl Core {
         serde_json::from_str(&reply).unwrap()
     }
     fn session(&self, id: &str) -> Session {
-        match self.request(Request::Snapshot).unwrap() {
+        match self
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        {
             Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
             _ => panic!(),
         }
@@ -153,10 +159,10 @@ impl Core {
     }
     /// The fake agent's footer has been drawn, so its composer is there. A new start's mode shows from launch, before it.
     fn at_composer(&self, id: &str) -> bool {
-        match self.request(Request::Read {
+        match self.request(Request::Session(SessionReq::Read {
             id: id.into(),
             after: 0,
-        }) {
+        })) {
             Ok(Reply::Output { data, .. }) => {
                 String::from_utf8_lossy(&data).contains("shift+tab to cycle")
             }
@@ -172,10 +178,10 @@ impl Core {
             .collect()
     }
     fn set_mode(&self, id: &str, mode: &str) -> Response {
-        self.request(Request::SetMode {
+        self.request(Request::Permission(PermissionReq::SetMode {
             id: id.into(),
             mode: mode.into(),
-        })
+        }))
     }
     fn mode_state(&self, id: &str) -> ModeState {
         self.session(id)
@@ -183,10 +189,10 @@ impl Core {
             .expect("a Claude session has a mode state")
     }
     fn keys(&self, id: &str, keys: &[&str]) -> Response {
-        self.request(Request::AgentKeys {
+        self.request(Request::Session(SessionReq::AgentKeys {
             id: id.into(),
             keys: keys.iter().map(|k| k.to_string()).collect(),
-        })
+        }))
     }
 }
 impl Drop for Core {
@@ -241,13 +247,13 @@ fn chip_refused_while_decision_pending() {
     let core = Core::new();
     let id = core.start(AgentKind::Claude).id;
     core.wait("the box", || core.mode(&id).is_some());
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: id.clone(),
         text: "D".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     core.wait("the dialog", || {
         core.session(&id)
@@ -275,11 +281,11 @@ fn no_chip_for_codex() {
 }
 
 fn hook(core: &Core, id: &str, event: &str) {
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: id.into(),
         event: event.into(),
         payload: serde_json::json!({}),
-    })
+    }))
     .unwrap();
 }
 fn send_rows(core: &Core, id: &str) -> usize {
@@ -332,12 +338,12 @@ fn raw_send_keys_shift_tab_gated() {
         core.mode(&id).as_deref() == Some("manual")
     });
     let raw = |keys: &[&str]| {
-        core.request(Request::SendKeys {
+        core.request(Request::Chat(ChatReq::SendKeys {
             id: id.clone(),
             keys: keys.iter().map(|k| k.to_string()).collect(),
             seen: vec![],
             composer: false,
-        })
+        }))
     };
     hook(&core, &id, "UserPromptSubmit");
     assert!(
@@ -472,13 +478,16 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
         allow_full_access: true,
         canonical: nunchiro_core::caps::canonical(),
     };
-    let get = || core.request(Request::AgentPermissionGet).unwrap();
+    let get = || {
+        core.request(Request::Permission(PermissionReq::AgentPermissionGet))
+            .unwrap()
+    };
     let set = |choice| {
-        core.request(Request::AgentPermissionSet {
+        core.request(Request::Permission(PermissionReq::AgentPermissionSet {
             agent: AgentKind::Claude,
             choice,
             acp_agent: None,
-        })
+        }))
         .unwrap()
     };
     use PermissionChoice::{AcceptEdits, Ask, FullAccess, Own};
@@ -524,7 +533,7 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
     core.wait("manual", || core.mode(&parent).as_deref() == Some("manual"));
     let child = match core.as_session(
         &parent,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -539,7 +548,7 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session.id,
         other => panic!("{other:?}"),
@@ -584,37 +593,37 @@ fn session_callers_cannot_reach_skip_permissions() {
     }
     let shift_tab = || vec!["shift+tab".to_string()];
     for request in [
-        Request::AgentKeys {
+        Request::Session(SessionReq::AgentKeys {
             id: target.clone(),
             keys: shift_tab(),
-        },
-        Request::SendKeys {
+        }),
+        Request::Chat(ChatReq::SendKeys {
             id: target.clone(),
             keys: shift_tab(),
             seen: vec![],
             composer: false,
-        },
-        Request::SendText {
+        }),
+        Request::Chat(ChatReq::SendText {
             id: target.clone(),
             text: "\x1b[Z".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
-        Request::AgentSend {
+        }),
+        Request::Session(SessionReq::AgentSend {
             id: target.clone(),
             text: "\x1b[Z".into(),
-        },
-        Request::SetMode {
+        }),
+        Request::Permission(PermissionReq::SetMode {
             id: target.clone(),
             mode: "bypass permissions".into(),
-        },
-        Request::AgentPermissionGet,
-        Request::AgentPermissionSet {
+        }),
+        Request::Permission(PermissionReq::AgentPermissionGet),
+        Request::Permission(PermissionReq::AgentPermissionSet {
             agent: AgentKind::Claude,
             choice: PermissionChoice::Own,
             acp_agent: None,
-        },
+        }),
     ] {
         let what = format!("{request:?}");
         assert!(core.as_session(&caller, request).is_err(), "{what}");
@@ -684,7 +693,7 @@ fn session_callers_cannot_reach_skip_permissions() {
     ] {
         let reply = core.as_session(
             &caller,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -699,7 +708,7 @@ fn session_callers_cannot_reach_skip_permissions() {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         );
         assert_eq!(reply.unwrap_err(), "operation not granted", "{args:?}");
     }
@@ -708,7 +717,7 @@ fn session_callers_cannot_reach_skip_permissions() {
     assert_eq!(core.mode(&target).as_deref(), Some("manual"));
     assert!(
         matches!(
-            core.request(Request::AgentPermissionGet),
+            core.request(Request::Permission(PermissionReq::AgentPermissionGet)),
             Ok(Reply::AgentPermission {
                 claude: PermissionChoice::FullAccess,
                 ..
@@ -843,30 +852,30 @@ fn walk_through_skip_permissions_holds_other_input() {
         core.mode(&id).as_deref() == Some("bypass permissions")
     });
     // The footer sits in the mode the owner never confirmed: input arrives now.
-    let queued = core.request(Request::AgentPrompt {
+    let queued = core.request(Request::Session(SessionReq::AgentPrompt {
         id: id.clone(),
         text: "queued-hello".into(),
-    });
-    let raw = core.request(Request::SendText {
+    }));
+    let raw = core.request(Request::Chat(ChatReq::SendText {
         id: id.clone(),
         text: "raw-hello".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    });
+    }));
     assert!(
         matches!(queued, Ok(Reply::Delivery { ref send }) if send.status == "queued"),
         "{queued:?}"
     );
     assert!(raw.unwrap_err().contains("mode change in progress"));
     // Round 3 MUST 1: a model switch (meta+p into the picker) is no way around the hold either.
-    let switch = core.request(Request::SwitchModel {
+    let switch = core.request(Request::Session(SessionReq::SwitchModel {
         id: id.clone(),
         model: Some("sonnet".into()),
         effort: None,
         fast: None,
         ultracode: None,
-    });
+    }));
     assert!(switch.unwrap_err().contains("mode change in progress"));
     thread::sleep(Duration::from_millis(600)); // several ticks inside the walk's 3 s wait
     assert!(

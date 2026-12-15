@@ -679,13 +679,13 @@ fn codex_switch_model_reuses_isolated_home_passes_hook_verify_and_reresolves_gra
     let registry = std::sync::Mutex::new(core);
     let reply = super::super::switch_hooks::switch_model(
         &registry,
-        crate::api::Request::SwitchModel {
+        crate::api::Request::Session(crate::api::SessionReq::SwitchModel {
             id: started.id.clone(),
             model: None,
             effort: Some("high".into()),
             fast: None,
             ultracode: None,
-        },
+        }),
     )
     .expect("switch_model on non-Home isolated Codex seat must succeed");
     let crate::api::Reply::Started {
@@ -884,7 +884,7 @@ fn agent_get_self_resolves_to_authenticated_caller_and_blocks_spoofing() {
     let reply = core
         .handle_agent(
             &caller_a,
-            crate::api::Request::AgentGet { id: "self".into() },
+            crate::api::Request::Session(crate::api::SessionReq::AgentGet { id: "self".into() }),
         )
         .expect("AgentGet id=self must succeed for authenticated seat caller");
     let crate::api::Reply::Agent { session } = reply else {
@@ -895,8 +895,10 @@ fn agent_get_self_resolves_to_authenticated_caller_and_blocks_spoofing() {
 
     // 2) Owner handle (no seat caller) fails closed on "self".
     assert!(
-        core.handle(crate::api::Request::AgentGet { id: "self".into() })
-            .is_err(),
+        core.handle(crate::api::Request::Session(
+            crate::api::SessionReq::AgentGet { id: "self".into() }
+        ))
+        .is_err(),
         "owner handle must not resolve AgentGet id=self to any seat"
     );
 
@@ -904,7 +906,7 @@ fn agent_get_self_resolves_to_authenticated_caller_and_blocks_spoofing() {
     assert!(
         core.handle_agent(
             &caller_a,
-            crate::api::Request::AgentGet { id: s_b.id.clone() }
+            crate::api::Request::Session(crate::api::SessionReq::AgentGet { id: s_b.id.clone() })
         )
         .is_err()
     );

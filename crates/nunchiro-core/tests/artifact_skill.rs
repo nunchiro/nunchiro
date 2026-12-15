@@ -75,7 +75,10 @@ impl Core {
         };
         let until = Instant::now() + Duration::from_secs(30);
         while !matches!(
-            call(&core.home, Request::Snapshot),
+            call(
+                &core.home,
+                Request::Session(nunchiro_core::api::SessionReq::Snapshot)
+            ),
             Ok(Reply::Snapshot { .. })
         ) {
             assert!(Instant::now() < until, "core did not become ready");
@@ -92,7 +95,7 @@ impl Core {
     ) -> (Session, Vec<String>, String) {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -107,7 +110,7 @@ impl Core {
                     effort: None,
                     resume,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!("not started")
@@ -129,7 +132,10 @@ impl Core {
         let until = Instant::now() + Duration::from_secs(30);
         let mut typed: Option<Instant> = None;
         loop {
-            let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot) else {
+            let Ok(Reply::Snapshot { sessions, .. }) = call(
+                &self.home,
+                Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+            ) else {
                 panic!("no snapshot")
             };
             if sessions
@@ -148,13 +154,13 @@ impl Core {
             // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
             let _ = call(
                 &self.home,
-                Request::SendText {
+                Request::Chat(nunchiro_core::api::ChatReq::SendText {
                     id: id.into(),
                     text: "exit\r".into(),
                     composer: false,
                     unheard: false,
                     seen: vec![],
-                },
+                }),
             );
         }
     }

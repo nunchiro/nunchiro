@@ -13,17 +13,18 @@ pub(crate) enum OwnerRouteTarget<'a> {
 
 pub(crate) fn owner_route_target(request: &Request) -> OwnerRouteTarget<'_> {
     match request {
-        Request::Read { id, .. }
-        | Request::SendText { id, .. }
-        | Request::SendKeys { id, .. }
-        | Request::Resize { id, .. }
-        | Request::Close { id }
-        | Request::ChatPage { id, .. }
-        | Request::SessionContext { id, refresh: false }
-        | Request::SetMode { id, .. }
-        | Request::HandoffPreview { id, .. }
+        Request::Session(crate::api::SessionReq::Read { id, .. })
+        | Request::Chat(crate::api::ChatReq::SendText { id, .. })
+        | Request::Chat(crate::api::ChatReq::SendKeys { id, .. })
+        | Request::Session(crate::api::SessionReq::Resize { id, .. })
+        | Request::Session(crate::api::SessionReq::Close { id })
+        | Request::Chat(crate::api::ChatReq::ChatPage { id, .. })
+        | Request::Chat(crate::api::ChatReq::SessionContext { id, refresh: false })
+        | Request::Permission(crate::api::PermissionReq::SetMode { id, .. })
+        | Request::Chat(crate::api::ChatReq::HandoffPreview { id, .. })
         | Request::PrChip { id } => OwnerRouteTarget::Session(id),
-        Request::DiffList { session, .. } | Request::DiffFile { session, .. } => {
+        Request::Chat(crate::api::ChatReq::DiffList { session, .. })
+        | Request::Chat(crate::api::ChatReq::DiffFile { session, .. }) => {
             OwnerRouteTarget::Session(session)
         }
         Request::FilesList { root, .. }
@@ -33,7 +34,9 @@ pub(crate) fn owner_route_target(request: &Request) -> OwnerRouteTarget<'_> {
         {
             OwnerRouteTarget::Session(root)
         }
-        Request::Answer { item, .. } => OwnerRouteTarget::Item(item),
+        Request::Approval(crate::api::ApprovalReq::Answer { item, .. }) => {
+            OwnerRouteTarget::Item(item)
+        }
         _ => OwnerRouteTarget::None,
     }
 }
@@ -44,13 +47,14 @@ pub(crate) fn route_session_target(request: &Request) -> Option<&str> {
         return Some(id);
     }
     match request {
-        Request::ChatPage { id, .. }
-        | Request::SessionContext { id, refresh: false }
+        Request::Chat(crate::api::ChatReq::ChatPage { id, .. })
+        | Request::Chat(crate::api::ChatReq::SessionContext { id, refresh: false })
         | Request::PrChip { id }
-        | Request::SetMode { id, .. }
-        | Request::HandoffPreview { id, .. }
-        | Request::SwitchModel { id, .. } => Some(id),
-        Request::DiffList { session, .. } | Request::DiffFile { session, .. } => Some(session),
+        | Request::Permission(crate::api::PermissionReq::SetMode { id, .. })
+        | Request::Chat(crate::api::ChatReq::HandoffPreview { id, .. })
+        | Request::Session(crate::api::SessionReq::SwitchModel { id, .. }) => Some(id),
+        Request::Chat(crate::api::ChatReq::DiffList { session, .. })
+        | Request::Chat(crate::api::ChatReq::DiffFile { session, .. }) => Some(session),
         Request::FilesList { root, .. }
         | Request::FileRead { root, .. }
         | Request::FilesSearch { root, .. }
@@ -80,12 +84,14 @@ pub(crate) enum OwnerChatRead<'a> {
 
 pub(crate) fn classify_owner_chat_read(request: &Request) -> Option<OwnerChatRead<'_>> {
     match request {
-        Request::ChatPage { id, before, after } => Some(OwnerChatRead::ChatPage {
-            id,
-            before: *before,
-            after: *after,
-        }),
-        Request::SessionContext { id, refresh: false } => {
+        Request::Chat(crate::api::ChatReq::ChatPage { id, before, after }) => {
+            Some(OwnerChatRead::ChatPage {
+                id,
+                before: *before,
+                after: *after,
+            })
+        }
+        Request::Chat(crate::api::ChatReq::SessionContext { id, refresh: false }) => {
             Some(OwnerChatRead::SessionContext { id })
         }
         Request::PrChip { id } => Some(OwnerChatRead::PrChip { id }),
@@ -97,10 +103,10 @@ pub(crate) fn classify_owner_chat_read(request: &Request) -> Option<OwnerChatRea
 /// Kept in `machines/` so `http/` avoids `Request::` payload matching.
 pub(crate) fn request_weight(request: &Request) -> usize {
     match request {
-        Request::SendText { id, text, seen, .. } => {
+        Request::Chat(crate::api::ChatReq::SendText { id, text, seen, .. }) => {
             id.len() + text.len() + seen.iter().map(String::len).sum::<usize>()
         }
-        Request::SendKeys { id, keys, seen, .. } => {
+        Request::Chat(crate::api::ChatReq::SendKeys { id, keys, seen, .. }) => {
             id.len()
                 + keys.iter().map(String::len).sum::<usize>()
                 + seen.iter().map(String::len).sum::<usize>()
@@ -108,8 +114,10 @@ pub(crate) fn request_weight(request: &Request) -> usize {
         Request::FilesSearch {
             root, query, path, ..
         } => root.len() + query.len() + path.len(),
-        Request::DiffFile { session, path, .. } => session.len() + path.len(),
-        Request::DiffList { session, .. } => session.len(),
+        Request::Chat(crate::api::ChatReq::DiffFile { session, path, .. }) => {
+            session.len() + path.len()
+        }
+        Request::Chat(crate::api::ChatReq::DiffList { session, .. }) => session.len(),
         Request::FilesList { root, path } | Request::FileRead { root, path } => {
             root.len() + path.len()
         }
@@ -119,16 +127,18 @@ pub(crate) fn request_weight(request: &Request) -> usize {
             text,
             hash,
         } => root.len() + path.len() + text.len() + hash.len(),
-        Request::HandoffPreview { id, through, .. } => {
+        Request::Chat(crate::api::ChatReq::HandoffPreview { id, through, .. }) => {
             id.len() + through.as_deref().map_or(0, str::len)
         }
-        Request::SetMode { id, mode } => id.len() + mode.len(),
-        Request::SessionContext { id, .. }
+        Request::Permission(crate::api::PermissionReq::SetMode { id, mode }) => {
+            id.len() + mode.len()
+        }
+        Request::Chat(crate::api::ChatReq::SessionContext { id, .. })
         | Request::PrChip { id }
-        | Request::Close { id }
-        | Request::Read { id, .. }
-        | Request::Resize { id, .. }
-        | Request::ChatPage { id, .. } => id.len(),
+        | Request::Session(crate::api::SessionReq::Close { id })
+        | Request::Session(crate::api::SessionReq::Read { id, .. })
+        | Request::Session(crate::api::SessionReq::Resize { id, .. })
+        | Request::Chat(crate::api::ChatReq::ChatPage { id, .. }) => id.len(),
         other => serde_json::to_vec(other).map_or(4096, |v| v.len()),
     }
 }
@@ -138,10 +148,10 @@ pub(crate) const MAX_CHAT_PAGE_BYTES: usize = 2 << 20;
 pub(crate) fn is_version_mismatch_typed(request: &Request) -> bool {
     matches!(
         request,
-        Request::Start { .. }
-            | Request::StartAnyway { .. }
-            | Request::ChatPage { .. }
-            | Request::SessionContext { .. }
+        Request::Session(crate::api::SessionReq::Start { .. })
+            | Request::Session(crate::api::SessionReq::StartAnyway { .. })
+            | Request::Chat(crate::api::ChatReq::ChatPage { .. })
+            | Request::Chat(crate::api::ChatReq::SessionContext { .. })
             | Request::PrChip { .. }
     )
 }
@@ -149,7 +159,9 @@ pub(crate) fn is_version_mismatch_typed(request: &Request) -> bool {
 pub(crate) fn requires_remote_chat(request: &Request) -> bool {
     matches!(
         request,
-        Request::ChatPage { .. } | Request::SessionContext { .. } | Request::PrChip { .. }
+        Request::Chat(crate::api::ChatReq::ChatPage { .. })
+            | Request::Chat(crate::api::ChatReq::SessionContext { .. })
+            | Request::PrChip { .. }
     )
 }
 
@@ -180,11 +192,11 @@ pub(crate) fn read_chat_live_slot(
     after: Option<u64>,
 ) -> Result<crate::chat::Page, String> {
     let master = control_path(home, slot)?;
-    let request = Request::ChatPage {
+    let request = Request::Chat(crate::api::ChatReq::ChatPage {
         id: id.into(),
         before: None,
         after,
-    };
+    });
     match send_start(home, alias, request, Some(&master))? {
         Reply::ChatPage { page, .. } => {
             validate_chat_page(&page)?;
@@ -198,11 +210,13 @@ pub(crate) fn read_chat_live_slot(
 /// never silently succeed without recording started state.
 pub(super) fn is_mutating_start(request: &Request) -> bool {
     match request {
-        Request::Start { .. }
-        | Request::StartAnyway { .. }
-        | Request::MachineStart { .. }
-        | Request::Admit { .. } => true,
-        Request::Forwarded { request, .. } => is_mutating_start(request),
+        Request::Session(crate::api::SessionReq::Start { .. })
+        | Request::Session(crate::api::SessionReq::StartAnyway { .. })
+        | Request::Machine(crate::api::MachineReq::MachineStart { .. })
+        | Request::Machine(crate::api::MachineReq::Admit { .. }) => true,
+        Request::Machine(crate::api::MachineReq::Forwarded { request, .. }) => {
+            is_mutating_start(request)
+        }
         _ => false,
     }
 }

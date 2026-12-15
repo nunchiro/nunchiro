@@ -82,7 +82,7 @@ impl Core {
     fn ready(&self) {
         let until = Instant::now() + Duration::from_secs(30);
         while !matches!(
-            call(&self.home, Request::Snapshot),
+            call(&self.home, Request::Session(SessionReq::Snapshot)),
             Ok(Reply::Snapshot { .. })
         ) {
             assert!(Instant::now() < until, "core did not become ready");
@@ -92,7 +92,7 @@ impl Core {
     fn shell(&self, project: &Path, script: &str) -> Session {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -107,7 +107,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -117,10 +117,10 @@ impl Core {
     fn read(&self, id: &str) -> Vec<u8> {
         match call(
             &self.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => data,
             other => panic!("{other:?}"),
@@ -134,14 +134,18 @@ impl Core {
         }
     }
     fn state(&self, id: &str) -> Option<SessionState> {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&self.home, Request::Session(SessionReq::Snapshot))
+        else {
             panic!()
         };
         sessions.into_iter().find(|s| s.id == id).map(|s| s.state)
     }
     /// How many of `ids` still run, from one Snapshot.
     fn running(&self, ids: &[String]) -> usize {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&self.home, Request::Session(SessionReq::Snapshot))
+        else {
             panic!()
         };
         sessions
@@ -240,7 +244,9 @@ fn settle(core: &Core, ids: &[String]) {
     );
     let (mut seen, mut since) = (Vec::new(), Instant::now());
     loop {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(&core.home, Request::Snapshot) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&core.home, Request::Session(SessionReq::Snapshot))
+        else {
             panic!("no snapshot")
         };
         let now: Vec<u64> = sessions
@@ -293,15 +299,17 @@ fn mask_runs_outside_the_sessions_lock() {
     let start = Instant::now();
     let (mut worst, mut samples) = (Duration::ZERO, 0);
     wait_saved(&core, &ids, || {
-        worst = worst.max(timed(|| drop(call(&core.home, Request::Snapshot))));
+        worst = worst.max(timed(|| {
+            drop(call(&core.home, Request::Session(SessionReq::Snapshot)))
+        }));
         worst = worst.max(timed(|| {
             drop(call(
                 &core.home,
-                Request::Hook {
+                Request::Session(SessionReq::Hook {
                     id: ids[0].clone(),
                     event: "Notification".into(),
                     payload: serde_json::json!({}),
-                },
+                }),
             ))
         }));
         samples += 1;

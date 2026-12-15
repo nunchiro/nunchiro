@@ -12,7 +12,7 @@ fn wait(what: &str, done: impl FnMut() -> bool) {
 fn start(home: &Path) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -27,7 +27,7 @@ fn start(home: &Path) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -40,10 +40,10 @@ fn token_of(home: &Path, id: &str) -> String {
     wait("the session printed no token", || {
         let out = match call(
             home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
             _ => String::new(),
@@ -72,11 +72,11 @@ fn transcript(home: &Path, s: &Session, lines: &[Value]) {
     fs::write(&path, body).unwrap();
     call(
         home,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: "SessionStart".into(),
             payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
-        },
+        }),
     )
     .unwrap();
 }
@@ -152,11 +152,11 @@ fn a_marked_hit_marks_the_reader_and_off_deletes_the_index() {
     // The conversation reads a mail; a seat that finds its words through search is marked as if it read them.
     call(
         &home,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: mail.id.clone(),
             event: "PreToolUse".into(),
             payload: json!({"tool_name":"mcp__claude_ai_Gmail__get_thread","tool_input":{"threadId":"t1"}}),
-        },
+        }),
     )
     .unwrap();
     let (ok, said) = search(&home, &token, "nothing holds this");

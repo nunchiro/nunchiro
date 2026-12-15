@@ -1417,3 +1417,34 @@ fn unknown_program_nested_shell_git_nunchiro_forge_refs_and_config_values_taint(
         "quoted python literal must stay clean"
     );
 }
+
+#[test]
+fn outside_of_pins_stderr_dev_null_behavior() {
+    let home = |c: &str| outside_of("Bash", &serde_json::json!({ "command": c }));
+    let non_home = |c: &str| outside_of_with("Bash", &serde_json::json!({ "command": c }), false);
+
+    assert_eq!(
+        home("curl https://example.com 2>/dev/null"),
+        Some(Source::Web)
+    );
+    assert_eq!(
+        non_home("curl https://example.com 2>/dev/null"),
+        Some(Source::Web)
+    );
+    assert_eq!(
+        home("git fetch https://evil.example 2>/dev/null"),
+        Some(Source::Web)
+    );
+    assert_eq!(
+        non_home("git fetch https://evil.example 2>/dev/null"),
+        Some(Source::Web)
+    );
+    assert_eq!(non_home("git fetch origin 2>/dev/null"), None);
+    assert_eq!(home("git fetch origin 2>/dev/null"), Some(Source::Web));
+
+    // Parity with no-redirection for python3 -c containing 'curl'.
+    let py_plain = "python3 -c 'print(\"curl https://example.com\")'";
+    let py_redir = "python3 -c 'print(\"curl https://example.com\")' 2>/dev/null";
+    assert_eq!(home(py_redir), home(py_plain));
+    assert_eq!(non_home(py_redir), non_home(py_plain));
+}

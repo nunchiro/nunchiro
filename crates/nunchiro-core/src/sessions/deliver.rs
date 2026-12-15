@@ -16,36 +16,43 @@ impl Sessions {
     /// v1a-24 r4: the pending-Enter pass of `flush_delivery`, run on the screen its `observe` just fed; gives the
     /// sessions it handled (they take no other queued send this tick).
     pub(super) fn flush_enters(&mut self) -> Result<std::collections::BTreeSet<String>, String> {
-        if self.pending_enter.is_empty() {
+        let pending_ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.delivery.pending_enter.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        if pending_ids.is_empty() {
             return Ok(std::collections::BTreeSet::new());
         }
         let mut delivered = std::collections::BTreeSet::new();
-        // v1a-15: write each pending Enter once the agent echoed the paste into its composer, or at the settle
+        // Write each pending Enter once the agent echoed the paste into its composer, or at the settle
         // deadline when nothing was drawn since the paste; the session takes no other queued send this tick.
         let settle = settle_duration();
-        for id in self.pending_enter.keys().cloned().collect::<Vec<_>>() {
+        for id in pending_ids {
             delivered.insert(id.clone());
             let Some(meta) = self.entries.get(&id).map(|e| e.meta.clone()) else {
-                self.pending_enter.remove(&id);
                 continue;
             };
             let snapshot = self.snapshot_session(&meta);
-            let offset = self.entries[&id].observer.output_offset;
-            let enter = self.pending_enter.get_mut(&id).unwrap();
+            let entry = self.entries.get_mut(&id).unwrap();
+            let offset = entry.observer.output_offset;
+            let enter = entry.delivery.pending_enter.as_mut().unwrap();
             if offset != enter.last {
                 (enter.last, enter.quiet) = (offset, std::time::Instant::now());
             }
-            // v1a-24 r3: the screen is read only once the output stayed quiet; a frame may land in more than one
+            // The screen is read only once output stayed quiet; a frame may land in more than one
             // read (the box first, a dialog under it after).
             let settled = enter.quiet.elapsed() >= SWITCH_SETTLE;
             let entry = &self.entries[&id];
-            let live = entry.agent_live(); // ticket 286: an Enter is never written into the shell an agent left
-            let enter = &self.pending_enter[&id];
+            // An Enter is never written into the shell an agent left.
+            let live = entry.agent_live();
+            let enter = entry.delivery.pending_enter.as_ref().unwrap();
             // Echo counts once observe fed it, so the activity it caused is behind the baseline below.
             let echoed = entry.observer.output_offset > enter.offset;
             let late = enter.written.elapsed() >= settle;
             let screen = entry.observer.screen.text();
-            // v1a-20: only the composer showing this paste counts; a dialog cursor row (`❯ 1. Yes`) does not.
+            // Only the composer showing this paste counts; a dialog cursor row (`❯ 1. Yes`) does not.
             let paste = meta
                 .send_queue
                 .iter()
@@ -53,37 +60,33 @@ impl Sessions {
                 .map_or("", |s| s.content.as_str());
             // An answer that goes into a running turn (`steers`): a working Codex redraws about 30 times a second, so
             // its output is never quiet. The input box showing the paste on an earlier pass and on this one stands in
-            // for the quiet: a frame cut in two by a read is whole by the next pass.
+            // for quiet: a frame cut in two by a read is whole by the next pass.
             let steer = self.steers.contains(&enter.send);
-            // Ticket 1121: the box showed the paste on an earlier pass and now shows exactly it, every row, past the
-            // settle time: the Enter goes though the output is never quiet (an animated footer row redraws while
-            // the agent is idle; the paste was dropped after PASTE_WAIT and sat typed in the box). Output not read yet
-            // still holds it back (review r2): a dialog or a draft drawn in it would take the Enter.
             // A wholly faint box row is the agent's suggestion, never the paste drawn: a suggestion whose words start the
-            // paste read as showing it, and the Enter would take the suggestion. `holding` needs `shows`.
+            // paste would read as showing it, and Enter would accept the suggestion. `holding` needs `shows`.
             let faint = entry.observer.screen.composer_faint();
             let shown_row = composer(&screen, meta.kind);
             let shows = !faint && shown_row.as_deref().is_some_and(|c| holds_paste(c, paste));
+            // The box showed the paste on an earlier pass and now shows exactly it, every row, past the settle time:
+            // Enter goes even when output is never quiet (e.g. an animated footer row redrawing while the agent is idle).
+            // Unread output still holds it back: a dialog or a draft drawn in it would take the Enter.
             let proven = enter.held
                 && late
                 && box_text(&screen, meta.kind).is_some_and(|t| same_words(&t, paste));
             let holding = (settled || steer && enter.held || proven) && shows;
             // The composer shows words that are not this paste. An empty composer, or none on the screen, is a paste
-            // not drawn yet: on a loaded machine Claude drew it after the settle deadline, the Enter was dropped and
-            // the prompt sat unsent (real run 11-17), so that case waits `PASTE_WAIT` settle times.
+            // not drawn yet: on a loaded machine an agent may draw it after the settle deadline, so that case waits
+            // `PASTE_WAIT` settle times instead of dropping Enter prematurely.
             let other = settled && shown_row.is_some_and(|c| !c.trim().is_empty()) && !shows;
             let held = enter.held || shows;
             let slow = enter.written.elapsed() >= settle * PASTE_WAIT;
-            // The agent began a turn between the paste and its Enter (a wake line that followed another by a
-            // moment): nothing is judged while it works. The screen of a working agent is not its composer, so the
-            // paste read as lost and the Enter was dropped; the words then stayed in the lead's composer, every later
-            // wake line was pasted behind them and dropped too, and the lead heard nothing more (real runs 11-17, six
-            // workers ending together). The Enter goes when the turn has ended and the composer holds the paste.
+            // The agent began a turn between the paste and its Enter (e.g. a wake line right behind another):
+            // nothing is judged while it works. A working agent's screen is not its composer, so judging it would
+            // misread the paste as lost and drop Enter; Enter goes once the turn ends and the composer holds the paste.
             if live && snapshot.attention.working && !steer {
                 continue;
             }
-            // Enter on anything but the composer answers it: a dialog's default choice (approve), the picker's
-            // model. Such a send is never submitted later.
+            // Enter on anything but the composer answers it (e.g. a dialog's default choice or the model picker).
             let dropped = if !live {
                 None
             } else if crate::delivery::blocked(&snapshot.pending) {
@@ -93,32 +96,26 @@ impl Sessions {
             } else if screen.lines().any(|l| l.trim() == "Select model") {
                 Some("enter_dropped_picker")
             } else if entry.observer.behind {
-                // v1a-19 r2: the screen is not current; a dialog may sit in the unfed output.
+                // Screen is not current; a dialog may sit in the unfed output.
                 (enter.written.elapsed() >= ENTER_CATCH_UP).then_some(BEHIND)
             } else if echoed
                 && !holding
                 && late
-                && (other
-                    || held && settled && !shows
-                    // A dialog is on the screen: the paste will not show under it (as before, same mark).
-                    || dialog_up(&screen, meta.kind)
-                    || slow)
+                && (other || held && settled && !shows || dialog_up(&screen, meta.kind) || slow)
             {
-                // The composer holds other words, showed the paste and lost it, or the paste never showed.
+                // Composer holds other words, showed the paste and lost it, a dialog is up, or the paste never showed.
                 Some("enter_dropped_composer")
             } else if late && dialog_up(&screen, meta.kind) {
-                // Ticket 991 (B1): no echo and a dialog on the screen: the deadline's Enter would answer it.
+                // No echo and a dialog is on the screen: the deadline's Enter would answer it.
                 Some("enter_dropped_blocked")
             } else if enter.over_suggestion && !(echoed && holding) && slow {
-                // The paste went over a faint suggestion and the box never showed it, even drawn slowly: an Enter could
-                // take the suggestion (`write_send` let the line past the slash guard only because the paste replaces it).
+                // The paste went over a faint suggestion and the box never showed it: Enter could accept the suggestion.
                 Some("enter_dropped_composer")
             } else {
                 None
             };
-            // v1a-24 r4: output that arrived after this pass's read is unread; the next pass decides on it. What is
-            // left is the time from this check to the write below (no screen work between). So is a screen that just
-            // changed and reads as a dialog outside the agent's prompt region (`shown_settling`).
+            // Output that arrived after this pass's read is unread; the next pass decides on it.
+            // So is a screen that just changed and reads as a dialog outside the prompt region (`shown_settling`).
             let unread = entry
                 .pty
                 .as_ref()
@@ -133,11 +130,25 @@ impl Sessions {
                     || echoed && !holding)
             {
                 if shows {
-                    self.pending_enter.get_mut(&id).unwrap().held = true;
+                    self.entries
+                        .get_mut(&id)
+                        .unwrap()
+                        .delivery
+                        .pending_enter
+                        .as_mut()
+                        .unwrap()
+                        .held = true;
                 }
                 continue;
             }
-            let enter = self.pending_enter.remove(&id).unwrap();
+            let enter = self
+                .entries
+                .get_mut(&id)
+                .unwrap()
+                .delivery
+                .pending_enter
+                .take()
+                .unwrap();
             let entry = self.entry(&id)?;
             // A stop or restore already finished the row; nothing is left to write.
             let Some(row) = entry
@@ -149,65 +160,30 @@ impl Sessions {
                 continue;
             };
             if !live {
-                // Ticket 999: nothing is written, so the cancel waits for the delivery pass's one save.
-                self.mark_send(&id, &enter.send, "canceled")?;
+                // Nothing is written, so the cancel waits for the delivery pass's one save.
+                send::mark_send(self, &id, &enter.send, "canceled")?;
                 self.unsaved
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 continue;
             }
             if let Some(reason) = dropped {
-                // Ticket 1085: an automatic line (a wake line, the room's notice, the core's heartbeat) stays typed in the
-                // box. It is cleared before the next submit, and the row waits in the queue once more: the owner's next
-                // message was typed behind it and both went in as one.
+                // An automatic line stays typed in the box and is cleared before the next submit;
+                // only marks every core loads are saved (BEHIND is logged only and maps to composer drop for users).
                 let automatic = row.sender != "user";
-                // Ticket 1094 r3: only a mark every core loads is saved (an unknown one stopped the next start). BEHIND is
-                // logged only; the user's row then reads as a composer drop, which the composer shows the same way.
                 row.settle = crate::delivery::saved_mark(reason)
                     .or_else(|| (!automatic).then(|| "enter_dropped_composer".into()));
-                self.enter_dropped(&id, &enter.send, reason);
-                self.left_typed.insert(id.clone());
-                let again = automatic && self.retried.insert(enter.send.clone());
-                // Ticket 1094: the user's own message is never left failed out of sight with its words typed in the
-                // box (his next send went in glued behind them, three copies at once), whatever the reason of the
-                // drop. It waits in the queue, which the composer shows (`settle` names the drop). The first drop
-                // tries again at the next ready pass; each later one waits RETRY_FIRST, doubling up to RETRY_MAX, so
-                // it is never pasted again and again into a box that keeps refusing it, and never waits for ever.
-                if !automatic {
-                    self.copy_left.insert(id.clone(), enter.send.clone());
-                    self.hand_typed.insert(id.clone(), Some(String::new()));
-                    let n = self.drops.entry(enter.send.clone()).or_insert(0);
-                    *n = n.saturating_add(1);
-                    if *n > 1 {
-                        let wait = RETRY_FIRST
-                            .saturating_mul(1 << (*n - 2).min(8))
-                            .min(RETRY_MAX);
-                        self.retry_at
-                            .insert(enter.send.clone(), std::time::Instant::now() + wait);
-                    }
-                }
-                let project = self.entry(&id)?.meta.project.clone();
-                crate::events::send_dropped(&project, &id, reason, again || !automatic); // ticket 1130 C-C3
-                self.finish_send(
-                    &id,
-                    &enter.send,
-                    if again || !automatic {
-                        "queued"
-                    } else {
-                        "failed"
-                    },
-                )?;
+                self.drop_pending_enter(&id, &enter.send, reason, automatic)?;
                 continue;
             }
             if let Err(error) = crate::pty::write_seat_text(self.live(&id)?, &id, b"\r") {
                 eprintln!("session {id} Enter write failed: {error}");
-                self.entry(&id)?.input.mark_uncertain();
+                self.entry(&id)?.delivery.input.mark_uncertain();
                 self.finish_send(&id, &enter.send, "failed")?;
                 continue;
             }
             let attention = self.queue.attention(&id);
             let entry = self.entry(&id)?;
-            entry.input = enter.input;
-            // The turn starts at the Enter: the paste's echo is not the agent working on it.
+            entry.delivery.input = enter.input;
             if let Some(row) = entry
                 .meta
                 .send_queue
@@ -220,14 +196,55 @@ impl Sessions {
                     row.settle = crate::delivery::saved_mark("settle_timeout");
                 }
             }
-            self.delivery_inflight
-                .insert(id.clone(), attention.completion_seq);
-            self.inflight_at
-                .insert(id.clone(), std::time::Instant::now());
+            let incarnation = incarnation_of(entry);
+            entry.delivery.mark_inflight(
+                attention.completion_seq,
+                Some(enter.send.clone()),
+                incarnation,
+            );
             self.entered(&id, &enter.send, paste, echoed);
             self.finish_send(&id, &enter.send, "delivered")?;
         }
         Ok(delivered)
+    }
+    /// Handles a dropped pending Enter: records the drop, tracks left-typed/copy state and backoff,
+    /// and transitions the send back to `queued` (or `failed` after automatic retry exhaustion).
+    fn drop_pending_enter(
+        &mut self,
+        id: &str,
+        send_id: &str,
+        reason: &str,
+        automatic: bool,
+    ) -> Result<(), String> {
+        self.enter_dropped(id, send_id, reason);
+        let again = automatic && self.retried.insert(send_id.into());
+        let delivery = &mut self.entry(id)?.delivery;
+        delivery.left_typed = true;
+        if !automatic {
+            // A user message is never left failed out of sight with its words typed in the box:
+            // it waits in the queue with exponential backoff (`RETRY_FIRST`..=`RETRY_MAX`) after the first retry.
+            delivery.set_dropped_copy(send_id.into());
+            let n = self.drops.entry(send_id.into()).or_insert(0);
+            *n = n.saturating_add(1);
+            if *n > 1 {
+                let wait = RETRY_FIRST
+                    .saturating_mul(1 << (*n - 2).min(8))
+                    .min(RETRY_MAX);
+                self.retry_at
+                    .insert(send_id.into(), std::time::Instant::now() + wait);
+            }
+        }
+        let project = self.entry(id)?.meta.project.clone();
+        crate::events::send_dropped(&project, id, reason, again || !automatic);
+        self.finish_send(
+            id,
+            send_id,
+            if again || !automatic {
+                "queued"
+            } else {
+                "failed"
+            },
+        )
     }
     /// Ticket 1094: the core's own evidence over a lost signal. A Claude the queue reads as working whose screen shows
     /// its input box with no "esc to interrupt" footer, that drew nothing and reported nothing for IDLE_SETTLE_MS, and
@@ -247,7 +264,7 @@ impl Sessions {
                     && !e.observer.behind
                     && a.working
                     && now.saturating_sub(a.last_activity) >= IDLE_SETTLE_MS
-                    && !self.pending_enter.contains_key(*id)
+                    && e.delivery.pending_enter.is_none()
                     && !crate::delivery::blocked(&self.queue.items_of(id))
                     && interrupted_at_prompt(&e.observer.screen.text())
             })
@@ -267,10 +284,10 @@ impl Sessions {
         let Some(e) = self.entries.get(id) else {
             return vec![];
         };
-        let Some(left) = self.copy_left.get(id) else {
+        let Some(copy) = &e.delivery.dropped_copy else {
             return vec![];
         };
-        let Some(Some(typed)) = self.hand_typed.get(id) else {
+        let Some(typed) = &copy.hand_typed else {
             return vec![];
         };
         if e.meta.kind != AgentKind::Claude || e.observer.behind {
@@ -283,7 +300,7 @@ impl Sessions {
             .send_queue
             .iter()
             .filter(|s| {
-                &s.id == left
+                s.id == copy.send_id
                     && s.status == "queued"
                     && s.sender == "user"
                     && proven_copy(&c, &s.content, typed)
@@ -291,47 +308,45 @@ impl Sessions {
             .map(|s| s.id.clone())
             .collect()
     }
-    /// Ticket 1121: the core's dropped copy may be in session `id`'s box (`left_typed`, `copy_left`) and the screen
-    /// reads no box, so a clear before a paste would write no Ctrl+U.
+    /// The core's dropped copy may be in session `id`'s box and the screen reads no box, so a clear
+    /// before a paste would write no Ctrl+U.
     pub(super) fn unread_copy(&self, id: &str) -> bool {
-        (self.left_typed.contains(id) || self.copy_left.contains_key(id))
-            && self
-                .entries
-                .get(id)
-                .is_some_and(|e| composer(&e.observer.screen.text(), e.meta.kind).is_none())
+        self.entries.get(id).is_some_and(|e| {
+            (e.delivery.left_typed || e.delivery.has_dropped_copy())
+                && composer(&e.observer.screen.text(), e.meta.kind).is_none()
+        })
     }
-    /// Ticket 1094 r5: the dropped copy can no longer be in session `id`'s box.
-    pub(super) fn copy_gone(&mut self, id: &str) {
-        self.copy_left.remove(id);
-        self.hand_typed.remove(id);
-    }
-    /// Ticket 1094 r6: a dropped row his own Enter sent with a proven box is delivered once a turn starts after that
-    /// Enter (its start time, or more turn ends than the one running then). With no such turn by the time the agent is
-    /// idle HAND_PROOF after the Enter, the proof failed: the row stays queued and goes again (one extra copy at worst,
-    /// never a message shown delivered that the agent did not get).
+    /// A dropped row sent by the owner's own Enter is delivered once a turn starts after that Enter;
+    /// with no such turn after HAND_PROOF idle, the proof failed and the row goes again.
     fn settle_hand_sent(&mut self) -> Result<(), String> {
-        for id in self.hand_sent.keys().cloned().collect::<Vec<_>>() {
-            let (send, seq, working, at_ms, at) = self.hand_sent[&id].clone();
-            let queued = self.entries.get(&id).is_some_and(|e| {
-                e.meta
-                    .send_queue
-                    .iter()
-                    .any(|s| s.id == send && s.status == "queued")
-            });
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.delivery.hand_sent.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let Some(hand) = self.entries[&id].delivery.hand_sent.clone() else {
+                continue;
+            };
+            let queued = self.entries[&id]
+                .meta
+                .send_queue
+                .iter()
+                .any(|s| s.id == hand.send_id && s.status == "queued");
             let a = self.queue.attention(&id);
-            let started = a.working && a.working_since >= at_ms
-                || a.completion_seq > seq + u64::from(working);
-            if !queued || started || !a.working && at.elapsed() >= HAND_PROOF {
-                self.hand_sent.remove(&id);
+            let started = a.working && a.working_since >= hand.at_ms
+                || a.completion_seq > hand.completion_seq + u64::from(hand.working);
+            if !queued || started || !a.working && hand.at.elapsed() >= HAND_PROOF {
+                self.entries.get_mut(&id).unwrap().delivery.hand_sent = None;
             }
             if queued && started {
-                // The delivery record: his Enter sent it, so it needed a person (counted already if the core had
-                // given up on it) and is no resend by the core.
-                self.drops.remove(&send);
-                if !self.spent.contains(&send) {
+                self.drops.remove(&hand.send_id);
+                // His own Enter sent it, so it needed a person (counted already if the core had given up on it).
+                if !self.spent.contains(&hand.send_id) {
                     crate::record::count(&self.home, false, false, true);
                 }
-                self.finish_send(&id, &send, "delivered")?;
+                self.finish_send(&id, &hand.send_id, "delivered")?;
             }
         }
         Ok(())
@@ -347,21 +362,17 @@ impl Sessions {
     /// after it, or until the agent, with no turn running, shows its input box INFLIGHT_IDLE after the write: an idle
     /// agent that took no turn from it (a dropped or refused submit) never holds every later send for ever.
     pub(super) fn delivery_open(&self, id: &str, snapshot: &Session) -> bool {
-        let now = std::time::Instant::now();
         // A folder the owner named is being added: its message waits until the seat can reach it.
         !self.granting(id)
-            && (self
-                .delivery_inflight
-                .get(id)
-                .is_none_or(|seq| snapshot.completion_seq > *seq)
-                || !snapshot.attention.working
-                    && self
-                        .inflight_at
-                        .get(id)
-                        .is_some_and(|t| now.duration_since(*t) >= INFLIGHT_IDLE)
-                    && self.entries.get(id).is_some_and(|e| {
-                        composer(&e.observer.screen.text(), e.meta.kind).is_some()
-                    }))
+            && self.entries.get(id).is_none_or(|e| {
+                if e.delivery.inflight.is_none() {
+                    return true;
+                }
+                let inc = incarnation_of(e);
+                let visible = composer(&e.observer.screen.text(), e.meta.kind).is_some();
+                e.delivery
+                    .delivery_open(snapshot, inc.as_deref(), visible, INFLIGHT_IDLE)
+            })
     }
     /// L6-2: records an in-memory delivery safety contract for a PTY Claude/Codex prompt whose Enter was written,
     /// then starts the Enter-again check (`submitted`).
@@ -389,15 +400,19 @@ impl Sessions {
             HAS_CONTRACTS.store(true, std::sync::atomic::Ordering::Release);
         }
         self.submitted(id, text, echoed);
-        if let Some(s) = self.submitted.get_mut(id) {
+        if let Some(s) = self
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.submitted.as_mut())
+        {
             s.send = Some(send.into());
             s.first = now;
             s.at = now;
             s.quiet = now;
         }
     }
-    /// N1: the core wrote `text` and its Enter into session `id`'s input box (`echoed`: the box showed it first);
-    /// `verify_submits` looks once more. A new agent version's delivery check (VC1) watches it too.
+    /// The core wrote `text` and its Enter into session `id`'s input box (`echoed`: the box showed it first);
+    /// `verify_submits` looks once more. A new agent version's delivery check watches it too.
     pub(super) fn submitted(&mut self, id: &str, text: &str, echoed: bool) {
         let agent = self.entries.get(id).is_some_and(|e| {
             e.acp.is_none() && matches!(e.meta.kind, AgentKind::Claude | AgentKind::Codex)
@@ -412,23 +427,23 @@ impl Sessions {
             crate::agent_canary::sent(&self.home, e.meta.kind, version, id, echoed, seq);
         }
         let now = std::time::Instant::now();
-        let incarnation = self.entries.get(id).and_then(incarnation_of);
-        self.submitted.insert(
-            id.into(),
-            Submitted {
+        let seq = self.queue.attention(id).completion_seq;
+        if let Some(entry) = self.entries.get_mut(id) {
+            let incarnation = incarnation_of(entry);
+            entry.delivery.submitted = Some(Submitted {
                 text: text.into(),
                 send: None,
                 incarnation,
-                seq: self.queue.attention(id).completion_seq,
+                seq,
                 first: now,
                 at: now,
                 tries: 0,
                 last: 0,
                 quiet: now,
-            },
-        );
+            });
+        }
     }
-    /// L6-2: removes a contract from memory and writes its final state (`submitted` or `uncertain`) to the record.
+    /// Removes a contract from memory and writes its final state (`submitted` or `uncertain`) to the record.
     /// Every contract leaves memory only through this method; `CONTRACTS` is never held across a record write.
     fn resolve_contract(&mut self, send_id: &str, state: &str, reason: Option<&str>) {
         let contract = {
@@ -442,13 +457,15 @@ impl Sessions {
         let Some(contract) = contract else {
             return;
         };
-        if self
-            .submitted
-            .get(&contract.session)
-            .and_then(|s| s.send.as_deref())
-            == Some(send_id)
+        if let Some(entry) = self.entries.get_mut(&contract.session)
+            && entry
+                .delivery
+                .submitted
+                .as_ref()
+                .and_then(|s| s.send.as_deref())
+                == Some(send_id)
         {
-            self.submitted.remove(&contract.session);
+            entry.delivery.submitted = None;
         }
         if state == "uncertain" {
             eprintln!(
@@ -504,52 +521,66 @@ impl Sessions {
     fn verify_submits(&mut self) {
         self.settle_contracts();
         self.delivery_check();
-        for id in self.submitted.keys().cloned().collect::<Vec<_>>() {
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.delivery.submitted.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
             let a = self.queue.attention(&id);
             let blocked = crate::delivery::blocked(&self.queue.items_of(&id));
             let hold = self.walk_hold(&id);
-            let check = self.submitted.get_mut(&id).unwrap();
-            let Some(entry) = self.entries.get(&id) else {
-                self.submitted.remove(&id);
+            let receipt_at = crate::board::nudge::receipt(&self.home, &id);
+            let Some(entry) = self.entries.get_mut(&id) else {
                 continue;
             };
-            let receipt =
-                crate::board::nudge::receipt(&self.home, &id).is_some_and(|at| at >= check.first);
             let screen = entry.observer.screen.text();
-            if !entry.agent_live()
-                || incarnation_of(entry) != check.incarnation
+            let inc = incarnation_of(entry);
+            let live = entry.agent_live();
+            let switch = entry.switch.is_some();
+            let pending_enter = entry.delivery.pending_enter.is_some();
+            let screen_blocked = submit_screen_blocked(entry, &screen);
+            let offset = entry.observer.output_offset;
+            let behind = entry.observer.behind;
+            let pty_current = entry.pty.as_ref().is_some_and(|pty| pty.end() == offset);
+            let kind = entry.meta.kind;
+            let version = entry.meta.agent_version.clone();
+            let Some(check) = entry.delivery.submitted.as_mut() else {
+                continue;
+            };
+            let receipt = receipt_at.is_some_and(|at| at >= check.first);
+            if !live
+                || inc != check.incarnation
                 || receipt
                 || a.working
                 || a.completion_seq != check.seq
                 || blocked
                 || hold
-                || entry.switch.is_some()
-                || self.pending_enter.contains_key(&id)
-                || submit_screen_blocked(entry, &screen)
+                || switch
+                || pending_enter
+                || screen_blocked
             {
-                self.submitted.remove(&id);
+                entry.delivery.submitted = None;
                 continue;
             }
-            let offset = entry.observer.output_offset;
             if offset != check.last {
                 (check.last, check.quiet) = (offset, std::time::Instant::now());
             }
             if check.at.elapsed() < SUBMIT_CHECK {
                 continue;
             }
-            let current = !entry.observer.behind
-                && entry.pty.as_ref().is_some_and(|pty| pty.end() == offset)
-                && check.quiet.elapsed() >= SWITCH_SETTLE;
+            let current = !behind && pty_current && check.quiet.elapsed() >= SWITCH_SETTLE;
             if !current {
                 if check.at.elapsed() >= SUBMIT_CHECK * 5 {
-                    self.submitted.remove(&id);
+                    entry.delivery.submitted = None;
                 }
                 continue;
             }
-            let holds = box_text(&screen, entry.meta.kind)
-                .is_some_and(|shown| same_words(&shown, &check.text));
+            let holds =
+                box_text(&screen, kind).is_some_and(|shown| same_words(&shown, &check.text));
             if !holds {
-                self.submitted.remove(&id);
+                entry.delivery.submitted = None;
                 continue;
             }
             if check.tries == SUBMIT_TRIES {
@@ -557,10 +588,10 @@ impl Sessions {
                 eprintln!(
                     "session {id}: the prompt is still in the input box after {SUBMIT_TRIES} more Enters"
                 );
-                if let Some(version) = entry.meta.agent_version.as_deref() {
-                    crate::agent_canary::enter_not_taken(&self.home, entry.meta.kind, version, &id);
+                if let Some(version) = version.as_deref() {
+                    crate::agent_canary::enter_not_taken(&self.home, kind, version, &id);
                 }
-                self.submitted.remove(&id);
+                entry.delivery.submitted = None;
                 if let Some(send) = send {
                     self.resolve_contract(&send, "uncertain", Some("timeout"));
                 }
@@ -578,7 +609,7 @@ impl Sessions {
                 .and_then(|pty| crate::pty::write_seat_text(pty, &id, b"\r"))
                 .is_err()
             {
-                self.submitted.remove(&id);
+                self.entries.get_mut(&id).unwrap().delivery.submitted = None;
             } else if let Some(send) = send {
                 touch_contract_last(&self.home, &send, now);
             }
@@ -616,57 +647,49 @@ impl Sessions {
         self.save_unsaved()
     }
     /// Cheap idle check: whether any delivery, submit, homing, contract, or canary state needs a pass
-    /// (scans only session headers for non-empty send queues).
+    /// (scans only session headers and per-entry delivery state).
     pub(super) fn has_delivery_work(&self) -> bool {
-        !self.pending_enter.is_empty()
-            || !self.submitted.is_empty()
-            || !self.hand_sent.is_empty()
-            || !self.homing.is_empty()
+        !self.homing.is_empty()
             || !self.home_ask.is_empty()
-            || !self.typing_until.is_empty()
-            || !self.direct_until.is_empty()
             || has_contracts(&self.home)
             || crate::agent_canary::has_active_watches(&self.home)
-            || self.entries.values().any(|e| !e.meta.send_queue.is_empty())
+            || self
+                .entries
+                .values()
+                .any(|e| !e.meta.send_queue.is_empty() || e.delivery.has_work())
     }
-    /// L6-3: earliest future pending-Enter (`flush_enters`) or Enter-again (`verify_submits`) deadline.
+    /// Earliest future pending-Enter (`flush_enters`) or Enter-again (`verify_submits`) deadline.
     pub(super) fn next_enter_deadline(
         &self,
         now: std::time::Instant,
     ) -> Option<std::time::Duration> {
         let mut best: Option<std::time::Duration> = None;
-        let mut take_at = |at: std::time::Instant| {
-            if let Some(d) = at.checked_duration_since(now) {
-                best = Some(best.map_or(d, |cur| cur.min(d)));
-            }
+        let has_pending = self
+            .entries
+            .values()
+            .any(|e| e.delivery.pending_enter.is_some());
+        let settle = if has_pending {
+            settle_duration()
+        } else {
+            SETTLE
         };
-        if !self.pending_enter.is_empty() {
-            let settle = settle_duration();
-            for (id, enter) in &self.pending_enter {
-                let entry = self.entries.get(id);
-                let echoed = entry.is_some_and(|e| e.observer.output_offset > enter.offset);
-                let behind = entry.is_some_and(|e| e.observer.behind);
-                if echoed {
-                    take_at(enter.quiet + SWITCH_SETTLE);
-                    take_at(enter.written + settle * PASTE_WAIT);
-                }
-                take_at(enter.written + settle);
-                if behind {
-                    take_at(enter.written + ENTER_CATCH_UP);
-                }
-            }
-        }
-        for check in self.submitted.values() {
-            let ready = (check.at + SUBMIT_CHECK).max(check.quiet + SWITCH_SETTLE);
-            if ready > now {
-                take_at(ready);
-            } else {
-                take_at(check.at + SUBMIT_CHECK * 5);
+        for entry in self.entries.values() {
+            if let Some(d) = entry.delivery.next_enter_deadline(
+                now,
+                entry.observer.output_offset,
+                entry.observer.behind,
+                settle,
+                SWITCH_SETTLE,
+                PASTE_WAIT,
+                ENTER_CATCH_UP,
+                SUBMIT_CHECK,
+            ) {
+                best = Some(best.map_or(d, |cur| cur.min(d)));
             }
         }
         best
     }
-    /// Drops tracking entries for sends no longer queued and sessions no longer live.
+    /// Drops tracking entries for sends no longer queued and expired per-entry timers.
     fn prune_delivery_maps(&mut self) {
         let entries = &self.entries;
         self.deny_notes.retain(|send| {
@@ -690,23 +713,17 @@ impl Sessions {
         self.retried.retain(waits);
         self.drops.retain(|send, _| waits(send));
         self.retry_at.retain(|send, _| waits(send));
-        self.copy_left.retain(|_, send| waits(send));
         self.spent.retain(waits);
         self.clean_wait.retain(|send, _| waits(send));
         self.now_rows.retain(waits);
         self.later_rows.retain(|send, _| waits(send));
         self.attached.retain(waits);
         let now = std::time::Instant::now();
-        self.typing_until.retain(|_, t| now < *t);
-        self.direct_until.retain(|_, t| now < *t);
-        // Round 6: in-flight times of sessions that are gone (one per session ever started otherwise).
-        let live = &self.entries;
-        self.inflight_at.retain(|id, _| live.contains_key(id));
-        let left = &self.copy_left;
-        self.hand_typed.retain(|id, _| left.contains_key(id));
+        for entry in self.entries.values_mut() {
+            entry.delivery.prune(&entry.meta, now);
+        }
     }
-    /// Idle cleanup when all send queues are empty: clears any leftover send-keyed maps and prunes stale
-    /// `inflight_at` entries only when present. Zero work on steady-state idle ticks.
+    /// Idle cleanup when all send queues are empty: clears any leftover send-keyed maps.
     fn prune_if_stale(&mut self) {
         for set in [
             &mut self.deny_notes,
@@ -724,15 +741,10 @@ impl Sessions {
         self.joined_rows.clear();
         self.drops.clear();
         self.retry_at.clear();
-        self.copy_left.clear();
         self.clean_wait.clear();
         self.later_rows.clear();
-        self.hand_typed.clear();
-        if !self.inflight_at.is_empty() {
-            let live = &self.entries;
-            if self.inflight_at.keys().any(|id| !live.contains_key(id)) {
-                self.inflight_at.retain(|id, _| live.contains_key(id));
-            }
+        for entry in self.entries.values_mut() {
+            entry.delivery.clear_dropped_copy();
         }
     }
     /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.
@@ -772,7 +784,7 @@ impl Sessions {
                 // save, or `flush_delivery`'s), or sooner by the "attempting" save of a later send. A save per row held
                 // the registry lock for seconds when an agent exited with a long queue. Until that save lands (a crash),
                 // the file still lists them queued, and a restart cancels queued rows anyway (`cancel_queue`).
-                self.cancel_own_queue(&id)?;
+                send::cancel_own_queue(self, &id)?;
                 canceled = true;
                 continue;
             }
@@ -801,28 +813,33 @@ impl Sessions {
                     && send.submit
                     && self.box_edited(&id)
                     && !self.entries[&id].observer.clear_box;
-                // Ticket 1094 r3: a user row dropped again waits out its own retry time; his newer messages go meanwhile.
+                // A user row dropped again waits out its own retry time; newer messages go meanwhile.
+                // If the owner's own Enter may have sent it, wait for turn-start proof (`settle_hand_sent`).
                 let later = self
                     .retry_at
                     .get(&send.id)
                     .is_some_and(|t| std::time::Instant::now() < *t)
-                    // r6: his own Enter may have sent it; it waits for the proof (`settle_hand_sent`).
-                    || self.hand_sent.get(&id).is_some_and(|h| h.0 == send.id);
-                // Ticket 1121: the drops so far of a row whose Enter was dropped, and its words (the guard below).
+                    || self.entries[&id]
+                        .delivery
+                        .hand_sent
+                        .as_ref()
+                        .is_some_and(|h| h.send_id == send.id);
+                // Drops so far of a row whose Enter was dropped, and its words (guarded below).
                 let again = (self.drops.get(&send.id).copied())
                     .or_else(|| self.retried.contains(&send.id).then_some(1))
                     .map(|n| (n, send.content.clone()));
-                // The guard also holds any later submit while the box may still hold the core's dropped copy: pasted
-                // into a box the screen does not read, the clear writes no Ctrl+U and the new words glue to that copy.
-                // A stopped row stays stopped though a later send cleared the copy tracking (review r2).
+                // Hold any later submit while the box may still hold a dropped copy: pasting into an
+                // unread box would skip Ctrl+U and glue new words onto that copy. A stopped row stays
+                // stopped even if a later send cleared the copy tracking.
+                let entry_delivery = &self.entries[&id].delivery;
                 let guard = (again.is_some()
                     || self.spent.contains(&send.id)
                     || send.submit
-                        && (self.left_typed.contains(&id) || self.copy_left.contains_key(&id)))
+                        && (entry_delivery.left_typed || entry_delivery.has_dropped_copy()))
                 .then(|| (send.id.clone(), send.sender != "user"));
                 if refused {
                     let send_id = send.id.clone();
-                    self.mark_send(&id, &send_id, "canceled")?;
+                    send::mark_send(self, &id, &send_id, "canceled")?;
                     canceled = true;
                     continue; // no `at += 1`: the row left the queue and the next one moved into its slot
                 }
@@ -892,7 +909,7 @@ impl Sessions {
                         self.gave_up(&id, &send_id);
                     }
                     if self.spent.contains(&send_id) && automatic {
-                        self.mark_send(&id, &send_id, "failed")?;
+                        send::mark_send(self, &id, &send_id, "failed")?;
                         canceled = true;
                         continue; // no `at += 1`: the row left the queue
                     }
@@ -908,7 +925,7 @@ impl Sessions {
                 let mut joined = Vec::new();
                 if self.wake_rows.contains(&row.id) {
                     if self.row_gone(&id, &row) {
-                        self.mark_send(&id, &row.id, "canceled")?;
+                        send::mark_send(self, &id, &row.id, "canceled")?;
                         canceled = true;
                         continue;
                     }
@@ -929,7 +946,7 @@ impl Sessions {
                     for s in rest {
                         let (send, content) = (s.id.clone(), s.content.clone());
                         if self.row_gone(&id, &s) {
-                            self.mark_send(&id, &send, "canceled")?;
+                            send::mark_send(self, &id, &send, "canceled")?;
                             canceled = true;
                             continue;
                         }
@@ -952,7 +969,7 @@ impl Sessions {
                         queued.content = row.content.clone();
                     }
                     for send in &joined {
-                        self.mark_send(&id, send, "attempting")?;
+                        send::mark_send(self, &id, send, "attempting")?;
                     }
                     // A row put back in the queue (an edited box) keeps the lines it already carries.
                     self.joined_rows
@@ -960,47 +977,8 @@ impl Sessions {
                         .or_default()
                         .extend(joined);
                 }
-                // Gap rule: the owner's prompt takes the messages he attached, under his words, in one paste.
                 if row.sender == "user" && row.submit && joinable(&row.content) {
-                    let rest: Vec<_> = self.entries[&id]
-                        .meta
-                        .send_queue
-                        .iter()
-                        .filter(|s| {
-                            s.status == "queued"
-                                && self.attached.contains(&s.id)
-                                && !self.send_refused(&id, s)
-                        })
-                        .cloned()
-                        .collect();
-                    let mut joined = Vec::new();
-                    for s in rest {
-                        let piece = format!(
-                            "\n\n[Message from {}, attached by the owner]\n{}",
-                            self.sender_name(&s.sender),
-                            s.content
-                        );
-                        if row.content.len() + piece.len() > crate::delivery::SEND_LIMIT {
-                            break;
-                        }
-                        row.content.push_str(&piece);
-                        joined.push(s.id);
-                    }
-                    if !joined.is_empty() {
-                        if let Some(queued) =
-                            (self.entry(&id)?.meta.send_queue.iter_mut()).find(|s| s.id == row.id)
-                        {
-                            queued.content = row.content.clone();
-                        }
-                        for send in &joined {
-                            self.attached.remove(send);
-                            self.mark_send(&id, send, "attempting")?;
-                        }
-                        self.joined_rows
-                            .entry(row.id.clone())
-                            .or_default()
-                            .extend(joined);
-                    }
+                    self.join_attached_rows(&id, &mut row)?;
                 }
                 #[cfg(test)]
                 self.send_clones
@@ -1047,10 +1025,50 @@ impl Sessions {
         }
         Ok(canceled || homed || !delivered.is_empty())
     }
-    /// Gap rule: the owner typed for session `id` (the window's composer or a key in its terminal).
-    pub(super) fn typing(&mut self, id: &str) {
-        self.typing_until
-            .insert(id.into(), std::time::Instant::now() + TYPING_QUIET);
+    /// Appends queued messages attached by the owner onto the owner's prompt row.
+    fn join_attached_rows(
+        &mut self,
+        id: &str,
+        row: &mut crate::delivery::Send,
+    ) -> Result<(), String> {
+        let rest: Vec<_> = self.entries[id]
+            .meta
+            .send_queue
+            .iter()
+            .filter(|s| {
+                s.status == "queued" && self.attached.contains(&s.id) && !self.send_refused(id, s)
+            })
+            .cloned()
+            .collect();
+        let mut joined = Vec::new();
+        for s in rest {
+            let piece = format!(
+                "\n\n[Message from {}, attached by the owner]\n{}",
+                self.sender_name(&s.sender),
+                s.content
+            );
+            if row.content.len() + piece.len() > crate::delivery::SEND_LIMIT {
+                break;
+            }
+            row.content.push_str(&piece);
+            joined.push(s.id);
+        }
+        if !joined.is_empty() {
+            if let Some(queued) =
+                (self.entry(id)?.meta.send_queue.iter_mut()).find(|s| s.id == row.id)
+            {
+                queued.content = row.content.clone();
+            }
+            for send in &joined {
+                self.attached.remove(send);
+                send::mark_send(self, id, send, "attempting")?;
+            }
+            self.joined_rows
+                .entry(row.id.clone())
+                .or_default()
+                .extend(joined);
+        }
+        Ok(())
     }
     /// Gap rule: session `id`'s input box shows text the owner put there: not the agent's faint suggestion or
     /// placeholder, not the core's own paste, dropped copy or submit, not a stopped prompt the next submit clears.
@@ -1061,22 +1079,21 @@ impl Sessions {
         if e.acp.is_some()
             || !matches!(e.meta.kind, AgentKind::Claude | AgentKind::Codex)
             || e.observer.clear_box
-            || self.left_typed.contains(id)
-            || self.copy_left.contains_key(id)
-            || self.pending_enter.contains_key(id)
+            || e.delivery.left_typed
+            || e.delivery.has_dropped_copy()
+            || e.delivery.pending_enter.is_some()
         {
             return false;
         }
-        // The box's first row: with Claude's bottom rule lost (a real 2.1.331 screen), the rows under it are footer
-        // pieces, which `box_text` would read as words.
         let Some(text) = composer(&e.observer.screen.text(), e.meta.kind) else {
             return false;
         };
         !text.trim().is_empty()
             && !e.observer.screen.composer_faint()
-            && !self
+            && !e
+                .delivery
                 .submitted
-                .get(id)
+                .as_ref()
                 .is_some_and(|s| same_words(&text, &s.text))
     }
     /// Gap rule: session `id` has a queued message the owner attached to his next prompt.
@@ -1111,18 +1128,15 @@ impl Sessions {
             return Some("later");
         }
         let other = sender != "user";
-        // Words another send typed and nobody submitted (an agent's text without Enter) are in the box too. The core's
-        // own line left after a dropped Enter (`left_typed`) is not: held here, it never reached the clear and repaste
-        // guard and blocked the seat for good. Any key the owner types ends `left_typed`.
         let unsent = other
             && self.entries.get(id).is_some_and(|e| {
                 e.acp.is_none()
                     && e.meta.kind != AgentKind::Shell
-                    && e.input.pending()
-                    && !e.input.edited()
-            })
-            && !self.pending_enter.contains_key(id)
-            && !self.left_typed.contains(id);
+                    && e.delivery.input.pending()
+                    && !e.delivery.input.edited()
+                    && e.delivery.pending_enter.is_none()
+                    && !e.delivery.left_typed
+            });
         if !content.trim().is_empty() && (self.owner_text(id) || submit && unsent) {
             return Some("terminal_text");
         }
@@ -1130,25 +1144,24 @@ impl Sessions {
             || self.steers.contains(send)
             || self.deny_notes.contains(send)
             || crate::delivery::widget_sender(sender);
-        // Type in terminal: the owner is in the agent's own box.
+        let now = std::time::Instant::now();
         if other
             && !exempt
             && !content.trim().is_empty()
             && self
-                .direct_until
+                .entries
                 .get(id)
-                .is_some_and(|t| std::time::Instant::now() < *t)
+                .is_some_and(|e| e.delivery.direct_active(now))
         {
             return Some("direct");
         }
-        // Keys alone (an Esc, a digit) keep their own checks: a box edited by hand refuses another sender's Enter.
         if other
             && !exempt
             && !content.trim().is_empty()
             && self
-                .typing_until
+                .entries
                 .get(id)
-                .is_some_and(|t| std::time::Instant::now() < *t)
+                .is_some_and(|e| e.delivery.typing_active(now))
         {
             return Some("typing");
         }
@@ -1156,11 +1169,11 @@ impl Sessions {
     }
     /// Gap rule: a submit of the owner's went into session `id`: its Later rows go once a turn ends after this.
     pub(super) fn owner_submitted(&mut self, id: &str) {
-        self.typing_until.remove(id); // his Enter ends his typing there
         let seq = self.queue.attention(id).completion_seq;
-        let Some(e) = self.entries.get(id) else {
+        let Some(e) = self.entries.get_mut(id) else {
             return;
         };
+        e.delivery.typing_until = None; // his Enter ends his typing there
         for s in &e.meta.send_queue {
             if let Some(mark @ None) = self.later_rows.get_mut(&s.id) {
                 *mark = Some(seq);
@@ -1344,25 +1357,6 @@ pub(crate) const IDLE_SETTLE_MS: u64 = 30_000;
 /// writes for one message.
 pub(super) const SUBMIT_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 const SUBMIT_TRIES: u8 = 2;
-/// A submit the core wrote: its words and its Enter. Real run 11-18: Claude was sent its first message while it still
-/// drew its first screen; the Enter was read in one piece with the words (a paste, to Claude) and the message sat in
-/// the input box with the session "running" for minutes.
-pub(super) struct Submitted {
-    text: String,
-    /// Send id of the contract created by `entered`, if any (none for the composer's own Enter).
-    send: Option<String>,
-    /// Agent process incarnation (`pid:start`) at the Enter.
-    incarnation: Option<String>,
-    /// The turns finished when the Enter went: one more, or a turn running, is the message taken.
-    seq: u64,
-    /// Monotonic time of the first Enter (`receipt >= first`).
-    first: std::time::Instant,
-    at: std::time::Instant,
-    tries: u8,
-    /// The output offset last seen and when it last changed (the box is read from a still screen only).
-    last: u64,
-    quiet: std::time::Instant,
-}
 /// L6-2: in-memory delivery safety contract for one `(home, send_id)` after its Enter was written.
 /// Kept as a static map (like `nudge::TURNS`) so `Sessions` in `sessions.rs` does not grow.
 #[derive(Clone)]
@@ -1387,7 +1381,7 @@ fn settle_duration() -> std::time::Duration {
             std::time::Duration::from_millis(ms.max(250))
         })
 }
-fn incarnation_of(entry: &Entry) -> Option<String> {
+pub(super) fn incarnation_of(entry: &Entry) -> Option<String> {
     entry
         .pty
         .as_ref()
@@ -1526,30 +1520,17 @@ impl Sessions {
         }
     }
 }
-pub(super) struct PendingEnter {
-    pub(super) send: String,
-    // The composer state once the Enter is written; the text-only state is in effect until then.
-    pub(super) input: crate::delivery::Input,
-    pub(super) offset: u64,
-    pub(super) written: std::time::Instant,
-    /// v1a-24 r3: the output offset last seen and when it last changed.
-    pub(super) last: u64,
-    pub(super) quiet: std::time::Instant,
-    /// The composer showed this paste at some pass: a composer that stops showing it took something else in.
-    pub(super) held: bool,
-    /// The paste went over the agent's faint suggestion (`write_send` read that box row as empty): the Enter goes only
-    /// once the box shows the paste, never at the settle deadline, where it could take the suggestion.
-    pub(super) over_suggestion: bool,
-}
 #[cfg(test)]
 impl Sessions {
     pub(super) fn age_submitted_ready(&mut self, id: &str) {
         let by = SUBMIT_CHECK + SWITCH_SETTLE + std::time::Duration::from_millis(100);
-        let offset = self.entries.get(id).map_or(0, |e| e.observer.output_offset);
-        if let Some(s) = self.submitted.get_mut(id) {
-            s.last = offset;
-            s.at = std::time::Instant::now() - by;
-            s.quiet = std::time::Instant::now() - by;
+        if let Some(entry) = self.entries.get_mut(id) {
+            let offset = entry.observer.output_offset;
+            if let Some(s) = entry.delivery.submitted.as_mut() {
+                s.last = offset;
+                s.at = std::time::Instant::now() - by;
+                s.quiet = std::time::Instant::now() - by;
+            }
         }
     }
     pub(super) fn age_contract(&self, send: &str, by: std::time::Duration) {

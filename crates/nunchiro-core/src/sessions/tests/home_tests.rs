@@ -154,7 +154,17 @@ fn not_while_he_typed_in_the_last_five_seconds() {
     passes(&mut f);
     assert_eq!(got(&f), b"", "he typed a moment ago");
     let id = f.id.clone();
-    *f.core.typing_until.get_mut(&id).unwrap() = std::time::Instant::now();
+    if let Some(t) = f
+        .core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .typing_until
+        .as_mut()
+    {
+        *t = std::time::Instant::now();
+    }
     passes(&mut f);
     assert_eq!(got(&f), b"\x15\x15\x15");
 }
@@ -286,7 +296,7 @@ fn take_back_clears_the_paste_and_keeps_the_row() {
         String::from_utf8_lossy(&[paste_1085(&text), b"\x15\x15\x15".to_vec()].concat()),
         "no Enter; the box cleared"
     );
-    assert!(!f.core.pending_enter.contains_key(&id));
+    assert!(f.core.entries[&id].delivery.pending_enter.is_none());
     assert_eq!(send_row(&f, &row.id).status, "queued");
     assert!(f.core.later_rows.contains_key(&row.id), "it waits as Later");
     // Nothing left to take back.

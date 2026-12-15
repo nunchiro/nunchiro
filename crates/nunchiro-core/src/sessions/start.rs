@@ -784,7 +784,14 @@ impl Sessions {
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
         session.read_only |= self.record_launch_flags(&session.id, launch);
-        if let Some(grants) = &launch.effective_grants {
+        // `spawn_acp` records the actually-delivered ACP `mcp_servers` in `effective_grants`;
+        // preserve that set here and in `record_launch_flags` instead of overwriting it with the
+        // unfiltered `launch.effective_grants`. `inherited_grants_cap` and
+        // `parent_effective_grants` read this same field, so preserving the delivered set
+        // deliberately fails closed for child sessions if a server binary was missing or dropped.
+        let preserve_acp_grants =
+            session.kind == AgentKind::Acp && session.effective_grants.is_some();
+        if !preserve_acp_grants && let Some(grants) = &launch.effective_grants {
             session.effective_grants = Some(grants.clone());
         }
         if let Some(bot) = launch.effective_grants_bot() {
@@ -809,6 +816,7 @@ impl Sessions {
         let mut persist = false;
         if let Some(grants) = &launch.effective_grants
             && let Some(entry) = self.entries.get_mut(id)
+            && !(entry.meta.kind == AgentKind::Acp && entry.meta.effective_grants.is_some())
         {
             entry.meta.effective_grants = Some(grants.clone());
         }

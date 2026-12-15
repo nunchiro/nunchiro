@@ -96,6 +96,26 @@ fn snapshot_decodes_future_owner_ask_shapes_taint_asks_and_problem() {
                     "id": "d-v2",
                     "kind": "future_v2_ask",
                     "opaque": true
+                },
+                {
+                    "v": 2,
+                    "id": "d-v2-compat",
+                    "shape": "confirm",
+                    "tier": "tap",
+                    "title": "Future v2 confirm",
+                    "body": [],
+                    "taint": "web",
+                    "bound": "b",
+                    "actions": [{"type": "yes"}],
+                    "who": {"session": "s-v2"},
+                    "kind": "future_v2_confirm"
+                },
+                {
+                    "v": 3,
+                    "id": "d-v3-taint",
+                    "taint": "future_taint_v3",
+                    "who": {"session": "s-v3"},
+                    "kind": "future_v3_ask"
                 }
             ],
             "problem": {
@@ -127,7 +147,7 @@ fn snapshot_decodes_future_owner_ask_shapes_taint_asks_and_problem() {
         Some(crate::team::Source::Unknown),
         "unknown taint source must fail closed to Source::Unknown"
     );
-    assert_eq!(asks.len(), 2);
+    assert_eq!(asks.len(), 4);
     assert_eq!(asks[0].shape, crate::queue::view::Shape::Unknown);
     assert_eq!(asks[0].tier, crate::queue::view::Tier::MacOnly);
     assert_eq!(asks[0].taint, Some(crate::team::Source::Unknown));
@@ -135,6 +155,21 @@ fn snapshot_decodes_future_owner_ask_shapes_taint_asks_and_problem() {
     assert_eq!(asks[1].shape, crate::queue::view::Shape::Unknown);
     assert_eq!(asks[1].tier, crate::queue::view::Tier::MacOnly);
     assert!(asks[1].actions.is_empty());
+    assert_eq!(asks[2].id, "d-v2-compat");
+    assert_eq!(asks[2].v, 2);
+    assert_eq!(asks[2].shape, crate::queue::view::Shape::Unknown);
+    assert_eq!(asks[2].tier, crate::queue::view::Tier::MacOnly);
+    assert!(
+        asks[2].actions.is_empty(),
+        "v > 1 asks must always degrade to zero actions even when v1-compatible"
+    );
+    assert_eq!(asks[2].taint, Some(crate::team::Source::Web));
+    assert_eq!(asks[2].who.session, "s-v2");
+    assert_eq!(asks[3].id, "d-v3-taint");
+    assert_eq!(asks[3].v, 3);
+    assert_eq!(asks[3].taint, Some(crate::team::Source::Unknown));
+    assert_eq!(asks[3].who.session, "s-v3");
+    assert!(asks[3].actions.is_empty());
     assert!(problem.is_none());
 }
 

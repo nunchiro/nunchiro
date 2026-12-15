@@ -64,15 +64,26 @@ fn update_sync_refreshes_stale_symlink_and_old_copy_in_isolated_home() {
     assert_eq!(after.state, crate::update_claims::CliBinState::Installed);
     assert_eq!(fs::read_link(&link).unwrap(), new_bin);
 
-    // 3. Old copied Nunchiro binary is moved to nunchiro.old and replaced with symlink.
+    // 3. Old copied Nunchiro Mach-O binary is moved to nunchiro.old and replaced with symlink.
     fs::remove_file(&link).unwrap();
-    fs::write(&link, b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME cli").unwrap();
+    fs::write(&link, b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME cli v1").unwrap();
     let after = crate::update::sync_installed_cli(&home, &new_app).unwrap();
     assert_eq!(after.state, crate::update_claims::CliBinState::Installed);
     assert_eq!(fs::read_link(&link).unwrap(), new_bin);
     assert_eq!(
         fs::read(bin_dir.join("nunchiro.old")).unwrap(),
-        b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME cli"
+        b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME cli v1"
+    );
+
+    // 4. Second consecutive OldCopy sync cycle cleanly replaces verified Nunchiro nunchiro.old (S2).
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, b"\xca\xfe\xba\xbe old NUNCHIRO_HOME cli v2").unwrap();
+    let after = crate::update::sync_installed_cli(&home, &new_app).unwrap();
+    assert_eq!(after.state, crate::update_claims::CliBinState::Installed);
+    assert_eq!(fs::read_link(&link).unwrap(), new_bin);
+    assert_eq!(
+        fs::read(bin_dir.join("nunchiro.old")).unwrap(),
+        b"\xca\xfe\xba\xbe old NUNCHIRO_HOME cli v2"
     );
 }
 
@@ -100,6 +111,15 @@ fn update_sync_never_clobbers_unrelated_file_or_creates_uninstalled_link() {
         b"#!/bin/sh\necho my-custom-tool\n"
     );
 
+    // 2b. User shell wrapper script mentioning NUNCHIRO_HOME is never treated as OldCopy (M1).
+    let wrapper =
+        b"#!/bin/sh\nexport NUNCHIRO_HOME=\"$HOME/.nunchiro-custom\"\nexec /opt/nunchiro \"$@\"\n";
+    fs::write(&link, wrapper).unwrap();
+    let after = crate::update::sync_installed_cli(&home, &new_app).unwrap();
+    assert_eq!(after.state, crate::update_claims::CliBinState::Conflict);
+    assert_eq!(fs::read(&link).unwrap(), wrapper);
+    assert!(!home.join(".local/bin/nunchiro.old").exists());
+
     // 3. Foreign symlink is never clobbered.
     fs::remove_file(&link).unwrap();
     symlink("/usr/bin/true", &link).unwrap();
@@ -107,15 +127,25 @@ fn update_sync_never_clobbers_unrelated_file_or_creates_uninstalled_link() {
     assert_eq!(after.state, crate::update_claims::CliBinState::Conflict);
     assert_eq!(fs::read_link(&link).unwrap(), Path::new("/usr/bin/true"));
 
-    // 4. Non-release bundle (RC or cargo bundle/macos build) never touches an existing stale link.
+    // 4. Non-installed bundles (RC, cargo bundle/macos, DMG /Volumes, AppTranslocation) never
+    // overwrite a valid installed symlink (S1).
     fs::remove_file(&link).unwrap();
     let old_bin = fake_bundle(&d.0, "Old", "Nunchiro.app").join("Contents/MacOS/nunchiro");
     symlink(&old_bin, &link).unwrap();
     let rc_app = fake_bundle(&d.0, "Applications", "Nunchiro RC.app");
     let cargo_app = fake_bundle(&d.0, "target/release/bundle/macos", "Nunchiro.app");
-    for ignored in [&rc_app, &cargo_app] {
+    let dmg_app = fake_bundle(&d.0, "Volumes/Nunchiro", "Nunchiro.app");
+    let dmg_apps_app = fake_bundle(&d.0, "Volumes/Nunchiro/Applications", "Nunchiro.app");
+    let translocated_app = fake_bundle(&d.0, "AppTranslocation/ABCD-1234/d", "Nunchiro.app");
+    for ignored in [
+        &rc_app,
+        &cargo_app,
+        &dmg_app,
+        &dmg_apps_app,
+        &translocated_app,
+    ] {
         let res = crate::update::sync_installed_cli(&home, ignored).unwrap();
-        assert_eq!(res.target, None);
+        assert_eq!(res.target, None, "must ignore {}", ignored.display());
         assert_eq!(fs::read_link(&link).unwrap(), old_bin);
     }
 

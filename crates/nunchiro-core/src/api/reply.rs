@@ -995,39 +995,46 @@ fn lenient_owner_decisions<'de, D: serde::Deserializer<'de>>(
         .collect()
 }
 
-/// Forward-compatible deserializer for `Reply::Snapshot.asks`: unrecognized taint strings degrade
-/// fail-closed to `Source::Unknown`, and future `AskView` schema versions (`v > 1` with string
-/// `id` and `kind`) degrade to read-only `Shape::Unknown` / `Tier::MacOnly` with zero actions.
+/// Forward-compatible deserializer for `Reply::Snapshot.asks`: future `AskView` schema versions
+/// (`v > 1` with string `id` and `kind`) always degrade to read-only `Shape::Unknown` /
+/// `Tier::MacOnly` with zero actions (preserving recognized `taint` and `who.session`, failing
+/// closed to `Source::Unknown` for unrecognized taint), and v1 rows with unrecognized taint
+/// strings degrade fail-closed to `Source::Unknown`.
 fn lenient_asks<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<crate::queue::view::AskView>, D::Error> {
     let rows = Vec::<serde_json::Value>::deserialize(d)?;
     rows.into_iter()
-        .map(|row| match serde_json::from_value(row.clone()) {
-            Ok(ask) => Ok(ask),
-            Err(first_err) => {
-                let mut normalized = row;
-                let Some(obj) = normalized.as_object_mut() else {
-                    return Err(serde::de::Error::custom(first_err));
-                };
-                normalize_future_source(obj, "taint");
-                if let Ok(ask) = serde_json::from_value(normalized.clone()) {
-                    return Ok(ask);
-                }
-                let obj = normalized.as_object().expect("checked object above");
-                let Some(v) = obj.get("v").and_then(serde_json::Value::as_u64) else {
-                    return Err(serde::de::Error::custom(first_err));
-                };
+        .map(|row| {
+            if let Some(obj) = row.as_object()
+                && let Some(v) = obj.get("v").and_then(serde_json::Value::as_u64)
+                && v > 1
+            {
                 let Some(id) = obj.get("id").and_then(serde_json::Value::as_str) else {
-                    return Err(serde::de::Error::custom(first_err));
+                    return Err(serde::de::Error::custom(
+                        "future ask view missing string id",
+                    ));
                 };
                 let Some(kind) = obj.get("kind").and_then(serde_json::Value::as_str) else {
-                    return Err(serde::de::Error::custom(first_err));
+                    return Err(serde::de::Error::custom(
+                        "future ask view missing string kind",
+                    ));
                 };
-                if v <= 1 {
-                    return Err(serde::de::Error::custom(first_err));
-                }
-                Ok(crate::queue::view::AskView {
+                let taint = match obj.get("taint") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(val) => Some(
+                        serde_json::from_value::<crate::team::Source>(val.clone())
+                            .unwrap_or(crate::team::Source::Unknown),
+                    ),
+                };
+                let session = obj
+                    .get("who")
+                    .and_then(serde_json::Value::as_object)
+                    .and_then(|w| w.get("session"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                return Ok(crate::queue::view::AskView {
                     v: u8::try_from(v).unwrap_or(u8::MAX),
                     id: id.to_string(),
                     shape: crate::queue::view::Shape::Unknown,
@@ -1035,7 +1042,7 @@ fn lenient_asks<'de, D: serde::Deserializer<'de>>(
                     title: crate::queue::UNKNOWN_ASK.to_string(),
                     body: vec![],
                     says: None,
-                    taint: None,
+                    taint,
                     foreign: false,
                     bound: String::new(),
                     evidence: None,
@@ -1044,11 +1051,23 @@ fn lenient_asks<'de, D: serde::Deserializer<'de>>(
                     actions: vec![],
                     blocks: None,
                     who: crate::queue::view::Who {
-                        session: String::new(),
+                        session,
                         place: None,
                     },
                     kind: kind.to_string(),
-                })
+                });
+            }
+            match serde_json::from_value(row.clone()) {
+                Ok(ask) => Ok(ask),
+                Err(first_err) => {
+                    let mut normalized = row;
+                    let Some(obj) = normalized.as_object_mut() else {
+                        return Err(serde::de::Error::custom(first_err));
+                    };
+                    normalize_future_source(obj, "taint");
+                    serde_json::from_value(normalized)
+                        .map_err(|_| serde::de::Error::custom(first_err))
+                }
             }
         })
         .collect()

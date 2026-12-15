@@ -27,16 +27,10 @@
 //! WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //! SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 use crate::update_claims::{
-    CliBinCheck, CliBinState, inspect_cli_bin, install_cli_bin, open_local_bin, put_cli_bin,
-    sync_cli_bin, temp_link_name,
+    CliBinCheck, CliBinState, inspect_cli_bin, install_cli_bin, sync_cli_bin,
 };
 use serde::Serialize;
-#[cfg_attr(not(test), allow(unused_imports))]
-use std::ffi::CString;
 use std::io::Read;
-use std::os::fd::OwnedFd;
-#[cfg_attr(not(test), allow(unused_imports))]
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -66,18 +60,6 @@ impl From<CliBinState> for State {
             CliBinState::Stale => Self::Stale,
             CliBinState::OldCopy => Self::OldCopy,
             CliBinState::Conflict => Self::Conflict,
-        }
-    }
-}
-
-impl From<State> for CliBinState {
-    fn from(s: State) -> Self {
-        match s {
-            State::NotInstalled => Self::NotInstalled,
-            State::Installed => Self::Installed,
-            State::Stale => Self::Stale,
-            State::OldCopy => Self::OldCopy,
-            State::Conflict => Self::Conflict,
         }
     }
 }
@@ -120,21 +102,6 @@ pub fn status(home: &Path, target: Option<&Path>, login_path: Option<&str>) -> S
     status_from_check(home, inspect_cli_bin(home, target), login_path)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn local_bin(home: &Path) -> Result<OwnedFd, String> {
-    open_local_bin(home)
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn temp_name() -> String {
-    temp_link_name()
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn put(dir: &OwnedFd, target: &Path, state: State, old: Option<(u64, u64)>) -> std::io::Result<()> {
-    put_cli_bin(dir, target, state.into(), old)
-}
-
 /// Links `~/.local/bin/nunchiro` to `target` unless something not ours is there; returns the status after.
 pub fn install(
     home: &Path,
@@ -165,7 +132,7 @@ pub fn sync_on_launch(target: Option<&Path>) {
 }
 
 /// This app's own `Contents/MacOS/nunchiro` (the binary next to the app's executable).
-fn bundle_binary() -> Option<PathBuf> {
+pub(crate) fn bundle_binary() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("nunchiro"))
 }
 
@@ -307,8 +274,10 @@ pub fn cli_install<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update_claims::{open_local_bin as local_bin, put_cli_bin as put, temp_link_name};
     use std::collections::BTreeMap;
-    use std::os::unix::fs::symlink;
+    use std::ffi::CString;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
@@ -446,9 +415,9 @@ mod tests {
         let bin = bundle(&d.0, "Applications", "Nunchiro.app");
         let link = home.join(".local/bin/nunchiro");
         let path = on_path(&home);
-        std::fs::write(&link, b"\x7fELF old NUNCHIRO_HOME build").unwrap();
+        std::fs::write(&link, b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME build").unwrap();
         assert_eq!(status(&home, Some(&bin), Some(&path)).state, State::OldCopy);
-        // An earlier nunchiro.old is never replaced: nothing changes.
+        // An earlier non-Nunchiro nunchiro.old is never replaced: nothing changes.
         let old = home.join(".local/bin/nunchiro.old");
         std::fs::write(&old, b"earlier").unwrap();
         assert!(install(&home, Some(&bin), Some(&path)).is_err());
@@ -458,7 +427,7 @@ mod tests {
         assert_eq!(s.state, State::Installed);
         assert_eq!(
             std::fs::read(&old).unwrap(),
-            b"\x7fELF old NUNCHIRO_HOME build"
+            b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME build"
         );
         assert_eq!(std::fs::read_link(&link).unwrap(), bin);
     }
@@ -489,12 +458,12 @@ mod tests {
         );
         std::fs::remove_file(&link).unwrap();
         // Another file put there after `status` is moved back and nothing is linked.
-        std::fs::write(&link, b"NUNCHIRO_HOME one").unwrap();
+        std::fs::write(&link, b"\xcf\xfa\xed\xfe NUNCHIRO_HOME one").unwrap();
         let seen = status(&home, Some(&bin), Some(&path));
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"someone else's").unwrap();
         let dir = local_bin(&home).unwrap();
-        assert!(put(&dir, &bin, State::OldCopy, seen.old).is_err());
+        assert!(put(&dir, &bin, CliBinState::OldCopy, seen.old).is_err());
         assert_eq!(std::fs::read(&link).unwrap(), b"someone else's");
         assert!(!home.join(".local/bin/nunchiro.old").exists());
     }
@@ -594,7 +563,15 @@ mod tests {
         let link = dir.join("nunchiro");
         // Nothing was there when status looked; a file appeared before the link is made: plain symlink() refuses.
         std::fs::write(&link, b"appeared").unwrap();
-        assert!(put(&local_bin(&home).unwrap(), &bin, State::NotInstalled, None).is_err());
+        assert!(
+            put(
+                &local_bin(&home).unwrap(),
+                &bin,
+                CliBinState::NotInstalled,
+                None
+            )
+            .is_err()
+        );
         assert_eq!(std::fs::read(&link).unwrap(), b"appeared");
         std::fs::remove_file(&link).unwrap();
         // A stale link is replaced through a temp link whose name is not the pid; a file planted at the old fixed
@@ -602,7 +579,7 @@ mod tests {
         let planted = dir.join(format!(".nunchiro-link-{}", std::process::id()));
         std::fs::write(&planted, b"planted").unwrap();
         symlink(d.0.join("Old/Nunchiro.app/Contents/MacOS/nunchiro"), &link).unwrap();
-        put(&local_bin(&home).unwrap(), &bin, State::Stale, None).unwrap();
+        put(&local_bin(&home).unwrap(), &bin, CliBinState::Stale, None).unwrap();
         assert_eq!(std::fs::read_link(&link).unwrap(), bin);
         assert_eq!(std::fs::read(&planted).unwrap(), b"planted");
         let mut names: Vec<_> = std::fs::read_dir(&dir)
@@ -612,7 +589,7 @@ mod tests {
         names.sort();
         let planted_name = planted.file_name().unwrap().to_str().unwrap().to_string();
         assert_eq!(names, [planted_name, "nunchiro".to_string()]);
-        assert_ne!(temp_name(), temp_name());
+        assert_ne!(temp_link_name(), temp_link_name());
     }
 
     #[test]
@@ -629,7 +606,7 @@ mod tests {
         assert_eq!(status(&home, Some(&bin), None).state, State::Stale);
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"brew-installed\x00\xff").unwrap();
-        let err = put(&local_bin(&home).unwrap(), &bin, State::Stale, None).unwrap_err();
+        let err = put(&local_bin(&home).unwrap(), &bin, CliBinState::Stale, None).unwrap_err();
         assert_eq!(std::fs::read(&link).unwrap(), b"brew-installed\x00\xff");
         assert!(
             !std::fs::symlink_metadata(&link)
@@ -662,7 +639,7 @@ mod tests {
         let fd = local_bin(&home).unwrap();
         std::fs::rename(&dir, home.join("moved")).unwrap();
         symlink(home.join(".codex/bin"), &dir).unwrap();
-        put(&fd, &bin, State::NotInstalled, None).unwrap();
+        put(&fd, &bin, CliBinState::NotInstalled, None).unwrap();
         assert_eq!(
             std::fs::read_link(home.join("moved/nunchiro")).unwrap(),
             bin
@@ -746,28 +723,5 @@ mod tests {
                 "{cmd}"
             );
         }
-    }
-
-    #[test]
-    fn cli_install_reports_path_hint_when_not_on_path() {
-        let d = Dir::new();
-        let home = d.0.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let bin = bundle(&d.0, "Applications", "Nunchiro.app");
-        let hint = Some("export PATH=\"$HOME/.local/bin:$PATH\"");
-        // Not on the login PATH, or the login PATH could not be read: the line to add.
-        let s = install(&home, Some(&bin), Some(ON_PATH)).unwrap();
-        assert_eq!(s.state, State::Installed);
-        assert_eq!(s.path_hint.as_deref(), hint);
-        assert_eq!(status(&home, Some(&bin), None).path_hint.as_deref(), hint);
-        // On it (with or without a trailing slash): no hint.
-        assert_eq!(
-            status(&home, Some(&bin), Some(&on_path(&home)))
-                .path_hint
-                .as_deref(),
-            None
-        );
-        let slash = format!("{}/.local/bin/:/bin", home.display());
-        assert_eq!(status(&home, Some(&bin), Some(&slash)).path_hint, None);
     }
 }

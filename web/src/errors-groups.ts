@@ -25,7 +25,7 @@ export const GROUPS: Record<string, string[]> = {
     'search canceled', 'already loading that theme', 'request failed', 'could not start the request; try again', 'could not start the sign-in: {}',
     '{}; the agent still runs', '{} already running',
     'Codex did not stop ({}); nothing changed', '{} has not reported its conversation id yet',
-    '{}; current line not cleared: a dialog is focused or the screen is not current', '{}; current line cleared', 'not imported',
+    '{}; current line not cleared: a dialog is focused or the screen is not current', '{}; current line cleared', '{}; current line could not be cleared: {}', 'not imported',
     "fast mode is available after Claude's first reply", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     "a test message is running", // acp/turn.rs: Send test message while one runs
   ],

@@ -532,7 +532,6 @@
  "{} trigger cards wait for your answer in Decisions; this fire of trigger {} was not added": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "trigger {}: {} cards wait for your answer in Decisions; this fire was not added": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "trigger requests are the owner's socket's (`nunchiro trigger`)": "guard: a dispatch guard for a session's token; the window and the owner's socket pass it",
- "scope is read, supervised, full or trigger": "cli: `nunchiro token create --scope`; the window does not make tokens with a typed scope",
  "the answer was not JSON": "internal: a Write with AI reason; text_gen.rs answer sends it as '<agent> could not write it: <reason>', which KNOWN maps",
  "the answer had no text": "internal: a Write with AI reason; text_gen.rs answer sends it as '<agent> could not write it: <reason>', which KNOWN maps",
  "the answer held no title and description": "internal: a Write with AI reason; text_gen.rs answer sends it as '<agent> could not write it: <reason>', which KNOWN maps",

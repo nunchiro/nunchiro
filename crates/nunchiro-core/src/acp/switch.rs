@@ -4,11 +4,7 @@ use crate::api::Session;
 use serde_json::{Value, json};
 
 impl Acp {
-    pub fn validate_switch(
-        &self,
-        model: Option<&str>,
-        effort: Option<&str>,
-    ) -> Result<(), String> {
+    pub fn validate_switch(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
         self.session.as_ref().ok_or("agent is starting")?;
         if let Some(m) = model {
             self.listed(false, m)?;

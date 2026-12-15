@@ -63,7 +63,10 @@ pub enum Event {
     /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
     ModeSet(Result<Option<String>, String>),
     /// A prompt's response: prompt id plus `(stop_reason, optional_usage)` or the error.
-    TurnEnd { prompt: u64, end: Result<(String, Option<crate::usage::PromptUsage>), String> },
+    TurnEnd {
+        prompt: u64,
+        end: Result<(String, Option<crate::usage::PromptUsage>), String>,
+    },
     /// The agent's stdout closed.
     Closed,
 }

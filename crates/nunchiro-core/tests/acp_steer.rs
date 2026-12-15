@@ -192,7 +192,10 @@ fn acp_steer_delivers_queued_text_once_after_cancel() {
 
         wait_idle(&core, &id, seq_before + 2);
         let all = core.logged_all();
-        let cancels = all.iter().filter(|m| m["method"] == "session/cancel").count();
+        let cancels = all
+            .iter()
+            .filter(|m| m["method"] == "session/cancel")
+            .count();
         assert_eq!(cancels, i + 1, "run {i}: exactly one cancel per steer");
         let prompts = prompt_texts(&core);
         assert_eq!(
@@ -224,7 +227,8 @@ fn acp_steer_timeout_keeps_text_visible() {
     let core = Core::new("acpslow", &[("NUNCHIRO_STEER_SLOW_MS", "150")]);
     let id = core.start_acp();
     let gate = core.home.join("release-deaf");
-    let p = core.raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
+    let p = core
+        .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
     assert!(p["Ok"].is_object(), "hold-deaf prompt: {p}");
     wait_working(&core, &id);
 
@@ -263,7 +267,11 @@ fn acp_steer_timeout_keeps_text_visible() {
             .any(|r| r["id"] == send_id && r["status"] == "queued"),
         "row must remain queued while slow: {s}"
     );
-    assert_eq!(prompt_texts(&core).len(), 1, "no prompt written before release");
+    assert_eq!(
+        prompt_texts(&core).len(),
+        1,
+        "no prompt written before release"
+    );
 
     // Release the deaf turn -> steered text goes in exactly once.
     fs::write(&gate, "go").unwrap();
@@ -302,7 +310,8 @@ fn acp_second_steer_waits_behind_the_first() {
     let core = Core::new("acpsec", &[]);
     let id = core.start_acp();
     let gate = core.home.join("gate-two");
-    let p = core.raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
+    let p = core
+        .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
     assert!(p["Ok"].is_object(), "{p}");
     wait_working(&core, &id);
 
@@ -321,7 +330,11 @@ fn acp_second_steer_waits_behind_the_first() {
 
     fs::write(&gate, "go").unwrap();
     wait_idle(&core, &id, 3);
-    assert_eq!(core.logged("session/cancel").len(), 1, "B is never cancelled");
+    assert_eq!(
+        core.logged("session/cancel").len(),
+        1,
+        "B is never cancelled"
+    );
     let prompts = prompt_texts(&core);
     assert_eq!(prompts[1], "say:first");
     assert_eq!(prompts[2], "say:second");
@@ -369,7 +382,8 @@ fn acp_ask_during_steer_is_refused_never_allowed() {
     assert!(p["Ok"].is_object(), "{p}");
     wait_working(&core, &id);
 
-    let steer = core.raw(json!({"op":"steer_now","id":id,"text":"say:after-refused-ask","seen":[]}));
+    let steer =
+        core.raw(json!({"op":"steer_now","id":id,"text":"say:after-refused-ask","seen":[]}));
     assert_eq!(steer["Ok"]["send"]["status"], "queued", "{steer}");
 
     wait_idle(&core, &id, 2);
@@ -379,7 +393,11 @@ fn acp_ask_during_steer_is_refused_never_allowed() {
         .into_iter()
         .filter(|m| m["id"].as_str().is_some_and(|s| s.starts_with("agent-")))
         .collect();
-    assert_eq!(replies.len(), 1, "expected exactly one reply to the ask: {replies:?}");
+    assert_eq!(
+        replies.len(),
+        1,
+        "expected exactly one reply to the ask: {replies:?}"
+    );
     assert_eq!(
         replies[0]["result"]["outcome"]["outcome"], "cancelled",
         "ask during steer must be refused, never auto-allowed: {:?}",
@@ -403,7 +421,8 @@ fn acp_cancel_send_during_steer_sends_nothing() {
     let core = Core::new("acpcancelsend", &[]);
     let id = core.start_acp();
     let gate = core.home.join("gate-cancel");
-    let p = core.raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
+    let p = core
+        .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
     assert!(p["Ok"].is_object(), "{p}");
     wait_working(&core, &id);
 
@@ -424,7 +443,8 @@ fn acp_steer_close_cancels_the_row() {
     let core = Core::new("acpclose", &[]);
     let id = core.start_acp();
     let gate = core.home.join("gate-close");
-    let p = core.raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
+    let p = core
+        .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
     assert!(p["Ok"].is_object(), "{p}");
     wait_working(&core, &id);
 
@@ -505,7 +525,12 @@ fn send_text_reaches_an_acp_agent_as_one_prompt() {
     wait_idle(&core, &id, 4);
     assert_eq!(
         prompt_texts(&core),
-        vec!["say:no-cr", "say:with-cr", "hold", "say:queued-by-send-text"]
+        vec![
+            "say:no-cr",
+            "say:with-cr",
+            "hold",
+            "say:queued-by-send-text"
+        ]
     );
 }
 
@@ -538,7 +563,10 @@ fn focus_report_is_no_acp_prompt() {
         assert!(r["Ok"].is_object(), "report {report:?}: {r}");
     }
     thread::sleep(Duration::from_millis(120));
-    assert!(prompt_texts(&core).is_empty(), "terminal reports must send no prompt");
+    assert!(
+        prompt_texts(&core).is_empty(),
+        "terminal reports must send no prompt"
+    );
 }
 
 #[test]

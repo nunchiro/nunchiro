@@ -1158,10 +1158,7 @@ fn acp_send_text(sessions: &mut Sessions, id: &str, text: &str) -> Response {
         return Ok(Reply::Ack);
     }
     if text == "\x1b" {
-        let prompting = entry
-            .acp
-            .as_ref()
-            .is_some_and(crate::acp::Acp::prompting);
+        let prompting = entry.acp.as_ref().is_some_and(crate::acp::Acp::prompting);
         if !prompting {
             return Ok(Reply::Ack);
         }
@@ -1188,10 +1185,7 @@ fn acp_send_keys(sessions: &mut Sessions, id: &str, keys: &[String]) -> Response
         return Err("agent is not running".into());
     }
     if interrupt_key(keys) {
-        let prompting = entry
-            .acp
-            .as_ref()
-            .is_some_and(crate::acp::Acp::prompting);
+        let prompting = entry.acp.as_ref().is_some_and(crate::acp::Acp::prompting);
         if !prompting {
             return Ok(Reply::Ack);
         }

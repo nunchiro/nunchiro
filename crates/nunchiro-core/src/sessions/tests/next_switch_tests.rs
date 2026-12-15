@@ -4,14 +4,9 @@ use crate::sessions::wake::Reached;
 use std::os::unix::fs::PermissionsExt;
 
 fn approve_bin(home: &Path, kind: AgentKind, bin: &Path) {
-    let check = crate::approval::command_check(
-        home,
-        kind,
-        bin.display().to_string(),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let check =
+        crate::approval::command_check(home, kind, bin.display().to_string(), vec![], vec![])
+            .unwrap();
     crate::approval::command_grant(home, kind, check.hash.as_deref().unwrap()).unwrap();
 }
 
@@ -74,9 +69,15 @@ fn start_pty(core: &mut Sessions, project: &Path, kind: AgentKind, model: Option
     id
 }
 
-fn start_fake_acp(home: &Path, project: &Path, core: &mut Sessions, extra_args: &[&str]) -> (String, PathBuf) {
+fn start_fake_acp(
+    home: &Path,
+    project: &Path,
+    core: &mut Sessions,
+    extra_args: &[&str],
+) -> (String, PathBuf) {
     let log = home.join(format!("acp-{}.log", store::new_id().unwrap()));
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
     let mut args = vec![fixture.display().to_string(), log.display().to_string()];
     args.extend(extra_args.iter().map(|s| s.to_string()));
     let args_toml: Vec<String> = args.iter().map(|a| format!("{a:?}")).collect();
@@ -119,7 +120,10 @@ fn start_fake_acp(home: &Path, project: &Path, core: &mut Sessions, extra_args: 
         {
             break;
         }
-        assert!(start.elapsed() < std::time::Duration::from_secs(10), "acp handshake timeout");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "acp handshake timeout"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     (id, log)
@@ -177,12 +181,16 @@ fn claude_midturn_text_needs_no_interrupt() {
         id
     };
     // Queue a pending model switch during the turn: must NOT block Claude mid-turn steer!
-    let ack = crate::sessions::switch_model(&registry, switch_req(&id, Some("sonnet"), Some("high"))).unwrap();
+    let ack =
+        crate::sessions::switch_model(&registry, switch_req(&id, Some("sonnet"), Some("high")))
+            .unwrap();
     assert!(matches!(ack, Reply::Ack));
 
     {
         let mut s = registry.lock().unwrap();
-        let reply = s.steer_now("user", &id, "midturn claude note".into(), &[]).unwrap();
+        let reply = s
+            .steer_now("user", &id, "midturn claude note".into(), &[])
+            .unwrap();
         assert!(matches!(reply, Reply::Delivery { .. }));
         s.tick().unwrap();
     }
@@ -221,18 +229,27 @@ fn codex_steer_uses_gated_pty_interrupt() {
         .queue
         .acp_ask(&id, queue::Kind::Permission, "allow edit".into())
         .unwrap();
-    let err = s.steer_now("user", &id, "codex steer".into(), &[]).unwrap_err();
+    let err = s
+        .steer_now("user", &id, "codex steer".into(), &[])
+        .unwrap_err();
     assert_eq!(err, "agent_blocked");
-    assert!(fs::read(&log).unwrap_or_default().is_empty(), "zero bytes on blocked");
+    assert!(
+        fs::read(&log).unwrap_or_default().is_empty(),
+        "zero bytes on blocked"
+    );
     s.queue.remove(&item).unwrap();
 
     // Now working with no decision: writes exactly one Esc, queues text, then delivers once after turn ends.
-    let reply = s.steer_now("user", &id, "codex steer msg".into(), &[]).unwrap();
+    let reply = s
+        .steer_now("user", &id, "codex steer msg".into(), &[])
+        .unwrap();
     assert!(matches!(reply, Reply::Delivery { .. }));
     let after_esc = wait_for_bytes(&log, &[0x1b]);
     assert_eq!(after_esc.iter().filter(|b| **b == 0x1b).count(), 1);
     assert!(
-        !after_esc.windows(b"codex steer msg".len()).any(|w| w == b"codex steer msg"),
+        !after_esc
+            .windows(b"codex steer msg".len())
+            .any(|w| w == b"codex steer msg"),
         "text waits until turn unwinds"
     );
 
@@ -267,21 +284,27 @@ fn acp_steer_cancel_write_failure_leaves_text_with_caller() {
     assert!(core.entries[&id].acp.as_ref().unwrap().prompting());
 
     // Stop the underlying agent child and let the writer channel disconnect while `prompting` is still true.
-    core.entries.get_mut(&id).unwrap().acp.as_mut().unwrap().stop();
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .acp
+        .as_mut()
+        .unwrap()
+        .stop();
     // Wait until writer notices closed pipe (fill/send fails or disconnected).
     let start = std::time::Instant::now();
     loop {
-        let res = crate::sessions::acp_steer::acp_steer(
-            &mut core,
-            "user",
-            &id,
-            "say:lost-cancel".into(),
-        );
+        let res =
+            crate::sessions::acp_steer::acp_steer(&mut core, "user", &id, "say:lost-cancel".into());
         if res.is_err() {
             // Row must be logged as canceled (caller owns text, queue empty).
             let entry = &core.entries[&id];
             assert!(
-                entry.meta.send_queue.iter().all(|r| r.content != "say:lost-cancel"),
+                entry
+                    .meta
+                    .send_queue
+                    .iter()
+                    .all(|r| r.content != "say:lost-cancel"),
                 "row must not remain queued on cancel write failure"
             );
             assert!(
@@ -296,7 +319,10 @@ fn acp_steer_cancel_write_failure_leaves_text_with_caller() {
             break;
         }
         // If writer buffered before noticing EOF, clear steer and retry briefly.
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "writer never disconnected");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "writer never disconnected"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let _ = core.handle(Request::Stop);
@@ -314,7 +340,14 @@ fn acp_steer_goes_before_wakes_and_keeps_wake_keys() {
 
     core.send("user", &id, "hold".into(), vec![], true).unwrap();
     let wake = core
-        .begin_send("worker-1", &id, "worker w1 done".into(), vec![], true, "queued")
+        .begin_send(
+            "worker-1",
+            &id,
+            "worker w1 done".into(),
+            vec![],
+            true,
+            "queued",
+        )
         .unwrap();
     core.wake_rows.insert(wake.id.clone());
     core.entries
@@ -324,8 +357,9 @@ fn acp_steer_goes_before_wakes_and_keeps_wake_keys() {
         .wake_keys
         .insert(wake.id.clone(), ("worker-1".into(), Reached::Done, 1));
 
-    let Reply::Delivery { send: steer_row } =
-        core.steer_now("user", &id, "say:owner-first".into(), &[]).unwrap()
+    let Reply::Delivery { send: steer_row } = core
+        .steer_now("user", &id, "say:owner-first".into(), &[])
+        .unwrap()
     else {
         panic!("expected Delivery");
     };
@@ -358,13 +392,22 @@ fn last_pick_wins_and_running_pair_cancels_and_invalid_keeps_earlier() {
         let claude_id = start_pty(&mut s, &project, AgentKind::Claude, Some("opus"));
         s.queue.acp_turn(&claude_id, true).unwrap();
         let (acp_id, _) = start_fake_acp(&home, &project, &mut s, &["nomodels"]);
-        s.send("user", &acp_id, "hold".into(), vec![], true).unwrap();
+        s.send("user", &acp_id, "hold".into(), vec![], true)
+            .unwrap();
         (claude_id, acp_id)
     };
 
     // Last pick wins on Claude.
-    crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("sonnet"), Some("low"))).unwrap();
-    crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("haiku"), Some("high"))).unwrap();
+    crate::sessions::switch_model(
+        &registry,
+        switch_req(&claude_id, Some("sonnet"), Some("low")),
+    )
+    .unwrap();
+    crate::sessions::switch_model(
+        &registry,
+        switch_req(&claude_id, Some("haiku"), Some("high")),
+    )
+    .unwrap();
     {
         let s = registry.lock().unwrap();
         let snap = s.snapshot_session(&s.entries[&claude_id].meta);
@@ -375,20 +418,30 @@ fn last_pick_wins_and_running_pair_cancels_and_invalid_keeps_earlier() {
     }
 
     // Invalid pick returns Err and keeps the earlier valid pick.
-    let err = crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("not-a-model"), None)).unwrap_err();
+    let err =
+        crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("not-a-model"), None))
+            .unwrap_err();
     assert_eq!(err, "unknown model");
     {
         let s = registry.lock().unwrap();
-        let ps = s.snapshot_session(&s.entries[&claude_id].meta).pending_switch.unwrap();
+        let ps = s
+            .snapshot_session(&s.entries[&claude_id].meta)
+            .pending_switch
+            .unwrap();
         assert_eq!(ps.model.as_deref(), Some("haiku"));
     }
 
     // Picking the running pair cancels the pending switch.
-    let ack = crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("opus"), None)).unwrap();
+    let ack = crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("opus"), None))
+        .unwrap();
     assert!(matches!(ack, Reply::Ack));
     {
         let s = registry.lock().unwrap();
-        assert!(s.snapshot_session(&s.entries[&claude_id].meta).pending_switch.is_none());
+        assert!(
+            s.snapshot_session(&s.entries[&claude_id].meta)
+                .pending_switch
+                .is_none()
+        );
     }
 
     // ACP running pair (None, None) with a pending switch (effort "low") cancels BEFORE "pick one of the agent's models".
@@ -402,7 +455,11 @@ fn last_pick_wins_and_running_pair_cancels_and_invalid_keeps_earlier() {
     assert!(matches!(ack, Reply::Ack));
     {
         let mut s = registry.lock().unwrap();
-        assert!(s.snapshot_session(&s.entries[&acp_id].meta).pending_switch.is_none());
+        assert!(
+            s.snapshot_session(&s.entries[&acp_id].meta)
+                .pending_switch
+                .is_none()
+        );
         let _ = s.handle(Request::Stop);
     }
     let _ = fs::remove_dir_all(&home);
@@ -424,9 +481,11 @@ fn midturn_switch_applies_before_the_next_prompt_and_steer_uses_new_model() {
     // Start held ACP turn, queue pending switch to ("smart", "low"), and verify NO RPC during turn.
     {
         let mut s = registry.lock().unwrap();
-        s.send("user", &acp_id, "hold".into(), vec![], true).unwrap();
+        s.send("user", &acp_id, "hold".into(), vec![], true)
+            .unwrap();
     }
-    crate::sessions::switch_model(&registry, switch_req(&acp_id, Some("smart"), Some("low"))).unwrap();
+    crate::sessions::switch_model(&registry, switch_req(&acp_id, Some("smart"), Some("low")))
+        .unwrap();
     assert!(
         acp_logged(&acp_log)
             .iter()
@@ -437,7 +496,8 @@ fn midturn_switch_applies_before_the_next_prompt_and_steer_uses_new_model() {
     // Steer with pending switch: order at boundary MUST be TurnEnd(A) -> set_config_option -> prompt(t1).
     {
         let mut s = registry.lock().unwrap();
-        s.steer_now("user", &acp_id, "say:on-new-model".into(), &[]).unwrap();
+        s.steer_now("user", &acp_id, "say:on-new-model".into(), &[])
+            .unwrap();
     }
     let start = std::time::Instant::now();
     loop {
@@ -450,7 +510,10 @@ fn midturn_switch_applies_before_the_next_prompt_and_steer_uses_new_model() {
                 m["method"] == "session/prompt"
                     && m["params"]["prompt"][0]["text"] == "say:on-new-model"
             });
-            if sent_t1 && entry.meta.model.as_deref() == Some("smart") && entry.meta.effort.as_deref() == Some("low") {
+            if sent_t1
+                && entry.meta.model.as_deref() == Some("smart")
+                && entry.meta.effort.as_deref() == Some("low")
+            {
                 let first_cfg = logs
                     .iter()
                     .position(|m| m["method"] == "session/set_config_option")
@@ -466,12 +529,18 @@ fn midturn_switch_applies_before_the_next_prompt_and_steer_uses_new_model() {
                             && m["params"]["prompt"][0]["text"] == "say:on-new-model"
                     })
                     .unwrap();
-                assert!(first_cfg < t1_pos && last_cfg < t1_pos, "switch must finish before t1: {logs:?}");
+                assert!(
+                    first_cfg < t1_pos && last_cfg < t1_pos,
+                    "switch must finish before t1: {logs:?}"
+                );
                 assert!(entry.delivery.next_switch.is_none());
                 break;
             }
         }
-        assert!(start.elapsed() < std::time::Duration::from_secs(10), "acp switch+steer timeout");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "acp switch+steer timeout"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
@@ -516,10 +585,15 @@ fn composer_text_is_held_while_a_switch_is_due() {
         assert!(matches!(r1, Reply::Ack));
         assert!(s.entries[&id].delivery.held_enter);
         assert_eq!(s.entries[&id].meta.send_queue.len(), 1);
-        assert_eq!(s.entries[&id].meta.send_queue[0].content, "held composer prompt");
+        assert_eq!(
+            s.entries[&id].meta.send_queue[0].content,
+            "held composer prompt"
+        );
         let snap = s.snapshot_session(&s.entries[&id].meta);
         assert_eq!(
-            snap.send_waits.get(&s.entries[&id].meta.send_queue[0].id).map(String::as_str),
+            snap.send_waits
+                .get(&s.entries[&id].meta.send_queue[0].id)
+                .map(String::as_str),
             Some("switch")
         );
 
@@ -533,7 +607,10 @@ fn composer_text_is_held_while_a_switch_is_due() {
             .unwrap();
         assert!(matches!(r2, Reply::Ack));
         assert!(!s.entries[&id].delivery.held_enter);
-        assert!(fs::read(&log).unwrap_or_default().is_empty(), "no raw paste while switch is due");
+        assert!(
+            fs::read(&log).unwrap_or_default().is_empty(),
+            "no raw paste while switch is due"
+        );
 
         // Cancel the switch (pick running pair) -> tick delivers the held prompt once!
         drop(s);
@@ -574,10 +651,12 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
             let mut s = registry.lock().unwrap();
             s.send("user", &id, "hold".into(), vec![], true).unwrap();
         }
-        crate::sessions::switch_model(&registry, switch_req(&id, Some("smart"), Some("low"))).unwrap();
+        crate::sessions::switch_model(&registry, switch_req(&id, Some("smart"), Some("low")))
+            .unwrap();
         {
             let mut s = registry.lock().unwrap();
-            s.steer_now("user", &id, "say:after-fail".into(), &[]).unwrap();
+            s.steer_now("user", &id, "say:after-fail".into(), &[])
+                .unwrap();
         }
         let start = std::time::Instant::now();
         loop {
@@ -589,17 +668,29 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
                 m["method"] == "session/prompt"
                     && m["params"]["prompt"][0]["text"] == "say:after-fail"
             });
-            if snap.pending_switch.as_ref().is_some_and(|p| p.state == "failed") && sent {
+            if snap
+                .pending_switch
+                .as_ref()
+                .is_some_and(|p| p.state == "failed")
+                && sent
+            {
                 let cfgs: Vec<&str> = logs
                     .iter()
                     .filter(|m| m["method"] == "session/set_config_option")
                     .filter_map(|m| m["params"]["configId"].as_str())
                     .collect();
-                assert_eq!(cfgs, vec!["model"], "failed model step must not continue to effort step");
+                assert_eq!(
+                    cfgs,
+                    vec!["model"],
+                    "failed model step must not continue to effort step"
+                );
                 assert_eq!(snap.model.as_deref(), Some("fast"));
                 break;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(10), "model-fail timeout: {snap:?}");
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "model-fail timeout: {snap:?}"
+            );
             drop(s);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -621,7 +712,8 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
         crate::sessions::switch_model(&registry, switch_req(&id, Some("smart"), None)).unwrap();
         {
             let mut s = registry.lock().unwrap();
-            s.steer_now("user", &id, "say:after-hang".into(), &[]).unwrap();
+            s.steer_now("user", &id, "say:after-hang".into(), &[])
+                .unwrap();
         }
         // Wait until Applying starts.
         let start = std::time::Instant::now();
@@ -629,7 +721,11 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
             let mut s = registry.lock().unwrap();
             s.tick().unwrap();
             let snap = s.snapshot_session(&s.entries[&id].meta);
-            if snap.pending_switch.as_ref().is_some_and(|p| p.state == "applying") {
+            if snap
+                .pending_switch
+                .as_ref()
+                .is_some_and(|p| p.state == "applying")
+            {
                 s.entries
                     .get_mut(&id)
                     .unwrap()
@@ -652,7 +748,12 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
                 m["method"] == "session/prompt"
                     && m["params"]["prompt"][0]["text"] == "say:after-hang"
             });
-            if snap.pending_switch.as_ref().is_some_and(|p| p.state == "failed") && sent {
+            if snap
+                .pending_switch
+                .as_ref()
+                .is_some_and(|p| p.state == "failed")
+                && sent
+            {
                 assert_eq!(
                     snap.pending_switch.as_ref().unwrap().error.as_deref(),
                     Some("no answer in 15 s")
@@ -710,7 +811,10 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
                 ps.error.as_deref().unwrap_or("").contains("input box"),
                 "{ps:?}"
             );
-            assert!(!next_switch::input_held(&s, &id), "failed switch releases queue hold");
+            assert!(
+                !next_switch::input_held(&s, &id),
+                "failed switch releases queue hold"
+            );
             let _ = s.handle(Request::Stop);
         }
         let _ = fs::remove_dir_all(&home3);
@@ -743,12 +847,12 @@ fn codex_job_backs_off_when_a_turn_started_and_failover_never_queues() {
         |_| Ok(()),
     )
     .unwrap_err();
-    assert!(err.contains("working"), "failover must keep busy refusal: {err}");
     assert!(
-        registry
-            .lock()
-            .unwrap()
-            .entries[&id]
+        err.contains("working"),
+        "failover must keep busy refusal: {err}"
+    );
+    assert!(
+        registry.lock().unwrap().entries[&id]
             .delivery
             .next_switch
             .is_none(),
@@ -772,9 +876,18 @@ fn codex_job_backs_off_when_a_turn_started_and_failover_never_queues() {
     next_switch::run_codex_job(&registry, &id, nonce, Some("gpt-5.4".into()), None);
     {
         let mut s = registry.lock().unwrap();
-        assert!(s.entries.contains_key(&id), "Codex must NOT have been stopped on backoff");
-        let ps = s.snapshot_session(&s.entries[&id].meta).pending_switch.unwrap();
-        assert_eq!(ps.state, "queued", "must back off to queued when turn started");
+        assert!(
+            s.entries.contains_key(&id),
+            "Codex must NOT have been stopped on backoff"
+        );
+        let ps = s
+            .snapshot_session(&s.entries[&id].meta)
+            .pending_switch
+            .unwrap();
+        assert_eq!(
+            ps.state, "queued",
+            "must back off to queued when turn started"
+        );
         let _ = s.handle(Request::Stop);
     }
     let _ = fs::remove_dir_all(&home);
@@ -802,7 +915,11 @@ fn midturn_switch_applies_for_claude_and_codex_before_next_prompt() {
     };
 
     // Queue pending switches during turns: zero keys or restarts during the turn!
-    crate::sessions::switch_model(&registry, switch_req(&claude_id, Some("sonnet"), Some("high"))).unwrap();
+    crate::sessions::switch_model(
+        &registry,
+        switch_req(&claude_id, Some("sonnet"), Some("high")),
+    )
+    .unwrap();
     crate::sessions::switch_model(&registry, switch_req(&codex_id, Some("gpt-5.4"), None)).unwrap();
     assert!(fs::read(&claude_log).unwrap_or_default().is_empty());
     assert!(registry.lock().unwrap().entries.contains_key(&codex_id));
@@ -810,32 +927,63 @@ fn midturn_switch_applies_for_claude_and_codex_before_next_prompt() {
     // Queue a follow-up prompt on each session.
     {
         let mut s = registry.lock().unwrap();
-        s.begin_send("user", &claude_id, "after claude switch".into(), vec![], true, "queued")
-            .unwrap();
-        s.begin_send("user", &codex_id, "after codex switch".into(), vec![], true, "queued")
-            .unwrap();
+        s.begin_send(
+            "user",
+            &claude_id,
+            "after claude switch".into(),
+            vec![],
+            true,
+            "queued",
+        )
+        .unwrap();
+        s.begin_send(
+            "user",
+            &codex_id,
+            "after codex switch".into(),
+            vec![],
+            true,
+            "queued",
+        )
+        .unwrap();
 
         // End turns -> tick starts Claude picker (0x1bp) and puts Codex into Applying WITHOUT writing prompts yet!
         s.queue.acp_turn(&claude_id, false).unwrap();
         s.queue.acp_turn(&codex_id, false).unwrap();
         s.delivery_pass().unwrap();
 
-        assert!(s.entries[&claude_id].switch.is_some(), "Claude picker opened at turn boundary");
-        assert_eq!(s.entries[&claude_id].meta.send_queue.len(), 2, "Claude prompt held behind picker");
-        assert!(s.entries[&codex_id].delivery.next_switch.as_ref().unwrap().is_applying());
-        assert_eq!(s.entries[&codex_id].meta.send_queue.len(), 1, "Codex prompt held while Applying");
+        assert!(
+            s.entries[&claude_id].switch.is_some(),
+            "Claude picker opened at turn boundary"
+        );
+        assert_eq!(
+            s.entries[&claude_id].meta.send_queue.len(),
+            2,
+            "Claude prompt held behind picker"
+        );
+        assert!(
+            s.entries[&codex_id]
+                .delivery
+                .next_switch
+                .as_ref()
+                .unwrap()
+                .is_applying()
+        );
+        assert_eq!(
+            s.entries[&codex_id].meta.send_queue.len(),
+            1,
+            "Codex prompt held while Applying"
+        );
     }
     let claude_bytes = wait_for_bytes(&claude_log, b"\x1bp");
     assert!(
-        !claude_bytes.windows(b"after claude switch".len()).any(|w| w == b"after claude switch"),
+        !claude_bytes
+            .windows(b"after claude switch".len())
+            .any(|w| w == b"after claude switch"),
         "Claude prompt must not be sent before picker finishes"
     );
 
     // Run Codex off-lock job -> replaces Codex on gpt-5.4 and carries over the queued prompt!
-    let nonce = registry
-        .lock()
-        .unwrap()
-        .entries[&codex_id]
+    let nonce = registry.lock().unwrap().entries[&codex_id]
         .delivery
         .next_switch
         .as_ref()

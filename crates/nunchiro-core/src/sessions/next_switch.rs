@@ -1,7 +1,5 @@
 //! Mid-turn model/effort switch scheduling, boundary application, and restart `carry_over` (UX-MID-01 Part D).
-use super::{
-    Sessions, launch::carried_codex_args, model_mode, send, switch_hooks, wake::Reached,
-};
+use super::{Sessions, launch::carried_codex_args, model_mode, send, switch_hooks, wake::Reached};
 use crate::{
     api::{AgentKind, PendingSwitch, Reply, Request, Response, Session, SessionReq},
     queue,
@@ -59,7 +57,10 @@ impl NextSwitch {
     }
 
     pub(super) fn is_active(&self) -> bool {
-        matches!(self.state, SwitchState::Queued | SwitchState::Applying { .. })
+        matches!(
+            self.state,
+            SwitchState::Queued | SwitchState::Applying { .. }
+        )
     }
 
     pub(super) fn is_applying(&self) -> bool {
@@ -180,10 +181,7 @@ fn validate_pick(
 /// Owner entry check in `switch_hooks::switch_model` (§5.2), called under the lock BEFORE the Codex hook probe.
 /// Returns `Some(Response)` when the request was handled (refused, canceled, or queued); `None` means proceed
 /// with today's immediate at-rest switch path.
-pub(super) fn try_queue_or_cancel(
-    sessions: &mut Sessions,
-    request: &Request,
-) -> Option<Response> {
+pub(super) fn try_queue_or_cancel(sessions: &mut Sessions, request: &Request) -> Option<Response> {
     let Request::Session(SessionReq::SwitchModel {
         id,
         model,
@@ -366,9 +364,8 @@ fn settle_applying(sessions: &mut Sessions, id: &str, kind: AgentKind) {
             if err.is_none() && model_ok && effort_ok {
                 entry.delivery.next_switch = None;
             } else {
-                ns.state = SwitchState::Failed(
-                    err.unwrap_or_else(|| "the agent did not switch".into()),
-                );
+                ns.state =
+                    SwitchState::Failed(err.unwrap_or_else(|| "the agent did not switch".into()));
             }
             sessions.changed();
         }

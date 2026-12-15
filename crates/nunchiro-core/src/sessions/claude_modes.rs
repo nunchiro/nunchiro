@@ -948,7 +948,11 @@ impl Sessions {
     ) -> Response {
         let entry = self.entry(id)?;
         if entry.delivery.pending_enter.is_some()
-            || entry.meta.send_queue.iter().any(|s| s.status == "attempting")
+            || entry
+                .meta
+                .send_queue
+                .iter()
+                .any(|s| s.status == "attempting")
         {
             return Err("a prompt is being submitted; switch when it is idle".into());
         }

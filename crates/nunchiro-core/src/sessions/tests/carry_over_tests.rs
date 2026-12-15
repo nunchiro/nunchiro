@@ -4,14 +4,9 @@ use crate::sessions::wake::Reached;
 use std::os::unix::fs::PermissionsExt;
 
 fn approve_bin(home: &Path, kind: AgentKind, bin: &Path) {
-    let check = crate::approval::command_check(
-        home,
-        kind,
-        bin.display().to_string(),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let check =
+        crate::approval::command_check(home, kind, bin.display().to_string(), vec![], vec![])
+            .unwrap();
     crate::approval::command_grant(home, kind, check.hash.as_deref().unwrap()).unwrap();
 }
 
@@ -110,10 +105,42 @@ fn restart_carries_queue_in_order_with_same_ids() {
     let registry = std::sync::Mutex::new(core);
     let (codex_id, row1, row2, child_id) = {
         let mut s = registry.lock().unwrap();
-        let codex_id = start_fake_session(&mut s, &project, AgentKind::Codex, "cx", Some("gpt-5"), None);
-        let child_id = start_fake_session(&mut s, &project, AgentKind::Codex, "w1", Some("gpt-5"), Some(&codex_id));
-        let r1 = s.begin_send("user", &codex_id, "first user prompt".into(), vec![], true, "queued").unwrap();
-        let r2 = s.begin_send(&child_id, &codex_id, "worker w1 done".into(), vec![], true, "queued").unwrap();
+        let codex_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "cx",
+            Some("gpt-5"),
+            None,
+        );
+        let child_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "w1",
+            Some("gpt-5"),
+            Some(&codex_id),
+        );
+        let r1 = s
+            .begin_send(
+                "user",
+                &codex_id,
+                "first user prompt".into(),
+                vec![],
+                true,
+                "queued",
+            )
+            .unwrap();
+        let r2 = s
+            .begin_send(
+                &child_id,
+                &codex_id,
+                "worker w1 done".into(),
+                vec![],
+                true,
+                "queued",
+            )
+            .unwrap();
         s.wake_rows.insert(r2.id.clone());
         s.entries
             .get_mut(&codex_id)
@@ -124,7 +151,10 @@ fn restart_carries_queue_in_order_with_same_ids() {
         (codex_id, r1, r2, child_id)
     };
     let reply = switch_codex(&registry, &codex_id, "gpt-5.4").unwrap();
-    let Reply::Started { session: new_codex, .. } = reply else {
+    let Reply::Started {
+        session: new_codex, ..
+    } = reply
+    else {
         panic!("expected Started reply");
     };
     {
@@ -149,10 +179,26 @@ fn restart_carries_queue_in_order_with_same_ids() {
         );
 
         // Part 2: Claude `fast` restart carries queued rows too, and refuses when a row is `attempting`.
-        let claude_id = start_fake_session(&mut s, &project, AgentKind::Claude, "cl", Some("opus"), None);
+        let claude_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Claude,
+            "cl",
+            Some("opus"),
+            None,
+        );
         s.queue.acp_turn(&claude_id, true).unwrap();
         s.queue.acp_turn(&claude_id, false).unwrap(); // completion_seq == 1
-        let c1 = s.begin_send("user", &claude_id, "claude q1".into(), vec![], true, "attempting").unwrap();
+        let c1 = s
+            .begin_send(
+                "user",
+                &claude_id,
+                "claude q1".into(),
+                vec![],
+                true,
+                "attempting",
+            )
+            .unwrap();
         let err = s
             .handle(Request::Session(SessionReq::SwitchModel {
                 id: claude_id.clone(),
@@ -162,11 +208,32 @@ fn restart_carries_queue_in_order_with_same_ids() {
                 ultracode: None,
             }))
             .unwrap_err();
-        assert!(err.contains("submitting") || err.contains("submitted") || err.contains("in flight"), "{err}");
+        assert!(
+            err.contains("submitting") || err.contains("submitted") || err.contains("in flight"),
+            "{err}"
+        );
         // Retire attempting row, add two queued rows, then fast restart succeeds and carries them.
         s.finish_send(&claude_id, &c1.id, "delivered").unwrap();
-        let cq1 = s.begin_send("user", &claude_id, "claude row 1".into(), vec![], true, "queued").unwrap();
-        let cq2 = s.begin_send("user", &claude_id, "claude row 2".into(), vec![], true, "queued").unwrap();
+        let cq1 = s
+            .begin_send(
+                "user",
+                &claude_id,
+                "claude row 1".into(),
+                vec![],
+                true,
+                "queued",
+            )
+            .unwrap();
+        let cq2 = s
+            .begin_send(
+                "user",
+                &claude_id,
+                "claude row 2".into(),
+                vec![],
+                true,
+                "queued",
+            )
+            .unwrap();
         let fast_reply = s
             .handle(Request::Session(SessionReq::SwitchModel {
                 id: claude_id.clone(),
@@ -176,7 +243,11 @@ fn restart_carries_queue_in_order_with_same_ids() {
                 ultracode: None,
             }))
             .unwrap();
-        let Reply::Started { session: new_claude, .. } = fast_reply else {
+        let Reply::Started {
+            session: new_claude,
+            ..
+        } = fast_reply
+        else {
             panic!("expected Started reply for Claude fast");
         };
         let c_ids: Vec<&str> = s.entries[&new_claude.id]
@@ -204,8 +275,22 @@ fn restarted_worker_still_wakes_its_lead_once() {
     let registry = std::sync::Mutex::new(core);
     let (lead_id, worker_id) = {
         let mut s = registry.lock().unwrap();
-        let lead_id = start_fake_session(&mut s, &project, AgentKind::Codex, "lead", Some("gpt-5"), None);
-        let worker_id = start_fake_session(&mut s, &project, AgentKind::Codex, "w1", Some("gpt-5"), Some(&lead_id));
+        let lead_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "lead",
+            Some("gpt-5"),
+            None,
+        );
+        let worker_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "w1",
+            Some("gpt-5"),
+            Some(&lead_id),
+        );
         // Keep lead busy so wakes sit visibly in its send_queue.
         s.queue.acp_turn(&lead_id, true).unwrap();
         // Worker finishes turn 1 and wakes lead once.
@@ -220,8 +305,10 @@ fn restarted_worker_still_wakes_its_lead_once() {
     };
 
     // Restart worker on a new model.
-    let Reply::Started { session: new_worker, .. } =
-        switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
+    let Reply::Started {
+        session: new_worker,
+        ..
+    } = switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
     else {
         panic!("expected Started");
     };
@@ -259,9 +346,30 @@ fn restarted_lead_is_woken_by_old_children_and_may_prompt_them() {
     let registry = std::sync::Mutex::new(core);
     let (lead_id, live_child, ended_child) = {
         let mut s = registry.lock().unwrap();
-        let lead_id = start_fake_session(&mut s, &project, AgentKind::Codex, "lead", Some("gpt-5"), None);
-        let live_child = start_fake_session(&mut s, &project, AgentKind::Codex, "live", Some("gpt-5"), Some(&lead_id));
-        let ended_child = start_fake_session(&mut s, &project, AgentKind::Codex, "ended", Some("gpt-5"), Some(&lead_id));
+        let lead_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "lead",
+            Some("gpt-5"),
+            None,
+        );
+        let live_child = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "live",
+            Some("gpt-5"),
+            Some(&lead_id),
+        );
+        let ended_child = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "ended",
+            Some("gpt-5"),
+            Some(&lead_id),
+        );
         // Mark ended_child as Exited BEFORE wake_parents tells it.
         if let Some(pty) = s.entries.get_mut(&ended_child).unwrap().pty.as_mut() {
             let _ = pty.stop();
@@ -271,23 +379,33 @@ fn restarted_lead_is_woken_by_old_children_and_may_prompt_them() {
         (lead_id, live_child, ended_child)
     };
 
-    let Reply::Started { session: new_lead, .. } =
-        switch_codex(&registry, &lead_id, "gpt-5.4").unwrap()
+    let Reply::Started {
+        session: new_lead, ..
+    } = switch_codex(&registry, &lead_id, "gpt-5.4").unwrap()
     else {
         panic!("expected Started");
     };
     {
         let mut s = registry.lock().unwrap();
         assert_eq!(s.grants.parents.get(&live_child), Some(&new_lead.id));
-        assert_eq!(s.entries[&live_child].meta.parent.as_deref(), Some(new_lead.id.as_str()));
+        assert_eq!(
+            s.entries[&live_child].meta.parent.as_deref(),
+            Some(new_lead.id.as_str())
+        );
         assert_eq!(s.grants.parents.get(&ended_child), Some(&new_lead.id));
-        assert_eq!(s.entries[&ended_child].meta.parent.as_deref(), Some(new_lead.id.as_str()));
+        assert_eq!(
+            s.entries[&ended_child].meta.parent.as_deref(),
+            Some(new_lead.id.as_str())
+        );
         // Parent right (even under remote ownership rule) holds for the restarted lead.
         let caller = crate::grants::Caller {
             id: new_lead.id.clone(),
             project: project.clone(),
         };
-        assert!(s.grants.owns_as(true, &caller, &s.entries[&live_child].meta));
+        assert!(
+            s.grants
+                .owns_as(true, &caller, &s.entries[&live_child].meta)
+        );
         // Make new_lead busy so wakes queue visibly, then finish live_child and wake_parents.
         s.queue.acp_turn(&new_lead.id, true).unwrap();
         s.queue.acp_turn(&live_child, true).unwrap();
@@ -299,8 +417,14 @@ fn restarted_lead_is_woken_by_old_children_and_may_prompt_them() {
             .iter()
             .map(|r| r.sender.clone())
             .collect();
-        assert!(senders.contains(&live_child), "live child did not wake restarted lead: {senders:?}");
-        assert!(senders.contains(&ended_child), "ended child did not wake restarted lead: {senders:?}");
+        assert!(
+            senders.contains(&live_child),
+            "live child did not wake restarted lead: {senders:?}"
+        );
+        assert!(
+            senders.contains(&ended_child),
+            "ended child did not wake restarted lead: {senders:?}"
+        );
         let _ = s.handle(Request::Stop);
     }
     let _ = fs::remove_dir_all(&home);
@@ -318,8 +442,22 @@ fn worker_restart_keeps_its_queued_wake_on_the_lead() {
     let registry = std::sync::Mutex::new(core);
     let (lead_id, worker_id, wake_send_id) = {
         let mut s = registry.lock().unwrap();
-        let lead_id = start_fake_session(&mut s, &project, AgentKind::Codex, "lead", Some("gpt-5"), None);
-        let worker_id = start_fake_session(&mut s, &project, AgentKind::Codex, "w1", Some("gpt-5"), Some(&lead_id));
+        let lead_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "lead",
+            Some("gpt-5"),
+            None,
+        );
+        let worker_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "w1",
+            Some("gpt-5"),
+            Some(&lead_id),
+        );
         s.queue.acp_turn(&lead_id, true).unwrap();
         s.queue.acp_turn(&worker_id, true).unwrap();
         s.queue.acp_turn(&worker_id, false).unwrap();
@@ -329,8 +467,10 @@ fn worker_restart_keeps_its_queued_wake_on_the_lead() {
         (lead_id, worker_id, wake_send_id)
     };
 
-    let Reply::Started { session: new_worker, .. } =
-        switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
+    let Reply::Started {
+        session: new_worker,
+        ..
+    } = switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
     else {
         panic!("expected Started");
     };
@@ -347,7 +487,11 @@ fn worker_restart_keeps_its_queued_wake_on_the_lead() {
         assert_eq!(row.id, wake_send_id);
         assert_eq!(row.sender, new_worker.id);
         assert_eq!(
-            s.entries[&lead_id].delivery.wake_keys.get(&wake_send_id).map(|(c, _, _)| c.as_str()),
+            s.entries[&lead_id]
+                .delivery
+                .wake_keys
+                .get(&wake_send_id)
+                .map(|(c, _, _)| c.as_str()),
             Some(new_worker.id.as_str())
         );
         let _ = s.handle(Request::Stop);
@@ -367,9 +511,23 @@ fn failed_restart_returns_queued_words() {
     let registry = std::sync::Mutex::new(core);
     let (codex_id, row_id) = {
         let mut s = registry.lock().unwrap();
-        let codex_id = start_fake_session(&mut s, &project, AgentKind::Codex, "cx", Some("gpt-5"), None);
+        let codex_id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "cx",
+            Some("gpt-5"),
+            None,
+        );
         let row = s
-            .begin_send("user", &codex_id, "keep these words".into(), vec![], true, "queued")
+            .begin_send(
+                "user",
+                &codex_id,
+                "keep these words".into(),
+                vec![],
+                true,
+                "queued",
+            )
             .unwrap();
         (codex_id, row.id)
     };
@@ -390,9 +548,23 @@ fn failed_restart_returns_queued_words() {
     let (codex_id2, row_id2) = {
         let mut s = registry.lock().unwrap();
         let _ = s.close(&codex_id, true, false);
-        let id = start_fake_session(&mut s, &project, AgentKind::Codex, "cx2", Some("gpt-5"), None);
+        let id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Codex,
+            "cx2",
+            Some("gpt-5"),
+            None,
+        );
         let row = s
-            .begin_send("user", &id, "keep these words".into(), vec![], true, "queued")
+            .begin_send(
+                "user",
+                &id,
+                "keep these words".into(),
+                vec![],
+                true,
+                "queued",
+            )
             .unwrap();
         (id, row.id)
     };
@@ -403,9 +575,16 @@ fn failed_restart_returns_queued_words() {
         let mut s = registry.lock().unwrap();
         let entry = &s.entries[&codex_id2];
         assert_eq!(entry.meta.state, SessionState::Exited);
-        assert!(entry.meta.send_queue.is_empty(), "queued rows should be canceled");
         assert!(
-            entry.meta.send_log.iter().any(|r| r.id == row_id2 && r.status == "canceled"),
+            entry.meta.send_queue.is_empty(),
+            "queued rows should be canceled"
+        );
+        assert!(
+            entry
+                .meta
+                .send_log
+                .iter()
+                .any(|r| r.id == row_id2 && r.status == "canceled"),
             "expected row {row_id2} canceled in send_log: {:?}",
             entry.meta.send_log
         );

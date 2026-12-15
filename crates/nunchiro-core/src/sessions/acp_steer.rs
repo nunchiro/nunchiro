@@ -33,12 +33,7 @@ fn steer_insert_at(sessions: &Sessions, id: &str, sender: &str) -> usize {
 }
 
 /// Entry point for `SteerNow` on an ACP session under the registry lock (§4.2).
-pub(super) fn acp_steer(
-    sessions: &mut Sessions,
-    sender: &str,
-    id: &str,
-    text: String,
-) -> Response {
+pub(super) fn acp_steer(sessions: &mut Sessions, sender: &str, id: &str, text: String) -> Response {
     crate::delivery::check_text(AgentKind::Acp, &text)?;
     let prompting = sessions
         .entry(id)?

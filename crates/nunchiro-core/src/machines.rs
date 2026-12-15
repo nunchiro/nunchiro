@@ -180,7 +180,7 @@ pub(crate) struct State {
     pub answered: BTreeMap<String, BTreeMap<String, channel::Mark>>,
     pub routes: routes::RouteStore,
     pub health: BTreeMap<String, health::Snapshot>,
-    pub placed_by: BTreeMap<String, crate::api::PlacedBy>,
+    pub placed_by: place::RemotePlacedBy,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

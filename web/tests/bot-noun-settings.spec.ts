@@ -9,7 +9,7 @@ import { mates, openSeat, openTeam, roster } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
-test('approvals_legacy_connectors_and_reach_off_retired: legacy rows are gone and Edit job opens chief Bot page', async ({ app, core }) => {
+test('approvals_legacy_connectors_removed_reach_off_kept: 4-row connectors card is gone, ReachOffRow stays at top, Edit job opens chief Bot page', async ({ app, core }) => {
   expect(new Set(Object.values(NAV).flat()).size).toBe(RAIL_MAX);
   core.shell(core.project('alpha'), 'a1');
   mates(core, [{ id: 'bot-chief', name: 'Chief', job: 'Tracks what needs me.', lead: true }]);
@@ -18,9 +18,12 @@ test('approvals_legacy_connectors_and_reach_off_retired: legacy rows are gone an
   await goPage(app, 'approvals');
   await expect(app.locator('.settings .phd h1')).toHaveText('Permissions & Approvals');
 
-  // Retired ReachOffRow and legacy connectors rows are gone.
-  await expect(app.locator('.settings [data-row="reachOff"]')).toHaveCount(0);
-  await expect(app.locator('.settings [data-row="legacyHomeConnectors"]')).toHaveCount(0);
+  // ReachOffRow stays first when life.reach is off.
+  const firstSec = app.locator('.settings section.ssec').first();
+  await expect(firstSec).toHaveClass(/reach-off-sec/);
+  await expect(firstSec.locator('[data-row="reachOff"]')).toBeVisible();
+
+  // Legacy 4-row connectors section is gone.
   await expect(app.locator('.settings #assistants-connectors')).toHaveCount(0);
   await expect(app.locator('.settings [data-setting="homeConnectors"]')).toHaveCount(0);
   await expect(app.locator('.settings')).not.toContainText('Account connectors');
@@ -38,21 +41,28 @@ test('approvals_legacy_connectors_and_reach_off_retired: legacy rows are gone an
   await expect(chiefPage.getByLabel('Job', { exact: true })).toHaveValue('Tracks what needs me.');
 });
 
-test('approvals_tolerates_legacy_keys_on_disk_without_rendering_retired_rows', async ({ app, core }) => {
+test('approvals_legacy_home_connectors_off_clear_row: hidden when absent/false, shown when true, clicking clears it', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   const settingsPath = path.join(core.home, 'settings.json');
-  fs.writeFileSync(
-    settingsPath,
-    JSON.stringify({ features: { 'home.connectors_off': true, 'life.reach': 'off' } }, null, 2),
-  );
+  const readFeatures = () => (fs.existsSync(settingsPath) ? ((JSON.parse(fs.readFileSync(settingsPath, 'utf8')).features ?? {}) as Record<string, unknown>) : {});
 
+  // Absent: legacy row is hidden.
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'approvals');
   await expect(app.locator('.settings [data-row="legacyHomeConnectors"]')).toHaveCount(0);
-  await expect(app.locator('.settings [data-row="reachOff"]')).toHaveCount(0);
-  // Clearing the retired keys with null is still accepted cleanly.
-  ownerOk(core, { op: 'quit_settings', patch: { features: { 'home.connectors_off': null, 'life.reach': null } } });
+
+  // Set legacy home.connectors_off = true and reload.
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'home.connectors_off': true } } });
+  await app.reload();
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'approvals');
+  const legacyRow = app.locator('.settings [data-row="legacyHomeConnectors"]');
+  await expect(legacyRow).toBeVisible();
+  await legacyRow.getByRole('button', { name: 'Clear legacy switch', exact: true }).click();
+  await expect.poll(() => readFeatures()['home.connectors_off']).toBe(false);
+  await expect(legacyRow).toHaveCount(0);
 });
 
 test('bots_view_edits_job_place_leads_and_removes: BotsView edits job, place, leads toggle, and removes bot with confirmation', async ({ app, core }) => {

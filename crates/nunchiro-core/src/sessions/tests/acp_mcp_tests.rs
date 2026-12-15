@@ -71,11 +71,20 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
     let log = home.join("agent.log");
     approve_fake_acp(&home, "demo-acp", &log, &["load"]);
 
-    // Seed three sealed servers: one scoped to proj_a, one scoped to proj_b, and one home_only.
+    // Seed sealed servers: one valid for proj_a, one unresolvable for proj_a (must be dropped
+    // from both ACP mcpServers and exposed effective_grants), one for proj_b, and one home_only.
     crate::extensions::mcp_add_scoped(
         &home,
         "alpha-tools",
         &["/bin/echo".into(), "--alpha".into()],
+        Some(&proj_a),
+        false,
+    )
+    .unwrap();
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "alpha-missing",
+        &["nunchiro-nonexistent-mcp-bin-xyz".into()],
         Some(&proj_a),
         false,
     )
@@ -130,6 +139,17 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
         .clone()
         .unwrap();
 
+    // Attach non-default placed_by provenance and verify ACP resume (`session/load`) preserves it.
+    let expected_placed = crate::api::PlacedBy {
+        rule: "project_pinned".into(),
+        reason: Some("pinned to local".into()),
+    };
+    core.entries.get_mut(&first.id).unwrap().meta.placed_by = Some(expected_placed.clone());
+    assert_eq!(
+        crate::sessions::spawn::prior_placed_by(&core.entries, std::slice::from_ref(&first.id)),
+        Some(expected_placed.clone())
+    );
+
     let opened = logged_methods(&log, "session/new");
     assert_eq!(opened.len(), 1);
     assert_eq!(
@@ -160,6 +180,11 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
         .prepare()
         .unwrap();
     let resumed = core.spawn_acp(&resume_launch).unwrap();
+    assert_eq!(
+        resumed.placed_by.as_ref(),
+        Some(&expected_placed),
+        "ACP session/load resume must preserve placed_by from the prior run"
+    );
     wait_step(
         &mut core,
         |c| {
@@ -355,6 +380,10 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
     l_opted.teammate = Some(opted_bot_id);
     let l_opted = l_opted.prepare().unwrap();
     let s_opted = core.spawn_acp(&l_opted).unwrap();
+    assert_eq!(
+        s_opted.effective_grants.as_ref().unwrap().mcp_servers,
+        vec!["home-granted".to_string()]
+    );
     let opted_opened = wait_opened(&mut core, &s_opted.id);
     assert_eq!(
         opted_opened["params"]["mcpServers"],
@@ -366,5 +395,75 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
         }])
     );
     core.close_now(&s_opted.id, true).unwrap();
+    let _ = fs::remove_dir_all(home.parent().unwrap());
+}
+
+#[test]
+fn problem_fix_restart_preserves_placed_by_even_without_resume_id() {
+    let (home, proj_a, _) = acp_home("problem-fix-placed");
+    let log = home.join("agent.log");
+    approve_fake_acp(&home, "demo-acp", &log, &[]);
+
+    let mut core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: proj_a.clone(),
+            worktree: false,
+            label: "restart-me".into(),
+            args: vec!["demo-acp".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let first = core.spawn_acp(&launch).unwrap();
+    let expected = crate::api::PlacedBy {
+        rule: "named".into(),
+        reason: Some("selected machine".into()),
+    };
+    {
+        let entry = core.entries.get_mut(&first.id).unwrap();
+        entry.args = Some(vec!["demo-acp".into()]);
+        entry.meta.placed_by = Some(expected.clone());
+        entry.meta.state = SessionState::Exited;
+        entry.meta.agent_session_id = None;
+        entry.meta.problem = Some(crate::problems::Problem {
+            case: crate::problems::Case::Unexpected,
+            cause: "Agent stopped".into(),
+            reset: None,
+            details: String::new(),
+        });
+        if let Some(mut acp) = entry.acp.take() {
+            acp.stop();
+        }
+    }
+    core.save().unwrap();
+
+    let reg = std::sync::Mutex::new(core);
+    let reply = crate::sessions::handoff_acp::problem_fix(
+        &reg,
+        None,
+        &first.id,
+        crate::problems::Fix::Restart,
+    )
+    .expect("problem_fix restart succeeds");
+    let Reply::Started { session, .. } = reply else {
+        panic!("expected Reply::Started");
+    };
+    assert_eq!(
+        session.placed_by.as_ref(),
+        Some(&expected),
+        "problem_fix restart must preserve placed_by from the restarted session"
+    );
+    let mut core = reg.into_inner().unwrap();
+    assert_eq!(
+        core.entries[&session.id].meta.placed_by.as_ref(),
+        Some(&expected)
+    );
+    core.close_now(&session.id, true).unwrap();
     let _ = fs::remove_dir_all(home.parent().unwrap());
 }

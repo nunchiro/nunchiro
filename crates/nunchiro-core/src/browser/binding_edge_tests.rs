@@ -23,9 +23,11 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// Opens a core with Reach always active.
+/// A core with reach on (it is off by default).
 fn open_on(home: &std::path::Path) -> Sessions {
-    Sessions::open(home).unwrap()
+    let mut core = Sessions::open(home).unwrap();
+    save_features(&mut core, vec![(crate::caps::REACH_KEY, json!("on"))]).unwrap();
+    core
 }
 
 fn save_features(core: &mut Sessions, features: Vec<(&str, Value)>) -> Result<(), String> {

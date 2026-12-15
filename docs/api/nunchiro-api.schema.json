@@ -23755,7 +23755,7 @@
               "type": "null"
             }
           ],
-          "description": "Derived capabilities reach; absent on older rows."
+          "description": "Derived capabilities reach when `life.reach` is `\"on\"`; absent when off or on older rows."
         },
         "read_only": {
           "description": "R2-MF-2: the run started read-only, so a core restart, resume or model switch keeps it read-only. Set by the\ncore at spawn, never taken from a request. Omitted when false (an older row reads as a writer).",

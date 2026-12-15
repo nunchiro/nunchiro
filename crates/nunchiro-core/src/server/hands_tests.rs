@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::{Request, Session};
+use crate::api::{LifetimePatch, Request, Session};
 use crate::caps::{Reach, WebReach};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -40,7 +40,15 @@ fn make_session(home: &Path, id: &str, parent: Option<&str>, private: bool) -> S
 
 fn open_with_reach_sessions(home: &Path, rows: Vec<Session>) -> Sessions {
     crate::store::save(home, rows, BTreeMap::new()).unwrap();
-    Sessions::open(home).unwrap()
+    let mut reg = Sessions::open(home).unwrap();
+    reg.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([("life.reach".into(), json!("on"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    reg
 }
 
 #[test]

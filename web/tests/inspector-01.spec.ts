@@ -480,7 +480,7 @@ test('a_long_role_never_widens_the_inspector', async ({ page, chatCore }) => {
   expect(await w.locator('.lrow[data-row="long"]').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 });
 
-test('placed_by_readout_shows_in_multi_machine_location_strip_and_hides_when_absent_or_default', async ({ page, chatCore }) => {
+test('placed_by_readout_shows_in_multi_machine_location_strip', async ({ page, chatCore }) => {
   const s = chatCore.chat('placed');
   await seed(page, {
     machines: ['macbook'],
@@ -493,6 +493,17 @@ test('placed_by_readout_shows_in_multi_machine_location_strip_and_hides_when_abs
   await expect(placed).toContainText('Placed by');
   await expect(placed).toContainText('Balanced');
   await expect(placed).toContainText('1 of 4, prefer');
+});
+
+test('placed_by_is_hidden_when_absent_even_with_multiple_machines', async ({ page, chatCore }) => {
+  const s = chatCore.chat('placed-absent');
+  await seed(page, {
+    machines: ['macbook'],
+    patch: { placed_by: undefined },
+  });
+  const w = await inspector(page, s.id);
+  await expect(w.locator('.insp-loc')).toBeVisible();
+  await expect(w.locator('.insp-loc .insp-placed')).toHaveCount(0);
 });
 
 test('placed_by_default_local_is_hidden_even_with_multiple_machines', async ({ page, chatCore }) => {
@@ -539,6 +550,44 @@ test('effective_grants_surfaces_only_granted_mcp_servers_for_acp_and_respects_na
   const mcp = w.locator('[data-tool="mcp"]').first();
   await expect(mcp).toContainText('1 on');
   await mcp.getByRole('button').click();
+  await expect(mcp.locator('[data-native-mcp="off"]')).toHaveText('Native MCP: off');
   await expect(mcp.locator('li')).toHaveCount(1);
   await expect(mcp.locator('li')).toContainText(['granted-docs']);
+});
+
+test('acp_native_mcp_inherit_shows_inherited_and_never_zero_on', async ({ page, chatCore }) => {
+  const s = chatCore.chat('acp-inherit');
+  await seed(page, {
+    patch: {
+      kind: 'acp',
+      acp_agent: 'demo-acp',
+      effective_grants: {
+        mcp_servers: [],
+        skills: [],
+        native_mcp: 'inherit',
+        home_connectors: false,
+      },
+    },
+    reply: (r) =>
+      r.op === 'extensions_list'
+        ? {
+            type: 'extensions',
+            items: [],
+            mcp: [],
+            own: [],
+          }
+        : undefined,
+  });
+  await openChat(page, s.id);
+  await page.getByRole('button', { name: 'Open command palette' }).click();
+  await page.getByRole('combobox').fill('Open Inspector');
+  await page.getByRole('option', { name: /Open Inspector/ }).first().click();
+  const w = page.locator('.sbar[data-widget="inspector"] .insp');
+  await expect(w).toBeVisible();
+  const mcp = w.locator('[data-tool="mcp"]').first();
+  await expect(mcp).toContainText('Native MCP: inherited');
+  await expect(mcp).not.toContainText('0 on');
+  await mcp.getByRole('button').click();
+  await expect(mcp.locator('[data-native-mcp="inherit"]')).toHaveText('Native MCP: inherited');
+  await expect(mcp.locator('li')).toHaveCount(0);
 });

@@ -99,6 +99,13 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
     .unwrap();
 
     let mut core = Sessions::open(&dir).unwrap();
+    core.handle(Request::QuitSettings {
+        patch: crate::api::LifetimePatch {
+            features: Some([("life.reach".into(), serde_json::json!("on"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
 
     // 1. Local owner-started Hands seat restart (`claude_modes` carries `hands_carried = true`
     //    with `owner = false, owner_terminal = false`) succeeds and preserves `reach.hands == true`.
@@ -257,7 +264,14 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
         "child of pre-hands bot seat must derive hands == false"
     );
 
-    // 7. Shell with HANDS_ARG never gets hands=true (hands are restricted to agent seats).
+    // 7. Shell with `life.reach` off and HANDS_ARG returns `Ok(None)` (never gets hands).
+    core.handle(Request::QuitSettings {
+        patch: crate::api::LifetimePatch {
+            features: Some([("life.reach".into(), serde_json::json!("off"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
     let mut shell_launch = core
         .launch(StartSession {
             kind: AgentKind::Shell,
@@ -274,10 +288,10 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
     shell_launch.take_no_mcp_arg();
     shell_launch.project = proj.clone();
     shell_launch.cwd = proj.clone();
-    let shell_reach = core.derive_start_reach(&shell_launch, None).unwrap();
-    assert!(
-        !shell_reach.is_some_and(|r| r.hands),
-        "Shell must never receive hands=true even when HANDS_ARG was given: {shell_reach:?}"
+    assert_eq!(
+        core.derive_start_reach(&shell_launch, None).unwrap(),
+        None,
+        "Shell with reach off must return None even when HANDS_ARG was given"
     );
 
     drop(core);

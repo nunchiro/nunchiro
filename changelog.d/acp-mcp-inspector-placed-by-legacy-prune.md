@@ -1,4 +1,3 @@
-- ACP sessions now forward explicitly granted, sealed MCP servers in `session/new` and `session/load` (`mcpServers`) with default-deny validation, and the Session Inspector MCP accordion surfaces each session's effective grants accurately.
-- Multi-machine sessions now record non-default placement provenance (`placed_by`) on session snapshots and display a localized `Placed by` readout inside the Session Inspector location strip.
-- Retired legacy `life.reach` and `home.connectors_off` feature keys (Reach enforcement is now always active and per-bot grants govern Home MCP access) while keeping older `settings.json` files backward-compatible on load and in `nunchiro diagnose`.
+- ACP sessions now forward explicitly granted, sealed stdio MCP servers with resolved absolute executable paths in `session/new` and `session/load` (`mcpServers`), logging any dropped entries and keeping Inspector's `effective_grants` and `Native MCP` state readout in sync with what was sent.
+- Multi-machine sessions now record non-default placement provenance (`placed_by`), preserve it across restarts and resumes, and display a localized `Placed by` readout inside the Session Inspector location strip.
 - Saved `layout.toml` files referencing the retired `agents` widget kind are now pruned cleanly on load in core so older layouts open without error and never re-emit `agents`.

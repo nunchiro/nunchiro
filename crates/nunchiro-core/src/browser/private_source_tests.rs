@@ -2,7 +2,7 @@
 //! anything unreadable or unknown counted as private. Also the shell, shared store and dispatch re-check rules.
 use super::*;
 use crate::api::{AgentKind, LifetimePatch, Request, StartSession};
-use crate::caps::{ProfileKey, Reach, WebReach};
+use crate::caps::{ProfileKey, REACH_KEY, Reach, WebReach};
 use crate::sessions::Sessions;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -36,9 +36,11 @@ fn save_features(core: &mut Sessions, features: Vec<(&str, Value)>) {
     .unwrap();
 }
 
-/// Opens a core reading `user` as the user's home (Reach is always active).
+/// A core with reach on (it is off by default), reading `user` as the user's home.
 fn core_on(home: &Path, user: &Path) -> Sessions {
-    Sessions::open(home).unwrap().with_user_home(user)
+    let mut core = Sessions::open(home).unwrap().with_user_home(user);
+    save_features(&mut core, vec![(REACH_KEY, json!("on"))]);
+    core
 }
 
 fn seat(core: &Sessions, proj: &Path, kind: AgentKind) -> crate::sessions::Launch {
@@ -609,10 +611,14 @@ fn no_mcp_codex_seat_still_reads_project_servers() {
     assert_eq!(reach_of(&core, &launch), PRIVATE);
 }
 
+fn core_off(home: &Path, user: &Path) -> Sessions {
+    Sessions::open(home).unwrap().with_user_home(user)
+}
+
 #[test]
-fn shell_under_a_bot_with_stored_reach_inherits_bot_reach() {
+fn reach_off_shell_under_a_bot_with_stored_reach_gets_no_record() {
     let (home, proj, user) = (scratch("rs-home"), scratch("rs-proj"), scratch("rs-user"));
-    let mut core = core_on(&home, &user);
+    let mut core = core_off(&home, &user);
     crate::team::reach::save(&home, "bot-a", SEALED).unwrap();
     let mut parent = crate::sessions::tests_seed_meta(
         "bot-parent",
@@ -627,14 +633,14 @@ fn shell_under_a_bot_with_stored_reach_inherits_bot_reach() {
     let shell = seat(&core, &proj, AgentKind::Shell);
     assert_eq!(
         core.derive_start_reach(&shell, Some("bot-parent")),
-        Ok(Some(SEALED))
+        Ok(None)
     );
 }
 
 #[test]
-fn bot_with_stored_sealed_reach_under_built_in_enforces_sealed_when_agent_default_is_not_sealed() {
+fn reach_off_bot_with_stored_sealed_reach_keeps_sealed_under_built_in() {
     let (home, proj, user) = (scratch("rb-home"), scratch("rb-proj"), scratch("rb-user"));
-    let mut core = core_on(&home, &user);
+    let mut core = core_off(&home, &user);
     save_features(
         &mut core,
         vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
@@ -642,6 +648,7 @@ fn bot_with_stored_sealed_reach_under_built_in_enforces_sealed_when_agent_defaul
     crate::team::reach::save(&home, "bot-s", SEALED).unwrap();
     let mut launch = seat(&core, &proj, AgentKind::Claude).with_teammate("bot-s");
     launch.set_test_id("bot-seat");
+    // As a template bot starts (`team::reach::apply_to_launch`): with reach off, main's rule counts any other start private.
     launch.set_test_no_mcp(true);
     let reach = core.derive_start_reach(&launch, None).unwrap();
     assert_eq!(reach, Some(SEALED));
@@ -649,8 +656,7 @@ fn bot_with_stored_sealed_reach_under_built_in_enforces_sealed_when_agent_defaul
         crate::sessions::tests_seed_meta("bot-seat", AgentKind::Claude, &proj, false, false, reach);
     meta.teammate = Some("bot-s".into());
     core.insert_test_entry(meta);
-    let err = core.resolve_browser_dispatch("bot-seat").unwrap_err();
-    assert!(err.starts_with("reach_denied:"), "{err}");
+    assert_eq!(core.resolve_browser_dispatch("bot-seat"), Ok(None));
 }
 
 #[test]
@@ -731,9 +737,9 @@ fn core_home_empty_or_relative_is_not_read() {
 }
 
 #[test]
-fn codex_bot_with_unknown_project_server_derives_private_reach_even_with_no_mcp() {
+fn reach_off_codex_bot_with_unknown_project_server_starts_as_on_main() {
     let (home, proj, user) = (scratch("rc-home"), scratch("rc-proj"), scratch("rc-user"));
-    let core = core_on(&home, &user);
+    let core = core_off(&home, &user);
     crate::team::reach::save(&home, "bot-c", SEALED).unwrap();
     fs::create_dir_all(proj.join(".codex")).unwrap();
     fs::write(
@@ -741,11 +747,8 @@ fn codex_bot_with_unknown_project_server_derives_private_reach_even_with_no_mcp(
         "[mcp_servers.jira]\ncommand = \"x\"\n",
     )
     .unwrap();
+    // A template bot starts with no MCP; with reach off its seat is judged as before reach isolation.
     let mut launch = seat(&core, &proj, AgentKind::Codex).with_teammate("bot-c");
     launch.set_test_no_mcp(true);
-    let err = core.derive_start_reach(&launch, None).unwrap_err();
-    assert!(
-        err.contains("caps_escalation_denied") && err.contains("jira"),
-        "{err}"
-    );
+    assert_eq!(core.derive_start_reach(&launch, None), Ok(Some(SEALED)));
 }

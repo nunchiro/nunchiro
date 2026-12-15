@@ -619,7 +619,7 @@ impl Acp {
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
         extra_permission_args: &[String],
-        effective_grants: Option<&crate::api::EffectiveGrants>,
+        mcp_servers: Vec<Value>,
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -675,7 +675,7 @@ impl Acp {
                 read_only,
                 ro_arg,
                 daily_arg,
-                mcp::resolve_for_launch(home, effective_grants),
+                mcp_servers,
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),

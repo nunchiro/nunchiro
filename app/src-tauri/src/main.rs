@@ -24,6 +24,7 @@ use tauri_plugin_notification::NotificationExt;
 mod artifacts;
 mod browser; // v25-19
 mod cli_install; // ticket 262
+mod core_restart;
 mod crash; // a panic or a window crash leaves a report in logs/
 #[cfg(all(debug_assertions, dev))]
 mod dev_load; // ticket 172
@@ -951,6 +952,7 @@ fn command_script(id: &str) -> String {
 #[derive(Debug, PartialEq)]
 enum MenuAct {
     Open,
+    RestartCore,
     QuitAll,
     Quit,
     CloseMain,
@@ -967,6 +969,7 @@ fn menu_act(id: &str) -> Option<MenuAct> {
         "settings" => Some(MenuAct::Settings),
         "waiting" => Some(MenuAct::Waiting),
         "open" => Some(MenuAct::Open),
+        "restart_core" => Some(MenuAct::RestartCore),
         "quit_all" => Some(MenuAct::QuitAll),
         "quit" => Some(MenuAct::Quit),
         "close_window" => Some(MenuAct::CloseMain),
@@ -1527,6 +1530,13 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let (text, on) = waiting_item(0);
     let waiting = MenuItem::with_id(app, "waiting", text, on, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Nunchiro", true, None::<&str>)?;
+    let restart_core = MenuItem::with_id(
+        app,
+        "restart_core",
+        "Restart Background Service",
+        true,
+        None::<&str>,
+    )?;
     let quit_all = MenuItem::with_id(
         app,
         "quit_all",
@@ -1535,7 +1545,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&waiting, &sep, &open, &quit_all])?;
+    let menu = Menu::with_items(app, &[&waiting, &sep, &open, &restart_core, &quit_all])?;
     app.manage(WaitingItem(waiting));
     let mut builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
@@ -1548,53 +1558,9 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The wait before the next restart of a core that keeps failing: doubles from 500 ms up to 10 s (t3code
-/// `DesktopBackendManager`).
-fn restart_delay(failures: u32) -> Duration {
-    Duration::from_millis(500)
-        .saturating_mul(2u32.saturating_pow(failures))
-        .min(Duration::from_secs(10))
-}
-
-/// How long a core must keep answering before its earlier deaths stop counting.
-const CORE_HEALTHY: Duration = Duration::from_secs(30);
-
-/// F24 r2: when the next restart may run. Every attempt backs off, also one whose core came up and then died at once.
-struct Restarts {
-    failures: u32,
-    next: Instant,
-    healthy_since: Option<Instant>,
-}
-
-impl Restarts {
-    fn new(now: Instant) -> Self {
-        Self {
-            failures: 0,
-            next: now,
-            healthy_since: None,
-        }
-    }
-
-    fn due(&self, now: Instant) -> bool {
-        now >= self.next
-    }
-
-    fn attempted(&mut self, now: Instant) {
-        self.next = now + restart_delay(self.failures);
-        self.failures = self.failures.saturating_add(1);
-    }
-
-    fn answered(&mut self, now: Instant) {
-        let since = *self.healthy_since.get_or_insert(now);
-        if now.duration_since(since) >= CORE_HEALTHY {
-            self.failures = 0;
-        }
-    }
-
-    fn missed(&mut self) {
-        self.healthy_since = None;
-    }
-}
+use core_restart::Restarts;
+#[cfg(test)]
+use core_restart::{CORE_HEALTHY, restart_delay};
 
 /// F24 r2: its own thread, because a swap can take 40 s and the tray and the core watch must not wait for it.
 fn retry_kept_core() {
@@ -1741,6 +1707,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         Some(MenuAct::Open) => {
             let _ = open_window(app);
         }
+        Some(MenuAct::RestartCore) => core_restart::restart_core(app),
         Some(MenuAct::QuitAll) => ask_quit(app),
         Some(MenuAct::Quit) => quit_key(app),
         Some(MenuAct::CloseMain) => close_main(app),

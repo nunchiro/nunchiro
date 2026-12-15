@@ -38,12 +38,14 @@ fn requests_over_the_bound_are_refused_not_queued() {
     assert_eq!(h.queued.load(Ordering::SeqCst), counted);
 
     let h = test_tab_pair();
-    let text = |n: usize| Request::SendText {
-        id: "s".into(),
-        text: "x".repeat(n),
-        seen: vec![],
-        composer: false,
-        unheard: false,
+    let text = |n: usize| {
+        Request::Chat(crate::api::ChatReq::SendText {
+            id: "s".into(),
+            text: "x".repeat(n),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        })
     };
     for frame in 0..3 {
         assert!(h.tab.call(frame, "m".into(), text(1 << 20)).is_ok());
@@ -80,12 +82,14 @@ fn remote_chat_requests_respect_inbox_count_and_byte_bounds() {
     );
 
     let h = test_tab_pair();
-    let big = || Request::SendText {
-        id: "s".into(),
-        text: "x".repeat(1 << 20),
-        seen: vec![],
-        composer: false,
-        unheard: false,
+    let big = || {
+        Request::Chat(crate::api::ChatReq::SendText {
+            id: "s".into(),
+            text: "x".repeat(1 << 20),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        })
     };
     for frame in 0..3 {
         assert!(h.tab.call(frame, "m".into(), big()).is_ok());
@@ -111,26 +115,26 @@ fn weight_enforces_inbox_bytes_on_files_diff_handoff_and_set_mode() {
         ),
         (
             "DiffFile",
-            Request::DiffFile {
+            Request::Chat(crate::api::ChatReq::DiffFile {
                 session: "s1".into(),
                 path: "p".repeat(1 << 20),
                 scope: Default::default(),
-            },
+            }),
         ),
         (
             "HandoffPreview",
-            Request::HandoffPreview {
+            Request::Chat(crate::api::ChatReq::HandoffPreview {
                 id: "s1".into(),
                 through: Some("t".repeat(1 << 20)),
                 last_five: false,
-            },
+            }),
         ),
         (
             "SetMode",
-            Request::SetMode {
+            Request::Permission(crate::api::PermissionReq::SetMode {
                 id: "s1".into(),
                 mode: "m".repeat(1 << 20),
-            },
+            }),
         ),
     ];
     for (name, req) in cases {

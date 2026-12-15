@@ -44,7 +44,10 @@ fn parse_target(raw: &str) -> Result<MetaTarget, String> {
 
 fn list(home: &Path, json_out: bool) -> Result<(), String> {
     super::ensure_core(home)?;
-    let reply = super::call_local(home, Request::MachineList)?;
+    let reply = super::call_local(
+        home,
+        Request::Machine(nunchiro_core::api::MachineReq::MachineList),
+    )?;
     if json_out {
         println!(
             "{}",
@@ -127,11 +130,17 @@ fn show(home: &Path, args: &[&str]) -> Result<(), String> {
         health,
         fleet,
         ..
-    } = super::call_local(home, Request::MachineList)?
+    } = super::call_local(
+        home,
+        Request::Machine(nunchiro_core::api::MachineReq::MachineList),
+    )?
     else {
         return Err("unexpected machines reply".into());
     };
-    let links = match super::call_local(home, Request::Links)? {
+    let links = match super::call_local(
+        home,
+        Request::Machine(nunchiro_core::api::MachineReq::Links),
+    )? {
         Reply::Links { links, .. } => links,
         _ => vec![],
     };
@@ -275,7 +284,10 @@ fn set_cmd(home: &Path, args: &[&str], propose: bool) -> Result<(), String> {
     } else {
         Action::Set { target, patch }
     };
-    let reply = super::call_local(home, Request::MachinePolicy { action })?;
+    let reply = super::call_local(
+        home,
+        Request::Machine(nunchiro_core::api::MachineReq::MachinePolicy { action }),
+    )?;
     if let Reply::Waiting { item } = reply {
         println!("proposed (waiting for owner approval: {item})");
     } else {
@@ -342,9 +354,9 @@ fn when_cmd(home: &Path, args: &[&str]) -> Result<(), String> {
     super::ensure_core(home)?;
     super::call_local(
         home,
-        Request::MachinePolicy {
+        Request::Machine(nunchiro_core::api::MachineReq::MachinePolicy {
             action: Action::When { target, action },
-        },
+        }),
     )?;
     println!("updated");
     Ok(())
@@ -390,7 +402,7 @@ fn link_cmd(home: &Path, args: &[&str]) -> Result<(), String> {
     // Interim rule: CLI link has no check block, so preview_folders is empty (never auto-maps).
     super::call_local(
         home,
-        Request::MachinePolicy {
+        Request::Machine(nunchiro_core::api::MachineReq::MachinePolicy {
             action: Action::Link {
                 from,
                 to: to.to_string(),
@@ -401,7 +413,7 @@ fn link_cmd(home: &Path, args: &[&str]) -> Result<(), String> {
                 transport,
                 preview_folders: Default::default(),
             },
-        },
+        }),
     )?;
     println!("linked {to} ({})", access.as_cli_str());
     Ok(())
@@ -420,12 +432,12 @@ fn unlink_cmd(home: &Path, args: &[&str]) -> Result<(), String> {
     super::ensure_core(home)?;
     super::call_local(
         home,
-        Request::MachinePolicy {
+        Request::Machine(nunchiro_core::api::MachineReq::MachinePolicy {
             action: Action::Unlink {
                 from,
                 to: to.to_string(),
             },
-        },
+        }),
     )?;
     println!("unlinked {to}");
     Ok(())

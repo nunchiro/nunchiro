@@ -29,7 +29,7 @@ impl Core {
         self.task = Some(thread::spawn(move || server::serve_recording(&path)));
         let until = Instant::now() + Duration::from_secs(30);
         while !self.home.join("window.json").exists()
-            || server::call(&self.home, Request::Snapshot).is_err()
+            || server::call(&self.home, Request::Session(SessionReq::Snapshot)).is_err()
         {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(10));
@@ -46,7 +46,9 @@ impl Core {
     }
     /// `nunchiro snapshot --json`'s `board_decisions`, as JSON.
     fn decisions(&self) -> Vec<Value> {
-        let reply = serde_json::to_value(self.call(Request::Snapshot).unwrap()).unwrap();
+        let reply =
+            serde_json::to_value(self.call(Request::Session(SessionReq::Snapshot)).unwrap())
+                .unwrap();
         reply["board_decisions"]
             .as_array()
             .cloned()
@@ -331,7 +333,7 @@ fn board_queue_resolve_refuses_a_session_token() {
     core.cards("roadmap", json!([flagged("a", 1, "Owner only?")]));
     core.within_1s("raised", |d| d.len() == 1);
     let Reply::Started { session, .. } = core
-        .call(Request::Start {
+        .call(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -350,7 +352,7 @@ fn board_queue_resolve_refuses_a_session_token() {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -358,10 +360,10 @@ fn board_queue_resolve_refuses_a_session_token() {
     let until = Instant::now() + Duration::from_secs(5);
     let token = loop {
         let Reply::Output { data, .. } = core
-            .call(Request::Read {
+            .call(Request::Session(SessionReq::Read {
                 id: session.id.clone(),
                 after: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!()
@@ -398,7 +400,8 @@ fn board_queue_resolve_refuses_a_session_token() {
     assert!(as_session(json!({"op": "snapshot"}))["Ok"]["board_decisions"].is_null());
     assert_eq!(core.decisions().len(), 1);
     assert_eq!(resolved(&core.home), Value::Null);
-    core.call(Request::Close { id: session.id }).unwrap();
+    core.call(Request::Session(SessionReq::Close { id: session.id }))
+        .unwrap();
 }
 
 #[test]

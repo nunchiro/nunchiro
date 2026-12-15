@@ -71,13 +71,13 @@ fn a_childs_raw_shift_tab_is_refused() {
 fn shift_tab_escape_via_send_text_and_read_only_agent_keys_are_refused() {
     let mut f = footer_session("caps-send-text-st", "\u{23f8} manual mode");
     let send = |core: &mut Sessions, id: &str, text: &str| {
-        core.handle(Request::SendText {
+        core.handle(Request::Chat(crate::api::ChatReq::SendText {
             id: id.into(),
             text: text.into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        })
+        }))
     };
     let seqs = [
         "\x1b[Z",
@@ -133,13 +133,13 @@ fn destination_enforces_persisted_machine_access_ceiling_in_set_mode_and_shift_t
 
     let mut f = footer_session("caps-dest-machine", "\u{23f8} manual mode");
     let send = |core: &mut Sessions, id: &str, text: &str| {
-        core.handle(Request::SendText {
+        core.handle(Request::Chat(crate::api::ChatReq::SendText {
             id: id.into(),
             text: text.into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        })
+        }))
     };
 
     // Destination's own Allow Full access is ON by default; a MachineAccess::AutoAcceptEdits ceiling still caps it!

@@ -86,20 +86,20 @@ pub(crate) fn check_answer(
 
 pub(crate) fn request_target(request: &Request) -> Option<&str> {
     match request {
-        Request::AgentSend { id, .. }
-        | Request::AgentPrompt { id, .. }
-        | Request::SteerNow { id, .. }
-        | Request::AgentKeys { id, .. }
-        | Request::AgentRead { id, .. }
-        | Request::AgentGet { id }
-        | Request::AgentFailover { id, .. }
-        | Request::CancelSend { id, .. }
-        | Request::Read { id, .. }
-        | Request::SendText { id, .. }
-        | Request::SendKeys { id, .. }
-        | Request::Close { id }
-        | Request::Label { id, .. }
-        | Request::Resize { id, .. } => Some(id),
+        Request::Session(SessionReq::AgentSend { id, .. })
+        | Request::Session(SessionReq::AgentPrompt { id, .. })
+        | Request::Chat(ChatReq::SteerNow { id, .. })
+        | Request::Session(SessionReq::AgentKeys { id, .. })
+        | Request::Session(SessionReq::AgentRead { id, .. })
+        | Request::Session(SessionReq::AgentGet { id })
+        | Request::Session(SessionReq::AgentFailover { id, .. })
+        | Request::Chat(ChatReq::CancelSend { id, .. })
+        | Request::Session(SessionReq::Read { id, .. })
+        | Request::Chat(ChatReq::SendText { id, .. })
+        | Request::Chat(ChatReq::SendKeys { id, .. })
+        | Request::Session(SessionReq::Close { id })
+        | Request::Session(SessionReq::Label { id, .. })
+        | Request::Session(SessionReq::Resize { id, .. }) => Some(id),
         _ => None,
     }
 }

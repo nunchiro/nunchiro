@@ -17,7 +17,7 @@ fn an_in_process_core_records_open() {
     let task = thread::spawn(move || server::serve_recording(&path));
     let until = Instant::now() + Duration::from_secs(30);
     while !matches!(
-        server::call(&home, Request::Snapshot),
+        server::call(&home, Request::Session(SessionReq::Snapshot)),
         Ok(Reply::Snapshot { .. })
     ) {
         assert!(Instant::now() < until, "core did not become ready");

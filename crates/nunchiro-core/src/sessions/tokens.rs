@@ -54,11 +54,13 @@ impl Sessions {
         let canonical = |p: &Path| fs::canonicalize(p).ok();
         let inside = match request {
             // filtered by `token_reaches`, and `server`'s events filter
-            Request::List
-            | Request::Snapshot
-            | Request::AgentList { .. }
-            | Request::Events { .. } => true,
-            Request::Start { session, .. } => canonical(&session.project).as_ref() == Some(project),
+            Request::Session(crate::api::SessionReq::List)
+            | Request::Session(crate::api::SessionReq::Snapshot)
+            | Request::Session(crate::api::SessionReq::AgentList { .. })
+            | Request::Session(crate::api::SessionReq::Events { .. }) => true,
+            Request::Session(crate::api::SessionReq::Start { session, .. }) => {
+                canonical(&session.project).as_ref() == Some(project)
+            }
             Request::Worktree { project: p, .. } => {
                 p.as_deref().and_then(canonical).as_ref() == Some(project)
             }
@@ -98,7 +100,7 @@ impl Sessions {
         match request {
             // Round 3: only Claude takes settings that keep it out of the Nunchiro folder (`keep_out`); Codex has no
             // read deny for one folder, and a shell is a command line.
-            Request::Start { session, .. } if session.kind != AgentKind::Claude => Err(
+            Request::Session(crate::api::SessionReq::Start { session, .. }) if session.kind != AgentKind::Claude => Err(
                 "operation not granted: a token starts only Claude sessions (Codex and shells cannot be kept out of the Nunchiro folder)"
                     .into(),
             ),
@@ -106,14 +108,14 @@ impl Sessions {
             Request::Worktree { operation, .. } if operation == "open" => {
                 Err("operation not granted: a token starts no shell (worktree open)".into())
             }
-            Request::Start { session, .. } if !session.args.is_empty() => {
+            Request::Session(crate::api::SessionReq::Start { session, .. }) if !session.args.is_empty() => {
                 Err("operation not granted: a token starts agents without launch arguments".into())
             }
             // Round 4 (security SHOULD 4): a folder inside the Nunchiro folder is all denied to the agent, and one
             // that holds it would hold the session's own settings file.
-            Request::Start {
+            Request::Session(crate::api::SessionReq::Start {
                 session, folder, ..
-            } => {
+            }) => {
                 self.check_outside_home(&session.project)?;
                 if let Some(folder) = folder {
                     self.check_outside_home(folder)?;
@@ -170,9 +172,9 @@ impl Sessions {
                     Err("operation not granted: a token changes only the worktrees it created".into())
                 }
             }
-            Request::AgentSend { id, text }
-            | Request::AgentPrompt { id, text }
-            | Request::SendText { id, text, .. } => {
+            Request::Session(crate::api::SessionReq::AgentSend { id, text })
+            | Request::Session(crate::api::SessionReq::AgentPrompt { id, text })
+            | Request::Chat(crate::api::ChatReq::SendText { id, text, .. }) => {
                 let entry = self.entries.get(id).ok_or("session not found")?;
                 let target = &entry.meta;
                 // Ticket 286: an agent that quit leaves a shell on its screen, so an ended agent counts as a shell.

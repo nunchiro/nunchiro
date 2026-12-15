@@ -26,7 +26,7 @@ impl Core {
         };
         let start = Instant::now();
         while !matches!(
-            server::call(&core.home, Request::Snapshot),
+            server::call(&core.home, Request::Session(SessionReq::Snapshot)),
             Ok(Reply::Snapshot { .. })
         ) {
             if core.task.as_ref().unwrap().is_finished() {
@@ -98,7 +98,7 @@ fn widgets_owner_runs_and_session_token_is_refused() {
     let project = core.home.join("proj");
     fs::create_dir_all(&project).unwrap();
     let Reply::Started { session, .. } = core
-        .owner(Request::Start {
+        .owner(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -117,7 +117,7 @@ fn widgets_owner_runs_and_session_token_is_refused() {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap()
     else {
         panic!("not started")

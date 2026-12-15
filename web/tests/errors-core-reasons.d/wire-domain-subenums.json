@@ -1,0 +1,5 @@
+{
+  "unexpected machine job request `{}`": "guard: internal dispatch guard in http::machine_job; only machine job requests are routed there and no window request can trip it",
+  "version mismatch: remote nunchiro {}": "cli: SSH relay stdin envelope parser (`parse_relay_envelope`) invoked only by `nunchiro machine relay` over SSH, never returned to the window",
+  "unexpected chat request `{}` in knock handler": "guard: internal dispatch guard in sessions::send::knock; those chat variants are handled before knock and no window request can trip it"
+}

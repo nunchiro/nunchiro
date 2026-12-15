@@ -19,10 +19,10 @@ fn seat(name: &str, kind: AgentKind, rows: &[String]) -> Flood {
 }
 /// The owner's prompt, queued: its send id.
 fn owner_prompt(f: &mut Flood, text: &str) -> String {
-    let prompt = Request::AgentPrompt {
+    let prompt = Request::Session(crate::api::SessionReq::AgentPrompt {
         id: f.id.clone(),
         text: text.into(),
-    };
+    });
     match f.core.handle(prompt) {
         Ok(Reply::Delivery { send }) => send.id,
         other => panic!("not taken: {other:?}"),

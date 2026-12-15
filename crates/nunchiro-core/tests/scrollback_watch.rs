@@ -22,7 +22,7 @@ fn a_stopped_session_watch_replays_saved_scrollback_after_restart() {
     let mut first = serve(&home);
     let Reply::Started { session, .. } = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -41,14 +41,14 @@ fn a_stopped_session_watch_replays_saved_scrollback_after_restart() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
     };
     let until = Instant::now() + Duration::from_secs(5);
     while !matches!(
-        call(&home, Request::Read { id: session.id.clone(), after: 0 }),
+        call(&home, Request::Session(SessionReq::Read { id: session.id.clone(), after: 0 })),
         Ok(Reply::Output { ref data, .. }) if String::from_utf8_lossy(data).contains("MARK-1")
     ) {
         assert!(Instant::now() < until, "no MARK-1");

@@ -85,10 +85,10 @@ fn a_marked_seat_marks_who_hears_it() {
     // Not marked: its words mark nobody.
     let _ = core.handle_agent(
         &seat,
-        Request::AgentSend {
+        Request::Session(crate::api::SessionReq::AgentSend {
             id: other.id.clone(),
             text: "hi".into(),
-        },
+        }),
     );
     assert_eq!(
         crate::team::outside(&home, std::slice::from_ref(&other.id)),
@@ -97,10 +97,10 @@ fn a_marked_seat_marks_who_hears_it() {
     crate::team::mark_outside(&home, &seat.id, Source::Web).unwrap();
     let _ = core.handle_agent(
         &seat,
-        Request::AgentSend {
+        Request::Session(crate::api::SessionReq::AgentSend {
             id: other.id.clone(),
             text: "the page says hi".into(),
-        },
+        }),
     );
     assert_eq!(
         crate::team::outside(&home, std::slice::from_ref(&other.id)),
@@ -215,9 +215,9 @@ fn a_marked_seat_cannot_forget_and_reading_a_marked_seat_marks_the_reader() {
     // Reading a marked seat's row or screen marks the reader.
     let _ = core.handle_agent(
         &worker,
-        Request::AgentGet {
+        Request::Session(crate::api::SessionReq::AgentGet {
             id: seat.id.clone(),
-        },
+        }),
     );
     assert_eq!(marked(&worker.id), Some(Source::Mail));
     assert_eq!(marked(&other.id), None);
@@ -231,7 +231,10 @@ fn a_resume_of_a_resume_keeps_the_mark_and_a_journaled_read_marks_at_start() {
     crate::team::mark_outside(&home, &worker.id, Source::Web).unwrap();
     let mut id = worker.id.clone();
     for _ in 0..2 {
-        core.handle(Request::Close { id: id.clone() }).unwrap();
+        core.handle(Request::Session(crate::api::SessionReq::Close {
+            id: id.clone(),
+        }))
+        .unwrap();
         let conversation = store::new_id().unwrap();
         core.entries.get_mut(&id).unwrap().meta.agent_session_id = Some(conversation.clone());
         let mut launch = core
@@ -434,21 +437,21 @@ fn an_answer_from_a_marked_seat_and_a_read_of_its_transcript_pass_the_mark() {
         .unwrap();
     core.pass_outside(
         &worker.id,
-        &Request::Answer {
+        &Request::Approval(crate::api::ApprovalReq::Answer {
             item,
             answer: crate::queue::Answer::AllowOnce,
             confirmed: false,
-        },
+        }),
     );
     let marked = |id: &str| crate::team::outside(&home, &[id.to_string()]);
     assert_eq!(marked(&sub.id), Some(Source::Mail));
     // Its lead reads its transcript (the read the core serves off its lock): the lead is marked.
     assert_eq!(marked(&lead.id), None);
-    let read = Request::AgentRead {
+    let read = Request::Session(crate::api::SessionReq::AgentRead {
         id: worker.id.clone(),
         source: "transcript".into(),
         lines: 10,
-    };
+    });
     let checked = core.check_reader(&lead, &read);
     assert!(checked.is_ok(), "{checked:?}");
     assert_eq!(marked(&lead.id), Some(Source::Mail));
@@ -539,11 +542,11 @@ fn a_seat_with_a_step_card_waits_for_the_owner() {
         !core.seat_facts(&other.id).waits,
         "another seat's card is not its"
     );
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: id,
         answer: crate::queue::Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert!(
         !core.seat_facts(&seat.id).waits,

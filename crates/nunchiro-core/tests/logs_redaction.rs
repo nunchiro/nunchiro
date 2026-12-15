@@ -32,7 +32,7 @@ fn wait_for(what: &str, ready: impl FnMut() -> bool) {
 fn start_shell(home: &Path, script: &str) -> String {
     let Reply::Started { session, .. } = server::call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -47,7 +47,7 @@ fn start_shell(home: &Path, script: &str) -> String {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!("no session")
@@ -88,7 +88,7 @@ fn logs_fixture_child() {
     wait_for("core", || {
         home.join("window.json").exists()
             && matches!(
-                server::call(&home, Request::Snapshot),
+                server::call(&home, Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             )
     });
@@ -151,7 +151,7 @@ fn logs_fixture_child() {
         // An oversized one is cut like any line.
         let big = format!("big {} {live_b}", "p ".repeat(20_000));
         assert!(thread::spawn(move || panic!("{big}")).join().is_err());
-        server::call(&home, Request::Close { id }).unwrap();
+        server::call(&home, Request::Session(SessionReq::Close { id })).unwrap();
     }
     if mode == "rotate" {
         eprintln!("after rotation");
@@ -383,7 +383,7 @@ fn session_log_deleted_with_session() {
     wait_for("core", || {
         home.join("window.json").exists()
             && matches!(
-                server::call(&home, Request::Snapshot),
+                server::call(&home, Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             )
     });
@@ -394,7 +394,7 @@ fn session_log_deleted_with_session() {
         .write(b"held output\n")
         .unwrap();
     assert!(path.exists());
-    server::call(&home, Request::Close { id }).unwrap();
+    server::call(&home, Request::Session(SessionReq::Close { id })).unwrap();
     assert!(!path.exists(), "the session log outlived its session");
     server::call(&home, Request::Stop).unwrap();
     assert!(core.wait().unwrap().success());
@@ -428,7 +428,7 @@ fn closed_probe_leaves_no_log_line() {
     let mut core = child(&home, "serve");
     wait_for("core", || {
         matches!(
-            server::call(&home, Request::Snapshot),
+            server::call(&home, Request::Session(SessionReq::Snapshot)),
             Ok(Reply::Snapshot { .. })
         )
     });
@@ -437,7 +437,7 @@ fn closed_probe_leaves_no_log_line() {
     }
     // A request after the probes is served after their connection threads started; poll until they ran.
     thread::sleep(Duration::from_millis(500));
-    server::call(&home, Request::Snapshot).unwrap();
+    server::call(&home, Request::Session(SessionReq::Snapshot)).unwrap();
     let log = fs::read_to_string(home.join("logs/core.log")).unwrap();
     assert!(!log.contains("socket request failed"), "{log}");
     server::call(&home, Request::Stop).unwrap();

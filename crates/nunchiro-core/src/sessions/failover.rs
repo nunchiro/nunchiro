@@ -94,7 +94,7 @@ pub(crate) fn dispatch(
     request: Request,
 ) -> Response {
     match request {
-        Request::AgentFailover { id, account, model } => {
+        Request::Session(crate::api::SessionReq::AgentFailover { id, account, model }) => {
             serve(registry, caller, &id, account, model)
         }
         other => super::switch_hooks::switch_model(registry, other),
@@ -163,13 +163,13 @@ fn run(
             let check_id = id.clone();
             super::switch_hooks::switch_model_checked(
                 registry,
-                Request::SwitchModel {
+                Request::Session(crate::api::SessionReq::SwitchModel {
                     id,
                     model: Some(model),
                     effort: None,
                     fast: None,
                     ultracode: None,
-                },
+                }),
                 |sessions| recheck_model_only(sessions, &auth, &check_id),
             )
         }

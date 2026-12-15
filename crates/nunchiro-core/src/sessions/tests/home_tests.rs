@@ -27,10 +27,12 @@ fn seat(name: &str, first: &str) -> Flood {
     f
 }
 fn prompt(f: &mut Flood, text: &str) -> crate::delivery::Send {
-    match f.core.handle(Request::AgentPrompt {
-        id: f.id.clone(),
-        text: text.into(),
-    }) {
+    match f
+        .core
+        .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
+            id: f.id.clone(),
+            text: text.into(),
+        })) {
         Ok(Reply::Delivery { send }) => send,
         other => panic!("{other:?}"),
     }
@@ -46,7 +48,12 @@ fn aside(f: &Flood) -> PathBuf {
     f.home.join("aside").join(format!("{}.json", f.id))
 }
 fn draft_home(f: &mut Flood) -> Option<crate::api::DraftHome> {
-    let Ok(Reply::Agent { session }) = f.core.handle(Request::AgentGet { id: f.id.clone() }) else {
+    let Ok(Reply::Agent { session }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentGet {
+                id: f.id.clone(),
+            }))
+    else {
         panic!("no session")
     };
     session.draft_home
@@ -101,17 +108,17 @@ fn one_line_of_owner_text_comes_home_before_a_prompt_goes() {
     // An answer to an older hand-over changes nothing; the composer's answer to this one removes the side file.
     let at = draft_home(&mut f).unwrap().at;
     f.core
-        .handle(Request::DraftTaken {
+        .handle(Request::Chat(crate::api::ChatReq::DraftTaken {
             id: f.id.clone(),
             at: at - 1,
-        })
+        }))
         .unwrap();
     assert!(aside(&f).exists());
     f.core
-        .handle(Request::DraftTaken {
+        .handle(Request::Chat(crate::api::ChatReq::DraftTaken {
             id: f.id.clone(),
             at,
-        })
+        }))
         .unwrap();
     assert!(!aside(&f).exists());
     assert_eq!(draft_home(&mut f), None);
@@ -138,7 +145,11 @@ fn a_second_row_or_a_collapsed_label_is_never_touched() {
 #[test]
 fn not_while_he_typed_in_the_last_five_seconds() {
     let mut f = seat("home-typing", &boxed(WORDS));
-    f.core.handle(Request::Typing { id: f.id.clone() }).unwrap();
+    f.core
+        .handle(Request::Chat(crate::api::ChatReq::Typing {
+            id: f.id.clone(),
+        }))
+        .unwrap();
     prompt(&mut f, "my prompt");
     passes(&mut f);
     assert_eq!(got(&f), b"", "he typed a moment ago");
@@ -153,10 +164,10 @@ fn not_while_type_in_terminal_is_on() {
     let mut f = seat("home-direct", &boxed(WORDS));
     let direct = |f: &mut Flood, on: bool| {
         f.core
-            .handle(Request::Direct {
+            .handle(Request::Chat(crate::api::ChatReq::Direct {
                 id: f.id.clone(),
                 on,
-            })
+            }))
             .unwrap()
     };
     direct(&mut f, true);
@@ -217,10 +228,11 @@ fn the_file_survives_a_restart() {
 fn draft_put_back_pastes_into_an_empty_box_only() {
     let mut f = seat("home-back", &boxed(WORDS));
     let back = |f: &mut Flood| {
-        f.core.handle(Request::DraftPutBack {
-            id: f.id.clone(),
-            words: WORDS.into(),
-        })
+        f.core
+            .handle(Request::Chat(crate::api::ChatReq::DraftPutBack {
+                id: f.id.clone(),
+                words: WORDS.into(),
+            }))
     };
     assert!(back(&mut f).is_err(), "the box holds words");
     cleared(&mut f);
@@ -255,11 +267,20 @@ fn take_back_clears_the_paste_and_keeps_the_row() {
     let mut f = pasted_1085("home-take-back", sender, &text, &text);
     let id = f.id.clone();
     let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
-    let Ok(Reply::Agent { session }) = f.core.handle(Request::AgentGet { id: id.clone() }) else {
+    let Ok(Reply::Agent { session }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentGet {
+                id: id.clone(),
+            }))
+    else {
         panic!("no session")
     };
     assert!(session.take_back, "the window may offer it");
-    f.core.handle(Request::TakeBack { id: id.clone() }).unwrap();
+    f.core
+        .handle(Request::Chat(crate::api::ChatReq::TakeBack {
+            id: id.clone(),
+        }))
+        .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&got(&f)),
         String::from_utf8_lossy(&[paste_1085(&text), b"\x15\x15\x15".to_vec()].concat()),
@@ -269,5 +290,9 @@ fn take_back_clears_the_paste_and_keeps_the_row() {
     assert_eq!(send_row(&f, &row.id).status, "queued");
     assert!(f.core.later_rows.contains_key(&row.id), "it waits as Later");
     // Nothing left to take back.
-    assert!(f.core.handle(Request::TakeBack { id }).is_err());
+    assert!(
+        f.core
+            .handle(Request::Chat(crate::api::ChatReq::TakeBack { id }))
+            .is_err()
+    );
 }

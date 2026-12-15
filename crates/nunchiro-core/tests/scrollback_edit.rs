@@ -82,7 +82,7 @@ impl Core {
         let until = Instant::now() + Duration::from_secs(30);
         while !core.home.join("window.json").exists()
             || !matches!(
-                call(&core.home, Request::Snapshot),
+                call(&core.home, Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             )
         {
@@ -116,7 +116,7 @@ impl Core {
     fn shell(&self, project: &Path, script: &str) -> Session {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -131,7 +131,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -141,10 +141,10 @@ impl Core {
     fn read(&self, id: &str) -> Vec<u8> {
         match call(
             &self.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => data,
             other => panic!("{other:?}"),
@@ -158,7 +158,9 @@ impl Core {
         }
     }
     fn session(&self, id: &str) -> Option<Session> {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::List) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&self.home, Request::Session(SessionReq::List))
+        else {
             panic!()
         };
         sessions.into_iter().find(|s| s.id == id)
@@ -522,7 +524,11 @@ fn closing_the_session_removes_its_export_and_a_restart_sweeps_orphans() {
     let exports = core.home.join("exports");
     let dir = |id: &str| exports.join(id);
     assert!(dir(&a.id).join("scrollback.txt").exists());
-    call(&core.home, Request::Close { id: a.id.clone() }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: a.id.clone() }),
+    )
+    .unwrap();
     assert!(!dir(&a.id).exists(), "the closed session's export stayed");
     assert!(dir(&b.id).join("scrollback.txt").exists());
     // A folder left by a session that no longer has an open row (a crash before close) goes at the next start; an
@@ -560,7 +566,11 @@ fn a_symlinked_or_shared_export_folder_is_not_followed_on_delete() {
     fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(open.join("scrollback.txt"), "keep").unwrap();
     for s in [&a, &b] {
-        call(&core.home, Request::Close { id: s.id.clone() }).unwrap();
+        call(
+            &core.home,
+            Request::Session(SessionReq::Close { id: s.id.clone() }),
+        )
+        .unwrap();
     }
     core.restart();
     assert_eq!(
@@ -582,7 +592,11 @@ fn a_symlinked_or_shared_export_folder_is_not_followed_on_delete() {
     fs::set_permissions(&victim, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(victim.join("scrollback.txt"), "keep").unwrap();
     std::os::unix::fs::symlink(&elsewhere, core.home.join("exports")).unwrap();
-    call(&core.home, Request::Close { id: src.id.clone() }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: src.id.clone() }),
+    )
+    .unwrap();
     core.restart();
     assert_eq!(
         fs::read_to_string(victim.join("scrollback.txt")).unwrap(),

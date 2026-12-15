@@ -393,7 +393,7 @@ fn read_only_link_refuses_every_non_read_request() {
         ops_seen.insert(op.to_string());
         if op == "forwarded" {
             // Test BOTH a forwarded read (allowed) and a forwarded mutation (refused).
-            let fwd_read = Request::Forwarded {
+            let fwd_read = Request::Machine(crate::api::MachineReq::Forwarded {
                 caller: machines::Caller {
                     id: "c1".into(),
                     project: PathBuf::from("/p"),
@@ -401,12 +401,12 @@ fn read_only_link_refuses_every_non_read_request() {
                     after_reading: None,
                     access: None,
                 },
-                request: Box::new(Request::List),
-            };
+                request: Box::new(Request::Session(crate::api::SessionReq::List)),
+            });
             assert!(read_only::is_read(&fwd_read));
             assert!(read_only::check_read_only_send(h.path(), "vps", &fwd_read).is_ok());
 
-            let fwd_mut = Request::Forwarded {
+            let fwd_mut = Request::Machine(crate::api::MachineReq::Forwarded {
                 caller: machines::Caller {
                     id: "c1".into(),
                     project: PathBuf::from("/p"),
@@ -414,8 +414,10 @@ fn read_only_link_refuses_every_non_read_request() {
                     after_reading: None,
                     access: None,
                 },
-                request: Box::new(Request::Close { id: "s1".into() }),
-            };
+                request: Box::new(Request::Session(crate::api::SessionReq::Close {
+                    id: "s1".into(),
+                })),
+            });
             assert!(!read_only::is_read(&fwd_mut));
             let err = read_only::check_read_only_send(h.path(), "vps", &fwd_mut).unwrap_err();
             assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ReadOnlyLink));
@@ -452,17 +454,17 @@ fn read_only_link_refuses_every_non_read_request() {
 
     // Fable S8 + Carbon S5: project/data file reads and diff reads MUST be refused on ReadOnly links!
     for file_req in [
-        Request::DiffList {
+        Request::Chat(crate::api::ChatReq::DiffList {
             session: "s1".into(),
             scope: Default::default(),
             git: false,
             fresh: false,
-        },
-        Request::DiffFile {
+        }),
+        Request::Chat(crate::api::ChatReq::DiffFile {
             session: "s1".into(),
             path: "a.rs".into(),
             scope: Default::default(),
-        },
+        }),
         Request::FilesList {
             root: "data".into(),
             path: String::new(),
@@ -495,18 +497,18 @@ fn read_only_link_refuses_every_non_read_request() {
     .unwrap();
     let non_reads: Vec<Request> = vec![
         start_req.clone(),
-        Request::StartAnyway {
+        Request::Session(crate::api::SessionReq::StartAnyway {
             start: Box::new(start_req.clone()),
-        },
-        Request::MachineStart {
+        }),
+        Request::Machine(crate::api::MachineReq::MachineStart {
             access: MachineAccess::ApprovalRequired,
             start: Box::new(start_req.clone()),
-        },
-        Request::Admit {
+        }),
+        Request::Machine(crate::api::MachineReq::Admit {
             cap: Some(2),
             start: Box::new(start_req.clone()),
-        },
-        Request::Forwarded {
+        }),
+        Request::Machine(crate::api::MachineReq::Forwarded {
             caller: machines::Caller {
                 id: "c1".into(),
                 project: PathBuf::from("/p"),
@@ -515,91 +517,91 @@ fn read_only_link_refuses_every_non_read_request() {
                 access: None,
             },
             request: Box::new(start_req.clone()),
-        },
-        Request::AgentPrompt {
+        }),
+        Request::Session(crate::api::SessionReq::AgentPrompt {
             id: "s1".into(),
             text: "hi".into(),
-        },
-        Request::AgentSend {
+        }),
+        Request::Session(crate::api::SessionReq::AgentSend {
             id: "s1".into(),
             text: "hi".into(),
-        },
-        Request::SteerNow {
+        }),
+        Request::Chat(crate::api::ChatReq::SteerNow {
             id: "s1".into(),
             text: "now".into(),
             seen: vec![],
-        },
-        Request::SendText {
+        }),
+        Request::Chat(crate::api::ChatReq::SendText {
             id: "s1".into(),
             text: "hi".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
-        Request::SendKeys {
+        }),
+        Request::Chat(crate::api::ChatReq::SendKeys {
             id: "s1".into(),
             keys: vec!["Enter".into()],
             seen: vec![],
             composer: false,
-        },
-        Request::AgentKeys {
+        }),
+        Request::Session(crate::api::SessionReq::AgentKeys {
             id: "s1".into(),
             keys: vec!["Enter".into()],
-        },
-        Request::Close { id: "s1".into() },
-        Request::Resize {
+        }),
+        Request::Session(crate::api::SessionReq::Close { id: "s1".into() }),
+        Request::Session(crate::api::SessionReq::Resize {
             id: "s1".into(),
             cols: 80,
             rows: 24,
-        },
-        Request::Label {
+        }),
+        Request::Session(crate::api::SessionReq::Label {
             id: "s1".into(),
             label: "x".into(),
-        },
-        Request::SwitchModel {
+        }),
+        Request::Session(crate::api::SessionReq::SwitchModel {
             id: "s1".into(),
             model: Some("sonnet".into()),
             effort: None,
             fast: None,
             ultracode: None,
-        },
-        Request::SetMode {
+        }),
+        Request::Permission(crate::api::PermissionReq::SetMode {
             id: "s1".into(),
             mode: "auto".into(),
-        },
-        Request::SessionContext {
+        }),
+        Request::Chat(crate::api::ChatReq::SessionContext {
             id: "s1".into(),
             refresh: true,
-        },
-        Request::HandoffPreview {
+        }),
+        Request::Chat(crate::api::ChatReq::HandoffPreview {
             id: "s1".into(),
             through: None,
             last_five: true,
-        },
-        Request::Answer {
+        }),
+        Request::Approval(crate::api::ApprovalReq::Answer {
             item: "i1".into(),
             answer: crate::queue::Answer::AllowOnce,
             confirmed: true,
-        },
-        Request::WindowAnswer {
+        }),
+        Request::Approval(crate::api::ApprovalReq::WindowAnswer {
             item: "i1".into(),
             answer: crate::queue::Answer::AllowOnce,
             confirmed: true,
-        },
+        }),
         Request::FileWrite {
             root: "s1".into(),
             path: "a.rs".into(),
             text: "x".into(),
             hash: "h".into(),
         },
-        Request::RemoteService { restart: false },
-        Request::RemoteService { restart: true },
-        Request::MachineSettings {
+        Request::Machine(crate::api::MachineReq::RemoteService { restart: false }),
+        Request::Machine(crate::api::MachineReq::RemoteService { restart: true }),
+        Request::Machine(crate::api::MachineReq::MachineSettings {
             machine: String::new(),
             inner: Box::new(Request::QuitSettings {
                 patch: Default::default(),
             }),
-        },
+        }),
         Request::Stop,
         Request::Exit,
     ];
@@ -624,16 +626,16 @@ fn read_only_link_refuses_every_non_read_request() {
 
     for req in [
         start_req.clone(),
-        Request::AgentPrompt {
+        Request::Session(crate::api::SessionReq::AgentPrompt {
             id: "s1".into(),
             text: "hi".into(),
-        },
-        Request::SteerNow {
+        }),
+        Request::Chat(crate::api::ChatReq::SteerNow {
             id: "s1".into(),
             text: "now".into(),
             seen: vec![],
-        },
-        Request::Close { id: "s1".into() },
+        }),
+        Request::Session(crate::api::SessionReq::Close { id: "s1".into() }),
     ] {
         let d_err = machines::dispatch(
             &sessions,
@@ -695,13 +697,13 @@ fn read_only_link_refuses_every_non_read_request() {
         true,
         "",
         "vps".into(),
-        Request::SendText {
+        Request::Chat(crate::api::ChatReq::SendText {
             id: "s1".into(),
             text: "hello".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
+        }),
         &stopping,
     )
     .unwrap_err();
@@ -820,11 +822,11 @@ fn updating_access_blocks_start_and_steer() {
         true,
         "",
         "studio".into(),
-        Request::SteerNow {
+        Request::Chat(crate::api::ChatReq::SteerNow {
             id: "s1".into(),
             text: "pivot".into(),
             seen: vec![],
-        },
+        }),
         &stopping,
     )
     .unwrap_err();
@@ -867,9 +869,12 @@ fn c2_case_insensitive_and_host_alias_read_only_and_trust_pin_protection() {
 
     // check_read_only_send refuses dialing mixed-case alias OR ro.host directly!
     for target in ["vps", "VPS", "vps.local", "VPS.local"] {
-        let err =
-            read_only::check_read_only_send(h.path(), target, &Request::Close { id: "s1".into() })
-                .unwrap_err();
+        let err = read_only::check_read_only_send(
+            h.path(),
+            target,
+            &Request::Session(crate::api::SessionReq::Close { id: "s1".into() }),
+        )
+        .unwrap_err();
         assert_eq!(
             RefusalCode::parse(&err),
             Some(RefusalCode::ReadOnlyLink),
@@ -882,24 +887,24 @@ fn c2_case_insensitive_and_host_alias_read_only_and_trust_pin_protection() {
     {
         let mut s = sessions.lock().unwrap();
         let err_alias = s
-            .handle(Request::AddMachine {
+            .handle(Request::Machine(crate::api::MachineReq::AddMachine {
                 alias: "VPS".into(),
                 host: "other.local".into(),
                 user: None,
                 port: None,
                 replace: false,
-            })
+            }))
             .unwrap_err();
         assert!(err_alias.contains("read-only"), "{err_alias}");
 
         let err_host = s
-            .handle(Request::AddMachine {
+            .handle(Request::Machine(crate::api::MachineReq::AddMachine {
                 alias: "sneaky".into(),
                 host: "VPS.local".into(),
                 user: None,
                 port: None,
                 replace: false,
-            })
+            }))
             .unwrap_err();
         assert!(err_host.contains("read-only"), "{err_host}");
     }
@@ -1294,13 +1299,13 @@ fn display_name_set_clear_persists_across_reopen_and_rejects_bad_input() {
     let lock = || sessions.lock().map_err(|_| "lock".to_string());
     {
         let mut s = lock().unwrap();
-        s.handle_heard(Request::AddMachine {
+        s.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
             alias: "studio".into(),
             host: "studio.local".into(),
             user: None,
             port: None,
             replace: false,
-        })
+        }))
         .unwrap();
     }
     seed_read_only(h.path(), "robox");

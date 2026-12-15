@@ -89,7 +89,7 @@ impl Core {
     }
     fn ready(&mut self) {
         let until = Instant::now() + Duration::from_secs(30);
-        while call(&self.home, Request::Snapshot).is_err() {
+        while call(&self.home, Request::Session(SessionReq::Snapshot)).is_err() {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(20));
         }
@@ -122,7 +122,7 @@ impl Core {
     ) -> Response {
         call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -137,7 +137,7 @@ impl Core {
                     resume,
                     account: account.map(Into::into),
                 },
-            },
+            }),
         )
     }
     fn started(&self, kind: AgentKind, account: Option<&str>) -> Session {
@@ -147,7 +147,7 @@ impl Core {
         }
     }
     fn sessions(&self) -> Vec<Session> {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => sessions,
             _ => panic!(),
         }
@@ -173,13 +173,13 @@ impl Core {
     fn end(&self, id: &str) {
         call(
             &self.home,
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id: id.into(),
                 text: "\r".into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         )
         .unwrap();
         let until = Instant::now() + Duration::from_secs(15);
@@ -188,13 +188,13 @@ impl Core {
             // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
             let _ = call(
                 &self.home,
-                Request::SendText {
+                Request::Chat(ChatReq::SendText {
                     id: id.into(),
                     text: "exit\r".into(),
                     composer: false,
                     unheard: false,
                     seen: vec![],
-                },
+                }),
             );
             thread::sleep(Duration::from_millis(1500));
         }
@@ -635,7 +635,7 @@ fn account_kept_across_codex_model_switch() {
     fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
     let old = match call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -650,17 +650,17 @@ fn account_kept_across_codex_model_switch() {
                 resume: None,
                 account: Some("work".into()),
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     let screen = |id: &str| match call(
         &core.home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     ) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         other => panic!("{other:?}"),
@@ -678,13 +678,13 @@ fn account_kept_across_codex_model_switch() {
     fs::write(&registry, "version = 1\n").unwrap();
     let refused = call(
         &core.home,
-        Request::SwitchModel {
+        Request::Session(SessionReq::SwitchModel {
             id: old.id.clone(),
             model: Some("gpt-5.6-luna".into()),
             effort: Some("low".into()),
             fast: None,
             ultracode: None,
-        },
+        }),
     );
     assert_eq!(
         refused.unwrap_err(),
@@ -694,13 +694,13 @@ fn account_kept_across_codex_model_switch() {
     fs::write(&registry, kept).unwrap();
     let switched = match call(
         &core.home,
-        Request::SwitchModel {
+        Request::Session(SessionReq::SwitchModel {
             id: old.id.clone(),
             model: Some("gpt-5.6-luna".into()),
             effort: Some("low".into()),
             fast: None,
             ultracode: None,
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
@@ -936,7 +936,7 @@ fn remote_caller_never_inherits_a_local_account() {
     let forward = |account: Option<&str>| {
         call(
             &core.home,
-            Request::Forwarded {
+            Request::Machine(MachineReq::Forwarded {
                 caller: nunchiro_core::machines::Caller {
                     id: parent.id.clone(),
                     project: core.project.clone(),
@@ -944,7 +944,7 @@ fn remote_caller_never_inherits_a_local_account() {
                     after_reading: None,
                     access: None,
                 },
-                request: Box::new(Request::Start {
+                request: Box::new(Request::Session(SessionReq::Start {
                     receipt: None,
                     env: Default::default(),
                     folder: None,
@@ -959,8 +959,8 @@ fn remote_caller_never_inherits_a_local_account() {
                         resume: None,
                         account: account.map(Into::into),
                     },
-                }),
-            },
+                })),
+            }),
         )
     };
     let before = core.sessions();
@@ -1242,7 +1242,7 @@ fn remote_mark_is_per_request() {
     let parent = core.started(AgentKind::Claude, Some("work"));
     let forwarded = call(
         &core.home,
-        Request::Forwarded {
+        Request::Machine(MachineReq::Forwarded {
             caller: nunchiro_core::machines::Caller {
                 id: parent.id.clone(),
                 project: core.project.clone(),
@@ -1250,7 +1250,7 @@ fn remote_mark_is_per_request() {
                 after_reading: None,
                 access: None,
             },
-            request: Box::new(Request::Start {
+            request: Box::new(Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1265,8 +1265,8 @@ fn remote_mark_is_per_request() {
                     resume: None,
                     account: None,
                 },
-            }),
-        },
+            })),
+        }),
     );
     let remote = match forwarded {
         Ok(Reply::Started { session, .. }) => session,

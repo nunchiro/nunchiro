@@ -59,7 +59,10 @@ impl Core {
             .unwrap();
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
-        while !matches!(core.request(Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+        while !matches!(
+            core.request(Request::Session(SessionReq::Snapshot)),
+            Ok(Reply::Snapshot { .. })
+        ) {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
@@ -87,7 +90,7 @@ impl Core {
         effort: Option<&str>,
         args: &[&str],
     ) -> Response {
-        self.request(Request::Start {
+        self.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -102,20 +105,23 @@ impl Core {
                 effort: effort.map(Into::into),
                 resume: None,
             },
-        })
+        }))
     }
     fn session(&self, id: &str) -> Option<Session> {
-        match self.request(Request::Snapshot).unwrap() {
+        match self
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        {
             Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id),
             _ => panic!(),
         }
     }
     fn screen(&self, id: &str) -> String {
-        match self.request(Request::AgentRead {
+        match self.request(Request::Session(SessionReq::AgentRead {
             id: id.into(),
             source: "screen".into(),
             lines: 50,
-        }) {
+        })) {
             Ok(Reply::Text { text }) => text,
             other => panic!("read failed: {other:?}"),
         }
@@ -143,13 +149,13 @@ impl Core {
             .collect()
     }
     fn switch(&self, id: &str, model: Option<&str>, effort: Option<&str>) -> Response {
-        self.request(Request::SwitchModel {
+        self.request(Request::Session(SessionReq::SwitchModel {
             id: id.into(),
             model: model.map(Into::into),
             effort: effort.map(Into::into),
             fast: None,
             ultracode: None,
-        })
+        }))
     }
     fn send_status(&self, id: &str, send: &str) -> String {
         let s = self.session(id).unwrap();
@@ -301,20 +307,20 @@ fn picker_owner_keys_wait_while_the_picker_is_open() {
         panic!()
     };
     // Enter in Claude's picker would save a default model; raw terminal input waits for the switch.
-    let keys = Request::SendKeys {
+    let keys = Request::Chat(ChatReq::SendKeys {
         id: s.id.clone(),
         keys: vec!["enter".into()],
         seen: vec![],
         composer: false,
-    };
+    });
     assert_eq!(core.request(keys).unwrap_err(), "model switch in progress");
-    let text = Request::SendText {
+    let text = Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "x".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    };
+    });
     assert_eq!(core.request(text).unwrap_err(), "model switch in progress");
     assert_eq!(core.settled(&s.id, &send.id), "delivered");
     assert!(!core.reads(&s.id).iter().any(|r| r == "0d" || r == "78"));
@@ -355,13 +361,13 @@ fn picker_refuses_text_in_claude_input_box() {
     let core = Core::new();
     let s = core.start(AgentKind::Claude, None, None, &[]);
     core.prompt(&s.id);
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "half typed".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     core.wait("the typed text", || {
         core.screen(&s.id).contains("❯ half typed")
@@ -437,13 +443,13 @@ fn picker_session_token_is_not_granted() {
     core.prompt(&s.id);
     let token = fs::read_to_string(core.home.join(format!("token-{}", s.id))).unwrap();
     let mut stream = UnixStream::connect(core.home.join("core.sock")).unwrap();
-    let request = Request::SwitchModel {
+    let request = Request::Session(SessionReq::SwitchModel {
         id: s.id.clone(),
         model: Some("sonnet".into()),
         effort: None,
         fast: None,
         ultracode: None,
-    };
+    });
     let mut line = serde_json::to_vec(&Envelope { token, request }).unwrap();
     line.push(b'\n');
     stream.write_all(&line).unwrap();
@@ -473,19 +479,22 @@ fn picker_codex_switch_with_a_tampered_command_leaves_the_agent_running() {
     let agent = AgentKind::Codex;
     let path = core.home.join("codex").display().to_string();
     let Reply::CommandCheck { check } = core
-        .request(Request::AgentCommandCheck {
+        .request(Request::Approval(ApprovalReq::AgentCommandCheck {
             agent,
             path,
             args: vec![],
             env: vec![],
-        })
+        }))
         .unwrap()
     else {
         panic!("not a check");
     };
     let hash = check.hash.unwrap_or_else(|| panic!("{:?}", check.error));
-    core.request(Request::AgentCommandGrant { agent, hash })
-        .unwrap();
+    core.request(Request::Approval(ApprovalReq::AgentCommandGrant {
+        agent,
+        hash,
+    }))
+    .unwrap();
     let old = codex(&core);
 
     let stored = core.home.join("agent-commands/codex.json");
@@ -560,25 +569,25 @@ fn picker_codex_restarts_into_the_same_conversation() {
 fn picker_codex_refused_while_working_or_waiting() {
     let core = Core::new();
     let s = codex(&core);
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "UserPromptSubmit".into(),
         payload: serde_json::json!({}),
-    })
+    }))
     .unwrap();
     let err = core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap_err();
     assert!(err.contains("working"), "{err}");
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "Stop".into(),
         payload: serde_json::json!({}),
-    })
+    }))
     .unwrap();
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "PermissionRequest".into(),
         payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"true"}}),
-    })
+    }))
     .unwrap();
     let err = core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap_err();
     assert!(err.contains("waiting decision"), "{err}");
@@ -610,7 +619,10 @@ fn picker_newer_store_version_is_set_aside() {
     // V2-1a: this core reads 1, 2 and 3 (ticket 752 round 2), so 4 is the newer core's.
     let bytes = br#"{"version":4,"sessions":[],"model_defaults":{"claude":"sonnet"}}"#;
     let core = Core::with(|home| fs::write(home.join("sessions.json"), bytes).unwrap());
-    match core.request(Request::Snapshot).unwrap() {
+    match core
+        .request(Request::Session(SessionReq::Snapshot))
+        .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => assert!(sessions.is_empty()),
         _ => panic!(),
     }
@@ -647,13 +659,13 @@ fn picker_codex_refuses_a_draft_in_its_input_box() {
     core.wait("the Codex composer", || {
         core.screen(&s.id).contains('\u{203a}')
     });
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "half a thought".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     core.wait("the draft", || {
         core.screen(&s.id).contains("\u{203a} half a thought")
@@ -666,7 +678,8 @@ fn picker_codex_refuses_a_draft_in_its_input_box() {
         "no restart: the draft lives"
     );
     // Codex's own placeholder is not a draft (the fixture reuses one conversation id: close the first).
-    core.request(Request::Close { id: s.id.clone() }).unwrap();
+    core.request(Request::Session(SessionReq::Close { id: s.id.clone() }))
+        .unwrap();
     fs::write(core.home.join("codex-placeholder"), "").unwrap();
     let p = codex(&core);
     core.wait("the placeholder", || {
@@ -685,13 +698,13 @@ fn picker_codex_refuses_when_its_input_box_is_not_found() {
     core.wait("the Codex row", || {
         core.screen(&s.id).contains("READY\n\u{203a}")
     });
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "half a thought".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     core.wait("the draft", || {
         core.screen(&s.id).contains("\u{203a} half a thought")
@@ -719,7 +732,7 @@ fn picker_codex_restart_keeps_args_and_worktree() {
     git(&["init", "-q"]);
     git(&["commit", "-q", "--allow-empty", "-m", "base"]);
     let Reply::Started { session: old, .. } = core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -739,7 +752,7 @@ fn picker_codex_restart_keeps_args_and_worktree() {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -786,21 +799,23 @@ fn picker_codex_restart_keeps_args_and_worktree() {
 #[test]
 fn picker_launch_refuses_flag_shaped_or_unlisted_models() {
     let core = Core::new();
-    let start = |model: &str| Request::Start {
-        receipt: None,
-        env: Default::default(),
-        folder: None,
-        session: StartSession {
-            account: None,
-            kind: AgentKind::Claude,
-            project: core.home.clone(),
-            worktree: false,
-            label: "x".into(),
-            args: vec![],
-            model: Some(model.into()),
-            effort: None,
-            resume: None,
-        },
+    let start = |model: &str| {
+        Request::Session(SessionReq::Start {
+            receipt: None,
+            env: Default::default(),
+            folder: None,
+            session: StartSession {
+                account: None,
+                kind: AgentKind::Claude,
+                project: core.home.clone(),
+                worktree: false,
+                label: "x".into(),
+                args: vec![],
+                model: Some(model.into()),
+                effort: None,
+                resume: None,
+            },
+        })
     };
     // Nobody can turn a model name into a flag.
     assert_eq!(
@@ -826,7 +841,7 @@ fn picker_launch_refuses_flag_shaped_or_unlisted_models() {
 
 fn codex_with_args(core: &Core, args: &[&str]) -> Session {
     let Reply::Started { session, .. } = core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -841,7 +856,7 @@ fn codex_with_args(core: &Core, args: &[&str]) -> Session {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -910,13 +925,13 @@ fn picker_codex_carries_only_listed_launch_args() {
 fn picker_codex_refuses_when_launch_args_are_unknown() {
     let core = Core::new();
     let first = codex(&core);
-    core.request(Request::Close {
+    core.request(Request::Session(SessionReq::Close {
         id: first.id.clone(),
-    })
+    }))
     .unwrap();
     // A resume (the window's resume offer) does not know what the conversation was first launched with.
     let Reply::Started { session, .. } = core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -931,7 +946,7 @@ fn picker_codex_refuses_when_launch_args_are_unknown() {
                 effort: None,
                 resume: first.agent_session_id.clone(),
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -958,7 +973,7 @@ fn picker_codex_restored_from_disk_has_unknown_launch_args() {
     assert_eq!(restored.state, SessionState::Resumable);
     // Resumed from the window's offer, the conversation's first launch args (`-s read-only`) are gone.
     let Reply::Started { session, .. } = second
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -974,7 +989,7 @@ fn picker_codex_restored_from_disk_has_unknown_launch_args() {
                 effort: None,
                 resume: restored.agent_session_id.clone(),
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -1011,11 +1026,11 @@ fn finished_turn(core: &Core, id: &str) {
     for event in ["UserPromptSubmit", "Stop"] {
         call(
             &core.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: id.into(),
                 event: event.into(),
                 payload: serde_json::json!({}),
-            },
+            }),
         )
         .unwrap();
     }
@@ -1031,13 +1046,13 @@ fn toggle(core: &Core, id: &str, fast: Option<bool>, ultracode: Option<bool>) ->
     fast_raw(core, id, fast, ultracode)
 }
 fn fast_raw(core: &Core, id: &str, fast: Option<bool>, ultracode: Option<bool>) -> Response {
-    core.request(Request::SwitchModel {
+    core.request(Request::Session(SessionReq::SwitchModel {
         id: id.into(),
         model: None,
         effort: None,
         fast,
         ultracode,
-    })
+    }))
 }
 
 /// Ticket 1010: the fake Claude draws 2.1.330's own notices under its box (a pause dims its ↯, a refusal turns fast mode
@@ -1209,13 +1224,13 @@ fn picker_ultracode_types_one_effort_command() {
     assert_eq!(session.modes.and_then(|m| m.ultracode), Some(true));
     // Refused like a switch while text is in the box.
     core.prompt(&session.id);
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: session.id.clone(),
         text: "draft".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     core.wait("the draft", || core.screen(&session.id).contains("❯ draft"));
     let err = toggle(&core, &session.id, None, Some(false)).unwrap_err();
@@ -1281,19 +1296,22 @@ fn picker_fast_refused_before_stopping_when_the_restart_cannot_be_prepared() {
     let agent = AgentKind::Claude;
     let path = core.home.join("claude").display().to_string();
     let Reply::CommandCheck { check } = core
-        .request(Request::AgentCommandCheck {
+        .request(Request::Approval(ApprovalReq::AgentCommandCheck {
             agent,
             path,
             args: vec![],
             env: vec![],
-        })
+        }))
         .unwrap()
     else {
         panic!("not a check");
     };
     let hash = check.hash.unwrap_or_else(|| panic!("{:?}", check.error));
-    core.request(Request::AgentCommandGrant { agent, hash })
-        .unwrap();
+    core.request(Request::Approval(ApprovalReq::AgentCommandGrant {
+        agent,
+        hash,
+    }))
+    .unwrap();
     let s = core.start(AgentKind::Claude, Some("opus"), None, &[]);
     core.prompt(&s.id);
     let stored = core.home.join("agent-commands/claude.json");
@@ -1330,21 +1348,21 @@ fn picker_fast_waits_for_the_first_reply_then_resumes() {
     assert!(refused.contains("after Claude's first reply"), "{refused}");
     assert_eq!(core.session(&s.id).unwrap().state, SessionState::Running);
     // One finished turn later the conversation is on disk: the toggle resumes it.
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "hi".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    })
+    }))
     .unwrap();
     core.wait("typed", || core.screen(&s.id).contains("❯ hi"));
-    core.request(Request::SendKeys {
+    core.request(Request::Chat(ChatReq::SendKeys {
         id: s.id.clone(),
         keys: vec!["enter".into()],
         seen: vec![],
         composer: false,
-    })
+    }))
     .unwrap();
     core.wait("the submit", || core.screen(&s.id).contains("SUBMIT:hi"));
     finished_turn(&core, &s.id);
@@ -1404,11 +1422,11 @@ fn picker_fast_restart_keeps_the_mode_the_session_is_in() {
         "started wide: {first:?}"
     );
     fs::write(core.home.join(format!("mode-{}", s.id)), "plan").unwrap();
-    core.request(Request::Resize {
+    core.request(Request::Session(SessionReq::Resize {
         id: s.id.clone(),
         cols: 150,
         rows: 40,
-    })
+    }))
     .unwrap(); // a redraw shows the footer
     core.wait("the footer read", || {
         core.session(&s.id)
@@ -1454,41 +1472,42 @@ fn picker_fast_works_on_a_resumed_session_and_keeps_its_launch() {
     ];
     let s = core.start(AgentKind::Claude, Some("opus"), None, &seat);
     core.prompt(&s.id);
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "hi".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    })
+    }))
     .unwrap();
     core.wait("typed", || core.screen(&s.id).contains("❯ hi"));
-    core.request(Request::SendKeys {
+    core.request(Request::Chat(ChatReq::SendKeys {
         id: s.id.clone(),
         keys: vec!["enter".into()],
         seen: vec![],
         composer: false,
-    })
+    }))
     .unwrap();
     core.wait("the submit", || core.screen(&s.id).contains("SUBMIT:hi"));
     for event in ["UserPromptSubmit", "Stop"] {
         call(
             &core.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: s.id.clone(),
                 event: event.into(),
                 payload: serde_json::json!({}),
-            },
+            }),
         )
         .unwrap();
     }
     core.wait("the finished turn", || {
         core.session(&s.id).is_some_and(|s| s.completion_seq > 0)
     });
-    core.request(Request::Close { id: s.id.clone() }).unwrap();
+    core.request(Request::Session(SessionReq::Close { id: s.id.clone() }))
+        .unwrap();
     let Ok(Reply::Started {
         session: resumed, ..
-    }) = core.request(Request::Start {
+    }) = core.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -1503,7 +1522,7 @@ fn picker_fast_works_on_a_resumed_session_and_keeps_its_launch() {
             effort: None,
             resume: s.agent_session_id.clone(),
         },
-    })
+    }))
     else {
         panic!("no resume")
     };
@@ -1528,7 +1547,7 @@ fn picker_fast_refuses_a_start_with_env() {
     // Fable review3 MUST 2, round 5: an --env start keeps no launch record (its values are never stored), so a restart
     // could not repeat it: refused, the run untouched.
     let core = Core::new();
-    let Ok(Reply::Started { session: s, .. }) = core.request(Request::Start {
+    let Ok(Reply::Started { session: s, .. }) = core.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: [("CLAUDE_CODE_EXPERIMENTAL_W35".to_string(), "1".to_string())].into(),
         folder: None,
@@ -1545,7 +1564,7 @@ fn picker_fast_refuses_a_start_with_env() {
             effort: None,
             resume: None,
         },
-    }) else {
+    })) else {
         panic!("no start")
     };
     core.prompt(&s.id);
@@ -1639,11 +1658,11 @@ fn picker_launch_record_stays_in_the_core() {
     core.prompt(&safe.id);
     core.prompt(&prompt.id);
     for request in [
-        Request::Snapshot,
-        Request::List,
-        Request::AgentGet {
+        Request::Session(SessionReq::Snapshot),
+        Request::Session(SessionReq::List),
+        Request::Session(SessionReq::AgentGet {
             id: safe.id.clone(),
-        },
+        }),
     ] {
         let wire = serde_json::to_string(&core.request(request).unwrap()).unwrap();
         assert!(
@@ -1673,21 +1692,21 @@ fn picker_fast_restart_is_never_wider_than_the_mode_it_is_in() {
     // Shape (a): the approved command carries a skip flag.
     let path = core.home.join("claude").display().to_string();
     let Reply::CommandCheck { check } = core
-        .request(Request::AgentCommandCheck {
+        .request(Request::Approval(ApprovalReq::AgentCommandCheck {
             agent: AgentKind::Claude,
             path,
             args: vec!["--dangerously-skip-permissions".into()],
             env: vec![],
-        })
+        }))
         .unwrap()
     else {
         panic!("not a check");
     };
     let hash = check.hash.unwrap_or_else(|| panic!("{:?}", check.error));
-    core.request(Request::AgentCommandGrant {
+    core.request(Request::Approval(ApprovalReq::AgentCommandGrant {
         agent: AgentKind::Claude,
         hash,
-    })
+    }))
     .unwrap();
     let shapes: [(&[&str], &str, &str); 6] = [
         (&[], "plan", "plan"), // (a) approved skip, moved to plan
@@ -1719,11 +1738,11 @@ fn picker_fast_restart_is_never_wider_than_the_mode_it_is_in() {
         let s = core.start(AgentKind::Claude, Some("opus"), None, &args);
         core.prompt(&s.id);
         fs::write(core.home.join(format!("mode-{}", s.id)), now).unwrap();
-        core.request(Request::Resize {
+        core.request(Request::Session(SessionReq::Resize {
             id: s.id.clone(),
             cols: 150,
             rows: 40,
-        })
+        }))
         .unwrap();
         core.wait("the footer read", || {
             core.session(&s.id)
@@ -1825,11 +1844,11 @@ fn picker_fast_restarts_in_skip_only_for_a_session_given_skip() {
         "bypass permissions",
     )
     .unwrap();
-    core.request(Request::Resize {
+    core.request(Request::Session(SessionReq::Resize {
         id: never.id.clone(),
         cols: 150,
         rows: 40,
-    })
+    }))
     .unwrap();
     core.wait("the footer read", || {
         core.session(&never.id)
@@ -2063,7 +2082,7 @@ fn canary_watches_a_new_version_then_starts_it_fresh_once() {
     let Ok(Reply::Snapshot {
         problem: Some(card),
         ..
-    }) = core.request(Request::Snapshot)
+    }) = core.request(Request::Session(SessionReq::Snapshot))
     else {
         panic!("no card")
     };

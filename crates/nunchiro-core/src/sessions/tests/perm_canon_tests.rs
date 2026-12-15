@@ -302,7 +302,7 @@ fn allow_full_access_off_refuses_every_surface_and_preserves_existing_links() {
         MachineAccess::FullAccess,
         "existing full-access link level must be preserved while locked"
     );
-    let bypass_start = Request::Start {
+    let bypass_start = Request::Session(crate::api::SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -317,7 +317,7 @@ fn allow_full_access_off_refuses_every_surface_and_preserves_existing_links() {
             effort: None,
             resume: None,
         },
-    };
+    });
     assert!(
         f.core
             .remote_authorize(None, "studio", None, &bypass_start)

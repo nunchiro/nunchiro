@@ -7,14 +7,14 @@ use crate::team::Source;
 /// A safe Bash request through the hook, with Claude's session suggestion (so "Allow for this session" is offered).
 fn ask(f: &mut Flood) -> String {
     f.core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: f.id.clone(),
             event: "PermissionRequest".into(),
             payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"ls"},
                 "nunchiro_event_id": "e1",
                 "permission_suggestions":[{"type":"addRules","behavior":"allow","destination":"session",
                     "rules":[{"toolName":"Bash","ruleContent":"ls"}]}]}),
-        })
+        }))
         .unwrap();
     // As the server does while the hook waits for its answer and a window is connected.
     f.core.queue.connect(queue::now_ms());
@@ -29,7 +29,10 @@ fn answerer(f: &mut Flood, launches: &mut Vec<Launch>) -> crate::grants::Caller 
 }
 /// The card as the window reads it: (after reading, the "don't ask again" offer, the projection's taint).
 fn shown(f: &mut Flood) -> (Option<Source>, Option<String>, Option<Source>) {
-    let Ok(Reply::Snapshot { sessions, asks, .. }) = f.core.handle(Request::List) else {
+    let Ok(Reply::Snapshot { sessions, asks, .. }) = f
+        .core
+        .handle(Request::Session(crate::api::SessionReq::List))
+    else {
         panic!("no snapshot")
     };
     let item = sessions.iter().find(|s| s.id == f.id).unwrap().pending[0].clone();
@@ -47,13 +50,17 @@ fn after_outside_content_only_the_owner_allows() {
     );
     let project = f.core.entries[&f.id].meta.project.clone();
     f.core
-        .handle(Request::PermissionAnswers { project, on: true })
+        .handle(Request::Permission(
+            crate::api::PermissionReq::PermissionAnswers { project, on: true },
+        ))
         .unwrap();
     let item = ask(&mut f);
-    let answer = |answer| Request::Answer {
-        item: item.clone(),
-        answer,
-        confirmed: true,
+    let answer = |answer| {
+        Request::Approval(crate::api::ApprovalReq::Answer {
+            item: item.clone(),
+            answer,
+            confirmed: true,
+        })
     };
     let (yes, no) = (
         answer(queue::Answer::AllowOnce),
@@ -141,11 +148,11 @@ fn a_peer_caller_allows_by_what_its_core_sent() {
         .parents
         .insert(f.id.clone(), caller.id.clone());
     let item = ask(&mut f);
-    let yes = Request::Answer {
+    let yes = Request::Approval(crate::api::ApprovalReq::Answer {
         item,
         answer: queue::Answer::AllowOnce,
         confirmed: true,
-    };
+    });
     let mut from_peer = |reads: Option<serde_json::Value>| {
         let mut sent =
             serde_json::json!({"id": caller.id, "project": project, "permission_answers": true});
@@ -173,8 +180,10 @@ fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
     core.entries.get_mut(&sub.id).unwrap().meta.kind = AgentKind::Codex;
     core.entries.get_mut(&other.id).unwrap().meta.kind = AgentKind::Claude;
     let project = core.entries[&worker.id].meta.project.clone();
-    core.handle(Request::PermissionAnswers { project, on: true })
-        .unwrap();
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers { project, on: true },
+    ))
+    .unwrap();
     let msg_from = |from: &str| crate::room::Message {
         id: "m1".into(),
         kind: crate::room::Kind::Message,
@@ -191,25 +200,25 @@ fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
     };
     core.pass_outside(
         &lead.id,
-        &Request::AgentRead {
+        &Request::Session(crate::api::SessionReq::AgentRead {
             id: worker.id.clone(),
             source: "screen".into(),
             lines: 20,
-        },
+        }),
     );
     core.pass_outside(
         &lead.id,
-        &Request::AgentGet {
+        &Request::Session(crate::api::SessionReq::AgentGet {
             id: worker.id.clone(),
-        },
+        }),
     );
     core.hear(&lead.id, &[msg_from(&worker.id)]);
     core.pass_outside(
         &lead.id,
-        &Request::AgentPrompt {
+        &Request::Session(crate::api::SessionReq::AgentPrompt {
             id: worker.id.clone(),
             text: "next".into(),
-        },
+        }),
     );
     let marked = |core: &Sessions, id: &str| crate::team::outside(&core.home, &[id.to_string()]);
     assert_eq!(
@@ -239,11 +248,11 @@ fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
     crate::team::mark_outside(&core.home, &worker.id, Source::Web).unwrap();
     core.pass_outside(
         &lead.id,
-        &Request::AgentRead {
+        &Request::Session(crate::api::SessionReq::AgentRead {
             id: worker.id.clone(),
             source: "screen".into(),
             lines: 20,
-        },
+        }),
     );
     assert_eq!(marked(&core, &lead.id), Some(Source::Web));
     core.hear(&other.id, &[msg_from(&worker.id)]);
@@ -253,11 +262,11 @@ fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
     core.entries.get_mut(&opaque_reader.id).unwrap().meta.kind = AgentKind::Claude;
     core.pass_outside(
         &opaque_reader.id,
-        &Request::AgentRead {
+        &Request::Session(crate::api::SessionReq::AgentRead {
             id: sub.id.clone(),
             source: "screen".into(),
             lines: 20,
-        },
+        }),
     );
     assert_eq!(marked(&core, &opaque_reader.id), Some(Source::Tool));
     end_family(core, launches);

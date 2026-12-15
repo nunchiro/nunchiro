@@ -7,7 +7,7 @@
 //!
 //! Window only, like `libs::Op`: the owner's clicks make, change and remove teammates; the CLI and agents cannot
 //! express these ops. Everything is under Nunchiro's own data folder; nothing here writes an agent's config folder.
-use crate::api::{AgentKind, Reply};
+use crate::api::{AgentKind, ChatReq, Reply};
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1496,10 +1496,10 @@ pub(crate) fn fresh_lead(
                                 .map(|q| q.id.clone());
                             queued.is_some_and(|send| {
                                 sessions
-                                    .handle(crate::api::Request::CancelSend {
+                                    .handle(crate::api::Request::Chat(ChatReq::CancelSend {
                                         id: old.clone(),
                                         send,
-                                    })
+                                    }))
                                     .is_ok()
                             })
                         };

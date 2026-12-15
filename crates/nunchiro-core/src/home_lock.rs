@@ -317,10 +317,10 @@ pub fn spend(sock: &Path, token: &str, tool: &str, input: &Value) -> Result<Stri
     stream.set_write_timeout(wait).map_err(|e| e.to_string())?;
     let envelope = crate::api::Envelope {
         token: token.into(),
-        request: crate::api::Request::OutboxSpend {
+        request: crate::api::Request::Approval(crate::api::ApprovalReq::OutboxSpend {
             tool: tool.into(),
             args_hash: crate::approval::outward_call_hash(tool, input),
-        },
+        }),
     };
     let mut bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
     bytes.push(b'\n');

@@ -62,7 +62,8 @@ impl Sessions {
         &self,
         request: &Request,
     ) -> Option<Result<(PathBuf, Option<crate::diff::Base>), String>> {
-        let (Request::DiffList { session, .. } | Request::DiffFile { session, .. }) = request
+        let (Request::Chat(crate::api::ChatReq::DiffList { session, .. })
+        | Request::Chat(crate::api::ChatReq::DiffFile { session, .. })) = request
         else {
             return None;
         };
@@ -119,7 +120,10 @@ impl Sessions {
             drop(sessions);
             return Ok(crate::team::face::handle_request(home, request));
         }
-        if matches!(request, Request::MachineList) {
+        if matches!(
+            request,
+            Request::Machine(crate::api::MachineReq::MachineList)
+        ) {
             let meta_file = crate::machines::meta::load_or_default(home);
             let snap = crate::machines::list_cached_snapshot(&sessions, &meta_file, None);
             drop(sessions);
@@ -133,7 +137,7 @@ impl Sessions {
         &self,
         request: &Request,
     ) -> Option<Result<std::path::PathBuf, String>> {
-        let Request::ImagePut { session, .. } = request else {
+        let Request::Chat(crate::api::ChatReq::ImagePut { session, .. }) = request else {
             return None;
         };
         Some(if self.entries.contains_key(session) {

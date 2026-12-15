@@ -41,7 +41,11 @@ fn exit_on_signal_writes_queued_scrollback() {
     let sessions = Mutex::new(core);
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while !sessions.lock().unwrap().scrollback_pending() {
-        sessions.lock().unwrap().handle(Request::Snapshot).unwrap();
+        sessions
+            .lock()
+            .unwrap()
+            .handle(Request::Session(crate::api::SessionReq::Snapshot))
+            .unwrap();
         assert!(std::time::Instant::now() < until, "the shell never exited");
         thread::sleep(Duration::from_millis(20));
     }
@@ -140,7 +144,15 @@ fn owner_socket_tree_add_checks_the_folder_off_the_registry_lock() {
             .recv_timeout(Duration::from_secs(30))
             .expect("the request reached its folder check");
         let (tx, rx) = mpsc::channel();
-        s.spawn(move || tx.send(sessions.lock().unwrap().handle(Request::Snapshot).is_ok()));
+        s.spawn(move || {
+            tx.send(
+                sessions
+                    .lock()
+                    .unwrap()
+                    .handle(Request::Session(crate::api::SessionReq::Snapshot))
+                    .is_ok(),
+            )
+        });
         let answered = rx.recv_timeout(Duration::from_secs(30)) == Ok(true);
         release.send(()).unwrap();
         serving.join().unwrap().unwrap();
@@ -391,21 +403,24 @@ fn window_answer_on_outbox_card_is_refused_even_for_verified_relay() {
             },
         )
         .unwrap();
-    let mut req = Request::WindowAnswer {
+    let mut req = Request::Approval(crate::api::ApprovalReq::WindowAnswer {
         item: id.clone(),
         answer: crate::queue::Answer::AllowOnce,
         confirmed: true,
-    };
+    });
     assert_eq!(
         peer::check_window_only(&s, &mut req, true).unwrap_err(),
         "an Outbox card is answered in the Nunchiro window only"
     );
-    assert!(matches!(req, Request::WindowAnswer { .. }));
-    let mut plain = Request::Answer {
+    assert!(matches!(
+        req,
+        Request::Approval(crate::api::ApprovalReq::WindowAnswer { .. })
+    ));
+    let mut plain = Request::Approval(crate::api::ApprovalReq::Answer {
         item: id,
         answer: crate::queue::Answer::AllowOnce,
         confirmed: true,
-    };
+    });
     assert_eq!(
         peer::check_window_only(&s, &mut plain, true).unwrap_err(),
         "an Outbox card is answered in the Nunchiro window only"
@@ -502,7 +517,7 @@ fn repeated_list_requests_do_not_hold_fast_window_active() {
     let handle = thread::spawn(move || serve_locked(&serve_home));
     // Wait until core.sock is bound and answering.
     let ready_at = Instant::now();
-    while call(&home, Request::List).is_err() {
+    while call(&home, Request::Session(crate::api::SessionReq::List)).is_err() {
         assert!(
             ready_at.elapsed() < Duration::from_secs(5),
             "serve_locked never answered"
@@ -517,14 +532,14 @@ fn repeated_list_requests_do_not_hold_fast_window_active() {
         // Let initial ACTIVE (2s) expire while polling Request::List every 200ms (like relay --stream).
         let warmup_at = Instant::now();
         while warmup_at.elapsed() < Duration::from_millis(2300) {
-            let _ = call(&home, Request::List).unwrap();
+            let _ = call(&home, Request::Session(crate::api::SessionReq::List)).unwrap();
             thread::sleep(Duration::from_millis(200));
         }
         let seq = woken();
         let before = counter.load(Ordering::SeqCst);
         let measure_at = Instant::now();
         while measure_at.elapsed() < Duration::from_secs(2) {
-            let _ = call(&home, Request::List).unwrap();
+            let _ = call(&home, Request::Session(crate::api::SessionReq::List)).unwrap();
             thread::sleep(Duration::from_millis(200));
         }
         let ticks = counter.load(Ordering::SeqCst) - before;
@@ -550,11 +565,11 @@ fn note_request_wakes_only_on_idle_to_active_transition() {
     let now = Instant::now();
     // Already active: mutating request extends hold without ringing wake_windows.
     let active = Mutex::new(FastWindow::new(now, 0));
-    let mutating = Request::Hook {
+    let mutating = Request::Session(crate::api::SessionReq::Hook {
         id: "s1".into(),
         event: "StatusLine".into(),
         payload: serde_json::json!({}),
-    };
+    });
     assert!(
         !cadence::note_request(Some(&active), &mutating),
         "already-active FastWindow must not ring wake_windows on every request"
@@ -562,7 +577,11 @@ fn note_request_wakes_only_on_idle_to_active_transition() {
     // Idle: read-only polls do not extend FastWindow or wake.
     let expired = now - ACTIVE - Duration::from_secs(1);
     let idle = Mutex::new(FastWindow::new(expired, 0));
-    for req in [Request::List, Request::Snapshot, Request::QueueConnect] {
+    for req in [
+        Request::Session(crate::api::SessionReq::List),
+        Request::Session(crate::api::SessionReq::Snapshot),
+        Request::Approval(crate::api::ApprovalReq::QueueConnect),
+    ] {
         assert!(!cadence::note_request(Some(&idle), &req));
         assert!(idle.lock().unwrap().until() <= Instant::now());
     }
@@ -589,24 +608,24 @@ fn note_post_request_separates_read_only_polls_from_post_commit_wakes() {
     let expired = now - ACTIVE - Duration::from_secs(1);
     let idle = Mutex::new(FastWindow::new(expired, 0));
     for req in [
-        Request::List,
-        Request::Snapshot,
-        Request::QueueConnect,
-        Request::AgentRead {
+        Request::Session(crate::api::SessionReq::List),
+        Request::Session(crate::api::SessionReq::Snapshot),
+        Request::Approval(crate::api::ApprovalReq::QueueConnect),
+        Request::Session(crate::api::SessionReq::AgentRead {
             id: "s1".into(),
             source: "screen".into(),
             lines: 50,
-        },
-        Request::AgentGet { id: "s1".into() },
-        Request::AgentList { mine: false },
-        Request::Read {
+        }),
+        Request::Session(crate::api::SessionReq::AgentGet { id: "s1".into() }),
+        Request::Session(crate::api::SessionReq::AgentList { mine: false }),
+        Request::Session(crate::api::SessionReq::Read {
             id: "s1".into(),
             after: 0,
-        },
-        Request::MachineList,
+        }),
+        Request::Machine(crate::api::MachineReq::MachineList),
         Request::WindowAuth,
-        Request::TokenList,
-        Request::MemoryWaitList,
+        Request::Token(crate::api::TokenReq::TokenList),
+        Request::Session(crate::api::SessionReq::MemoryWaitList),
     ] {
         assert!(
             !cadence::holds_active(&req),

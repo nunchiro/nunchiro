@@ -63,7 +63,7 @@ fn serve(home: &Path) -> home::ServeGuard {
 fn start(home: &Path, kind: AgentKind) -> Session {
     let Reply::Started { session, .. } = call(
         home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -78,7 +78,7 @@ fn start(home: &Path, kind: AgentKind) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -86,7 +86,11 @@ fn start(home: &Path, kind: AgentKind) -> Session {
     session
 }
 fn session(home: &Path, id: &str) -> Session {
-    let Reply::Snapshot { sessions, .. } = call(home, Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap() else {
         panic!()
     };
     sessions.into_iter().find(|s| s.id == id).unwrap()
@@ -109,10 +113,10 @@ fn pending(home: &Path, id: &str) -> Decision {
 fn output(home: &Path, id: &str) -> String {
     let Reply::Output { data, .. } = call(
         home,
-        Request::Read {
+        Request::Session(nunchiro_core::api::SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -135,13 +139,13 @@ fn ended(home: &Path, id: &str) {
         // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
         let _ = call(
             home,
-            Request::SendText {
+            Request::Chat(nunchiro_core::api::ChatReq::SendText {
                 id: id.into(),
                 text: "exit\r".into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         );
         thread::sleep(Duration::from_millis(1500));
         session(home, id).state != SessionState::Running
@@ -161,11 +165,11 @@ fn session_exit_clears_its_waiting_decisions() {
     assert!(
         call(
             &core.home,
-            Request::Answer {
+            Request::Approval(nunchiro_core::api::ApprovalReq::Answer {
                 item: item.id,
                 answer: Answer::AllowOnce,
                 confirmed: true
-            }
+            })
         )
         .is_err()
     );
@@ -178,11 +182,11 @@ fn denied_trust_prompt_returns_to_exited() {
     let item = pending(&core.home, &a.id);
     call(
         &core.home,
-        Request::Answer {
+        Request::Approval(nunchiro_core::api::ApprovalReq::Answer {
             item: item.id,
             answer: Answer::Deny,
             confirmed: false,
-        },
+        }),
     )
     .unwrap();
     ended(&core.home, &a.id);
@@ -223,11 +227,11 @@ fn exit_keeps_other_sessions_decisions() {
     assert!(after.pending[0].actionable);
     call(
         &core.home,
-        Request::Answer {
+        Request::Approval(nunchiro_core::api::ApprovalReq::Answer {
             item: before.id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        },
+        }),
     )
     .unwrap();
     until("the answer to reach the other session", || {
@@ -239,10 +243,10 @@ fn exit_keeps_other_sessions_decisions() {
 fn raw_output(home: &Path, id: &str) -> (Vec<u8>, u64) {
     let Reply::Output { data, end, .. } = call(
         home,
-        Request::Read {
+        Request::Session(nunchiro_core::api::SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     )
     .unwrap() else {
         panic!()

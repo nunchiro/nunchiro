@@ -436,11 +436,11 @@ fn a_yes_on_a_step_card_approves_its_verb_and_a_pay_handoff_has_no_yes() {
     let (home, mut core) = core("answer");
     let id = core.queue.ask_owner("s1", step_card("s1")).unwrap();
     let answer = |core: &mut crate::sessions::Sessions, item: &str, answer: Answer, confirmed| {
-        core.handle(Request::Answer {
+        core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: item.into(),
             answer,
             confirmed,
-        })
+        }))
     };
     assert!(
         answer(&mut core, &id, Answer::AllowOnce, false).is_err(),
@@ -685,11 +685,11 @@ fn step_pictures_go_with_their_cards() {
     };
     let (answered, expired, orphan, kept) = (pic(1), pic(2), pic(3), pic(4));
     let id = core.queue.ask_owner("s1", card("s1", &answered)).unwrap();
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: id,
         answer: Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert!(!file(&answered).exists(), "answered: its picture goes");
     core.queue.ask_owner("s2", card("s2", &expired)).unwrap();
@@ -726,13 +726,13 @@ fn a_no_with_text_on_a_step_card_is_refused_plainly() {
     let (home, mut core) = core("deny-with");
     let id = core.queue.ask_owner("s1", step_card("s1")).unwrap();
     let err = core
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: id,
             answer: Answer::DenyWith {
                 text: "use the draft instead".into(),
             },
             confirmed: false,
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, STEP_NO_TEXT);
     assert_eq!(core.queue.owner_items().len(), 1, "the card still waits");

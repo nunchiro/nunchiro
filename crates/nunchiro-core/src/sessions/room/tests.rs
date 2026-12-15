@@ -118,13 +118,13 @@ fn turn(f: &mut Fix, id: &str) {
 /// The user's raw key in a session's terminal, as the window sends it.
 fn key(f: &mut Fix, id: &str, text: &str) {
     f.core
-        .handle(Request::SendText {
+        .handle(Request::Chat(crate::api::ChatReq::SendText {
             id: id.into(),
             text: text.into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        })
+        }))
         .unwrap();
 }
 /// Ticket 1089: the room says when each line reached its seat. A lead's prompt to a working worker waits in the
@@ -158,10 +158,10 @@ fn a_room_line_says_when_it_reached_its_seat() {
     f.core
         .handle_agent(
             &caller,
-            Request::AgentPrompt {
+            Request::Session(crate::api::SessionReq::AgentPrompt {
                 id: worker.clone(),
                 text: "fix the tests".into(),
-            },
+            }),
         )
         .unwrap();
     f.call(&lead, send(Some(&rev), None, "look at w1")).unwrap();
@@ -1121,7 +1121,9 @@ fn queued_notice_survives_sender_exit() {
         .unwrap();
     // The worker reports and ends before the lead's turn does.
     f.core
-        .handle(Request::Close { id: worker.clone() })
+        .handle(Request::Session(crate::api::SessionReq::Close {
+            id: worker.clone(),
+        }))
         .unwrap();
     f.core.queue.acp_turn(&lead, false).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
@@ -1157,10 +1159,10 @@ fn notice_never_submits_text_another_session_typed() {
     f.core
         .handle_agent(
             &caller,
-            Request::AgentSend {
+            Request::Session(crate::api::SessionReq::AgentSend {
                 id: lead.clone(),
                 text: "/danger ".into(),
-            },
+            }),
         )
         .unwrap();
     f.call(&worker, send(Some(&lead), None, "hello")).unwrap();
@@ -1265,11 +1267,11 @@ fn hook(f: &mut Fix, id: &str, event: &str, payload: Value) -> Option<Value> {
     }
     match f
         .core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: id.into(),
             event: event.into(),
             payload,
-        })
+        }))
         .unwrap()
     {
         Reply::HookDecision { decision } => {

@@ -315,10 +315,10 @@ fn pr_chip_is_owner_only() {
     );
     let forwarded = call(
         &core.home,
-        Request::Remote {
+        Request::Machine(MachineReq::Remote {
             machine: "nowhere".into(),
             request: Box::new(Request::PrChip { id: s.id }),
-        },
+        }),
     );
     let err = forwarded.unwrap_err();
     assert!(!err.contains("local owner-only"), "{err}");
@@ -341,10 +341,10 @@ fn pr_chip_refused_for_session_token() {
     let token = loop {
         let Reply::Output { data, .. } = call(
             &core.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: agent.id.clone(),
                 after: 0,
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -372,7 +372,11 @@ fn pr_chip_refused_for_session_token() {
         serde_json::from_str::<Value>(&answer).unwrap(),
         json!({"Err":"operation not granted"})
     );
-    call(&core.home, Request::Close { id: agent.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: agent.id }),
+    )
+    .unwrap();
 }
 
 fn pr_transcript(command: &str) -> String {
@@ -418,7 +422,7 @@ impl Core {
     fn start(&self, kind: AgentKind, args: Vec<String>) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -433,7 +437,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -454,11 +458,11 @@ impl Core {
         fs::write(&path, body).unwrap();
         call(
             &self.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: s.id.clone(),
                 event: "SessionStart".into(),
                 payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
-            },
+            }),
         )
         .unwrap();
     }

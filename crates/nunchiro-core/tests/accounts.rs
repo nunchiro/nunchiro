@@ -181,17 +181,22 @@ impl Core {
     fn screen(&self, id: &str) -> String {
         match call(
             &self.home,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
             other => panic!("{other:?}"),
         }
     }
     fn session(&self, id: &str) -> Session {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(
+            &self.home,
+            Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+        )
+        .unwrap()
+        {
             Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
             _ => panic!(),
         }
@@ -199,7 +204,7 @@ impl Core {
     fn shell(&self, script: &str) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -214,7 +219,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -1158,7 +1163,7 @@ fn stay_up(core: &Core) {
 fn claude_on(core: &Core, account: Option<&str>, resume: Option<String>) -> Response {
     call(
         &core.home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1173,7 +1178,7 @@ fn claude_on(core: &Core, account: Option<&str>, resume: Option<String>) -> Resp
                 effort: None,
                 resume,
             },
-        },
+        }),
     )
 }
 fn started_on(core: &Core, account: Option<&str>, resume: Option<String>) -> Session {
@@ -1186,13 +1191,13 @@ fn end(core: &Core, id: &str) {
     let send = |text: &str| {
         let _ = call(
             &core.home,
-            Request::SendText {
+            Request::Chat(nunchiro_core::api::ChatReq::SendText {
                 id: id.into(),
                 text: text.into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         );
     };
     send("\r");

@@ -39,13 +39,13 @@ fn serve(home: &Path) -> Child {
 }
 fn ready(home: &Path) {
     let until = Instant::now() + Duration::from_secs(30);
-    while call(home, Request::Snapshot).is_err() {
+    while call(home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < until, "core did not become ready");
         thread::sleep(Duration::from_millis(20));
     }
 }
 fn session(home: &Path, id: &str) -> Session {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
         _ => panic!(),
     }
@@ -106,7 +106,7 @@ fn agent_version_filled_after_restart_mid_probe() {
     ready(&home);
     let s = match call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -121,7 +121,7 @@ fn agent_version_filled_after_restart_mid_probe() {
                 resume: None,
                 account: None,
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("start failed: {other:?}"),

@@ -32,7 +32,9 @@ impl Harness {
         fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         let core = serve(&home);
         let h = Self { home, core };
-        wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+        wait("core start", || {
+            call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+        });
         h
     }
     /// V2-1b: `kill -9` of the core, then a new one; returns how long the new core took to answer with every listed
@@ -43,7 +45,7 @@ impl Harness {
         let started = Instant::now();
         self.core = serve(&self.home);
         wait("sessions reattached", || {
-            call(&self.home, Request::Snapshot).is_ok_and(|r| match r {
+            call(&self.home, Request::Session(SessionReq::Snapshot)).is_ok_and(|r| match r {
                 Reply::Snapshot { sessions, .. } => running.iter().all(|id| {
                     sessions
                         .iter()
@@ -57,7 +59,7 @@ impl Harness {
     fn start(&self, args: &[&str]) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -72,7 +74,7 @@ impl Harness {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -83,10 +85,10 @@ impl Harness {
     fn read(&self, id: &str) -> String {
         match call(
             &self.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         )
         .unwrap()
         {
@@ -281,13 +283,13 @@ fn holder_refuses_inside_peer() {
     // B still serves its core.
     call(
         &h.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: b.id.clone(),
             text: "still here\n".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
     h.wait_text(&b.id, "still here");
@@ -329,7 +331,11 @@ fn token_hash_deleted_on_close() {
     let bytes = fs::read_to_string(h.home.join("sessions.json")).unwrap();
     assert!(bytes.contains(&hash));
     assert!(!bytes.contains(token), "the token itself is never stored");
-    call(&h.home, Request::Close { id: s.id.clone() }).unwrap();
+    call(
+        &h.home,
+        Request::Session(SessionReq::Close { id: s.id.clone() }),
+    )
+    .unwrap();
     let bytes = fs::read_to_string(h.home.join("sessions.json")).unwrap();
     assert!(!bytes.contains(&hash), "{bytes}");
     assert!(h.store()["live"].get(&s.id).is_none());
@@ -339,12 +345,12 @@ impl Harness {
     fn codex(&self) -> Session {
         let s = match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
                 session: codex_start(&self.home, None),
-            },
+            }),
         )
         .unwrap()
         {
@@ -371,7 +377,7 @@ impl Harness {
         self.session(id)
     }
     fn session(&self, id: &str) -> Session {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|x| x.id == id).unwrap(),
             r => panic!("wrong reply {r:?}"),
         }
@@ -380,12 +386,12 @@ impl Harness {
     fn resume(&self, conversation: &str) -> Result<Reply, String> {
         call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
                 session: codex_start(&self.home, Some(conversation.into())),
-            },
+            }),
         )
     }
     /// Processes of this harness running `codex resume <conversation>`: a second agent on the conversation.
@@ -481,7 +487,7 @@ fn a_silent_holder_keeps_a_live_agent_running() {
         ),
     ];
     // A closed session leaves the snapshot.
-    let later = match call(&h.home, Request::Snapshot).unwrap() {
+    let later = match call(&h.home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => {
             sessions.into_iter().find(|x| x.id == s.id).map(|x| x.state)
         }
@@ -501,20 +507,24 @@ fn a_silent_holder_keeps_a_live_agent_running() {
     // The holder runs again: the same session answers.
     call(
         &h.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: s.id.clone(),
             text: "again\n".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
     h.wait_text(&s.id, "ACK:again");
     assert_eq!(h.session(&s.id).state, SessionState::Running);
     // V2-1b: silent again, the owner's close ends the recorded agent (and its holder); never a second Codex.
     let resume = Resume::stop(holder);
-    call(&h.home, Request::Close { id: s.id.clone() }).unwrap();
+    call(
+        &h.home,
+        Request::Session(SessionReq::Close { id: s.id.clone() }),
+    )
+    .unwrap();
     drop(resume);
     assert!(!running(agent));
     wait("the holder ends", || !running(holder));
@@ -539,11 +549,11 @@ fn a_refused_close_leaves_the_queue_untouched() {
     // The decision is raised the way a Codex hook does: a PermissionRequest through the core.
     call(
         &h.home,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: "PermissionRequest".into(),
             payload: json!({"tool_name":"Bash","tool_input":{"command":"true"}}),
-        },
+        }),
     )
     .unwrap();
     // The item as the queue file holds it: (actionable, reconciled).
@@ -590,7 +600,11 @@ fn a_refused_close_leaves_the_queue_untouched() {
     assert_eq!(during, (true, false), "a refused Close touched the queue");
     assert_eq!(pending, 1);
     // The holder answers again and the Close goes through: only Close sets Closed (a stop alone leaves it Exited).
-    call(&h.home, Request::Close { id: s.id.clone() }).unwrap();
+    call(
+        &h.home,
+        Request::Session(SessionReq::Close { id: s.id.clone() }),
+    )
+    .unwrap();
     assert_eq!(item(), (false, true));
     assert_eq!(h.session(&s.id).state, SessionState::Closed);
 }
@@ -645,7 +659,11 @@ fn a_refused_close_of_a_shell_leaves_its_scrollback_alone() {
     assert_eq!(running, SessionState::Running);
     assert_eq!(same, replay, "the replay changed");
     assert_eq!(after, before, "a refused Close touched the scrollback file");
-    call(&h.home, Request::Close { id: s.id.clone() }).unwrap();
+    call(
+        &h.home,
+        Request::Session(SessionReq::Close { id: s.id.clone() }),
+    )
+    .unwrap();
     assert_eq!(h.session(&s.id).state, SessionState::Closed);
     assert!(
         h.read(&s.id).contains("replay-text"),
@@ -666,11 +684,11 @@ fn a_failed_owner_stop_leaves_the_queue_untouched() {
     let holder = h.holder(&s.id)["pid"].as_u64().unwrap() as u32;
     call(
         &h.home,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: "PermissionRequest".into(),
             payload: json!({"tool_name":"Bash","tool_input":{"command":"true"}}),
-        },
+        }),
     )
     .unwrap();
     let item = || {
@@ -760,13 +778,13 @@ fn a_gone_holder_never_lets_a_second_agent_start() {
     wait("the core ends the orphaned agent", || !running(agent));
     let switched = call(
         &h.home,
-        Request::SwitchModel {
+        Request::Session(SessionReq::SwitchModel {
             id: s.id.clone(),
             model: Some("gpt-5.6-luna".into()),
             effort: None,
             fast: None,
             ultracode: None,
-        },
+        }),
     );
     // The session ended with its agent, so nothing is restarted in its place.
     assert_eq!(switched.unwrap_err(), "agent is not running");
@@ -871,7 +889,7 @@ fn as_agent_out(
     child.wait_with_output().unwrap()
 }
 fn pending(h: &Harness) -> usize {
-    match call(&h.home, Request::Snapshot).unwrap() {
+    match call(&h.home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions.iter().map(|s| s.pending.len()).sum(),
         r => panic!("wrong reply {r:?}"),
     }
@@ -905,11 +923,11 @@ fn core_kill9_reattach_30x() {
     h.wait_text(&asking.id, "asking up");
     call(
         &h.home,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: asking.id.clone(),
             event: "PermissionRequest".into(),
             payload: json!({"tool_name": "Bash", "tool_input": {"command": "echo A"}, "nunchiro_event_id": "a"}),
-        },
+        }),
     )
     .unwrap();
     assert_eq!(pending(&h), 1);
@@ -924,7 +942,7 @@ fn core_kill9_reattach_30x() {
         if took >= REATTACH {
             slow.push(took);
         }
-        match call(&h.home, Request::Snapshot).unwrap() {
+        match call(&h.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => {
                 for (id, pid) in ids.iter().zip(&pids) {
                     let s = sessions.iter().find(|s| s.id == *id).unwrap();
@@ -967,21 +985,21 @@ fn core_kill9_reattach_30x() {
     // Typing still reaches the reattached agent.
     call(
         &h.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: printer.id.clone(),
             text: "still here\r".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
     h.wait_text(&printer.id, "still here");
     call(
         &h.home,
-        Request::Close {
+        Request::Session(SessionReq::Close {
             id: printer.id.clone(),
-        },
+        }),
     )
     .unwrap();
     assert!(
@@ -1012,7 +1030,9 @@ fn serve_restart_new_build() {
         .env_remove("NUNCHIRO_TOKEN")
         .spawn()
         .unwrap();
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     let s = h.start(&[
         "/bin/sh",
         "-c",
@@ -1064,7 +1084,9 @@ fn a_holder_whose_bundle_was_replaced_reattaches() {
     call(&h.home, Request::Stop).unwrap();
     let _ = h.core.wait();
     h.core = installed(&h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     let go = h.home.join("go");
     let s = h.start(&[
         "/bin/sh",
@@ -1084,7 +1106,9 @@ fn a_holder_whose_bundle_was_replaced_reattaches() {
     fs::remove_dir_all(&old).unwrap();
 
     h.core = installed(&h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     // An unattached session also reads Running, but has no replay: the ring's text proves the attach.
     h.wait_text(&s.id, "before");
     fs::write(&go, "").unwrap();
@@ -1122,7 +1146,9 @@ fn full_quit_leaves_nothing() {
     )
     .unwrap();
     h.core = serve(&h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     let status = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .args(["serve", "status"])
         .env("NUNCHIRO_HOME", &h.home)
@@ -1219,7 +1245,9 @@ fn a_session_caller_cannot_make_the_core_exit() {
     assert!(h.core.try_wait().unwrap().is_none(), "the core went away");
     owner_exit(&mut h);
     h.core = serve(&h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     assert_eq!(h.session(&s.id).state, SessionState::Running);
 }
 
@@ -1245,7 +1273,7 @@ fn a_core_a_session_started_gets_every_session_back() {
     owner_exit(&mut h);
     let read = |s: &Session| {
         let id = s.id.clone();
-        call(&h.home, Request::Read { id, after: 0 }).is_ok()
+        call(&h.home, Request::Session(SessionReq::Read { id, after: 0 })).is_ok()
     };
     let until = Instant::now() + Duration::from_secs(30);
     while !cats.iter().chain([&caller]).all(read) {
@@ -1289,7 +1317,9 @@ fn an_agent_under_another_paths_holder_cannot_attach_as_core() {
         .env_remove("NUNCHIRO_TOKEN")
         .spawn()
         .unwrap();
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     let go = h.home.join("go");
     let result = h.home.join("attach.out");
     let attacker = h.home.join("attach.py");
@@ -1338,7 +1368,9 @@ open(out, "w").write(str(op))
     );
     // A core still attaches both.
     h.core = serve(&h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     wait("B reattached", || {
         h.session(&b.id).state == SessionState::Running
     });
@@ -1375,7 +1407,9 @@ fn a_hook_replayed_after_a_crash_waits_for_fresh_proof() {
         .unwrap();
     let _ = hook.wait();
     h.core = serve(&h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
     let back = h.session(&s.id);
     assert_eq!(back.state, SessionState::Running);
     assert_eq!(back.pending.len(), 1, "still waiting");
@@ -1388,11 +1422,11 @@ fn a_hook_replayed_after_a_crash_waits_for_fresh_proof() {
     assert!(
         call(
             &h.home,
-            Request::Answer {
+            Request::Approval(ApprovalReq::Answer {
                 item: item.id.clone(),
                 answer: nunchiro_core::queue::Answer::AllowOnce,
                 confirmed: false,
-            }
+            })
         )
         .is_err()
     );
@@ -1584,18 +1618,18 @@ impl Window {
 fn send_text(h: &Harness, id: &str, text: &str) {
     call(
         &h.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: id.into(),
             text: text.into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
 }
 fn listed(h: &Harness) -> Vec<String> {
-    match call(&h.home, Request::Snapshot).unwrap() {
+    match call(&h.home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => {
             let mut ids: Vec<String> = sessions.into_iter().map(|s| s.id).collect();
             ids.sort();
@@ -1639,7 +1673,9 @@ fn core_swap_keeps_sessions_and_the_window() {
     call(&h.home, Request::Stop).unwrap();
     let _ = h.core.wait();
     h.core = serve_from(&installed, &h.home);
-    wait("core start", || call(&h.home, Request::Snapshot).is_ok());
+    wait("core start", || {
+        call(&h.home, Request::Session(SessionReq::Snapshot)).is_ok()
+    });
 
     let shell = h.start(&["/bin/sh"]);
     send_text(&h, &shell.id, "echo one-$((40+2))\r");
@@ -1741,10 +1777,10 @@ fn contiguous(numbers: &[u64]) -> bool {
 fn output(h: &Harness, id: &str, after: u64) -> (Vec<u8>, u64, u64, bool) {
     match call(
         &h.home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.into(),
             after,
-        },
+        }),
     )
     .unwrap()
     {

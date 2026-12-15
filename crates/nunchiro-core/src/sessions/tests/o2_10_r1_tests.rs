@@ -646,11 +646,11 @@ fn o2_10_u_mf_5_and_6_caller_isolation_token_refusal_and_empty_account_denied() 
         id: format!("{}{}", crate::tokens::CALLER, created.id),
         project: proj.clone(),
     };
-    let req = Request::AgentFailover {
+    let req = Request::Session(crate::api::SessionReq::AgentFailover {
         id: worker_a.clone(),
         account: Some(String::new()),
         model: None,
-    };
+    });
     assert_eq!(crate::grants::request_target(&req), Some(worker_a.as_str()));
     assert!(
         core.check_token(&tok_caller, &req).is_err(),

@@ -63,6 +63,39 @@ fn ssh_login_note(alias: &str) -> String {
 pub fn relay_accepts(local: u32) -> bool {
     local == PROTOCOL || local == PROTOCOL + 1
 }
+
+#[derive(Deserialize)]
+struct RelayEnvelope {
+    #[serde(default)]
+    protocol: Option<serde_json::Value>,
+    #[serde(default)]
+    version: Option<serde_json::Value>,
+    #[serde(default)]
+    request: Option<Box<serde_json::value::RawValue>>,
+}
+
+/// Parse an incoming SSH relay stdin envelope without pre-normalizing `request` through
+/// `serde_json::Value`, preserving duplicate-key rejection and nesting depth bounds on
+/// the inner `Request` payload.
+pub fn parse_relay_envelope(
+    bytes: &[u8],
+    pkg_version: &str,
+) -> Result<crate::api::Request, String> {
+    let env: RelayEnvelope = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let window = env
+        .protocol
+        .as_ref()
+        .and_then(|v| v.as_u64())
+        .and_then(|p| u32::try_from(p).ok())
+        .is_some_and(relay_accepts);
+    if !window && env.version.as_ref().and_then(|v| v.as_str()) != Some(pkg_version) {
+        return Err(format!("version mismatch: remote nunchiro {pkg_version}"));
+    }
+    let raw = env
+        .request
+        .ok_or_else(|| "missing field `request`".to_string())?;
+    serde_json::from_str::<crate::api::Request>(raw.get()).map_err(|e| e.to_string())
+}
 /// V2-12m-a r3: an answered item stays hidden while its answer is on the way, and through one push after it landed
 /// (built before the remote applied it). A second push that still lists it shows it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

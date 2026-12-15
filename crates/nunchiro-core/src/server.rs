@@ -129,6 +129,22 @@ fn parse_legacy_envelope(
     Ok(env)
 }
 
+fn dispatch_token_request(home: &Path, owner: bool, req: &TokenReq) -> Response {
+    if !owner {
+        return Err("operation not granted".into());
+    }
+    match req {
+        TokenReq::TokenCreate {
+            scope,
+            project,
+            expires_in_ms,
+        } => crate::tokens::create(home, *scope, project.as_deref(), *expires_in_ms)
+            .map(|(token, secret)| Reply::TokenCreated { token, secret }),
+        TokenReq::TokenList => crate::tokens::list(home).map(|tokens| Reply::Tokens { tokens }),
+        TokenReq::TokenRevoke { id } => crate::tokens::revoke(home, id).map(|()| Reply::Ack),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
@@ -196,30 +212,10 @@ fn connection(
         // v2-10c: the library cache, read by the owner only (the app's `serve`); never a session or remote caller.
         // Unlocked: a resolve hashes stored files and never waits on the network.
         match &env.request {
-            Request::LibsResolve { .. }
-            | Request::LibsEntry { .. }
-            | Request::TokenCreate { .. }
-            | Request::TokenList
-            | Request::TokenRevoke { .. }
-                if !owner =>
-            {
+            Request::LibsResolve { .. } | Request::LibsEntry { .. } if !owner => {
                 return Err("operation not granted".into());
             }
-            // Ticket 573: outside-caller tokens are the owner's to make; the file is read without the registry lock.
-            Request::TokenCreate {
-                scope,
-                project,
-                expires_in_ms,
-            } => {
-                return crate::tokens::create(home, *scope, project.as_deref(), *expires_in_ms)
-                    .map(|(token, secret)| Reply::TokenCreated { token, secret });
-            }
-            Request::TokenList => {
-                return crate::tokens::list(home).map(|tokens| Reply::Tokens { tokens });
-            }
-            Request::TokenRevoke { id } => {
-                return crate::tokens::revoke(home, id).map(|()| Reply::Ack);
-            }
+            Request::Token(req) => return dispatch_token_request(home, owner, req),
             // Triggers, off the registry lock; every caller but the owner and a `trigger` token is refused there.
             Request::Trigger { action } => {
                 let action = action.clone();
@@ -241,7 +237,7 @@ fn connection(
             }
             _ => {}
         }
-        if let Request::MachineSettings { machine, inner } = env.request {
+        if let Request::Machine(MachineReq::MachineSettings { machine, inner }) = env.request {
             if !owner {
                 return Err("operation not granted".into());
             }
@@ -285,7 +281,7 @@ fn connection(
         {
             sessions.check_locked(&caller, &env.request)?;
         }
-        if let Request::AgentRead { id, source, lines } = &env.request
+        if let Request::Session(SessionReq::AgentRead { id, source, lines }) = &env.request
             && (source == "transcript" && !sessions.is_acp(id))
         {
             if stopping.load(Ordering::SeqCst) {
@@ -328,7 +324,7 @@ fn connection(
         }
         // Ticket 573 slice 2: a session's token (or the owner token from inside a session, swapped above) reads its own
         // project's events only.
-        if let Request::Events { project, since } = &env.request {
+        if let Request::Session(SessionReq::Events { project, since }) = &env.request {
             let owner = token_equal(env.token.as_bytes(), token.as_bytes());
             // A remote-flagged caller (V1A-04) sees only the sessions it owns, as in its snapshot.
             let (mine, room, owned) = if owner {
@@ -377,7 +373,9 @@ fn connection(
             });
         }
         // Ticket 259: a setup approval is a person's in the window or the token-less CLI; never a session's or a token's.
-        if let Request::SetupStatus { .. } | Request::SetupGrant { .. } = &env.request {
+        if let Request::Approval(ApprovalReq::SetupStatus { .. } | ApprovalReq::SetupGrant { .. }) =
+            &env.request
+        {
             if !owner {
                 return Err("operation not granted".into());
             }
@@ -437,10 +435,10 @@ fn connection(
                     Request::RoomSend { .. } | Request::RoomReply { .. } => {
                         sessions.room_may(&caller, &env.request)?;
                     }
-                    Request::AgentPrompt { id, .. }
-                    | Request::AgentSend { id, .. }
-                    | Request::SendText { id, .. }
-                    | Request::SteerNow { id, .. } => {
+                    Request::Session(
+                        SessionReq::AgentPrompt { id, .. } | SessionReq::AgentSend { id, .. },
+                    )
+                    | Request::Chat(ChatReq::SendText { id, .. } | ChatReq::SteerNow { id, .. }) => {
                         sessions.session_of(id)?;
                     }
                     _ => {}
@@ -488,34 +486,40 @@ fn connection(
             drop(sessions);
             return crate::sessions::locate::serve(registry, from, to);
         }
-        if matches!(env.request, Request::AgentFailover { .. })
-            || (caller.is_none() && matches!(env.request, Request::SwitchModel { .. }))
+        if matches!(
+            env.request,
+            Request::Session(SessionReq::AgentFailover { .. })
+        ) || (caller.is_none()
+            && matches!(
+                env.request,
+                Request::Session(SessionReq::SwitchModel { .. })
+            ))
         {
             drop(sessions);
             return crate::sessions::failover::dispatch(registry, caller.as_ref(), env.request);
         }
-        if let Request::ForgetMachine { alias } = env.request {
+        if let Request::Machine(MachineReq::ForgetMachine { alias }) = env.request {
             drop(sessions);
             return crate::sessions::forget_machine(registry, &alias);
         }
-        if let Request::MachineDetails { alias } = env.request {
+        if let Request::Machine(MachineReq::MachineDetails { alias }) = env.request {
             drop(sessions);
             return crate::machines::discovery::reply(registry, alias);
         }
         // v25f: outside the registry lock, as MachineDetails; a probe may wait on ssh for seconds.
-        if let Request::MachineAliases = env.request {
+        if let Request::Machine(MachineReq::MachineAliases) = env.request {
             drop(sessions);
             return crate::machines::aliases::reply(registry, home);
         }
-        if let Request::MachineProbe { host, user, port } = env.request {
+        if let Request::Machine(MachineReq::MachineProbe { host, user, port }) = env.request {
             drop(sessions);
             return crate::machines::aliases::probe(&host, user.as_deref(), port);
         }
-        if let Request::MachineShare = env.request {
+        if let Request::Machine(MachineReq::MachineShare) = env.request {
             drop(sessions);
             return crate::machines::share::reply();
         }
-        if let Request::MachineTrust { alias, link } = env.request {
+        if let Request::Machine(MachineReq::MachineTrust { alias, link }) = env.request {
             drop(sessions);
             return crate::machines::share::trust(registry, home, &alias, &link);
         }
@@ -611,21 +615,21 @@ fn connection(
             return crate::sessions::problem_fix(registry, Some(stopping), id, *fix);
         }
         // v2-3b: owner only (`check_agent` refuses session callers); chat reads and launch preparation run unlocked.
-        if let Request::HandoffPreview {
+        if let Request::Chat(ChatReq::HandoffPreview {
             id,
             through,
             last_five,
-        } = &env.request
+        }) = &env.request
         {
             drop(sessions);
             return crate::http::read_handoff(registry, id, through.as_deref(), *last_five);
         }
-        if let Request::HandoffSend {
+        if let Request::Chat(ChatReq::HandoffSend {
             from,
             to,
             text,
             acp_agent,
-        } = &env.request
+        }) = &env.request
         {
             drop(sessions);
             return crate::sessions::handoff_send(
@@ -655,12 +659,12 @@ fn connection(
             return crate::acp::setup(home, registry, Some(stopping), env.request);
         }
         // Ticket 358: runs the typed path's `--version` for up to 5 s, off the lock.
-        if let Request::AgentCommandCheck {
+        if let Request::Approval(ApprovalReq::AgentCommandCheck {
             agent,
             path,
             args,
             env,
-        } = env.request
+        }) = env.request
         {
             drop(sessions);
             return crate::approval::command_check(home, agent, path, args, env)
@@ -686,23 +690,25 @@ fn connection(
             return remote::run_owner_chat_read(sessions, home, registry, read);
         }
         // The starts waiting for memory: the owner's alone (`check_agent` refuses a session caller too).
-        if let Request::MemoryWaitList
-        | Request::MemoryWaitGo { .. }
-        | Request::MemoryWaitCancel { .. }
-        | Request::StartOrWait { .. } = &env.request
+        if let Request::Session(
+            SessionReq::MemoryWaitList
+            | SessionReq::MemoryWaitGo { .. }
+            | SessionReq::MemoryWaitCancel { .. }
+            | SessionReq::StartOrWait { .. },
+        ) = &env.request
         {
             if caller.is_some() {
                 return Err("operation not granted".into());
             }
             drop(sessions);
             return match &env.request {
-                Request::MemoryWaitGo { id } => {
+                Request::Session(SessionReq::MemoryWaitGo { id }) => {
                     crate::pressure::answer(registry, stopping, id, true)
                 }
-                Request::MemoryWaitCancel { id } => {
+                Request::Session(SessionReq::MemoryWaitCancel { id }) => {
                     crate::pressure::answer(registry, stopping, id, false)
                 }
-                Request::MemoryWaitList => Ok(Reply::MemoryWait {
+                Request::Session(SessionReq::MemoryWaitList) => Ok(Reply::MemoryWait {
                     entries: crate::pressure::shown()
                         .iter()
                         .filter_map(|e| serde_json::to_value(e).ok())
@@ -782,33 +788,41 @@ fn connection(
                 s
             }
         };
-        let relay_verified = matches!(env.request, Request::WindowAnswer { .. })
-            && owner
+        let relay_verified = matches!(
+            env.request,
+            Request::Approval(ApprovalReq::WindowAnswer { .. })
+        ) && owner
             && caller.is_none()
             && peer.as_ref().is_ok_and(|p| crate::peer::is_relay(p, home));
         peer::check_window_only(&sessions, &mut env.request, relay_verified)?;
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
-        if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
+        if caller.is_none() && matches!(env.request, Request::Approval(ApprovalReq::Answer { .. }))
+        {
             drop(sessions);
             return crate::server::hands::answer_owner_off_lock(registry, stopping, env.request);
         }
         let hook_event = match &env.request {
-            Request::Hook { event, payload, .. } if event == "PermissionRequest" => {
+            Request::Session(SessionReq::Hook { event, payload, .. })
+                if event == "PermissionRequest" =>
+            {
                 payload["nunchiro_event_id"].as_str().map(str::to_string)
             }
             _ => None,
         };
         let hook_session = match &env.request {
-            Request::Hook { id, .. } => Some(id.clone()),
+            Request::Session(SessionReq::Hook { id, .. }) => Some(id.clone()),
             _ => None,
         };
         // Ticket 991 B3: set by `nunchiro hook --hold`, whose own bounds and the agent's hook timeout are long too.
-        let hold = matches!(&env.request, Request::Hook { payload, .. } if payload["nunchiro_hold"] == true);
-        let aggregate = matches!(env.request, Request::Snapshot); // v1a-06
-        let listed = matches!(env.request, Request::Snapshot | Request::List); // v1a-06
+        let hold = matches!(&env.request, Request::Session(SessionReq::Hook { payload, .. }) if payload["nunchiro_hold"] == true);
+        let aggregate = matches!(env.request, Request::Session(SessionReq::Snapshot)); // v1a-06
+        let listed = matches!(
+            env.request,
+            Request::Session(SessionReq::Snapshot | SessionReq::List)
+        ); // v1a-06
         // v1b-02: retain payload until the existing queue/waiting effects have completed.
         let chat_stop = match &env.request {
-            Request::Hook { id, event, payload } if event == "Stop" => {
+            Request::Session(SessionReq::Hook { id, event, payload }) if event == "Stop" => {
                 Some((id.clone(), payload.clone()))
             }
             _ => None,
@@ -822,7 +836,7 @@ fn connection(
         // V2.5-39 (ticket 187): the turn-end nudge is for the session the token and peer check resolved, the hook's
         // own; the owner's hook calls and every payload field are ignored.
         let nudge = match &env.request {
-            Request::Hook { id, event, .. }
+            Request::Session(SessionReq::Hook { id, event, .. })
                 if !owner && (event == "Stop" || event == "UserPromptSubmit") =>
             {
                 sessions
@@ -837,7 +851,7 @@ fn connection(
         // (`Sessions::room_question`). The ask is recorded only while the deny can still reach the bridge (the nudge's
         // budget, counted from the bridge's start); later, or for the owner's hook calls, the hook takes today's path.
         let question = match &env.request {
-            Request::Hook { id, event, payload }
+            Request::Session(SessionReq::Hook { id, event, payload })
                 if !owner
                     && caller.is_none()
                     && event == "PreToolUse"

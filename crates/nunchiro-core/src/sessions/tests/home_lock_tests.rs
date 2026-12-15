@@ -337,37 +337,37 @@ fn a_home_seats_child_inherits_the_lock() {
         ..claude_start(&elsewhere, &[])
     };
     for request in [
-        Request::Start {
+        Request::Session(crate::api::SessionReq::Start {
             session: shell_start.clone(),
             folder: None,
             env: Default::default(),
             receipt: None,
-        },
-        Request::Start {
+        }),
+        Request::Session(crate::api::SessionReq::Start {
             session: claude_start(&work, &["--bare"]),
             folder: None,
             env: Default::default(),
             receipt: None,
-        },
-        Request::Start {
+        }),
+        Request::Session(crate::api::SessionReq::Start {
             session: claude_start(&elsewhere, &[]),
             folder: None,
             env: Default::default(),
             receipt: None,
-        },
+        }),
         // Codex MUST: no worktree requests at all.
         serde_json::from_value(serde_json::json!({"op":"worktree","operation":"list","project":null,"path":null,"branch":null,"base":"","label":""})).unwrap(),
-        Request::SendText {
+        Request::Chat(crate::api::ChatReq::SendText {
             id: "someone-else".into(),
             text: "osascript".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
-        Request::AgentPrompt {
+        }),
+        Request::Session(crate::api::SessionReq::AgentPrompt {
             id: "someone-else".into(),
             text: "send it".into(),
-        },
+        }),
         Request::Stop,
     ] {
         assert!(
@@ -376,16 +376,21 @@ fn a_home_seats_child_inherits_the_lock() {
         );
     }
     assert_eq!(
-        core.check_agent(&caller, &Request::AgentGet { id: id.clone() }),
+        core.check_agent(
+            &caller,
+            &Request::Session(crate::api::SessionReq::AgentGet { id: id.clone() })
+        ),
         Ok(())
     );
     // Final review S6: a child starts in the Home folder itself; a subfolder (whose `.claude` the parent could write)
     // is refused.
-    let start_in = |dir: &Path| Request::Start {
-        session: claude_start(dir, &[]),
-        folder: None,
-        env: Default::default(),
-        receipt: None,
+    let start_in = |dir: &Path| {
+        Request::Session(crate::api::SessionReq::Start {
+            session: claude_start(dir, &[]),
+            folder: None,
+            env: Default::default(),
+            receipt: None,
+        })
     };
     assert!(core.check_agent(&caller, &start_in(&seat)).is_ok());
     assert!(refused(start_in(&work)).contains("seat lock"));
@@ -399,10 +404,10 @@ fn a_home_seats_child_inherits_the_lock() {
     let adopted = core.start(&free_child).unwrap().id;
     free_child.committed = true;
     core.entries.get_mut(&adopted).unwrap().meta.parent = Some(id.clone());
-    let prompt = Request::AgentPrompt {
+    let prompt = Request::Session(crate::api::SessionReq::AgentPrompt {
         id: adopted.clone(),
         text: "send it".into(),
-    };
+    });
     assert!(
         core.check_agent(&caller, &prompt)
             .unwrap_err()
@@ -643,40 +648,40 @@ fn a_locked_seat_takes_input_only_from_the_owner() {
     };
     let id = f.id.clone();
     for request in [
-        Request::SendText {
+        Request::Chat(crate::api::ChatReq::SendText {
             id: id.clone(),
             text: "LOCKTEST".into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
-        Request::SendKeys {
+        }),
+        Request::Chat(crate::api::ChatReq::SendKeys {
             id: id.clone(),
             keys: vec!["enter".into()],
             seen: vec![],
             composer: false,
-        },
-        Request::AgentSend {
+        }),
+        Request::Session(crate::api::SessionReq::AgentSend {
             id: id.clone(),
             text: "LOCKTEST".into(),
-        },
-        Request::AgentPrompt {
+        }),
+        Request::Session(crate::api::SessionReq::AgentPrompt {
             id: id.clone(),
             text: "LOCKTEST".into(),
-        },
-        Request::SteerNow {
+        }),
+        Request::Chat(crate::api::ChatReq::SteerNow {
             id: id.clone(),
             text: "LOCKTEST".into(),
             seen: vec![],
-        },
-        Request::AgentKeys {
+        }),
+        Request::Session(crate::api::SessionReq::AgentKeys {
             id: id.clone(),
             keys: vec!["enter".into()],
-        },
-        Request::CancelSend {
+        }),
+        Request::Chat(crate::api::ChatReq::CancelSend {
             id: id.clone(),
             send: "s1".into(),
-        },
+        }),
     ] {
         let e = f.core.handle_agent(&peer, request.clone()).unwrap_err();
         assert!(e.contains("seat is locked"), "{request:?}: {e}");
@@ -689,13 +694,13 @@ fn a_locked_seat_takes_input_only_from_the_owner() {
         ""
     );
     // The owner still reaches it.
-    let owner = f.core.handle(Request::SendText {
+    let owner = f.core.handle(Request::Chat(crate::api::ChatReq::SendText {
         id: id.clone(),
         text: "owner".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    });
+    }));
     assert!(matches!(owner, Ok(Reply::Ack)), "{owner:?}");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while fs::read_to_string(f.home.join("got")).unwrap_or_default() != "owner" {
@@ -729,10 +734,10 @@ fn a_prompt_behind_unsent_words_writes_nothing() {
     let id = f.id.clone();
     let sent = f.core.handle_agent(
         &peer,
-        Request::AgentSend {
+        Request::Session(crate::api::SessionReq::AgentSend {
             id: id.clone(),
             text: "typed".into(),
-        },
+        }),
     );
     assert!(
         matches!(&sent, Ok(Reply::Delivery { send }) if send.status == "delivered"),
@@ -740,10 +745,10 @@ fn a_prompt_behind_unsent_words_writes_nothing() {
     );
     let queued = f.core.handle_agent(
         &peer,
-        Request::AgentPrompt {
+        Request::Session(crate::api::SessionReq::AgentPrompt {
             id: id.clone(),
             text: "next".into(),
-        },
+        }),
     );
     let Ok(Reply::Delivery { send }) = queued else {
         panic!("{queued:?}")

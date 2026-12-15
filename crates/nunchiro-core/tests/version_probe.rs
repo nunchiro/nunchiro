@@ -45,7 +45,7 @@ impl Core {
             project,
         };
         let until = Instant::now() + Duration::from_secs(30);
-        while call(&core.home, Request::Snapshot).is_err() {
+        while call(&core.home, Request::Session(SessionReq::Snapshot)).is_err() {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(20));
         }
@@ -60,7 +60,7 @@ impl Core {
     fn start(&self) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -75,14 +75,14 @@ impl Core {
                     resume: None,
                     account: None,
                 },
-            },
+            }),
         ) {
             Ok(Reply::Started { session, .. }) => session,
             other => panic!("start failed: {other:?}"),
         }
     }
     fn session(&self, id: &str) -> Session {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
             _ => panic!(),
         }

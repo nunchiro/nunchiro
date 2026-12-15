@@ -59,7 +59,7 @@ fn core(tag: &str, claude: bool) -> home::ServeGuard {
 fn start_with(home: &Path, args: Vec<String>) -> Response {
     call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -74,7 +74,7 @@ fn start_with(home: &Path, args: Vec<String>) -> Response {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
 }
 
@@ -92,7 +92,8 @@ fn start(home: &Path) -> (Session, String) {
 }
 
 fn session(home: &Path, id: &str) -> Session {
-    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Session(SessionReq::Snapshot))
+    else {
         panic!("snapshot")
     };
     sessions.into_iter().find(|s| s.id == id).unwrap()
@@ -101,10 +102,10 @@ fn session(home: &Path, id: &str) -> Session {
 fn screen(home: &Path, id: &str) -> String {
     match call(
         home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     ) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         other => panic!("{other:?}"),
@@ -130,13 +131,13 @@ fn wait(what: &str, done: impl FnMut() -> bool) {
 fn type_keys(home: &Path, id: &str, text: &str) -> Response {
     call(
         home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: id.into(),
             text: text.into(),
             seen: vec![],
             composer: false,
             unheard: false,
-        },
+        }),
     )
 }
 
@@ -233,12 +234,12 @@ fn ctrl_c_that_ends_the_agent_leaves_the_shell() {
     let (s, _) = start(&core.home);
     call(
         &core.home,
-        Request::SendKeys {
+        Request::Chat(ChatReq::SendKeys {
             id: s.id.clone(),
             keys: vec!["ctrl+c".into()],
             seen: vec![],
             composer: false,
-        },
+        }),
     )
     .unwrap();
     shell_answers(&core.home, &s.id);
@@ -274,10 +275,10 @@ fn agent_send_refused_after_agent_ended() {
         call_as(
             &core.home,
             token,
-            Request::AgentSend {
+            Request::Session(SessionReq::AgentSend {
                 id: ended.id.clone(),
                 text: "rm -rf important".into(),
-            },
+            }),
         )
     };
     // Before: another agent's send queues (the fake has no composer), as for any running agent.
@@ -291,10 +292,10 @@ fn agent_send_refused_after_agent_ended() {
     // The owner's prompt (the delivery path) is refused the same way; only the user's own keys reach the shell.
     let owner = call(
         &core.home,
-        Request::AgentPrompt {
+        Request::Session(SessionReq::AgentPrompt {
             id: ended.id.clone(),
             text: "echo owner-$((40+2))".into(),
-        },
+        }),
     )
     .unwrap_err();
     assert!(owner.contains("agent is not running"), "{owner}");
@@ -302,21 +303,21 @@ fn agent_send_refused_after_agent_ended() {
     let gone = call_as(
         &core.home,
         &ended_token,
-        Request::AgentSend {
+        Request::Session(SessionReq::AgentSend {
             id: other.id.clone(),
             text: "hi".into(),
-        },
+        }),
     )
     .unwrap_err();
     assert!(gone.contains("unauthorized"), "{gone}");
     let hook = call_as(
         &core.home,
         &ended_token,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: ended.id.clone(),
             event: "Notification".into(),
             payload: json!({"message": "after the end"}),
-        },
+        }),
     );
     assert!(hook.is_err(), "{hook:?}");
     thread::sleep(Duration::from_millis(500));
@@ -332,10 +333,10 @@ fn queued_sends_cancelled_when_agent_ends() {
     for n in 0..5 {
         match call(
             &core.home,
-            Request::AgentSend {
+            Request::Session(SessionReq::AgentSend {
                 id: s.id.clone(),
                 text: format!("queued-{n}"),
-            },
+            }),
         ) {
             Ok(Reply::Delivery { send }) => assert_eq!(send.status, "queued"),
             other => panic!("{other:?}"),
@@ -374,22 +375,22 @@ fn decisions_close_when_agent_ends() {
     // An answer to it now would type its keys into the shell: refused.
     let answer = call(
         &core.home,
-        Request::Answer {
+        Request::Approval(ApprovalReq::Answer {
             item,
             answer: nunchiro_core::queue::Answer::Choose { index: 0 },
             confirmed: false,
-        },
+        }),
     );
     assert!(answer.is_err(), "{answer:?}");
     // The closed item does not hold the user's own keys: Esc (Stop's gate) and a line both reach the shell.
     call(
         &core.home,
-        Request::SendKeys {
+        Request::Chat(ChatReq::SendKeys {
             id: s.id.clone(),
             keys: vec!["esc".into()],
             seen: vec![],
             composer: false,
-        },
+        }),
     )
     .unwrap();
     shell_answers(&core.home, &s.id);
@@ -461,10 +462,10 @@ fn shell_prompt_is_not_a_composer() {
     assert!(now.permission_mode.is_none());
     let send = call(
         &core.home,
-        Request::AgentPrompt {
+        Request::Session(SessionReq::AgentPrompt {
             id: s.id.clone(),
             text: "echo typed-$((3+4))".into(),
-        },
+        }),
     );
     assert!(send.unwrap_err().contains("agent is not running"));
     thread::sleep(Duration::from_millis(500));
@@ -526,7 +527,9 @@ fn side_chat_refused_for_ended_parent() {
     quit_agent(&core.home, &parent.id, "0");
     let refused = start_side(&core.home, &parent.id).unwrap_err();
     assert!(refused.contains("parent is not running"), "{refused}");
-    let Ok(Reply::Snapshot { sessions, .. }) = call(&core.home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) =
+        call(&core.home, Request::Session(SessionReq::Snapshot))
+    else {
         panic!("snapshot")
     };
     assert!(!sessions.iter().any(|s| s.side_chat), "no side chat row");
@@ -546,7 +549,9 @@ fn side_chat_not_wrapped() {
     });
     fs::write(core.home.join(format!("exit-{}", side.id)), "0").unwrap();
     wait("the side chat ends with its agent", || {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(&core.home, Request::Snapshot) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&core.home, Request::Session(SessionReq::Snapshot))
+        else {
             panic!("snapshot")
         };
         sessions
@@ -559,25 +564,25 @@ fn side_chat_not_wrapped() {
 fn send_text(home: &Path, id: &str, text: &str, composer: bool) -> Response {
     call(
         home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: id.into(),
             text: text.into(),
             seen: vec![],
             composer,
             unheard: false,
-        },
+        }),
     )
 }
 
 fn send_enter(home: &Path, id: &str, composer: bool) -> Response {
     call(
         home,
-        Request::SendKeys {
+        Request::Chat(ChatReq::SendKeys {
             id: id.into(),
             keys: vec!["enter".into()],
             seen: vec![],
             composer,
-        },
+        }),
     )
 }
 
@@ -640,12 +645,12 @@ fn start_worker(home: &Path, lead_token: &str, label: &str) -> Response {
     call_as(
         home,
         lead_token,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
             session: worker_session(label, home),
-        },
+        }),
     )
 }
 
@@ -664,7 +669,8 @@ fn worker(home: &Path, lead_token: &str) -> Session {
 
 /// The session's state, or `None` once the snapshot no longer lists it.
 fn listed_state(home: &Path, id: &str) -> Option<SessionState> {
-    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Session(SessionReq::Snapshot))
+    else {
         panic!("snapshot")
     };
     sessions.into_iter().find(|s| s.id == id).map(|s| s.state)

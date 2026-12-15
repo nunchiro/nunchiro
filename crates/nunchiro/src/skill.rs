@@ -60,7 +60,12 @@ fn seat_bot_id(home: &Path) -> Option<String> {
     if !home.join("core.sock").exists() {
         return None;
     }
-    match super::call_local(home, Request::AgentGet { id: "self".into() }).ok()? {
+    match super::call_local(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::AgentGet { id: "self".into() }),
+    )
+    .ok()?
+    {
         Reply::Agent { session } => session.teammate,
         _ => None,
     }

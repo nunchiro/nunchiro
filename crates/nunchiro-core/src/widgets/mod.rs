@@ -643,7 +643,9 @@ pub(crate) fn handle(
         }
         // v1b-22
         Request::WidgetPage { name } => {
-            let Reply::Snapshot { sessions: all, .. } = sessions.handle(Request::Snapshot)? else {
+            let Reply::Snapshot { sessions: all, .. } =
+                sessions.handle(Request::Session(crate::api::SessionReq::Snapshot))?
+            else {
                 return Err("unexpected snapshot reply".into());
             };
             let enabled = sessions.web_widgets();
@@ -661,7 +663,9 @@ pub(crate) fn handle(
             })
         }
         Request::WidgetRun { name, session } => {
-            let Reply::Snapshot { sessions: all, .. } = sessions.handle(Request::Snapshot)? else {
+            let Reply::Snapshot { sessions: all, .. } =
+                sessions.handle(Request::Session(crate::api::SessionReq::Snapshot))?
+            else {
                 return Err("unexpected snapshot reply".into());
             };
             drop(sessions);

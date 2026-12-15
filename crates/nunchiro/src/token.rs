@@ -25,11 +25,11 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             super::ensure_core(home)?;
             let Reply::TokenCreated { token, secret } = super::call(
                 home,
-                Request::TokenCreate {
+                Request::Token(TokenReq::TokenCreate {
                     scope: scope.ok_or("--scope read|supervised|full|trigger is required")?,
                     project,
                     expires_in_ms: expires,
-                },
+                }),
             )?
             else {
                 return Err("invalid token reply".into());
@@ -44,7 +44,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         }
         ["list", flags @ ..] if flags.iter().all(|f| *f == "--json") => {
             super::ensure_core(home)?;
-            let Reply::Tokens { tokens } = super::call(home, Request::TokenList)? else {
+            let Reply::Tokens { tokens } = super::call(home, Request::Token(TokenReq::TokenList))? else {
                 return Err("invalid token reply".into());
             };
             if !flags.is_empty() {
@@ -70,7 +70,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         }
         ["revoke", id] => {
             super::ensure_core(home)?;
-            super::call(home, Request::TokenRevoke { id: (*id).into() })?;
+            super::call(home, Request::Token(TokenReq::TokenRevoke { id: (*id).into() }))?;
             Ok(())
         }
         _ => Err("usage: nunchiro token create --scope read|supervised|full [--project DIR] [--expires 30m|12h|7d] | list [--json] | revoke ID".into()),

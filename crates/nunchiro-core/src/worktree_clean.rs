@@ -1064,7 +1064,7 @@ pub(crate) fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AgentKind, Request, StartSession};
+    use crate::api::{AgentKind, Request, SessionReq, StartSession};
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -1708,7 +1708,7 @@ mod tests {
         registry
             .lock()
             .unwrap()
-            .handle(Request::Close { id: session.id })
+            .handle(Request::Session(SessionReq::Close { id: session.id }))
             .unwrap();
         let _ = std::fs::remove_dir_all(home);
     }

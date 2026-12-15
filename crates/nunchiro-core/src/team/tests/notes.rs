@@ -44,13 +44,13 @@ fn text(reply: crate::api::Response) -> Result<String, String> {
 fn say(reg: &std::sync::Mutex<crate::sessions::Sessions>, id: &str, words: &str) {
     reg.lock()
         .unwrap()
-        .handle_heard(Request::SendText {
+        .handle_heard(Request::Chat(crate::api::ChatReq::SendText {
             id: id.into(),
             text: format!("{words}\r"),
             seen: vec![],
             composer: true,
             unheard: false,
-        })
+        }))
         .unwrap();
 }
 /// A coordinator with a terminal (`/bin/cat` in a shell session named "Settings search"), so the composer's
@@ -452,13 +452,13 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
         decide(&coord, "and ship the search today please").unwrap();
         reg.lock()
             .unwrap()
-            .handle_heard(Request::SendText {
+            .handle_heard(Request::Chat(crate::api::ChatReq::SendText {
                 id: coord.clone(),
                 text: "Earlier: index every settings row by its label first\r".into(),
                 seen: vec![],
                 composer: true,
                 unheard: true,
-            })
+            }))
             .unwrap();
         assert!(
             decide(&coord, "index every settings row by its label")
@@ -667,11 +667,11 @@ fn design_first_holds_seats_until_the_user_approves() {
             .unwrap();
         reg.lock()
             .unwrap()
-            .handle(Request::Answer {
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: card.id,
                 answer: crate::queue::Answer::Choose { index: 0 },
                 confirmed: true,
-            })
+            }))
             .unwrap();
         let d = notes::view(&home, &proj).unwrap().decisions;
         assert_eq!(d.last().unwrap().source, "your card");
@@ -819,13 +819,13 @@ fn only_the_users_composer_send_is_heard() {
         for composer in [true, false] {
             let _ = reg.lock().unwrap().handle_agent(
                 &agent,
-                Request::SendText {
+                Request::Chat(crate::api::ChatReq::SendText {
                     id: coord.clone(),
                     text: format!("{phrase}\r"),
                     seen: vec![],
                     composer,
                     unheard: false,
-                },
+                }),
             );
         }
         // A room line, the core's prompt, and keys typed in the terminal (not the composer).
@@ -837,13 +837,16 @@ fn only_the_users_composer_send_is_heard() {
             project: Some(proj.clone()),
         });
         let _ = reg.lock().unwrap().prompt_as_user(&coord, phrase.into());
-        let _ = reg.lock().unwrap().handle_heard(Request::SendText {
-            id: coord.clone(),
-            text: format!("{phrase}\r"),
-            seen: vec![],
-            composer: false,
-            unheard: false,
-        });
+        let _ = reg
+            .lock()
+            .unwrap()
+            .handle_heard(Request::Chat(crate::api::ChatReq::SendText {
+                id: coord.clone(),
+                text: format!("{phrase}\r"),
+                seen: vec![],
+                composer: false,
+                unheard: false,
+            }));
         assert!(
             !notes::designing(&home, &proj),
             "nothing but the composer is heard"

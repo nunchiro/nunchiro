@@ -153,7 +153,7 @@ fn explain(home: &Path, args: &[&str]) -> Result<(), String> {
     super::ensure_core(home)?;
     let reply = super::call_local(
         home,
-        Request::PlaceExplain {
+        Request::Machine(nunchiro_core::api::MachineReq::PlaceExplain {
             project,
             machine: parsed.machine,
             needs: parsed.needs,
@@ -161,7 +161,7 @@ fn explain(home: &Path, args: &[&str]) -> Result<(), String> {
             kind: parsed.kind,
             continues: parsed.continues,
             class: parsed.class,
-        },
+        }),
     )?;
     let Reply::PlaceExplain { explain } = reply else {
         return Err("unexpected place explain reply".into());

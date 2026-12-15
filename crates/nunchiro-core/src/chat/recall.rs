@@ -103,7 +103,7 @@ impl Plan {
     ) -> Result<Plan, String> {
         let on = on(sessions.feature(crate::team::MEMORY_KEY).as_ref());
         let crate::api::Reply::Snapshot { sessions: rows, .. } =
-            sessions.handle(crate::api::Request::List)?
+            sessions.handle(crate::api::Request::Session(crate::api::SessionReq::List))?
         else {
             return Err("session list unavailable".into());
         };

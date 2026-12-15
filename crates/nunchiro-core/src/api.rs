@@ -23,10 +23,22 @@ pub use nunchiro_wire::worktree::{
 mod reply;
 pub use reply::{Envelope, Reply, Response, decode_response};
 mod session_types;
+pub use nunchiro_wire::approval::{APPROVAL_ALL_OPS, ApprovalReq};
+pub use nunchiro_wire::chat::{CHAT_ALL_OPS, ChatReq};
+pub use nunchiro_wire::permission::{PERMISSION_ALL_OPS, PermissionReq};
+pub use nunchiro_wire::token::{TOKEN_ALL_OPS, TokenReq};
 pub use session_types::BoardTaskRequest;
+mod legacy_codec;
+pub use legacy_codec::{ALL_OPS, MAX_REQUEST_NESTING};
+pub mod machine;
+pub use machine::{MACHINE_ALL_OPS, MachineReq};
+pub mod session;
+pub use session::{SESSION_ALL_OPS, SessionReq};
 // The published wire schema, written by a test (docs/api.md).
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod wire_corpus_tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -336,173 +348,24 @@ mod listed_tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "Request"))]
+#[serde(remote = "Self", tag = "op", rename_all = "snake_case")]
 pub enum Request {
-    // v1a-06: RemoteService is interpreted only by the SSH relay.
-    RemoteService {
-        restart: bool,
-    },
-    // v1a-06: Remote is authorized locally; Forwarded is remote-owner-only.
-    Remote {
-        machine: String,
-        request: Box<Request>,
-    },
-    AddMachine {
-        alias: String,
-        host: String,
-        user: Option<String>,
-        port: Option<u32>,
-        // Edit: saves over a listed alias (its project mappings stay); the same values write nothing.
-        #[serde(default)]
-        replace: bool,
-    },
-    ForgetMachine {
-        alias: String,
-    },
-    /// The owner's access ceiling and project folders for a listed machine; an omitted field keeps its value and
-    /// `projects` replaces the map whole. Applies from the machine's next start.
-    MachineSet {
-        alias: String,
-        #[serde(default)]
-        access: Option<crate::machines::MachineAccess>,
-        #[serde(default)]
-        projects: Option<std::collections::BTreeMap<PathBuf, PathBuf>>,
-    },
-    /// SET-2: cached non-SSH read of This Mac and paired environments (owner and sessions).
-    MachineList,
-    /// SET-2: owner-only metadata edit (`machine-meta.v2.json`) for This Mac or a paired alias.
-    MachineMetaSet {
-        target: crate::machines::meta::MetaTarget,
-        #[serde(default, deserialize_with = "crate::machines::meta::de_patch")]
-        role_note: Option<Option<String>>,
-        #[serde(default, deserialize_with = "crate::machines::meta::de_patch")]
-        max_workers: Option<Option<u32>>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "crate::machines::meta::de_patch"
-        )]
-        display_name: Option<Option<String>>,
-    },
-    /// Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,
-    /// which the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.
-    MachineStart {
-        access: crate::machines::MachineAccess,
-        start: Box<Request>,
-    },
-    /// SET-2: owner-only remote settings read/write wrapper (fail-closed on older cores).
-    MachineSettings {
-        #[serde(default)]
-        machine: String,
-        inner: Box<Request>,
-    },
-    /// SET-2: destination admission wrapper carrying the origin worker cap. Older cores fail closed on unknown variant.
-    Admit {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cap: Option<u32>,
-        start: Box<Request>,
-    },
-    MachineDetails {
-        alias: Option<String>,
-    },
-    // v25f: the Add form's suggestions and its Test; both owner-only and read-only.
-    MachineAliases,
-    MachineProbe {
-        host: String,
-        user: Option<String>,
-        port: Option<u32>,
-    },
-    // Ticket 1050: Share this Mac (reads only) and a pasted link's Test (writes one Nunchiro-owned known_hosts line).
-    MachineShare,
-    MachineTrust {
-        alias: String,
-        link: String,
-    },
-    MachineStatus {
-        label: Option<String>,
-        #[serde(default)]
-        retry: bool,
-    },
-    /// Read-only machine health snapshot (`v: 1`), allowed on every link level.
-    Health,
-    /// Read-only list of directed machine links from this core, allowed on every link level.
-    Links,
-    /// Machine policy, link lifecycle, folder mapping, and session proposal operations.
-    MachinePolicy {
-        action: crate::machines::policy::Action,
-    },
-    /// Read-only placement dry run (`nunchiro place explain`, MCP `place_explain`). Starts nothing.
-    PlaceExplain {
-        project: PathBuf,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        machine: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        needs: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mode: Option<crate::machines::place::PermissionMode>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<AgentKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        continues: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class: Option<crate::machines::place::SeatClass>,
-    },
-    /// Opt-in placement wrapper for a start carrying `--machine <m|auto|local>` and `--needs`.
-    /// Unwrapped on the Home core; never sent over SSH to a peer.
-    PlaceStart {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        machine: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        needs: Vec<String>,
-        start: Box<Request>,
-    },
-    /// Read-only bounded folder discovery on the destination core by normalized origin URL.
-    FolderProbe {
-        repos: Vec<String>,
-        #[serde(default)]
-        hints: Vec<String>,
-    },
-    Forwarded {
-        caller: crate::machines::Caller,
-        request: Box<Request>,
-    },
-    // v1b-02
-    ChatPage {
-        id: String,
-        #[serde(default)]
-        before: Option<u64>,
-        #[serde(default)]
-        after: Option<u64>,
-    },
-    // v2-3a: the handoff text for a session's chat since its last agent switch; window only.
-    HandoffPreview {
-        id: String,
-        #[serde(default)]
-        through: Option<String>,
-        #[serde(default)]
-        last_five: bool,
-    },
-    // v2-3b: on the user's Enter: starts (or reuses) a session of `to` in `from`'s folder and sends `text` there as one
-    // user message. Owner and window only.
-    HandoffSend {
-        from: String,
-        to: AgentKind,
-        text: String,
-        // V2-4b: the approved `agents.toml` entry to hand off to; required exactly when `to` is `acp`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        acp_agent: Option<String>,
-    },
+    #[serde(skip)]
+    Machine(MachineReq),
+    #[serde(skip)]
+    Token(TokenReq),
+    #[serde(skip)]
+    Permission(PermissionReq),
+    #[serde(skip)]
+    Approval(ApprovalReq),
+    #[serde(skip)]
+    Session(SessionReq),
+    #[serde(skip)]
+    Chat(ChatReq),
     // v2-8b: the last known PR state from the chat's `gh pr` results; window only, no network.
     PrChip {
         id: String,
-    },
-    // V2-CF4: a session's sub-agents for the tree; read-only (the last 256 KiB of its transcript). Allowed for the window and
-    // the paired browser role (watch, like `ChatPage`); refused on the owner socket, for session tokens and for `Remote`.
-    // Needs 169: `open` (a `Kid.id`) also returns that child's own output (`Reply::Subagents.opened`); never a path.
-    Subagents {
-        id: String,
-        #[serde(default)]
-        open: Option<String>,
     },
     // v2-8c: live PR status through the user's gh (opt-in); window only. A read, with `url` the PR it asks about.
     PrLive {
@@ -608,19 +471,6 @@ pub enum Request {
     LibsEntry {
         sha384: String,
     },
-    // Ticket 573 slice 3: outside-caller tokens. Owner only and local, answered by the socket server before any
-    // session check; a session or token caller is refused.
-    TokenCreate {
-        scope: crate::tokens::Scope,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        project: Option<PathBuf>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expires_in_ms: Option<u64>,
-    },
-    TokenList,
-    TokenRevoke {
-        id: String,
-    },
     // v2-2a: owner and window only. The list probes each account's signed-in state; an add creates the account and
     // opens its login tab.
     AccountList,
@@ -675,14 +525,6 @@ pub enum Request {
         // Ticket 324, "Nunchiro sessions only": the agent session ids to count; absent means every record on this Mac.
         #[serde(default)]
         sessions: Option<Vec<String>>,
-    },
-    /// Context of one local conversation, resolved by the core registry.
-    SessionContext {
-        id: String,
-        /// Ticket 1059: the Context widget's Show breakdown first types /context into the session (window only, as the
-        /// read; `Sessions::context_send` says when).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        refresh: bool,
     },
     // ticket-98: the `/` menu's user-level commands, skills and prompts for an agent kind; read only, window and owner only.
     UserCommands {
@@ -750,70 +592,6 @@ pub enum Request {
         from: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirm: Option<WorktreeLoss>,
-    },
-    AgentSend {
-        id: String,
-        text: String,
-    },
-    AgentPrompt {
-        id: String,
-        text: String,
-    },
-    /// The window's composer, before it sends a message: only the words the owner typed in it (no pasted text, handoff
-    /// context or image path). The folders they name become the Assistant's for this run (`folder_grant`; window only);
-    /// the window holds its message until they are in.
-    FolderOffer {
-        id: String,
-        text: String,
-    },
-    /// The window's Remove on the Assistant's folder line: the run's grant to `folder` ends (window only).
-    FolderRemove {
-        id: String,
-        folder: PathBuf,
-    },
-    /// v25-sendkeys: the composer's Ctrl+Enter. Claude Code's send-now breaks the running turn (Esc, through Stop's
-    /// gate) and this text then goes in where the ordinary send would put it: at once when the agent is idle, after
-    /// the broken turn unwinds when it was working. Nothing is written twice: a kind with no turn to interrupt, or an
-    /// Esc that fails, refuses with the reason and leaves the queue as it was.
-    SteerNow {
-        id: String,
-        text: String,
-        /// ticket 115, as `SendKeys`: the pending item ids the window has drawn; the interrupt is an Esc and takes
-        /// Stop's gate.
-        #[serde(default)]
-        seen: Vec<String>,
-    },
-    AgentKeys {
-        id: String,
-        keys: Vec<String>,
-    },
-    AgentRead {
-        id: String,
-        source: String,
-        lines: usize,
-    },
-    AgentGet {
-        id: String,
-    },
-    /// ORCH-2 §2.6, §3.7 (O2-10): continue a seat's conversation on another permitted account or switch its model.
-    AgentFailover {
-        id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        account: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        model: Option<String>,
-    },
-    /// Ticket 573 slice 2: the event log after `since` (`None`: none yet, only the cursor). A session's token sees its
-    /// own project's events only; the owner sees all, or `project`'s.
-    Events {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        project: Option<PathBuf>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        since: Option<u64>,
-    },
-    CancelSend {
-        id: String,
-        send: String,
     },
     // v1b-15
     BoardSnapshot,
@@ -899,122 +677,6 @@ pub enum Request {
     TreeGet,
     TreeEdit {
         edit: crate::tree::TreeEdit,
-    },
-    Start {
-        session: StartSession,
-        /// Existing managed worktree of `session.project`; absent keeps the normal start path.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        folder: Option<PathBuf>,
-        /// Ticket 573: `agent start --env KEY=VALUE`, for this start only (a restart or switch does not carry it).
-        /// The core takes only allow-list names and refuses secret words (`sessions::check_start_env`, ticket 595).
-        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-        env: std::collections::BTreeMap<String, String>,
-        /// Ticket 573 slice 2 (Orca): a start retried with the same receipt returns the first start's session.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        receipt: Option<String>,
-    },
-    /// `agent start --anyway`: the owner's `Start` (the only request it carries) that a memory-pressure hold lets
-    /// through (`pressure::check`). A session's own token asking it is refused.
-    StartAnyway {
-        start: Box<Request>,
-    },
-    /// The window's start that waits for memory when it is held (`pressure::wait`), instead of being refused. Window
-    /// only; its other starts keep the refusal and their Start anyway.
-    StartOrWait {
-        start: Box<Request>,
-    },
-    /// The starts waiting for memory (owner only).
-    MemoryWaitList,
-    /// The owner's Start anyway on a waiting start.
-    MemoryWaitGo {
-        id: String,
-    },
-    /// The owner's Cancel of a waiting start.
-    MemoryWaitCancel {
-        id: String,
-    },
-    /// The owner's Run now on a session waiting for the Mac (`governor`): its waiting heavy work runs at once.
-    MacRunNow {
-        id: String,
-    },
-    List,
-    Snapshot,
-    Read {
-        id: String,
-        #[serde(default)]
-        after: u64,
-    },
-    SendText {
-        id: String,
-        text: String,
-        /// The pending item ids drawn before the composer sent its text.
-        #[serde(default)]
-        seen: Vec<String>,
-        /// Gate composer text before any byte can answer an unseen dialog.
-        #[serde(default)]
-        composer: bool,
-        /// The window's fork send (a handoff preview with the user's words after it): not all the user's own words,
-        /// so the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        unheard: bool,
-    },
-    SendKeys {
-        id: String,
-        keys: Vec<String>,
-        /// ticket 115: the pending item ids the window has drawn; a bare Esc is refused while another one is pending.
-        #[serde(default)]
-        seen: Vec<String>,
-        /// ticket 123: this Enter submits text the window just sent; gated like Stop.
-        #[serde(default)]
-        composer: bool,
-    },
-    Resize {
-        id: String,
-        cols: u16,
-        rows: u16,
-    },
-    Close {
-        id: String,
-    },
-    /// Ticket 1130 C6: close for a restart only while the session is idle; refused while a turn runs or it waits for
-    /// the owner, in the same lock as the close, so the window never ends a turn that started after it looked.
-    CloseIdle {
-        id: String,
-    },
-    /// Ticket 1113: a lead tidies a session; uncertain work needs an owner card.
-    SessionTidy {
-        id: String,
-        why: String,
-    },
-    // V2-6d: owner and window only; brings back a stopped or done session closed less than 10 s ago.
-    CloseUndo {
-        id: String,
-    },
-    Label {
-        id: String,
-        label: String,
-    },
-    Hook {
-        id: String,
-        event: String,
-        payload: serde_json::Value,
-    },
-    QueueConnect,
-    Answer {
-        item: String,
-        answer: crate::queue::Answer,
-        #[serde(default)]
-        confirmed: bool,
-    },
-    /// DF-02: the owner window's folder-trust Yes forwarded to another Mac over SSH. Made only by the origin core's
-    /// owner-window route (`role.is_none()`) for cached folder-trust decisions; accepted on the destination `core.sock`
-    /// only from this core's own `nunchiro machine relay` descending from root `sshd`/`sshd-session` outside every
-    /// session tree. Outbox cards remain strictly refused on `core.sock`.
-    WindowAnswer {
-        item: String,
-        answer: crate::queue::Answer,
-        #[serde(default)]
-        confirmed: bool,
     },
     Stop,
     // V2-1b: the core exits and leaves every agent running in its holder (`serve restart`); the next core reattaches.
@@ -1173,47 +835,6 @@ pub enum Request {
     ExtensionsItemRemove {
         id: String,
     },
-    // v1b-14
-    /// What the permission sheet shows for the widget folder `~/.nunchiro/widgets/<name>`.
-    ApprovalStatus {
-        name: String,
-    },
-    /// Grants `level` for the folder content whose `hash` the user was shown. Window and token-less CLI only.
-    ApprovalGrant {
-        name: String,
-        level: crate::approval::Level,
-        hash: String,
-    },
-    // Ticket 259: a worktree's repo setup script (`orca.yaml`) for the approval sheet, and what start-an-agent does now.
-    // Owner only, local only (`worktree_setup::serve`).
-    SetupStatus {
-        path: PathBuf,
-    },
-    /// Approves the script text whose `hash` the sheet showed and runs it in the worktree's visible `setup` tab.
-    SetupGrant {
-        path: PathBuf,
-        hash: String,
-    },
-    // v1b-11: the session folder's changes against its start commit, plus untracked files. Owner only.
-    DiffList {
-        session: String,
-        /// Ticket 374: what the list compares with; the session's start commit when absent.
-        #[serde(default)]
-        scope: crate::diff::Scope,
-        /// Ticket 373: also read the Diff button's git facts (a few git calls); only the Diff dock asks.
-        #[serde(default)]
-        git: bool,
-        /// Ticket 463: a person asked (Diff opened, Refresh): read git now, never the list kept from its stamp.
-        #[serde(default)]
-        fresh: bool,
-    },
-    /// One file's unified patch; `path` must be one `DiffList` returned.
-    DiffFile {
-        session: String,
-        path: String,
-        #[serde(default)]
-        scope: crate::diff::Scope,
-    },
     /// v1a-09: reads the lifetime settings, applying `patch` first (persisted before it takes effect).
     QuitSettings {
         #[serde(default)]
@@ -1225,12 +846,6 @@ pub enum Request {
         login: Option<crate::git_providers::Id>,
         #[serde(default)]
         logout: Option<crate::git_providers::Id>,
-    },
-    /// v1a-23: `nunchiro permission-answers on|off`: the verified-yes switch for one project. From inside a session,
-    /// `on` waits for the owner (a waiting item); `off` always applies.
-    PermissionAnswers {
-        project: PathBuf,
-        on: bool,
     },
     /// v1a-07b: `nunchiro layout ...`, forwarded to a connected window (owner only).
     Layout {
@@ -1289,67 +904,6 @@ pub enum Request {
     /// `trigger` scope fires one.
     Trigger {
         action: crate::schedule::triggers::Action,
-    },
-    /// v1a-10: owner only. Claude replies `delivery` (the switch runs as one send row); Codex restarts into
-    /// the same conversation and replies `started` with the replacing session.
-    SwitchModel {
-        id: String,
-        model: Option<String>,
-        effort: Option<String>,
-        /// W35 picker: a Claude session's fast mode, applied by a restart into the same conversation (Claude Code's own
-        /// `/fast` saves the choice into the user's settings for every session). Replies `started`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fast: Option<bool>,
-        /// W35 picker: ultracode, typed as `/effort ultracode on|off` (session only in Claude Code). Replies `delivery`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ultracode: Option<bool>,
-    },
-    /// CHAT-MODELIST (ticket 285): owner only. Walks Claude's permission-mode cycle to `mode` (a footer name: `manual`,
-    /// `accept edits`, `plan`, `auto`, `bypass permissions`), one logged Shift+Tab at a time, until the footer shows it.
-    SetMode {
-        id: String,
-        mode: String,
-    },
-    /// Ticket 362: each agent's permission for the sessions the owner starts. Owner only.
-    AgentPermissionGet,
-    AgentPermissionSet {
-        agent: AgentKind,
-        choice: PermissionChoice,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        acp_agent: Option<String>,
-    },
-    /// Ticket 358: Claude's or Codex's own command, the owner's alone (`approval::command`).
-    AgentCommandStatus {
-        agent: AgentKind,
-    },
-    /// Runs only `<path> --version`, confined; a pass holds the command for the grant.
-    AgentCommandCheck {
-        agent: AgentKind,
-        path: String,
-        #[serde(default)]
-        args: Vec<String>,
-        #[serde(default)]
-        env: Vec<String>,
-    },
-    /// Approves the held command whose `hash` the form showed.
-    AgentCommandGrant {
-        agent: AgentKind,
-        hash: String,
-    },
-    /// Back to the PATH command; `draft_only` drops just the held command.
-    AgentCommandReset {
-        agent: AgentKind,
-        #[serde(default)]
-        draft_only: bool,
-    },
-    // v1b-05: one piece of a composer image, saved to `images/<session>/<sha256>.<ext>` (owner only).
-    ImagePut {
-        session: String,
-        upload: String,
-        offset: u64,
-        chunk_b64: String,
-        last: bool,
-        sha256: String,
     },
     /// V2.5-20: one `nunchiro browser` verb, run in the calling session's own space (session callers only).
     /// V2.5-15 (ticket 154): the wizard's folder, a new Git repository; owner and window only.
@@ -1581,81 +1135,6 @@ pub enum Request {
     ScheduleChange {
         id: String,
         change: String,
-    },
-    /// Ticket 1002 lane 2: the Home lead stages one outward tool call as the user's Outbox card (`nunchiro outbox
-    /// stage`): `tool` the exact tool name it will call (a Gmail `send_message`, `reply`, `forward`; a calendar
-    /// `create_event`), `args` the exact arguments, each one shown on the card (any other is refused). Nothing is sent.
-    /// Refused to every other caller; a scheduled run of the Home lead may stage. Reply: `Text` (the card in words).
-    OutboxStage {
-        tool: String,
-        args: serde_json::Value,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        source: Option<String>,
-    },
-    /// Ticket 1002 lane 2: the Home lead's seat (its hook, before the tool runs) asks to make the outward call `tool`
-    /// whose `approval::outward_call_hash` is `args_hash`. `Text { text: <card id> }` once, when an approved, unspent
-    /// card has exactly that call (it is spent then); otherwise an error, and the call must not run.
-    OutboxSpend {
-        tool: String,
-        args_hash: String,
-    },
-    /// V2.5-30: `agent list`, the sessions a `session list` shows; `mine` keeps the calling session's direct children
-    /// (the caller is the token's or the peer-checked session, never an argument; refused outside every session).
-    AgentList {
-        #[serde(default)]
-        mine: bool,
-    },
-    /// Ticket 372: arm (`on`) or cancel one resume of session `id` at the reset its limit line shows; owner and window
-    /// only. The core then sends the fixed continue text once, at that reset.
-    LimitResume {
-        id: String,
-        on: bool,
-    },
-    /// The owner is typing for session `id` (the window's composer or terminal); carries no text. Another sender's
-    /// queued message waits `TYPING_QUIET` after the last one. Owner and window only.
-    Typing {
-        id: String,
-    },
-    /// The owner's choice on another sender's queued message `send` of session `id` (the knock): send it now (no wait
-    /// for his typing), later (after his next prompt's turn), attached to his next prompt, or detached again (later).
-    /// Owner and window only.
-    SendNow {
-        id: String,
-        send: String,
-    },
-    SendLater {
-        id: String,
-        send: String,
-    },
-    SendAttach {
-        id: String,
-        send: String,
-    },
-    SendDetach {
-        id: String,
-        send: String,
-    },
-    /// The window's composer took the words `draft_home` gave it; their side file goes. Owner and window only.
-    DraftTaken {
-        id: String,
-        /// The hand-over taken (`draft_home.at`): an answer to an older one leaves newer words alone.
-        at: u64,
-    },
-    /// ⌘Z on words that came home: they go back into the agent's empty box, with no Enter. Owner and window only.
-    DraftPutBack {
-        id: String,
-        words: String,
-    },
-    /// ⌘Z on another sender's message in the agent's box: its Enter is canceled, the box cleared, and the row waits as
-    /// Later. A message the agent already took is not undone. Owner and window only.
-    TakeBack {
-        id: String,
-    },
-    /// Type in terminal (`on`) for session `id`: the owner types in the agent's own box; another sender's message waits
-    /// (`direct`). It ends by itself 60 s after the last key in that terminal or the last renewal. Owner and window only.
-    Direct {
-        id: String,
-        on: bool,
     },
     /// Ticket 990: a lead opens the seat of a teammate of its place, by name (`nunchiro team open <name>`). Only the
     /// place's lead seat may; the seat starts as its worker, with the teammate's own brief as its first prompt.

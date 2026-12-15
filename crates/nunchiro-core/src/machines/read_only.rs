@@ -16,8 +16,8 @@ pub fn is_read(request: &Request) -> bool {
 pub fn skips_remember(request: &Request) -> bool {
     matches!(
         request,
-        Request::Health
-            | Request::FolderProbe { .. }
+        Request::Machine(crate::api::MachineReq::Health)
+            | Request::Machine(crate::api::MachineReq::FolderProbe { .. })
             | Request::AccountUsage { .. }
             | Request::UsageDetail { .. }
     )

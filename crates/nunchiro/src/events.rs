@@ -45,10 +45,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     super::ensure_core(home)?;
     let mut out = std::io::stdout().lock();
     loop {
-        let request = Request::Events {
+        let request = Request::Session(nunchiro_core::api::SessionReq::Events {
             project: project.clone(),
             since,
-        };
+        });
         let Reply::Events {
             events,
             latest,

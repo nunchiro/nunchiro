@@ -123,7 +123,7 @@ impl Core {
     }
     fn start(&self, kind: AgentKind, label: &str, project: &Path, args: &[&str]) -> Session {
         let Reply::Started { session, .. } = self
-            .owner(Request::Start {
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -138,7 +138,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            })
+            }))
             .unwrap()
         else {
             panic!("not started")
@@ -205,17 +205,20 @@ impl Core {
         })
     }
     fn session(&self, id: &str) -> Session {
-        let Reply::Snapshot { sessions, .. } = self.owner(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = self
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         sessions.into_iter().find(|s| s.id == id).unwrap()
     }
     fn screen(&self, id: &str) -> String {
         let Reply::Output { data, .. } = self
-            .owner(Request::Read {
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!()
@@ -468,7 +471,7 @@ fn widgets_act_session_token_refused() {
     assert_eq!(e, "operation not granted");
     // Nor through a remote forward.
     let e = core
-        .owner(Request::Remote {
+        .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "m".into(),
             request: Box::new(Request::WidgetAct {
                 name: "pick".into(),
@@ -480,7 +483,7 @@ fn widgets_act_session_token_refused() {
                 hash: None,
                 frame: None,
             }),
-        })
+        }))
         .unwrap_err();
     assert!(e.contains("local owner-only"), "{e}");
     thread::sleep(Duration::from_millis(300));
@@ -702,9 +705,9 @@ fn widgets_act_target_by_label() {
         core.act("pick", &target.id, 0, ran).unwrap_err(),
         "2 sessions named target"
     );
-    core.owner(Request::Close {
+    core.owner(Request::Session(nunchiro_core::api::SessionReq::Close {
         id: twin.id.clone(),
-    })
+    }))
     .unwrap();
     // Another project's session with the label never counts; an exited one neither.
     let other = core.home.join("p/other");
@@ -761,9 +764,9 @@ fn widgets_act_closed_target_cancels_queued() {
         panic!()
     };
     assert_eq!(send.status, "queued");
-    core.owner(Request::Close {
+    core.owner(Request::Session(nunchiro_core::api::SessionReq::Close {
         id: agent.id.clone(),
-    })
+    }))
     .unwrap();
     assert!(wait(
         || core
@@ -806,13 +809,13 @@ fn widgets_act_queued_needs_current_grant() {
     )
     .unwrap();
     for agent in [&kept, &dropped] {
-        core.owner(Request::SendText {
+        core.owner(Request::Chat(nunchiro_core::api::ChatReq::SendText {
             id: agent.id.clone(),
             text: "FINISH\r".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        })
+        }))
         .unwrap();
     }
     // The fixture does not echo typed text, so the log row is the evidence of delivery.
@@ -850,7 +853,9 @@ fn widgets_act_start_session() {
         // A `/` first prompt is refused before anything starts.
         let Reply::Snapshot {
             sessions: before, ..
-        } = core.owner(Request::Snapshot).unwrap()
+        } = core
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+            .unwrap()
         else {
             panic!()
         };
@@ -860,7 +865,9 @@ fn widgets_act_start_session() {
         );
         let Reply::Snapshot {
             sessions: after, ..
-        } = core.owner(Request::Snapshot).unwrap()
+        } = core
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+            .unwrap()
         else {
             panic!()
         };
@@ -1060,7 +1067,10 @@ fn widgets_act_grant_rechecked_right_before_the_send() {
         "revoke did not run"
     );
     assert!(e.contains("before the send"), "{e}");
-    let Reply::Snapshot { sessions, .. } = core.owner(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     let started = sessions
@@ -1161,7 +1171,10 @@ fn widgets_act_reapproval_between_render_and_send_refused() {
     assert_eq!(v.state, approval::State::Approved, "the hook re-approved");
     assert_eq!(v.manifest.act.unwrap().template, "NEW {t}");
     assert_eq!(e, act::CHANGED);
-    let Reply::Snapshot { sessions, .. } = core.owner(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     let started = sessions
@@ -1201,13 +1214,13 @@ fn widgets_act_queued_reapproval_canceled() {
         .replace("template = \"{t}\"", "template = \"NEW {t}\"");
     fs::write(&toml, text).unwrap();
     core.grant("swap", Level::Act);
-    core.owner(Request::SendText {
+    core.owner(Request::Chat(nunchiro_core::api::ChatReq::SendText {
         id: agent.id.clone(),
         text: "FINISH\r".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     assert!(wait(
         || core
@@ -1327,7 +1340,10 @@ fn widgets_act_start_sessions_capped() {
         .act("starter", &place.id, act::START_LIMIT, ran)
         .unwrap_err();
     assert!(e.contains("running sessions"), "{e}");
-    let Reply::Snapshot { sessions, .. } = core.owner(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     assert_eq!(

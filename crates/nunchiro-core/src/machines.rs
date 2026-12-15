@@ -23,7 +23,7 @@ mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
 pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
-    login_session_matters, private_dir, relay_accepts, ssh_login,
+    login_session_matters, parse_relay_envelope, private_dir, relay_accepts, ssh_login,
 };
 pub use policy::LinkAccess;
 use serde::{Deserialize, Serialize};
@@ -260,15 +260,17 @@ fn ssh_limit(request: &Request) -> Duration {
     const QUICK: Duration = Duration::from_secs(6);
     const ANSWER: Duration = Duration::from_secs(5);
     match request {
-        Request::MachineStart { start, .. }
-        | Request::Admit { start, .. }
-        | Request::StartAnyway { start } => ssh_limit(start),
-        Request::Forwarded { request, .. } => ssh_limit(request),
-        Request::Start { .. }
-        | Request::SwitchModel { .. }
-        | Request::RemoteService { restart: true } => crate::server::wait::reply_wait(request)
-            .saturating_sub(ANSWER)
-            .max(QUICK),
+        Request::Machine(
+            MachineReq::MachineStart { start, .. } | MachineReq::Admit { start, .. },
+        )
+        | Request::Session(SessionReq::StartAnyway { start }) => ssh_limit(start),
+        Request::Machine(MachineReq::Forwarded { request, .. }) => ssh_limit(request),
+        Request::Session(SessionReq::Start { .. } | SessionReq::SwitchModel { .. })
+        | Request::Machine(MachineReq::RemoteService { restart: true }) => {
+            crate::server::wait::reply_wait(request)
+                .saturating_sub(ANSWER)
+                .max(QUICK)
+        }
         _ => QUICK,
     }
 }
@@ -385,13 +387,16 @@ pub(crate) fn unwrap_machine_start(
     request: Request,
     owner: bool,
 ) -> Result<(Request, Option<MachineAccess>), String> {
-    let Request::MachineStart { access, start } = request else {
+    let Request::Machine(MachineReq::MachineStart { access, start }) = request else {
         return Ok((request, None));
     };
     if !owner {
         return Err("operation not granted".into());
     }
-    if !matches!(*start, Request::Start { .. } | Request::StartAnyway { .. }) {
+    if !matches!(
+        *start,
+        Request::Session(SessionReq::Start { .. } | SessionReq::StartAnyway { .. })
+    ) {
         return Err("machine_start carries a start only".into());
     }
     Ok((*start, Some(access)))
@@ -402,9 +407,9 @@ pub(crate) fn unwrap_machine_start(
 fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
     let wrapped = matches!(
         request,
-        Request::MachineStart { .. } | Request::Admit { .. }
+        Request::Machine(MachineReq::MachineStart { .. } | MachineReq::Admit { .. })
     );
-    let window_answer = matches!(request, Request::WindowAnswer { .. });
+    let window_answer = matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }));
     send_raw(home, alias, request, master).map_err(|err| match err {
         SendError::Local(e) => e,
         SendError::Remote(e) => {
@@ -501,7 +506,7 @@ pub(crate) fn dispatch_window_answer(
     request: Request,
     stopping: &AtomicBool,
 ) -> Response {
-    if !matches!(request, Request::WindowAnswer { .. }) {
+    if !matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. })) {
         return Err("remote transport operation not permitted".into());
     }
     dispatch_resolved(
@@ -560,6 +565,20 @@ fn check_alias_transition(
     Ok(())
 }
 
+fn is_forbidden_remote_request(request: &Request, allow_window_answer: bool) -> bool {
+    is_local_only_machine_request(request)
+        || matches!(
+            request,
+            Request::Machine(
+                MachineReq::Remote { .. }
+                    | MachineReq::Forwarded { .. }
+                    | MachineReq::MachineStatus { .. }
+            ) | Request::Session(SessionReq::Hook { .. })
+        )
+        || (matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }))
+            && !allow_window_answer)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dispatch_resolved(
     registry: &Mutex<Sessions>,
@@ -573,22 +592,16 @@ fn dispatch_resolved(
     channel_ctx: Option<(&Arc<Mutex<Sessions>>, &Arc<AtomicBool>)>,
 ) -> Response {
     valid_alias(&alias)?;
-    if is_local_only_machine_request(&request)
-        || matches!(
-            request,
-            Request::Remote { .. }
-                | Request::Forwarded { .. }
-                | Request::MachineStatus { .. }
-                | Request::Hook { .. }
-        )
-        || (matches!(request, Request::WindowAnswer { .. }) && !allow_window_answer)
-    {
+    if is_forbidden_remote_request(&request, allow_window_answer) {
         return Err("remote transport operation not permitted".into());
     }
     read_only::check_read_only_send(home, &alias, &request)?;
     let is_mutation = read_only::blocks_during_access_update(&request);
     // Load origin alias cap from v2 off-lock before acquiring Mutex<Sessions> (fail-closed; preserves caps > 64).
-    let alias_cap = if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
+    let alias_cap = if matches!(
+        request,
+        Request::Session(SessionReq::Start { .. } | SessionReq::StartAnyway { .. })
+    ) {
         policy::load_v2(home)?
             .machines
             .get(&alias)
@@ -615,7 +628,9 @@ fn dispatch_resolved(
         // per item id and the remote queue re-checks that the item is still pending, so a stale row cannot be answered
         // twice or after the remote is done with it.
         let taken = match &request {
-            Request::Answer { item, .. } | Request::WindowAnswer { item, .. } => Some(
+            Request::Approval(
+                ApprovalReq::Answer { item, .. } | ApprovalReq::WindowAnswer { item, .. },
+            ) => Some(
                 sessions
                     .remote
                     .cache
@@ -638,7 +653,10 @@ fn dispatch_resolved(
                 .or_default()
                 .insert(item.id.clone(), channel::Mark::Sending);
         }
-        if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
+        if matches!(
+            request,
+            Request::Session(SessionReq::Start { .. } | SessionReq::StartAnyway { .. })
+        ) {
             *sessions.remote.starting.entry(alias.clone()).or_default() += 1;
         }
         if is_mutation {
@@ -655,7 +673,10 @@ fn dispatch_resolved(
         }
         (caller, delegated, master, taken)
     };
-    let starts = matches!(request, Request::Start { .. } | Request::StartAnyway { .. });
+    let starts = matches!(
+        request,
+        Request::Session(SessionReq::Start { .. } | SessionReq::StartAnyway { .. })
+    );
     let _starting = DispatchGuard(registry, &alias, starts, is_mutation);
     // Outside the registry lock: the folder check touches the disk.
     let master = master.and_then(|slot| control_path(home, slot).ok());
@@ -708,8 +729,12 @@ fn finish_dispatch(
     {
         row.pending.push(item);
     }
-    if let (Ok(_), Request::Answer { item, .. } | Request::WindowAnswer { item, .. }) =
-        (&sent, request)
+    if let (
+        Ok(_),
+        Request::Approval(
+            ApprovalReq::Answer { item, .. } | ApprovalReq::WindowAnswer { item, .. },
+        ),
+    ) = (&sent, request)
         && let Ok(mut sessions) = registry.lock()
         && let Some(mark) = sessions
             .remote
@@ -724,7 +749,8 @@ fn finish_dispatch(
         .lock()
         .map_err(|_| "session registry unavailable")?;
     label(&mut reply, alias);
-    let wake = matches!(reply, Reply::Started { .. }) || matches!(request, Request::Close { .. });
+    let wake = matches!(reply, Reply::Started { .. })
+        || matches!(request, Request::Session(SessionReq::Close { .. }));
     if wake {
         sessions.changed(); // the window's machine rows, before the machine's next push
     }
@@ -738,7 +764,7 @@ fn finish_dispatch(
     if let Reply::Started { session, .. } = &reply {
         routes_to_save = record_started_row(&mut sessions, alias, caller, session)?;
     }
-    if let Request::Close { id } = request {
+    if let Request::Session(SessionReq::Close { id }) = request {
         if let Some(unseen) = sessions.remote.unseen_starts.get_mut(alias) {
             unseen.remove(id);
         }
@@ -831,7 +857,7 @@ pub(crate) fn forwarded(
         );
         sessions.check_remote_agent(&caller, &request)
     })?;
-    if let Request::AgentRead { id, source, lines } = &request
+    if let Request::Session(SessionReq::AgentRead { id, source, lines }) = &request
         && source == "transcript"
         && !sessions.is_acp(id)
     {
@@ -851,12 +877,12 @@ pub(crate) fn forwarded(
         return reply;
     }
 
-    if let Request::Start {
+    if let Request::Session(SessionReq::Start {
         session,
         folder,
         env,
         receipt,
-    } = request
+    }) = request
     {
         return forwarded_start(
             registry,
@@ -1108,7 +1134,7 @@ fn status_for_alias(
     let error = match &channel {
         Some(c) if c.state == ChannelState::Up => None,
         Some(c) => Some(c.error.clone().unwrap_or_else(|| "connecting".into())),
-        None => transport(home, &machine, Request::List).err(),
+        None => transport(home, &machine, Request::Session(SessionReq::List)).err(),
     };
     let status = match (&channel, &error) {
         (_, None) => "reachable",
@@ -1241,7 +1267,10 @@ pub(crate) fn check_route_mismatch(
             return Err(format!("session {id} is on local"));
         }
     }
-    if let Request::Answer { item, .. } | Request::WindowAnswer { item, .. } = request {
+    if let Request::Approval(
+        ApprovalReq::Answer { item, .. } | ApprovalReq::WindowAnswer { item, .. },
+    ) = request
+    {
         if let Ok(d) = s.queue.decision(item) {
             return Err(format!("session {} is on local", d.session_id));
         }
@@ -1274,7 +1303,7 @@ fn listed_target(s: &Sessions, target: Option<String>) -> Option<String> {
 pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<String> {
     let target = if let Some(id) = crate::grants::request_target(request) {
         holder(s, id)
-    } else if let Request::Answer { item, .. } = request {
+    } else if let Request::Approval(ApprovalReq::Answer { item, .. }) = request {
         item_holder(s, item)
     } else {
         None
@@ -1313,20 +1342,22 @@ pub(crate) enum PreLockRoute {
 pub fn is_local_only_machine_request(request: &Request) -> bool {
     matches!(
         request,
-        Request::AddMachine { .. }
-            | Request::ForgetMachine { .. }
-            | Request::MachineSet { .. }
-            | Request::MachineMetaSet { .. }
-            | Request::MachinePolicy { .. }
-            | Request::PlaceExplain { .. }
-            | Request::PlaceStart { .. }
-            | Request::MachineSettings { .. }
-            | Request::MachineList
-            | Request::MachineDetails { .. }
-            | Request::MachineAliases
-            | Request::MachineProbe { .. }
-            | Request::MachineShare
-            | Request::MachineTrust { .. }
+        Request::Machine(
+            MachineReq::AddMachine { .. }
+                | MachineReq::ForgetMachine { .. }
+                | MachineReq::MachineSet { .. }
+                | MachineReq::MachineMetaSet { .. }
+                | MachineReq::MachinePolicy { .. }
+                | MachineReq::PlaceExplain { .. }
+                | MachineReq::PlaceStart { .. }
+                | MachineReq::MachineSettings { .. }
+                | MachineReq::MachineList
+                | MachineReq::MachineDetails { .. }
+                | MachineReq::MachineAliases
+                | MachineReq::MachineProbe { .. }
+                | MachineReq::MachineShare
+                | MachineReq::MachineTrust { .. }
+        )
     )
 }
 
@@ -1336,10 +1367,12 @@ pub(crate) fn classify_pre_lock(
     sticky: impl FnOnce(&Request) -> Option<String>,
 ) -> PreLockRoute {
     match request {
-        Request::Health => PreLockRoute::LocalHealth,
-        Request::Links => PreLockRoute::Links,
-        Request::MachinePolicy { action } => PreLockRoute::MachinePolicy { action },
-        Request::PlaceExplain {
+        Request::Machine(MachineReq::Health) => PreLockRoute::LocalHealth,
+        Request::Machine(MachineReq::Links) => PreLockRoute::Links,
+        Request::Machine(MachineReq::MachinePolicy { action }) => {
+            PreLockRoute::MachinePolicy { action }
+        }
+        Request::Machine(MachineReq::PlaceExplain {
             project,
             machine,
             needs,
@@ -1347,7 +1380,7 @@ pub(crate) fn classify_pre_lock(
             kind,
             continues,
             class,
-        } => PreLockRoute::PlaceExplain(Box::new(place::ExplainArgs {
+        }) => PreLockRoute::PlaceExplain(Box::new(place::ExplainArgs {
             project,
             machine,
             needs,
@@ -1356,20 +1389,26 @@ pub(crate) fn classify_pre_lock(
             continues,
             class,
         })),
-        Request::MachineList => PreLockRoute::MachineList,
-        Request::FolderProbe { repos, hints } => PreLockRoute::FolderProbe { repos, hints },
-        Request::Remote { machine, request } if owner => PreLockRoute::OwnerRemote {
-            machine,
-            request: *request,
-            check_mismatch: true,
-        },
-        Request::MachineStatus { label, retry } if owner => {
+        Request::Machine(MachineReq::MachineList) => PreLockRoute::MachineList,
+        Request::Machine(MachineReq::FolderProbe { repos, hints }) => {
+            PreLockRoute::FolderProbe { repos, hints }
+        }
+        Request::Machine(MachineReq::Remote { machine, request }) if owner => {
+            PreLockRoute::OwnerRemote {
+                machine,
+                request: *request,
+                check_mismatch: true,
+            }
+        }
+        Request::Machine(MachineReq::MachineStatus { label, retry }) if owner => {
             PreLockRoute::MachineStatus { label, retry }
         }
-        Request::Forwarded { caller, request } if owner => PreLockRoute::Forwarded {
-            caller,
-            request: *request,
-        },
+        Request::Machine(MachineReq::Forwarded { caller, request }) if owner => {
+            PreLockRoute::Forwarded {
+                caller,
+                request: *request,
+            }
+        }
         other => {
             if owner && let Some(machine) = sticky(&other) {
                 return PreLockRoute::OwnerRemote {
@@ -1385,7 +1424,7 @@ pub(crate) fn classify_pre_lock(
 
 pub(crate) fn check_links_caller(s: &Sessions, token: &str) -> Result<(), String> {
     let caller = s.agent_caller(token)?;
-    s.check_agent(&caller, &Request::Links)?;
+    s.check_agent(&caller, &Request::Machine(MachineReq::Links))?;
     if s.is_remote_session(&caller.id) {
         return Err("links list is local to this Mac".into());
     }
@@ -1399,18 +1438,18 @@ pub(crate) fn check_read_only_caller(
 ) -> Result<(), String> {
     let caller = s.agent_caller(token)?;
     let req = match folder_probe {
-        Some((repos, hints)) => Request::FolderProbe {
+        Some((repos, hints)) => Request::Machine(MachineReq::FolderProbe {
             repos: repos.to_vec(),
             hints: hints.to_vec(),
-        },
-        None => Request::Health,
+        }),
+        None => Request::Machine(MachineReq::Health),
     };
     s.check_agent(&caller, &req)
 }
 
 pub(crate) fn check_machine_list_caller(s: &Sessions, token: &str) -> Result<PathBuf, String> {
     let caller = s.agent_caller(token)?;
-    s.check_agent(&caller, &Request::MachineList)?;
+    s.check_agent(&caller, &Request::Machine(MachineReq::MachineList))?;
     if s.is_remote_session(&caller.id) {
         return Err("machine list is local to this Mac".into());
     }
@@ -1424,7 +1463,7 @@ pub(crate) fn check_place_explain_caller(
     let caller = s.agent_caller(token)?;
     s.check_agent(
         &caller,
-        &Request::PlaceExplain {
+        &Request::Machine(MachineReq::PlaceExplain {
             project: caller.project.clone(),
             machine: None,
             needs: Vec::new(),
@@ -1432,7 +1471,7 @@ pub(crate) fn check_place_explain_caller(
             kind: None,
             continues: None,
             class: None,
-        },
+        }),
     )?;
     if s.is_remote_session(&caller.id) {
         return Err("placement explain is local to this Mac".into());
@@ -1446,7 +1485,9 @@ pub(crate) fn split_session_remote(
 ) -> std::ops::ControlFlow<(String, Request, bool), Request> {
     use std::ops::ControlFlow;
     match request {
-        Request::Remote { machine, request } => ControlFlow::Break((machine, *request, true)),
+        Request::Machine(MachineReq::Remote { machine, request }) => {
+            ControlFlow::Break((machine, *request, true))
+        }
         other => match sticky_route_target(s, &other) {
             Some(machine) => ControlFlow::Break((machine, other, false)),
             None => ControlFlow::Continue(other),
@@ -1735,10 +1776,10 @@ pub(crate) fn read_output(
         _ => return Err(format!("machine {alias}: not connected")),
     };
     let master = control_path(home, slot)?;
-    let request = Request::Read {
+    let request = Request::Session(SessionReq::Read {
         id: id.into(),
         after,
-    };
+    });
     match send(home, alias, request, Some(&master))? {
         Reply::Output {
             data,
@@ -1783,218 +1824,4 @@ pub(crate) fn up_slot(sessions: &Sessions, alias: &str) -> Result<usize, String>
 }
 
 #[cfg(test)]
-mod compatibility_tests {
-    use super::*;
-
-    std::thread_local! {
-        /// Run once by the next `send` on this thread, right after it wrote its request file.
-        pub(super) static AFTER_REQUEST: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
-    }
-    fn swap_for_fifo(path: &Path) {
-        fs::remove_file(path).unwrap();
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-    }
-    /// Ticket 437: `send` hands SSH the handle that wrote the request. Its file swapped for a FIFO before SSH starts is
-    /// never opened (a reopen by path would wait there for a writer), and SSH still reads the whole request.
-    #[test]
-    fn send_with_its_request_file_swapped_for_a_fifo_does_not_block() {
-        let dir = std::env::temp_dir().join(format!("ns-request-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let ssh = dir.join("ssh");
-        fs::write(
-            &ssh,
-            "#!/bin/sh\ncat > \"$(dirname \"$0\")/stdin\"\nprintf '{\"Err\":\"stub reply\"}'\n",
-        )
-        .unwrap();
-        fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        // Only `send` here and channel/probe paths no unit test reaches spawn `NUNCHIRO_SSH`.
-        unsafe { std::env::set_var("NUNCHIRO_SSH", &ssh) };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let home = dir.clone();
-        std::thread::spawn(move || {
-            AFTER_REQUEST.set(Some(swap_for_fifo));
-            let _ = tx.send(send(&home, "mini", Request::List, None));
-        });
-        let reply = rx.recv_timeout(Duration::from_secs(10));
-        let stdin = fs::read_to_string(dir.join("stdin"));
-        let left: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with("remote-"))
-            .collect();
-        fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(reply.expect("send blocked").unwrap_err(), "stub reply");
-        let sent: serde_json::Value = serde_json::from_str(&stdin.unwrap()).unwrap();
-        assert_eq!(sent["request"], serde_json::json!({"op":"list"}));
-        assert!(left.is_empty(), "{left:?}");
-    }
-    /// Ticket 437: the request file swapped for a FIFO after it was written; SSH's stdin still reads the request at
-    /// once from the kept handle.
-    #[test]
-    fn request_file_swapped_for_a_fifo_does_not_block() {
-        use std::io::Read;
-        let dir = std::env::temp_dir().join(format!("ns-request-file-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("remote-x.tmp");
-        let mut file = request_file(&path, b"{\"request\":1}").unwrap();
-        swap_for_fifo(&path);
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut read = String::new();
-            let _ = tx.send(file.read_to_string(&mut read).map(|_| read));
-        });
-        let read = rx.recv_timeout(Duration::from_secs(2));
-        fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(read.unwrap().unwrap(), "{\"request\":1}");
-    }
-
-    mod old_reader {
-        use super::*;
-
-        // Verbatim Config from 5d02b8dfa2bbee70d2570fa76e767fd1d42256b8, before ticket 41.
-        #[derive(Clone, Default, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        pub(crate) struct Config {
-            pub projects: BTreeMap<PathBuf, PathBuf>,
-        }
-    }
-
-    #[test]
-    fn machine_config_old_reader_compatibility() {
-        let legacy = serde_json::json!({"projects":{"/local":"/remote"}});
-        let old: old_reader::Config = serde_json::from_value(legacy.clone()).unwrap();
-        assert_eq!(old.projects[Path::new("/local")], Path::new("/remote"));
-        let current: Config = serde_json::from_value(legacy.clone()).unwrap();
-        assert_eq!(current.projects, old.projects);
-        for (field, value) in [
-            ("host", serde_json::json!("macbook.local")),
-            ("user", serde_json::json!("me")),
-            ("port", serde_json::json!(22)),
-        ] {
-            let mut fixture = legacy.clone();
-            fixture[field] = value;
-            assert!(serde_json::from_value::<Config>(fixture.clone()).is_ok());
-            let error = serde_json::from_value::<old_reader::Config>(fixture)
-                .err()
-                .expect("the pre-change reader must reject the new field");
-            assert!(
-                error
-                    .to_string()
-                    .contains(&format!("unknown field `{field}`")),
-                "{error}"
-            );
-        }
-        let settings = serde_json::json!({"machines":{"macbook":Config {
-            projects: current.projects,
-            host: Some("macbook.local".into()), user: Some("me".into()), port: Some(22),
-            access: MachineAccess::default(),
-        }}});
-        let current: BTreeMap<String, Config> =
-            serde_json::from_value(settings["machines"].clone()).unwrap();
-        assert_eq!(current["macbook"].port, Some(22));
-        assert!(
-            serde_json::from_value::<BTreeMap<String, old_reader::Config>>(
-                settings["machines"].clone()
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn ssh_limit_extends_only_starts_switches_and_restarts() {
-        let start: Request = serde_json::from_value(serde_json::json!({
-            "op": "start",
-            "session": { "kind": "codex", "project": "/tmp/p" }
-        }))
-        .unwrap();
-        let wrapped_owner = Request::Admit {
-            cap: None,
-            start: Box::new(Request::MachineStart {
-                access: MachineAccess::ApprovalRequired,
-                start: Box::new(start.clone()),
-            }),
-        };
-        let wrapped_start_anyway = Request::Admit {
-            cap: Some(2),
-            start: Box::new(Request::MachineStart {
-                access: MachineAccess::FullAccess,
-                start: Box::new(Request::StartAnyway {
-                    start: Box::new(start.clone()),
-                }),
-            }),
-        };
-        let test_caller = Caller {
-            id: "c1".into(),
-            project: PathBuf::from("/tmp/p"),
-            permission_answers: false,
-            after_reading: None,
-            access: None,
-        };
-        let wrapped_agent = Request::Admit {
-            cap: None,
-            start: Box::new(Request::Forwarded {
-                caller: test_caller.clone(),
-                request: Box::new(start.clone()),
-            }),
-        };
-        let switch = Request::SwitchModel {
-            id: "s1".into(),
-            model: Some("sonnet".into()),
-            effort: None,
-            ultracode: None,
-            fast: None,
-        };
-        assert_eq!(ssh_limit(&start), Duration::from_secs(115));
-        assert_eq!(ssh_limit(&wrapped_owner), Duration::from_secs(115));
-        assert_eq!(ssh_limit(&wrapped_start_anyway), Duration::from_secs(115));
-        assert_eq!(ssh_limit(&wrapped_agent), Duration::from_secs(115));
-        assert_eq!(ssh_limit(&switch), Duration::from_secs(115));
-        assert_eq!(
-            ssh_limit(&Request::RemoteService { restart: true }),
-            Duration::from_secs(55)
-        );
-        // Every non-start, non-switch, non-restart request stays at 6 s.
-        let quick = Duration::from_secs(6);
-        for req in [
-            Request::List,
-            Request::Snapshot,
-            Request::RemoteService { restart: false },
-            Request::MachineStatus {
-                label: None,
-                retry: false,
-            },
-            Request::Close { id: "s1".into() },
-            Request::Read {
-                id: "s1".into(),
-                after: 0,
-            },
-            Request::AgentGet { id: "s1".into() },
-            Request::TeamOpen {
-                name: "w1".into(),
-                level: None,
-            },
-            Request::Forwarded {
-                caller: test_caller,
-                request: Box::new(Request::List),
-            },
-            Request::Admit {
-                cap: None,
-                start: Box::new(Request::List),
-            },
-            Request::Remote {
-                machine: "other".into(),
-                request: Box::new(start.clone()),
-            },
-            Request::MachineSettings {
-                machine: String::new(),
-                inner: Box::new(start),
-            },
-        ] {
-            assert_eq!(ssh_limit(&req), quick, "{req:?}");
-        }
-    }
-}
+mod compatibility_tests;

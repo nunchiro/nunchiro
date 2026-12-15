@@ -303,10 +303,10 @@ pub(super) fn try_session_context(
     let tab = remote.get_or_insert_with(|| {
         RemoteTab::start(env.registry, env.home, env.stopping, env.lease.clone())
     });
-    let req = Request::SessionContext {
+    let req = Request::Chat(ChatReq::SessionContext {
         id: id.into(),
         refresh: false,
-    };
+    });
     match tab.call(frame_id, alias, req) {
         Ok(()) => Some(None),
         Err(busy) => {
@@ -318,13 +318,13 @@ pub(super) fn try_session_context(
 /// Keys typed in the terminal (not the composer, nothing seen): the session and the text, for joining with the next.
 fn plain_keys(request: &Request) -> Option<(&String, &String)> {
     match request {
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id,
             text,
             seen,
             composer: false,
             ..
-        } if seen.is_empty() => Some((id, text)),
+        }) if seen.is_empty() => Some((id, text)),
         _ => None,
     }
 }
@@ -526,11 +526,11 @@ fn handle_chat(
         home,
         "",
         alias.clone(),
-        Request::ChatPage {
+        Request::Chat(ChatReq::ChatPage {
             id: id.clone(),
             before,
             after: None,
-        },
+        }),
         stopping,
     );
     let reply = match raw {
@@ -588,13 +588,13 @@ fn handle_call(
     mut request: Box<Request>,
 ) -> bool {
     let mut frames = vec![frame];
-    if let Request::SendText {
+    if let Request::Chat(ChatReq::SendText {
         id,
         text,
         seen,
         composer: false,
         ..
-    } = &mut *request
+    }) = &mut *request
         && seen.is_empty()
     {
         while let Ok(msg) = inbox.try_recv().map(took) {
@@ -769,7 +769,7 @@ fn dispatch_tab_request(
     request: Request,
     stopping: &Arc<AtomicBool>,
 ) -> serde_json::Value {
-    let reply = if matches!(request, Request::WindowAnswer { .. }) {
+    let reply = if matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. })) {
         crate::machines::dispatch_window_answer(registry, home, alias, request, stopping)
     } else {
         crate::server::remote_from_owner(registry, home, "", alias, request, stopping)

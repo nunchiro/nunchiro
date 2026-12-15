@@ -164,7 +164,7 @@ fn carbon_m3_preserved_full_access_link_clamped_on_origin_and_destination() {
         id: "lead-1".into(),
         project: project.clone(),
     };
-    let start_req = Request::Start {
+    let start_req = Request::Session(crate::api::SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -179,16 +179,16 @@ fn carbon_m3_preserved_full_access_link_clamped_on_origin_and_destination() {
             effort: None,
             resume: None,
         },
-    };
+    });
     let wrapped = core
         .remote_authorize(Some(&caller), "studio", None, &start_req)
         .unwrap();
-    let Request::Admit { start, .. } = wrapped else {
+    let Request::Machine(crate::api::MachineReq::Admit { start, .. }) = wrapped else {
         panic!("expected Admit wrapper");
     };
-    let Request::Forwarded {
+    let Request::Machine(crate::api::MachineReq::Forwarded {
         caller: fwd_caller, ..
-    } = *start
+    }) = *start
     else {
         panic!("expected Forwarded inside Admit");
     };
@@ -225,11 +225,11 @@ fn carbon_m3_preserved_full_access_link_clamped_on_origin_and_destination() {
 
     // Real MachineSet request attempting to set FullAccess while locked is refused.
     let err = core
-        .handle(Request::MachineSet {
+        .handle(Request::Machine(crate::api::MachineReq::MachineSet {
             alias: "studio".into(),
             access: Some(MachineAccess::FullAccess),
             projects: None,
-        })
+        }))
         .unwrap_err();
     assert!(err.contains("Allow Full access"), "{err}");
 }

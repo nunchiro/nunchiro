@@ -5,7 +5,7 @@
 //! `unsupported_version:` and existing `Request::Remote` (`nunchiro --machine`) stays untouched.
 use super::{ChannelState, RefusalCode, channel, known, valid_alias};
 use crate::{
-    api::{LifetimePatch, Request, Response},
+    api::{LifetimePatch, MachineReq, PermissionReq, Request, Response},
     plugins::{self, Action as PluginAction, Asker},
     sessions::Sessions,
 };
@@ -94,7 +94,7 @@ pub(crate) fn validate_inner(inner: &Request) -> Result<bool, String> {
         Request::AccountList
         | Request::AccountCheck { .. }
         | Request::AcpAgents
-        | Request::AgentPermissionGet
+        | Request::Permission(PermissionReq::AgentPermissionGet)
         | Request::PrLive { .. }
         | Request::GitProviders {
             login: None,
@@ -152,10 +152,10 @@ pub(crate) fn dispatch(
     valid_alias(&machine)?;
     let is_write = validate_inner(&inner)?;
     plugins::check_request(home, Asker::Owner, "", &mut inner, true)?;
-    let wire = Request::MachineSettings {
+    let wire = Request::Machine(MachineReq::MachineSettings {
         machine: String::new(),
         inner: Box::new(inner),
-    };
+    });
     super::read_only::check_read_only_send(home, &machine, &wire)?;
 
     let master = {
@@ -246,7 +246,7 @@ pub(super) fn map_dispatch_error(machine: &str, e: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AgentKind, Lifetime};
+    use crate::api::{AgentKind, ApprovalReq, Lifetime, MachineReq, PermissionReq, SessionReq};
     use std::{collections::BTreeMap, path::PathBuf};
 
     #[test]
@@ -260,7 +260,7 @@ mod tests {
         );
         assert!(!validate_inner(&Request::AccountList).unwrap());
         assert!(!validate_inner(&Request::AcpAgents).unwrap());
-        assert!(!validate_inner(&Request::AgentPermissionGet).unwrap());
+        assert!(!validate_inner(&Request::Permission(PermissionReq::AgentPermissionGet)).unwrap());
         assert!(!validate_inner(&Request::PrLive { url: None }).unwrap());
         assert!(
             !validate_inner(&Request::GitProviders {
@@ -391,14 +391,14 @@ mod tests {
                 r#"{"op":"agent_permission_set","agent":"claude","choice":"full-access"}"#,
             )
             .unwrap(),
-            Request::Snapshot,
+            Request::Session(SessionReq::Snapshot),
             Request::FirstRun,
             Request::WidgetList,
             Request::AgentModels,
             Request::AgentUpdateState,
-            Request::AgentCommandStatus {
+            Request::Approval(ApprovalReq::AgentCommandStatus {
                 agent: AgentKind::Claude,
-            },
+            }),
             serde_json::from_str(r#"{"op":"account_usage"}"#).unwrap(),
             Request::AccountAdd {
                 agent: crate::accounts::Agent::Claude,
@@ -423,30 +423,30 @@ mod tests {
                 account: None,
                 reason: "test".into(),
             },
-            Request::AgentCommandGrant {
+            Request::Approval(ApprovalReq::AgentCommandGrant {
                 agent: AgentKind::Claude,
                 hash: "abc".into(),
-            },
+            }),
             Request::AgentUpdateStart {
                 tool: crate::agent_update::Tool::Claude,
             },
-            Request::PermissionAnswers {
+            Request::Permission(PermissionReq::PermissionAnswers {
                 project: PathBuf::from("/tmp/p"),
                 on: true,
-            },
+            }),
             serde_json::from_value(serde_json::json!({
                 "op": "machine_meta_set",
                 "target": { "kind": "this_mac" },
             }))
             .unwrap(),
-            Request::Remote {
+            Request::Machine(MachineReq::Remote {
                 machine: "mbp".into(),
                 request: Box::new(Request::AccountList),
-            },
-            Request::MachineSettings {
+            }),
+            Request::Machine(MachineReq::MachineSettings {
                 machine: "mbp".into(),
                 inner: Box::new(Request::AccountList),
-            },
+            }),
             Request::Stop,
             Request::Exit,
         ];
@@ -497,7 +497,7 @@ mod tests {
         // Disallowed, grant-like, and nested ops refused on destination
         for bad in [
             Request::Stop,
-            Request::Snapshot,
+            Request::Session(SessionReq::Snapshot),
             serde_json::from_str(
                 r#"{"op":"agent_permission_set","agent":"claude","choice":"full-access"}"#,
             )
@@ -508,14 +508,14 @@ mod tests {
                     ..Default::default()
                 },
             },
-            Request::MachineSettings {
+            Request::Machine(MachineReq::MachineSettings {
                 machine: String::new(),
                 inner: Box::new(Request::AccountList),
-            },
-            Request::Remote {
+            }),
+            Request::Machine(MachineReq::Remote {
                 machine: "mbp".into(),
                 request: Box::new(Request::AccountList),
-            },
+            }),
         ] {
             assert!(
                 unwrap_destination(&dir, true, bad).is_err(),
@@ -610,10 +610,10 @@ mod tests {
         enum LegacyRequest {
             AccountList,
         }
-        let wire = serde_json::to_string(&Request::MachineSettings {
+        let wire = serde_json::to_string(&Request::Machine(MachineReq::MachineSettings {
             machine: String::new(),
             inner: Box::new(Request::AccountList),
-        })
+        }))
         .unwrap();
         let err = serde_json::from_str::<LegacyRequest>(&wire)
             .err()

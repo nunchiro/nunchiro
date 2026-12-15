@@ -11,7 +11,9 @@ fn queue_connect_skips_the_pass_the_tick_runs() {
     assert!(offset < end, "the output is not read yet");
     f.core.unsaved.store(true, SeqCst);
     let saves = f.core.saves.load(SeqCst);
-    f.core.handle(Request::QueueConnect).unwrap();
+    f.core
+        .handle(Request::Approval(crate::api::ApprovalReq::QueueConnect))
+        .unwrap();
     assert_eq!(
         f.core.entries[&f.id].observer.output_offset, offset,
         "observed"
@@ -48,11 +50,11 @@ fn a_session_start_hook_ends_the_codex_identity_watch() {
         "the watch holds the flag"
     );
     f.core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: f.id.clone(),
             event: "SessionStart".into(),
             payload: serde_json::json!({"session_id": "codex-thread-1"}),
-        })
+        }))
         .unwrap();
     assert_eq!(
         f.core.entries[&f.id].meta.agent_session_id.as_deref(),

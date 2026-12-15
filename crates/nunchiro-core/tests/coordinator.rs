@@ -29,10 +29,10 @@ fn raw(home: &Path, token: &str, request: Value) -> Value {
 fn output(home: &Path, id: &str) -> String {
     match call(
         home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     ) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         _ => String::new(),

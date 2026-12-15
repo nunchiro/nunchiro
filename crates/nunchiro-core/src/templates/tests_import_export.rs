@@ -198,11 +198,11 @@ fn import_needs_review_all() {
     assert!(sessions.queue.owner_decision(&item).is_some());
 
     let err = sessions
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: item.clone(),
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap_err();
     assert!(err.contains("review"), "unexpected err: {err}");
     assert!(Team::open(&home).list().unwrap().is_empty());

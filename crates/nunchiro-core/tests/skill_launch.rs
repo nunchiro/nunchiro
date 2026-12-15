@@ -60,7 +60,7 @@ impl Core {
         };
         let until = Instant::now() + Duration::from_secs(30);
         while !matches!(
-            call(&core.home, Request::Snapshot),
+            call(&core.home, Request::Session(SessionReq::Snapshot)),
             Ok(Reply::Snapshot { .. })
         ) {
             assert!(Instant::now() < until, "core did not become ready");
@@ -71,7 +71,7 @@ impl Core {
     fn start(&self, kind: AgentKind) -> String {
         let Reply::Started { .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -86,7 +86,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!("not started")

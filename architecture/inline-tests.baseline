@@ -67,8 +67,7 @@
 121 crates/nunchiro-core/src/login_path.rs
 95 crates/nunchiro-core/src/logs.rs
 208 crates/nunchiro-core/src/loops.rs
-220 crates/nunchiro-core/src/machines.rs
-166 crates/nunchiro-core/src/machines/admission.rs
+165 crates/nunchiro-core/src/machines/admission.rs
 151 crates/nunchiro-core/src/machines/aliases.rs
 291 crates/nunchiro-core/src/machines/channel.rs
 178 crates/nunchiro-core/src/machines/meta.rs

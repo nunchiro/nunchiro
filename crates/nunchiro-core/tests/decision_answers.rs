@@ -52,7 +52,10 @@ home::FAKE_INPUT_RAW),
             .unwrap();
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
-        while !matches!(core.request(Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+        while !matches!(
+            core.request(Request::Session(SessionReq::Snapshot)),
+            Ok(Reply::Snapshot { .. })
+        ) {
             assert!(Instant::now() < until, "core protocol did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
@@ -63,7 +66,7 @@ home::FAKE_INPUT_RAW),
     }
     fn start(&self, kind: AgentKind, args: Vec<String>) -> Session {
         match self
-            .request(Request::Start {
+            .request(Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -78,7 +81,7 @@ home::FAKE_INPUT_RAW),
                     effort: None,
                     resume: None,
                 },
-            })
+            }))
             .unwrap()
         {
             Reply::Started { session, .. } => session,
@@ -86,7 +89,10 @@ home::FAKE_INPUT_RAW),
         }
     }
     fn session(&self, id: &str) -> Session {
-        let Reply::Snapshot { sessions, .. } = self.request(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = self
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         sessions.into_iter().find(|s| s.id == id).unwrap()
@@ -107,11 +113,11 @@ home::FAKE_INPUT_RAW),
         }
     }
     fn answer(&self, item: &Value, answer: Answer) -> Response {
-        self.request(Request::Answer {
+        self.request(Request::Approval(ApprovalReq::Answer {
             item: item["id"].as_str().unwrap().into(),
             answer,
             confirmed: false,
-        })
+        }))
     }
     fn typed(&self) -> Vec<u8> {
         thread::sleep(Duration::from_millis(200));
@@ -122,11 +128,11 @@ home::FAKE_INPUT_RAW),
         fs::rename(self.home.join("redraw.tmp"), self.home.join("redraw.txt")).unwrap();
     }
     fn hook(&self, s: &Session, tool: &str, input: Value) {
-        self.request(Request::Hook {
+        self.request(Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: "PermissionRequest".into(),
             payload: json!({"tool_name":tool,"tool_input":input,"nunchiro_event_id":"ev-1"}),
-        })
+        }))
         .unwrap();
     }
     fn raw_as(&self, token: &str, request: Value) -> Value {
@@ -281,17 +287,18 @@ fn b13_a_hooked_claude_deny_stops_the_turn_and_the_instruction_follows_as_the_us
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start(AgentKind::Claude, vec![]);
     // A window is present, so the core holds the hook for the user's answer.
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let home = core.home.clone();
     let id = s.id.clone();
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: json!({"tool_name":"Bash","tool_input":{"command":"touch a"},"nunchiro_event_id":"ev-h"}),
-            },
+            }),
         )
     });
     let item = core.item(&s.id, |i| i["kind"] == "permission");
@@ -437,18 +444,19 @@ fn session_allow_case(
     );
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start(AgentKind::Claude, vec![]);
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let (home, id) = (core.home.clone(), s.id.clone());
     let payload = json!({"tool_name":"Bash","tool_input":{"command":command},"nunchiro_event_id":"ev-s",
         "permission_suggestions": suggestions(s.cwd.to_str().unwrap())});
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload,
-            },
+            }),
         )
     });
     fs::remove_file(core.home.join("hold-screen")).unwrap();
@@ -628,11 +636,11 @@ fn a_risky_allow_needs_the_cards_confirmation() {
         item["id"]
     );
     // The card's focus-then-Enter allow carries the confirmation.
-    let r = core.request(Request::Answer {
+    let r = core.request(Request::Approval(ApprovalReq::Answer {
         item: item["id"].as_str().unwrap().into(),
         answer: Answer::AllowOnce,
         confirmed: true,
-    });
+    }));
     assert!(matches!(r, Ok(Reply::Ack)), "{r:?}");
     assert_eq!(core.typed(), b"1\r");
 }
@@ -643,10 +651,10 @@ fn an_agent_never_allows_a_risky_request_even_with_answers_on() {
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start(AgentKind::Claude, vec![]);
     // Verified yes (needs 47) on: an agent may allow a plain request of its project, never a risky one.
-    core.request(Request::PermissionAnswers {
+    core.request(Request::Permission(PermissionReq::PermissionAnswers {
         project: core.home.clone(),
         on: true,
-    })
+    }))
     .unwrap();
     let end = Instant::now() + Duration::from_secs(10);
     let own = loop {
@@ -683,10 +691,10 @@ fn verified_yes_still_lets_an_agent_allow_a_safe_request() {
     let core = Core::new("rs", &prompt("touch a", "2. No"));
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start(AgentKind::Claude, vec![]);
-    core.request(Request::PermissionAnswers {
+    core.request(Request::Permission(PermissionReq::PermissionAnswers {
         project: core.home.clone(),
         on: true,
-    })
+    }))
     .unwrap();
     core.hook(&s, "Bash", json!({"command":"touch a"}));
     fs::remove_file(core.home.join("hold-screen")).unwrap();
@@ -713,11 +721,11 @@ fn choose_on_permission_refused() {
     let s = core.start(AgentKind::Claude, vec![]);
     let item = core.item(&s.id, |i| i["kind"] == "permission");
     for (index, confirmed) in [(0, false), (0, true), (1, true)] {
-        let r = core.request(Request::Answer {
+        let r = core.request(Request::Approval(ApprovalReq::Answer {
             item: item["id"].as_str().unwrap().into(),
             answer: Answer::Choose { index },
             confirmed,
-        });
+        }));
         assert!(
             r.unwrap_err().contains("allow once or deny"),
             "{index} {confirmed}"
@@ -741,11 +749,11 @@ fn answer_after_resize(
     let core = Core::new(tag, &prompt("touch a", "2. No"));
     let s = core.start(AgentKind::Claude, vec![]);
     let item = core.item(&s.id, |i| i["kind"] == "permission");
-    core.request(Request::Resize {
+    core.request(Request::Session(SessionReq::Resize {
         id: s.id.clone(),
         cols: 97,
         rows: 41,
-    })
+    }))
     .unwrap();
     thread::sleep(wait);
     let start = Instant::now();
@@ -757,11 +765,11 @@ fn answer_after_resize(
                 core.draw(&text);
             });
         }
-        let reply = core.request(Request::Answer {
+        let reply = core.request(Request::Approval(ApprovalReq::Answer {
             item: item["id"].as_str().unwrap().into(),
             answer: Answer::AllowOnce,
             confirmed: true,
-        });
+        }));
         (reply, start.elapsed(), core.typed())
     })
 }
@@ -889,18 +897,19 @@ fn a_claude_question_card_carries_its_choices_from_its_first_moment() {
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start(AgentKind::Claude, vec![]);
     let window = window_questions(&core, &s.id);
-    core.request(Request::QueueConnect).unwrap(); // a window is present
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap(); // a window is present
     let input: Value = serde_json::from_str(QUESTION_INPUT).unwrap();
     let hook = |event: &str, id: Option<&str>| {
         let mut payload = json!({"tool_name":"AskUserQuestion","tool_input":input});
         if let Some(id) = id {
             payload["nunchiro_event_id"] = id.into();
         }
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: event.into(),
             payload,
-        }
+        })
     };
     core.request(hook("PreToolUse", None)).unwrap();
     let (home, permission) = (core.home.clone(), hook("PermissionRequest", Some("ev-q")));
@@ -964,11 +973,11 @@ fn a_claude_question_keeps_the_card_id_its_hooks_gave_it() {
         if let Some(id) = id {
             payload["nunchiro_event_id"] = id.into();
         }
-        core.request(Request::Hook {
+        core.request(Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: event.into(),
             payload,
-        })
+        }))
         .unwrap();
     }
     let hooked = core.item(&s.id, |i| i["kind"] == "question");
@@ -998,11 +1007,11 @@ fn a_question_with_no_dialog_on_the_screen_is_a_card_after_a_second() {
     // The hold starts when the core reads the hook, somewhere between these two instants: "not before a second" counts
     // from the first and "not much later" from the second, so a hook reply slowed by load moves neither bound.
     let sent = Instant::now();
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "PreToolUse".into(),
         payload: json!({"tool_name":"AskUserQuestion","tool_input":input}),
-    })
+    }))
     .unwrap();
     let asked = Instant::now();
     thread::sleep(Duration::from_millis(2500));
@@ -1028,13 +1037,14 @@ fn n12_s2_3_a_deny_instruction_waits_while_claude_goes_on_after_the_deny() {
     let core = Core::new("dnr", &prompt("touch a", "2. No"));
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start(AgentKind::Claude, vec![]);
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let hook_event = |event: &str| {
-        core.request(Request::Hook {
+        core.request(Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: event.into(),
             payload: json!({}),
-        })
+        }))
         .unwrap()
     };
     hook_event("UserPromptSubmit");
@@ -1043,11 +1053,11 @@ fn n12_s2_3_a_deny_instruction_waits_while_claude_goes_on_after_the_deny() {
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: json!({"tool_name":"Bash","tool_input":{"command":"touch a"},"nunchiro_event_id":"ev-h"}),
-            },
+            }),
         )
     });
     let item = core.item(&s.id, |i| i["kind"] == "permission");

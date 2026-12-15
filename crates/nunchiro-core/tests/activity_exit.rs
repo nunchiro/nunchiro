@@ -41,7 +41,7 @@ fn a_clean_exit_saves_the_streamed_activity_time() {
     let mut first = core(&home);
     let session = match call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -56,7 +56,7 @@ fn a_clean_exit_saves_the_streamed_activity_time() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
@@ -68,11 +68,12 @@ fn a_clean_exit_saves_the_streamed_activity_time() {
     // (`Sessions::handle`), so the snapshot after this shows the activity of the last line, not an earlier one.
     wait("the core holds the last streamed line", || {
         matches!(
-            call(&home, Request::Read { id: session.id.clone(), after: 0 }),
+            call(&home, Request::Session(SessionReq::Read { id: session.id.clone(), after: 0 })),
             Ok(Reply::Output { data, .. }) if String::from_utf8_lossy(&data).contains("line 199")
         )
     });
-    let Ok(Reply::Snapshot { sessions, .. }) = call(&home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) = call(&home, Request::Session(SessionReq::Snapshot))
+    else {
         panic!("snapshot")
     };
     let shown = sessions

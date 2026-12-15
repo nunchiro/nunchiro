@@ -75,7 +75,7 @@ impl Core {
     fn start(&self, kind: AgentKind) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -90,7 +90,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -101,11 +101,11 @@ impl Core {
     fn hook(&self, id: &str, event: &str, payload: Value) -> Response {
         call(
             &self.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: id.into(),
                 event: event.into(),
                 payload,
-            },
+            }),
         )
     }
     /// A session with its transcript holding `lines`; the returned session carries its conversation id.
@@ -149,7 +149,11 @@ impl Core {
         (s, path)
     }
     fn close(&self, s: &Session) {
-        call(&self.home, Request::Close { id: s.id.clone() }).unwrap();
+        call(
+            &self.home,
+            Request::Session(SessionReq::Close { id: s.id.clone() }),
+        )
+        .unwrap();
     }
     fn dial(&self) -> tungstenite::WebSocket<TcpStream> {
         self.try_dial().expect("window refused")
@@ -363,7 +367,9 @@ fn search_closed_session_opens_read_only_with_resume() {
     assert_eq!(hit["role"], "assistant");
     assert_eq!(cursor_of(&mut ws, &s.id, "oldest chunk", 0), 2);
     // The window opens it from its snapshot row: closed, with the conversation id Resume needs, and its chat reads.
-    let Reply::Snapshot { sessions, .. } = call(&core.home, Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } =
+        call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap()
+    else {
         panic!()
     };
     let row = sessions.iter().find(|r| r.id == s.id).unwrap();
@@ -567,7 +573,7 @@ fn search_sessions_waiting_unaffected() {
         paths.push(path);
     }
     let waiting: Vec<Session> = (0..4).map(|_| core.start(AgentKind::Claude)).collect();
-    call(&core.home, Request::QueueConnect).unwrap();
+    call(&core.home, Request::Approval(ApprovalReq::QueueConnect)).unwrap();
     let mut ws = core.dial();
     let refs = |ids: &[String]| {
         ids.iter()
@@ -629,16 +635,16 @@ fn search_sessions_waiting_unaffected() {
         thread::spawn(move || {
             let _ = call(
                 &home,
-                Request::Hook {
+                Request::Session(SessionReq::Hook {
                     id,
                     event: "PermissionRequest".into(),
                     payload: json!({"tool_name":"Bash","tool_input":{"command":"touch x"},"nunchiro_event_id":event}),
-                },
+                }),
             );
         });
         let event = format!("mid-scan-{n}");
         landed.push(loop {
-            let Reply::Snapshot { sessions, .. } = call(&core.home, Request::Snapshot).unwrap()
+            let Reply::Snapshot { sessions, .. } = call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap()
             else {
                 panic!()
             };
@@ -758,7 +764,7 @@ fn search_sessions_perf_500mb() {
         })
     };
     let waiting = core.start(AgentKind::Claude);
-    call(&core.home, Request::QueueConnect).unwrap();
+    call(&core.home, Request::Approval(ApprovalReq::QueueConnect)).unwrap();
     let mut ws = core.dial();
     let mut firsts = vec![];
     let mut opens = vec![];
@@ -804,16 +810,16 @@ fn search_sessions_perf_500mb() {
                 thread::spawn(move || {
                     let _ = call(
                         &home,
-                        Request::Hook {
+                        Request::Session(SessionReq::Hook {
                             id,
                             event: "PermissionRequest".into(),
                             payload: json!({"tool_name":"Bash","tool_input":{"command":"touch x"},"nunchiro_event_id":"perf"}),
-                        },
+                        }),
                     );
                 });
                 permission = Some(loop {
                     let Reply::Snapshot { sessions, .. } =
-                        call(&core.home, Request::Snapshot).unwrap()
+                        call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap()
                     else {
                         panic!()
                     };

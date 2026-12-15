@@ -23,7 +23,7 @@ use std::{
 fn start(home: &Path, label: &str) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -38,7 +38,7 @@ fn start(home: &Path, label: &str) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
@@ -46,7 +46,8 @@ fn start(home: &Path, label: &str) -> Session {
 }
 
 fn session(home: &Path, id: &str) -> Session {
-    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Session(SessionReq::Snapshot))
+    else {
         panic!("snapshot")
     };
     sessions.into_iter().find(|s| s.id == id).unwrap()
@@ -110,10 +111,10 @@ fn exit_with_pending_sends_keeps_the_core_answering() {
     for n in 0..SENDS {
         match call(
             &home,
-            Request::AgentSend {
+            Request::Session(SessionReq::AgentSend {
                 id: exiting.id.clone(),
                 text: format!("queued {n}"),
-            },
+            }),
         ) {
             Ok(Reply::Delivery { send }) => assert_eq!(send.status, "queued"),
             other => panic!("{other:?}"),
@@ -139,16 +140,20 @@ fn exit_with_pending_sends_keeps_the_core_answering() {
                 let reply = call_as(
                     &home,
                     &token,
-                    Request::Hook {
+                    Request::Session(SessionReq::Hook {
                         id: id.clone(),
                         event: "Notification".into(),
                         payload: json!({"message": "probe"}),
-                    },
+                    }),
                 );
                 assert!(reply.is_ok(), "{reply:?}");
                 calls.push(("hook", t, t.elapsed()));
                 let t = Instant::now();
-                let reply = call_as(&home, &token, Request::AgentGet { id: id.clone() });
+                let reply = call_as(
+                    &home,
+                    &token,
+                    Request::Session(SessionReq::AgentGet { id: id.clone() }),
+                );
                 assert!(matches!(reply, Ok(Reply::Agent { .. })), "{reply:?}");
                 calls.push(("registry", t, t.elapsed()));
             }

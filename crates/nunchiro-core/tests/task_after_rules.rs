@@ -33,7 +33,12 @@ fn raw(home: &Path, token: &str, request: Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -41,10 +46,10 @@ fn rows(home: &Path) -> Vec<Session> {
 fn output(home: &Path, id: &str) -> String {
     match call(
         home,
-        Request::Read {
+        Request::Session(nunchiro_core::api::SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     ) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         _ => String::new(),

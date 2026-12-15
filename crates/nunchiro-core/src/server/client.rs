@@ -44,10 +44,10 @@ fn call_line_by_mode(
         .map_err(|e| e.to_string())?;
     // v1a-06: CLI commands always authenticate to their own core first.
     let request = if honor_machine_env && let Ok(machine) = std::env::var("NUNCHIRO_MACHINE") {
-        Request::Remote {
+        Request::Machine(MachineReq::Remote {
             machine,
             request: Box::new(request),
-        }
+        })
     } else {
         request
     };

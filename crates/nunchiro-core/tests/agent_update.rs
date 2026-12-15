@@ -257,7 +257,7 @@ impl Core {
         );
         call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -272,7 +272,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap();
         until("session token", || self.file("session.token").len() > 8);

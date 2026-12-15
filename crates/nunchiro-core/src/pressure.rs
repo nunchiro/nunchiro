@@ -204,13 +204,14 @@ pub(crate) fn unwrap_anyway(
     request: crate::api::Request,
     owner: bool,
 ) -> Result<(crate::api::Request, bool), String> {
-    let crate::api::Request::StartAnyway { start } = request else {
+    let crate::api::Request::Session(crate::api::SessionReq::StartAnyway { start }) = request
+    else {
         return Ok((request, false));
     };
     if !owner {
         return Err(OWNER_ONLY.into());
     }
-    let crate::api::Request::Start { .. } = *start else {
+    let crate::api::Request::Session(crate::api::SessionReq::Start { .. }) = *start else {
         return Err("start_anyway carries a start only".into());
     };
     Ok((*start, true))

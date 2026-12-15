@@ -1422,13 +1422,13 @@ mod tests {
         store::save(&home, vec![row], BTreeMap::new()).unwrap();
         let mut core = Sessions::open(&home).unwrap();
         let refused = core
-            .handle(Request::SwitchModel {
+            .handle(Request::Session(crate::api::SessionReq::SwitchModel {
                 id: "s1".into(),
                 model: None,
                 effort: None,
                 fast: Some(true),
                 ultracode: None,
-            })
+            }))
             .unwrap_err();
         assert!(refused.contains("not on record"), "{refused}");
         drop(core);
@@ -1462,13 +1462,13 @@ mod tests {
         let mut core = Sessions::open(&home).unwrap();
         for id in ["seat", "side"] {
             let refused = core
-                .handle(Request::SwitchModel {
+                .handle(Request::Session(crate::api::SessionReq::SwitchModel {
                     id: id.into(),
                     model: None,
                     effort: None,
                     fast: Some(true),
                     ultracode: None,
-                })
+                }))
                 .unwrap_err();
             assert!(
                 refused.contains("keeps the settings it started with"),

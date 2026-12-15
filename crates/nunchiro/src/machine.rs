@@ -33,10 +33,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     super::ensure_core(home)?;
     let reply = super::call(
         home,
-        Request::MachineStatus {
+        Request::Machine(MachineReq::MachineStatus {
             label,
             retry: false,
-        },
+        }),
     )?;
     println!(
         "{}",
@@ -45,37 +45,30 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_relay_request(bytes: &[u8]) -> Result<Request, String> {
+    // V2-12m-a: the newer side checks the window, so this side takes its own protocol and the next one; a request
+    // without a protocol (v1a) still needs the exact package version.
+    machines::parse_relay_envelope(bytes, env!("CARGO_PKG_VERSION"))
+}
+
 fn relay(home: &Path) -> Result<(), String> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .take(512 * 1024)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    // V2-12m-a: the newer side checks the window, so this side takes its own protocol and the next one; a request
-    // without a protocol (v1a) still needs the exact package version.
-    let window = value["protocol"]
-        .as_u64()
-        .and_then(|p| u32::try_from(p).ok())
-        .is_some_and(machines::relay_accepts);
-    if !window && value["version"] != env!("CARGO_PKG_VERSION") {
-        return Err(format!(
-            "version mismatch: remote nunchiro {}",
-            env!("CARGO_PKG_VERSION")
-        ));
-    }
-    let request: Request =
-        serde_json::from_value(value["request"].clone()).map_err(|e| e.to_string())?;
+    let request = parse_relay_request(&bytes)?;
     if matches!(
         request,
-        Request::Remote { .. } | Request::MachineStatus { .. }
+        Request::Machine(MachineReq::Remote { .. })
+            | Request::Machine(MachineReq::MachineStatus { .. })
     ) || (machines::is_local_only_machine_request(&request)
-        && !matches!(&request, Request::MachineSettings { machine, .. } if machine.is_empty()))
+        && !matches!(&request, Request::Machine(MachineReq::MachineSettings { machine, .. }) if machine.is_empty()))
     {
         return Err("nested remote request refused".into());
     }
     // Service requests are reachable only over the owner-authorized SSH transport.
-    if let Request::RemoteService { restart } = request {
+    if let Request::Machine(MachineReq::RemoteService { restart }) = request {
         if restart {
             let output =
                 std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
@@ -130,7 +123,7 @@ fn list_cmd(home: &Path, args: &[String]) -> Result<(), String> {
         _ => return Err("use nunchiro machine list [--json]".into()),
     };
     super::ensure_core(home)?;
-    let reply = super::call(home, Request::MachineList)?;
+    let reply = super::call(home, Request::Machine(MachineReq::MachineList))?;
     if json {
         println!(
             "{}",
@@ -214,12 +207,12 @@ fn meta_cmd(home: &Path, args: &[String]) -> Result<(), String> {
     super::ensure_core(home)?;
     super::call(
         home,
-        Request::MachineMetaSet {
+        Request::Machine(MachineReq::MachineMetaSet {
             target: target.clone(),
             role_note,
             max_workers,
             display_name: None,
-        },
+        }),
     )?;
     let file = machines::meta::load(home)?;
     let meta = match &target {
@@ -269,7 +262,9 @@ fn stream(home: &Path) -> Result<(), String> {
     loop {
         // shortcut: the core has no push API, so this reads it over the local socket every 200 ms (never an SSH
         // request); upgrade to a core event stream when one exists.
-        let Reply::Snapshot { sessions, .. } = super::call(home, Request::List)? else {
+        let Reply::Snapshot { sessions, .. } =
+            super::call(home, Request::Session(SessionReq::List))?
+        else {
             return Err("unexpected list reply".into());
         };
         // `ssh_login`: this core cannot read the login keychain; the other side tells the owner (it is read each
@@ -286,8 +281,9 @@ fn stream(home: &Path) -> Result<(), String> {
 }
 fn answer_item(request: &Request) -> Option<&str> {
     match request {
-        Request::Answer { item, .. } | Request::WindowAnswer { item, .. } => Some(item),
-        Request::Forwarded { request, .. } => answer_item(request),
+        Request::Approval(ApprovalReq::Answer { item, .. })
+        | Request::Approval(ApprovalReq::WindowAnswer { item, .. }) => Some(item),
+        Request::Machine(MachineReq::Forwarded { request, .. }) => answer_item(request),
         _ => None,
     }
 }
@@ -323,7 +319,9 @@ fn claim(home: &Path, item: &str) -> Result<std::path::PathBuf, String> {
     {
         Ok(_) => Ok(path),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let Reply::Snapshot { sessions, .. } = super::call_once(home, Request::List)? else {
+            let Reply::Snapshot { sessions, .. } =
+                super::call_once(home, Request::Session(SessionReq::List))?
+            else {
                 return Err("unexpected list reply".into());
             };
             if sessions
@@ -341,19 +339,21 @@ fn claim(home: &Path, item: &str) -> Result<std::path::PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::format_meta_confirmation;
+    use super::{format_meta_confirmation, parse_relay_request};
+    use nunchiro_core::api::{Request, SessionReq};
     use nunchiro_core::machines::meta::{Meta, MetaTarget};
 
     #[test]
     fn meta_confirmation_formats_this_mac_and_alias_with_role_and_cap() {
+        let meta = |role: Option<&str>, max_workers| Meta {
+            role_note: role.map(str::to_owned),
+            max_workers,
+        };
+        let mbp = MetaTarget::Alias {
+            alias: "mbp".into(),
+        };
         assert_eq!(
-            format_meta_confirmation(
-                &MetaTarget::ThisMac,
-                &Meta {
-                    role_note: Some("orchestrator".into()),
-                    max_workers: Some(4),
-                },
-            ),
+            format_meta_confirmation(&MetaTarget::ThisMac, &meta(Some("orchestrator"), Some(4))),
             "This Mac  workers:4  orchestrator"
         );
         assert_eq!(
@@ -361,28 +361,28 @@ mod tests {
             "This Mac  workers:unlimited"
         );
         assert_eq!(
-            format_meta_confirmation(
-                &MetaTarget::Alias {
-                    alias: "mbp".into(),
-                },
-                &Meta {
-                    role_note: Some("heavy builds".into()),
-                    max_workers: None,
-                },
-            ),
+            format_meta_confirmation(&mbp, &meta(Some("heavy builds"), None)),
             "mbp  workers:unlimited  heavy builds"
         );
         assert_eq!(
-            format_meta_confirmation(
-                &MetaTarget::Alias {
-                    alias: "mbp".into(),
-                },
-                &Meta {
-                    role_note: None,
-                    max_workers: Some(2),
-                },
-            ),
+            format_meta_confirmation(&mbp, &meta(None, Some(2))),
             "mbp  workers:2"
         );
+    }
+
+    #[test]
+    fn relay_rejects_duplicate_keys_in_request_payload() {
+        let v = env!("CARGO_PKG_VERSION");
+        let ok = format!(r#"{{"version":"{v}","request":{{"op":"list"}}}}"#);
+        assert!(matches!(
+            parse_relay_request(ok.as_bytes()),
+            Ok(Request::Session(SessionReq::List))
+        ));
+        let dup_op = format!(r#"{{"version":"{v}","request":{{"op":"list","op":"health"}}}}"#);
+        assert!(parse_relay_request(dup_op.as_bytes()).is_err());
+        let dup_nested = format!(
+            r#"{{"version":"{v}","request":{{"op":"forwarded","caller":{{"id":"c","id":"x","project":"/p"}},"request":{{"op":"list"}}}}}}"#
+        );
+        assert!(parse_relay_request(dup_nested.as_bytes()).is_err());
     }
 }

@@ -181,8 +181,10 @@ fn check(home: &Path, id: &str) -> Result<(), String> {
 
 fn allow(home: &Path, id: &str) -> Result<(), String> {
     let name = format!("{}{id}", plugins::PREFIX);
-    let Reply::ApprovalStatus { view } =
-        super::call(home, Request::ApprovalStatus { name: name.clone() })?
+    let Reply::ApprovalStatus { view } = super::call(
+        home,
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalStatus { name: name.clone() }),
+    )?
     else {
         return Err("unexpected reply".into());
     };
@@ -231,11 +233,11 @@ fn allow(home: &Path, id: &str) -> Result<(), String> {
     }
     match super::call(
         home,
-        Request::ApprovalGrant {
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalGrant {
             name,
             level: Level::Read,
             hash: view.hash,
-        },
+        }),
     )? {
         Reply::Waiting { .. } => println!("{}", crate::WAITING),
         Reply::ApprovalStatus { .. } => println!("approved plugin {id}"),

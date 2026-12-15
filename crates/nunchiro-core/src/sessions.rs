@@ -537,34 +537,33 @@ impl Sessions {
             return Ok(Reply::Ack);
         }
         // Idle CPU: the window's once-a-second heartbeat only stamps the queue's clock; no pass over the sessions.
-        if !matches!(request, Request::Close { .. } | Request::QueueConnect) {
+        if !matches!(
+            request,
+            Request::Session(SessionReq::Close { .. })
+                | Request::Approval(ApprovalReq::QueueConnect)
+        ) {
             self.refresh()?;
             self.observe()?;
         }
-        type Req = Request;
         match request {
-            r @ (Request::AddMachine { .. } | Request::MachineSet { .. } | Request::MachineMetaSet { .. } | Request::Links) => self.machine_request(r),
-            Request::MachineList => crate::machines::list_cached(self, None),
-            Request::ForgetMachine { .. } => Err("machine removal requires unlocked owner dispatch".into()),
-            Request::MachineDetails { .. } | Request::MachineAliases | Request::MachineProbe { .. } | Request::MachineShare | Request::MachineTrust { .. } => Err("machine discovery requires unlocked owner dispatch".into()),
-            Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. } | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } | Request::MachinePolicy { .. } | Req::PlaceExplain { .. } | Req::PlaceStart { .. } => Err("transport requires owner dispatch".into()),
+            Request::Machine(req) => self.machine_request(Request::Machine(req)),
             // v1a-13: answered by the socket server after its owner peer check.
             Request::WindowAuth => Err("window auth requires owner dispatch".into()),
             // V2.5-20: Browser/Step requests are handled as typed nunchiro_wire envelopes before dispatch.
-            Request::ChatPage { .. } => Err("chat requires unlocked transport dispatch".into()), // v1b-02
-            Request::HandoffPreview { .. } | Request::HandoffSend { .. } => {
+            Request::Chat(ChatReq::ChatPage { .. }) => Err("chat requires unlocked transport dispatch".into()), // v1b-02
+            Request::Chat(ChatReq::HandoffPreview { .. } | ChatReq::HandoffSend { .. }) => {
                 Err("handoff requires unlocked transport dispatch".into())
             }
             Request::PrChip { .. } => Err("pr chip requires unlocked transport dispatch".into()),
-            Request::Subagents { .. } => Err("subagents require unlocked transport dispatch".into()), // V2-CF4
+            Request::Chat(ChatReq::Subagents { .. }) => Err("subagents require unlocked transport dispatch".into()), // V2-CF4
             Request::PrLive { .. }
             | Request::PrLiveSet { .. }
             | Request::PrWatch { .. }
             | Request::PrFront { .. } => Err("live PR status requires the window".into()),
-            Request::PrView { .. } | Request::PrList { .. } | Request::PrMerge { .. } => {
-                Err("the PR view requires the window".into())
-            }
-            Request::PrBranch { .. } => Err("the PR view requires the window".into()), // ticket 373
+            Request::PrView { .. }
+            | Request::PrList { .. }
+            | Request::PrMerge { .. }
+            | Request::PrBranch { .. } => Err("the PR view requires the window".into()),
             Request::GitPush { .. }
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
@@ -575,7 +574,7 @@ impl Sessions {
             Request::LibsResolve { .. } | Request::LibsEntry { .. } => {
                 Err("libraries require owner dispatch".into()) // the socket server answers after its owner check
             }
-            Request::TokenCreate { .. } | Request::TokenList | Request::TokenRevoke { .. } => {
+            Request::Token(_) => {
                 Err("tokens require owner dispatch".into()) // ticket 573: the socket server answers after its owner check
             }
             Request::AccountList
@@ -608,7 +607,7 @@ impl Sessions {
             Request::AgentModels => Ok(Reply::AgentModels {
                 codex: crate::agent_models::codex(),
             }),
-            Request::SessionContext { .. } => Err("context requires window dispatch".into()),
+            Request::Chat(ChatReq::SessionContext { .. }) => Err("context requires window dispatch".into()),
             Request::AccountUsage { .. } | Request::UsageDetail { .. } => {
                 Err("usage requires unlocked transport dispatch".into())
             }
@@ -648,14 +647,14 @@ impl Sessions {
             }
             Request::ProblemFix { .. } => Err("problem fix requires unlocked transport dispatch".into()), // v2-5b
             Request::Worktree { .. } => Err("worktree requires off-lock preparation".into()),
-            Request::SetupStatus { .. } | Request::SetupGrant { .. } => {
+            Request::Approval(ApprovalReq::SetupStatus { .. } | ApprovalReq::SetupGrant { .. }) => {
                 Err("setup requests run off the registry lock".into()) // ticket 259: `worktree_setup::serve`
             }
-            Request::AgentSend { id, text } => self.send("user", &id, text, vec![], false),
-            Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
+            Request::Session(SessionReq::AgentSend { id, text }) => self.send("user", &id, text, vec![], false),
+            Request::Session(SessionReq::FolderOffer { .. } | SessionReq::FolderRemove { .. }) => {
                 Err("folder access is given and removed in the Nunchiro window only".into())
             }
-            Request::AgentPrompt { id, text } => {
+            Request::Session(SessionReq::AgentPrompt { id, text }) => {
                 let reply = match self.send("user", &id, text.clone(), vec![], true) {
                     // The owner's words to a session that waits at a question in its terminal (a start question such
                     // as folder trust) are kept, not refused: typed now they would answer the question, so they wait
@@ -675,22 +674,22 @@ impl Sessions {
                 self.told(&id, &text); // ticket 990: a sub-bot's lead learns what the user said to it
                 Ok(reply)
             }
-            Request::SteerNow { id, text, seen } => {
+            Request::Chat(ChatReq::SteerNow { id, text, seen }) => {
                 let reply = self.steer_now("user", &id, text.clone(), &seen)?;
                 self.told(&id, &text); // ticket 990, as AgentPrompt
                 Ok(reply)
             }
-            Request::AgentKeys { id, keys } => self.agent_keys("user", &id, keys, true),
-            Request::Events { .. } => Err("events require socket dispatch".into()), // ticket 573
-            Request::AgentGet { id } => {
+            Request::Session(SessionReq::AgentKeys { id, keys }) => self.agent_keys("user", &id, keys, true),
+            Request::Session(SessionReq::Events { .. }) => Err("events require socket dispatch".into()), // ticket 573
+            Request::Session(SessionReq::AgentGet { id }) => {
                 let meta = self.entry(&id)?.meta.clone();
                 Ok(Reply::Agent {
                     session: self.snapshot_session(&meta),
                 })
             }
-            Request::AgentRead { id, source, lines } => self.agent_read(&id, &source, lines),
-            Request::AgentFailover { .. } => Err("agent failover requires socket dispatch".into()),
-            Request::CancelSend { id, send } => {
+            Request::Session(SessionReq::AgentRead { id, source, lines }) => self.agent_read(&id, &source, lines),
+            Request::Session(SessionReq::AgentFailover { .. }) => Err("agent failover requires socket dispatch".into()),
+            Request::Chat(ChatReq::CancelSend { id, send }) => {
                 let row = self
                     .entry(&id)?
                     .meta
@@ -761,18 +760,20 @@ impl Sessions {
                 self.tree = Ok(next.clone());
                 Ok(Reply::Tree { tree: next })
             }
-            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } | Request::Admit { .. } | Request::MachineSettings { .. } => {
-                Err("start requires launch preparation".into())
-            }
-            Request::WindowAnswer { .. } => Err("operation not granted".into()),
-            Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {
+            Request::Session(
+                SessionReq::Start { .. }
+                | SessionReq::StartAnyway { .. }
+                | SessionReq::StartOrWait { .. },
+            ) => Err("start requires launch preparation".into()),
+            Request::Approval(ApprovalReq::WindowAnswer { .. }) => Err("operation not granted".into()),
+            Request::Session(SessionReq::MemoryWaitList | SessionReq::MemoryWaitGo { .. } | SessionReq::MemoryWaitCancel { .. }) => {
                 Err("the starts waiting for memory are the owner's".into())
             }
             // The owner socket is the owner's Mac (the local CLI); a window connection reads its own (`http::answer`).
-            Request::List | Request::Snapshot => self.snapshot(&queue::view::Device::MAC),
+            Request::Session(SessionReq::List | SessionReq::Snapshot) => self.snapshot(&queue::view::Device::MAC),
             // V2.5-30: the owner outside every session has no children of its own.
-            Request::AgentList { mine: true } => Err("agent list --mine runs inside a session".into()),
-            Request::AgentList { mine: false } => self.snapshot(&queue::view::Device::MAC),
+            Request::Session(SessionReq::AgentList { mine: true }) => Err("agent list --mine runs inside a session".into()),
+            Request::Session(SessionReq::AgentList { mine: false }) => self.snapshot(&queue::view::Device::MAC),
             // Ticket 571: outside every session the sender is the person.
             request @ (Request::RoomSend { .. }
             | Request::RoomReply { .. }
@@ -795,18 +796,18 @@ impl Sessions {
                 &identity,
                 updated_at,
             ),
-            Request::Read { id, after } => read_replay(
+            Request::Session(SessionReq::Read { id, after }) => read_replay(
                 &self.home,
                 self.entries.get(&id).ok_or("session not found")?,
                 after,
             ),
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id,
                 text,
                 seen,
                 composer,
                 unheard: _,
-            } => {
+            }) => {
                 // v1a-10: Enter or a letter in Claude's open picker would save a default model.
                 if self.entry(&id)?.switch.is_some() && text != "\x1b" {
                     return Err("model switch in progress".into());
@@ -948,12 +949,12 @@ impl Sessions {
                 }
                 Ok(Reply::Ack)
             }
-            Request::SendKeys {
+            Request::Chat(ChatReq::SendKeys {
                 id,
                 keys,
                 seen,
                 composer,
-            } => {
+            }) => {
                 self.touch_input(&id); // ticket 992: Up can recall an old prompt into the box
                 self.submitted.remove(&id); // N1: a key of the user's (Stop puts a stopped prompt back in the box)
                 // CHAT-PERMCHIP r2: Shift+Tab changes a mode, so even the owner's raw keys take the one gate.
@@ -1067,7 +1068,7 @@ impl Sessions {
                 }
                 Ok(Reply::Ack)
             }
-            Request::Resize { id, cols, rows } => {
+            Request::Session(SessionReq::Resize { id, cols, rows }) => {
                 self.resize_pty(&id, cols, rows)?;
                 // Ticket 991 A11: the next PTY opens at it. aS2-1: kept on disk, so a shell the CLI starts before
                 // the window (also after a core restart) builds its prompt at the window's width.
@@ -1081,7 +1082,7 @@ impl Sessions {
                 self.queue.resized(&id, queue::now_ms()); // v1a-71; v1a-75: only the owner and the window reach here
                 Ok(Reply::Ack)
             }
-            Request::Label { id, label } => {
+            Request::Session(SessionReq::Label { id, label }) => {
                 if label.len() > 256 {
                     return Err("label exceeds 256 bytes".into());
                 }
@@ -1096,38 +1097,19 @@ impl Sessions {
                 }
                 Ok(Reply::Ack)
             }
-            Request::Close { id } | Request::SessionTidy { id, .. } => self.close(&id, true, false),
-            Request::CloseUndo { id } => self.close_undo(&id, close_clock()),
-            Request::CloseIdle { id } => {
+            Request::Session(SessionReq::Close { id } | SessionReq::SessionTidy { id, .. }) => self.close(&id, true, false),
+            Request::Session(SessionReq::CloseUndo { id }) => self.close_undo(&id, close_clock()),
+            Request::Session(SessionReq::CloseIdle { id }) => {
                 let a = self.queue.attention(&id);
                 if a.working || a.waiting || !self.entry(&id)?.meta.send_queue.is_empty() {
                     return Err(format!("{id} is busy: not closed"));
                 }
                 self.close(&id, true, false)
             }
-            Request::LimitResume { id, on } => self.limit_resume(&id, on, queue::now_ms() as i64 / 1000), // ticket 372
-            Request::Typing { id } => {
-                self.entry(&id)?;
-                self.typing(&id);
-                Ok(Reply::Ack)
+            Request::Session(SessionReq::LimitResume { id, on }) => {
+                self.limit_resume(&id, on, queue::now_ms() as i64 / 1000)
             }
-            Request::SendNow { id, send } => self.knock_choice(&id, &send, Knock::Now),
-            Request::SendLater { id, send } => self.knock_choice(&id, &send, Knock::Later),
-            Request::SendAttach { id, send } => self.knock_choice(&id, &send, Knock::Attach),
-            Request::SendDetach { id, send } => self.knock_choice(&id, &send, Knock::Detach),
-            Request::Direct { id, on } => {
-                self.entry(&id)?;
-                if on {
-                    self.direct_until
-                        .insert(id, std::time::Instant::now() + DIRECT_QUIET);
-                } else if self.direct_until.remove(&id).is_some() {
-                    self.home_ask.insert(id); // what he left in the box comes home once he stops
-                }
-                Ok(Reply::Ack)
-            }
-            Request::DraftTaken { id, at } => self.draft_taken(&id, at),
-            Request::DraftPutBack { id, words } => self.draft_put_back(&id, words),
-            Request::TakeBack { id } => self.take_back(&id),
+            Request::Chat(chat) => send::handle_chat_knock(self, chat),
             // Ticket 990: the server serves it before this point (the start runs off the registry lock).
             Request::TeamOpen { .. } => Err("team open is for a lead's session".into()),
             Request::Task { .. } => Err("task requests run off the registry lock".into()), // `ledger::serve`
@@ -1172,25 +1154,25 @@ impl Sessions {
             req @ (Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::BotExport { .. }) => crate::templates::dispatch::handle_owner(self, req),
             Request::TriggerPropose { .. } => schedules::trigger_from_a_lead(),
             // Ticket 1002 lane 2: the user writes their own mail; a card is the Home lead's ask, spent by its seat.
-            Request::OutboxStage { .. } | Request::OutboxSpend { .. } => {
+            Request::Approval(ApprovalReq::OutboxStage { .. } | ApprovalReq::OutboxSpend { .. }) => {
                 Err("an Outbox card is staged and sent from the Home lead's session".into())
             }
             // Ticket 1036: the status line's `rate_limits` (hook.rs `statusline`), kept for the session's account only;
             // not an event of the session's state, so the queue never sees it.
-            Request::Hook { id, event, payload } if event == "StatusLine" => self.status_line(&id, &payload),
+            Request::Session(SessionReq::Hook { id, event, payload }) if event == "StatusLine" => self.status_line(&id, &payload),
             // The Mac's line for heavy work (`nunchiro hook mac`, sessions/mac.rs).
-            Request::Hook { id, event, payload } if event.starts_with("Mac") => self.mac_hook(&id, &event, &payload),
-            Request::MacRunNow { id } => Ok(self.mac_run_now(&id)),
-            Request::Hook { id, event, payload } => self.handle_hook(id, event, payload),
-            Request::QueueConnect => {
+            Request::Session(SessionReq::Hook { id, event, payload }) if event.starts_with("Mac") => self.mac_hook(&id, &event, &payload),
+            Request::Session(SessionReq::MacRunNow { id }) => Ok(self.mac_run_now(&id)),
+            Request::Session(SessionReq::Hook { id, event, payload }) => self.handle_hook(id, event, payload),
+            Request::Approval(ApprovalReq::QueueConnect) => {
                 self.queue.connect(queue::now_ms());
                 Ok(Reply::Ack)
             }
-            Request::Answer {
+            Request::Approval(ApprovalReq::Answer {
                 item,
                 answer,
                 confirmed,
-            } => self.answer(&item, answer, confirmed),
+            }) => self.answer(&item, answer, confirmed),
             Request::Stop => {
                 self.stop()?;
                 Ok(Reply::Ack)
@@ -1236,20 +1218,16 @@ impl Sessions {
                 view: crate::approval::grant_agent(&self.home, &name, &hash)?,
             }),
             // v1b-14
-            Request::ApprovalStatus { name } => Ok(Reply::ApprovalStatus {
+            Request::Approval(ApprovalReq::ApprovalStatus { name }) => Ok(Reply::ApprovalStatus {
                 view: crate::approval::status(&self.home, &name)?,
             }),
-            Request::ApprovalGrant { name, level, hash } => {
+            Request::Approval(ApprovalReq::ApprovalGrant { name, level, hash }) => {
                 self.approve(crate::approval::SubjectKind::Widget, &name, level, &hash)
             }
             // v1a-23: session callers asking `on` were turned into a waiting item before this (`ask_owner`).
-            Request::PermissionAnswers { project, on } => self.permission_answers(&project, on),
+            Request::Permission(PermissionReq::PermissionAnswers { project, on }) => self.permission_answers(&project, on),
             // v1a-09
             Request::QuitSettings { patch } => self.quit_settings(patch),
-            // v1b-11
-            Request::DiffList { .. } | Request::DiffFile { .. } => {
-                Err("diff requests run outside the registry lock".into())
-            }
             // v1a-07b: served by the window through the server (http::layout::forward).
             Request::Layout { .. } => Err("layout commands need the window".into()),
             // v1b-19: owner dispatch runs these outside the registry lock (widgets::handle).
@@ -1263,36 +1241,34 @@ impl Sessions {
             Request::Trigger { .. } => {
                 Err("trigger requests are the owner's socket's (`nunchiro trigger`)".into())
             }
-            // v1b-05
-            Request::ImagePut { .. } => Err("image uploads run outside the registry lock".into()),
             // CHAT-MODELIST: the window's mode list; the owner path only (see `check_agent`).
-            Request::SetMode { id, mode } => self.set_mode("user", &id, &mode),
+            Request::Permission(PermissionReq::SetMode { id, mode }) => self.set_mode("user", &id, &mode),
             // Ticket 362: owner only (`check_agent`, the browser's list).
-            req @ (Request::AgentPermissionGet | Request::AgentPermissionSet { .. }) => {
-                settings::handle_agent_permission(self, req)
-            }
+            req @ Request::Permission(
+                PermissionReq::AgentPermissionGet | PermissionReq::AgentPermissionSet { .. },
+            ) => settings::handle_agent_permission(self, req),
             // Ticket 358: owner only (`check_agent`, the browser's list, never forwarded). The grant and reset run here so
             // `approvals.json` keeps one writer and a start re-reading under this lock sees a whole change.
-            Request::AgentCommandStatus { agent } => Ok(Reply::AgentCommand {
+            Request::Approval(ApprovalReq::AgentCommandStatus { agent }) => Ok(Reply::AgentCommand {
                 view: crate::approval::command_status(&self.home, agent)?,
             }),
-            Request::AgentCommandCheck { .. } => {
+            Request::Approval(ApprovalReq::AgentCommandCheck { .. }) => {
                 Err("agent command check requires unlocked transport dispatch".into())
             }
-            Request::AgentCommandGrant { agent, hash } => Ok(Reply::AgentCommand {
+            Request::Approval(ApprovalReq::AgentCommandGrant { agent, hash }) => Ok(Reply::AgentCommand {
                 view: crate::approval::command_grant(&self.home, agent, &hash)?,
             }),
-            Request::AgentCommandReset { agent, draft_only } => Ok(Reply::AgentCommand {
+            Request::Approval(ApprovalReq::AgentCommandReset { agent, draft_only }) => Ok(Reply::AgentCommand {
                 view: crate::approval::command_reset(&self.home, agent, draft_only)?,
             }),
             // v1a-10
-            Request::SwitchModel {
+            Request::Session(SessionReq::SwitchModel {
                 id,
                 model,
                 effort,
                 ultracode,
                 fast,
-            } => model_mode::handle_switch_model(self, &id, model, effort, ultracode, fast),
+            }) => model_mode::handle_switch_model(self, &id, model, effort, ultracode, fast),
         }
     }
     pub(crate) fn tick(&mut self) -> Result<(), String> {

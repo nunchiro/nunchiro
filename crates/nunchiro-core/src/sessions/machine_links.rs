@@ -934,13 +934,13 @@ pub(crate) fn dispatch_policy<'a>(
                 "machines propose is for session callers; use machines set directly".into(),
             );
         }
-        let req = Request::MachinePolicy {
+        let req = Request::Machine(crate::api::MachineReq::MachinePolicy {
             action: Action::Propose {
                 target: target.clone(),
                 patch: patch.clone(),
                 reason: reason.clone(),
             },
-        };
+        });
         let mut s = lock()?;
         let (caller, place) = check_propose_caller(&s, token, &req)?;
         return apply_propose(&mut s, home, &caller, place, target, patch, reason);

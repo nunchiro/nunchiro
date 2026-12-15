@@ -64,12 +64,12 @@ impl Core {
         };
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
                 session: Self::session(kind, &self.home, label, args),
-            },
+            }),
         ) {
             Ok(Reply::Started { session, .. }) => session.id,
             other => panic!("{other:?}"),
@@ -118,12 +118,12 @@ impl Core {
         );
         match self.as_session(
             caller,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
                 session,
-            },
+            }),
         ) {
             Ok(Reply::Started { session, .. }) => Ok(session.id),
             Ok(other) => panic!("{other:?}"),

@@ -49,7 +49,10 @@ impl Core {
             .unwrap();
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
-        while !matches!(core.request(Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+        while !matches!(
+            core.request(Request::Session(SessionReq::Snapshot)),
+            Ok(Reply::Snapshot { .. })
+        ) {
             assert!(Instant::now() < until, "core did not start");
             thread::sleep(Duration::from_millis(10));
         }
@@ -59,7 +62,7 @@ impl Core {
         call(&self.home, r)
     }
     fn start(&self) {
-        self.request(Request::Start {
+        self.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -74,7 +77,7 @@ impl Core {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap();
     }
     /// The status line's output, once the fake claude has run it.

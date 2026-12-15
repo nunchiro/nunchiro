@@ -1,10 +1,42 @@
 //! One window frame's answer on the frame loop: layout, watches, and the requests the loop runs itself.
 use super::*;
+use crate::api::{ApprovalReq, ChatReq, MachineReq, SessionReq};
+
+type Reg = Mutex<Sessions>;
+
+fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
+    match req {
+        MachineReq::ForgetMachine { alias } => crate::sessions::forget_machine(registry, &alias),
+        MachineReq::MachineDetails { alias } => crate::machines::discovery::reply(registry, alias),
+        MachineReq::MachineAliases => crate::machines::aliases::reply(registry, home),
+        MachineReq::MachineProbe { host, user, port } => {
+            crate::machines::aliases::probe(&host, user.as_deref(), port)
+        }
+        MachineReq::MachineShare => crate::machines::share::reply(),
+        MachineReq::MachineTrust { alias, link } => {
+            crate::machines::share::trust(registry, home, &alias, &link)
+        }
+        MachineReq::MachineStatus { label, retry } => {
+            crate::machines::status(registry, home, label, retry)
+        }
+        other => {
+            let sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?;
+            let (mut sessions, request) =
+                match Sessions::run_off_lock_io(sessions, home, Request::Machine(other)) {
+                    Ok(reply) => return reply,
+                    Err(pair) => pair,
+                };
+            sessions.handle_heard(request)
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn answer(
     frame: Frame,
-    registry: &Mutex<Sessions>,
+    registry: &Reg,
     stopping: &AtomicBool, // ticket 39
     watches: &mut BTreeMap<String, (u64, bool, Pace)>,
     home: &Path,
@@ -52,31 +84,33 @@ pub(super) fn answer(
         match request {
             // The window is a client like the CLI, minus hook intake and core shutdown (ticket 09 owns
             // quit through its own confirmation).
-            Request::Hook { .. } | Request::Stop | Request::ExitIfIdle { .. } => {
-                Err("not allowed from the window".into())
-            }
+            Request::Session(SessionReq::Hook { .. })
+            | Request::Stop
+            | Request::ExitIfIdle { .. } => Err("not allowed from the window".into()),
             // This connection's own projection: a paired browser never reads the Mac's.
-            Request::List | Request::Snapshot | Request::AgentList { mine: false } => registry
+            Request::Session(
+                SessionReq::List | SessionReq::Snapshot | SessionReq::AgentList { mine: false },
+            ) => registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?
                 .snapshot(device),
             // v1b-02
-            Request::ChatPage { id, before, after } => {
+            Request::Chat(ChatReq::ChatPage { id, before, after }) => {
                 read_chat(registry, &id, before, after, None)
             }
             // v2-3a
-            Request::HandoffPreview {
+            Request::Chat(ChatReq::HandoffPreview {
                 id,
                 through,
                 last_five,
-            } => read_handoff(registry, &id, through.as_deref(), last_five),
+            }) => read_handoff(registry, &id, through.as_deref(), last_five),
             // v2-3b
-            Request::HandoffSend {
+            Request::Chat(ChatReq::HandoffSend {
                 from,
                 to,
                 text,
                 acp_agent,
-            } => crate::sessions::handoff_send(
+            }) => crate::sessions::handoff_send(
                 registry,
                 Some(stopping),
                 &from,
@@ -97,12 +131,12 @@ pub(super) fn answer(
                 crate::acp::setup(home, registry, Some(stopping), request)
             }
             // Ticket 358
-            Request::AgentCommandCheck {
+            Request::Approval(ApprovalReq::AgentCommandCheck {
                 agent,
                 path,
                 args,
                 env,
-            } => crate::approval::command_check(home, agent, path, args, env)
+            }) => crate::approval::command_check(home, agent, path, args, env)
                 .map(|check| Reply::CommandCheck { check }),
             // Ticket 276: the window's extensions requests (the browser role refuses them via `access::access_row`).
             request @ (Request::ExtensionsList
@@ -116,7 +150,9 @@ pub(super) fn answer(
             // v2-8b
             Request::PrChip { id } => read_pr_chip(registry, &id),
             // V2-CF4
-            Request::Subagents { id, open } => read_subagents(registry, &id, open.as_deref()),
+            Request::Chat(ChatReq::Subagents { id, open }) => {
+                read_subagents(registry, &id, open.as_deref())
+            }
             // Q9 en-b-J6-2: an added folder is checked on disk off the registry lock.
             Request::TreeEdit { edit } => {
                 let edit = edit.checked()?;
@@ -131,7 +167,7 @@ pub(super) fn answer(
                 crate::sessions::locate::serve(registry, &from, &to)
             }
             // Q9 en-b-J7-2: a Codex switch's hook check is read off the registry lock.
-            request @ Request::SwitchModel { .. } => {
+            request @ Request::Session(SessionReq::SwitchModel { .. }) => {
                 crate::sessions::switch_model(registry, request)
             }
             // v2-8c
@@ -139,22 +175,10 @@ pub(super) fn answer(
             | Request::PrLiveSet { .. }
             | Request::PrWatch { .. }
             | Request::PrFront { .. }) => crate::pr_live::answer(registry, request),
-            Request::SessionContext { id, refresh } => {
+            Request::Chat(ChatReq::SessionContext { id, refresh }) => {
                 crate::session_context::reply(home, registry, &id, refresh)
             }
-            Request::ForgetMachine { alias } => crate::sessions::forget_machine(registry, &alias),
-            Request::MachineDetails { alias } => crate::machines::discovery::reply(registry, alias),
-            Request::MachineAliases => crate::machines::aliases::reply(registry, home),
-            Request::MachineProbe { host, user, port } => {
-                crate::machines::aliases::probe(&host, user.as_deref(), port)
-            }
-            Request::MachineShare => crate::machines::share::reply(),
-            Request::MachineTrust { alias, link } => {
-                crate::machines::share::trust(registry, home, &alias, &link)
-            }
-            Request::MachineStatus { label, retry } => {
-                crate::machines::status(registry, home, label, retry)
-            }
+            Request::Machine(req) => answer_machine(registry, home, req),
             Request::AccountUsage { limits, refresh } => crate::usage::reply(home, limits, refresh),
             Request::UsageDetail {
                 days,
@@ -181,12 +205,12 @@ pub(super) fn answer(
             | Request::AccountRemove { .. }) => {
                 crate::accounts::handle(home, registry, None, request)
             }
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 session,
                 folder,
                 env,
                 receipt: _, // ticket 573: the window never retries a start
-            } => {
+            }) => {
                 // Held as the socket's start, at critical only; the window's "Start anyway" passes it.
                 let who = crate::pressure::Who::Window;
                 if !anyway {
@@ -196,13 +220,13 @@ pub(super) fn answer(
                 window_start(registry, &session, folder, env, None)
             }
             // The owner's held click waits and starts by itself; the status bar lists it with Start anyway and Cancel.
-            Request::StartOrWait { start } => {
-                let Request::Start {
+            Request::Session(SessionReq::StartOrWait { start }) => {
+                let Request::Session(SessionReq::Start {
                     session,
                     folder,
                     env,
                     ..
-                } = *start
+                }) = *start
                 else {
                     return Err("start_or_wait carries a start only".into());
                 };
@@ -237,22 +261,24 @@ pub(super) fn answer(
                 }
                 window_start(registry, &session, folder, env, None)
             }
-            Request::MemoryWaitGo { id } => crate::pressure::answer(registry, stopping, &id, true),
-            Request::MemoryWaitCancel { id } => {
+            Request::Session(SessionReq::MemoryWaitGo { id }) => {
+                crate::pressure::answer(registry, stopping, &id, true)
+            }
+            Request::Session(SessionReq::MemoryWaitCancel { id }) => {
                 crate::pressure::answer(registry, stopping, &id, false)
             }
             // The window is the owner: a trigger card's "Turn this trigger off", and the list.
             Request::Trigger { action } => {
                 crate::schedule::triggers::handle(registry, stopping, home, action)
             }
-            Request::MemoryWaitList => Ok(Reply::MemoryWait {
+            Request::Session(SessionReq::MemoryWaitList) => Ok(Reply::MemoryWait {
                 entries: crate::pressure::shown()
                     .iter()
                     .filter_map(|e| serde_json::to_value(e).ok())
                     .collect(),
             }),
             // Ticket 396: as the owner socket's answer, it waits for a resize redraw off the registry lock.
-            request @ Request::Answer { .. } => {
+            request @ Request::Approval(ApprovalReq::Answer { .. }) => {
                 crate::server::hands::answer_owner_off_lock(registry, stopping, request)
             }
             // v1b-20: the window holds the owner token; the act locks the registry itself.
@@ -278,7 +304,7 @@ pub(super) fn answer(
                         Err(pair) => pair,
                     };
                 // Ticket 1013 F6: the window's own Close keeps the done tab; the owner socket's is a command's.
-                if let Request::Close { id } = &request {
+                if let Request::Session(SessionReq::Close { id }) = &request {
                     return sessions.close(id, true, true);
                 }
                 // The owner's decision: a folder named in a message the owner typed in this window's composer is the
@@ -286,12 +312,12 @@ pub(super) fn answer(
                 // schedule, a seat, or text the window makes itself such as a pull request's "Fix with agent").
                 if window.is_some() {
                     match &request {
-                        Request::FolderOffer { id, text } => {
+                        Request::Session(SessionReq::FolderOffer { id, text }) => {
                             return Ok(Reply::FolderOffered {
                                 folders: sessions.grant_named_folders(id, text),
                             });
                         }
-                        Request::FolderRemove { id, folder } => {
+                        Request::Session(SessionReq::FolderRemove { id, folder }) => {
                             return sessions.remove_folder(id, folder);
                         }
                         _ => {}

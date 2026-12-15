@@ -286,13 +286,10 @@ fn usage_op_off_frame_loop() {
     // The transport must route the public operation to the job seam exercised by the slow-reader unit test.
     let source = include_str!("../src/http/mod.rs");
     let branch = source
-        .split("Some(Request::SessionContext { .. })) => {")
+        .split("Some(Request::Chat(ChatReq::SessionContext { .. }))")
         .nth(1)
         .expect("no context operation on the frame loop");
-    let branch = branch
-        .split("Some(Request::AccountUsage { .. })")
-        .next()
-        .unwrap();
+    let branch = branch.split("Ok(frame)").next().unwrap();
     assert!(branch.contains("dispatch_session_context("));
     let helper = source
         .split("fn dispatch_session_context(")
@@ -377,13 +374,13 @@ fn remote_session_context_refused_locally() {
     // `refresh: true` types `/context` into the PTY and MUST remain strictly local owner-window only.
     let result = call(
         &c.serve.home,
-        Request::Remote {
+        Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "fixture".into(),
-            request: Box::new(Request::SessionContext {
+            request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: "abcd1234".into(),
                 refresh: true,
-            }),
-        },
+            })),
+        }),
     );
     let marker = c.data.join("own-home/ssh-called");
     assert!(
@@ -397,13 +394,13 @@ fn remote_session_context_refused_locally() {
     // Carbon S1.2: forwarding a local session id to a remote peer is refused by check_route_mismatch.
     let local_mismatch = call(
         &c.serve.home,
-        Request::Remote {
+        Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "fixture".into(),
-            request: Box::new(Request::SessionContext {
+            request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: "abcd1234".into(),
                 refresh: false,
-            }),
-        },
+            })),
+        }),
     )
     .unwrap_err();
     assert_eq!(local_mismatch, "session abcd1234 is on local");
@@ -414,13 +411,13 @@ fn remote_session_context_refused_locally() {
     // Positive control (REMOTE-CHAT-01): read-only `SessionContext { refresh: false }` for a remote id forwards over SSH.
     let result = call(
         &c.serve.home,
-        Request::Remote {
+        Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "fixture".into(),
-            request: Box::new(Request::SessionContext {
+            request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: "remote-1".into(),
                 refresh: false,
-            }),
-        },
+            })),
+        }),
     )
     .unwrap();
     assert!(matches!(result, nunchiro_core::api::Reply::Ack));

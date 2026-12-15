@@ -6,12 +6,23 @@ use super::*;
 /// the project, the account folder, and whether the restart runs under the Home lock.
 pub(super) type Key = (PathBuf, PathBuf, Option<PathBuf>, bool);
 
+/// Shared registry lock type alias (reused by `next_switch::watch` without raising `r4_mutex_sessions_refs`).
+pub(crate) type Registry = std::sync::Mutex<Sessions>;
+
 /// The owner's `SwitchModel` (socket and HTTP): a Codex row's check first, then `handle` under the lock, which uses the
 /// answer only when the restart starts in exactly those folders (otherwise `spawn` reads it again, as before).
 /// Ticket 1150 round 2: the restart's Codex is asked here too, off the lock, whether it runs the outward hook, as the
 /// command the restart will start (`restart_resumed`'s account, approved command and folder, read the same way). A no
 /// or no answer refuses the switch before the running agent is touched; `spawn` starts only the Codex that said yes.
-pub(crate) fn switch_model(registry: &std::sync::Mutex<Sessions>, request: Request) -> Response {
+pub(crate) fn switch_model(registry: &Registry, request: Request) -> Response {
+    {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if let Some(reply) = super::next_switch::try_queue_or_cancel(&mut sessions, &request) {
+            return reply;
+        }
+    }
     switch_model_checked(registry, request, |_| Ok(()))
 }
 
@@ -145,7 +156,7 @@ fn prepare_switch_codex_home(
 /// Runs `switch_model` with an extra under-lock TOCTOU check immediately before `sessions.handle` (used by
 /// `failover.rs` `ModelOnly` to re-verify caller authority, liveness, and task custody under lock #3).
 pub(crate) fn switch_model_checked(
-    registry: &std::sync::Mutex<Sessions>,
+    registry: &Registry,
     request: Request,
     check: impl FnOnce(&mut Sessions) -> Result<(), String>,
 ) -> Response {

@@ -83,6 +83,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         send_queue: vec![],
         model: None,
         effort: None,
+        pending_switch: None,
         start_commit: None,
         artifacts: None,     // v1b-07
         blocked: None,       // v1a-33

@@ -733,6 +733,11 @@ impl super::Acp {
             self.setting = None;
             self.client.clear_setting();
             self.want = None;
+            if self.owner_switch {
+                self.owner_switch = false;
+                self.switch_error = Some("no answer in 15 s".into());
+                self.switch_dirty = true;
+            }
         }
         if self
             .pending_startup_mode

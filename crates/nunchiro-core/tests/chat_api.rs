@@ -59,6 +59,7 @@ mod no_transcript {
             send_queue: vec![],
             model: None,
             effort: None,
+            pending_switch: None,
             start_commit: None,
             artifacts: None,
             blocked: None,

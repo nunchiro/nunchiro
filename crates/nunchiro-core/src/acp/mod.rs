@@ -577,6 +577,12 @@ pub(crate) struct Acp {
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
     /// a time, each once the agent has listed its options. A prompt waits for it (`ready`).
     want: Option<(Option<String>, Option<String>)>,
+    /// True when the active `want`/`setting` came from an owner `switch()` (vs a seat's start-time `want()`).
+    owner_switch: bool,
+    /// Last error from an owner `switch()` (or its 15 s timeout), read once by `next_switch::advance`.
+    switch_error: Option<String>,
+    /// Set once when an owner switch errors or times out so the registry bumps its snapshot revision.
+    switch_dirty: bool,
     /// The agent's session id once the handshake finished.
     session: Option<String>,
     /// By queue item id.
@@ -695,6 +701,9 @@ impl Acp {
             spawned_with_skip,
             setting: None,
             want: None,
+            owner_switch: false,
+            switch_error: None,
+            switch_dirty: false,
             session: None,
             asks: BTreeMap::new(),
             home_lock: daily_sandbox.is_some() || crate::home_lock::in_home(home, root),

@@ -563,7 +563,8 @@ fn pump_acp_entry(
             }
             return Ok(before != acp_meta_key(&entry.meta)
                 || acp.take_mode_dirty()
-                || acp.take_steer_dirty());
+                || acp.take_steer_dirty()
+                || acp.take_switch_dirty());
         }
         Ok(false) => resumable(&entry.meta),
         Err(reason) => {

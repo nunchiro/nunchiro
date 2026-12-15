@@ -102,6 +102,8 @@ pub(super) struct EntryDelivery {
     pub(super) touched: Option<u64>,
     /// Queued parent-wake provenance: `send_id -> (child_id, reached, completion_seq)`.
     pub(super) wake_keys: BTreeMap<String, (String, Reached, u64)>,
+    /// UX-MID-01: model/effort switch queued during a turn and applied at the turn boundary.
+    pub(super) next_switch: Option<super::next_switch::NextSwitch>,
 }
 
 impl EntryDelivery {
@@ -244,6 +246,7 @@ impl EntryDelivery {
         self.typing_until = None;
         self.direct_until = None;
         self.wake_keys.clear();
+        self.next_switch = None;
     }
 
     /// Whether this entry has active per-session delivery state needing a delivery pass.
@@ -253,11 +256,14 @@ impl EntryDelivery {
             || self.hand_sent.is_some()
             || self.typing_until.is_some()
             || self.direct_until.is_some()
+            || self.next_switch.as_ref().is_some_and(|s| s.is_active())
     }
 
     /// Whether a pending Enter or submit verification check wants fine ticks.
     pub(super) fn in_flight(&self) -> bool {
-        self.pending_enter.is_some() || self.submitted.is_some()
+        self.pending_enter.is_some()
+            || self.submitted.is_some()
+            || self.next_switch.as_ref().is_some_and(|s| s.is_active())
     }
 
     /// Prunes expired timers and stale dropped-copy references no longer in `meta.send_queue`.

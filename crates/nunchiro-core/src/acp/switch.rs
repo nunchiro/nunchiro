@@ -1,9 +1,40 @@
-//! ACP model and thinking-level config option switching.
+//! ACP model and thinking-level config option switching (UX-MID-01 §5.3).
 use super::{Acp, ModelOption};
 use crate::api::Session;
 use serde_json::{Value, json};
 
 impl Acp {
+    pub fn validate_switch(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<(), String> {
+        self.session.as_ref().ok_or("agent is starting")?;
+        if let Some(m) = model {
+            self.listed(false, m)?;
+        }
+        if let Some(e) = effort {
+            self.listed(true, e)?;
+        }
+        Ok(())
+    }
+
+    pub fn switch_in_flight(&self) -> bool {
+        self.setting.is_some() || self.want.is_some()
+    }
+
+    pub fn mode_in_flight(&self) -> bool {
+        self.modes.in_flight()
+    }
+
+    pub fn take_switch_error(&mut self) -> Option<String> {
+        self.switch_error.take()
+    }
+
+    pub fn take_switch_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.switch_dirty)
+    }
+
     pub(super) fn handle_config_set(
         &mut self,
         meta: &mut Session,
@@ -25,9 +56,22 @@ impl Acp {
                 self.flush();
                 self.push(json!({"kind":"message","role":"assistant","notice":true,
                     "text":format!("{what} change failed: {error}")}));
+                if self.owner_switch {
+                    // §5.3: for an owner pick, a failed model step must not continue to the effort step.
+                    self.want = None;
+                    self.owner_switch = false;
+                    self.switch_error = Some(error);
+                    self.switch_dirty = true;
+                    self.apply_startup_mode_if_idle(meta, ceiling);
+                    return;
+                }
             }
         }
         self.apply_want(meta);
+        if self.owner_switch && self.setting.is_none() && self.want.is_none() {
+            self.owner_switch = false;
+            self.switch_dirty = true;
+        }
         self.apply_startup_mode_if_idle(meta, ceiling);
     }
 
@@ -75,7 +119,9 @@ impl Acp {
                 self.listed(effort, value)?;
             }
         }
-        self.want(meta, model, effort);
+        self.owner_switch = true;
+        self.switch_error = None;
+        self.want_inner(meta, model, effort, true);
         Ok(())
     }
 
@@ -83,8 +129,22 @@ impl Acp {
     /// at once when the handshake already ended (a fast agent answers before the seat's start asks), so no prompt
     /// waits on a want nothing would apply.
     pub fn want(&mut self, meta: &Session, model: Option<String>, effort: Option<String>) {
+        self.want_inner(meta, model, effort, false);
+    }
+
+    fn want_inner(
+        &mut self,
+        meta: &Session,
+        model: Option<String>,
+        effort: Option<String>,
+        owner: bool,
+    ) {
+        self.owner_switch = owner;
         self.want = (model.is_some() || effort.is_some()).then_some((model, effort));
         self.apply_want(meta);
+        if self.owner_switch && self.setting.is_none() && self.want.is_none() {
+            self.owner_switch = false;
+        }
     }
 
     /// Sends the next part of `want`, the model first (an agent's thinking levels may follow its model), each after the
@@ -124,6 +184,13 @@ impl Acp {
                     self.flush();
                     self.push(json!({"kind":"message","role":"assistant","notice":true,
                         "text":format!("The {what} {value} was not set ({error}); this agent runs on its own choice.")}));
+                    if self.owner_switch {
+                        self.want = None;
+                        self.owner_switch = false;
+                        self.switch_error = Some(error);
+                        self.switch_dirty = true;
+                        return;
+                    }
                 }
             }
         }

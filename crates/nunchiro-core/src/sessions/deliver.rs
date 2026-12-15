@@ -7,6 +7,7 @@ impl Sessions {
     pub(super) fn delivery_pass(&mut self) -> Result<(), String> {
         self.refresh_unsaved(true)?;
         self.observe()?;
+        next_switch::advance(self);
         if self.deliver()? {
             self.refresh_unsaved(true)?;
             self.observe()?;
@@ -755,8 +756,8 @@ impl Sessions {
         let mut wants_home = Vec::new();
         for id in ids {
             // v1a-10: queued sends wait until a model switch has finished.
-            // CHAT-MODELIST r2: and until a mode walk has ended.
-            if delivered.contains(&id) || self.entry(&id)?.switch.is_some() || self.walk_hold(&id) {
+            // CHAT-MODELIST r2: and until a mode walk has ended (UX-MID-01: or a due pending switch).
+            if delivered.contains(&id) || next_switch::input_held(self, &id) {
                 continue;
             }
             if !self.entry(&id)?.agent_live() {
@@ -983,7 +984,7 @@ impl Sessions {
         // home first (and Type in terminal just turned off does too).
         let mut ready_home = Vec::new();
         for id in wants_home {
-            if delivered.contains(&id) || self.entry(&id)?.switch.is_some() || self.walk_hold(&id) {
+            if delivered.contains(&id) || next_switch::input_held(self, &id) {
                 continue;
             }
             let snapshot = self.snapshot_session(&self.entries[&id].meta);

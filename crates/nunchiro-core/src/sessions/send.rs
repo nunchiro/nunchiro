@@ -495,8 +495,7 @@ impl Sessions {
         let ready = interrupt
             || self.send_ready(&meta.id, &snapshot)?
                 && self.delivery_open(id, &snapshot)
-                && self.entry(&meta.id)?.switch.is_none() // v1a-10: no typing into the picker
-                && !held // CHAT-MODELIST r2: nor into a walk's passing modes
+                && (walking || !next_switch::input_held(self, &meta.id))
                 && !waiting
                 && !unread
                 && !behind
@@ -1112,6 +1111,19 @@ fn composer_send_text(
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
+    // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying.
+    if next_switch::input_held(sessions, id) {
+        let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+        if !words.trim().is_empty() {
+            crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
+            sessions.begin_send("user", id, words, vec![], true, "queued")?;
+            if !plain.ends_with('\r') {
+                sessions.entry(id)?.delivery.held_enter = true;
+            }
+            return Ok(Some(Reply::Ack));
+        }
+    }
     // Gap rule: nothing is typed behind text in the agent's box, and a prompt with attached
     // messages is joined with them by the delivery walk.
     let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
@@ -1139,8 +1151,12 @@ pub(super) fn handle_send_text(
     seen: Vec<String>,
     composer: bool,
 ) -> Response {
-    // Enter or a letter in an open model picker would save a default model.
-    if sessions.entry(&id)?.switch.is_some() && text != "\x1b" {
+    // Enter or a letter in an open model picker would save a default model; raw terminal input is
+    // refused while a switch is applying (composer text is held in `composer_send_text`).
+    if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
+        && !composer
+        && text != "\x1b"
+    {
         return Err("model switch in progress".into());
     }
     // Nothing is typed while a mode walk passes through modes the owner did not pick.
@@ -1284,7 +1300,13 @@ pub(super) fn handle_send_keys(
         return sessions.agent_keys("user", &id, keys, true);
     }
     let is_esc = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"));
-    if sessions.entry(&id)?.switch.is_some() && !is_esc {
+    let composer_held_enter = composer
+        && matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("enter"))
+        && sessions.entry(&id)?.delivery.held_enter;
+    if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
+        && !is_esc
+        && !composer_held_enter
+    {
         return Err("model switch in progress".into());
     }
     if sessions.walk_hold(&id) && !is_esc {

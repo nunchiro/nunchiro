@@ -698,6 +698,7 @@ impl Sessions {
                 .clone()
                 .or_else(|| claude_modes::named_model(start)), // W35-picker2 S3
             effort: start.effort.clone(),
+            pending_switch: None,
             // v1b-11: a resumed conversation keeps the start of the conversation it continues.
             start_commit: prior_ids
                 .iter()
@@ -779,11 +780,7 @@ impl Sessions {
         }
         super::launch::persist_daily_grants(&self.home, id, &meta.folders);
         // The resumed run keeps the outside-read mark of the runs it continues, whatever row ids are later dropped.
-        if let Some(source) = crate::team::outside(&self.home, &meta.resumed_from)
-            && let Err(e) = crate::team::mark_outside(&self.home, id, source)
-        {
-            eprintln!("session {id}: outside read not carried over: {e}");
-        }
+        carry_outside_mark(&self.home, id, &meta.resumed_from);
         // Ticket 621: the resumed run replaces its prior rows; a token row's origin is on the new row (`origin` above).
         let prior: Vec<_> = prior_ids
             .into_iter()
@@ -1680,6 +1677,14 @@ fn prior_meta<T>(
     f: impl Fn(&Session) -> Option<T>,
 ) -> Option<T> {
     prior_ids.iter().find_map(|id| f(&entries[id].meta))
+}
+
+fn carry_outside_mark(home: &Path, id: &str, resumed_from: &[String]) {
+    if let Some(source) = crate::team::outside(home, resumed_from)
+        && let Err(e) = crate::team::mark_outside(home, id, source)
+    {
+        eprintln!("session {id}: outside read not carried over: {e}");
+    }
 }
 
 fn collect_prior_resumed(entries: &BTreeMap<String, Entry>, prior_ids: &[String]) -> Vec<String> {

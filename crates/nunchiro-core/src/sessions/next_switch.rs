@@ -1,6 +1,590 @@
-//! Mid-turn model/effort switch scheduling and restart `carry_over` (UX-MID-01 Parts D / §5.4).
-use super::{Sessions, send, wake::Reached};
-use std::collections::BTreeMap;
+//! Mid-turn model/effort switch scheduling, boundary application, and restart `carry_over` (UX-MID-01 Part D).
+use super::{
+    Sessions, launch::carried_codex_args, model_mode, send, switch_hooks, wake::Reached,
+};
+use crate::{
+    api::{AgentKind, PendingSwitch, Reply, Request, Response, Session, SessionReq},
+    queue,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// How long a queued switch retries at rest (e.g. text in box, screen unread) before failing (§5.3).
+const SWITCH_HOLD: Duration = Duration::from_secs(10);
+
+fn switch_hold() -> Duration {
+    std::env::var("NUNCHIRO_SWITCH_HOLD_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .map_or(SWITCH_HOLD, |ms| Duration::from_millis(ms.max(50)))
+}
+
+static NEXT_NONCE: AtomicU64 = AtomicU64::new(1);
+static CODEX_JOBS: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+
+const STALE_JOB: &str = "__next_switch_stale__";
+const BACKOFF_JOB: &str = "__next_switch_backoff__";
+
+pub(super) enum SwitchState {
+    Queued,
+    Applying { send: Option<String> },
+    Failed(String),
+}
+
+pub(super) struct NextSwitch {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) at_ms: u64,
+    pub(super) nonce: u64,
+    pub(super) rest_since: Option<Instant>,
+    pub(super) state: SwitchState,
+}
+
+impl NextSwitch {
+    fn queued(model: Option<String>, effort: Option<String>) -> Self {
+        Self {
+            model,
+            effort,
+            at_ms: queue::now_ms(),
+            nonce: NEXT_NONCE.fetch_add(1, Ordering::SeqCst),
+            rest_since: None,
+            state: SwitchState::Queued,
+        }
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        matches!(self.state, SwitchState::Queued | SwitchState::Applying { .. })
+    }
+
+    pub(super) fn is_applying(&self) -> bool {
+        matches!(self.state, SwitchState::Applying { .. })
+    }
+
+    fn to_wire(&self) -> PendingSwitch {
+        let (state, error) = match &self.state {
+            SwitchState::Queued => ("queued", None),
+            SwitchState::Applying { .. } => ("applying", None),
+            SwitchState::Failed(msg) => ("failed", Some(msg.clone())),
+        };
+        PendingSwitch {
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            state: state.into(),
+            error,
+            at: self.at_ms,
+        }
+    }
+}
+
+/// True when the session is busy (working, a blocking decision, or ACP prompting).
+fn is_busy(sessions: &Sessions, id: &str, snapshot: &Session) -> bool {
+    snapshot.attention.working
+        || crate::delivery::blocked(&snapshot.pending)
+        || sessions
+            .entries
+            .get(id)
+            .and_then(|e| e.acp.as_ref())
+            .is_some_and(crate::acp::Acp::prompting)
+}
+
+/// Fast busy check for delivery / send holds without constructing a full snapshot.
+fn is_busy_fast(sessions: &Sessions, id: &str) -> bool {
+    let Some(entry) = sessions.entries.get(id) else {
+        return false;
+    };
+    sessions.queue.attention(id).working
+        || crate::delivery::blocked(&sessions.queue.items_of(id))
+        || entry.acp.as_ref().is_some_and(crate::acp::Acp::prompting)
+}
+
+/// No new prompt goes in: a switch or a mode walk runs, or a stored switch is due because the session is at rest (§5.3).
+pub(super) fn input_held(sessions: &Sessions, id: &str) -> bool {
+    let Some(entry) = sessions.entries.get(id) else {
+        return false;
+    };
+    if entry.switch.is_some() || sessions.walk_hold(id) {
+        return true;
+    }
+    entry
+        .delivery
+        .next_switch
+        .as_ref()
+        .is_some_and(NextSwitch::is_active)
+        && !is_busy_fast(sessions, id)
+}
+
+/// True when a stored switch is actively applying (refuses raw terminal keys/text except Esc).
+pub(super) fn is_applying(sessions: &Sessions, id: &str) -> bool {
+    sessions
+        .entries
+        .get(id)
+        .and_then(|e| e.delivery.next_switch.as_ref())
+        .is_some_and(NextSwitch::is_applying)
+}
+
+/// Wait reason `"switch"` for queued sends waiting on a model change (§4.5 / §5.3).
+pub(super) fn send_wait(sessions: &Sessions, id: &str) -> Option<&'static str> {
+    let entry = sessions.entries.get(id)?;
+    let due = entry.switch.is_some()
+        || (entry
+            .delivery
+            .next_switch
+            .as_ref()
+            .is_some_and(NextSwitch::is_active)
+            && !is_busy_fast(sessions, id));
+    due.then_some("switch")
+}
+
+/// Wire projection of `EntryDelivery::next_switch` for snapshot responses.
+pub(super) fn wire(sessions: &Sessions, id: &str) -> Option<PendingSwitch> {
+    sessions
+        .entries
+        .get(id)?
+        .delivery
+        .next_switch
+        .as_ref()
+        .map(NextSwitch::to_wire)
+}
+
+fn validate_pick(
+    sessions: &Sessions,
+    id: &str,
+    kind: AgentKind,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), String> {
+    match kind {
+        AgentKind::Codex => sessions.check_stored_model(kind, model, effort),
+        AgentKind::Claude => model_mode::check_model(kind, model, effort),
+        AgentKind::Acp => {
+            if model.is_none() && effort.is_none() {
+                return Err("pick one of the agent's models".into());
+            }
+            let acp = sessions
+                .entries
+                .get(id)
+                .and_then(|e| e.acp.as_ref())
+                .ok_or("agent is not running")?;
+            acp.validate_switch(model, effort)
+        }
+        AgentKind::Shell => Err("a shell session has no model picker".into()),
+    }
+}
+
+/// Owner entry check in `switch_hooks::switch_model` (§5.2), called under the lock BEFORE the Codex hook probe.
+/// Returns `Some(Response)` when the request was handled (refused, canceled, or queued); `None` means proceed
+/// with today's immediate at-rest switch path.
+pub(super) fn try_queue_or_cancel(
+    sessions: &mut Sessions,
+    request: &Request,
+) -> Option<Response> {
+    let Request::Session(SessionReq::SwitchModel {
+        id,
+        model,
+        effort,
+        ultracode: None,
+        fast: None,
+    }) = request
+    else {
+        return None;
+    };
+    let entry = sessions.entries.get(id)?;
+    if !entry.agent_live() || entry.meta.kind == AgentKind::Shell {
+        return None;
+    }
+    let kind = entry.meta.kind;
+    let running_model = entry.meta.model.clone();
+    let running_effort = entry.meta.effort.clone();
+    // 1. Applying -> refuse immediately.
+    let applying = entry.switch.is_some()
+        || entry
+            .delivery
+            .next_switch
+            .as_ref()
+            .is_some_and(NextSwitch::is_applying)
+        || entry
+            .acp
+            .as_ref()
+            .is_some_and(crate::acp::Acp::switch_in_flight);
+    if applying {
+        return Some(Err(
+            "a model switch is already running for this session".into()
+        ));
+    }
+    // 2. Picking the running pair when a pending or failed switch exists -> cancel it (before ACP empty refusal).
+    if entry.delivery.next_switch.is_some()
+        && model.as_deref() == running_model.as_deref()
+        && effort.as_deref() == running_effort.as_deref()
+    {
+        sessions.entries.get_mut(id)?.delivery.next_switch = None;
+        sessions.changed();
+        return Some(Ok(Reply::Ack));
+    }
+    // 3. Validate now: an invalid pick is refused and any earlier valid pick stays.
+    if let Err(err) = validate_pick(sessions, id, kind, model.as_deref(), effort.as_deref()) {
+        return Some(Err(err));
+    }
+    let meta = sessions.entries[id].meta.clone();
+    let snapshot = sessions.snapshot_session(&meta);
+    let acp_starting = kind == AgentKind::Acp
+        && !sessions.entries[id]
+            .acp
+            .as_ref()
+            .is_some_and(crate::acp::Acp::handshaken);
+    let mode_busy = sessions.walk_hold(id)
+        || sessions.entries[id]
+            .acp
+            .as_ref()
+            .is_some_and(crate::acp::Acp::mode_in_flight);
+    let blocked_state = snapshot.starting
+        || acp_starting
+        || snapshot.limit.is_some()
+        || snapshot.attention.stale
+        || snapshot.attention.stuck
+        || mode_busy;
+    if blocked_state {
+        return None;
+    }
+    // 4. Busy -> store/replace pending switch, Ack (no Codex hook probe).
+    if is_busy(sessions, id, &snapshot) {
+        if let Some(e) = sessions.entries.get_mut(id) {
+            e.delivery.next_switch = Some(NextSwitch::queued(model.clone(), effort.clone()));
+            sessions.changed();
+        }
+        return Some(Ok(Reply::Ack));
+    }
+    // 5. At rest -> clear any Failed/Queued pending switch, then proceed with today's immediate path.
+    if let Some(e) = sessions.entries.get_mut(id)
+        && e.delivery.next_switch.take().is_some()
+    {
+        sessions.changed();
+    }
+    None
+}
+
+/// Advances all pending switches in `delivery_pass`, after `observe()` and before `deliver()` (§5.3).
+pub(super) fn advance(sessions: &mut Sessions) {
+    let ids: Vec<String> = sessions
+        .entries
+        .iter()
+        .filter(|(_, e)| e.delivery.next_switch.is_some())
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in ids {
+        advance_one(sessions, &id);
+    }
+}
+
+fn advance_one(sessions: &mut Sessions, id: &str) {
+    let Some(entry) = sessions.entries.get(id) else {
+        return;
+    };
+    if !entry.agent_live() {
+        if let Some(e) = sessions.entries.get_mut(id) {
+            e.delivery.next_switch = None;
+            sessions.changed();
+        }
+        return;
+    }
+    let kind = entry.meta.kind;
+    let is_queued = entry
+        .delivery
+        .next_switch
+        .as_ref()
+        .is_some_and(|s| matches!(s.state, SwitchState::Queued));
+    let is_applying = entry
+        .delivery
+        .next_switch
+        .as_ref()
+        .is_some_and(NextSwitch::is_applying);
+    if is_applying {
+        settle_applying(sessions, id, kind);
+    } else if is_queued {
+        try_start_queued(sessions, id, kind);
+    }
+}
+
+fn settle_applying(sessions: &mut Sessions, id: &str, kind: AgentKind) {
+    match kind {
+        AgentKind::Claude => {
+            let Some(entry) = sessions.entries.get(id) else {
+                return;
+            };
+            if entry.switch.is_some() {
+                return;
+            }
+            let send_id = match entry.delivery.next_switch.as_ref().map(|s| &s.state) {
+                Some(SwitchState::Applying { send }) => send.clone(),
+                _ => return,
+            };
+            let delivered = send_id.as_deref().is_some_and(|sid| {
+                entry
+                    .meta
+                    .send_log
+                    .iter()
+                    .any(|r| r.id == sid && r.status == "delivered")
+            });
+            if let Some(e) = sessions.entries.get_mut(id) {
+                if delivered {
+                    e.delivery.next_switch = None;
+                } else if let Some(ns) = e.delivery.next_switch.as_mut() {
+                    ns.state = SwitchState::Failed("model switch failed".into());
+                }
+                sessions.changed();
+            }
+        }
+        AgentKind::Acp => {
+            let Some(entry) = sessions.entries.get_mut(id) else {
+                return;
+            };
+            let Some(acp) = entry.acp.as_mut() else {
+                entry.delivery.next_switch = None;
+                sessions.changed();
+                return;
+            };
+            if acp.switch_in_flight() {
+                return;
+            }
+            let err = acp.take_switch_error();
+            let Some(ns) = entry.delivery.next_switch.as_mut() else {
+                return;
+            };
+            let model_ok = ns
+                .model
+                .as_deref()
+                .is_none_or(|m| entry.meta.model.as_deref() == Some(m));
+            let effort_ok = ns
+                .effort
+                .as_deref()
+                .is_none_or(|e| entry.meta.effort.as_deref() == Some(e));
+            if err.is_none() && model_ok && effort_ok {
+                entry.delivery.next_switch = None;
+            } else {
+                ns.state = SwitchState::Failed(
+                    err.unwrap_or_else(|| "the agent did not switch".into()),
+                );
+            }
+            sessions.changed();
+        }
+        AgentKind::Codex | AgentKind::Shell => {}
+    }
+}
+
+fn try_start_queued(sessions: &mut Sessions, id: &str, kind: AgentKind) {
+    let meta = sessions.entries[id].meta.clone();
+    let snapshot = sessions.snapshot_session(&meta);
+    if is_busy(sessions, id, &snapshot) {
+        if let Some(ns) = sessions
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.next_switch.as_mut())
+        {
+            ns.rest_since = None;
+        }
+        return;
+    }
+    let entry = &sessions.entries[id];
+    let settling = entry.delivery.pending_enter.is_some()
+        || entry
+            .meta
+            .send_queue
+            .iter()
+            .any(|s| s.status == "attempting");
+    let mode_busy = sessions.walk_hold(id)
+        || entry
+            .acp
+            .as_ref()
+            .is_some_and(crate::acp::Acp::mode_in_flight);
+    if settling || mode_busy {
+        return;
+    }
+    let (model, effort, rest_since) = {
+        let Some(ns) = sessions
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.next_switch.as_mut())
+        else {
+            return;
+        };
+        let since = *ns.rest_since.get_or_insert_with(Instant::now);
+        (ns.model.clone(), ns.effort.clone(), since)
+    };
+    let attempt: Result<Option<String>, String> = match kind {
+        AgentKind::Claude => sessions
+            .switch_model(id, model, effort)
+            .map(|reply| match reply {
+                Reply::Delivery { send } => Some(send.id),
+                _ => None,
+            }),
+        AgentKind::Acp => sessions.switch_model(id, model, effort).map(|_| None),
+        AgentKind::Codex => sessions
+            .switch_checks(id, AgentKind::Codex)
+            .and_then(|_| carried_codex_args(sessions.entries[id].args.as_deref()))
+            .map(|_| None),
+        AgentKind::Shell => Err("a shell session has no model picker".into()),
+    };
+    match attempt {
+        Ok(send) => {
+            if let Some(ns) = sessions
+                .entries
+                .get_mut(id)
+                .and_then(|e| e.delivery.next_switch.as_mut())
+            {
+                ns.state = SwitchState::Applying { send };
+            }
+            sessions.changed();
+        }
+        Err(reason) if rest_since.elapsed() >= switch_hold() => {
+            if let Some(ns) = sessions
+                .entries
+                .get_mut(id)
+                .and_then(|e| e.delivery.next_switch.as_mut())
+            {
+                ns.state = SwitchState::Failed(reason);
+            }
+            sessions.changed();
+        }
+        Err(_) => {}
+    }
+}
+
+struct JobGuard(u64);
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = CODEX_JOBS.lock() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+/// Under-lock TOCTOU check for an off-lock Codex pending-switch job, run immediately before `sessions.handle` (§5.3).
+fn check_codex_job(sessions: &mut Sessions, id: &str, nonce: u64) -> Result<(), String> {
+    let Some(entry) = sessions.entries.get(id) else {
+        return Err(STALE_JOB.into());
+    };
+    let Some(ns) = entry.delivery.next_switch.as_ref() else {
+        return Err(STALE_JOB.into());
+    };
+    if ns.nonce != nonce || !ns.is_applying() {
+        return Err(STALE_JOB.into());
+    }
+    let rest_since = ns.rest_since;
+    let meta = entry.meta.clone();
+    let snapshot = sessions.snapshot_session(&meta);
+    let settling = entry.delivery.pending_enter.is_some()
+        || entry
+            .meta
+            .send_queue
+            .iter()
+            .any(|s| s.status == "attempting");
+    if is_busy(sessions, id, &snapshot) || settling || sessions.walk_hold(id) {
+        if let Some(ns) = sessions
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.next_switch.as_mut())
+        {
+            ns.state = SwitchState::Queued;
+            ns.rest_since = None;
+        }
+        sessions.changed();
+        return Err(BACKOFF_JOB.into());
+    }
+    if let Err(err) = sessions.switch_checks(id, AgentKind::Codex) {
+        if rest_since.is_some_and(|t| t.elapsed() >= switch_hold()) {
+            return Err(err);
+        }
+        if let Some(ns) = sessions
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.next_switch.as_mut())
+        {
+            ns.state = SwitchState::Queued;
+        }
+        sessions.changed();
+        return Err(BACKOFF_JOB.into());
+    }
+    Ok(())
+}
+
+/// Off-lock watch called from `server/listen.rs::off_lock_watches`: starts at most one thread per nonce
+/// for Codex sessions whose pending switch entered `Applying` (§5.3).
+pub(crate) fn watch(registry: &Arc<switch_hooks::Registry>) {
+    let due: Vec<(String, u64, Option<String>, Option<String>)> = {
+        let Ok(sessions) = registry.lock() else {
+            return;
+        };
+        let Ok(mut active) = CODEX_JOBS.lock() else {
+            return;
+        };
+        let mut out = Vec::new();
+        for (id, entry) in &sessions.entries {
+            if entry.meta.kind != AgentKind::Codex || !entry.agent_live() {
+                continue;
+            }
+            if let Some(ns) = entry.delivery.next_switch.as_ref()
+                && ns.is_applying()
+                && active.insert(ns.nonce)
+            {
+                out.push((id.clone(), ns.nonce, ns.model.clone(), ns.effort.clone()));
+            }
+        }
+        out
+    };
+    for (id, nonce, model, effort) in due {
+        let reg = Arc::clone(registry);
+        let spawned = std::thread::Builder::new()
+            .name(format!("codex-switch-{nonce}"))
+            .spawn(move || {
+                let _guard = JobGuard(nonce);
+                run_codex_job(&reg, &id, nonce, model, effort);
+            });
+        if spawned.is_err()
+            && let Ok(mut active) = CODEX_JOBS.lock()
+        {
+            active.remove(&nonce);
+        }
+    }
+}
+
+/// Runs one Codex off-lock pending switch job synchronously (called by `watch` thread and unit tests).
+pub(super) fn run_codex_job(
+    registry: &switch_hooks::Registry,
+    id: &str,
+    nonce: u64,
+    model: Option<String>,
+    effort: Option<String>,
+) {
+    let request = Request::Session(SessionReq::SwitchModel {
+        id: id.to_string(),
+        model,
+        effort,
+        ultracode: None,
+        fast: None,
+    });
+    let reply = switch_hooks::switch_model_checked(registry, request, |sessions| {
+        check_codex_job(sessions, id, nonce)
+    });
+    if let Err(err) = reply
+        && err != STALE_JOB
+        && err != BACKOFF_JOB
+        && let Ok(mut sessions) = registry.lock()
+        && let Some(ns) = sessions
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.next_switch.as_mut())
+        && ns.nonce == nonce
+        && ns.is_applying()
+    {
+        ns.state = SwitchState::Failed(err);
+        sessions.changed();
+    }
+}
 
 /// Queued sends and wake provenance taken from an entry right before a resumed restart replaces it.
 pub(super) struct Carried {
@@ -32,19 +616,16 @@ pub(super) fn take(sessions: &mut Sessions, old: &str) -> Carried {
 /// Transfers queued sends, wake state, parent/child grants, and wake provenance from `old` to `new`
 /// after a resumed restart succeeds. Runs under the registry lock before one `save()`.
 pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried: Carried) {
-    // 1-2. Queued rows (same ids, order, senders) and matching wake_keys.
     if let Some(entry) = sessions.entries.get_mut(new) {
         entry.meta.send_queue.extend(carried.rows);
         entry.delivery.wake_keys.extend(carried.wake_keys);
     }
-    // 3. Move wake dedup and breaker turn_seen from old to new.
     if let Some(w) = sessions.wakes.remove(old) {
         sessions.wakes.insert(new.to_string(), w);
     }
     if let Some(seen) = sessions.breaker.turn_seen.remove(old) {
         sessions.breaker.turn_seen.insert(new.to_string(), seen);
     }
-    // 4. Re-bind restarted session's own parent grant.
     sessions.grants.parents.remove(old);
     if let Some(parent) = sessions
         .entries
@@ -53,7 +634,6 @@ pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried:
     {
         sessions.grants.parents.insert(new.to_string(), parent);
     }
-    // 5. Re-bind all children (live and ended) whose parent was `old` to `new`.
     let children: Vec<String> = sessions
         .entries
         .iter()
@@ -77,7 +657,6 @@ pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried:
             *parent = new.to_string();
         }
     }
-    // 6. Rewrite queued parent-wake rows in every other entry that name `old` as sender/child.
     for (eid, entry) in &mut sessions.entries {
         if eid == new {
             continue;
@@ -103,4 +682,15 @@ pub(super) fn restore_canceled(sessions: &mut Sessions, old: &str, carried: Carr
     entry.meta.send_queue.extend(carried.rows);
     entry.delivery.wake_keys.extend(carried.wake_keys);
     send::cancel_queue(entry);
+}
+
+#[cfg(test)]
+pub(super) fn backdate_rest_since(sessions: &mut Sessions, id: &str, ago: Duration) {
+    if let Some(ns) = sessions
+        .entries
+        .get_mut(id)
+        .and_then(|e| e.delivery.next_switch.as_mut())
+    {
+        ns.rest_since = Instant::now().checked_sub(ago);
+    }
 }

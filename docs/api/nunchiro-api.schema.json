@@ -11315,6 +11315,43 @@
       ],
       "type": "object"
     },
+    "PendingSwitch": {
+      "description": "UX-MID-01: model/effort switch queued during a turn and applied at the turn boundary.",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "`queued`, `applying`, or `failed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
     "PermissionChoice": {
       "description": "Ticket 362 (owner 11-09): an agent's stored permission for the sessions the owner starts. `Own` adds no flag and leaves\nthe agent's own setting in charge. Stored by these names: never rename one.",
       "enum": [
@@ -23747,6 +23784,18 @@
             "$ref": "#/$defs/QueueDecision"
           },
           "type": "array"
+        },
+        "pending_switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingSwitch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "UX-MID-01: model/effort switch queued during a turn, applying, or failed. Snapshot only.",
+          "readOnly": true
         },
         "permission_mode": {
           "type": [

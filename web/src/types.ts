@@ -190,14 +190,25 @@ export interface Attention {
   mac_wait?: number;
   /** Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Absent while false. */
   compacting?: boolean;
+  /** Concise live working activity (`Tool: summary`, <= 80 chars) from `PreToolUse`; absent while idle/unset. */
+  activity?: string;
+}
+
+/** Summary count of live descendants (child seats at any depth and running provider-native subagents). */
+export interface ChildCounts {
+  running: number;
+  needs_you: number;
+  failed: number;
 }
 
 export interface Session {
   side_chat?: boolean;
   side_parent?: string;
   side_split?: string;
-  /** The core's count of a session's live descendants; absent until the core sends it. */
-  children?: { total?: number; by_machine?: Record<string, number> };
+  /** The core's summary count of a session's live descendants; absent when zero or on an older core. */
+  children?: ChildCounts;
+  /** Per-machine breakdown of `children`, keyed by machine alias (local label for This Mac). */
+  by_machine?: Record<string, ChildCounts>;
   id: string;
   kind: AgentKind;
   project: string;

@@ -745,9 +745,7 @@ impl Sessions {
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             // V2.5-30: a resumed run keeps the session that started the run it continues.
-            parent: prior_ids
-                .iter()
-                .find_map(|id| self.entries[id].meta.parent.clone()),
+            parent: prior_meta(&self.entries, &prior_ids, |m| m.parent.clone()),
             // Ticket 990: a resumed run stays the teammate's seat.
             teammate: teammate.map(str::to_string).or_else(|| {
                 prior_ids
@@ -765,9 +763,7 @@ impl Sessions {
                 .unwrap_or_default(), // Claude starts empty; Seatbelt Home seats carry inherited grants
             level: prior_ids.iter().find_map(|id| self.entries[id].meta.level),
             // Ticket 993: a resumed run of a scheduled run is still that run until the user speaks to it.
-            schedule: prior_ids
-                .iter()
-                .find_map(|id| self.entries[id].meta.schedule.clone()),
+            schedule: prior_meta(&self.entries, &prior_ids, |m| m.schedule.clone()),
             started_at: Some(queue::now_ms()),
             token_origin: origin, // ticket 573 round 6
             closed_at: None,      // ticket 621
@@ -778,6 +774,8 @@ impl Sessions {
             folder_gone: false,   // look 1117 v13: set per snapshot
             ended_ask: None,      // look 1117 v10 N10-S3-3: set per snapshot
             modes: self.run_modes(ultracode, start.kind),
+            children: None,
+            by_machine: None,
             // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
             read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };
@@ -1672,6 +1670,14 @@ fn prior_grants_bot(
                 .or_else(|| entries[id].meta.teammate.clone())
         })
     })
+}
+
+fn prior_meta<T>(
+    entries: &BTreeMap<String, Entry>,
+    prior_ids: &[String],
+    f: impl Fn(&Session) -> Option<T>,
+) -> Option<T> {
+    prior_ids.iter().find_map(|id| f(&entries[id].meta))
 }
 
 fn collect_prior_resumed(entries: &BTreeMap<String, Entry>, prior_ids: &[String]) -> Vec<String> {

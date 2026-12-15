@@ -104,6 +104,7 @@ impl Sessions {
         let agent_live = self.entries.get(id).is_some_and(|e| e.agent_live());
         let live = agent_live && a.working;
         a.compacting = a.compacting && agent_live;
+        a.activity = a.activity.filter(|_| live);
         a.mac_wait = (crate::governor::waiting(&self.home, id, queue::now_ms()))
             .filter(|_| live)
             .map(|(n, _)| n as u32);

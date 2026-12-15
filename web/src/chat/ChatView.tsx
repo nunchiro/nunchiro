@@ -118,7 +118,7 @@ function useChat(feed: ChatFeed, session: string, catchUp: () => void) {
 // q67 look (new 7): counts from the core's turn start (`attention.working_since`), the moment the tree row's time counts
 // from, so a tab opened mid-turn does not start again at 0 beside a row that says "2 min". A start the window's clock has
 // not reached (an older core's 0, another machine's clock) counts from when this list saw the turn.
-function Working({ t, since }: { t: T; since?: number }) {
+function Working({ t, since, activity }: { t: T; since?: number; activity?: string }) {
   const [start] = useState(() => (since && since <= Date.now() ? since : Date.now()));
   const [now, setNow] = useState(Date.now); // not `start`: a list drawn mid-turn shows the turn's time at once
   useEffect(() => {
@@ -132,6 +132,11 @@ function Working({ t, since }: { t: T; since?: number }) {
       {/* The live region says "Working" once; the ticking time is for the eye only, not announced every second. */}
       <span className="sr">{t('chat.v25.working')}</span>
       <span className="wtime" aria-hidden>{s < 1 ? t('chat.v25.working') : t('chat.v25.workingFor', { time: elapsed(s) })}</span>
+      {activity && (
+        <span className="wact" title={activity}>
+          · {activity}
+        </span>
+      )}
     </div>
   );
 }
@@ -492,7 +497,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       {main && !readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
-        {compacting ? <Compacting t={t} /> : working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} />}
+        {compacting ? <Compacting t={t} /> : working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} activity={session.attention.activity} />}
       </div>
       {notranscript && (
         <div className="wline notrans" role="status">

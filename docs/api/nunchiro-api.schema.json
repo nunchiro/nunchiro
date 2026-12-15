@@ -2042,6 +2042,13 @@
     },
     "Attention": {
       "properties": {
+        "activity": {
+          "description": "Concise live working activity (`Tool: summary`, <= 80 chars), populated from `PreToolUse`,\ncleared on `PostToolUse`/`Stop`, throttled 1/s. Shown only, never stored; omitted when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "asking": {
           "description": "Look 1117 v12 B N11-S2-3: the turn works, but it blocks in `agent ask --wait` on its open ask\n(`Sessions::asks_waiting`). Set per snapshot, never stored; left out while false.",
           "type": "boolean"
@@ -3595,6 +3602,32 @@
       },
       "required": [
         "capabilities"
+      ],
+      "type": "object"
+    },
+    "ChildCounts": {
+      "description": "Summary count of live descendants (child seats at any depth and running provider-native subagents).",
+      "properties": {
+        "failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needs_you": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "running",
+        "needs_you",
+        "failed"
       ],
       "type": "object"
     },
@@ -23440,6 +23473,16 @@
             "null"
           ]
         },
+        "by_machine": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ChildCounts"
+          },
+          "description": "Per-machine breakdown of `children`, keyed by machine alias (local label for This Mac);\nthe sum across all entries equals `children`. Computed per snapshot; omitted when empty.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "canonical_mode": {
           "anyOf": [
             {
@@ -23451,6 +23494,17 @@
           ],
           "description": "Canonical 5 permission mode derived by core (`caps::canonical::from_native`), snapshot-only.",
           "readOnly": true
+        },
+        "children": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChildCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Live descendant summary across all depths (child seats and running provider-native subagents).\nComputed per snapshot; omitted when zero."
         },
         "closed_at": {
           "description": "Ticket 621: when the row went Closed (epoch ms); only the newest closed rows are kept. Absent on rows closed\nbefore ticket 621, which count as the oldest.",

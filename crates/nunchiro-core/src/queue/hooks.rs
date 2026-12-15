@@ -101,6 +101,9 @@ impl Queue {
             foreign_owner,
             revision: Default::default(),
             compacting: BTreeMap::new(),
+            live_activity: BTreeMap::new(),
+            subagents: BTreeMap::new(),
+            hook_subagents: BTreeMap::new(),
             hold_caps: BTreeMap::new(),
             receipts,
         }
@@ -169,8 +172,10 @@ impl Queue {
             discarding,
         } = batch;
         let mut applied = Vec::new();
+        let mut kind_seen = None;
         self.change(|q| {
             let kind = q.disk.sessions.get(id).ok_or("queue session missing")?.kind;
+            kind_seen = Some(kind);
             for record in &records {
                 let events = crate::waiting::transcript::events(kind, record);
                 if events.is_empty() {
@@ -206,6 +211,10 @@ impl Queue {
         })?;
         for (event, payload) in &applied {
             self.note_compacting(id, event, payload, "transcript", now);
+            self.note_live_activity(id, event, payload, now);
+        }
+        if let Some(kind) = kind_seen {
+            self.note_transcript_subagents(id, kind, &records);
         }
         Ok(())
     }

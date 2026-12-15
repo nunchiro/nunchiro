@@ -305,6 +305,12 @@ fn launch_granted_folders(launch: &Launch) -> Vec<PathBuf> {
         .map_or_else(Vec::new, |s| s.granted_folders.clone())
 }
 
+fn prior_conversation(entries: &BTreeMap<String, Entry>, prior: &[String]) -> Option<String> {
+    prior
+        .iter()
+        .find_map(|id| entries[id].meta.conversation.clone())
+}
+
 fn acp_machine_access(
     entries: &BTreeMap<String, Entry>,
     launch: &Launch,
@@ -473,9 +479,7 @@ impl Sessions {
             holder_status: None,
             config_dir: None,
             account: None,
-            conversation: prior
-                .iter()
-                .find_map(|id| self.entries[id].meta.conversation.clone()),
+            conversation: prior_conversation(&self.entries, &prior),
             acp_agent: Some(name.clone()),
             problem: None,        // V2-5b
             without_hooks: false, // V2-5b
@@ -520,6 +524,8 @@ impl Sessions {
             folder_gone: false, // look 1117 v13: set per snapshot
             ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
             modes: None,
+            children: None,
+            by_machine: None,
         };
         // Ticket 1130 B-L3 round 3: the rows this run continues stay until `session/load` has succeeded (`refresh`
         // drops them then): the agent loads after this start, and a load that fails must leave the conversation, with
@@ -736,6 +742,8 @@ fn failed_session_meta(
         folder_gone: false, // look 1117 v13: set per snapshot
         ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
         modes: None,
+        children: None,
+        by_machine: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
 }

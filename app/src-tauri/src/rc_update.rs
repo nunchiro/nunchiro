@@ -207,6 +207,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
     {
         log_line(&format!("update claim: {e}"));
     }
+    #[cfg(not(test))]
+    crate::cli_install::sync_on_launch(crate::own_cli().as_deref());
     app.manage(Updates {
         exe,
         cli: crate::own_cli(),

@@ -24,6 +24,8 @@ use tauri_plugin_notification::NotificationExt;
 mod artifacts;
 mod browser; // v25-19
 mod cli_install; // ticket 262
+#[cfg(test)]
+mod cli_install_sync_tests;
 mod core_restart;
 mod crash; // a panic or a window crash leaves a report in logs/
 #[cfg(all(debug_assertions, dev))]

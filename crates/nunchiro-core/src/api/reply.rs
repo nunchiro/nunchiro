@@ -385,14 +385,26 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         board_decisions: Vec<crate::board::Decision>,
         // v1a-23: what sessions asked the owner to do (widget approval, verified yes); omitted when empty.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "lenient_owner_decisions"
+        )]
         owner_decisions: Vec<crate::queue::Decision>,
         // Every waiting ask (owner items, then session prompts) as one projection for the reader's device
         // (`queue::view`); omitted when empty. A reader renders these and never switches on a kind string.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "lenient_asks"
+        )]
         asks: Vec<crate::queue::view::AskView>,
         // v2-5b: a problem of the core, not of one session (a set-aside state file); omitted when none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::problems::lenient"
+        )]
         problem: Option<crate::problems::Problem>,
     },
     // v1a-23: a human action asked from inside a session became this waiting item for the owner.
@@ -941,6 +953,105 @@ pub fn decode_response(line: &str) -> Result<Response, String> {
         Ok(nunchiro_wire::WireReply::Unknown(unknown)) => Ok(Ok(Reply::UnknownVariant(unknown))),
         Err(err) => Ok(Err(err)),
     }
+}
+
+/// Normalize a recognized JSON object field whose string value is an unrecognized future
+/// `team::Source` variant to `"unknown"` (`Source::Unknown`, fail-closed tainted).
+fn normalize_future_source(obj: &mut serde_json::Map<String, serde_json::Value>, key: &str) {
+    if let Some(val) = obj.get(key)
+        && val.is_string()
+        && serde_json::from_value::<crate::team::Source>(val.clone()).is_err()
+    {
+        obj.insert(key.into(), serde_json::json!("unknown"));
+    }
+}
+
+/// Forward-compatible deserializer for `Reply::Snapshot.owner_decisions`: unrecognized or evolved
+/// `OwnerAsk` objects degrade to `OwnerAsk::Unknown` and unrecognized taint strings fail closed to
+/// `Source::Unknown`, while non-arrays, non-object owners, or missing required `Decision` fields
+/// still fail closed.
+fn lenient_owner_decisions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::queue::Decision>, D::Error> {
+    let rows = Vec::<serde_json::Value>::deserialize(d)?;
+    rows.into_iter()
+        .map(|row| match serde_json::from_value(row.clone()) {
+            Ok(decision) => Ok(decision),
+            Err(first_err) => {
+                let mut normalized = row;
+                let Some(obj) = normalized.as_object_mut() else {
+                    return Err(serde::de::Error::custom(first_err));
+                };
+                if let Some(owner) = obj.get("owner")
+                    && owner.is_object()
+                    && serde_json::from_value::<crate::queue::OwnerAsk>(owner.clone()).is_err()
+                {
+                    obj.insert("owner".into(), serde_json::json!({"type": "unknown"}));
+                }
+                normalize_future_source(obj, "after_reading");
+                serde_json::from_value(normalized).map_err(serde::de::Error::custom)
+            }
+        })
+        .collect()
+}
+
+/// Forward-compatible deserializer for `Reply::Snapshot.asks`: unrecognized taint strings degrade
+/// fail-closed to `Source::Unknown`, and future `AskView` schema versions (`v > 1` with string
+/// `id` and `kind`) degrade to read-only `Shape::Unknown` / `Tier::MacOnly` with zero actions.
+fn lenient_asks<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::queue::view::AskView>, D::Error> {
+    let rows = Vec::<serde_json::Value>::deserialize(d)?;
+    rows.into_iter()
+        .map(|row| match serde_json::from_value(row.clone()) {
+            Ok(ask) => Ok(ask),
+            Err(first_err) => {
+                let mut normalized = row;
+                let Some(obj) = normalized.as_object_mut() else {
+                    return Err(serde::de::Error::custom(first_err));
+                };
+                normalize_future_source(obj, "taint");
+                if let Ok(ask) = serde_json::from_value(normalized.clone()) {
+                    return Ok(ask);
+                }
+                let obj = normalized.as_object().expect("checked object above");
+                let Some(v) = obj.get("v").and_then(serde_json::Value::as_u64) else {
+                    return Err(serde::de::Error::custom(first_err));
+                };
+                let Some(id) = obj.get("id").and_then(serde_json::Value::as_str) else {
+                    return Err(serde::de::Error::custom(first_err));
+                };
+                let Some(kind) = obj.get("kind").and_then(serde_json::Value::as_str) else {
+                    return Err(serde::de::Error::custom(first_err));
+                };
+                if v <= 1 {
+                    return Err(serde::de::Error::custom(first_err));
+                }
+                Ok(crate::queue::view::AskView {
+                    v: u8::try_from(v).unwrap_or(u8::MAX),
+                    id: id.to_string(),
+                    shape: crate::queue::view::Shape::Unknown,
+                    tier: crate::queue::view::Tier::MacOnly,
+                    title: crate::queue::UNKNOWN_ASK.to_string(),
+                    body: vec![],
+                    says: None,
+                    taint: None,
+                    foreign: false,
+                    bound: String::new(),
+                    evidence: None,
+                    expires_ms: None,
+                    undo_ms: None,
+                    actions: vec![],
+                    blocks: None,
+                    who: crate::queue::view::Who {
+                        session: String::new(),
+                        place: None,
+                    },
+                    kind: kind.to_string(),
+                })
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize, Deserialize)]

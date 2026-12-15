@@ -1,7 +1,5 @@
 //! V2-8a: worktree facts and loss (read-only `git`), the window's one-field create, and the opt-in auto-clean of
 //! merged worktrees. Every `git` and `gh` call is a fixed argv with no shell; branch and URL pieces are single args.
-#[cfg(test)]
-use crate::api::SessionReq;
 use crate::api::{BranchRef, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 use crate::sessions::{Sessions, WorktreePlan};
 use std::{
@@ -1066,7 +1064,7 @@ pub(crate) fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AgentKind, Request, StartSession};
+    use crate::api::{AgentKind, Request, SessionReq, StartSession};
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {

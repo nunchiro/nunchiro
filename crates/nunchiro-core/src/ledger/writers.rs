@@ -2,10 +2,23 @@
 //! of live seats in a place.
 use super::*;
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Bounded timeout for computing a checkout's real git dir outside the ledger lock (§3.4).
 const CHECKOUT_KEY_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn remaining_checkout_budget(deadline: Instant) -> Result<Duration, String> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err("checkout key lookup timed out".into())
+    } else {
+        Ok(left)
+    }
+}
+
+pub(crate) fn is_checkout_timeout(err: &str, deadline: Instant) -> bool {
+    err.contains("timed out") || deadline.saturating_duration_since(Instant::now()).is_zero()
+}
 
 /// Physical checkout identity: `(canonical_worktree_path, canonical_real_git_dir)` (K4, §3.4).
 pub type CheckoutKey = (PathBuf, PathBuf);
@@ -15,6 +28,21 @@ pub type CheckoutKey = (PathBuf, PathBuf);
 /// A plain folder (no `.git` in it or above it) shares no git dir: its key is its own path twice, so two writers
 /// there still conflict. A `.git` that git cannot read (a broken or foreign pointer) stays unresolved.
 pub fn checkout_key(path: &Path) -> Result<CheckoutKey, String> {
+    checkout_key_with_timeout(path, CHECKOUT_KEY_TIMEOUT, None)
+}
+
+/// Like `checkout_key`, but clamps its git read to the remaining shared `deadline` and fails
+/// closed with a timeout error when `deadline` is exhausted.
+pub(crate) fn checkout_key_within(path: &Path, deadline: Instant) -> Result<CheckoutKey, String> {
+    let left = remaining_checkout_budget(deadline)?;
+    checkout_key_with_timeout(path, left.min(CHECKOUT_KEY_TIMEOUT), Some(deadline))
+}
+
+fn checkout_key_with_timeout(
+    path: &Path,
+    timeout: Duration,
+    deadline: Option<Instant>,
+) -> Result<CheckoutKey, String> {
     let worktree = std::fs::canonicalize(path)
         .map_err(|e| format!("checkout_unresolved: {}: {e}", path.display()))?;
     if !worktree.is_dir() {
@@ -23,21 +51,25 @@ pub fn checkout_key(path: &Path) -> Result<CheckoutKey, String> {
             worktree.display()
         ));
     }
-    let out = match crate::process::git_read(
-        &worktree,
-        &["rev-parse", "--absolute-git-dir"],
-        CHECKOUT_KEY_TIMEOUT,
-    ) {
-        Ok(out) => out,
-        Err(_)
-            if !worktree
-                .ancestors()
-                .any(|a| a.join(".git").symlink_metadata().is_ok()) =>
-        {
-            return Ok((worktree.clone(), worktree));
-        }
-        Err(e) => return Err(format!("checkout_unresolved: {}: {e}", worktree.display())),
-    };
+    let out =
+        match crate::process::git_read(&worktree, &["rev-parse", "--absolute-git-dir"], timeout) {
+            Ok(out) => out,
+            Err(e)
+                if e.contains("timed out")
+                    || deadline
+                        .is_some_and(|d| d.saturating_duration_since(Instant::now()).is_zero()) =>
+            {
+                return Err(format!("checkout_unresolved: {}: {e}", worktree.display()));
+            }
+            Err(_)
+                if !worktree
+                    .ancestors()
+                    .any(|a| a.join(".git").symlink_metadata().is_ok()) =>
+            {
+                return Ok((worktree.clone(), worktree));
+            }
+            Err(e) => return Err(format!("checkout_unresolved: {}: {e}", worktree.display())),
+        };
     let raw = String::from_utf8(out).map_err(|_| {
         format!(
             "checkout_unresolved: non-UTF-8 git dir for {}",
@@ -89,6 +121,47 @@ pub(crate) fn open_worktree_keys(tasks: &[Task]) -> BTreeMap<PathBuf, CheckoutKe
         }
     }
     keys
+}
+
+/// Like `open_worktree_keys`, but shares one `deadline` across every git read and fails closed
+/// when the budget expires instead of silently dropping unread worktree keys. Non-timeout errors
+/// (e.g., deleted or non-git folders) are still skipped as in `open_worktree_keys`.
+pub(crate) fn open_worktree_keys_within(
+    tasks: &[Task],
+    deadline: Instant,
+) -> Result<BTreeMap<PathBuf, CheckoutKey>, String> {
+    let mut keys = BTreeMap::new();
+    for t in tasks.iter().filter(|t| t.closed.is_none()) {
+        for wt in &t.worktrees {
+            insert_open_worktree_key(&mut keys, wt, deadline)?;
+        }
+        for seat in &t.seats {
+            if seat.writes
+                && let Some(wt) = &seat.worktree
+            {
+                insert_open_worktree_key(&mut keys, wt, deadline)?;
+            }
+        }
+    }
+    Ok(keys)
+}
+
+fn insert_open_worktree_key(
+    keys: &mut BTreeMap<PathBuf, CheckoutKey>,
+    wt: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    if keys.contains_key(wt) {
+        return Ok(());
+    }
+    match checkout_key_within(wt, deadline) {
+        Ok(key) => {
+            keys.insert(wt.to_path_buf(), key);
+            Ok(())
+        }
+        Err(e) if is_checkout_timeout(&e, deadline) => Err(e),
+        Err(_) => Ok(()),
+    }
 }
 
 /// Enforces per-checkout writer exclusivity across all open tasks using precomputed checkout keys.

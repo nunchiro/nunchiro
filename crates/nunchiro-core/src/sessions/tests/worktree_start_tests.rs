@@ -119,17 +119,19 @@ fn worktree_start_bounds_stay_under_the_start_reply_wait() {
     // 3. Agent `--version` probe (`VERSION_WAIT`)
     // 4. `diff::start` (shared deadline across its 3 read-only git calls: `diff::START_BUDGET`)
     // 5. Codex start hook check (`outward::CODEX_ASK_DEADLINE`)
-    // 6. Holder hello (`holder::HELLO_WAIT`)
-    // 7. Record-only adopt (`git worktree list`: `GIT_WORKTREE`)
+    // 6. Checkout keys / read-only Seatbelt discovery (shared deadline: `launch::CHECKOUT_KEYS_BUDGET`)
+    // 7. Holder hello (`holder::HELLO_WAIT`)
+    // 8. Record-only adopt (`git worktree list`: `GIT_WORKTREE`)
     let ssh_limit = Duration::from_secs(115);
     let worst_case = start_worktree::GIT_PREP_BUDGET
         + GIT_WORKTREE_ADD
         + VERSION_WAIT
         + crate::diff::START_BUDGET
         + crate::outward::CODEX_ASK_DEADLINE
+        + launch::CHECKOUT_KEYS_BUDGET
         + crate::holder::HELLO_WAIT
         + GIT_WORKTREE;
-    assert_eq!(worst_case, Duration::from_secs(93));
+    assert_eq!(worst_case, Duration::from_secs(103));
     assert!(
         worst_case <= ssh_limit,
         "worst-case worktree start bound ({worst_case:?}) must stay within ssh_limit ({ssh_limit:?})"
@@ -367,6 +369,120 @@ fn rollback_preserves_unrelated_absent_worktree_registration() {
         other_admin.is_dir(),
         "rollback must not prune unrelated absent worktree registration {}",
         other_admin.display()
+    );
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn checkout_keys_budget_fails_closed_when_exhausted() {
+    let home = scratch("wt-checkout-keys-budget");
+    let repo = init_repo(&home.join("repo"));
+    let mut wt_paths = Vec::new();
+    for i in 1..=3 {
+        let wt = home.join(format!("wt-{i}"));
+        git_ok(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &format!("open-task-{i}"),
+                &wt.to_string_lossy(),
+                "HEAD",
+            ],
+        );
+        wt_paths.push(fs::canonicalize(&wt).unwrap());
+    }
+    let missing_wt = home.join("deleted-wt");
+
+    let ledger = crate::ledger::Ledger::open(&home);
+    for (idx, wt) in wt_paths.iter().enumerate() {
+        let (task, _) = ledger
+            .make(
+                &repo,
+                None,
+                &format!("Task {}", idx + 1),
+                &[],
+                false,
+                idx as u64 + 1,
+            )
+            .unwrap();
+        ledger.attach(&task.id, wt, idx as u64 + 10).unwrap();
+    }
+    let (missing_task, _) = ledger
+        .make(&repo, None, "Deleted worktree task", &[], false, 20)
+        .unwrap();
+    ledger.attach(&missing_task.id, &missing_wt, 21).unwrap();
+
+    let all = ledger.list().unwrap();
+    let expired = std::time::Instant::now();
+
+    // 1. Direct helper fails closed when shared budget is exhausted instead of dropping unread keys.
+    let err = crate::ledger::open_worktree_keys_within(&all, expired)
+        .expect_err("exhausted checkout-keys budget must fail closed on open worktrees");
+    assert!(err.contains("timed out"), "{err}");
+
+    let mut core = Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&home.join("user"));
+    let writer_start = StartSession {
+        kind: AgentKind::Codex,
+        worktree: false,
+        ..worktree_shell_start(&repo)
+    };
+
+    // 2. Writer `prepare_checkout_keys_within` fails closed on exhausted budget.
+    let mut writer = core.launch(writer_start.clone());
+    writer.cwd = repo.clone();
+    let err = writer
+        .prepare_checkout_keys_within(expired)
+        .expect_err("writer prepare_checkout_keys_within must fail closed on exhausted budget");
+    assert!(err.contains("timed out"), "{err}");
+    assert!(
+        writer.worktree_keys.is_empty(),
+        "failed prepare_checkout_keys_within must not populate partial worktree keys"
+    );
+
+    // 3. Read-only Seatbelt path also shares the budget and fails closed on exhaustion.
+    core.quit_settings(crate::api::LifetimePatch {
+        features: Some(BTreeMap::from([(
+            crate::sandbox::SEATBELT_FEATURE.into(),
+            serde_json::json!("on"),
+        )])),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut reader = core.launch(writer_start.clone());
+    reader.cwd = repo.clone();
+    reader.read_only = true;
+    let err = reader
+        .prepare_checkout_keys_within(expired)
+        .expect_err("read-only prepare_checkout_keys_within must fail closed on exhausted budget");
+    assert!(err.contains("timed out"), "{err}");
+    assert!(
+        reader.readonly_sandbox.is_none(),
+        "failed read-only discovery must not attach an incomplete sandbox spec"
+    );
+
+    // 4. With a live budget, non-timeout errors (deleted worktree folder) are still skipped while
+    //    real open-task worktrees are all resolved.
+    let mut live_writer = core.launch(writer_start);
+    live_writer.cwd = repo.clone();
+    live_writer
+        .prepare_checkout_keys()
+        .expect("live budget should succeed and skip non-timeout deleted worktree errors");
+    assert!(live_writer.checkout_key.as_ref().is_some_and(Result::is_ok));
+    for wt in &wt_paths {
+        assert!(
+            live_writer.worktree_keys.contains_key(wt),
+            "live budget must resolve open worktree {}",
+            wt.display()
+        );
+    }
+    assert!(
+        !live_writer.worktree_keys.contains_key(&missing_wt),
+        "deleted worktree folder must be skipped without failing start"
     );
 
     let _ = fs::remove_dir_all(home);

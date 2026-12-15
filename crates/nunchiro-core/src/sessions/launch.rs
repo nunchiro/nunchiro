@@ -1,5 +1,11 @@
 //! A prepared launch (`Launch`): the folder, args, env and permission reach a start is checked for.
 use super::*;
+use std::time::{Duration, Instant};
+
+/// Shared deadline across all git reads in `Launch::prepare_checkout_keys` (writer `checkout_key` +
+/// open-task `open_worktree_keys`, or read-only `ReadOnlyCheckout::discover`) so launch prep stays
+/// bounded and fails closed on exhaustion rather than skipping unread worktree keys.
+pub(crate) const CHECKOUT_KEYS_BUDGET: Duration = Duration::from_secs(10);
 
 /// The launch args a Codex restart may pass again: Codex 0.161.0 `resume` options that neither name a model
 /// or effort nor carry a prompt. Anything else (`--`, a positional, an unknown flag) refuses the switch.
@@ -841,9 +847,15 @@ impl Launch {
         self.daily_sandbox = Some(spec);
         Ok(())
     }
-    /// Computes checkout keys (for writers) or read-only Seatbelt checkout spec (for read-only seats)
-    /// outside both registry and ledger locks. ACP Side chats always enforce read-only Seatbelt fail-closed.
+    /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
+    /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks,
+    /// sharing one `CHECKOUT_KEYS_BUDGET` deadline and failing closed on budget exhaustion.
+    /// ACP Side chats always enforce read-only Seatbelt fail-closed.
     pub(crate) fn prepare_checkout_keys(&mut self) -> Result<(), String> {
+        self.prepare_checkout_keys_within(Instant::now() + CHECKOUT_KEYS_BUDGET)
+    }
+
+    pub(crate) fn prepare_checkout_keys_within(&mut self, deadline: Instant) -> Result<(), String> {
         if self.start.kind == AgentKind::Shell {
             return Ok(());
         }
@@ -860,11 +872,12 @@ impl Launch {
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
                 if !canon_home.starts_with(&canon_cwd) {
                     let account_dir = self.config.as_ref().map(|(_, d)| d.as_path());
-                    let mut spec = crate::sandbox::ReadOnlyCheckout::discover(
+                    let mut spec = crate::sandbox::ReadOnlyCheckout::discover_within(
                         &self.cwd,
                         &self.home,
                         account_dir,
-                    );
+                        deadline,
+                    )?;
                     spec.home_writable.extend([
                         super::refresh::ended_marker(&self.home, &self.id),
                         self.home.join("artifacts").join(&self.id),
@@ -874,9 +887,15 @@ impl Launch {
             }
             return self.check_acp_side_chat_sandbox();
         }
-        self.checkout_key = Some(crate::ledger::checkout_key(&self.cwd));
+        let key = crate::ledger::checkout_key_within(&self.cwd, deadline);
+        if let Err(ref e) = key
+            && crate::ledger::is_checkout_timeout(e, deadline)
+        {
+            return Err(e.clone());
+        }
+        self.checkout_key = Some(key);
         if let Ok(all) = crate::ledger::Ledger::open(&self.home).list() {
-            self.worktree_keys = crate::ledger::open_worktree_keys(&all);
+            self.worktree_keys = crate::ledger::open_worktree_keys_within(&all, deadline)?;
         }
         Ok(())
     }

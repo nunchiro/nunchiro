@@ -11,7 +11,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[cfg(target_os = "macos")]
@@ -51,7 +51,28 @@ impl ReadOnlyCheckout {
     /// Builds a `ReadOnlyCheckout` for `checkout`, discovering real `.git` and git common dirs
     /// off-lock via `git rev-parse` plus standard writable temp/target/config/socket paths.
     pub fn discover(checkout: &Path, home: &Path, account_dir: Option<&Path>) -> Self {
-        let mut git_dirs = discover_git_dirs(checkout);
+        Self::from_git_dirs(checkout, home, account_dir, discover_git_dirs(checkout))
+    }
+
+    /// Like `discover`, but shares one `deadline` across all `git rev-parse` calls and fails
+    /// closed with a timeout error when the budget expires rather than returning an incomplete
+    /// list of protected `.git` directories.
+    pub(crate) fn discover_within(
+        checkout: &Path,
+        home: &Path,
+        account_dir: Option<&Path>,
+        deadline: Instant,
+    ) -> Result<Self, String> {
+        let git_dirs = discover_git_dirs_within(checkout, deadline)?;
+        Ok(Self::from_git_dirs(checkout, home, account_dir, git_dirs))
+    }
+
+    fn from_git_dirs(
+        checkout: &Path,
+        home: &Path,
+        account_dir: Option<&Path>,
+        mut git_dirs: Vec<PathBuf>,
+    ) -> Self {
         git_dirs.sort();
         git_dirs.dedup();
         let mut agent_config_dirs = Vec::new();
@@ -95,26 +116,56 @@ fn discover_git_dirs(checkout: &Path) -> Vec<PathBuf> {
         else {
             continue;
         };
-        let Ok(text) = String::from_utf8(out) else {
-            continue;
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let raw = PathBuf::from(trimmed);
-        let abs = if raw.is_absolute() {
-            raw
-        } else {
-            checkout.join(raw)
-        };
-        if let Ok(canon) = fs::canonicalize(&abs) {
-            dirs.push(canon);
-        } else {
-            dirs.push(abs);
-        }
+        push_git_dir(checkout, out, &mut dirs);
     }
     dirs
+}
+
+fn discover_git_dirs_within(checkout: &Path, deadline: Instant) -> Result<Vec<PathBuf>, String> {
+    let mut dirs = Vec::new();
+    for flag in ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"] {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("read-only checkout discovery timed out".into());
+        }
+        let out = match crate::process::git_read(
+            checkout,
+            &["rev-parse", flag],
+            left.min(GIT_DISCOVER_TIMEOUT),
+        ) {
+            Ok(out) => out,
+            Err(e)
+                if e.contains("timed out")
+                    || deadline.saturating_duration_since(Instant::now()).is_zero() =>
+            {
+                return Err(format!("read-only checkout discovery timed out: {e}"));
+            }
+            Err(_) => continue,
+        };
+        push_git_dir(checkout, out, &mut dirs);
+    }
+    Ok(dirs)
+}
+
+fn push_git_dir(checkout: &Path, out: Vec<u8>, dirs: &mut Vec<PathBuf>) {
+    let Ok(text) = String::from_utf8(out) else {
+        return;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let raw = PathBuf::from(trimmed);
+    let abs = if raw.is_absolute() {
+        raw
+    } else {
+        checkout.join(raw)
+    };
+    if let Ok(canon) = fs::canonicalize(&abs) {
+        dirs.push(canon);
+    } else {
+        dirs.push(abs);
+    }
 }
 
 fn discover_git_toplevel(checkout: &Path) -> Option<PathBuf> {

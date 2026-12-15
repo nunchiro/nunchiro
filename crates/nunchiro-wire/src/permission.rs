@@ -8,6 +8,7 @@ use nunchiro_vocab::{
 };
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map as JsonMap, Value};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -91,6 +92,29 @@ impl PermissionReq {
             }
         }
     }
+    /// Decode a `PermissionReq` directly from an already-validated `(op, fields)` map.
+    pub fn from_fields<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+    ) -> Result<Self, E> {
+        match op {
+            "permission_answers" => Ok(PermissionReq::PermissionAnswers {
+                project: take_typed(fields, "project")?,
+                on: take_typed(fields, "on")?,
+            }),
+            "set_mode" => Ok(PermissionReq::SetMode {
+                id: take_typed(fields, "id")?,
+                mode: take_typed(fields, "mode")?,
+            }),
+            "agent_permission_get" => Ok(PermissionReq::AgentPermissionGet),
+            "agent_permission_set" => Ok(PermissionReq::AgentPermissionSet {
+                agent: take_typed(fields, "agent")?,
+                choice: take_typed(fields, "choice")?,
+                acp_agent: take_opt(fields, "acp_agent")?,
+            }),
+            other => Err(de::Error::unknown_variant(other, PERMISSION_ALL_OPS)),
+        }
+    }
 }
 
 impl nunchiro_vocab::ClassifiedRequest for PermissionReq {
@@ -112,23 +136,7 @@ impl<'de> Deserialize<'de> for PermissionReq {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (op, mut fields) = read_unique_map(map, "op")?;
-                match op.as_str() {
-                    "permission_answers" => Ok(PermissionReq::PermissionAnswers {
-                        project: take_typed(&mut fields, "project")?,
-                        on: take_typed(&mut fields, "on")?,
-                    }),
-                    "set_mode" => Ok(PermissionReq::SetMode {
-                        id: take_typed(&mut fields, "id")?,
-                        mode: take_typed(&mut fields, "mode")?,
-                    }),
-                    "agent_permission_get" => Ok(PermissionReq::AgentPermissionGet),
-                    "agent_permission_set" => Ok(PermissionReq::AgentPermissionSet {
-                        agent: take_typed(&mut fields, "agent")?,
-                        choice: take_typed(&mut fields, "choice")?,
-                        acp_agent: take_opt(&mut fields, "acp_agent")?,
-                    }),
-                    other => Err(de::Error::unknown_variant(other, PERMISSION_ALL_OPS)),
-                }
+                PermissionReq::from_fields(&op, &mut fields)
             }
         }
 

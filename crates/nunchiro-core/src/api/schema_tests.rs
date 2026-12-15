@@ -1,8 +1,8 @@
 //! The socket's wire as one JSON Schema (2020-12): `docs/api/nunchiro-api.schema.json`, written from these Rust
 //! types by `api_schema_is_current`, so the release links no schema crate. `NUNCHIRO_UPDATE_API_SCHEMA=1` rewrites it.
 use super::*;
+use schemars::JsonSchema;
 use serde_json::{Value, json};
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 fn collect_one_of(schema: schemars::Schema, out: &mut HashMap<String, Value>) {
@@ -23,35 +23,40 @@ fn collect_one_of(schema: schemars::Schema, out: &mut HashMap<String, Value>) {
     }
 }
 
-impl schemars::JsonSchema for Request {
-    fn schema_name() -> Cow<'static, str> {
-        Cow::Borrowed("Request")
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut by_op = HashMap::new();
-        collect_one_of(MachineReq::json_schema(generator), &mut by_op);
-        collect_one_of(TokenReq::json_schema(generator), &mut by_op);
-        collect_one_of(PermissionReq::json_schema(generator), &mut by_op);
-        collect_one_of(ApprovalReq::json_schema(generator), &mut by_op);
-        collect_one_of(SessionReq::json_schema(generator), &mut by_op);
-        collect_one_of(ChatReq::json_schema(generator), &mut by_op);
-        collect_one_of(legacy_wire::LegacyWire::json_schema(generator), &mut by_op);
-        let ordered: Vec<Value> = ALL_OPS
-            .iter()
-            .map(|op| {
-                by_op
-                    .remove(*op)
-                    .unwrap_or_else(|| panic!("missing schema variant for op `{op}`"))
-            })
-            .collect();
-        assert!(
-            by_op.is_empty(),
-            "extra schema variants not in ALL_OPS: {:?}",
-            by_op.keys().collect::<Vec<_>>()
-        );
-        schemars::Schema::try_from(json!({ "oneOf": ordered })).expect("valid Request schema")
-    }
+/// Populate `generator`'s `Request` definition by combining the 6 domain sub-enums and the
+/// remaining legacy variants derived directly on `Request` (in exact `ALL_OPS` order).
+///
+/// Inserting a placeholder `"Request"` entry first prevents recursive `Box<Request>` fields
+/// inside `MachineReq`/`SessionReq` from re-entering `Request::json_schema` ahead of the
+/// sub-enums, preserving deterministic `$defs` naming order.
+fn populate_request_schema(generator: &mut schemars::SchemaGenerator) {
+    generator
+        .definitions_mut()
+        .insert("Request".into(), json!({}));
+    let mut by_op = HashMap::new();
+    collect_one_of(MachineReq::json_schema(generator), &mut by_op);
+    collect_one_of(TokenReq::json_schema(generator), &mut by_op);
+    collect_one_of(PermissionReq::json_schema(generator), &mut by_op);
+    collect_one_of(ApprovalReq::json_schema(generator), &mut by_op);
+    collect_one_of(SessionReq::json_schema(generator), &mut by_op);
+    collect_one_of(ChatReq::json_schema(generator), &mut by_op);
+    collect_one_of(Request::json_schema(generator), &mut by_op);
+    let ordered: Vec<Value> = ALL_OPS
+        .iter()
+        .map(|op| {
+            by_op
+                .remove(*op)
+                .unwrap_or_else(|| panic!("missing schema variant for op `{op}`"))
+        })
+        .collect();
+    assert!(
+        by_op.is_empty(),
+        "extra schema variants not in ALL_OPS: {:?}",
+        by_op.keys().collect::<Vec<_>>()
+    );
+    generator
+        .definitions_mut()
+        .insert("Request".into(), json!({ "oneOf": ordered }));
 }
 
 /// The operations an outside token may call (the `read` and `supervised` scopes, `docs/cli.md` "Outside callers"):
@@ -100,6 +105,7 @@ fn serialized_defs() -> Value {
     let mut settings = schemars::generate::SchemaSettings::draft2020_12();
     settings.contract = schemars::generate::Contract::Serialize;
     let mut generator = settings.into_generator();
+    populate_request_schema(&mut generator);
     generator.subschema_for::<Envelope>();
     generator.subschema_for::<Response>();
     generator.subschema_for::<crate::events::Event>();
@@ -148,6 +154,7 @@ fn add_output_only(de: &mut Value, ser: &Value) {
 
 pub(crate) fn generate() -> Value {
     let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
+    populate_request_schema(&mut generator);
     let envelope = generator.subschema_for::<Envelope>();
     let response_ref = generator.subschema_for::<Response>();
     let event = generator.subschema_for::<crate::events::Event>();
@@ -304,7 +311,7 @@ mod tests {
             + APPROVAL_ALL_OPS.len()
             + SESSION_ALL_OPS.len()
             + CHAT_ALL_OPS.len()
-            + legacy_wire::LEGACY_ALL_OPS.len();
+            + legacy_codec::LEGACY_ALL_OPS.len();
         assert_eq!(sub_total, ALL_OPS.len());
         let expected: Vec<String> = ALL_OPS.iter().map(|s| (*s).to_string()).collect();
         assert_eq!(names, expected);

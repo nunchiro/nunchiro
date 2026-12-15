@@ -394,3 +394,197 @@ fn wire_domain_schemas_cover_all_ops_once() {
     check_ops::<ApprovalReq>(APPROVAL_ALL_OPS);
     check_ops::<ChatReq>(CHAT_ALL_OPS);
 }
+
+#[test]
+fn minimal_payload_deserialization_omitting_optional_and_default_fields() {
+    assert_eq!(
+        serde_json::from_str::<TokenReq>(r#"{"op":"token_create","scope":"read"}"#).unwrap(),
+        TokenReq::TokenCreate {
+            scope: TokenScope::Read,
+            project: None,
+            expires_in_ms: None,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<PermissionReq>(
+            r#"{"op":"agent_permission_set","agent":"claude","choice":"ask"}"#
+        )
+        .unwrap(),
+        PermissionReq::AgentPermissionSet {
+            agent: AgentKind::Claude,
+            choice: PermissionChoice::Ask,
+            acp_agent: None,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ApprovalReq>(
+            r#"{"op":"answer","item":"d1","answer":{"type":"allow_once"}}"#
+        )
+        .unwrap(),
+        ApprovalReq::Answer {
+            item: "d1".into(),
+            answer: Answer::AllowOnce,
+            confirmed: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ApprovalReq>(
+            r#"{"op":"window_answer","item":"d1","answer":{"type":"deny"}}"#
+        )
+        .unwrap(),
+        ApprovalReq::WindowAnswer {
+            item: "d1".into(),
+            answer: Answer::Deny,
+            confirmed: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ApprovalReq>(
+            r#"{"op":"agent_command_check","agent":"codex","path":"/bin/codex"}"#
+        )
+        .unwrap(),
+        ApprovalReq::AgentCommandCheck {
+            agent: AgentKind::Codex,
+            path: "/bin/codex".into(),
+            args: vec![],
+            env: vec![],
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ApprovalReq>(r#"{"op":"agent_command_reset","agent":"claude"}"#)
+            .unwrap(),
+        ApprovalReq::AgentCommandReset {
+            agent: AgentKind::Claude,
+            draft_only: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ApprovalReq>(
+            r#"{"op":"outbox_stage","tool":"gmail_send","args":{}}"#
+        )
+        .unwrap(),
+        ApprovalReq::OutboxStage {
+            tool: "gmail_send".into(),
+            args: json!({}),
+            source: None,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"chat_page","id":"s1"}"#).unwrap(),
+        ChatReq::ChatPage {
+            id: "s1".into(),
+            before: None,
+            after: None,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"handoff_preview","id":"s1"}"#).unwrap(),
+        ChatReq::HandoffPreview {
+            id: "s1".into(),
+            through: None,
+            last_five: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(
+            r#"{"op":"handoff_send","from":"s1","to":"codex","text":"hi"}"#
+        )
+        .unwrap(),
+        ChatReq::HandoffSend {
+            from: "s1".into(),
+            to: AgentKind::Codex,
+            text: "hi".into(),
+            acp_agent: None,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"subagents","id":"s1"}"#).unwrap(),
+        ChatReq::Subagents {
+            id: "s1".into(),
+            open: None,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"session_context","id":"s1"}"#).unwrap(),
+        ChatReq::SessionContext {
+            id: "s1".into(),
+            refresh: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"steer_now","id":"s1","text":"go"}"#).unwrap(),
+        ChatReq::SteerNow {
+            id: "s1".into(),
+            text: "go".into(),
+            seen: vec![],
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"send_text","id":"s1","text":"hi"}"#).unwrap(),
+        ChatReq::SendText {
+            id: "s1".into(),
+            text: "hi".into(),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"send_keys","id":"s1","keys":["Enter"]}"#)
+            .unwrap(),
+        ChatReq::SendKeys {
+            id: "s1".into(),
+            keys: vec!["Enter".into()],
+            seen: vec![],
+            composer: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"diff_list","session":"s1"}"#).unwrap(),
+        ChatReq::DiffList {
+            session: "s1".into(),
+            scope: DiffScope::Session,
+            git: false,
+            fresh: false,
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatReq>(r#"{"op":"diff_file","session":"s1","path":"a.rs"}"#)
+            .unwrap(),
+        ChatReq::DiffFile {
+            session: "s1".into(),
+            path: "a.rs".into(),
+            scope: DiffScope::Session,
+        }
+    );
+}
+
+#[test]
+fn from_value_enforces_max_json_depth_on_2mib_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut nested = json!(1);
+            for _ in 0..140 {
+                let mut map = serde_json::Map::new();
+                map.insert("a".into(), nested);
+                nested = Value::Object(map);
+            }
+            let payload = json!({
+                "op": "outbox_stage",
+                "tool": "gmail_send",
+                "args": nested,
+            });
+            let err = serde_json::from_value::<ApprovalReq>(payload)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("recursion limit exceeded"),
+                "expected recursion limit error, got: {err}"
+            );
+        })
+        .expect("spawn 2 MiB test thread");
+    handle
+        .join()
+        .expect("2 MiB thread completed without stack overflow");
+}

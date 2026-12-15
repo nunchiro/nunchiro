@@ -6,6 +6,7 @@ use crate::flat::{read_unique_map, take_opt, take_typed};
 use nunchiro_vocab::{AccessRow, HUMAN_ONLY, LockKind, OwnerAccess};
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map as JsonMap, Value};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -98,6 +99,24 @@ impl TokenReq {
             Self::TokenList => OWNER_LOCAL_SOCKET_QUIET,
         }
     }
+    /// Decode a `TokenReq` directly from an already-validated `(op, fields)` map.
+    pub fn from_fields<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+    ) -> Result<Self, E> {
+        match op {
+            "token_create" => Ok(TokenReq::TokenCreate {
+                scope: take_typed(fields, "scope")?,
+                project: take_opt(fields, "project")?,
+                expires_in_ms: take_opt(fields, "expires_in_ms")?,
+            }),
+            "token_list" => Ok(TokenReq::TokenList),
+            "token_revoke" => Ok(TokenReq::TokenRevoke {
+                id: take_typed(fields, "id")?,
+            }),
+            other => Err(de::Error::unknown_variant(other, TOKEN_ALL_OPS)),
+        }
+    }
 }
 
 impl nunchiro_vocab::ClassifiedRequest for TokenReq {
@@ -119,18 +138,7 @@ impl<'de> Deserialize<'de> for TokenReq {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (op, mut fields) = read_unique_map(map, "op")?;
-                match op.as_str() {
-                    "token_create" => Ok(TokenReq::TokenCreate {
-                        scope: take_typed(&mut fields, "scope")?,
-                        project: take_opt(&mut fields, "project")?,
-                        expires_in_ms: take_opt(&mut fields, "expires_in_ms")?,
-                    }),
-                    "token_list" => Ok(TokenReq::TokenList),
-                    "token_revoke" => Ok(TokenReq::TokenRevoke {
-                        id: take_typed(&mut fields, "id")?,
-                    }),
-                    other => Err(de::Error::unknown_variant(other, TOKEN_ALL_OPS)),
-                }
+                TokenReq::from_fields(&op, &mut fields)
             }
         }
 

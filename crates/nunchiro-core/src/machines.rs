@@ -23,7 +23,7 @@ mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
 pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
-    login_session_matters, private_dir, relay_accepts, ssh_login,
+    login_session_matters, parse_relay_envelope, private_dir, relay_accepts, ssh_login,
 };
 pub use policy::LinkAccess;
 use serde::{Deserialize, Serialize};

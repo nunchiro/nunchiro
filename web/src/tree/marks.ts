@@ -2,7 +2,7 @@
 // live in the Inspector's Lineage, not the sidebar), the state each row's `[time] [mark]` slot and its Lead's ring show,
 // the four header bars, and the machine grouping. Pure, so the rules are tested without a page; RowIcon.tsx draws them.
 import type { Group, Machine } from '../tree';
-import { agentState, shownStatus, status, type Session } from '../types';
+import { agentState, shownStatus, status, type ChildCounts, type Session } from '../types';
 import { asks } from './decisions';
 import { finishedAt } from './finished';
 import type { MarkState } from './RowIcon';
@@ -67,21 +67,34 @@ export const liveKid = (s: Session) => agentState(s) === 'running' || (s.state !
 /** The live and failed children of one owner (a finished child is in Lineage's history only). */
 export const liveKids = (owner: string, sessions: Session[], owners: ReadonlyMap<string, string>) => sessions.filter((s) => owners.get(s.id) === owner && liveKid(s));
 
+/** Total live/failed descendants in one core summary bucket. */
+export const childTotal = (c?: ChildCounts): number => (c ? c.running + c.needs_you + c.failed : 0);
+
+/** Core-provided descendant count on `machine` ('' for This Mac), or undefined when talking to an older core. */
+export function childrenOnMachine(s: Pick<Session, 'by_machine'>, machine: string, localNames: readonly string[] = ['This Mac', 'this-mac', '']): number | undefined {
+  if (!s.by_machine) return undefined;
+  if (machine === '') {
+    for (const k of localNames) if (k in s.by_machine) return childTotal(s.by_machine[k]);
+    return 0;
+  }
+  return childTotal(s.by_machine[machine]);
+}
+
 export type Ring = 'need' | 'fail' | 'work' | 'done' | undefined;
 /** A Lead's ring: orange (own or a child's ask) > red (own or a child's failure) > blue (own work) > green (own recent end) > none. */
 export function ringOf(own: Session, kids: Session[], now: number): Ring {
   const mine = sessionSlot(own, now).mark;
   const kidMarks = kids.map((k) => sessionSlot(k, now).mark);
-  if (mine === 'need' || kidMarks.includes('need')) return 'need';
-  if (mine === 'fail' || kidMarks.includes('fail')) return 'fail';
+  if (mine === 'need' || (own.children?.needs_you ?? 0) > 0 || kidMarks.includes('need')) return 'need';
+  if (mine === 'fail' || (own.children?.failed ?? 0) > 0 || kidMarks.includes('fail')) return 'fail';
   if (mine === 'work') return 'work';
   if (mine === 'done') return 'done';
   return undefined;
 }
 /** The count pill's colour: a waiting child, then a failed one; else quiet. */
-export const pillTone = (kids: Session[], now: number): 'need' | 'fail' | undefined => {
+export const pillTone = (kids: Session[], now: number, counts?: ChildCounts): 'need' | 'fail' | undefined => {
   const m = kids.map((k) => sessionSlot(k, now).mark);
-  return m.includes('need') ? 'need' : m.includes('fail') ? 'fail' : undefined;
+  return (counts?.needs_you ?? 0) > 0 || m.includes('need') ? 'need' : (counts?.failed ?? 0) > 0 || m.includes('fail') ? 'fail' : undefined;
 };
 
 export type BarTone = 'work' | 'need' | 'fail' | 'done';

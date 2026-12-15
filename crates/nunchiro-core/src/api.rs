@@ -10,8 +10,8 @@ pub use nunchiro_vocab::{
 pub use nunchiro_wire::refusal;
 pub use nunchiro_wire::refusal::{CoreRefusalCode, RefusalCode, WireRefusalCode, WsRefusal};
 pub use nunchiro_wire::session::{
-    AcpModeOption, Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, HANDS_ARG,
-    KEEP_OPEN_ARG, ModeState, ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG,
+    AcpModeOption, Blocked, Breakdown, BreakdownRow, ChildCounts, DraftHome, FastCooldown,
+    HANDS_ARG, KEEP_OPEN_ARG, ModeState, ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG,
     SessionLimit, StartSession,
 };
 pub use nunchiro_wire::settings::{
@@ -315,6 +315,14 @@ pub struct Session {
     /// W35 picker: a Claude session's fast mode and ultracode as far as Nunchiro knows them (`sessions/claude_modes.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Modes>,
+    /// Live descendant summary across all depths (child seats and running provider-native subagents).
+    /// Computed per snapshot; omitted when zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub children: Option<ChildCounts>,
+    /// Per-machine breakdown of `children`, keyed by machine alias (local label for This Mac);
+    /// the sum across all entries equals `children`. Computed per snapshot; omitted when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_machine: Option<std::collections::BTreeMap<String, ChildCounts>>,
 }
 
 impl Session {

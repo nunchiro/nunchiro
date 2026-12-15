@@ -1692,6 +1692,7 @@ pub(crate) fn snapshot(
                 .cloned(),
         );
     }
+    routes::merge_snapshot_children(rows, local, &sessions.remote.children);
     // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.
     if let Some(dev) = owner {
         asks.extend(crate::queue::view::all(&rows[local..], &[], dev));

@@ -150,3 +150,42 @@ pub struct BreakdownRow {
     pub tokens: u64,
     pub pct: f64,
 }
+
+/// Summary count of live descendants (child seats at any depth and running provider-native subagents).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChildCounts {
+    pub running: u32,
+    pub needs_you: u32,
+    pub failed: u32,
+}
+
+impl ChildCounts {
+    /// Whether all three descendant buckets are zero.
+    pub fn is_empty(self) -> bool {
+        self.running == 0 && self.needs_you == 0 && self.failed == 0
+    }
+
+    /// Total live and failed descendants across all buckets.
+    pub fn total(self) -> u32 {
+        self.running
+            .saturating_add(self.needs_you)
+            .saturating_add(self.failed)
+    }
+
+    /// Accumulate another count bucket-wise.
+    pub fn add(&mut self, other: Self) {
+        self.running = self.running.saturating_add(other.running);
+        self.needs_you = self.needs_you.saturating_add(other.needs_you);
+        self.failed = self.failed.saturating_add(other.failed);
+    }
+
+    /// Subtract another count bucket-wise, saturating at zero.
+    pub fn saturating_sub(self, other: Self) -> Self {
+        Self {
+            running: self.running.saturating_sub(other.running),
+            needs_you: self.needs_you.saturating_sub(other.needs_you),
+            failed: self.failed.saturating_sub(other.failed),
+        }
+    }
+}

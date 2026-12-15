@@ -225,6 +225,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
   // A Home row passes its seat alone: its slot reads that seat, not the state's tone.
   const live = sessions ?? (seat ? [seat] : undefined);
+  const liveActivity = live?.find((s) => s.attention.working && s.attention.activity)?.attention.activity;
   const slot: Slot = live ? rowSlot(live, Date.now()) : { mark: state.tone === 'you' ? 'need' : state.tone === 'bad' ? 'fail' : state.tone === 'run' ? 'work' : 'old', ms: state.at ? Date.now() - state.at : since !== undefined ? Date.now() - since : undefined, asks: count ?? 0 };
   return (
     <>
@@ -244,6 +245,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       data-tap={tap || undefined}
       data-off={off || undefined}
       data-warm={warm || undefined}
+      data-activity={liveActivity || undefined}
       aria-current={selected ? 'true' : undefined}
       aria-label={label}
       onClick={() => (touched.current && !tap ? setTap(true) : onOpen?.())}
@@ -321,6 +323,12 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           <>
             <br />
             {state.tip[1]}
+          </>
+        )}
+        {liveActivity && (
+          <>
+            <br />
+            <span className="tip-act">{liveActivity}</span>
           </>
         )}
         {/* look 1117: the "!" mark's meaning, where the pointer's tip shows it */}

@@ -33,6 +33,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod activity;
+pub(crate) mod child_counts;
 mod commands;
 mod hooks;
 pub mod journal;
@@ -255,6 +257,10 @@ pub struct Attention {
     /// Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Shown only, never stored.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compacting: bool,
+    /// Concise live working activity (`Tool: summary`, <= 80 chars), populated from `PreToolUse`,
+    /// cleared on `PostToolUse`/`Stop`, throttled 1/s. Shown only, never stored; omitted when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct State {
@@ -404,6 +410,12 @@ pub struct Queue {
     revision: std::sync::atomic::AtomicU64,
     /// Shown-only compaction state (`(compacting, event_ms)`), memory only; never persisted.
     compacting: BTreeMap<String, (bool, u64)>,
+    /// Shown-only live working activity (`attention.activity`), memory only; never persisted.
+    live_activity: BTreeMap<String, activity::LiveActivity>,
+    /// In-memory provider-native subagent state folded from observed transcripts.
+    subagents: BTreeMap<String, crate::chat::kids::Kids>,
+    /// In-memory active subagent hook ids (`SubagentStart`..`SubagentStop`).
+    hook_subagents: BTreeMap<String, BTreeSet<String>>,
     /// HOLD-CAP-01: per-session hook hold cap (ms), memory only; restored from `store::Live.hook_hold_ms` on open.
     hold_caps: BTreeMap<String, u64>,
     /// Bounded ring of internal Receipts with 24h Undo, persisted in `<home>/receipts.json`.
@@ -798,6 +810,9 @@ impl Queue {
         self.activity.retain(|id, _| keep(id));
         self.resized.retain(|id, _| keep(id));
         self.compacting.retain(|id, _| keep(id));
+        self.live_activity.retain(|id, _| keep(id));
+        self.subagents.retain(|id, _| keep(id));
+        self.hook_subagents.retain(|id, _| keep(id));
         self.change(|q| {
             q.disk.sessions.retain(|id, _| keep(id));
             Ok(())
@@ -905,6 +920,10 @@ impl Queue {
                     .unwrap_or(0)
                     .max(attention.last_activity);
                 attention.compacting = self.compacting.get(id).is_some_and(|&(on, _)| on);
+                attention.activity = attention
+                    .working
+                    .then(|| self.live_activity.get(id).map(|a| a.text.clone()))
+                    .flatten();
                 attention
             })
             .unwrap_or_default()
@@ -1136,6 +1155,8 @@ impl Queue {
     ) -> Result<(), String> {
         self.change(|q| q.apply(id, event, payload, source, now))?;
         self.note_compacting(id, event, payload, source, now);
+        self.note_live_activity(id, event, payload, now);
+        self.note_hook_subagent(id, event, payload, source);
         Ok(())
     }
     pub(crate) fn apply(

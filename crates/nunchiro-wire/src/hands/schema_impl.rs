@@ -142,6 +142,35 @@ pub(super) enum HandsReqMirror {
         #[serde(skip_serializing_if = "Option::is_none")]
         window_id: Option<u32>,
     },
+    #[serde(rename = "hands_live_stream_start")]
+    LiveStreamStart {
+        bundle_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_id: Option<u32>,
+    },
+    #[serde(rename = "hands_live_stream_stop")]
+    LiveStreamStop {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bundle_id: Option<String>,
+    },
+    #[serde(rename = "hands_live_frame")]
+    LiveFrame {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bundle_id: Option<String>,
+    },
+    #[serde(rename = "hands_live_frame_push")]
+    LiveFramePush {
+        bundle_id: String,
+        window_title: String,
+        content_type: String,
+        frame_b64: String,
+        sha256: String,
+        width: u32,
+        height: u32,
+        seq: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stopped: bool,
+    },
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -233,6 +262,36 @@ pub(super) enum HandsReplyMirror {
         content_type: String,
         width: u32,
         height: u32,
+    },
+    #[serde(rename = "hands_live_stream_status")]
+    LiveStreamStatus {
+        active: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bundle_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_title: Option<String>,
+        fps: f64,
+    },
+    #[serde(rename = "hands_live_frame")]
+    LiveFrame {
+        active: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bundle_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content_type: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        frame_b64: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+        width: u32,
+        height: u32,
+        seq: u64,
+        ts_ms: u64,
+        fps: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cursor: Option<Value>,
     },
 }
 

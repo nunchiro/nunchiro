@@ -34,9 +34,13 @@ export const HANDS_OPS = [
   'hands_kill_switch',
   'hands_witness_shot',
   'hands_witness_pick',
+  'hands_live_stream_start',
+  'hands_live_stream_stop',
+  'hands_live_frame',
+  'hands_live_frame_push',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_witness_shot' | 'hands_witness_pick';
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
 
 export type HandVerb =
   | { readonly verb: 'apps' }
@@ -155,6 +159,31 @@ export type HandsReq =
       readonly op: 'hands_witness_pick';
       readonly bundle_id: string;
       readonly window_id?: number | null;
+    }
+  | {
+      readonly op: 'hands_live_stream_start';
+      readonly bundle_id: string;
+      readonly window_id?: number | null;
+    }
+  | {
+      readonly op: 'hands_live_stream_stop';
+      readonly bundle_id?: string | null;
+    }
+  | {
+      readonly op: 'hands_live_frame';
+      readonly bundle_id?: string | null;
+    }
+  | {
+      readonly op: 'hands_live_frame_push';
+      readonly bundle_id: string;
+      readonly window_title: string;
+      readonly content_type: string;
+      readonly frame_b64: string;
+      readonly sha256: string;
+      readonly width: number;
+      readonly height: number;
+      readonly seq: number;
+      readonly stopped?: boolean;
     };
 
 export type KnownHandsReplyType =
@@ -174,7 +203,9 @@ export type KnownHandsReplyType =
   | 'hands_pane_state'
   | 'hands_kill_switch'
   | 'hands_witness_shot'
-  | 'hands_witness_pick';
+  | 'hands_witness_pick'
+  | 'hands_live_stream_status'
+  | 'hands_live_frame';
 
 export type KnownHandsReply =
   | {
@@ -270,6 +301,28 @@ export type KnownHandsReply =
       readonly content_type: string;
       readonly width: number;
       readonly height: number;
+    }
+  | {
+      readonly type: 'hands_live_stream_status';
+      readonly active: boolean;
+      readonly bundle_id?: string | null;
+      readonly window_title?: string | null;
+      readonly fps: number;
+    }
+  | {
+      readonly type: 'hands_live_frame';
+      readonly active: boolean;
+      readonly bundle_id?: string | null;
+      readonly window_title?: string | null;
+      readonly content_type?: string | null;
+      readonly frame_b64?: string | null;
+      readonly sha256?: string | null;
+      readonly width: number;
+      readonly height: number;
+      readonly seq: number;
+      readonly ts_ms: number;
+      readonly fps: number;
+      readonly cursor?: unknown;
     };
 
 declare const unknownHandsReplyType: unique symbol;

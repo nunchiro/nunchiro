@@ -460,6 +460,217 @@ test('hands_pane_pick_window_button_invokes_witness_pick_and_renders_png', async
   await expect(pane.locator('[data-witness-stage]')).toContainText('Picked.txt');
 });
 
+test('hands_pane_live_view_toggle_renders_frame_bot_cursor_and_stops_on_unmount', async ({ app, core }) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), handsZoneLayout());
+
+  let picked = false;
+  let liveActive = false;
+  let startCalls = 0;
+  let stopCalls = 0;
+  const now = Date.now();
+  const LIVE_SHA = 'c'.repeat(64);
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      let msg: { id?: number; request?: { op?: string; bundle_id?: string } } | null = null;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        // pass through
+      }
+      const op = msg?.request?.op;
+      if (op === 'hands_pane_state' && typeof msg?.id === 'number') {
+        const reply = {
+          type: 'hands_pane_state',
+          available: true,
+          kill_switch_ready: true,
+          hotkey: '⌃⌥⌘.',
+          leases: [
+            {
+              lease_id: 'lease-live-1',
+              session_id: 'sess-live',
+              bundle_id: 'com.apple.TextEdit',
+              team_id: 'APPLE',
+              generation: 1,
+              ops_left: 18,
+              expires_at_ms: now + 5 * 60 * 1000,
+            },
+          ],
+          ax_outline: null,
+          latest_witness: picked
+            ? {
+                png_sha256: SAMPLE_SHA,
+                bundle_id: 'com.apple.TextEdit',
+                window_title: 'LiveDoc.txt',
+                width: 800,
+                height: 600,
+                ring: null,
+                ts_ms: now + 1000,
+              }
+            : null,
+          log: [],
+        };
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: reply } }));
+        return;
+      }
+      if (op === 'hands_witness_pick' && typeof msg?.id === 'number') {
+        picked = true;
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_witness_pick',
+                bundle_id: 'com.apple.TextEdit',
+                window_title: 'LiveDoc.txt',
+                png_sha256: SAMPLE_SHA,
+                png_b64: ONE_PX_PNG_B64,
+                content_type: 'image/png',
+                width: 800,
+                height: 600,
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_witness_shot' && typeof msg?.id === 'number') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: { Ok: { type: 'hands_witness_shot', png_b64: ONE_PX_PNG_B64, content_type: 'image/png' } },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_live_stream_start' && typeof msg?.id === 'number') {
+        startCalls += 1;
+        liveActive = true;
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_live_stream_status',
+                active: true,
+                bundle_id: 'com.apple.TextEdit',
+                window_title: 'LiveDoc.txt',
+                fps: 3.0,
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_live_stream_stop' && typeof msg?.id === 'number') {
+        stopCalls += 1;
+        liveActive = false;
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_live_stream_status',
+                active: false,
+                fps: 0.0,
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_live_frame' && typeof msg?.id === 'number') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_live_frame',
+                active: liveActive,
+                bundle_id: 'com.apple.TextEdit',
+                window_title: 'LiveDoc.txt',
+                content_type: 'image/png',
+                frame_b64: ONE_PX_PNG_B64,
+                sha256: LIVE_SHA,
+                width: 800,
+                height: 600,
+                seq: 4,
+                ts_ms: Date.now(),
+                fps: 2.9,
+                cursor: {
+                  bundle_id: 'com.apple.TextEdit',
+                  x: 200,
+                  y: 150,
+                  window_w: 800,
+                  window_h: 600,
+                  label: 'Send',
+                  verb: 'press',
+                  accent_token: '--nav-tone-teal',
+                  active: true,
+                  seq: 3,
+                  ts_ms: Date.now(),
+                },
+              },
+            },
+          }),
+        );
+        return;
+      }
+      server.send(raw);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+  await expect(pane).toBeVisible();
+
+  // Before picking a window, Live toggle is disabled with a clear hint.
+  const liveToggle = pane.locator('[data-act="live-toggle"][data-bundle-id="com.apple.TextEdit"]');
+  await expect(liveToggle).toBeDisabled();
+  await expect(liveToggle).toHaveAttribute('title', /Pick a window first/i);
+
+  // Pick window -> Live toggle becomes enabled.
+  await pane.locator('[data-act="witness-pick"][data-bundle-id="com.apple.TextEdit"]').click();
+  await expect(liveToggle).toBeEnabled();
+
+  // Toggle Live ON -> renders live stream img, LIVE badge, fps pill, and synthetic Bot Cursor overlay.
+  await liveToggle.click();
+  await expect.poll(() => startCalls).toBe(1);
+  await expect(liveToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(pane.locator('[data-live-stage] img[data-live-stream="on"]')).toBeVisible();
+  await expect(pane.locator('[data-live-badge]')).toContainText('LIVE');
+  await expect(pane.locator('[data-live-fps]')).toContainText('2.9 fps');
+
+  const cursor = pane.locator('[data-bot-cursor]');
+  await expect(cursor).toBeVisible();
+  await expect(cursor).toHaveAttribute('data-cursor-seq', '3');
+  await expect(cursor).toHaveAttribute('data-cursor-accent', '--nav-tone-teal');
+  const cursorStyle = await cursor.getAttribute('style');
+  expect(cursorStyle).toContain('left: 25%');
+  expect(cursorStyle).toContain('top: 25%');
+  await expect(cursor.locator('[data-bot-cursor-tag]')).toContainText('press');
+  await expect(cursor.locator('[data-bot-cursor-tag]')).toContainText('Send');
+
+  // Toggle Live OFF -> sends hands_live_stream_stop and returns to Still witness view.
+  await liveToggle.click();
+  await expect.poll(() => stopCalls).toBe(1);
+  await expect(pane.locator('[data-live-stage]')).toHaveCount(0);
+  await expect(pane.locator('[data-witness-stage]')).toBeVisible();
+
+  // Turn Live ON again, then reset layout to unmount the Hands pane cleanly -> auto-sends stop!
+  await liveToggle.click();
+  await expect.poll(() => startCalls).toBe(2);
+  await expect(pane.locator('[data-live-stage]')).toBeVisible();
+  await app.locator('nav[data-bar="right"] .lay').click();
+  await expect(app.locator('.estrip')).toBeVisible();
+  await app.locator('.estrip button.btn', { hasText: '↺' }).click();
+  await expect(pane).toHaveCount(0);
+  await expect.poll(() => stopCalls).toBe(2);
+});
+
 test('hands_pane_css_uses_design_tokens_only', () => {
   const css = fs.readFileSync(path.join(REPO, 'web/src/hands/hands-pane.css'), 'utf8');
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -470,4 +681,177 @@ test('hands_pane_css_uses_design_tokens_only', () => {
   for (const r of radii) {
     expect(r).not.toMatch(/\d+px\b/);
   }
+  // LiveView.tsx also uses zero hex literals.
+  const liveTsx = fs.readFileSync(path.join(REPO, 'web/src/hands/LiveView.tsx'), 'utf8');
+  expect(liveTsx).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+});
+
+test('hands_pane_in_flight_live_start_sends_compensating_stop_on_kill_switch_and_unmount_and_clears_picked', async ({
+  app,
+  core,
+}) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), handsZoneLayout());
+
+  let leaseActive = true;
+  let leaseGen = 1;
+  let pendingStartSend: (() => void) | null = null;
+  const stopBundles: string[] = [];
+  const now = Date.now();
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      let msg: { id?: number; request?: { op?: string; bundle_id?: string } } | null = null;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        // pass through
+      }
+      const op = msg?.request?.op;
+      if (op === 'hands_pane_state' && typeof msg?.id === 'number') {
+        const reply = {
+          type: 'hands_pane_state',
+          available: true,
+          kill_switch_ready: leaseActive,
+          hotkey: '⌃⌥⌘.',
+          leases: leaseActive
+            ? [
+                {
+                  lease_id: `lease-race-${leaseGen}`,
+                  session_id: 'sess-race',
+                  bundle_id: 'com.apple.TextEdit',
+                  team_id: 'APPLE',
+                  generation: leaseGen,
+                  ops_left: 20,
+                  expires_at_ms: now + 5 * 60 * 1000,
+                },
+              ]
+            : [],
+          ax_outline: null,
+          latest_witness: null,
+          log: [],
+        };
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: reply } }));
+        return;
+      }
+      if (op === 'hands_witness_pick' && typeof msg?.id === 'number') {
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: {
+              Ok: {
+                type: 'hands_witness_pick',
+                bundle_id: 'com.apple.TextEdit',
+                window_title: 'Race.txt',
+                png_sha256: SAMPLE_SHA,
+                png_b64: ONE_PX_PNG_B64,
+                content_type: 'image/png',
+                width: 800,
+                height: 600,
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_live_stream_start' && typeof msg?.id === 'number') {
+        const startId = msg.id;
+        pendingStartSend = () => {
+          ws.send(
+            JSON.stringify({
+              id: startId,
+              response: {
+                Ok: {
+                  type: 'hands_live_stream_status',
+                  active: true,
+                  bundle_id: 'com.apple.TextEdit',
+                  window_title: 'Race.txt',
+                  fps: 0.0,
+                },
+              },
+            }),
+          );
+        };
+        return;
+      }
+      if (op === 'hands_live_stream_stop' && typeof msg?.id === 'number') {
+        stopBundles.push(msg.request?.bundle_id ?? '*');
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: { Ok: { type: 'hands_live_stream_status', active: false, fps: 0.0 } },
+          }),
+        );
+        return;
+      }
+      if (op === 'hands_kill_switch' && typeof msg?.id === 'number') {
+        leaseActive = false;
+        ws.send(
+          JSON.stringify({
+            id: msg.id,
+            response: { Ok: { type: 'hands_kill_switch', leases_ended: 1, jobs_aborted: 1, cards_retired: 0 } },
+          }),
+        );
+        return;
+      }
+      server.send(raw);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+  await expect(pane).toBeVisible();
+
+  // 1. Pick window -> Live button becomes enabled.
+  const pickBtn = pane.locator('[data-act="witness-pick"][data-bundle-id="com.apple.TextEdit"]');
+  const liveToggle = pane.locator('[data-act="live-toggle"][data-bundle-id="com.apple.TextEdit"]');
+  await expect(liveToggle).toBeDisabled();
+  await pickBtn.click();
+  await expect(liveToggle).toBeEnabled();
+
+  // 2. Click Live (start stays in flight), then click Kill-Switch BEFORE start resolves.
+  await liveToggle.click();
+  await expect.poll(() => pendingStartSend !== null).toBe(true);
+  await pane.locator('[data-act="kill-switch"]').click();
+  await expect(pane.locator('[data-leases-empty]')).toBeVisible();
+
+  // Now resolve the delayed live_stream_start -> MUST send compensating stop & NOT re-enable LiveView.
+  pendingStartSend!();
+  pendingStartSend = null;
+  await expect.poll(() => stopBundles.length).toBe(1);
+  expect(stopBundles[0]).toBe('com.apple.TextEdit');
+  await expect(pane.locator('[data-live-stage]')).toHaveCount(0);
+
+  // 3. Re-grant a new lease -> pickedBundles was cleared on Kill-Switch, so Live button is disabled again!
+  leaseGen = 2;
+  leaseActive = true;
+  await expect(liveToggle).toBeVisible({ timeout: 6000 });
+  await expect(liveToggle).toBeDisabled();
+
+  // 4. Pick again, then drop lease via poll (without Kill-Switch) and re-grant -> pickedBundles pruned!
+  await pickBtn.click();
+  await expect(liveToggle).toBeEnabled();
+  leaseActive = false;
+  await expect(pane.locator('[data-leases-empty]')).toBeVisible({ timeout: 6000 });
+  leaseGen = 3;
+  leaseActive = true;
+  await expect(liveToggle).toBeVisible({ timeout: 6000 });
+  await expect(liveToggle).toBeDisabled();
+
+  // 5. Pick again, start Live (stays in flight), then unmount pane BEFORE start resolves -> compensating stop!
+  await pickBtn.click();
+  await expect(liveToggle).toBeEnabled();
+  await liveToggle.click();
+  await expect.poll(() => pendingStartSend !== null).toBe(true);
+  await app.locator('nav[data-bar="right"] .lay').click();
+  await expect(app.locator('.estrip')).toBeVisible();
+  await app.locator('.estrip button.btn', { hasText: '↺' }).click();
+  await expect(pane).toHaveCount(0);
+
+  pendingStartSend!();
+  pendingStartSend = null;
+  await expect.poll(() => stopBundles.length).toBe(2);
+  expect(stopBundles[1]).toBe('com.apple.TextEdit');
 });

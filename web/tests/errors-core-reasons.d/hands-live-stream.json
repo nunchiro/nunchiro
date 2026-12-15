@@ -1,0 +1,11 @@
+{
+  "live frame missing bundle_id": "cli: helper-only hands_live_frame_push validation on core.sock; no window request calls hands_live_frame_push",
+  "live frame content_type must be image/jpeg or image/png": "cli: helper-only hands_live_frame_push content_type check on core.sock; no window request calls hands_live_frame_push",
+  "live frame dimensions out of bounds (1..=4096)": "guard: helper-only hands_live_frame_push width/height bounds check on core.sock; no window request calls hands_live_frame_push",
+  "live frame missing valid 64-hex sha256": "guard: helper-only hands_live_frame_push integrity check on core.sock; no window request calls hands_live_frame_push",
+  "live frame failed base64 decoding": "guard: helper-only hands_live_frame_push base64 validation on core.sock; no window request calls hands_live_frame_push",
+  "live frame payload failed magic or 320 KiB size validation": "guard: helper-only hands_live_frame_push image magic and 320 KiB size cap on core.sock; no window request calls hands_live_frame_push",
+  "live frame sha256 mismatch": "guard: helper-only hands_live_frame_push SHA-256 digest verification on core.sock; no window request calls hands_live_frame_push",
+  "live stream idle watchdog expired; stop stream": "cli: helper-only hands_live_frame_push idle watchdog teardown signal on core.sock; no window request calls hands_live_frame_push",
+  "live stream is not active for this bundle": "cli: helper-only hands_live_frame_push inactive stream rejection on core.sock; no window request calls hands_live_frame_push"
+}

@@ -510,6 +510,7 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
         let revoked = leases.revoke(None);
         super::step::revoke_all(home);
         let _ = broker.abort_queued_mutating_jobs();
+        super::live::for_home(home).clear_all();
         if !revoked.is_empty() {
             super::witness::clear_all(home);
             super::log::for_home(home).clear_all();
@@ -521,6 +522,9 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
             disarm_if_idle(home);
         } else {
             super::witness::clear_all(home);
+            if super::live::for_home(home).clear_all() {
+                broker.request_live_stream_stop(None);
+            }
             super::log::for_home(home).clear_all();
             for bid in expired_bundles {
                 broker.request_witness_evict(&bid);
@@ -528,11 +532,19 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
         }
     } else if !expired_bundles.is_empty() {
         let step_log = super::log::for_home(home);
+        let live = super::live::for_home(home);
         for bid in expired_bundles {
             super::witness::clear_bundle(home, &bid);
+            let had_live = live.clear_bundle(&bid);
             step_log.clear_outline_for_bundle(&bid);
             broker.request_witness_evict(&bid);
+            if had_live {
+                broker.request_live_stream_stop(Some(&bid));
+            }
         }
+    }
+    for bid in super::live::for_home(home).reap_expired(now_ms) {
+        broker.request_live_stream_stop(Some(&bid));
     }
 }
 
@@ -605,8 +617,10 @@ pub fn disarm_if_idle(home: &Path) {
         return;
     }
     leases.disarm_kill_switch();
+    // Helper's `kill_switch_disarm` handler also stops any active LiveStream & hides BotCursorOverlay.
     super::broker::for_home(home).request_disarm();
     super::witness::clear_all(home);
+    super::live::for_home(home).clear_all();
     super::log::for_home(home).clear_all();
 }
 

@@ -65,7 +65,10 @@ fn run_owner_window_hands(
         req @ (HandsReq::PaneState
         | HandsReq::KillSwitch { .. }
         | HandsReq::WitnessShot { .. }
-        | HandsReq::WitnessPick { .. }) => authorize(req, CallerClass::OwnerWindow)
+        | HandsReq::WitnessPick { .. }
+        | HandsReq::LiveStreamStart { .. }
+        | HandsReq::LiveStreamStop { .. }
+        | HandsReq::LiveFrame { .. }) => authorize(req, CallerClass::OwnerWindow)
             .map_err(|e| e.to_string())
             .and_then(|authed| {
                 crate::server::hands::handle_owner_window_hands(
@@ -75,7 +78,7 @@ fn run_owner_window_hands(
                 )
             }),
         _ => Err(nunchiro_wire::HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands_pane_state, hands_kill_switch, hands_witness_shot, and hands_witness_pick",
+            "owner window websocket only allows hands pane, kill switch, witness, and live stream control ops",
         )),
     }
 }
@@ -131,7 +134,10 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
         }
         Domain::Hands => {
             let frame = serde_json::from_str::<WindowWireFrame<HandsReq>>(text).ok()?;
-            if matches!(frame.request, HandsReq::WitnessPick { .. }) {
+            if matches!(
+                frame.request,
+                HandsReq::WitnessPick { .. } | HandsReq::LiveStreamStart { .. }
+            ) {
                 return Some(WindowFrame::AsyncHands {
                     id: frame.id,
                     req: frame.request,

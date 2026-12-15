@@ -53,12 +53,16 @@ swiftc -O \
   -framework Carbon \
   -framework ScreenCaptureKit \
   -framework CoreGraphics \
+  -framework CoreMedia \
+  -framework CoreVideo \
   -framework ImageIO \
   -framework UniformTypeIdentifiers \
   -lsqlite3 \
   "$root/helper/Sources/CoreClient.swift" \
   "$root/helper/Sources/HandsPolicy.swift" \
   "$root/helper/Sources/KillSwitch.swift" \
+  "$root/helper/Sources/BotCursorOverlay.swift" \
+  "$root/helper/Sources/LiveStream.swift" \
   "$root/helper/Sources/WitnessCapture.swift" \
   "$root/helper/Sources/AXEngine.swift" \
   "$root/helper/Sources/CalendarBridge.swift" \

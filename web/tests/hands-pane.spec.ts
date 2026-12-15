@@ -855,3 +855,134 @@ test('hands_pane_in_flight_live_start_sends_compensating_stop_on_kill_switch_and
   await expect.poll(() => stopBundles.length).toBe(2);
   expect(stopBundles[1]).toBe('com.apple.TextEdit');
 });
+
+test('hands_pane_live_cursor_flips_near_edges_and_captions_keep_the_full_sha', async ({ app, core }) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), handsZoneLayout());
+
+  const bundle = 'com.kakao.KakaoTalkMac';
+  const title = '카카오톡 — 프로젝트 디자인 최종 검토 회의록과 다음 분기 일정 정리 문서';
+  const now = Date.now();
+  let at = { x: 200, y: 150, seq: 1, label: '보내기' };
+
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      let msg: { id?: number; request?: { op?: string } } | null = null;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        // pass through
+      }
+      const op = msg?.request?.op;
+      const reply = (ok: unknown) => ws.send(JSON.stringify({ id: msg!.id, response: { Ok: ok } }));
+      if (op === 'hands_pane_state') {
+        reply({
+          type: 'hands_pane_state',
+          available: true,
+          kill_switch_ready: true,
+          hotkey: '⌃⌥⌘.',
+          leases: [
+            { lease_id: 'lease-edge', session_id: 's', bundle_id: bundle, team_id: 'T', generation: 1, ops_left: 3, expires_at_ms: now + 5 * 60 * 1000 },
+          ],
+          ax_outline: null,
+          latest_witness: { png_sha256: SAMPLE_SHA, bundle_id: bundle, window_title: title, width: 800, height: 600, ring: null, ts_ms: now },
+          log: [{ id: 1, ts_ms: now, session_id: 's', bundle_id: bundle, verb: 'Snapshot', status: 'ok', summary: '회의록 제목을 읽었어요' }],
+        });
+      } else if (op === 'hands_witness_shot') {
+        reply({ type: 'hands_witness_shot', png_b64: ONE_PX_PNG_B64, content_type: 'image/png' });
+      } else if (op === 'hands_live_stream_start' || op === 'hands_live_stream_stop') {
+        reply({ type: 'hands_live_stream_status', active: op === 'hands_live_stream_start', bundle_id: bundle, window_title: title, fps: 3 });
+      } else if (op === 'hands_live_frame') {
+        reply({
+          type: 'hands_live_frame',
+          active: true,
+          bundle_id: bundle,
+          window_title: title,
+          content_type: 'image/png',
+          frame_b64: ONE_PX_PNG_B64,
+          sha256: SAMPLE_SHA,
+          width: 800,
+          height: 600,
+          seq: at.seq,
+          ts_ms: Date.now(),
+          fps: 3,
+          cursor: { bundle_id: bundle, x: at.x, y: at.y, window_w: 800, window_h: 600, label: at.label, verb: 'press', accent_token: '--nav-tone-teal', active: true, seq: at.seq, ts_ms: Date.now() },
+        });
+      } else {
+        server.send(raw);
+      }
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await app.emulateMedia({ reducedMotion: 'reduce' }); // no left/top transition: the boxes are read at rest
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+
+  // Korean wraps at word spaces, not inside a word.
+  await expect(pane.locator('.hp-log-summary')).toHaveCSS('word-break', 'keep-all');
+
+  // The long window title gives way, never the 12-character frame fingerprint; the tooltip holds the whole title.
+  const captionHolds = async (stage: string) => {
+    const spans = pane.locator(`${stage} .hp-caption-mono`);
+    await expect(spans.first()).toHaveAttribute('title', `${bundle} · ${title}`);
+    await expect(spans.last()).toHaveText('a'.repeat(12));
+    const clipped = (e: Element) => e.scrollWidth > e.clientWidth;
+    expect(await spans.first().evaluate(clipped), `${stage}: the title is long enough to be cut`).toBe(true);
+    expect(await spans.last().evaluate(clipped), `${stage}: the fingerprint is cut`).toBe(false);
+  };
+  await captionHolds('[data-witness-stage]');
+  await pane.locator('[data-act="live-toggle"]').click();
+  await captionHolds('[data-live-stage]');
+
+  const cursor = pane.locator('[data-bot-cursor]');
+  const spots = [
+    { name: 'middle', x: 200, y: 150, flipX: false, flipY: false },
+    { name: 'right edge', x: 790, y: 150, flipX: true, flipY: false },
+    { name: 'bottom edge', x: 200, y: 590, flipX: false, flipY: true },
+    { name: 'corner', x: 790, y: 590, flipX: true, flipY: true },
+  ];
+  for (const [i, spot] of spots.entries()) {
+    at = { ...at, x: spot.x, y: spot.y, seq: i + 2 };
+    await expect(cursor).toHaveAttribute('data-cursor-seq', String(at.seq));
+    await expect(cursor, spot.name).toHaveJSProperty('dataset.flipX', spot.flipX ? '' : undefined);
+    await expect(cursor, spot.name).toHaveJSProperty('dataset.flipY', spot.flipY ? '' : undefined);
+    const m = await cursor.evaluate((el) => {
+      const box = (e: Element) => e.getBoundingClientRect();
+      const svg = el.querySelector('.hp-cursor-svg')!;
+      const tag = el.querySelector<HTMLElement>('.hp-cursor-tag')!;
+      // A dot on the arrow path's first point, so the tip is read through whatever mirrors the drawing.
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      for (const [k, v] of Object.entries({ cx: '2', cy: '2', r: '0.5' })) dot.setAttribute(k, v);
+      svg.appendChild(dot);
+      const tip = box(dot);
+      dot.remove();
+      const canvas = box(el.closest('.hp-live-canvas')!);
+      const point = { x: canvas.left + (parseFloat((el as HTMLElement).style.left) / 100) * canvas.width, y: canvas.top + (parseFloat((el as HTMLElement).style.top) / 100) * canvas.height };
+      const pulse = box(el.querySelector('.hp-cursor-pulse')!);
+      const outside = [tag, svg].filter((e) => {
+        const r = box(e);
+        return r.left < canvas.left - 0.5 || r.right > canvas.right + 0.5 || r.top < canvas.top - 0.5 || r.bottom > canvas.bottom + 0.5;
+      }).length;
+      return {
+        outside,
+        tagCut: tag.scrollWidth > tag.clientWidth,
+        tipOff: Math.max(Math.abs(tip.left + tip.width / 2 - point.x), Math.abs(tip.top + tip.height / 2 - point.y)),
+        pulseOff: Math.max(Math.abs(pulse.left + pulse.width / 2 - point.x), Math.abs(pulse.top + pulse.height / 2 - point.y)),
+      };
+    });
+    expect(m.outside, `${spot.name}: arrow or label leaves the frame`).toBe(0);
+    expect(m.tagCut, `${spot.name}: the label is cut`).toBe(false);
+    expect(m.tipOff, `${spot.name}: the arrow tip is off the target`).toBeLessThanOrEqual(4);
+    expect(m.pulseOff, `${spot.name}: the pulse is off the target`).toBeLessThanOrEqual(2);
+  }
+
+  // A long label left of the flip line in a narrow frame shortens to the room it has; the frame never cuts it.
+  await app.setViewportSize({ width: 900, height: 900 });
+  at = { x: 400, y: 150, seq: 9, label: '한글 긴 제목이 잘리지 않고 안전하게 줄바꿈되는지 확인하는 문서.pages' };
+  await expect(cursor).toHaveAttribute('data-cursor-seq', '9');
+  const spill = () =>
+    cursor.evaluate((el) => el.querySelector('.hp-cursor-tag')!.getBoundingClientRect().right - el.closest('.hp-live-canvas')!.getBoundingClientRect().right);
+  await expect.poll(spill, { message: 'the label leaves the frame' }).toBeLessThanOrEqual(0.5);
+});

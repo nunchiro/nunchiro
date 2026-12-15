@@ -139,7 +139,9 @@ export function LiveView({
   const frame = reply ? validatedFrameUrl(reply) : null;
   const cursor = normalizedCursor(reply?.cursor);
   const fpsVal = reply && Number.isFinite(reply.fps) ? reply.fps.toFixed(1) : '0.0';
+  const flipX = Boolean(cursor && cursor.leftPct > 55);
   const windowTitle = reply?.window_title || '';
+  const target = windowTitle ? `${bundleId} · ${windowTitle}` : bundleId;
 
   return (
     <div className="hp-stage hp-live-stage" data-live-stage data-live-bundle={bundleId}>
@@ -175,11 +177,14 @@ export function LiveView({
               data-bot-cursor
               data-cursor-seq={cursor.seq}
               data-cursor-accent={cursor.accent}
+              data-flip-x={flipX ? '' : undefined}
+              data-flip-y={cursor.topPct > 80 ? '' : undefined}
               style={
                 {
                   left: `${cursor.leftPct}%`,
                   top: `${cursor.topPct}%`,
                   '--hp-cursor-accent': `var(${cursor.accent})`,
+                  '--hp-cursor-room': flipX ? cursor.leftPct : 100 - cursor.leftPct,
                 } as CSSProperties
               }
             >
@@ -202,9 +207,8 @@ export function LiveView({
       </div>
 
       <div className="hp-caption">
-        <span className="hp-caption-mono">
-          {bundleId}
-          {windowTitle ? ` · ${windowTitle}` : ''}
+        <span className="hp-caption-mono" title={target}>
+          {target}
         </span>
         <span className="hp-caption-mono">{frame ? frame.sha.slice(0, 12) : '—'}</span>
       </div>

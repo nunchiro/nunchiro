@@ -75,6 +75,7 @@
 .sc-what {
   margin: 6px 0 0;
   overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 .sc-fields {
   margin: 6px 0 0;
@@ -90,6 +91,7 @@
 .sc-fields dd {
   margin: 0;
   overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 .sc-bot {
   margin: 6px 0;
@@ -98,6 +100,7 @@
   color: var(--muted);
   font-style: italic;
   overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 /* Hold-to-Confirm: the fill runs for as long as the hold must last. */
 .b.hold {

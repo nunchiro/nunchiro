@@ -90,7 +90,7 @@
 
 .hp-pill[data-tone='bad'] {
   color: var(--bad-text);
-  background: color-mix(in srgb, var(--light-bad) 16%, transparent);
+  background: color-mix(in srgb, var(--light-bad) 12%, transparent);
 }
 
 .hp-kbd {
@@ -138,7 +138,9 @@
 }
 
 .hp-stop .hp-kbd {
-  background: color-mix(in srgb, var(--on-primary) 18%, transparent);
+  background: transparent;
+  outline: 1px solid color-mix(in srgb, var(--on-primary) 55%, transparent);
+  outline-offset: -1px;
   color: var(--on-primary);
 }
 
@@ -280,6 +282,15 @@
   white-space: nowrap;
 }
 
+.hp-caption-mono:first-child {
+  min-width: 0;
+}
+
+/* The frame fingerprint is the evidence: the window title gives way, never the fingerprint. */
+.hp-caption-mono:last-child {
+  flex: none;
+}
+
 .hp-empty {
   margin: 0;
   padding: var(--sp-12);
@@ -377,7 +388,8 @@
   margin: 0;
   font-size: var(--fs-meta);
   color: var(--muted);
-  word-break: break-word;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .hp-outline-row {
@@ -460,7 +472,7 @@
   gap: var(--sp-8);
   padding: var(--sp-4) var(--sp-8);
   border-bottom: 1px solid var(--line);
-  background: var(--tint-1);
+  background: transparent;
 }
 
 .hp-live-badge {
@@ -470,7 +482,7 @@
   min-height: var(--badge-h);
   padding: 0 var(--sp-8);
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--light-bad) 16%, transparent);
+  background: color-mix(in srgb, var(--light-bad) 10%, transparent);
   color: var(--bad-text);
   font-family: var(--font-mono);
   font-size: var(--fs-kbd);
@@ -506,6 +518,7 @@
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .hp-cursor {
@@ -520,13 +533,24 @@
   gap: var(--sp-4);
 }
 
+/* Near the right or bottom edge the arrow and label open back into the frame. */
+.hp-cursor[data-flip-x] { flex-direction: row-reverse; translate: -100% 0; }
+.hp-cursor[data-flip-x] .hp-cursor-svg { transform: scaleX(-1); }
+.hp-cursor[data-flip-x] .hp-cursor-pulse { left: auto; right: 0; margin-left: 0; margin-right: calc(var(--icon-size) / -2); }
+.hp-cursor[data-flip-y] { align-items: flex-end; translate: 0 -100%; }
+.hp-cursor[data-flip-x][data-flip-y] { translate: -100% -100%; }
+/* Flipped up, the arrow and the pulse move to the bottom too, or both point a cursor height above the target. */
+.hp-cursor[data-flip-y] .hp-cursor-svg { transform: scaleY(-1); }
+.hp-cursor[data-flip-x][data-flip-y] .hp-cursor-svg { transform: scale(-1); }
+.hp-cursor[data-flip-y] .hp-cursor-pulse { top: auto; bottom: 0; margin-top: 0; margin-bottom: calc(var(--icon-size) / -2); }
+
 .hp-cursor-svg {
   display: block;
   flex: none;
 }
 
 .hp-cursor-arrow {
-  fill: var(--hp-cursor-accent);
+  fill: color-mix(in srgb, var(--hp-cursor-accent) 75%, var(--text));
   stroke: var(--on-primary);
 }
 
@@ -549,13 +573,14 @@
   min-height: var(--badge-h);
   padding: 0 var(--sp-6);
   border-radius: var(--r-pill);
-  background: var(--hp-cursor-accent);
+  background: color-mix(in srgb, var(--hp-cursor-accent) 75%, var(--text));
   color: var(--on-primary);
   font-family: var(--font-mono);
   font-size: var(--fs-kbd);
   font-weight: 600;
   white-space: nowrap;
-  max-width: 14rem;
+  /* The room on the side the label opens to (percent of the frame), less the arrow and the gap. */
+  max-width: min(14rem, calc(var(--hp-cursor-room) * 1cqw - var(--sp-20) - var(--sp-2)));
   overflow: hidden;
   text-overflow: ellipsis;
   box-shadow: var(--shadow-card);

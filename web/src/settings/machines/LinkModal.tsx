@@ -1,7 +1,7 @@
 // The `Link <A> to <B>` modal: one component for a new and an existing link. Two fields
 // (`Machine`, a 5-level `Access`), a read-only check block that previews the found folders before the click (owner
 // decision 3: consent is visible when it is given), and one clean click on `Link` or `Save`. No hold button.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CoreClient, FolderProbeResult, HealthSnapshot, LinkAccess, LinkView } from '../../api';
 import { rawError, ErrorLine } from '../../errors';
 import { accessLabel, type FleetMachine } from '../../machines/fleet';
@@ -18,6 +18,7 @@ const HELP: Record<LinkAccess, Parameters<T>[0]> = {
   auto: 'machineUi.help.auto',
   'full-access': 'machineUi.help.full-access',
 };
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 type Check = { health?: HealthSnapshot; found: Record<string, string[]>; error?: string } | null;
 
 export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, onDone, onClose, onOther, openApprovals }: {
@@ -112,10 +113,21 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
       setBusy(false);
     }
   };
+  // aria-modal does not stop Tab from reaching the page behind: wrap at both ends, as chrome/Overlay.tsx does. A Tab that
+  // an inner control already took (defaultPrevented) is left alone.
+  const trap = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
+    const p = root.current!;
+    const all = [...p.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.tabIndex >= 0 && x.checkVisibility());
+    if (!all.length) return e.preventDefault();
+    const at = document.activeElement ?? document.body;
+    const side = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    if (!p.contains(at) || !all.some((x) => x !== at && at.compareDocumentPosition(x) & side)) (e.preventDefault(), all[e.shiftKey ? all.length - 1 : 0].focus());
+  };
   const lowering = edit && access === 'read-only' && orig !== 'read-only' && edit.machine.active > 0;
   return (
     <div className="rmscrim">
-      <div ref={root} className="mach-modal" role="dialog" aria-modal="true" aria-label={t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })} onKeyDown={(e) => e.key === 'Escape' && !e.nativeEvent.isComposing && (e.preventDefault(), onClose())}>
+      <div ref={root} className="mach-modal" role="dialog" aria-modal="true" aria-label={t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })} onKeyDown={(e) => (trap(e), e.key === 'Escape' && !e.nativeEvent.isComposing && (e.preventDefault(), onClose()))}>
         <h2>{t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })}</h2>
         {remote && <p className="mach-note">{t('machineUi.remoteLink', { machine: edit!.link!.from })}</p>}
         <div className="mach-frow">

@@ -96,6 +96,7 @@
 .insp-line:disabled {
   cursor: default;
   color: var(--muted);
+  opacity: 1; /* the branch and PR state are information: the global button:disabled fade would leave them under 4.5:1 */
 }
 .insp-acc .oi,
 .insp-line .oi {
@@ -317,7 +318,8 @@
   width: var(--switch-w);
   height: var(--switch-h);
   border-radius: var(--r-pill);
-  background: var(--tint-2);
+  background: var(--tint-3);
+  box-shadow: var(--ring-faint);
 }
 .insp-switch::after {
   content: '';
@@ -331,11 +333,13 @@
   box-shadow: var(--shadow-knob);
 }
 .insp-switch[aria-checked='true']::before {
-  background: var(--light-run);
+  background: var(--text);
+  box-shadow: none;
 }
 .insp-switch[aria-checked='true']::after {
   left: auto;
   right: var(--sp-2);
+  background: var(--panel); /* the light knob would vanish on the ink track in dark mode */
 }
 .insp-restart {
   padding: var(--sp-4);

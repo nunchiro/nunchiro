@@ -170,8 +170,13 @@
   margin-left: auto;
   flex: none;
 }
-.hbars[data-dim] {
+/* Only the bar glyphs dim: the 11px counts are text and stay at full strength, in --muted, to keep 4.5:1. */
+.hbars[data-dim] .hb > i {
   opacity: 0.4;
+}
+.hbars[data-dim] .hbn {
+  color: var(--muted);
+  opacity: 1;
 }
 .hb {
   display: inline-flex;
@@ -366,6 +371,7 @@
 }
 .hpop-more {
   margin-left: auto;
+  min-height: var(--hit);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -645,7 +651,7 @@
 }
 .loc-row {
   display: grid;
-  grid-template-columns: var(--sp-12) auto minmax(0, 1fr) auto;
+  grid-template-columns: var(--sp-12) fit-content(50%) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-6);
   padding: var(--sp-3) var(--sp-4);
@@ -664,6 +670,9 @@
   color: var(--you-text);
 }
 .loc-mname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
   font-weight: 500;
@@ -711,11 +720,14 @@
   align-items: flex-start;
   white-space: normal;
 }
-.loc-target:disabled {
+/* aria-disabled, not disabled: the row stays in the Tab order so its reason can be reached, and it keeps full opacity
+   (the global button:disabled fade took the reason below 4.5:1). */
+.loc-target[aria-disabled='true'] {
   color: var(--muted);
   cursor: default;
+  opacity: 1;
 }
-.loc-target:disabled:hover {
+.loc-target[aria-disabled='true']:hover {
   background: transparent;
 }
 .loc-tmain {

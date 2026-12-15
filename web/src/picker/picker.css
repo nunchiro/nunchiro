@@ -115,7 +115,9 @@
   cursor: default;
 }
 .pk-chip:focus-visible,
-.pk-menu [role='menuitemradio']:focus-visible {
+.pk-menu [role='menuitemradio']:focus-visible,
+.pk-menu [role='menuitem']:focus-visible,
+.pk-menu [role='menuitemcheckbox']:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -156,6 +158,12 @@
 .pk-menu [role='menuitemcheckbox']:hover,
 .pk-menu [role='menuitemcheckbox']:focus {
   background: var(--select-bg);
+}
+/* The ring is for the keyboard only. A bare `:focus { outline: none }` has the specificity of the :focus-visible ring and sits
+   later, so it hid the ring on every menu row (and the focused row has the checked row's fill, so the ring is its only cue). */
+.pk-menu [role='menuitemradio']:focus:not(:focus-visible),
+.pk-menu [role='menuitem']:focus:not(:focus-visible),
+.pk-menu [role='menuitemcheckbox']:focus:not(:focus-visible) {
   outline: none;
 }
 .pk-menu [role='menuitemradio'][aria-checked='true'] {

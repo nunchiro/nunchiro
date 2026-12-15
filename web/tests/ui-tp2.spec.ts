@@ -170,10 +170,14 @@ test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has
   await expect(b.locator('.hb[data-tone="work"]')).toHaveText('3');
   await expect(b.locator('.hb[data-tone="need"]')).toHaveText(''); // 1: the bare bar
   await expect(b.locator('.hb[data-tone="fail"]')).toHaveText('');
-  // Expanded: the bars dim to 40%; folded: full, with the orange wash.
-  await expect(b).toHaveCSS('opacity', '0.4');
+  // Expanded: the bar glyphs dim to 40% while the counts (text) stay at full strength in --muted; folded: full, with the orange wash.
+  const glyph = b.locator('.hb[data-tone="work"] > i');
+  const count = b.locator('.hb[data-tone="work"] .hbn');
+  await expect(glyph).toHaveCSS('opacity', '0.4');
+  await expect(count).toHaveCSS('opacity', '1');
+  await expect(count).toHaveCSS('color', await app.evaluate(() => { const e = document.createElement('i'); e.style.color = 'var(--muted)'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; }));
   await head(app, 'nunchiro').locator('.chev').click();
-  await expect(b).toHaveCSS('opacity', '1');
+  await expect(glyph).toHaveCSS('opacity', '1');
   await expect(head(app, 'nunchiro')).toHaveAttribute('data-wash', 'need');
   // One waiting item: the bar jumps to it; a hidden child opens its thread and its Lead row is the selected one.
   await b.locator('.hb[data-tone="need"]').click();

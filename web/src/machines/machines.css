@@ -310,7 +310,7 @@
 .mach-seg button:disabled { color: var(--muted); cursor: default; }
 .mach-labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
 .mach-lab { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-12); }
-.mach-lab button { border: 0; padding: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mach-lab button { min-width: var(--hit); min-height: var(--hit); border: 0; padding: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 .mach-coll { display: flex; align-items: center; gap: var(--sp-6); width: 100%; margin: var(--sp-12) 0 0; padding: var(--sp-4) 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .mach-coll em { font-style: normal; font-weight: 400; color: var(--muted); }
 .mach-cbody { padding: var(--sp-4) 0 0 var(--sp-16); }

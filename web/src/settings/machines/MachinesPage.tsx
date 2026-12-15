@@ -42,6 +42,8 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
   const connValues = useRef<Record<string, { since: number | undefined; host: string; user: string; port: string }>>({});
   const [oldValues, setOldValues] = useState<Record<string, number | undefined>>({});
   const addButton = useRef<HTMLButtonElement>(null);
+  // The control that opened the Link dialog (the Add button, an arrow, a chip or a row): focus goes back to it on close and on save.
+  const opener = useRef<HTMLElement | null>(null);
   // Ticket 1068: the card's alias offer opens the form on that alias; its Edit opens the form on the user field.
   const [prefill, setPrefill] = useState('');
   const [focusUser, setFocusUser] = useState(false);
@@ -64,11 +66,12 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
   // `quiet`: the timed re-read; it never clears or sets the error line the user may be reading.
   const loadAll = (quiet = false) => {
     if (!quiet) setError('');
-    void core.request({ op: 'machine_details' }).then((raw) => {
+    const details = core.request({ op: 'machine_details' }).then((raw) => {
       if (!alive.current) return;
       setRows((raw as { machines: Machine[] }).machines);
     }, (e: Error) => alive.current && !quiet && fail(e));
-    void readFleet().catch((e: Error) => alive.current && !quiet && fail(e));
+    const fleetRead = readFleet().catch((e: Error) => alive.current && !quiet && fail(e));
+    return Promise.all([details, fleetRead]);
   };
   useEffect(() => {
     alive.current = true;
@@ -144,7 +147,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     set: (m, patch: PolicyPatch) => policy('set', { target: metaTarget(m), ...patch }),
     rename,
     when: (m, action) => policy('when', { target: metaTarget(m), action }),
-    editLink: (m, link) => setLinking({ edit: { machine: m, link } }),
+    editLink: (m, link, from) => openLink({ edit: { machine: m, link } }, from),
     openProjects: () => reveal?.('projects', '#h-projects'),
     startLocal: () => { flushSync(() => closeSettings?.()); askNew(); },
   };
@@ -172,7 +175,16 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
   const opened = list.find((m) => m.id === open) ?? null;
   const row = opened && !opened.local ? rows?.find((r) => r.machine === opened.alias) : undefined;
   const toggleOpen = (id: string) => setOpen((o) => (o === id ? null : id));
-  const linkNew = () => { setEditing(null); setAdding(false); setLinking({}); };
+  // `from` is the clicked control: WebKit does not focus a button on click, so activeElement may be an older control (the search box).
+  const openLink = (next: NonNullable<typeof linking>, from?: HTMLElement) => { opener.current = from ?? (document.activeElement as HTMLElement | null); setLinking(next); };
+  // A click may leave focus on the body (WebKit does not focus a button on click) or the opener may be gone: then the Add button.
+  const closeLink = () => {
+    const back = opener.current;
+    opener.current = null;
+    setLinking(null);
+    (back && back !== document.body && back.isConnected ? back : addButton.current)?.focus();
+  };
+  const linkNew = () => { setEditing(null); setAdding(false); openLink({}); };
   // Esc closes the open detail panel from the machine or from inside the panel, and gives focus back to the machine
   // (the old row did the same); a dialog or a field that used Esc first has already prevented it.
   const escClose = (e: ReactKeyboardEvent) => {
@@ -220,7 +232,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
             query={query}
             open={open}
             onOpen={toggleOpen}
-            onEdit={(m) => setLinking({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } })}
+            onEdit={(m, from) => openLink({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } }, from)}
             onQuickLink={linkNew}
           />
         : <MachineList t={t} list={list} big={big} query={query} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}
@@ -229,10 +241,16 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     {opened && <MachineDetail key={opened.id} t={t} m={opened} list={list} links={links} busy={busy} acts={detailActs} projects={projects} row={row} rowActs={acts} connectionOpen={!!(opened.alias && setFailed[opened.alias])}
       renderConnection={(hideError) => row && <MachineRow m={row} t={t} busy={busy} isOpen toggle={() => {}} bare hideError={hideError} old={row.channel?.state === 'up' && oldValues[row.machine] === row.channel?.since_ms} offer={offerFor(row)} setFailed={setFailed[row.machine] && { retry: () => void retrySet(row.machine, setFailed[row.machine]!) }} acts={acts} />} />}
     {linking && <LinkModal core={core} t={t} list={list} aliases={aliases} projects={projects} allowFull={allowFull} edit={linking.edit}
-      onClose={() => { setLinking(null); addButton.current?.focus(); }}
+      onClose={closeLink}
       onOther={() => { setLinking(null); setPrefill(''); setFocusUser(false); setAdding(true); }}
       openApprovals={() => { setLinking(null); reveal?.('approvals', '#h-approvals'); }}
-      onDone={(text) => { setLinking(null); toast?.(text); loadAll(true); notifyScope(); }} />}
+      onDone={(text) => {
+        closeLink();
+        toast?.(text);
+        // An unlink removes the chip or row that held focus when the re-read lands: focus would drop to the body, so it goes to Add.
+        void loadAll(true).then(() => { if (alive.current && (!document.activeElement || document.activeElement === document.body)) addButton.current?.focus(); });
+        notifyScope();
+      }} />}
     {(adding || editing) && <PairMachine key={`${editing ?? ''}|${prefill}|${focusUser}`} core={core} t={t} aliases={aliases} projects={projects} prefill={prefill} focusUser={focusUser} edit={rows?.find((m) => m.machine === editing)} onAdded={async (alias, host, d, failed) => {
       if (!editing) { setAdding(false); toast?.(t('machines.added', { alias })); if (failed) setSetFailed((f) => ({ ...f, [alias]: failed })); await load(alias); await status(alias, false); void readFleet(); setOpen(alias); notifyScope(); return; }
       // The channel reads the saved values when it next connects: a live one is left alone (its sessions stay), any other retries now.

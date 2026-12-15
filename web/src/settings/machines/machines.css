@@ -143,7 +143,7 @@
 }
 
 .machines-page .scard > .sempty-card {
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid var(--line);
 }
 
 .machines-page .scard + .machine-add {

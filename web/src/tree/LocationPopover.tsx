@@ -96,7 +96,6 @@ function StartPickerRows({ project, ordered, pinnedAlias, onPick, t }: { project
             type="button"
             className="tvitem loc-target"
             data-start-target={m.local ? 'this-mac' : m.id}
-            disabled={!!reason}
             aria-disabled={reason ? 'true' : undefined}
             onClick={() => !reason && onPick(m.local ? undefined : m.alias ?? undefined)}
           >
@@ -214,7 +213,7 @@ function LocationDialog({ anchor, onClose, project, name, branch, seats, worktre
                   <span className={`loc-glyph${m.local ? ' star' : ''}`} aria-hidden>
                     {m.local ? '★' : <StateDot state={dotOf(m)} />}
                   </span>
-                  <span className="loc-mname">
+                  <span className="loc-mname" title={m.name}>
                     {m.name}
                     {m.local && <span className="loc-dim"> {t('treeView.loc.homeTag')}</span>}
                   </span>
@@ -231,7 +230,7 @@ function LocationDialog({ anchor, onClose, project, name, branch, seats, worktre
                     <span className="loc-glyph" aria-hidden>
                       <StateDot state={dotOf(m)} />
                     </span>
-                    <span className="loc-mname">{m.name}</span>
+                    <span className="loc-mname" title={m.name}>{m.name}</span>
                     <span className="loc-path" />
                     <span className="loc-st warn">{t('treeView.loc.noFolder')}</span>
                   </div>

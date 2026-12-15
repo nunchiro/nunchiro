@@ -262,6 +262,16 @@ test('location_popover_has_no_edit_control_and_supports_single_and_multi_machine
   const roTarget = pop.locator('[data-start-target="viewer"]');
   await expect(roTarget).toBeDisabled();
   await expect(roTarget).toContainText('Read only link. Change it in Settings > Machines.');
+  // The row stays in the Tab order so a keyboard or VoiceOver user reaches its reason; a click on it starts nothing; and the
+  // reason keeps full strength (a native `disabled` took it out of the Tab order and dimmed it to 0.45).
+  expect(await roTarget.evaluate((el) => (el as HTMLButtonElement).disabled)).toBe(false);
+  await expect(roTarget).toHaveAttribute('aria-disabled', 'true');
+  await expect(roTarget).toHaveCSS('opacity', '1');
+  await expect(roTarget.locator('.loc-tsub')).toHaveCSS('opacity', '1');
+  await roTarget.focus();
+  await expect(roTarget).toBeFocused();
+  await roTarget.click({ force: true });
+  await expect(pop).toBeVisible();
 
   // Popover stays clamped inside viewport bounds.
   const box = (await pop.boundingBox())!;
@@ -275,4 +285,31 @@ test('location_popover_has_no_edit_control_and_supports_single_and_multi_machine
   await pop.getByRole('button', { name: 'Manage folders (Settings > Projects)' }).click();
   await expect(pop).toHaveCount(0);
   await expect(app.locator('.settings')).toBeVisible();
+});
+
+test('location_popover_truncates_a_long_machine_name_and_keeps_the_path_column', async ({ app, core }) => {
+  openQuiet(core);
+  const p = core.project('loc-long');
+  core.shell(p, 'main-run');
+  const long = `studio-${'very-long-machine-name-'.repeat(3)}end`.slice(0, 80);
+  const set = await setupHarness(app, { machines: [{ machine: long, access: 'full-access', online: true, projects: { [p]: '/remote/loc-long' } }], runsOn: 'any' });
+  await openWindow(app, {}, core);
+  set({ 'main-run': { st: 'work', kind: 'claude', age: 2 } });
+  await app.evaluate(() => window.dispatchEvent(new Event('nunchiro:machines-changed')));
+  await expect(app.locator('.mfilter')).toBeVisible();
+
+  const h = head(app, 'loc-long');
+  await h.hover({ position: { x: 30, y: 8 } });
+  await h.locator('[data-loc-trigger]').click();
+  const pop = app.locator(`[data-loc-popover="${p}"]`);
+  await expect(pop).toBeVisible();
+
+  // An 80 character name is cut with an ellipsis (its full text in the tooltip); the popover never scrolls sideways and the
+  // path column keeps a real width.
+  const row = pop.locator(`.loc-row[data-loc]`).filter({ hasText: long.slice(0, 20) });
+  const name = row.locator('.loc-mname');
+  await expect(name).toHaveAttribute('title', long);
+  expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await pop.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect((await row.locator('.loc-path').boundingBox())!.width).toBeGreaterThan(40);
 });

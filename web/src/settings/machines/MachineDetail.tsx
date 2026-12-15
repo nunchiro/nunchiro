@@ -19,7 +19,7 @@ export type DetailActs = {
   set: (m: FleetMachine, patch: PolicyPatch) => Promise<boolean>;
   rename?: (m: FleetMachine, displayName: string | null) => Promise<{ ok: boolean; error?: string }>;
   when: (m: FleetMachine, action: ReturnType<typeof ruleAction>) => Promise<boolean>;
-  editLink: (m: FleetMachine, link?: LinkView) => void;
+  editLink: (m: FleetMachine, link?: LinkView, from?: HTMLElement) => void;
   openProjects: () => void;
   startLocal: () => void;
 };
@@ -410,7 +410,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
           <ul className="mach-links">
             {mine.map((l) => (
               <li key={`${l.from}>${l.to}`}>
-                <button type="button" className="mach-link" onClick={() => acts.editLink(list.find((x) => x.alias === l.to) ?? m, l)}>
+                <button type="button" className="mach-link" onClick={(e) => acts.editLink(list.find((x) => x.alias === l.to) ?? m, l, e.currentTarget)}>
                   {l.editable === false ? l.from : t('machinesAccess.thisMac')} → {l.to} · {accessLabel(t, l.access)}
                   {l.editable === false && ` · ${t('machineUi.setOn', { machine: l.from })}`}
                 </button>

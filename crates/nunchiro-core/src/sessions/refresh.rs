@@ -162,7 +162,7 @@ impl Sessions {
                     &self.settings,
                     &self.home,
                     &mut self.queue,
-                    &self.acp_loading,
+                    &self.close_hold.acp_loading,
                     &mut acp_settled,
                     cap,
                     acp_allow_full,
@@ -276,14 +276,14 @@ impl Sessions {
         let mut turned = vec![];
         for (id, entry) in &self.entries {
             let seq = self.queue.attention(id).completion_seq;
-            let seen_seq = self.breaker_turn_seen.get(id).copied().unwrap_or(0);
+            let seen_seq = self.breaker.turn_seen.get(id).copied().unwrap_or(0);
             if seq > seen_seq {
-                self.breaker_turn_seen.insert(id.clone(), seq);
+                self.breaker.turn_seen.insert(id.clone(), seq);
                 turned.push(id.clone());
             }
             let failed = entry.meta.state == SessionState::Failed
                 || (entry.agent_ended && entry.meta.problem.is_some());
-            if failed && seq == 0 && !self.breaker_crash_seen.contains(id) {
+            if failed && seq == 0 && !self.breaker.crash_seen.contains(id) {
                 crashed.push(id.clone());
             }
         }
@@ -304,7 +304,7 @@ impl Sessions {
                         .and_then(|e| e.meta.started_at)
                         .is_some_and(|at| now.saturating_sub(at) >= 60_000);
                 if matched || stale_unseated {
-                    self.breaker_crash_seen.insert(id.clone());
+                    self.breaker.crash_seen.insert(id.clone());
                 }
                 if let Some(task) = opened {
                     self.raise_breaker_card(&ledger, &task, &id);
@@ -471,7 +471,7 @@ impl Sessions {
     pub(super) fn settle_acp_loads(&mut self, settled: Vec<(String, bool)>) -> bool {
         let mut changed = false;
         for (id, loaded) in settled {
-            if let Some(prior) = self.acp_loading.remove(&id)
+            if let Some(prior) = self.close_hold.acp_loading.remove(&id)
                 && loaded
             {
                 // R2-MF-3: the loaded run takes the seats of the runs it continues, as a PTY resume does at its spawn

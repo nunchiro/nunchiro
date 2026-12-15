@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod approval;
+pub mod board;
 pub mod browser;
 pub mod chat;
 pub mod envelope;
@@ -14,13 +15,20 @@ pub mod hands;
 pub mod page;
 pub mod permission;
 pub mod refusal;
+pub mod schedule;
 pub mod session;
 pub mod settings;
 pub mod step;
 pub mod token;
+pub mod tree;
+pub mod widget;
 pub mod worktree;
 
 pub use approval::{APPROVAL_ALL_OPS, Answer, ApprovalReq, Level as ApprovalLevel};
+pub use board::{
+    Attachment as BoardAttachment, BOARD_ALL_OPS, BoardReq, Column as BoardColumn,
+    Receipt as BoardReceipt, Source as BoardSource, State as BoardState,
+};
 pub use browser::{BROWSER_ALL_OPS, BrowserReq, Verb};
 pub use chat::{CHAT_ALL_OPS, ChatReq, DiffScope};
 pub use envelope::{
@@ -40,6 +48,7 @@ pub use refusal::{
     CoreRefusalCode, RefusalCode, WireRefusalCode, WsRefusal, is_unknown_variant_error,
     is_unknown_variant_of, is_unsupported_version_error, ws_refusal_frame, ws_reply_frame,
 };
+pub use schedule::{Level as TeamLevel, Run as ScheduleRun, SCHEDULE_ALL_OPS, ScheduleReq};
 pub use session::{
     Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, HANDS_ARG, KEEP_OPEN_ARG, ModeState,
     ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG, SessionLimit, StartSession,
@@ -49,4 +58,6 @@ pub use settings::{
 };
 pub use step::{Field, HandoffReason, STEP_ALL_OPS, StepReq};
 pub use token::{Scope as TokenScope, TOKEN_ALL_OPS, TokenReq};
+pub use tree::{TREE_ALL_OPS, TreeEdit, TreeReq};
+pub use widget::{Target as WidgetTarget, WIDGET_ALL_OPS, WidgetReq};
 pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};

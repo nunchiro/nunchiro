@@ -40,6 +40,10 @@ fn populate_request_schema(generator: &mut schemars::SchemaGenerator) {
     collect_one_of(ApprovalReq::json_schema(generator), &mut by_op);
     collect_one_of(SessionReq::json_schema(generator), &mut by_op);
     collect_one_of(ChatReq::json_schema(generator), &mut by_op);
+    collect_one_of(BoardReq::json_schema(generator), &mut by_op);
+    collect_one_of(TreeReq::json_schema(generator), &mut by_op);
+    collect_one_of(ScheduleReq::json_schema(generator), &mut by_op);
+    collect_one_of(WidgetReq::json_schema(generator), &mut by_op);
     collect_one_of(Request::json_schema(generator), &mut by_op);
     let ordered: Vec<Value> = ALL_OPS
         .iter()
@@ -311,6 +315,10 @@ mod tests {
             + APPROVAL_ALL_OPS.len()
             + SESSION_ALL_OPS.len()
             + CHAT_ALL_OPS.len()
+            + BOARD_ALL_OPS.len()
+            + TREE_ALL_OPS.len()
+            + SCHEDULE_ALL_OPS.len()
+            + WIDGET_ALL_OPS.len()
             + legacy_codec::LEGACY_ALL_OPS.len();
         assert_eq!(sub_total, ALL_OPS.len());
         let expected: Vec<String> = ALL_OPS.iter().map(|s| (*s).to_string()).collect();

@@ -27,7 +27,7 @@ impl Home {
         text
     }
     fn snapshot(&self) -> board::Snapshot {
-        match board::handle(&self.0, &[], Request::BoardSnapshot).unwrap() {
+        match board::handle(&self.0, &[], Request::Board(BoardReq::BoardSnapshot)).unwrap() {
             Reply::BoardSnapshot { board } => board,
             other => panic!("unexpected reply: {other:?}"),
         }
@@ -36,10 +36,10 @@ impl Home {
         board::handle(
             &self.0,
             &[],
-            Request::BoardColumnsPut {
+            Request::Board(BoardReq::BoardColumnsPut {
                 revision: revision.into(),
                 columns,
-            },
+            }),
         )
         .map(|reply| match reply {
             Reply::BoardSnapshot { board } => board,
@@ -304,13 +304,13 @@ fn board_add_card_lands_in_todo_after_migration() {
     let reply = board::handle(
         &home.0,
         &[],
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "new".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
+        }),
     )
     .unwrap();
     let Reply::BoardSnapshot { board } = reply else {

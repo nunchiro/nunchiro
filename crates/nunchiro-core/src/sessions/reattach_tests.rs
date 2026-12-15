@@ -692,8 +692,14 @@ fn refused_close_leaves_closed_views_untouched() {
     assert!(core.entries[&id].stale.is_some());
     core.entries.get_mut(&id).unwrap().saved =
         Some(crate::pty::Saved::new(b"kept".to_vec())).into();
-    core.closed_views.push_back(other.into());
-    let views = |core: &Sessions| core.closed_views.iter().cloned().collect::<Vec<_>>();
+    core.close_hold.closed_views.push_back(other.into());
+    let views = |core: &Sessions| {
+        core.close_hold
+            .closed_views
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     let saved = |core: &Sessions| {
         core.entries[&id]
             .saved

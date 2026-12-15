@@ -61,7 +61,7 @@ impl Sessions {
             // An answer that goes into a running turn (`steers`): a working Codex redraws about 30 times a second, so
             // its output is never quiet. The input box showing the paste on an earlier pass and on this one stands in
             // for quiet: a frame cut in two by a read is whole by the next pass.
-            let steer = self.steers.contains(&enter.send);
+            let steer = self.send_meta.steers.contains(&enter.send);
             // A wholly faint box row is the agent's suggestion, never the paste drawn: a suggestion whose words start the
             // paste would read as showing it, and Enter would accept the suggestion. `holding` needs `shows`.
             let faint = entry.observer.screen.composer_faint();
@@ -217,20 +217,21 @@ impl Sessions {
         automatic: bool,
     ) -> Result<(), String> {
         self.enter_dropped(id, send_id, reason);
-        let again = automatic && self.retried.insert(send_id.into());
+        let again = automatic && self.send_meta.retried.insert(send_id.into());
         let delivery = &mut self.entry(id)?.delivery;
         delivery.left_typed = true;
         if !automatic {
             // A user message is never left failed out of sight with its words typed in the box:
             // it waits in the queue with exponential backoff (`RETRY_FIRST`..=`RETRY_MAX`) after the first retry.
             delivery.set_dropped_copy(send_id.into());
-            let n = self.drops.entry(send_id.into()).or_insert(0);
+            let n = self.send_meta.drops.entry(send_id.into()).or_insert(0);
             *n = n.saturating_add(1);
             if *n > 1 {
                 let wait = RETRY_FIRST
                     .saturating_mul(1 << (*n - 2).min(8))
                     .min(RETRY_MAX);
-                self.retry_at
+                self.send_meta
+                    .retry_at
                     .insert(send_id.into(), std::time::Instant::now() + wait);
             }
         }
@@ -341,9 +342,9 @@ impl Sessions {
                 self.entries.get_mut(&id).unwrap().delivery.hand_sent = None;
             }
             if queued && started {
-                self.drops.remove(&hand.send_id);
+                self.send_meta.drops.remove(&hand.send_id);
                 // His own Enter sent it, so it needed a person (counted already if the core had given up on it).
-                if !self.spent.contains(&hand.send_id) {
+                if !self.send_meta.spent.contains(&hand.send_id) {
                     crate::record::count(&self.home, false, false, true);
                 }
                 self.finish_send(&id, &hand.send_id, "delivered")?;
@@ -649,8 +650,8 @@ impl Sessions {
     /// Cheap idle check: whether any delivery, submit, homing, contract, or canary state needs a pass
     /// (scans only session headers and per-entry delivery state).
     pub(super) fn has_delivery_work(&self) -> bool {
-        !self.homing.is_empty()
-            || !self.home_ask.is_empty()
+        !self.home_drafts.homing.is_empty()
+            || !self.home_drafts.home_ask.is_empty()
             || has_contracts(&self.home)
             || crate::agent_canary::has_active_watches(&self.home)
             || self
@@ -692,7 +693,7 @@ impl Sessions {
     /// Drops tracking entries for sends no longer queued and expired per-entry timers.
     fn prune_delivery_maps(&mut self) {
         let entries = &self.entries;
-        self.deny_notes.retain(|send| {
+        self.send_meta.deny_notes.retain(|send| {
             entries.values().any(|e| {
                 e.meta
                     .send_queue
@@ -705,19 +706,11 @@ impl Sessions {
                 .values()
                 .any(|e| e.meta.send_queue.iter().any(|s| &s.id == send))
         };
-        self.steers.retain(waits);
         self.wake_rows.retain(waits);
         self.core_rows.retain(waits);
         self.memory_rows.retain(waits);
         self.joined_rows.retain(|send, _| waits(send));
-        self.retried.retain(waits);
-        self.drops.retain(|send, _| waits(send));
-        self.retry_at.retain(|send, _| waits(send));
-        self.spent.retain(waits);
-        self.clean_wait.retain(|send, _| waits(send));
-        self.now_rows.retain(waits);
-        self.later_rows.retain(|send, _| waits(send));
-        self.attached.retain(waits);
+        self.send_meta.retain_waiting(waits);
         let now = std::time::Instant::now();
         for entry in self.entries.values_mut() {
             entry.delivery.prune(&entry.meta, now);
@@ -725,24 +718,11 @@ impl Sessions {
     }
     /// Idle cleanup when all send queues are empty: clears any leftover send-keyed maps.
     fn prune_if_stale(&mut self) {
-        for set in [
-            &mut self.deny_notes,
-            &mut self.steers,
-            &mut self.wake_rows,
-            &mut self.core_rows,
-            &mut self.memory_rows,
-            &mut self.retried,
-            &mut self.spent,
-            &mut self.now_rows,
-            &mut self.attached,
-        ] {
-            set.clear();
-        }
+        self.send_meta.clear_idle();
+        self.wake_rows.clear();
+        self.core_rows.clear();
+        self.memory_rows.clear();
         self.joined_rows.clear();
-        self.drops.clear();
-        self.retry_at.clear();
-        self.clean_wait.clear();
-        self.later_rows.clear();
         for entry in self.entries.values_mut() {
             entry.delivery.clear_dropped_copy();
         }
@@ -801,39 +781,36 @@ impl Sessions {
                 let refused = self.send_refused(&id, send);
                 // V2-8e: a deny instruction is never typed while any prompt shows (the denied one may not have redrawn
                 // yet, and an answered prompt is not filed again): typed there, its Enter would pick an option.
-                let note = self.deny_notes.contains(&send.id);
-                let steer = self.steers.contains(&send.id);
+                let note = self.send_meta.deny_notes.contains(&send.id);
+                let steer = self.send_meta.steers.contains(&send.id);
                 // Another session's line waits while the box holds words or keys typed by hand: written, it would be
                 // refused (`delivery::EDITED`) and lost. After a Stop the next submit clears the box itself.
                 // Ticket 1094 r3: so does the user's own row once its Enter was dropped: pasted again behind his hand-typed
                 // words (the box is not cleared then), it went in glued to its own earlier copy.
                 // r4: an empty box holds none of his words (a raw key such as a dialog's digit also marks it edited).
                 let edited = (send.sender != "user"
-                    || self.drops.contains_key(&send.id) && !self.box_empty(&id))
+                    || self.send_meta.drops.contains_key(&send.id) && !self.box_empty(&id))
                     && send.submit
                     && self.box_edited(&id)
                     && !self.entries[&id].observer.clear_box;
                 // A user row dropped again waits out its own retry time; newer messages go meanwhile.
                 // If the owner's own Enter may have sent it, wait for turn-start proof (`settle_hand_sent`).
-                let later = self
-                    .retry_at
-                    .get(&send.id)
-                    .is_some_and(|t| std::time::Instant::now() < *t)
+                let later = self.send_meta.waiting_retry(&send.id)
                     || self.entries[&id]
                         .delivery
                         .hand_sent
                         .as_ref()
                         .is_some_and(|h| h.send_id == send.id);
                 // Drops so far of a row whose Enter was dropped, and its words (guarded below).
-                let again = (self.drops.get(&send.id).copied())
-                    .or_else(|| self.retried.contains(&send.id).then_some(1))
+                let again = (self.send_meta.drops.get(&send.id).copied())
+                    .or_else(|| self.send_meta.retried.contains(&send.id).then_some(1))
                     .map(|n| (n, send.content.clone()));
                 // Hold any later submit while the box may still hold a dropped copy: pasting into an
                 // unread box would skip Ctrl+U and glue new words onto that copy. A stopped row stays
                 // stopped even if a later send cleared the copy tracking.
                 let entry_delivery = &self.entries[&id].delivery;
                 let guard = (again.is_some()
-                    || self.spent.contains(&send.id)
+                    || self.send_meta.spent.contains(&send.id)
                     || send.submit
                         && (entry_delivery.left_typed || entry_delivery.has_dropped_copy()))
                 .then(|| (send.id.clone(), send.sender != "user"));
@@ -895,29 +872,27 @@ impl Sessions {
                     let mut give_up = n > REPASTES;
                     if !give_up && !clean {
                         // The wait counts while the row keeps reaching this guard; a pause (a turn, a dialog) starts it again.
-                        let now = std::time::Instant::now();
-                        let wait = self.clean_wait.entry(send_id.clone()).or_insert((now, now));
-                        *wait = if now.duration_since(wait.1) > CLEAN_GAP {
-                            (now, now)
-                        } else {
-                            (wait.0, now)
-                        };
-                        give_up = now.duration_since(wait.0) >= CLEAN_WAIT;
+                        give_up = self.send_meta.record_clean_wait(
+                            &send_id,
+                            std::time::Instant::now(),
+                            CLEAN_GAP,
+                            CLEAN_WAIT,
+                        );
                     }
                     // The delivery record: the core gives up on it, so it needs a person, once.
-                    if give_up && self.spent.insert(send_id.clone()) {
+                    if give_up && self.send_meta.spent.insert(send_id.clone()) {
                         self.gave_up(&id, &send_id);
                     }
-                    if self.spent.contains(&send_id) && automatic {
+                    if self.send_meta.spent.contains(&send_id) && automatic {
                         send::mark_send(self, &id, &send_id, "failed")?;
                         canceled = true;
                         continue; // no `at += 1`: the row left the queue
                     }
-                    if self.spent.contains(&send_id) || !clean {
+                    if self.send_meta.spent.contains(&send_id) || !clean {
                         at += 1;
                         continue;
                     }
-                    self.clean_wait.remove(&send_id);
+                    self.send_meta.clean_wait.remove(&send_id);
                 }
                 let mut row = self.entries[&id].meta.send_queue[at].clone();
                 // Ticket 1056: queued wake lines go out together as one message, one line per worker; a line whose
@@ -1036,7 +1011,9 @@ impl Sessions {
             .send_queue
             .iter()
             .filter(|s| {
-                s.status == "queued" && self.attached.contains(&s.id) && !self.send_refused(id, s)
+                s.status == "queued"
+                    && self.send_meta.attached.contains(&s.id)
+                    && !self.send_refused(id, s)
             })
             .cloned()
             .collect();
@@ -1060,7 +1037,7 @@ impl Sessions {
                 queued.content = row.content.clone();
             }
             for send in &joined {
-                self.attached.remove(send);
+                self.send_meta.attached.remove(send);
                 send::mark_send(self, id, send, "attempting")?;
             }
             self.joined_rows
@@ -1102,7 +1079,7 @@ impl Sessions {
             e.meta
                 .send_queue
                 .iter()
-                .any(|s| s.status == "queued" && self.attached.contains(&s.id))
+                .any(|s| s.status == "queued" && self.send_meta.attached.contains(&s.id))
         })
     }
     /// Gap rule: why a queued row of session `id` (`send` is its id, empty for one not queued yet) waits beyond the
@@ -1116,11 +1093,12 @@ impl Sessions {
         submit: bool,
         content: &str,
     ) -> Option<&'static str> {
-        if self.attached.contains(send) {
+        if self.send_meta.attached.contains(send) {
             return Some("attached");
         }
         let seq = self.queue.attention(id).completion_seq;
         if self
+            .send_meta
             .later_rows
             .get(send)
             .is_some_and(|m| m.is_none_or(|at| seq <= at))
@@ -1140,9 +1118,9 @@ impl Sessions {
         if !content.trim().is_empty() && (self.owner_text(id) || submit && unsent) {
             return Some("terminal_text");
         }
-        let exempt = self.now_rows.contains(send)
-            || self.steers.contains(send)
-            || self.deny_notes.contains(send)
+        let exempt = self.send_meta.now_rows.contains(send)
+            || self.send_meta.steers.contains(send)
+            || self.send_meta.deny_notes.contains(send)
             || crate::delivery::widget_sender(sender);
         let now = std::time::Instant::now();
         if other
@@ -1175,7 +1153,7 @@ impl Sessions {
         };
         e.delivery.typing_until = None; // his Enter ends his typing there
         for s in &e.meta.send_queue {
-            if let Some(mark @ None) = self.later_rows.get_mut(&s.id) {
+            if let Some(mark @ None) = self.send_meta.later_rows.get_mut(&s.id) {
                 *mark = Some(seq);
             }
         }
@@ -1198,21 +1176,21 @@ impl Sessions {
         if choice == Knock::Attach && (!row.submit || row.content.trim().is_empty()) {
             return Err("only a message with words can be attached".into());
         }
-        if choice == Knock::Detach && !self.attached.contains(send) {
+        if choice == Knock::Detach && !self.send_meta.attached.contains(send) {
             return Err("the message is not attached".into());
         }
-        self.now_rows.remove(send);
-        self.later_rows.remove(send);
-        self.attached.remove(send);
+        self.send_meta.now_rows.remove(send);
+        self.send_meta.later_rows.remove(send);
+        self.send_meta.attached.remove(send);
         match choice {
             Knock::Now => {
-                self.now_rows.insert(send.into());
+                self.send_meta.now_rows.insert(send.into());
             }
             Knock::Later | Knock::Detach => {
-                self.later_rows.insert(send.into(), None);
+                self.send_meta.later_rows.insert(send.into(), None);
             }
             Knock::Attach => {
-                self.attached.insert(send.into());
+                self.send_meta.attached.insert(send.into());
             }
         }
         Ok(Reply::Ack)
@@ -1284,7 +1262,8 @@ impl Sessions {
             });
         // v1b-20
         let widget = crate::delivery::widget_sender(&send.sender).then(|| {
-            self.widget_hashes
+            self.send_meta
+                .widget_hashes
                 .get(&send.id)
                 .is_some_and(|hash| self.widget_act_current(&send.sender, hash).is_ok())
         });

@@ -117,10 +117,10 @@ fn idle_core_cpu_real_home() {
                 let completion_seq = s.completion_seq;
                 ok(
                     home,
-                    Request::BoardSeen {
+                    Request::Board(BoardReq::BoardSeen {
                         id: s.id,
                         completion_seq,
-                    },
+                    }),
                 );
             }
             for title in [
@@ -131,13 +131,13 @@ fn idle_core_cpu_real_home() {
             ] {
                 ok(
                     home,
-                    Request::BoardAdd {
+                    Request::Board(BoardReq::BoardAdd {
                         title: title.into(),
                         group: None,
                         reference: None,
                         waits_on: None,
                         attachments: None,
-                    },
+                    }),
                 );
             }
         }),

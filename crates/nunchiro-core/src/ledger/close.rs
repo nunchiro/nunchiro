@@ -862,13 +862,15 @@ fn prove_trees(task: &Task, rev: &str) -> Result<Vec<crate::judge::Tree>, String
 pub(crate) fn is_board_close(request: &crate::api::Request) -> bool {
     matches!(
         request,
-        crate::api::Request::BoardDone { .. }
-            | crate::api::Request::BoardMove { .. }
-            | crate::api::Request::BoardPut {
-                id: Some(_),
-                column: Some(_),
-                ..
-            }
+        crate::api::Request::Board(
+            crate::api::BoardReq::BoardDone { .. }
+                | crate::api::BoardReq::BoardMove { .. }
+                | crate::api::BoardReq::BoardPut {
+                    id: Some(_),
+                    column: Some(_),
+                    ..
+                }
+        )
     )
 }
 
@@ -881,15 +883,17 @@ pub(crate) fn guard_board_close(
     request: &crate::api::Request,
 ) -> Result<(), String> {
     let (card_id, target_column, receipt) = match request {
-        crate::api::Request::BoardDone { id, receipt } => (id.as_str(), None, receipt.clone()),
-        crate::api::Request::BoardMove { id, column, .. } => {
+        crate::api::Request::Board(crate::api::BoardReq::BoardDone { id, receipt }) => {
+            (id.as_str(), None, receipt.clone())
+        }
+        crate::api::Request::Board(crate::api::BoardReq::BoardMove { id, column, .. }) => {
             (id.as_str(), Some(column.as_str()), None)
         }
-        crate::api::Request::BoardPut {
+        crate::api::Request::Board(crate::api::BoardReq::BoardPut {
             id: Some(id),
             column: Some(column),
             ..
-        } => (id.as_str(), Some(column.as_str()), None),
+        }) => (id.as_str(), Some(column.as_str()), None),
         _ => return Ok(()),
     };
     let (sessions_snap, caller_name, enforce_close_guard) = {

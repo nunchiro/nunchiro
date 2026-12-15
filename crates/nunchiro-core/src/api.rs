@@ -24,9 +24,13 @@ mod reply;
 pub use reply::{Envelope, Reply, Response, decode_response};
 mod session_types;
 pub use nunchiro_wire::approval::{APPROVAL_ALL_OPS, ApprovalReq};
+pub use nunchiro_wire::board::{BOARD_ALL_OPS, BoardReq};
 pub use nunchiro_wire::chat::{CHAT_ALL_OPS, ChatReq};
 pub use nunchiro_wire::permission::{PERMISSION_ALL_OPS, PermissionReq};
+pub use nunchiro_wire::schedule::{SCHEDULE_ALL_OPS, ScheduleReq};
 pub use nunchiro_wire::token::{TOKEN_ALL_OPS, TokenReq};
+pub use nunchiro_wire::tree::{TREE_ALL_OPS, TreeReq};
+pub use nunchiro_wire::widget::{WIDGET_ALL_OPS, WidgetReq};
 pub use session_types::BoardTaskRequest;
 mod legacy_codec;
 pub use legacy_codec::{ALL_OPS, MAX_REQUEST_NESTING};
@@ -386,6 +390,14 @@ pub enum Request {
     Session(SessionReq),
     #[serde(skip)]
     Chat(ChatReq),
+    #[serde(skip)]
+    Board(BoardReq),
+    #[serde(skip)]
+    Tree(TreeReq),
+    #[serde(skip)]
+    Schedule(ScheduleReq),
+    #[serde(skip)]
+    Widget(WidgetReq),
     // v2-8b: the last known PR state from the chat's `gh pr` results; window only, no network.
     PrChip {
         id: String,
@@ -616,91 +628,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirm: Option<WorktreeLoss>,
     },
-    // v1b-15
-    BoardSnapshot,
-    BoardSeen {
-        id: String,
-        completion_seq: u64,
-    },
-    BoardPut {
-        id: Option<String>,
-        title: String,
-        #[serde(default)]
-        note: String,
-        session_id: Option<String>,
-        column: Option<String>,
-    },
-    BoardDelete {
-        id: String,
-    },
-    BoardMove {
-        source: crate::board::Source,
-        id: String,
-        column: String,
-    },
-    // v1b-18: owner only; refused with "card changed" when `updated_at` is not the card's current one.
-    BoardResolve {
-        identity: String,
-        updated_at: u64,
-    },
-    // v1b-16: replaces board.toml's columns; refused unless `revision` matches the last snapshot.
-    BoardColumnsPut {
-        revision: String,
-        columns: Vec<crate::board::Column>,
-    },
-    // V2.5-38 (ticket 186): writes board.toml `[settings]`; the owner's and the window's only, refused unless
-    // `revision` matches the last snapshot (the board_columns_put rule).
-    BoardSettingsPut {
-        revision: String,
-        stale_minutes: u32,
-        turn_end_nudge: bool,
-        // Ticket 1066: absent keeps the board's current value.
-        #[serde(default)]
-        done_days: Option<u32>,
-    },
-    // V2.5-35 (ticket 183): `BoardTaskRequest` on the socket, same JSON; served by `board::rights::serve`.
-    BoardTaskPut {
-        id: String,
-        #[serde(default)]
-        group: Option<String>,
-        #[serde(default, rename = "ref")]
-        reference: Option<String>,
-        #[serde(default, deserialize_with = "crate::board::present")]
-        receipt: Option<Option<crate::board::Receipt>>,
-        #[serde(default)]
-        waits_on: Option<Vec<String>>,
-        #[serde(default)]
-        attachments: Option<Vec<crate::board::Attachment>>,
-    },
-    // V2.5-35: owner only.
-    BoardUndo {
-        id: String,
-    },
-    // V2.5-35: stores the receipt (when given) and moves the card into the first `proof` column.
-    BoardDone {
-        id: String,
-        #[serde(default)]
-        receipt: Option<crate::board::Receipt>,
-    },
-    // V2.5-35: a new card with its task fields in one write; a refused task field leaves no card.
-    BoardAdd {
-        title: String,
-        #[serde(default)]
-        group: Option<String>,
-        #[serde(default, rename = "ref")]
-        reference: Option<String>,
-        #[serde(default)]
-        waits_on: Option<Vec<String>>,
-        #[serde(default)]
-        attachments: Option<Vec<crate::board::Attachment>>,
-    },
-    // V2.5-35: the caller's attached card (a snapshot with that one card, or none); sessions only.
-    BoardSelf,
-    // v2-9a: owner and window only.
-    TreeGet,
-    TreeEdit {
-        edit: crate::tree::TreeEdit,
-    },
     Stop,
     // V2-1b: the core exits and leaves every agent running in its holder (`serve restart`); the next core reattaches.
     Exit,
@@ -716,20 +643,6 @@ pub enum Request {
     },
     // v1a-13: the window's port and token, for an owner peer outside every session (the app at page load).
     WindowAuth,
-    // v1b-17
-    BoardSourceStatus {
-        name: String,
-    },
-    BoardSourceGrant {
-        name: String,
-        level: crate::approval::Level,
-        hash: String,
-    },
-    BoardSourceMove {
-        name: String,
-        id: String,
-        column: String,
-    },
     // v1b-08: confined file access. `root` is a session id or `data`; `path` is relative. Ticket 820 adds the one write.
     FilesList {
         root: String,
@@ -874,51 +787,6 @@ pub enum Request {
     Layout {
         args: Vec<String>,
     },
-    // v1b-19: script widgets, owner only (no session token reaches them).
-    /// The folders under `~/.nunchiro/widgets/` with their approval state.
-    WidgetList,
-    /// Runs one approved script widget for the project of `session` (none = no project), or returns its
-    /// cached run when called before its interval.
-    WidgetRun {
-        name: String,
-        #[serde(default)]
-        session: Option<String>,
-    },
-    /// v1b-20: a click on output row `row` of the run `ran_at_ms` the window showed for the placement on
-    /// `session`. The core renders the text from its own cached run; nothing here reaches `answer`.
-    WidgetAct {
-        name: String,
-        #[serde(default)]
-        session: Option<String>,
-        // v1b-22: `row`/`ran_at_ms` are the script widget's row form; a web widget sends `text` and `target` instead
-        // (after the user's Send on its header confirm). A request mixing the two forms is refused.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        row: Option<usize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ran_at_ms: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        text: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        target: Option<crate::widgets::web::Target>,
-        /// v1b-22 r2: the approval hash of the widget page the confirm was drawn for (web form only).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hash: Option<String>,
-        /// v1b-34 r2: the frame id of the page that asked (web form only); it must be framed with act.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        frame: Option<String>,
-    },
-    /// v1b-22: an approved web widget's entry bytes, approval hash, public approved hosts and `context` (owner only;
-    /// refused while `web_widgets` is off or the folder is not approved as it is now).
-    WidgetPage {
-        name: String,
-    },
-    /// The web widget bridge's `data`: the one page its approved manifest names (`page = "<id>"`), read only. Owner
-    /// only, refused as `widget_page` is.
-    WidgetPageData {
-        name: String,
-        /// The approval hash of the page the frame was served for; another hash is refused before any read.
-        hash: String,
-    },
     /// Plugins (`plugins.rs`): list, on and off, settings, a command run, remove. Owner and window only.
     Plugin {
         action: crate::plugins::Action,
@@ -977,54 +845,9 @@ pub enum Request {
         from: String,
         to: String,
     },
-    /// V2.5-11 (needs 136): scheduled runs, owner only (`schedule`).
-    ScheduleList,
-    ScheduleAdd {
-        run: crate::schedule::Run,
-        /// Local `HH:MM`, or `YYYY-MM-DD HH:MM` for a once-schedule with a date.
-        at: String,
-        #[serde(default)]
-        daily: bool,
-        /// Ticket 991 C3: the schedule this one replaces (Edit), in the same write; `None` adds a new one. Ticket 993:
-        /// the edited entry keeps the replaced one's switch (`paused`), and its last run unless that failed.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        replace: Option<String>,
-        /// Ticket 993: the days of the week a daily entry runs on (0 Sunday to 6 Saturday, sorted); empty: every day.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        days: Vec<u8>,
-    },
-    ScheduleRemove {
-        id: String,
-    },
-    /// Ticket 993: the entry runs once now, also when it is switched off; its next time does not move. Owner only.
-    ScheduleRunNow {
-        id: String,
-    },
-    /// Ticket 993: switches an entry off (`paused`) or on again. Owner only.
-    SchedulePause {
-        id: String,
-        paused: bool,
-    },
-    /// ORCH-2 U4: the command a run of entry `id` must pass first (`nunchiro schedule set <id> --precheck`), run in
-    /// the judge's sandbox; empty: none. Owner only.
-    SchedulePrecheck {
-        id: String,
-        command: String,
-    },
     /// Alongside routine configuration (owner-only mutations; lead-scoped read-only status).
     Routine {
         action: crate::schedule::routine::Action,
-    },
-    /// Ticket 993: the lead of a place proposes a schedule for a teammate of its place, by name
-    /// (`nunchiro schedule propose`). `when` is `daily HH:MM`, `weekdays HH:MM`, `weekly <day> HH:MM` or
-    /// `once YYYY-MM-DD HH:MM`. Nothing is stored: the user gets a card (`queue::OwnerAsk::Schedule`) and only its
-    /// yes adds the entry. Refused to every other caller and to a session that does a scheduled run.
-    SchedulePropose {
-        who: String,
-        when: String,
-        task: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        level: Option<crate::team::Level>,
     },
     /// The lead of a project's place proposes a trigger (`nunchiro trigger propose`): what fires it (`cli` or `github`,
     /// never a webhook, whose secret is the user's), the agent and the task, in its place's project. Nothing is stored:
@@ -1153,11 +976,6 @@ pub enum Request {
         user: bool,
         #[serde(default)]
         from_user: bool,
-    },
-    /// Ticket 993: a lead asks to `pause`, `resume` or `remove` (`change`) a schedule it may read; a card, as above.
-    ScheduleChange {
-        id: String,
-        change: String,
     },
     /// Ticket 990: a lead opens the seat of a teammate of its place, by name (`nunchiro team open <name>`). Only the
     /// place's lead seat may; the seat starts as its worker, with the teammate's own brief as its first prompt.

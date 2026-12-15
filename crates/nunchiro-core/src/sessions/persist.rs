@@ -267,8 +267,10 @@ impl Sessions {
             remote_epoch: store::new_id()?,
             start_modes: None,
             home: home.into(),
-            token_conversations,
-            origins_lost,
+            token_origins: TokenOrigins {
+                conversations: token_conversations,
+                lost: origins_lost,
+            },
             chat,
             settings,
             entries,
@@ -279,30 +281,22 @@ impl Sessions {
             schedule_reruns: vec![],
             trigger_starts: vec![],
             wakes: BTreeMap::new(),
-            breaker_turn_seen,
-            breaker_crash_seen,
+            breaker: BreakerDedup {
+                turn_seen: breaker_turn_seen,
+                crash_seen: breaker_crash_seen,
+            },
             room: room::State::default(),
             folder_grants: BTreeMap::new(),
-            size_waits: BTreeMap::new(),                   // ticket 1137
-            widget_hashes: BTreeMap::new(),                // v1b-20
-            deny_notes: std::collections::BTreeSet::new(), // V2-8e
-            steers: std::collections::BTreeSet::new(),
+            size_waits: BTreeMap::new(), // ticket 1137
+            send_meta: SendQueueMeta::default(),
             wake_rows: std::collections::BTreeSet::new(),
             core_rows: std::collections::BTreeSet::new(),
             memory_rows: std::collections::BTreeSet::new(),
             joined_rows: BTreeMap::new(),
-            retried: std::collections::BTreeSet::new(),
-            retry_at: BTreeMap::new(),
-            drops: BTreeMap::new(),
-            spent: std::collections::BTreeSet::new(),
-            clean_wait: BTreeMap::new(),
-            now_rows: std::collections::BTreeSet::new(),
-            later_rows: BTreeMap::new(),
-            attached: std::collections::BTreeSet::new(),
-            homing: BTreeMap::new(),
-            drafts_home: home::load_aside(home),
-            home_ask: std::collections::BTreeSet::new(),
-            home_quiet: BTreeMap::new(),
+            home_drafts: home::HomeDrafts {
+                drafts_home: home::load_aside(home),
+                ..Default::default()
+            },
             goal_wakes: vec![],
             loops_checked: 0,
             removing_worktrees: std::collections::BTreeSet::new(),
@@ -310,23 +304,17 @@ impl Sessions {
             typed_answers: BTreeMap::new(),
             window_size: saved_window_size(home),
             logouts,
-            // v1b-15
-            board_error: None,
-            board_rows: None,                // S9
-            board_observed: None,            // S9
+            board: BoardCache::default(),
             folder_probe: probe_folder,      // v1a-33
             probes: shared_probes().clone(), // v1a-33
             launching: None,                 // v2-1a
             left: false,                     // v2-1b
             switch_hooks: None,
             halted: false,
-            acp_loading: BTreeMap::new(),
-            held_rows: Default::default(),
+            close_hold: CloseHold::default(),
             outbox_sending: Default::default(),
-            closed_views: Default::default(), // v1a-68
-            closing: None,                    // V2-6d
             ran: std::sync::Mutex::new(crate::import::Ran::load(home)), // ticket 1073
-            unsaved: Default::default(),      // ticket 999
+            unsaved: Default::default(),                                // ticket 999
             #[cfg(test)]
             saves: Default::default(),
             revision: Default::default(),
@@ -365,7 +353,8 @@ impl Sessions {
             .flat_map(|e| e.meta.agent_session_ids().map(str::to_string))
             .chain(
                 sessions
-                    .token_conversations
+                    .token_origins
+                    .conversations
                     .iter()
                     .map(|t| t.conversation.clone()),
             )
@@ -518,6 +507,7 @@ impl Sessions {
         // Ticket 621 round 3: a token row inside its Undo window is stored as Closed, so a core that ends in the window
         // keeps the row (and its origin) instead of losing it with phase 1's removal.
         let pending = self
+            .close_hold
             .closing
             .as_ref()
             .map(|c| &c.entry.meta)
@@ -531,7 +521,7 @@ impl Sessions {
         let rows: Vec<&Session> = (self.entries.values().map(|e| &e.meta))
             .chain(&pending)
             .collect();
-        store::save_rows(&self.home, &rows, &live, &self.token_conversations)?;
+        store::save_rows(&self.home, &rows, &live, &self.token_origins.conversations)?;
         self.persist_new_install_agent_default();
         // Ticket 1073: the conversations of the rows (and of the one in its close window) are Nunchiro's; logged, not
         // fatal: a lost write only lets History call that conversation "started in a terminal" after its close.
@@ -541,7 +531,7 @@ impl Sessions {
                 self.entries
                     .values()
                     .map(|e| &e.meta)
-                    .chain(self.closing.as_ref().map(|c| &c.entry.meta))
+                    .chain(self.close_hold.closing.as_ref().map(|c| &c.entry.meta))
                     .flat_map(|m| m.agent_session_ids()),
             )
         {

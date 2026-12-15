@@ -1,7 +1,7 @@
 //! O2-07 board integration tests: `Source::Item`, `State::Waiting`, §3.3 derived status priority,
 //! `waiting` isolation from `Needs decision`, code-item `Pin` set/auto-clear & agent refusal,
 //! manual-card migration + code-item promotion + `board.json` compat, session dedup, and `orch.items = "off"`.
-use crate::api::{Reply, Request, Session};
+use crate::api::{BoardReq, Reply, Request, Session};
 use crate::board::{
     self, CODE_ITEM_MOVE_REFUSED, Receipt, Source,
     rights::{Writer, serve, serve_with_merging},
@@ -49,7 +49,7 @@ fn snap(home: &Path, sessions: &[Session], merging: &[String]) -> board::Snapsho
         home,
         sessions,
         Writer::Owner,
-        Request::BoardSnapshot,
+        Request::Board(BoardReq::BoardSnapshot),
         merging,
     )
     .unwrap()
@@ -262,11 +262,11 @@ fn code_item_pin_auto_clears_owner_close_has_undo_and_agent_move_refused() {
         &home,
         &sessions,
         Writer::Session("w1"),
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: Source::Item,
             id: item.id.clone(),
             column: "review".into(),
-        },
+        }),
     )
     .unwrap_err();
     assert_eq!(err, CODE_ITEM_MOVE_REFUSED);
@@ -282,11 +282,11 @@ fn code_item_pin_auto_clears_owner_close_has_undo_and_agent_move_refused() {
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: Source::Item,
             id: item.id.clone(),
             column: "review".into(),
-        },
+        }),
     )
     .unwrap();
     let pinned = snap(&home, &sessions, &[]);
@@ -319,11 +319,11 @@ fn code_item_pin_auto_clears_owner_close_has_undo_and_agent_move_refused() {
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: Source::Item,
             id: item.id.clone(),
             column: "done".into(),
-        },
+        }),
     )
     .unwrap();
     let closed = snap(&home, &sessions, &[]);
@@ -345,9 +345,9 @@ fn code_item_pin_auto_clears_owner_close_has_undo_and_agent_move_refused() {
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardUndo {
+        Request::Board(BoardReq::BoardUndo {
             id: item.id.clone(),
-        },
+        }),
     )
     .unwrap();
     let undone = snap(&home, &sessions, &[]);
@@ -376,13 +376,13 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
         &home,
         &[],
         Writer::Owner,
-        Request::BoardAdd {
+        Request::Board(BoardReq::BoardAdd {
             title: "Blocker card".into(),
             group: Some("M2".into()),
             reference: None,
             waits_on: None,
             attachments: None,
-        },
+        }),
     )
     .unwrap();
     let Reply::BoardSnapshot { board: b1 } = created else {
@@ -394,13 +394,13 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
         &home,
         &[],
         Writer::Owner,
-        Request::BoardAdd {
+        Request::Board(BoardReq::BoardAdd {
             title: "Manual design card".into(),
             group: Some("M2".into()),
             reference: Some("docs/spec.md".into()),
             waits_on: Some(vec![blocker_id.clone()]),
             attachments: None,
-        },
+        }),
     )
     .unwrap();
     let Reply::BoardSnapshot { board: b2 } = created2 else {
@@ -522,14 +522,14 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardDone {
+        Request::Board(BoardReq::BoardDone {
             id: extra_task.id.clone(),
             receipt: Some(Receipt {
                 sha: "abc1234".into(),
                 command: "cargo test".into(),
                 result: "pass".into(),
             }),
-        },
+        }),
     )
     .unwrap();
     let done_snap = snap(&home, &sessions, &[]);
@@ -565,10 +565,10 @@ fn agent_board_done_on_code_item_is_refused_while_owner_done_closes_it() {
         &home,
         &sessions,
         Writer::Session("w1"),
-        Request::BoardDone {
+        Request::Board(BoardReq::BoardDone {
             id: item.id.clone(),
             receipt: Some(receipt.clone()),
-        },
+        }),
     )
     .unwrap_err();
     assert_eq!(err, CODE_ITEM_MOVE_REFUSED);
@@ -587,10 +587,10 @@ fn agent_board_done_on_code_item_is_refused_while_owner_done_closes_it() {
     let err2 = board::handle_as(
         &home,
         &sessions,
-        Request::BoardDone {
+        Request::Board(BoardReq::BoardDone {
             id: item.id.clone(),
             receipt: Some(receipt.clone()),
-        },
+        }),
         "codex-1",
     )
     .unwrap_err();
@@ -608,10 +608,10 @@ fn agent_board_done_on_code_item_is_refused_while_owner_done_closes_it() {
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardDone {
+        Request::Board(BoardReq::BoardDone {
             id: item.id.clone(),
             receipt: Some(receipt),
-        },
+        }),
     )
     .unwrap();
     let closed = ledger
@@ -735,13 +735,13 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
         &home,
         &[],
         Writer::Owner,
-        Request::BoardAdd {
+        Request::Board(BoardReq::BoardAdd {
             title: "Manual blocker".into(),
             group: None,
             reference: None,
             waits_on: None,
             attachments: None,
-        },
+        }),
     )
     .unwrap() else {
         panic!();
@@ -752,13 +752,13 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
         &home,
         &[],
         Writer::Owner,
-        Request::BoardAdd {
+        Request::Board(BoardReq::BoardAdd {
             title: "Manual card".into(),
             group: None,
             reference: None,
             waits_on: None,
             attachments: None,
-        },
+        }),
     )
     .unwrap() else {
         panic!();
@@ -827,11 +827,11 @@ fn pin_over_needs_you_with_pending_merge_survives_decisions_read() {
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: Source::Item,
             id: item.id.clone(),
             column: "review".into(),
-        },
+        }),
         &merging,
     )
     .unwrap();
@@ -954,7 +954,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions,
         Writer::Owner,
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             id: manual_item.id.clone(),
             group: None,
             reference: None,
@@ -964,7 +964,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                 session_id: "w1".into(),
                 role: "worker".into(),
             }]),
-        },
+        }),
     )
     .unwrap();
 
@@ -986,14 +986,14 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions,
         "w1",
-        &Request::BoardDone {
+        &Request::Board(BoardReq::BoardDone {
             id: manual_item.id.clone(),
             receipt: Some(Receipt {
                 sha: "abc".into(),
                 command: "cargo test".into(),
                 result: "ok".into(),
             }),
-        },
+        }),
     )
     .unwrap();
     assert!(
@@ -1004,11 +1004,11 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions,
         "w1",
-        &Request::BoardMove {
+        &Request::Board(BoardReq::BoardMove {
             source: board::Source::Item,
             id: manual_item.id.clone(),
             column: "done".into(),
-        },
+        }),
     )
     .unwrap();
     assert!(
@@ -1026,13 +1026,13 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
             &home,
             &sessions,
             "w1",
-            &Request::BoardPut {
+            &Request::Board(BoardReq::BoardPut {
                 id: Some(item_id.clone()),
                 title: "Renamed".into(),
                 note: String::new(),
                 session_id: None,
                 column: Some("done".into()),
-            },
+            }),
         )
         .unwrap();
         assert!(
@@ -1051,7 +1051,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions2,
         Writer::Owner,
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             id: manual_item2.id.clone(),
             group: None,
             reference: None,
@@ -1067,7 +1067,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                     role: "worker".into(),
                 },
             ]),
-        },
+        }),
     )
     .unwrap_err();
     assert!(multi_err.contains("at most one writer"), "{multi_err}");
@@ -1076,7 +1076,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions2,
         Writer::Owner,
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             id: manual_item.id.clone(),
             group: None,
             reference: None,
@@ -1086,7 +1086,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                 session_id: "w2".into(),
                 role: "worker".into(),
             }]),
-        },
+        }),
     )
     .unwrap_err();
     assert!(code_err.contains("code item"), "{code_err}");
@@ -1095,7 +1095,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions2,
         Writer::Session("w2"),
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             id: manual_item2.id.clone(),
             group: None,
             reference: None,
@@ -1105,7 +1105,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                 session_id: "w2".into(),
                 role: "worker".into(),
             }]),
-        },
+        }),
     )
     .unwrap_err();
     assert!(agent_err.contains("not found"), "{agent_err}");
@@ -1115,7 +1115,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         &home,
         &sessions2,
         Writer::Owner,
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             id: manual_item2.id.clone(),
             group: None,
             reference: None,
@@ -1125,7 +1125,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                 session_id: "w1".into(),
                 role: "worker".into(),
             }]),
-        },
+        }),
     )
     .unwrap();
     let tasks_after = ledger.list().unwrap();

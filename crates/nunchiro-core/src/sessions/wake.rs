@@ -289,9 +289,9 @@ impl Sessions {
             };
         if !retry {
             if key.0 == Reached::Done {
-                let prev = self.breaker_turn_seen.get(&child).copied().unwrap_or(0);
+                let prev = self.breaker.turn_seen.get(&child).copied().unwrap_or(0);
                 if key.1 > prev {
-                    self.breaker_turn_seen.insert(child.clone(), key.1);
+                    self.breaker.turn_seen.insert(child.clone(), key.1);
                     let _ = crate::ledger::Ledger::open(&self.home).record_breaker_turn(&child);
                 }
             }

@@ -130,11 +130,11 @@ fn widgets_owner_runs_and_session_token_is_refused() {
     let token = fs::read_to_string(project.join(".token")).unwrap();
     assert!(!token.is_empty());
     for request in [
-        Request::WidgetList,
-        Request::WidgetRun {
+        Request::Widget(WidgetReq::WidgetList),
+        Request::Widget(WidgetReq::WidgetRun {
             name: "demo".into(),
             session: Some(session.id.clone()),
-        },
+        }),
     ] {
         assert_eq!(
             raw(&core.home, &token, request).unwrap_err(),
@@ -142,7 +142,8 @@ fn widgets_owner_runs_and_session_token_is_refused() {
         );
     }
     assert!(!core.home.join("cache/widgets/demo/marker").exists());
-    let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+    let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+    else {
         panic!()
     };
     assert!(list.enabled);
@@ -151,10 +152,10 @@ fn widgets_owner_runs_and_session_token_is_refused() {
     let start = Instant::now();
     let run = loop {
         let Reply::WidgetRun { run } = core
-            .owner(Request::WidgetRun {
+            .owner(Request::Widget(WidgetReq::WidgetRun {
                 name: "demo".into(),
                 session: Some(session.id.clone()),
-            })
+            }))
             .unwrap()
         else {
             panic!()
@@ -174,10 +175,10 @@ fn widgets_owner_runs_and_session_token_is_refused() {
     );
     assert_eq!(run.project.as_deref(), Some("proj"));
     let err = core
-        .owner(Request::WidgetRun {
+        .owner(Request::Widget(WidgetReq::WidgetRun {
             name: "demo".into(),
             session: Some("no-such".into()),
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, "session not found");
 }
@@ -186,16 +187,17 @@ fn widgets_owner_runs_and_session_token_is_refused() {
 fn widgets_setting_defaults_off_over_the_socket() {
     let core = Core::new("off", "{}");
     widget(&core.home);
-    let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+    let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+    else {
         panic!()
     };
     assert!(!list.enabled);
     assert_eq!(list.widgets.len(), 1);
     let err = core
-        .owner(Request::WidgetRun {
+        .owner(Request::Widget(WidgetReq::WidgetRun {
             name: "demo".into(),
             session: None,
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, nunchiro_core::widgets::OFF);
     assert!(!core.home.join("cache/widgets/demo/marker").exists());
@@ -213,7 +215,8 @@ fn widgets_setting_defaults_off_over_the_socket() {
             panic!()
         };
         assert_eq!(settings.script_widgets, on);
-        let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+        let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+        else {
             panic!()
         };
         assert_eq!(list.enabled, on);
@@ -254,10 +257,10 @@ fn widgets_slow_run_answers_quickly_and_caches() {
     .unwrap();
     let ask = || {
         let Reply::WidgetRun { run } = core
-            .owner(Request::WidgetRun {
+            .owner(Request::Widget(WidgetReq::WidgetRun {
                 name: "demo".into(),
                 session: None,
-            })
+            }))
             .unwrap()
         else {
             panic!()
@@ -269,7 +272,7 @@ fn widgets_slow_run_answers_quickly_and_caches() {
     assert!(first.running && first.output.is_none(), "{first:?}");
     // Other requests are not held up while it runs.
     assert!(matches!(
-        core.owner(Request::WidgetList).unwrap(),
+        core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap(),
         Reply::Widgets { .. }
     ));
     let entered = cache.join("entered");
@@ -322,10 +325,10 @@ fn widgets_core_stop_kills_a_run_in_progress() {
     )
     .unwrap();
     let Reply::WidgetRun { run } = core
-        .owner(Request::WidgetRun {
+        .owner(Request::Widget(WidgetReq::WidgetRun {
             name: "slow".into(),
             session: None,
-        })
+        }))
         .unwrap()
     else {
         panic!()

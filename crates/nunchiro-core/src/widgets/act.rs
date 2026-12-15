@@ -253,7 +253,7 @@ pub(crate) fn handle(
     stopping: Option<&AtomicBool>,
     request: Request,
 ) -> Response {
-    let Request::WidgetAct {
+    let Request::Widget(crate::api::WidgetReq::WidgetAct {
         name,
         session,
         row,
@@ -262,7 +262,7 @@ pub(crate) fn handle(
         target,
         hash,
         frame,
-    } = request
+    }) = request
     else {
         return Err("not a widget act".into());
     };

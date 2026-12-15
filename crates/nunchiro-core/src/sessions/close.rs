@@ -32,7 +32,11 @@ impl Sessions {
     pub(super) fn close_undo(&mut self, id: &str, now: u64) -> Response {
         self.finish_close(now);
         // A conversation resumed meanwhile owns the id now: bringing this row back would give two rows one id.
-        if let Some(closing) = self.closing.as_ref().filter(|c| c.entry.meta.id == id)
+        if let Some(closing) = self
+            .close_hold
+            .closing
+            .as_ref()
+            .filter(|c| c.entry.meta.id == id)
             && closing.entry.meta.agent_session_ids().any(|conv| {
                 self.entries
                     .values()
@@ -41,13 +45,13 @@ impl Sessions {
         {
             return Err("this session was resumed meanwhile; it can no longer be undone".into());
         }
-        let Some(closing) = self.closing.take_if(|c| c.entry.meta.id == id) else {
+        let Some(closing) = self.close_hold.closing.take_if(|c| c.entry.meta.id == id) else {
             return Err("this close can no longer be undone".into());
         };
         self.entries.insert(id.to_string(), closing.entry);
         if let Err(e) = self.save() {
             let entry = self.entries.remove(id).unwrap();
-            self.closing = Some(Closing { entry, ..closing });
+            self.close_hold.closing = Some(Closing { entry, ..closing });
             return Err(e);
         }
         Ok(Reply::Ack)
@@ -179,7 +183,7 @@ impl Sessions {
             entry.delivery.clear_on_close_start();
         }
         self.forget_home(id); // words left in its box that never came home
-        self.acp_loading.remove(id); // a resume closed before its load ended: the rows it continued stay
+        self.close_hold.acp_loading.remove(id); // a resume closed before its load ended: the rows it continued stay
         let project = self.entry(id)?.meta.project.clone();
         // An account's Login or Logout tab runs in the account's config folder, which is no project (nightly 11-19:
         // closing the login filed that folder in the tree, accounts-login-filing).
@@ -296,7 +300,7 @@ impl Sessions {
             eprintln!("queue activity at stop: {e}"); // as at `leave`
         }
         // v1b-15. S9: the last read before the stop always runs, never held back by the idle board clock.
-        self.board_observed = None;
+        self.board.observed = None;
         self.observe_board();
         let mut errors = vec![];
         let mut scrollback = vec![]; // v1a-40
@@ -386,7 +390,7 @@ impl Sessions {
             .values()
             .flat_map(|e| e.meta.send_queue.iter().map(|s| s.id.clone()))
             .collect();
-        self.widget_hashes.retain(|id, _| queued.contains(id));
+        self.send_meta.retain_widget_hashes(&queued);
         self.save()?;
         if errors.is_empty() {
             self.halted = true; // only a stop that went through: after a failed one the core keeps serving
@@ -426,7 +430,7 @@ impl Sessions {
             if self.entries[&id].meta.state == SessionState::Closed {
                 if self.token_origin(&self.entries[&id].meta).is_none() {
                     self.entries.remove(&id);
-                    self.closed_views.retain(|other| other != &id);
+                    self.close_hold.closed_views.retain(|other| other != &id);
                     if let Err(e) = self.queue.retain_sessions(|other| other != id) {
                         eprintln!("close {id}: queue state not dropped: {e}");
                     }
@@ -588,7 +592,8 @@ impl Sessions {
                 meta.agent_session_ids()
                     .filter(|conv| {
                         !self
-                            .token_conversations
+                            .token_origins
+                            .conversations
                             .contains(&store::TokenConversation {
                                 kind: meta.kind,
                                 conversation: (*conv).to_string(),
@@ -598,19 +603,23 @@ impl Sessions {
                     .count()
             })
             .sum();
-        let room = self.token_conversations.len() + needed <= store::TOKEN_CONVERSATIONS;
+        let room = self.token_origins.conversations.len() + needed <= store::TOKEN_CONVERSATIONS;
         let mut kept: std::collections::BTreeSet<String> = match room {
             true => Default::default(),
             false => origins.keys().cloned().collect(),
         };
         // Ticket 1130 B-L3 round 5: nor a row a resume still loads from or an Undo is about to continue (neither
         // dropped nor counted, as the token rows above): a load that fails must find it in History.
-        kept.extend(self.acp_loading.values().flatten().cloned());
-        kept.extend(self.held_rows.iter().cloned());
-        let gone: std::collections::BTreeSet<String> =
-            droppable(&self.entries, &self.closed_views, filed.as_ref(), &kept)
-                .into_iter()
-                .collect();
+        kept.extend(self.close_hold.acp_loading.values().flatten().cloned());
+        kept.extend(self.close_hold.held_rows.iter().cloned());
+        let gone: std::collections::BTreeSet<String> = droppable(
+            &self.entries,
+            &self.close_hold.closed_views,
+            filed.as_ref(),
+            &kept,
+        )
+        .into_iter()
+        .collect();
         if gone.is_empty() {
             return;
         }
@@ -628,15 +637,15 @@ impl Sessions {
                         conversation: conversation.to_string(),
                         origin: origin.clone(),
                     };
-                    if !self.token_conversations.contains(&record) {
-                        self.token_conversations.push(record);
+                    if !self.token_origins.conversations.contains(&record) {
+                        self.token_origins.conversations.push(record);
                     }
                 }
             }
         }
         self.entries.retain(|id, _| !gone.contains(id));
-        self.breaker_turn_seen.retain(|id, _| !gone.contains(id));
-        self.breaker_crash_seen.retain(|id| !gone.contains(id));
+        self.breaker.turn_seen.retain(|id, _| !gone.contains(id));
+        self.breaker.crash_seen.retain(|id| !gone.contains(id));
         // A failed queue save is retried at the next `open`, which drops every state no row owns.
         if let Err(e) = self.queue.retain_sessions(|id| !gone.contains(id)) {
             eprintln!("queue state of dropped sessions not dropped: {e}");

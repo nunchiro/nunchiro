@@ -180,7 +180,7 @@ pub fn load(home: &Path) -> Result<Vec<Trigger>, String> {
                 t.name
             ));
         }
-        t.run.check_stored().map_err(|m| format!("{FILE}: {m}"))?;
+        super::check_run_stored(&t.run).map_err(|m| format!("{FILE}: {m}"))?;
     }
     Ok(stored.triggers)
 }
@@ -338,7 +338,7 @@ pub(crate) fn check_new(
     if t.run.teammate.is_some() {
         return Err("a trigger starts an agent, not a teammate's seat".into());
     }
-    t.run.check()?;
+    super::check_run(&t.run)?;
     super::known_project(&t.run.project, known)?;
     match (t.on, &t.secret) {
         (Source::Webhook, Some(s))

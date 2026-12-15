@@ -115,7 +115,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 }
 
 fn fetch_tree(home: &Path) -> Result<Tree, String> {
-    match super::call(home, Request::TreeGet)? {
+    match super::call(home, Request::Tree(TreeReq::TreeGet))? {
         Reply::Tree { tree } => Ok(tree),
         _ => Err("unexpected tree reply".into()),
     }
@@ -185,7 +185,7 @@ fn folder_state_label(state: FolderState) -> &'static str {
 }
 
 fn tree_edit(home: &Path, edit: TreeEdit) -> Result<Tree, String> {
-    match super::call(home, Request::TreeEdit { edit })? {
+    match super::call(home, Request::Tree(TreeReq::TreeEdit { edit }))? {
         Reply::Tree { tree } => Ok(tree),
         _ => Err("unexpected tree edit reply".into()),
     }

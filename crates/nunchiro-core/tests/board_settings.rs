@@ -286,7 +286,7 @@ fn board_settings_put_agent_refused() {
     fs::write(home.join("board.toml"), HAND).unwrap();
     let _core = home::spawn_serve(&home, &[]);
     let token = agent_token(&home);
-    let revision = match call(&home, Request::BoardSnapshot).unwrap() {
+    let revision = match call(&home, Request::Board(BoardReq::BoardSnapshot)).unwrap() {
         Reply::BoardSnapshot { board } => board.revision,
         other => panic!("{other:?}"),
     };
@@ -302,12 +302,12 @@ fn board_settings_put_agent_refused() {
     // The owner's own call through the same core writes.
     match call(
         &home,
-        Request::BoardSettingsPut {
+        Request::Board(BoardReq::BoardSettingsPut {
             revision,
             stale_minutes: 7,
             turn_end_nudge: true,
             done_days: Some(30),
-        },
+        }),
     )
     .unwrap()
     {

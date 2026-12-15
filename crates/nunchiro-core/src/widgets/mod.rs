@@ -615,10 +615,12 @@ pub fn scaffold(home: &Path, name: &str, author: Option<&str>) -> Result<PathBuf
 pub(crate) fn routed(request: &Request) -> bool {
     matches!(
         request,
-        Request::WidgetList
-            | Request::WidgetRun { .. }
-            | Request::WidgetPage { .. }
-            | Request::WidgetPageData { .. }
+        Request::Widget(
+            crate::api::WidgetReq::WidgetList
+                | crate::api::WidgetReq::WidgetRun { .. }
+                | crate::api::WidgetReq::WidgetPage { .. }
+                | crate::api::WidgetReq::WidgetPageData { .. }
+        )
     )
 }
 
@@ -631,7 +633,7 @@ pub(crate) fn handle(
 ) -> Response {
     let config = Config::core(sessions.script_widgets())?;
     match request {
-        Request::WidgetList => {
+        Request::Widget(crate::api::WidgetReq::WidgetList) => {
             let web_enabled = sessions.web_widgets(); // v1b-22
             drop(sessions);
             Ok(Reply::Widgets {
@@ -642,7 +644,7 @@ pub(crate) fn handle(
             })
         }
         // v1b-22
-        Request::WidgetPage { name } => {
+        Request::Widget(crate::api::WidgetReq::WidgetPage { name }) => {
             let Reply::Snapshot { sessions: all, .. } =
                 sessions.handle(Request::Session(crate::api::SessionReq::Snapshot))?
             else {
@@ -652,7 +654,7 @@ pub(crate) fn handle(
             drop(sessions);
             web::page(home, enabled, &name, context(&all)).map(|page| Reply::WidgetPage { page })
         }
-        Request::WidgetPageData { name, hash } => {
+        Request::Widget(crate::api::WidgetReq::WidgetPageData { name, hash }) => {
             let enabled = sessions.web_widgets();
             drop(sessions);
             let (page, data_hash, data) = web::data(home, enabled, &name, &hash)?;
@@ -662,7 +664,7 @@ pub(crate) fn handle(
                 data,
             })
         }
-        Request::WidgetRun { name, session } => {
+        Request::Widget(crate::api::WidgetReq::WidgetRun { name, session }) => {
             let Reply::Snapshot { sessions: all, .. } =
                 sessions.handle(Request::Session(crate::api::SessionReq::Snapshot))?
             else {

@@ -158,19 +158,19 @@ fn board_observation_logs_each_error_once_and_recovers_once() {
 fn board_stale_completion_markers_recover_once_without_losing_manual_cards() {
     use serde_json::{Value, json};
     let core = Core::new();
-    core.request(Request::BoardPut {
+    core.request(Request::Board(BoardReq::BoardPut {
         id: None,
         title: "Keep".into(),
         note: "Evidence".into(),
         session_id: Some("s".into()),
         column: Some("review".into()),
-    })
+    }))
     .unwrap();
-    core.request(Request::BoardMove {
+    core.request(Request::Board(BoardReq::BoardMove {
         source: nunchiro_core::board::Source::Session,
         id: "s".into(),
         column: "review".into(),
-    })
+    }))
     .unwrap();
     let path = core.home.join("board.json");
     let good: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -190,7 +190,10 @@ fn board_stale_completion_markers_recover_once_without_losing_manual_cards() {
                 == index + 1
         });
         core.poll_legacy();
-        let Reply::BoardSnapshot { board } = core.request(Request::BoardSnapshot).unwrap() else {
+        let Reply::BoardSnapshot { board } = core
+            .request(Request::Board(BoardReq::BoardSnapshot))
+            .unwrap()
+        else {
             panic!()
         };
         let session = board

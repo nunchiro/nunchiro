@@ -353,7 +353,8 @@ impl Sessions {
     }
     fn entry_meta(&self, id: &str) -> Option<&Session> {
         self.entries.get(id).map(|e| &e.meta).or_else(|| {
-            self.closing
+            self.close_hold
+                .closing
                 .as_ref()
                 .filter(|c| c.entry.meta.id == id)
                 .map(|c| &c.entry.meta)
@@ -408,7 +409,7 @@ impl Sessions {
             push_id(&id);
         }
         if let Some(resume) = launch.start.resume.as_ref()
-            && let Some(c) = self.closing.as_ref()
+            && let Some(c) = self.close_hold.closing.as_ref()
             && c.entry.meta.kind == launch.start.kind
             && c.entry.meta.owns_agent_session_id(resume)
             && c.entry.meta.project == launch.project

@@ -113,59 +113,7 @@ pub mod rights;
 // V2.5-39 (ticket 187): the turn-end nudge; its history line goes through `push_change`.
 pub mod nudge;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "BoardSource"))]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    Session,
-    Manual,
-    Item,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "BoardState"))]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    // A seat that has not had a turn: claimed by no column, so it sits in the first column that claims no state (To do).
-    Idle,
-    Working,
-    NeedsDecision,
-    Waiting,
-    Review,
-    Done,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Column {
-    pub id: String,
-    pub title: String,
-    #[serde(default)]
-    pub states: Vec<State>,
-    #[serde(default)]
-    pub needs_decision: bool,
-    // V2.5-36: moving a card here needs a Receipt (ticket 183 enforces it).
-    #[serde(default)]
-    pub proof: bool,
-}
-
-// V2.5-36 (ticket 184): task card fields.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Receipt {
-    pub sha: String,
-    pub command: String,
-    pub result: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Attachment {
-    pub session_id: String,
-    #[serde(default)]
-    pub role: String,
-}
+pub use nunchiro_wire::board::{Attachment, Column, Receipt, Source, State};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub at: u64,
@@ -337,16 +285,18 @@ fn run(
     let reset = reconcile_sessions(&mut disk, sessions);
     disk.reload(home);
     release_drags(&mut disk, sessions);
-    let request = match request {
+    use crate::api::BoardReq;
+    let board = match request {
         Ok(task) => {
             apply_task(home, &mut disk, sessions, task, actor, merging_slice)?;
-            Request::BoardSnapshot
+            BoardReq::BoardSnapshot
         }
-        Err(request) => request,
+        Err(Request::Board(board)) => board,
+        Err(_) => return Err("not a board request".into()),
     };
-    match request {
-        Request::BoardSnapshot => {}
-        Request::BoardSeen { id, completion_seq } => {
+    match board {
+        BoardReq::BoardSnapshot => {}
+        BoardReq::BoardSeen { id, completion_seq } => {
             let session = sessions
                 .iter()
                 .find(|s| s.id == id)
@@ -365,7 +315,7 @@ fn run(
                 return Err("board seen marker limit exceeded".into());
             }
         }
-        Request::BoardPut {
+        BoardReq::BoardPut {
             id,
             title,
             note,
@@ -432,10 +382,8 @@ fn run(
                 });
             }
         }
-        Request::BoardDelete { id } => {
-            delete_manual(home, &mut disk, &id)?;
-        }
-        Request::BoardMove {
+        BoardReq::BoardDelete { id } => delete_manual(home, &mut disk, &id)?,
+        BoardReq::BoardMove {
             source: Source::Manual,
             id,
             column,
@@ -448,33 +396,29 @@ fn run(
             let (col, updated_at) = (card.column.clone(), card.updated_at);
             items::sync_manual_move(home, &disk.columns, &id, &col, updated_at);
         }
-        Request::BoardMove {
+        BoardReq::BoardMove {
             source: Source::Item,
             id,
             column,
-        } => {
-            items::move_item(
-                home,
-                &mut disk,
-                sessions,
-                &id,
-                &column,
-                actor,
-                merging_slice,
-            )?;
-        }
-        Request::BoardDone { id, receipt } => {
-            items::done_item(
-                home,
-                &mut disk,
-                sessions,
-                &id,
-                receipt,
-                actor,
-                merging_slice,
-            )?;
-        }
-        Request::BoardMove {
+        } => items::move_item(
+            home,
+            &mut disk,
+            sessions,
+            &id,
+            &column,
+            actor,
+            merging_slice,
+        )?,
+        BoardReq::BoardDone { id, receipt } => items::done_item(
+            home,
+            &mut disk,
+            sessions,
+            &id,
+            receipt,
+            actor,
+            merging_slice,
+        )?,
+        BoardReq::BoardMove {
             source: Source::Session,
             id,
             column,
@@ -510,11 +454,11 @@ fn run(
             }
         }
         // v1b-16
-        Request::BoardColumnsPut { revision, columns } => {
+        BoardReq::BoardColumnsPut { revision, columns } => {
             write::put(home, &mut disk, &revision, &columns)?;
         }
         // V2.5-38
-        Request::BoardSettingsPut {
+        BoardReq::BoardSettingsPut {
             revision,
             stale_minutes,
             turn_end_nudge,

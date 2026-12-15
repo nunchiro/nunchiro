@@ -207,7 +207,9 @@ fn agent_end_reads_done_while_the_shell_runs() {
     let core = core("aed", true);
     let (s, _) = start(&core.home);
     let card = |home: &Path| {
-        let Ok(Reply::BoardSnapshot { board }) = call(home, Request::BoardSnapshot) else {
+        let Ok(Reply::BoardSnapshot { board }) =
+            call(home, Request::Board(BoardReq::BoardSnapshot))
+        else {
             panic!("board snapshot")
         };
         board

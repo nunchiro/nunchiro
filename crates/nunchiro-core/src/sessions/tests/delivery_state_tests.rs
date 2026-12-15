@@ -464,7 +464,7 @@ fn pending_enter_drop_retry_and_settle_timeout_outcomes() {
     assert_eq!(row.status, "queued");
     assert_eq!(row.settle.as_deref(), Some("enter_dropped_blocked"));
     assert!(f.core.entries[&f.id].delivery.left_typed);
-    assert_eq!(f.core.drops.get(&user_send.id).copied(), Some(1));
+    assert_eq!(f.core.send_meta.drops.get(&user_send.id).copied(), Some(1));
 
     // Part B: un-echoed paste past settle deadline writes Enter and marks settle_timeout.
     let mut f2 = unobserved("char-pe-timeout", &composer_bytes("", true));

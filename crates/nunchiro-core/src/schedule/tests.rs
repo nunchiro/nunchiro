@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::Request;
+use crate::api::{Request, ScheduleReq};
 
 #[test]
 fn next_at_is_strictly_later_local_time() {
@@ -289,7 +289,7 @@ fn a_retired_model_fails_its_run_not_the_file() {
     )
     .unwrap();
     let due = all.take_due(5_000, &|_| 0);
-    assert_eq!(due[0].run.check_model().unwrap_err(), "unknown model");
+    assert_eq!(check_run_model(&due[0].run).unwrap_err(), "unknown model");
     all.remove("old1").unwrap();
     assert_eq!(Schedules::load(&dir).list().unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -773,11 +773,9 @@ fn only_a_teammates_schedule_runs_an_acp_agent() {
         teammate: teammate.map(Into::into),
         ..run(Path::new("/tmp"))
     };
-    acp(Some("0123456789abcdef0123456789abcdef"))
-        .check()
-        .unwrap();
+    check_run(&acp(Some("0123456789abcdef0123456789abcdef"))).unwrap();
     assert_eq!(
-        acp(None).check().unwrap_err(),
+        check_run(&acp(None)).unwrap_err(),
         "a schedule runs Claude or Codex only"
     );
 }
@@ -957,7 +955,7 @@ fn brief_presets_arrive_once_and_paused() {
 /// The browser role and agents never reach a schedule request.
 #[test]
 fn browser_role_refuses_schedule() {
-    let add = Request::ScheduleAdd {
+    let add = Request::Schedule(ScheduleReq::ScheduleAdd {
         run: Run {
             kind: AgentKind::Claude,
             project: "/tmp".into(),
@@ -972,20 +970,20 @@ fn browser_role_refuses_schedule() {
         daily: true,
         replace: None,
         days: vec![],
-    };
+    });
     for r in [
         add,
-        Request::ScheduleList,
-        Request::ScheduleRemove { id: "x".into() },
-        Request::ScheduleRunNow { id: "x".into() },
-        Request::SchedulePause {
+        Request::Schedule(ScheduleReq::ScheduleList),
+        Request::Schedule(ScheduleReq::ScheduleRemove { id: "x".into() }),
+        Request::Schedule(ScheduleReq::ScheduleRunNow { id: "x".into() }),
+        Request::Schedule(ScheduleReq::SchedulePause {
             id: "x".into(),
             paused: true,
-        },
-        Request::SchedulePrecheck {
+        }),
+        Request::Schedule(ScheduleReq::SchedulePrecheck {
             id: "x".into(),
             command: "true".into(),
-        },
+        }),
     ] {
         let frame = serde_json::json!({ "id": 1, "request": &r }).to_string();
         assert!(crate::http::browser::allowed(&frame).is_err(), "{r:?}");

@@ -518,6 +518,18 @@ fn drain_remote_tab(
     Ok(())
 }
 
+/// Ticket 993: extracts the schedule id for `ScheduleRunNow` (runs off the frame loop).
+fn is_schedule_run_now(req: &Request) -> bool {
+    matches!(req, Request::Schedule(ScheduleReq::ScheduleRunNow { .. }))
+}
+
+fn schedule_run_now_id(req: Option<Request>) -> Option<String> {
+    match req {
+        Some(Request::Schedule(ScheduleReq::ScheduleRunNow { id })) => Some(id),
+        _ => None,
+    }
+}
+
 /// CHAT-USAGE: the read runs on a job, including registry resolution and account-folder checks.
 fn dispatch_session_context(
     jobs: &mut Jobs,
@@ -1084,11 +1096,11 @@ fn serve(
                     }
                     // Ticket 993: Run now starts a session (a seat's brief, a launch check): off this loop, with the
                     // owner's reach as on the socket.
-                    Ok(frame) if matches!(frame.request, Some(Request::ScheduleRunNow { .. })) => {
-                        let registry = registry.clone();
-                        let Some(Request::ScheduleRunNow { id }) = frame.request else {
-                            unreachable!()
-                        };
+                    Ok(frame) if frame.request.as_ref().is_some_and(is_schedule_run_now) => {
+                        let (registry, id) = (
+                            registry.clone(),
+                            schedule_run_now_id(frame.request).unwrap(),
+                        );
                         jobs.spawn(frame.id, move || crate::schedule::run_now(&registry, &id))
                     }
                     // Plugins (a catalogue read, an install) and `gh` runs (V2.5-8/9, ticket 373; a merge up to

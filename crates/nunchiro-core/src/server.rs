@@ -467,14 +467,14 @@ fn connection(
         }
         // Q9 en-b-J6-2: an added folder is checked on disk off the registry lock (owner only: `check_agent` above).
         if caller.is_none()
-            && let Request::TreeEdit { edit } = env.request
+            && let Request::Tree(TreeReq::TreeEdit { edit }) = env.request
         {
             drop(sessions);
-            let edit = edit.checked()?;
+            let edit = crate::tree::check_edit(edit)?;
             return registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?
-                .handle(Request::TreeEdit { edit });
+                .handle(Request::Tree(TreeReq::TreeEdit { edit }));
         }
         if caller.is_none() && matches!(env.request, Request::ProjectFolders) {
             drop(sessions); // ticket 1040: owner only, as above
@@ -532,7 +532,7 @@ fn connection(
             return crate::plugins::handle(home, sessions, env.request);
         }
         // v1b-20: owner only, like the two above; the act locks the registry itself.
-        if matches!(env.request, Request::WidgetAct { .. }) {
+        if matches!(env.request, Request::Widget(WidgetReq::WidgetAct { .. })) {
             drop(sessions);
             return crate::widgets::act::handle(home, registry, Some(stopping), env.request);
         }
@@ -734,7 +734,7 @@ fn connection(
             .map(crate::team::Opened::reply);
         }
         // Ticket 993: the owner's Run now (`check_agent` above refused a session caller); the start runs off the lock.
-        if let Request::ScheduleRunNow { id } = &env.request {
+        if let Request::Schedule(ScheduleReq::ScheduleRunNow { id }) = &env.request {
             drop(sessions);
             return crate::schedule::run_now(registry, id);
         }

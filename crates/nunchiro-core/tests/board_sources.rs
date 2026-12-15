@@ -1,5 +1,5 @@
 use nunchiro_core::{
-    api::{Reply, Request},
+    api::{BoardReq, Reply, Request},
     board,
 };
 use std::{
@@ -22,7 +22,7 @@ impl Home {
         Self(p.canonicalize().unwrap())
     }
     fn snapshot(&self) -> serde_json::Value {
-        match board::handle(&self.0, &[], Request::BoardSnapshot).unwrap() {
+        match board::handle(&self.0, &[], Request::Board(BoardReq::BoardSnapshot)).unwrap() {
             Reply::BoardSnapshot { board } => serde_json::to_value(board).unwrap(),
             _ => panic!("unexpected reply"),
         }

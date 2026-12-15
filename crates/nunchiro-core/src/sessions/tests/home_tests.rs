@@ -204,12 +204,12 @@ fn a_box_that_stays_full_gets_no_paste() {
     passes(&mut f);
     assert_eq!(got(&f), b"\x15\x15\x15", "no second clear, no paste");
     assert!(aside(&f).exists(), "kept a while");
-    f.core.homing.get_mut(&id).unwrap().at -= home::KEEP_STUCK;
+    f.core.home_drafts.homing.get_mut(&id).unwrap().at -= home::KEEP_STUCK;
     passes(&mut f);
     assert!(!aside(&f).exists(), "the words are still in the box");
     assert_eq!(send_row(&f, &mine.id).status, "queued");
     assert_eq!(draft_home(&mut f), None);
-    assert!(f.core.homing.contains_key(&id));
+    assert!(f.core.home_drafts.homing.contains_key(&id));
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn the_file_survives_a_restart() {
     )
     .unwrap();
     // As `Sessions::open` reads them: this session's words come back, a closed session's file goes.
-    f.core.drafts_home = home::load_aside(&f.home);
+    f.core.home_drafts.drafts_home = home::load_aside(&f.home);
     f.core.drop_orphan_asides();
     assert_eq!(draft_home(&mut f), Some(kept));
     assert!(!dir.join("gone-session.json").exists());
@@ -254,7 +254,7 @@ fn draft_put_back_pastes_into_an_empty_box_only() {
 fn words_no_window_took_stay_in_front() {
     let mut f = seat("home-merge", &boxed(WORDS));
     let id = f.id.clone();
-    f.core.drafts_home.insert(
+    f.core.home_drafts.drafts_home.insert(
         id.clone(),
         crate::api::DraftHome {
             words: "earlier words".into(),
@@ -298,7 +298,10 @@ fn take_back_clears_the_paste_and_keeps_the_row() {
     );
     assert!(f.core.entries[&id].delivery.pending_enter.is_none());
     assert_eq!(send_row(&f, &row.id).status, "queued");
-    assert!(f.core.later_rows.contains_key(&row.id), "it waits as Later");
+    assert!(
+        f.core.send_meta.later_rows.contains_key(&row.id),
+        "it waits as Later"
+    );
     // Nothing left to take back.
     assert!(
         f.core

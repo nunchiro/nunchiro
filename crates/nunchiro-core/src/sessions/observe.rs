@@ -497,7 +497,9 @@ impl Sessions {
     /// way, a switch or a walk, a start, a turn, or a screen the core waits on. A seat at rest (including one sitting
     /// on a settled permission or question card) has none of these.
     pub(crate) fn in_flight(&self) -> bool {
-        !(self.typed_answers.is_empty() && self.folder_grants.is_empty() && self.homing.is_empty())
+        !(self.typed_answers.is_empty()
+            && self.folder_grants.is_empty()
+            && self.home_drafts.homing.is_empty())
             || self.entries.iter().any(|(id, e)| {
                 e.delivery.in_flight()
                     || e.card_due.is_some()
@@ -522,7 +524,7 @@ impl Sessions {
         let mut take = |d: Duration| {
             best = Some(best.map_or(d, |cur| cur.min(d)));
         };
-        if let Some(closing) = &self.closing {
+        if let Some(closing) = &self.close_hold.closing {
             take(Duration::from_millis(
                 closing.until.saturating_sub(close_clock()),
             ));
@@ -548,7 +550,7 @@ impl Sessions {
                 take(d);
             }
         }
-        for h in self.homing.values() {
+        for h in self.home_drafts.homing.values() {
             if let Some(due) = h.deadline() {
                 take(due.saturating_duration_since(now));
             }
@@ -572,7 +574,7 @@ impl Sessions {
             if let Some((due, _)) = e.card_due {
                 take(due.saturating_duration_since(now));
             }
-            if !e.meta.send_queue.is_empty() || self.home_ask.contains(id) {
+            if !e.meta.send_queue.is_empty() || self.home_drafts.home_ask.contains(id) {
                 if let Some(t) = e.delivery.typing_until
                     && t > now
                 {
@@ -585,7 +587,7 @@ impl Sessions {
                 }
                 for send in &e.meta.send_queue {
                     if send.status == "queued"
-                        && let Some(t) = self.retry_at.get(&send.id)
+                        && let Some(t) = self.send_meta.retry_at.get(&send.id)
                         && *t > now
                     {
                         take(t.duration_since(now));
@@ -613,19 +615,20 @@ impl Sessions {
     fn observe_board_inner(&mut self, skip_file_stat: bool) {
         let fast = self.board_fast_key();
         let fresh_fast = self
-            .board_observed
+            .board
+            .observed
             .is_some_and(|(k, at)| k == fast && at.elapsed() < BOARD_IDLE);
         if skip_file_stat && fresh_fast {
             return;
         }
         let key = self.board_key();
-        if !skip_file_stat && fresh_fast && self.board_rows.as_ref().is_some_and(|(k, _)| *k == key)
+        if !skip_file_stat && fresh_fast && self.board.rows.as_ref().is_some_and(|(k, _)| *k == key)
         {
             return;
         }
-        self.board_observed = Some((fast, std::time::Instant::now()));
+        self.board.observed = Some((fast, std::time::Instant::now()));
         // Rows are built again only when what the board reads of them moved.
-        let mut cached = self.board_rows.take().filter(|(k, _)| *k == key);
+        let mut cached = self.board.rows.take().filter(|(k, _)| *k == key);
         let error = crate::board::observe(&self.home, || {
             let rows = cached.get_or_insert_with(|| {
                 let rows = self
@@ -643,21 +646,21 @@ impl Sessions {
             rows.1.clone()
         })
         .err();
-        self.board_rows = cached;
-        if error != self.board_error {
+        self.board.rows = cached;
+        if error != self.board.error {
             if let Some(error) = &error {
                 eprintln!("board observation: {error}");
             } else {
                 eprintln!("board observation recovered");
             }
-            self.board_error = error;
+            self.board.error = error;
         }
     }
     /// V2-6d: the closing row's drags hold until the close is final, so the board reads it too.
     fn board_entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries
             .values()
-            .chain(self.closing.as_ref().map(|c| &c.entry))
+            .chain(self.close_hold.closing.as_ref().map(|c| &c.entry))
     }
     /// S9: a hash of what the board reads: board.json and board.toml as stamped (any edit reads at once), and of each
     /// row (`board::session_state`, `manual_card`, `release_drags`, `reconcile_sessions`) its id, label, project,
@@ -749,8 +752,8 @@ impl Sessions {
                 return Err("too many prior Claude conversations on session".into());
             }
             if let Some(record) = self.detached_token_conv(&entry.meta)
-                && !self.token_conversations.contains(&record)
-                && self.token_conversations.len() >= store::TOKEN_CONVERSATIONS
+                && !self.token_origins.conversations.contains(&record)
+                && self.token_origins.conversations.len() >= store::TOKEN_CONVERSATIONS
             {
                 return Err("token conversation limit reached".into());
             }
@@ -779,7 +782,8 @@ impl Sessions {
         self.board_entries()
             .any(|e| e.meta.kind == AgentKind::Claude && e.meta.owns_agent_session_id(agent_id))
             || self
-                .token_conversations
+                .token_origins
+                .conversations
                 .iter()
                 .any(|t| t.kind == AgentKind::Claude && t.conversation == agent_id)
             || self.ran.lock().map_or(true, |r| r.contains(agent_id))
@@ -797,12 +801,12 @@ impl Sessions {
                 .entries
                 .get(id)
                 .and_then(|e| self.detached_token_conv(&e.meta))
-                && !self.token_conversations.contains(&record)
+                && !self.token_origins.conversations.contains(&record)
             {
-                if self.token_conversations.len() >= store::TOKEN_CONVERSATIONS {
+                if self.token_origins.conversations.len() >= store::TOKEN_CONVERSATIONS {
                     return Err("token conversation limit reached".into());
                 }
-                self.token_conversations.push(record);
+                self.token_origins.conversations.push(record);
             }
             let entry = self.entry(id)?;
             if entry.meta.kind == AgentKind::Claude

@@ -1,6 +1,34 @@
 //! Requests from session callers: who the caller is, what it may ask, and how its own requests run.
 use super::*;
-use crate::api::{ApprovalReq, ChatReq, MachineReq, PermissionReq, SessionReq};
+use crate::api::{
+    ApprovalReq, BoardReq, ChatReq, MachineReq, PermissionReq, ScheduleReq, SessionReq,
+};
+
+fn is_agent_schedule(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Schedule(
+            ScheduleReq::ScheduleList
+                | ScheduleReq::SchedulePropose { .. }
+                | ScheduleReq::ScheduleChange { .. }
+        ) | Request::Routine { .. }
+    )
+}
+
+fn is_agent_board(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Board(
+            BoardReq::BoardSnapshot
+                | BoardReq::BoardPut { .. }
+                | BoardReq::BoardMove { .. }
+                | BoardReq::BoardTaskPut { .. }
+                | BoardReq::BoardDone { .. }
+                | BoardReq::BoardAdd { .. }
+                | BoardReq::BoardSelf
+        )
+    )
+}
 impl Sessions {
     /// v1a-23: the leader pid of each live local session, with its token (the owner peer check names the caller).
     pub(crate) fn live_leaders(&mut self) -> Result<BTreeMap<u32, (u32, Option<String>)>, String> {
@@ -330,7 +358,7 @@ impl Sessions {
                 *level,
                 crate::approval::status(&self.home, name),
             ),
-            Request::BoardSourceGrant { name, level, .. } => approval(
+            Request::Board(BoardReq::BoardSourceGrant { name, level, .. }) => approval(
                 SubjectKind::Source,
                 name,
                 *level,
@@ -962,12 +990,7 @@ impl Sessions {
                 confirmed,
             }) => return self.answer_as_agent(caller, item, answer, *confirmed),
             // Ticket 993: only what the caller may read (`check_agent` refused every session that is no lead's seat).
-            Request::ScheduleList
-            | Request::SchedulePropose { .. }
-            | Request::ScheduleChange { .. }
-            | Request::Routine { .. } => {
-                return self.handle_agent_schedule(caller, &request);
-            }
+            req if is_agent_schedule(req) => return self.handle_agent_schedule(caller, &request),
             Request::SkillPropose { .. } => {
                 return crate::team::skills::propose_from_agent(self, caller, &request);
             }
@@ -1003,14 +1026,7 @@ impl Sessions {
             return self.room(Some(caller), request);
         }
         // V2.5-35 (ticket 183): a session's board requests carry the caller the core resolved (token, peer check).
-        if let Request::BoardSnapshot
-        | Request::BoardPut { .. }
-        | Request::BoardMove { .. }
-        | Request::BoardTaskPut { .. }
-        | Request::BoardDone { .. }
-        | Request::BoardAdd { .. }
-        | Request::BoardSelf = request
-        {
+        if is_agent_board(&request) {
             return self.board(crate::board::rights::Writer::Session(&caller.id), request);
         }
         if let Request::Session(

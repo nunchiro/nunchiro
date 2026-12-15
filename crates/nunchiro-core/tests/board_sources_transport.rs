@@ -61,9 +61,9 @@ fn board_sources_owner_api_and_equivalent_source_approval_command() {
     .unwrap();
     let view = match server::call(
         &core.home,
-        Request::BoardSourceStatus {
+        Request::Board(BoardReq::BoardSourceStatus {
             name: "demo".into(),
-        },
+        }),
     )
     .unwrap()
     {
@@ -89,11 +89,11 @@ fn board_sources_owner_api_and_equivalent_source_approval_command() {
     assert!(
         server::call(
             &core.home,
-            Request::BoardSourceGrant {
+            Request::Board(BoardReq::BoardSourceGrant {
                 name: "demo".into(),
                 level: nunchiro_core::approval::Level::Read,
                 hash: view.hash
-            }
+            })
         )
         .is_err()
     );

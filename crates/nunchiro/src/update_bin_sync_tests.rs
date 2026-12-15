@@ -43,7 +43,7 @@ fn update_sync_refreshes_stale_symlink_and_old_copy_in_isolated_home() {
     let link = bin_dir.join("nunchiro");
 
     let old_app = fake_bundle(&d.0, "Users/Applications", "Nunchiro.app");
-    let new_app = fake_bundle(&d.0, "Applications", "Nunchiro.app");
+    let new_app = fake_bundle(&home, "Applications", "Nunchiro.app");
     let old_bin = old_app.join("Contents/MacOS/nunchiro");
     let new_bin = new_app.join("Contents/MacOS/nunchiro");
 
@@ -92,7 +92,7 @@ fn update_sync_never_clobbers_unrelated_file_or_creates_uninstalled_link() {
     let d = TempDir::new("preserve");
     let home = d.0.join("home");
     fs::create_dir_all(&home).unwrap();
-    let new_app = fake_bundle(&d.0, "Applications", "Nunchiro.app");
+    let new_app = fake_bundle(&home, "Applications", "Nunchiro.app");
     let link = home.join(".local/bin/nunchiro");
 
     // 1. Absent ~/.local/bin/nunchiro stays absent during automatic update sync.
@@ -132,7 +132,7 @@ fn update_sync_never_clobbers_unrelated_file_or_creates_uninstalled_link() {
     fs::remove_file(&link).unwrap();
     let old_bin = fake_bundle(&d.0, "Old", "Nunchiro.app").join("Contents/MacOS/nunchiro");
     symlink(&old_bin, &link).unwrap();
-    let rc_app = fake_bundle(&d.0, "Applications", "Nunchiro RC.app");
+    let rc_app = fake_bundle(&home, "Applications", "Nunchiro RC.app");
     let cargo_app = fake_bundle(&d.0, "target/release/bundle/macos", "Nunchiro.app");
     let dmg_app = fake_bundle(&d.0, "Volumes/Nunchiro", "Nunchiro.app");
     let dmg_apps_app = fake_bundle(&d.0, "Volumes/Nunchiro/Applications", "Nunchiro.app");
@@ -159,4 +159,44 @@ fn update_sync_never_clobbers_unrelated_file_or_creates_uninstalled_link() {
     let err = crate::update::sync_installed_cli(&home, &new_app).unwrap_err();
     assert!(err.contains("is a link"), "{err}");
     assert_eq!(fs::read_link(outside.join("nunchiro")).unwrap(), old_bin);
+}
+
+fn write_sparse_macho(path: &Path, marker_offset: u64) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut f = fs::File::create(path).unwrap();
+    f.write_all(&0xcffa_edfeu32.to_be_bytes()).unwrap();
+    f.seek(SeekFrom::Start(marker_offset)).unwrap();
+    f.write_all(b"NUNCHIRO_HOME").unwrap();
+}
+
+#[test]
+fn old_copy_scan_matches_large_macho_and_chunk_boundary() {
+    let d = TempDir::new("large-macho");
+    let home = d.0.join("home");
+    let bin_dir = home.join(".local/bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let link = bin_dir.join("nunchiro");
+    let new_app = fake_bundle(&home, "Applications", "Nunchiro.app");
+    let new_bin = new_app.join("Contents/MacOS/nunchiro");
+
+    // 1. Real release CLI binaries (~72 MiB) have NUNCHIRO_HOME past 32 MiB; must classify as OldCopy.
+    write_sparse_macho(&link, 34 << 20);
+    assert_eq!(
+        crate::update_claims::inspect_cli_bin(&home, Some(&new_bin)).state,
+        crate::update_claims::CliBinState::OldCopy
+    );
+
+    // 2. Marker straddling the 64 KiB streaming chunk boundary must still match.
+    write_sparse_macho(&link, (64 << 10) - 4);
+    assert_eq!(
+        crate::update_claims::inspect_cli_bin(&home, Some(&new_bin)).state,
+        crate::update_claims::CliBinState::OldCopy
+    );
+
+    // 3. Valid Mach-O with marker past the 256 MiB scan cap must classify as Conflict.
+    write_sparse_macho(&link, 256 << 20);
+    assert_eq!(
+        crate::update_claims::inspect_cli_bin(&home, Some(&new_bin)).state,
+        crate::update_claims::CliBinState::Conflict
+    );
 }

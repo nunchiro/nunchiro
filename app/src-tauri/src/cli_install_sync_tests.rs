@@ -39,7 +39,7 @@ fn launch_sync_updates_stale_link_and_old_copy_without_clobbering_foreign_or_uni
     let d = TempDir::new("launch");
     let home = d.0.join("home");
     fs::create_dir_all(&home).unwrap();
-    let new_bin = bundle_bin(&d.0, "Applications", "Nunchiro.app");
+    let new_bin = bundle_bin(&home, "Applications", "Nunchiro.app");
     let old_bin = bundle_bin(&d.0, "UserApps", "Nunchiro.app");
     let link = home.join(".local/bin/nunchiro");
 

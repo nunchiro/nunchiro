@@ -10,7 +10,7 @@
 209 app/src-tauri/src/browser/keys.rs
 537 app/src-tauri/src/browser/mod.rs
 365 app/src-tauri/src/browser/view.rs
-454 app/src-tauri/src/cli_install.rs
+452 app/src-tauri/src/cli_install.rs
 55 app/src-tauri/src/crash.rs
 125 app/src-tauri/src/dev_load.rs
 466 app/src-tauri/src/fonts.rs

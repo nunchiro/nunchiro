@@ -440,14 +440,12 @@ mod tests {
         let bin = bundle(&d.0, "Applications", "Nunchiro.app");
         let link = home.join(".local/bin/nunchiro");
         let path = on_path(&home);
-        // The marker past the first 16 MiB reads as a Conflict, as before.
-        let mut late = vec![0u8; 17 << 20];
-        late.extend(b"NUNCHIRO_HOME");
-        std::fs::write(&link, &late).unwrap();
-        assert_eq!(
-            status(&home, Some(&bin), Some(&path)).state,
-            State::Conflict
-        );
+        // Valid Mach-O with the marker past the 256 MiB scan cap reads as a Conflict.
+        let mut f = std::fs::File::create(&link).unwrap();
+        std::io::Write::write_all(&mut f, &0xcffa_edfeu32.to_be_bytes()).unwrap();
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(256 << 20)).unwrap();
+        std::io::Write::write_all(&mut f, b"NUNCHIRO_HOME").unwrap();
+        assert_eq!(status(&home, Some(&bin), None).state, State::Conflict);
         // A FIFO there is a Conflict at once, never a hang.
         std::fs::remove_file(&link).unwrap();
         let fifo = CString::new(link.as_os_str().as_bytes()).unwrap();

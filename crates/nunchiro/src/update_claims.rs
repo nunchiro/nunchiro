@@ -329,18 +329,7 @@ fn is_installed_applications_dir(home: &Path, p: &Path) -> bool {
     let Some(parent) = p.ancestors().nth(4) else {
         return false;
     };
-    if parent == Path::new("/Applications") || parent == home.join("Applications") {
-        return true;
-    }
-    #[cfg(test)]
-    if parent.file_name() == Some(std::ffi::OsStr::new("Applications"))
-        && !p
-            .components()
-            .any(|c| c.as_os_str() == std::ffi::OsStr::new("Volumes"))
-    {
-        return true;
-    }
-    false
+    parent == Path::new("/Applications") || parent == home.join("Applications")
 }
 
 /// Whether `p` is an installed `Nunchiro.app` CLI binary eligible for automatic symlink sync:
@@ -368,10 +357,38 @@ fn has_macho_magic(bytes: &[u8; 4]) -> bool {
     )
 }
 
-/// Verifies an already-opened descriptor is a regular Mach-O binary whose first 16 MiB hold
+/// Shipped release CLI binaries are ~72 MiB with `NUNCHIRO_HOME` near ~32 MiB; scanning up to
+/// 256 MiB (including the initial 4 Mach-O magic bytes) in streaming 64 KiB chunks gives ample
+/// headroom without loading the file into RAM.
+const OLD_COPY_SCAN_CAP: u64 = 256 * 1024 * 1024;
+const OLD_COPY_CHUNK_BYTES: usize = 64 * 1024;
+
+fn contains_bytes(mut hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    while hay.len() >= needle.len() {
+        // SAFETY: `hay` is valid for `hay.len()` bytes; `memchr` only reads within that range.
+        let found =
+            unsafe { libc::memchr(hay.as_ptr().cast(), libc::c_int::from(first), hay.len()) };
+        if found.is_null() {
+            return false;
+        }
+        let offset = (found as usize) - (hay.as_ptr() as usize);
+        let after = &hay[offset + 1..];
+        if after.starts_with(rest) {
+            return true;
+        }
+        hay = after;
+    }
+    false
+}
+
+/// Verifies an already-opened descriptor is a regular Mach-O binary whose first 256 MiB hold
 /// `NUNCHIRO_HOME`, returning its `(device, inode)`.
 fn verify_nunchiro_macho(mut f: fs::File) -> Option<(u64, u64)> {
     const MARK: &[u8] = b"NUNCHIRO_HOME";
+    const OVERLAP: usize = MARK.len() - 1;
     let m = f.metadata().ok()?;
     if !m.is_file() {
         return None;
@@ -381,14 +398,30 @@ fn verify_nunchiro_macho(mut f: fs::File) -> Option<(u64, u64)> {
     if !has_macho_magic(&magic) {
         return None;
     }
-    let mut rest = Vec::new();
-    f.take((16 << 20) - 4).read_to_end(&mut rest).ok()?;
-    rest.windows(MARK.len())
-        .any(|w| w == MARK)
-        .then_some((m.dev(), m.ino()))
+    let mut remaining = OLD_COPY_SCAN_CAP - magic.len() as u64;
+    let mut buf = vec![0u8; OVERLAP + OLD_COPY_CHUNK_BYTES];
+    let mut carry = 0usize;
+    while remaining > 0 {
+        let to_read = (OLD_COPY_CHUNK_BYTES as u64).min(remaining) as usize;
+        let n = match f.read(&mut buf[carry..carry + to_read]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        remaining -= n as u64;
+        let len = carry + n;
+        if contains_bytes(&buf[..len], MARK) {
+            return Some((m.dev(), m.ino()));
+        }
+        let keep = OVERLAP.min(len);
+        buf.copy_within(len - keep..len, 0);
+        carry = keep;
+    }
+    None
 }
 
-/// The (device, inode) of `p` when it is a regular Mach-O binary whose first 16 MiB hold
+/// The (device, inode) of `p` when it is a regular Mach-O binary whose first 256 MiB hold
 /// `NUNCHIRO_HOME`. Opened without following links and without blocking (a FIFO never hangs),
 /// verified on the fd.
 fn old_cli_copy_id(p: &Path) -> Option<(u64, u64)> {
@@ -551,10 +584,15 @@ fn put_old_copy(
             unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
         }
     };
-    let rollback_name = || {
-        if swap(&tmp, NAME).is_ok() {
-            drop_ours();
-        }
+    let rollback_name = |reason: &str| -> std::io::Result<()> {
+        swap(&tmp, NAME).map_err(|e| {
+            std::io::Error::other(format!(
+                "{reason} and could not be put back ({e}); it is now ~/.local/bin/{}",
+                tmp.to_string_lossy()
+            ))
+        })?;
+        drop_ours();
+        Ok(())
     };
     if let Err(e) = swap(&tmp, NAME) {
         drop_ours();
@@ -566,7 +604,7 @@ fn put_old_copy(
         });
     }
     if !old.is_some_and(|id| is_regular_at_id(fd, &tmp, id)) {
-        rollback_name();
+        rollback_name("something else appeared at ~/.local/bin/nunchiro")?;
         return Err(std::io::Error::other(
             "something else appeared at ~/.local/bin/nunchiro; nothing was changed",
         ));
@@ -583,25 +621,31 @@ fn put_old_copy(
                 )
             };
             let Some(prev_old_id) = old_cli_copy_id_at(fd, OLD) else {
-                rollback_name();
+                rollback_name("~/.local/bin/nunchiro.old is already there")?;
                 return Err(eexist_err());
             };
             if let Err(swap_err) = swap(&tmp, OLD) {
-                rollback_name();
+                rollback_name("could not move ~/.local/bin/nunchiro aside")?;
                 return Err(swap_err);
             }
             if is_regular_at_id(fd, &tmp, prev_old_id) {
                 // SAFETY: `fd` is an open directory fd and `tmp` holds the verified superseded backup.
-                cvt_libc(unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) })?;
+                // Both `nunchiro` and `nunchiro.old` are already in place, so cleanup is best-effort.
+                let _ = unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
                 Ok(())
             } else {
-                let _ = swap(&tmp, OLD);
-                rollback_name();
+                swap(&tmp, OLD).map_err(|e| {
+                    std::io::Error::other(format!(
+                        "something else appeared at ~/.local/bin/nunchiro.old and could not be put back ({e}); it is now ~/.local/bin/{}",
+                        tmp.to_string_lossy()
+                    ))
+                })?;
+                rollback_name("~/.local/bin/nunchiro.old is already there")?;
                 Err(eexist_err())
             }
         }
         Err(e) => {
-            rollback_name();
+            rollback_name("could not move ~/.local/bin/nunchiro aside")?;
             Err(e)
         }
     }

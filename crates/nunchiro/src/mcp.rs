@@ -116,7 +116,7 @@ fn tools() -> Vec<Tool> {
         agent_start(),
         Tool {
             name: "agent_prompt",
-            description: "Type a prompt into an agent and submit it (nunchiro agent prompt); with wait, until a state.",
+            description: "Type a prompt into an agent and submit it (nunchiro agent prompt); with wait, until a state. If the agent is busy, the prompt is queued behind the active turn (not yet delivered) and the result includes note and cancel_command (nunchiro agent cancel <session> <send-id>).",
             schema: || {
                 schema(
                     &["agent", "text"],
@@ -141,7 +141,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "agent_send",
-            description: "Type text into an agent without submitting it (nunchiro agent send).",
+            description: "Send text to an agent (submits to agents; types without Enter into shells; nunchiro agent send). If the agent is busy, the send is queued behind the active turn (not yet delivered) and the result includes note and cancel_command (nunchiro agent cancel <session> <send-id>).",
             schema: || {
                 schema(
                     &["agent", "text"],
@@ -222,11 +222,11 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "agent_stop",
-            description: "Stop and close a session by its id (nunchiro session close). A caller closes only itself and the sessions it started.",
+            description: "Stop and close a session by its full session id (exact; no label or prefix) via nunchiro session close. A caller closes only itself and the sessions it started.",
             schema: || {
                 schema(
                     &["id"],
-                    json!({"id": {"type": "string", "description": "session id"}}),
+                    json!({"id": {"type": "string", "description": "full session id (exact; no label or prefix)"}}),
                 )
             },
             build: |v| Ok(vec!["session".into(), "close".into(), text(v, "id")?]),

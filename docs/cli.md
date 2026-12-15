@@ -353,10 +353,13 @@ refused with `agent_blocked`. For a Claude agent a session token may submit only
 `/compact` as slash commands; any other text starting with `/` is refused (the user is not limited),
 except inner lines of a bracketed paste after visible text starting with a word holding two or more `/` (such as `//...` or `/path/...`). Fails with `agent_prompt_stalled` when the agent shows no activity
 within 5 seconds of delivery, and with `agent_wait_timeout` at the timeout. If the agent is busy the send waits in its
-visible "send when ready" queue and is delivered once when it is ready; `agent cancel` removes it.
+visible "send when ready" queue and is delivered once when it is ready; the command exits 0 with the queued delivery
+JSON (preserving `type` and `send` while adding `note` and `cancel_command`) and writes a stderr notice stating that
+the prompt is waiting behind an active turn (not yet delivered) with the exact `nunchiro agent cancel <id> <send-id>`
+command (prefixed with `--machine <alias>` when `--machine` is set). `agent cancel` removes it.
 
 ### `nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]`
-Like `prompt` but returns after delivery (or queueing) with the agent's state, without waiting for the turn to finish.
+Like `prompt` but returns after delivery (or queueing) with the agent's state, without waiting for the turn to finish (and emits the same queued notice and `cancel_command` if the agent is busy).
 
 ### `nunchiro agent wait <agent> --until working|done|idle|blocked|failed|exited [--timeout <ms>]`
 Blocks until the agent reaches any listed state; prints the agent as `agent get` does. `agent_wait_timeout` on timeout.
@@ -402,7 +405,7 @@ is calling, from its token or, for the owner token, from the process asking; no 
 every session `--mine` is refused.
 
 ### `nunchiro agent close <agent>`
-Stops and closes `<agent>` by id or label, resolving remote sessions automatically from durable routes.
+Stops and closes `<agent>` by full id, label or unique id prefix (`nunchiro session close` stays exact full id only), resolving remote sessions automatically from durable routes.
 
 ### `nunchiro agent send-keys <agent> <key>...`
 Sends keys to the agent. With no dialog, permission prompt or question open, the keys pass through. While one is open, a

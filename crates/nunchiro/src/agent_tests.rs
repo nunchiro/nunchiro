@@ -229,3 +229,71 @@ fn resolve_prefers_running_session_for_duplicate_label_and_refuses_two_running()
     assert!(msg.contains("b2c3d4e5 (twin)"), "{msg}");
     assert!(msg.contains("c3d4e5f6 (twin)"), "{msg}");
 }
+
+#[test]
+fn sanitize_label_and_ambiguity_error_strip_controls_and_hidden_chars() {
+    let dirty = "bad\x1b[31m\u{9b}2J\u{202E}name\u{200B}";
+    assert_eq!(sanitize_label(dirty), "bad[31m2Jname");
+
+    let a = fixture_session("a1b2c3d4-1111-4000-8000-000000000001", dirty, "running");
+    let b = fixture_session("b2c3d4e5-2222-4000-8000-000000000002", dirty, "running");
+    let err = resolve_in_snapshot(vec![a, b], dirty).unwrap_err();
+    let ResolveMiss::Ambiguous(msg) = err else {
+        panic!("expected Ambiguous label, got {err:?}");
+    };
+    for forbidden in ['\x1b', '\u{9b}', '\u{202E}', '\u{200B}'] {
+        assert!(!msg.contains(forbidden), "leaked {forbidden:?} in {msg:?}");
+    }
+    assert!(
+        msg.contains("ambiguous agent label \"bad[31m2Jname\""),
+        "{msg}"
+    );
+    assert!(msg.contains("a1b2c3d4 (bad[31m2Jname)"), "{msg}");
+    assert!(msg.contains("b2c3d4e5 (bad[31m2Jname)"), "{msg}");
+}
+
+#[test]
+fn queued_notice_and_delivery_json_state_active_turn_and_exact_cancel_command() {
+    let mut s = fixture_session("a1b2c3d4-1111-4000-8000-000000000001", "worker", "running");
+    s.attention.working = true;
+    let send = nunchiro_core::delivery::Send {
+        id: "send-42".into(),
+        sender: "user".into(),
+        at: 1,
+        completion_seq: 0,
+        last_activity: 0,
+        content: "follow up".into(),
+        keys: vec![],
+        submit: true,
+        status: "queued".into(),
+        settle: None,
+        remote: None,
+        replaced: None,
+    };
+
+    let notice = queued_notice(&s, &send.id, None);
+    assert!(notice.contains("waiting behind an active turn"), "{notice}");
+    assert!(notice.contains("not yet delivered"), "{notice}");
+    assert!(
+        notice.contains("nunchiro agent cancel a1b2c3d4-1111-4000-8000-000000000001 send-42"),
+        "{notice}"
+    );
+
+    let json = queued_delivery_value(&s, &send, None).unwrap();
+    assert_eq!(json["type"], "delivery");
+    assert_eq!(json["send"]["id"], "send-42");
+    assert_eq!(json["send"]["status"], "queued");
+    assert_eq!(json["note"], notice);
+    assert_eq!(
+        json["cancel_command"],
+        "nunchiro agent cancel a1b2c3d4-1111-4000-8000-000000000001 send-42"
+    );
+
+    let remote_notice = queued_notice(&s, &send.id, Some("macbook"));
+    assert!(
+        remote_notice.contains(
+            "nunchiro --machine macbook agent cancel a1b2c3d4-1111-4000-8000-000000000001 send-42"
+        ),
+        "{remote_notice}"
+    );
+}

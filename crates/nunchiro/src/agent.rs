@@ -20,6 +20,48 @@ fn needs_answer(session: &Session) -> Result<(), String> {
 fn at_dialog(session: &Session) -> bool {
     (session.pending.iter()).any(|d| d.kind == nunchiro_core::queue::Kind::Dialog)
 }
+fn cancel_command(session_id: &str, send_id: &str, machine: Option<&str>) -> String {
+    match machine {
+        Some(m) => format!("nunchiro --machine {m} agent cancel {session_id} {send_id}"),
+        None => format!("nunchiro agent cancel {session_id} {send_id}"),
+    }
+}
+/// Human-readable notice for a queued prompt/send returning exit 0: makes clear it has not been delivered yet and
+/// prints the exact cancel command.
+fn queued_notice(session: &Session, send_id: &str, machine: Option<&str>) -> String {
+    let cancel = cancel_command(&session.id, send_id, machine);
+    if status(session) == "blocked" {
+        format!(
+            "queued: prompt is waiting while agent is blocked (not yet delivered); cancel with: {cancel}"
+        )
+    } else {
+        format!(
+            "queued: prompt is waiting behind an active turn (not yet delivered); cancel with: {cancel}"
+        )
+    }
+}
+/// Backward-compatible delivery JSON: preserves `type: "delivery"` and `send` untouched while adding `note` and
+/// `cancel_command` so callers (including MCP tools) see why the prompt is queued and how to drop it.
+fn queued_delivery_value(
+    session: &Session,
+    send: &nunchiro_core::delivery::Send,
+    machine: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let mut value =
+        serde_json::to_value(Reply::Delivery { send: send.clone() }).map_err(|e| e.to_string())?;
+    value["note"] = queued_notice(session, &send.id, machine).into();
+    value["cancel_command"] = cancel_command(&session.id, &send.id, machine).into();
+    Ok(value)
+}
+fn output_queued_delivery(
+    session: &Session,
+    send: &nunchiro_core::delivery::Send,
+    machine: Option<&str>,
+) -> Result<(), String> {
+    eprintln!("{}", queued_notice(session, &send.id, machine));
+    println!("{}", queued_delivery_value(session, send, machine)?);
+    Ok(())
+}
 /// Ends with exit 2 for a prompt kept behind such a question: which session waits at what, that the prompt is kept,
 /// what to do, and how to drop the prompt. `machine`: the `--machine` this command ran with.
 fn kept_behind(session: &Session, send: &str, machine: Option<&str>) -> String {
@@ -38,19 +80,18 @@ fn kept_behind(session: &Session, send: &str, machine: Option<&str>) -> String {
             labels.join(" / ")
         })
         .unwrap_or_default();
-    let (on, cli, trust) = match machine {
+    let (on, trust) = match machine {
         Some(m) => (
             format!(" on {m}"),
-            format!("nunchiro --machine {m}"),
             " To trust a folder for later starts, run the agent once in that folder in a terminal on that Mac.",
         ),
-        None => (String::new(), "nunchiro".into(), ""),
+        None => (String::new(), ""),
     };
+    let cancel = cancel_command(&session.id, send, machine);
     format!(
         "{NEEDS_ANSWER}: {name} waits at a question in its terminal{on} ({choices}). The prompt is queued and goes in once \
          the question is answered there; the Nunchiro window shows the question as a card on that session.{trust} To \
-         drop the prompt: {cli} agent cancel {} {send}",
-        session.id
+         drop the prompt: {cancel}"
     )
 }
 fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
@@ -186,7 +227,10 @@ fn is_id_prefix(name: &str) -> bool {
 }
 
 fn sanitize_label(label: &str) -> String {
-    label.chars().filter(|c| !c.is_control()).collect()
+    label
+        .chars()
+        .filter(|c| !c.is_control() && !nunchiro_core::board::rights::hidden(*c))
+        .collect()
 }
 
 fn format_candidates(sessions: &[&Session]) -> String {
@@ -266,14 +310,16 @@ fn resolve_in_snapshot(mut sessions: Vec<Session>, name: &str) -> Result<Session
             .map(|&i| &sessions[i])
             .collect();
         return Err(ResolveMiss::Ambiguous(format!(
-            "ambiguous agent \"{name}\" matches both label and id prefix ({}); use full session id",
+            "ambiguous agent \"{}\" matches both label and id prefix ({}); use full session id",
+            sanitize_label(name),
             format_candidates(&combined)
         )));
     }
     if label_idx.len() > 1 {
         let refs: Vec<&Session> = label_idx.iter().map(|&i| &sessions[i]).collect();
         return Err(ResolveMiss::Ambiguous(format!(
-            "ambiguous agent label \"{name}\" ({}); use session id",
+            "ambiguous agent label \"{}\" ({}); use session id",
+            sanitize_label(name),
             format_candidates(&refs)
         )));
     }
@@ -283,7 +329,8 @@ fn resolve_in_snapshot(mut sessions: Vec<Session>, name: &str) -> Result<Session
     if prefix_idx.len() > 1 {
         let refs: Vec<&Session> = prefix_idx.iter().map(|&i| &sessions[i]).collect();
         return Err(ResolveMiss::Ambiguous(format!(
-            "ambiguous agent id prefix \"{name}\" ({}); use a longer prefix or full session id",
+            "ambiguous agent id prefix \"{}\" ({}); use a longer prefix or full session id",
+            sanitize_label(name),
             format_candidates(&refs)
         )));
     }
@@ -722,10 +769,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
                 if at_dialog(&session) {
                     return Err(kept_behind(&session, &send.id, machine.as_deref()));
                 }
-                println!(
-                    "{}",
-                    serde_json::to_string(&Reply::Delivery { send }).map_err(|e| e.to_string())?
-                );
+                output_queued_delivery(&session, &send, machine.as_deref())?;
                 return Ok(());
             }
             if *command == "send" {
@@ -755,11 +799,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
                             && status(&session) == "blocked"
                             && until.iter().any(|u| u == "blocked")
                     {
-                        println!(
-                            "{}",
-                            serde_json::to_string(&Reply::Delivery { send: row.clone() })
-                                .map_err(|e| e.to_string())?
-                        );
+                        output_queued_delivery(&session, row, machine.as_deref())?;
                         return Ok(());
                     }
                     thread::sleep(Duration::from_millis(50));

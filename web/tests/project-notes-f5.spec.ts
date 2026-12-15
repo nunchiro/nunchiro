@@ -52,7 +52,7 @@ test('project_notes_design_first: the line, the question card in the chat, its a
   const s = chatCore.chat('nunchiro');
   append(s.file, rec.user('Next: search across every settings page. Design it with me first.'), rec.assistant('One question at a time. The answers go to Project notes as decisions.'), rec.end());
   const asked = await fake(page, s.cwd, { design_first: true }, (id) => [
-    { id: 'q1', session_id: id, kind: 'owner', text: 'q', observed_at: Date.now(), owner: { type: 'design', place: s.cwd, question: 'Should search also find values, like a model name or a path, or only row names?', options: ['Row names only', 'Names and values'] } } as unknown as Decision,
+    { id: 'q1', session_id: id, kind: 'owner', text: 'q', choices: [], observed_at: Date.now(), owner: { type: 'design', place: s.cwd, question: 'Should search also find values, like a model name or a path, or only row names?', options: ['Row names only', 'Names and values'] } } as unknown as Decision,
   ]);
   await openChat(page, s.id);
   const box = chat(page, s.id).locator('[data-design-first]');
@@ -82,7 +82,7 @@ test('project_notes_f5_shots @shots: the notes tab and design first, light and d
   const s = chatCore.chat('nunchiro');
   append(s.file, rec.user('Next: search across every settings page. Design it with me first.'), rec.assistant('One question at a time. The answers go to Project notes as decisions.'), rec.end());
   await fake(page, s.cwd, { design_first: true }, (id) => [
-    { id: 'q1', session_id: id, kind: 'owner', text: 'q', observed_at: Date.now(), owner: { type: 'design', place: s.cwd, question: 'Should search also find values, like a model name or a path, or only row names?', options: ['Row names only', 'Names and values'] } } as unknown as Decision,
+    { id: 'q1', session_id: id, kind: 'owner', text: 'q', choices: [], observed_at: Date.now(), owner: { type: 'design', place: s.cwd, question: 'Should search also find values, like a model name or a path, or only row names?', options: ['Row names only', 'Names and values'] } } as unknown as Decision,
   ]);
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });

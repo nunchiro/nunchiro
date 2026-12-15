@@ -49,6 +49,7 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
   const [on, setOn] = useState(false);
   const [holdWidth, setHoldWidth] = useState<number | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Callers must key StepCard by `d.id` so an in-flight hold timer/doneRef never fires for a different decision.
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
   const start = (width?: number) => {

@@ -286,12 +286,28 @@ test.describe('search pixels', { tag: '@chromium' }, () => {
     );
     // Ticket 1041 lane 7b (N081): a running session's dot is the working light's blue, not the draft's grey fill.
     const run = await hits.locator('.sgd[data-state="running"]').first().evaluate((e) => getComputedStyle(e).backgroundColor);
-    // The A+B+C polish made the focus ring neutral (the draft's is blue), and Design Book v0.5 raised .sgp to 11px and .hit to --fs-meta (12px).
+    // The A+B+C polish made the focus ring neutral (the draft's is blue), and Design Book v0.5 set .sgp to --fs-11 (11px) and .hit to --fs-meta (11.5px).
     const hitStyle = await hits.locator('.hit[aria-selected="true"]').first().evaluate((e) => {
       const s = getComputedStyle(e);
       return { ring: s.outlineColor, bg: s.backgroundColor, color: s.color, fontSize: s.fontSize };
     });
     const projSize = await hits.locator('.sgp').first().evaluate((e) => getComputedStyle(e).fontSize);
+    const expectedTokens = await page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.style.backgroundColor = 'var(--select-bg)';
+      probe.style.color = 'var(--select-text)';
+      probe.style.fontSize = 'var(--fs-meta)';
+      document.body.appendChild(probe);
+      const s = getComputedStyle(probe);
+      const out = { bg: s.backgroundColor, color: s.color, metaSize: s.fontSize };
+      probe.remove();
+      return out;
+    });
+    expect(projSize).toBe('11px');
+    expect(hitStyle.fontSize).toBe(expectedTokens.metaSize);
+    expect(hitStyle.fontSize).toBe('11.5px');
+    expect(hitStyle.bg).toBe(expectedTokens.bg);
+    expect(hitStyle.color).toBe(expectedTokens.color);
     const map = r8Map(page);
     await expectMatchesMockup(page, '06-search.html', '#o6a [role="listbox"]', hits, {
       name: 'search-hits',

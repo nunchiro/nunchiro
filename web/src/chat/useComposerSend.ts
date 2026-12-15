@@ -507,8 +507,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const typed = boxText(el);
     // Context chips go after the words, as Enter's send does; a bash command carries none.
     const refs = typed.startsWith('!') ? [] : refsOf(target.id);
-    const lead = refs.length ? withRefs(typed, refs) : target.kind === 'shell' ? typed : typed.replace(/\s+$/, '');
-    const text = [lead, ...saved.paths].filter(Boolean).join('\n');
+    const text = [withRefs(typed, refs), ...saved.paths].filter(Boolean).join('\n');
     el.value = '';
     el.style.height = '';
     el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text

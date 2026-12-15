@@ -4,7 +4,7 @@
 # line of core-set.txt, so the macOS web job still runs them (seconds). tests/scenario/test_ci_ratchets.py checks both.
 hint-labels.spec.ts | no two default bindings share a chord
 i18n-glossary-terms.spec.ts
-i18n-translations.spec.ts | cjk_punctuation|all_keys_all_languages
+i18n-translations.spec.ts | cjk_punctuation|all_keys_all_languages|english_fallback_exemption
 i18n-remaining-catalogue.spec.ts
 i18n-chat-catalogue.spec.ts
 i18n-key-sets.spec.ts

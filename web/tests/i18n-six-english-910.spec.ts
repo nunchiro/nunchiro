@@ -5,6 +5,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { EN, TABLES } from './i18n-tables';
+import { stripUntranslatedFallback, untranslatedFallbackPatterns } from './fixtures/ui-scan';
 import { allPageIds, goPage } from './settings-nav';
 
 const LANGS = ['ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const;
@@ -84,18 +85,10 @@ async function texts(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 
-/** English-first fallback patterns for keys present in EN but absent from `lang`'s table. */
-const untranslatedFallbacks = (lang: L): RegExp[] => {
-  const table = TABLES[lang] ?? {};
-  return Object.entries(EN)
-    .filter(([k]) => !(k in table))
-    .map(([, v]) => new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{[^}]+\\\}/g, '.+')}$`));
-};
-
 /** The English words (and raw keys) in one view, as `word (text)`. */
 function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
-  const fallbacks = untranslatedFallbacks(lang);
+  const fallbacks = untranslatedFallbackPatterns(EN, TABLES[lang]);
   const latin = ['es', 'fr', 'pt'].includes(lang);
   const out: string[] = [];
   for (const line of lines) {
@@ -107,9 +100,9 @@ function english(lang: L, lines: string[]): string[] {
       const k = tok.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
       if (KEYS.has(k)) out.push(`${k} (${from})`);
     }
-    if (fallbacks.some((re) => re.test(trimmed))) continue;
+    const remaining = stripUntranslatedFallback(trimmed, fallbacks).replace(/Agent Client Protocol|claude mcp add/g, ' ');
     // A path, a file name or a variable is code, the same in every language.
-    const plain = text.replace(/\S*[/.~$=#_@]\S*/g, ' ');
+    const plain = remaining.replace(/\S*[/.~$=#_@]\S*/g, ' ');
     for (const w of plain.match(/\p{L}+/gu) ?? []) {
       const lw = w.toLowerCase();
       if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || (latin && mine.has(lw))) continue;

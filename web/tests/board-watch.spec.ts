@@ -305,9 +305,11 @@ test('board_columns_follow_language: the four column names come from the app lan
     if (language === 'en') expect(heads).not.toMatch(/[가-힣]/);
     if (language === 'ko') expect(heads).not.toMatch(/Needs you|Working|To do|Done/);
   }
-  // Every key exists in all eight languages and none is empty.
+  // Every defined key is non-empty; keys absent from a non-English table fall back to English until translated.
   const keys = Object.keys(words.en);
-  for (const [language, table] of Object.entries(tables)) for (const k of keys) expect(table[k]?.trim(), `${language} ${k}`).toBeTruthy();
+  for (const [language, table] of Object.entries(tables))
+    for (const k of keys)
+      if (language === 'en' || k in table) expect(table[k]?.trim(), `${language} ${k}`).toBeTruthy();
 });
 
 test('board_watch_basic_interactions: click, Enter, right-click menu, Esc and focus return on the card, the detail panel and the view-options menu', async ({ app, core }) => {

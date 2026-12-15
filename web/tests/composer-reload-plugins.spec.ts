@@ -23,27 +23,31 @@ const box = (page: Page) => page.locator('.cbox textarea:not(.hoff-edit)').first
 const menu = (page: Page) => page.getByRole('listbox', { name: 'Commands and skills' });
 const reload = (page: Page) => menu(page).getByRole('option', { name: /^\/reload-plugins/ });
 
-const SEATS: [string, Partial<Session>, boolean][] = [
+const SEATS: [string, Partial<Session>, boolean, string?][] = [
   ['claude', {}, true],
+  ['claude Home-locked with a mixed-case file', { home_lock: true }, false, 'Reload-Plugins'],
   ['claude Home-locked', { home_lock: true }, false],
   ['claude read-only', { read_only: true }, false],
   ['codex', { kind: 'codex' }, false],
 ];
-for (const [seat, patch, offered] of SEATS) {
+for (const [seat, patch, offered, file = 'reload-plugins'] of SEATS) {
   test(`reload_plugins: ${seat} ${offered ? 'is offered it' : 'is not offered it'}`, async ({ page, chatCore }) => {
     const s = chatCore.chat('alpha');
     // A project command of the same name must not bring it back where it is not offered.
     if (!offered) {
       const commands = path.join(chatCore.project('alpha'), '.claude/commands');
       fs.mkdirSync(commands, { recursive: true });
-      fs.writeFileSync(path.join(commands, 'reload-plugins.md'), '# mine\n');
+      fs.writeFileSync(path.join(commands, `${file}.md`), '# mine\n');
+      fs.writeFileSync(path.join(commands, 'rezz-loaded.md'), '# mine\n');
     }
     await as(page, patch);
     await openChat(page, s.id);
     await box(page).click();
     await box(page).pressSequentially('/re');
     await expect(menu(page).getByRole('option', { name: /^\/review/ })).toBeVisible();
-    await expect(reload(page)).toHaveCount(offered ? 1 : 0);
+    // The project's files arrive after the built-ins: a count of none taken before them proves nothing.
+    if (!offered && patch.kind !== 'codex') await expect(menu(page).getByRole('option', { name: /^\/rezz-loaded/ })).toBeVisible();
+    await expect(menu(page).getByRole('option', { name: /^\/reload-plugins/i })).toHaveCount(offered ? 1 : 0);
     if (offered) {
       await expect(reload(page)).toContainText('Load plugin changes');
       await box(page).pressSequentially('load-p');

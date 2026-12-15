@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import type { Session } from '../src/types';
 import { ownerOk } from './acp-fakes';
 import { expect, openWindow, test } from './fixtures';
 import { extTab, goPage } from './settings-nav';
@@ -28,7 +29,7 @@ const WIDGETS = {
 const STUB: Record<string, unknown> = { extensions_list: LIST, widget_list: { list: WIDGETS } };
 
 /** Answers the stubbed ops from the window; the rest passes through. */
-async function stub(app: Page, over: Record<string, unknown> = {}, seen: { op: string; command?: string[] }[] = []) {
+async function stub(app: Page, over: Record<string, unknown> = {}, seen: { op: string; command?: string[] }[] = [], seat?: Partial<Session>) {
   const answers = { ...STUB, ...over };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -39,7 +40,12 @@ async function stub(app: Page, over: Record<string, unknown> = {}, seen: { op: s
       if (op && op in answers) return ws.send(JSON.stringify({ id: msg.id, response: { Ok: answers[op] } }));
       server.send(m);
     });
-    server.onMessage((m) => ws.send(m));
+    server.onMessage((m) => {
+      // Sends every session as another kind of seat, as another core would.
+      const frame = seat && typeof m === 'string' ? (JSON.parse(m) as { event?: string; sessions?: Session[] }) : null;
+      if (frame?.event === 'snapshot' && frame.sessions) return ws.send(JSON.stringify({ ...frame, sessions: frame.sessions.map((x) => ({ ...x, ...seat })) }));
+      ws.send(m);
+    });
   });
 }
 
@@ -142,6 +148,7 @@ test('agent_config_too_large_is_named_not_empty: a config past the core read cap
   await stub(app, { extensions_list: { ...LIST, mcp: [], mcp_too_large: [{ file: '~/.claude.json', bytes: 20 * 2 ** 20 }] } });
   await openWindow(app);
   await openExtensions(app);
+  await extTab(app, 'MCP');
   const mcp = app.locator('[data-mcp="agents"]');
   await expect(mcp).toContainText('~/.claude.json is too large to read (20 MB).');
   await expect(mcp).not.toContainText('No MCP servers configured');
@@ -264,4 +271,51 @@ test('custom_item_remove_C11: Remove asks, then moves the folder aside and drops
   expect(fs.existsSync(path.join(core.home, 'extensions/.removed', removed[0], 'skills/review/SKILL.md'))).toBe(true);
   const stored = JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features?.['extensions.enabled'];
   expect(stored).toEqual(['nunchiro']);
+});
+
+const RESTART_SEATS: [string, Partial<Session>, number][] = [
+  ['claude', {}, 1],
+  ['ACP', { kind: 'acp', acp_agent: 'antigravity' }, 0],
+  ['Home-locked claude', { home_lock: true }, 0],
+];
+for (const [seat, patch, offered] of RESTART_SEATS) {
+  test(`mcp_restart_keep: ${seat} seat ${offered ? 'is offered' : 'is not offered'} a restart for a server of all projects`, async ({ app, core }) => {
+    core.cli('session', 'start', '--kind', 'claude', '--project', core.project('api-server'), '--label', 'api-server');
+    const added = { agent: 'nunchiro', name: 'srv', command: ['srv-mcp'], env: [] };
+    await stub(app, { extensions_mcp_add: { ...LIST, own: [added] } }, [], patch);
+    await openWindow(app, {}, core);
+    await app.getByRole('button', { name: /^api-server, / }).click();
+    await openExtensions(app);
+    await extTab(app, 'MCP');
+    const own = app.locator('[data-mcp="own"]');
+    await own.getByRole('textbox', { name: 'Server name' }).fill('srv');
+    await own.getByRole('textbox', { name: 'Command' }).fill('srv-mcp');
+    await own.getByRole('button', { name: 'Add for Nunchiro sessions' }).click();
+    await expect(own.getByRole('button', { name: 'New session' })).toBeVisible();
+    await expect(own.getByRole('button', { name: /^Restart .* with it$/ })).toHaveCount(offered);
+  });
+}
+
+test('mcp_changed_outside_reaches_no_agent: a server edited outside Nunchiro shows no reach until added again', async ({ app }) => {
+  await stub(app, { extensions_list: { ...LIST, own: [{ agent: 'nunchiro', name: 'mine', command: ['mine-mcp'], env: [], changed: true }] } });
+  await openWindow(app);
+  await openExtensions(app);
+  await extTab(app, 'MCP');
+  await expect(app.locator('[data-mcp="own"] .srow', { hasText: 'mine' }).getByRole('img', { name: /Claude/ })).toHaveAccessibleName('Not with: Claude, Antigravity, Codex');
+});
+
+test('widgets_read_error_is_said_not_empty: a failed widget read shows the error, not "no widgets"', async ({ app }) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'widget_list') return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'widget folder is unreadable' } }));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await openWidgets(app);
+  await expect(widgets(app)).toContainText('widget folder is unreadable');
+  await expect(widgets(app).locator('.empty')).toHaveCount(0);
 });

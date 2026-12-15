@@ -16,6 +16,8 @@ test('queue_rows: one row per PR, best first, merged last; a closed or foreign l
     { url: url(9), state: 'merged', owner: owner('new') },
     { url: url(8), state: 'closed', owner: owner('gone') },
     { url: 'https://evil.example/pull/1', state: 'open', owner: owner('x') },
+    { url: 'https://github.com/../nunchiro/pull/1', state: 'open', owner: owner('x') },
+    { url: 'https://github.com/nunchiro/./pull/1', state: 'open', owner: owner('x') },
     { url: url(3), state: 'open', owner: owner('lead') },
     { url: url(7), state: 'open', owner: owner('lead') },
   ];
@@ -38,6 +40,7 @@ interface Stub {
   on?: boolean;
   chip?: { url: string; state: string } | null;
   prs?: PrItem[];
+  listError?: string;
 }
 
 async function stub(page: Page, opts: Stub = {}) {
@@ -63,6 +66,7 @@ async function stub(page: Page, opts: Stub = {}) {
                 : r.op === 'pr_branch'
                   ? { type: 'pr_branch', pr: null }
                   : null;
+      if (r.op === 'pr_list' && opts.listError) return ws.send(JSON.stringify({ id: frame.id, response: { Err: opts.listError } }));
       if (own) return ws.send(JSON.stringify({ id: frame.id, response: { Ok: own } }));
       server.send(m);
     });
@@ -140,4 +144,13 @@ test('empty_queue_and_palette: the palette opens the view; with no PR it says ho
   await view(page).getByRole('button', { name: 'Git settings' }).click();
   await expect(view(page)).toHaveCount(0);
   await expect(page.locator('.settings .phd h1')).toHaveText('Git & worktrees');
+});
+
+test('list_error_is_not_an_empty_queue: a refused PR list shows the error without the "no pull requests" line', async ({ page, chatCore }) => {
+  const s = chatCore.chat('alpha');
+  await stub(page, { on: true, listError: 'gh is not signed in' });
+  await openChat(page, s.id);
+  await openFromTitle(page);
+  await expect(view(page)).toContainText('gh is not signed in');
+  await expect(view(page)).not.toContainText('No pull requests yet.');
 });

@@ -1307,7 +1307,7 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
         let e = made.err().unwrap_or_default();
         assert!(
-            e.contains("Settings > Git & Worktrees") && e.contains("(worktrees_dir)"),
+            e.contains("Settings > Git & worktrees") && e.contains("(worktrees_dir)"),
             "{e}"
         );
         assert_eq!(e.lines().count(), 1, "{e}");

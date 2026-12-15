@@ -1390,7 +1390,7 @@ pub fn check_enabled(
         .find(|id| *id != DEFAULT_ID && !before.contains(id) && !confirmed.contains(id))
     {
         Some(id) => Err(format!(
-            "{id} was not turned on: it can run commands, so it is turned on only after you read them (Settings > Skills & hooks, or `nunchiro extensions on {id}`)"
+            "{id} was not turned on: it can run commands, so it is turned on only after you read them (Settings > Extensions, or `nunchiro extensions on {id}`)"
         )),
         None => Ok(()),
     }

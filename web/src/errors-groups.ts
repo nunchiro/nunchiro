@@ -136,7 +136,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else', 'gh output is not an issue list', 'gh output is not an issue', 'gh answered another issue'], // schedule/github.rs: a GitHub trigger's last fire; pr/issues.rs: the Issues tab
   'err.h.glabAnswer': ['glab failed: {}', 'glab output is not an issue list', 'glab output is not an issue', 'glab answered another issue'], // pr_live.rs, pr/issues.rs: the Issues tab's GitLab source
   'err.h.checkFirst': [
-    'this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Agents (an entry you typed here that matches the file counts as that entry)', 'check the command first', 'the command changed since it was checked; check it again', 'merge needs the confirmed head commit',
+    'this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Providers (an entry you typed here that matches the file counts as that entry)', 'check the command first', 'the command changed since it was checked; check it again', 'merge needs the confirmed head commit',
   ],
   'err.h.agentStart': [
     '{} was ended by signal {}{}', 'acp agent {}: {}', 'no agent stdin', 'no agent stdout', 'initialize: {}', 'the agent speaks ACP version {}; Nunchiro speaks version {}', 'the agent cannot load a session', 'session start: {}', 'session/new answered no session id', 'the agent closed its output before answering ACP',

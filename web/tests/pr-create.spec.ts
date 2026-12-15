@@ -90,7 +90,7 @@ test('pr create: gh signed out opens the form with the button off; edited text s
   await expect(form.getByLabel('Title')).toHaveValue('Fix lexer step 0');
   await expect(form.getByRole('button', { name: 'Push & create PR' })).toHaveAttribute('aria-disabled', 'true');
   await expect(form).toContainText('Creating a pull request needs the GitHub CLI (gh), installed and signed in.');
-  await expect(form.getByRole('button', { name: 'Open Settings › Git' })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Open Settings › Git & worktrees' })).toBeVisible();
   await form.getByLabel('Title').fill('My own title');
   await form.getByRole('button', { name: 'Cancel' }).click();
   await expect(form).toHaveCount(0);

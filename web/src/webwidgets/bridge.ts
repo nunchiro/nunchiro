@@ -26,7 +26,7 @@ export function parse(data: unknown): Call | { id: string | number; error: strin
   if (keys(p, ['text', 'session']) && typeof p.session === 'string') return { id, method: 'act', text: p.text, target: { session: p.session } };
   if (keys(p, ['text', 'start']) && (p.start === 'claude' || p.start === 'codex')) {
     // Ticket 358: a window preference, so it is held here and not in the core.
-    if (agentOff(p.start)) return { id, error: `${p.start} is turned off in Settings > Accounts` };
+    if (agentOff(p.start)) return { id, error: `${p.start} is turned off in Settings > Providers` };
     return { id, method: 'act', text: p.text, target: { start: p.start } };
   }
   return { id, error: 'act takes {text, session} or {text, start: "claude"|"codex"}' };

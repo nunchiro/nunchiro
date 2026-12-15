@@ -62,7 +62,7 @@ const DAY: i64 = 86_400;
 /// One use (its consume and its log line) at a time in this core, and every log write.
 static GATE: Mutex<()> = Mutex::new(());
 
-pub const OFF: &str = "Codex resets are off (Settings > Accounts & Usage > Show Codex resets)";
+pub const OFF: &str = "Codex resets are off (Settings > Usage > Show Codex resets)";
 const UNKNOWN: &str = "the result is unknown; refresh before trying again";
 const LOG_DOWN: &str =
     "the Codex reset log cannot be read or written, so no reset is used without the owner";

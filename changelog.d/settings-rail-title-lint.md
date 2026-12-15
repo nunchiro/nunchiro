@@ -1,0 +1,2 @@
+- Updated remaining `Settings > ...` hints across the app, docs, error messages, and CLI output to match the current Settings page names (`Providers`, `Usage`, `Keyboard`, `Notifications`, `Extensions`, `Nunchiro plugins`, and `Git & worktrees`) in all eight languages.
+- Added an automated lint check that rejects any user-facing `Settings > ...` reference whose page name is not in the live Settings rail.

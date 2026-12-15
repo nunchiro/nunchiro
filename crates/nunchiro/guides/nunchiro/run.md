@@ -23,6 +23,8 @@ nunchiro agent prompt w1 "Write notes.txt: done" --wait --until done --timeout 3
 nunchiro agent read w1 --lines 40
 ```
 
+For work that takes more than about a minute, send the prompt without `--wait` and end your turn.
+
 - Give each worker a short unique name; read it before you prompt (a dialog may be open). `--` passes arguments to
   the agent unchanged. A timeout means the worker still runs.
 - A wait exits 2 when the worker is blocked (dialog, permission prompt, question) and `blocked` is not listed (what

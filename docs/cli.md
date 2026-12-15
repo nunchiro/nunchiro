@@ -329,7 +329,7 @@ prompt (a `task staff --prompt` included), and the session's line names the seat
 Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). `--machine auto` and non-empty `--needs` reply `not available yet` until automatic placement ships. Same options and reply as `session start`, in any project, from inside a session
 too. The reply carries a `receipt` (24 hex characters, made up when `--receipt` is not given). A receipt is 1-128
 printable ASCII characters without spaces; any other value (an empty one too) is refused with `start_receipt_invalid`.
-A caller that may retry should pass its own `--receipt`: a first call that times out never shows the made-up one. A start retried with
+A caller that may retry should pass its own `--receipt`: a first call that times out never shows the made-up one. When called inside a session (`NUNCHIRO_TOKEN` set), the JSON reply also includes `"next"` telling the calling session what to do now: for a local worker with a parent, to end its turn because Nunchiro wakes it automatically (without waiting, sleeping, or polling); for a remote worker, that it does not wake the caller and to check it later with `agent get`. Outside a session `"next"` is absent. A start retried with
 `--receipt <id>` returns the session the first start with that id made, instead of starting a second one (Orca's
 pattern), also when both run at once: the second waits up to 60 s for the first. A receipt is the caller's own (the
 owner's, or the starting session's); the core keeps the last 1024 in memory, so after a core restart the same receipt
@@ -370,6 +370,7 @@ Fails at once with `agent_ended: <id> is <State>, not running` when the agent no
 found it Resumable) and no listed state matches. An agent that failed or quit and left its shell running ends a wait
 the same way (`agent_ended: <id> is failed, not running`, or `is exited`, exit 1), so `--until done` or `--until idle`
 never reads it as finished; list `failed` or `exited` to get its record with exit 0. `prompt --wait` ends the same way.
+When called inside a session (`NUNCHIRO_TOKEN` and `NUNCHIRO_SESSION` set) on its own local worker with `--until` containing `done` or `idle`, stderr prints a hint before waiting (and another on timeout) reminding the caller that the user cannot talk with it while it waits and that the worker wakes it by itself; stdout and exit codes (`0`, `1`, `2`) are unchanged.
 
 A session that started an agent (`agent start` from inside a session) needs no wait loop: when that worker reaches
 done, blocked (a question or a permission prompt), failed or exited, the core sends its parent one line through the
@@ -1003,7 +1004,7 @@ it, and `nunchiro task show` prints a note line that the floor could not apply.
 Without it the seat starts on the place's account (`task account`), else on the lead's own. A label that is no account of
 the role's agent is refused with the list of its labels. A lead may name only its own account or the place's account the
 user set; any other is refused (ACCOUNTPICK). The printed line and the seat line of `task show` and `task list` name the
-account ("on Opus · high · official", "seat: … (…, running, on official)").
+account ("on Opus · high · official", "seat: … (…, running, on official)"). When called inside a session (`NUNCHIRO_TOKEN` set), `task staff` prints a `next: <text>` line last with the same turn-ending guidance as `agent start` (absent outside a session).
 
 ### `nunchiro task settle [<id>] --outcome done|failed|blocked [--note "<one line>"] [--request <id>]`
 Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Passing `--request <id>` makes retries idempotent (returning the existing item without bumping `seq` or emitting a duplicate owed wake). Also exposed as the `task_settle` MCP tool in `nunchiro mcp` (with optional `request` parameter).

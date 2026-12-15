@@ -60,7 +60,7 @@ const PROJECT: &str = "project folder (the room is this project's; default the s
 fn agent_start() -> Tool {
     Tool {
         name: "agent_start",
-        description: "Start an agent session (nunchiro agent start). Returns the started session.",
+        description: "Start a worker session (nunchiro agent start). Returns the started session and \"next\": what to do now. Nunchiro tells you when a local worker ends a turn, asks, fails or exits, so end your turn instead of waiting.",
         schema: || {
             schema(
                 &["name", "project"],
@@ -159,7 +159,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "agent_wait",
-            description: "Wait until an agent reaches a state: working, done, idle, blocked, failed, exited (nunchiro agent wait).",
+            description: "Block until an agent reaches a state: working, done, idle, blocked, failed, exited (nunchiro agent wait). For scripts and short checks only: the user cannot talk with you while it blocks, and a local worker that you started wakes you by itself.",
             schema: || {
                 schema(
                     &["agent"],

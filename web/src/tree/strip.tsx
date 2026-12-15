@@ -22,7 +22,7 @@ export const word = (t: T, x: Tone, list: StripSession[]) => {
 };
 // Keyed by the status word, not the type: v29-limit's `limited` status lands its own tone here whether or not it is on main yet.
 // A turn waiting for an answer (`agent ask --wait`) is no working bar: grey, as its row (look 1117 v13 B N13-S3-6).
-const OF: Partial<Record<string, Tone>> = { failed: 'r', waiting: 'o', limited: 'w', stale: 'y', working: 'b', asked: 'g', idle: 'g' };
+const OF: Partial<Record<string, Tone>> = { failed: 'r', waiting: 'o', limited: 'w', stale: 'y', working: 'b', asked: 'g', ready: 'g', idle: 'g' };
 /** `rest`: a finished session whose row still shows (the mockup's 쉬는 중, grey rail and check icon); see `stripSessions`. */
 export type StripSession = Session & { rest?: true };
 export const toneOf = (s: StripSession): Tone | undefined => {

@@ -5,7 +5,7 @@ use crate::queue::Kind;
 use crate::team::turnover::Turnover;
 use std::collections::{BTreeMap, HashMap};
 
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 
 /// Whether a session's agent process is currently live (running and not exited into a leftover shell).
 pub(crate) fn is_agent_live(s: &Session) -> bool {
@@ -235,6 +235,7 @@ fn populate_inner(
             s.by_machine = Some(std::mem::take(&mut per_machine[i]));
         }
     }
+    super::child_waits::mark(sessions, &parent_idx, local_subagents, &residuals);
 }
 
 /// Computes `children` and `by_machine` for a snapshot given explicit local subagent counts.

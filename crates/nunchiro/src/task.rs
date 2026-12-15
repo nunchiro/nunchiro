@@ -251,6 +251,50 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     print_task_reply(home, reply, prompt, list, places, show, goal, json)
 }
 
+fn print_staff_reply(home: &Path, staff: Reply, prompt: Option<String>) -> Result<(), String> {
+    let prompted = prompt.is_some();
+    let (task, session, why) =
+        nunchiro_core::ledger::seat_up(staff, prompt, &mut |r| super::call(home, r)).map_err(
+            |e| {
+                // Ticket 1120: a lead that names another account before the user set it for the place.
+                if nunchiro_core::api::CoreRefusalCode::parse(&e)
+                    == Some(nunchiro_core::api::CoreRefusalCode::OwnAccountOnly)
+                {
+                    format!("{e}; ask the user to set the place's account with `nunchiro task account <label> --project DIR`")
+                } else {
+                    e
+                }
+            },
+        )?;
+    // Ticket 994: the model and effort the seat's level resolved to, as the agent names them.
+    let pair = nunchiro_core::team::pick_words(
+        session.kind,
+        session.model.as_deref(),
+        session.effort.as_deref(),
+    );
+    // Ticket 1120: and the account, when it is not the default one.
+    let on = session
+        .account
+        .as_deref()
+        .map_or(String::new(), |a| format!(" · {a}"));
+    println!(
+        "started {} ({}) on task {task}, on {pair}{on}",
+        session.label, session.id
+    );
+    // Ticket 1055: the level it opened at is not the asked one (Worker models, its builder's level).
+    if let Some(why) = why {
+        println!("{why}");
+    }
+    if let Some(next) = crate::next_hint::next_hint(
+        std::env::var_os("NUNCHIRO_TOKEN").is_some(),
+        &session,
+        prompted,
+    ) {
+        println!("next: {next}");
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn print_task_reply(
     home: &Path,
@@ -264,43 +308,9 @@ fn print_task_reply(
 ) -> Result<(), String> {
     // Slice i: the core says what to start for the seat; the start, the seat on a task with no worktree and the first
     // prompt are this caller's own requests, so every start check holds.
-    let reply = match reply {
-        staff @ Reply::Staff { .. } => {
-            let (task, session, why) =
-                nunchiro_core::ledger::seat_up(staff, prompt, &mut |r| super::call(home, r))
-                    .map_err(|e| {
-                        // Ticket 1120: a lead that names another account before the user set it for the place.
-                        if nunchiro_core::api::CoreRefusalCode::parse(&e)
-                            == Some(nunchiro_core::api::CoreRefusalCode::OwnAccountOnly)
-                        {
-                            format!("{e}; ask the user to set the place's account with `nunchiro task account <label> --project DIR`")
-                        } else {
-                            e
-                        }
-                    })?;
-            // Ticket 994: the model and effort the seat's level resolved to, as the agent names them.
-            let pair = nunchiro_core::team::pick_words(
-                session.kind,
-                session.model.as_deref(),
-                session.effort.as_deref(),
-            );
-            // Ticket 1120: and the account, when it is not the default one.
-            let on = session
-                .account
-                .as_deref()
-                .map_or(String::new(), |a| format!(" · {a}"));
-            println!(
-                "started {} ({}) on task {task}, on {pair}{on}",
-                session.label, session.id
-            );
-            // Ticket 1055: the level it opened at is not the asked one (Worker models, its builder's level).
-            if let Some(why) = why {
-                println!("{why}");
-            }
-            return Ok(());
-        }
-        reply => reply,
-    };
+    if matches!(reply, Reply::Staff { .. }) {
+        return print_staff_reply(home, reply, prompt);
+    }
     match reply {
         Reply::Text { text } if !json => println!("{text}"),
         // Ticket 1003: the counts first (the core's, for a brief), then one line per open loop.

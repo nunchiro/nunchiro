@@ -182,6 +182,8 @@ export interface Attention {
   observer_error?: string | null;
   /** Look 1117 v12 B N11-S2-3: the turn blocks in `agent ask --wait` on its open ask (sessions/room.rs `asks_waiting`). */
   asking?: boolean;
+  /** At rest while a descendant works or waits for a person (core `child_waits.rs`). Absent while false. */
+  waiting_for_children?: boolean;
   /** v19-Q9-cx: the agent does not read its terminal; the last write to it was refused (pty.rs `input_blocked`). */
   input_blocked?: boolean;
   /** Ticket 1191: the agent process makes no progress (it is stopped), so the seat is stuck, not idle (sessions/seats.rs `seat_stuck`). */
@@ -431,9 +433,15 @@ export const agentState = (s: Session): SessionState => (s.agent_ended && s.stat
 export const statusKey = (s: Session): Key => (stuckAgent(s) ? 'mw.status.stuck' : blockedInput(s) ? 'mw.status.inputBlocked' : s.state === 'resumable' && status(s) === 'done' ? 'mw.status.resumable' : (`mw.status.${shownStatus(s)}` as Key));
 
 /** Look 1117 v12 B N11-S2-3: the state as the tab, the tree and the status bar show it: a turn blocked in `agent ask --wait`
- *  reads "waiting for an answer". Only shown: what acts on a running turn (the composer, Stop, alerts) keeps `status`. */
-export type Shown = Status | 'asked';
-export const shownStatus = (s: Session): Shown => (s.attention.asking && status(s) === 'working' ? 'asked' : status(s));
+ *  reads "waiting for an answer", and a session at rest with active descendants reads "ready to chat". Only shown: what acts
+ *  on a running turn (the composer, Stop, alerts) keeps `status`. */
+export type Shown = Status | 'asked' | 'ready';
+export const shownStatus = (s: Session): Shown =>
+  s.attention.asking && status(s) === 'working'
+    ? 'asked'
+    : s.attention.waiting_for_children && status(s) === 'idle'
+      ? 'ready'
+      : status(s);
 
 /** Look 1117 v10 N10-S2-3: `byId` plus each resumed run under the ids of the runs it continues. A resume gives the seat a
  *  new id and drops the old rows, while the room's lines, a worker's parent and a lead's merge card (v13 B N13-S3-3) still

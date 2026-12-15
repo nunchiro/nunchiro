@@ -114,6 +114,16 @@ declare module '../index' {
     'mw.status.stale': true;
     'mw.status.working': true;
     'mw.status.asked': true;
+    'mw.status.ready': true;
+    'mw.ready.lead': true;
+    'mw.ready.self': true;
+    'mw.ready.worker.one': true;
+    'mw.ready.worker.other': true;
+    'mw.ready.agent.one': true;
+    'mw.ready.agent.other': true;
+    'mw.ready.needs.one': true;
+    'mw.ready.needs.other': true;
+    'mw.ready.failed': true;
     'mw.status.idle': true;
     'mw.status.done': true;
     'mw.status.resumable': true;
@@ -268,6 +278,16 @@ export const en = {
   'mw.status.stale': 'stale',
   'mw.status.working': 'working',
   'mw.status.asked': 'waiting for an answer',
+  'mw.status.ready': 'ready to chat',
+  'mw.ready.lead': 'Lead ready to chat',
+  'mw.ready.self': 'Ready to chat',
+  'mw.ready.worker.one': '{n} worker running',
+  'mw.ready.worker.other': '{n} workers running',
+  'mw.ready.agent.one': '{n} agent running',
+  'mw.ready.agent.other': '{n} agents running',
+  'mw.ready.needs.one': '{n} needs you',
+  'mw.ready.needs.other': '{n} need you',
+  'mw.ready.failed': '{n} failed',
   'mw.status.idle': 'idle',
   'mw.status.done': 'done',
   'mw.status.resumable': 'resumable',

@@ -2111,6 +2111,10 @@
         "waiting": {
           "type": "boolean"
         },
+        "waiting_for_children": {
+          "description": "At rest while a descendant works or waits for a person (`child_waits.rs`). Made per snapshot,\nnever stored. How many: `Session::children`.",
+          "type": "boolean"
+        },
         "working": {
           "type": "boolean"
         },

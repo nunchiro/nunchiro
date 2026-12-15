@@ -54,6 +54,7 @@ const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('
 
 import { leadOf, leadSeatMate, refreshTeam, useTeam } from './lead/lead'; // ticket 990
 import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
+import { readyLine } from './chat/readyLine';
 import { useAcpNames } from './lead/level';
 import { askLeader } from './lead/LeaderDialog';
 import { HomeGroup } from './lead/HomeGroup';
@@ -441,6 +442,7 @@ export function Tree(p: Props) {
     const label = t('machineUi.runsHere', { machine: name });
     return <MachinePill name={name} readOnly={ro} label={ro ? `${label} · ${t('treeView.readOnly')}` : label} />;
   };
+  const isLeadRole = (s: Session) => !!leadSeatMate(s, team) || coordinates(team, p.sessions, s);
   /** `ctx`: the machine filter or band the rows are drawn under; only that machine's children show there. */
   const kidsBlock = (own: Session, ctx: string | null) => {
     const now = Date.now();
@@ -450,7 +452,7 @@ export function Tree(p: Props) {
     if (!mine.length && !subs.length) return null;
     return (
       <div key={`l2-${own.id}`} className="l2" data-owner={own.id} role="group" aria-label={t('treeView.kids', { n: mine.length + subs.length })}>
-        {mine.map((k) => wtRow({ path: `main:${k.id}`, name: sessionName(k), sessions: [k] }, rowState({ path: k.cwd, name: sessionName(k), sessions: [k] }, [k], undefined, now, undefined, t), [k], k.id))}
+        {mine.map((k) => wtRow({ path: `main:${k.id}`, name: sessionName(k), sessions: [k] }, rowState({ path: k.cwd, name: sessionName(k), sessions: [k] }, [k], undefined, now, undefined, t, isLeadRole(k)), [k], k.id))}
         {subs.map((k) => {
           const r = kidRow(k, own, kidsNow);
           return (
@@ -499,7 +501,9 @@ export function Tree(p: Props) {
     const machine = at ? pillOf(at, where) : undefined;
     const onCtx = info && own && ctxNow.machine !== null ? kidsOnMachine(own, ctxNow.machine) : 0;
     const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} lead={lead} pill={pill} machine={machine} pinned={pinned} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
+    const readySession = live.find((s) => shownStatus(s) === 'ready');
+    const slotLabel = readySession ? readyLine(t, readySession, isLeadRole(readySession)) : undefined;
+    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} lead={lead} pill={pill} machine={machine} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
     // V2-CF3: the row's menu from a visible, labelled control (a right-click is not the only way in); Q6 A14: every row with a menu.
     const more = (
@@ -599,7 +603,7 @@ export function Tree(p: Props) {
   };
   const foldedState = (worktree: Worktree, session: Session) => {
     const clean = withoutNotes(session);
-    return rowState(worktree, [clean], status(clean) === 'failed' ? undefined : facts?.get(worktree.path), undefined, undefined, t);
+    return rowState(worktree, [clean], status(clean) === 'failed' ? undefined : facts?.get(worktree.path), undefined, undefined, t, isLeadRole(clean));
   };
   type FoldedRow = { group: Group; session: Session; worktree: Worktree; state: RowState };
   const foldedRows = (groups: Group[], ctx: string | null): FoldedRow[] => {
@@ -677,8 +681,8 @@ export function Tree(p: Props) {
                 const fact = facts?.get(w.path);
                 // Held, the row keeps its place but takes the live sessions of its folder: a shell restarted there names it (verify look, ticket 991 A7).
                 const sessions = (g.worktrees.find((x) => x.path === w.path) ?? w).sessions.map((s) => byId.get(s.id) ?? s);
-                const order = rowState(w, w.sessions, fact, now, unreadLine(w.sessions.map((s) => byId.get(s.id) ?? s)), t);
-                return { w, sessions, order, state: rowState(w, sessions, fact, now, unreadLine(sessions), t) };
+                const order = rowState(w, w.sessions, fact, now, unreadLine(w.sessions.map((s) => byId.get(s.id) ?? s)), t, w.sessions.some(isLeadRole));
+                return { w, sessions, order, state: rowState(w, sessions, fact, now, unreadLine(sessions), t, sessions.some(isLeadRole)) };
               });
               const ordered = byUrgency(wtRows.map((r) => ({ ...r, state: r.order })));
               // Owner 11-17: the lead's row is the project's first row, whatever the urgency order says; the rest keep that order.

@@ -1,0 +1,2 @@
+- Allow bracketed-paste multi-line prompts sent to Claude sessions to contain inner `//` comment or multi-segment `/path/...` lines after an earlier visible line, while continuing to refuse slash commands and ambiguous leading-slash lines.
+- Include the started session's id and label when `nunchiro agent start --prompt` fails to send its initial prompt.

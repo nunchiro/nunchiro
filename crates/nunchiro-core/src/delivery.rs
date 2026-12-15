@@ -267,7 +267,14 @@ pub(crate) struct Input {
     uncertain: bool,
 }
 impl Input {
-    pub fn prepare(&self, screen: &str, send: &Send, restricted: bool) -> Result<Self, String> {
+    pub fn prepare(
+        &self,
+        screen: &str,
+        send: &Send,
+        restricted: bool,
+        bracketed_paste: bool,
+    ) -> Result<Self, String> {
+        let bracketed_paste = bracketed_paste && send.keys.is_empty();
         let mut input = self.clone();
         let mut composer = screen.lines().rev().find_map(|line| {
             line.trim_start()
@@ -278,13 +285,24 @@ impl Input {
         if input.line.is_none() {
             input.line = Some(composer.clone().unwrap_or_default());
         }
+        let mut line_visible = false;
+        let mut earlier_visible = false;
         for c in send.content.chars() {
             if c == '\n' {
-                input.submit(composer.as_deref(), restricted)?;
+                input.submit(
+                    composer.as_deref(),
+                    restricted,
+                    bracketed_paste && earlier_visible,
+                )?;
+                earlier_visible |= line_visible;
+                line_visible = false;
                 composer = Some(String::new());
             } else {
                 if c == '\t' {
                     input.uncertain = true;
+                }
+                if visible_non_space(c) {
+                    line_visible = true;
                 }
                 input.line.get_or_insert_default().push(c);
                 input.typed.push(c);
@@ -296,7 +314,7 @@ impl Input {
         for key in &send.keys {
             match key.to_ascii_lowercase().as_str() {
                 "enter" => {
-                    input.submit(composer.as_deref(), restricted)?;
+                    input.submit(composer.as_deref(), restricted, false)?;
                     composer = Some(String::new());
                 }
                 "esc" | "escape" | "ctrl+c" => {
@@ -329,7 +347,11 @@ impl Input {
             return Err("composed input exceeds 64 KiB".into());
         }
         if send.submit {
-            input.submit(composer.as_deref(), restricted)?;
+            input.submit(
+                composer.as_deref(),
+                restricted,
+                bracketed_paste && earlier_visible,
+            )?;
         }
         Ok(input)
     }
@@ -345,7 +367,12 @@ impl Input {
     pub fn edited(&self) -> bool {
         self.uncertain
     }
-    fn submit(&mut self, composer: Option<&str>, restricted: bool) -> Result<(), String> {
+    fn submit(
+        &mut self,
+        composer: Option<&str>,
+        restricted: bool,
+        paste_inner_line: bool,
+    ) -> Result<(), String> {
         if restricted {
             if self.uncertain {
                 return Err(EDITED.into());
@@ -365,6 +392,7 @@ impl Input {
                         normalized.split_whitespace().next(),
                         Some("/clear" | "/new" | "/compact")
                     )
+                    && !(paste_inner_line && paste_inner_slash_text(line))
                 {
                     return Err("Claude slash command refused: only /clear and /compact may be submitted by a session token".into());
                 }
@@ -373,6 +401,29 @@ impl Input {
         *self = Self::default();
         Ok(())
     }
+}
+/// Whether a character visibly occupies a non-space cell on screen (not whitespace, not hidden/default-ignorable,
+/// not a bare combining mark).
+pub(crate) fn visible_non_space(c: char) -> bool {
+    !c.is_whitespace() && shown(c) && !mark(c)
+}
+/// Whether an inner line of a bracketed paste that starts with `/` is ordinary text (`// ...`, `/tmp/foo/bar.txt`)
+/// rather than a Claude slash command: no control or Unicode line-break chars on the line, only visible spaces before
+/// the leading `/`, and the first whitespace-delimited word contains only `shown` chars and at least two `/`.
+fn paste_inner_slash_text(line: &str) -> bool {
+    if line
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return false;
+    }
+    let trimmed = line.trim_start_matches(|c: char| c.is_whitespace() && shown(c));
+    let Some(word) = trimmed.split_whitespace().next() else {
+        return false;
+    };
+    word.starts_with('/')
+        && word.chars().all(shown)
+        && word.bytes().filter(|&b| b == b'/').count() >= 2
 }
 // v1b-20: a script widget's act, logged as `widget:<name>` (widget name syntax).
 pub(crate) fn widget_sender(sender: &str) -> bool {
@@ -499,7 +550,7 @@ mod tests {
             };
             assert!(
                 input
-                    .submit(None, true)
+                    .submit(None, true, false)
                     .unwrap_err()
                     .contains("slash command"),
                 "U+{:04X}",
@@ -510,7 +561,11 @@ mod tests {
             typed: "/compact".into(),
             ..Input::default()
         };
-        input.submit(None, true).unwrap();
+        input.submit(None, true, false).unwrap();
         assert!(shown('한') && shown('é') && !shown('\u{FE0F}') && !shown('\u{0378}'));
     }
 }
+
+#[cfg(test)]
+#[path = "delivery_tests.rs"]
+mod paste_tests;

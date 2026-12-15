@@ -350,7 +350,8 @@ waits in the queue and goes in once the dialog is answered in the agent's termin
 says which session waits at what (its choices), on which machine with `--machine`, and the `agent cancel` command
 that drops the prompt; the window shows the dialog as a card on that session. From a session token the prompt is
 refused with `agent_blocked`. For a Claude agent a session token may submit only `/clear` and
-`/compact` as slash commands; any other text starting with `/` is refused (the user is not limited). Fails with `agent_prompt_stalled` when the agent shows no activity
+`/compact` as slash commands; any other text starting with `/` is refused (the user is not limited),
+except inner lines of a bracketed paste after visible text starting with a word holding two or more `/` (such as `//...` or `/path/...`). Fails with `agent_prompt_stalled` when the agent shows no activity
 within 5 seconds of delivery, and with `agent_wait_timeout` at the timeout. If the agent is busy the send waits in its
 visible "send when ready" queue and is delivered once when it is ready; `agent cancel` removes it.
 

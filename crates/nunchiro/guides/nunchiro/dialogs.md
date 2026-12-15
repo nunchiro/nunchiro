@@ -21,5 +21,6 @@ Any other question is the user's: report what the worker asks and that it is blo
 
 ## Slash commands
 
-A prompt or composer line that starts with `/` is refused unless it is `/clear` or `/compact`. Put the instruction in
-plain words instead of a slash command.
+A prompt or composer line that starts with `/` is refused unless it is `/clear` or `/compact`, except inner lines of a
+bracketed paste after visible text starting with a word holding two or more `/` (such as `//...` or `/path/...`). Put
+the instruction in plain words instead of a slash command.

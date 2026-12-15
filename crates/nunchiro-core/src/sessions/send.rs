@@ -763,16 +763,17 @@ impl Sessions {
             restricted
                 && paste
                 && entry.observer.screen.composer_faint()
-                && send.content.chars().any(|c| {
-                    !c.is_whitespace() && crate::delivery::shown(c) && !crate::delivery::mark(c)
-                })
+                && send.content.chars().any(crate::delivery::visible_non_space)
         });
         let over_suggestion = faint_row.is_some();
         let screen = match faint_row {
             Some(at) => suggestion_cleared(&screen, at),
             None => screen,
         };
-        let input = entry.delivery.input.prepare(&screen, send, restricted)?;
+        let input = entry
+            .delivery
+            .input
+            .prepare(&screen, send, restricted, paste)?;
         if paste {
             let typed = entry.delivery.input.prepare(
                 &screen,
@@ -781,6 +782,7 @@ impl Sessions {
                     ..send.clone()
                 },
                 restricted,
+                paste,
             )?;
             let bytes = [b"\x1b[200~", &bytes[..], b"\x1b[201~"].concat();
             let pty = self.live(id)?;

@@ -66,7 +66,7 @@ impl Core {
         let until = Instant::now() + Duration::from_secs(5);
         while !core.home.join("window.json").exists()
             || !matches!(
-                call(&core.home, Request::Snapshot),
+                call(&core.home, Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             )
         {
@@ -88,7 +88,7 @@ impl Core {
     fn start(&self, sh: &str) -> String {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -103,7 +103,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -113,13 +113,13 @@ impl Core {
     fn go(&self, id: &str) {
         call(
             &self.home,
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id: id.into(),
                 text: "go\n".into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         )
         .unwrap();
     }
@@ -129,10 +129,10 @@ impl Core {
         loop {
             if let Ok(Reply::Output { data, end, .. }) = call(
                 &self.home,
-                Request::Read {
+                Request::Session(SessionReq::Read {
                     id: id.into(),
                     after: 0,
-                },
+                }),
             ) && data.ends_with(tail)
             {
                 return end;
@@ -153,10 +153,10 @@ impl Core {
             frames.extend(w.drain(Duration::from_millis(100)));
             if let Ok(Reply::Output { data, end, .. }) = call(
                 &self.home,
-                Request::Read {
+                Request::Session(SessionReq::Read {
                     id: id.into(),
                     after: 0,
-                },
+                }),
             ) && data.ends_with(b"DONE")
             {
                 frames.extend(w.drain(Duration::from_millis(500)));
@@ -567,7 +567,11 @@ fn a_held_session_that_ends_is_reported() {
     let (held, end) = core.finish(&id, &mut w);
     let sent: u64 = held.iter().map(|f| f.data.len() as u64).sum();
     assert!(end - replay.end - sent > REPLAY, "not held");
-    call(&core.home, Request::Close { id: id.clone() }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: id.clone() }),
+    )
+    .unwrap();
     // Held or not, the window learns within a resync that the session is gone.
     let until = Instant::now() + Duration::from_secs(1);
     loop {
@@ -644,13 +648,13 @@ fn a_quiet_session_is_not_held_behind_a_busy_one() {
     // The quiet one still gets its echo at once.
     call(
         &core.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: quiet.clone(),
             text: "ping\n".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
     let echo = w

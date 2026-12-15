@@ -153,7 +153,7 @@ impl Core {
             .collect()
     }
     fn sessions(&self) -> usize {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => sessions.len(),
             _ => panic!(),
         }
@@ -161,7 +161,7 @@ impl Core {
     fn shell(&self, script: &str) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -176,7 +176,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -190,10 +190,10 @@ impl Core {
         loop {
             if let Ok(Reply::Output { data, .. }) = call(
                 &self.home,
-                Request::Read {
+                Request::Session(SessionReq::Read {
                     id: s.id.clone(),
                     after: 0,
-                },
+                }),
             ) && let Some(l) = String::from_utf8_lossy(&data)
                 .lines()
                 .find_map(|l| l.split_once("TOKEN:"))
@@ -797,7 +797,7 @@ fn signin_exit_leaves_nothing_and_in_use_refused() {
     let id = done["account"]["id"].clone();
     let tab = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -812,7 +812,7 @@ fn signin_exit_leaves_nothing_and_in_use_refused() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     );
     assert!(tab.is_ok(), "{tab:?}");
     let r = core.owner(json!({"op":"account_sign_in","agent":"claude","label":"","id":id}));
@@ -922,7 +922,7 @@ fn signin_busy_blocks_session_start() {
     core.until(&a, "waiting");
     let refused = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -937,7 +937,7 @@ fn signin_busy_blocks_session_start() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     );
     assert!(
         matches!(&refused, Err(e) if e.contains("signing in")),

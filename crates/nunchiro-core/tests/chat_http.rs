@@ -60,7 +60,7 @@ impl Core {
     fn session(&self) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -75,7 +75,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -86,11 +86,11 @@ impl Core {
     fn hook(&self, session: &Session, event: &str, payload: Value) {
         call(
             &self.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: session.id.clone(),
                 event: event.into(),
                 payload,
-            },
+            }),
         )
         .unwrap();
     }
@@ -253,7 +253,7 @@ fn chat_http_unknown_version_stop_hook_finals_and_queue_survive() {
         );
     }
     core.hook(&s,"PreToolUse",json!({"tool_name":"AskUserQuestion","tool_use_id":"question-1","tool_input":{"questions":[{"question":"Keep working?"}]}}));
-    let snapshot = call(&core.home, Request::Snapshot).unwrap();
+    let snapshot = call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap();
     if let Reply::Snapshot { sessions, .. } = snapshot {
         assert!(!sessions[0].pending.is_empty());
     } else {
@@ -288,14 +288,14 @@ fn chat_http_unknown_finals_survive_explicit_resume() {
     );
     call(
         &core.home,
-        Request::Close {
+        Request::Session(SessionReq::Close {
             id: first.id.clone(),
-        },
+        }),
     )
     .unwrap();
     let resumed = match call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -310,7 +310,7 @@ fn chat_http_unknown_finals_survive_explicit_resume() {
                 effort: None,
                 resume: first.agent_session_id,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -343,7 +343,9 @@ fn chat_empty_tested_version_list_keeps_hook_finals_and_snapshot_queue() {
         .unwrap();
     assert_eq!(page.events[0].data["kind"], "version_banner");
     assert_eq!(page.events[1].data["text"], "final");
-    if let Reply::Snapshot { sessions, .. } = call(&core.home, Request::Snapshot).unwrap() {
+    if let Reply::Snapshot { sessions, .. } =
+        call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap()
+    {
         assert!(!sessions[0].pending.is_empty());
     } else {
         panic!()
@@ -358,14 +360,14 @@ fn chat_http_stop_without_turn_id_survives_resume() {
     core.hook(&first, "Stop", json!({"last_assistant_message":"before"}));
     call(
         &core.home,
-        Request::Close {
+        Request::Session(SessionReq::Close {
             id: first.id.clone(),
-        },
+        }),
     )
     .unwrap();
     let resumed = match call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -380,7 +382,7 @@ fn chat_http_stop_without_turn_id_survives_resume() {
                 effort: None,
                 resume: first.agent_session_id,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -415,18 +417,20 @@ fn chat_slow_stop_append_preserves_queue_order_without_blocking_requests() {
     let append = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "Stop".into(),
                 payload: json!({"turn_id":"slow-turn","last_assistant_message":"durable final"}),
-            },
+            }),
         )
     });
     // v1a-17: the test's flock holds the append. A snapshot answering while it is held (checked below) shows the
     // append does not hold the registry; the deadline only turns a missing queue effect into a failure.
     let until = Instant::now() + Duration::from_secs(30);
     loop {
-        let Reply::Snapshot { sessions, .. } = call(&core.home, Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } =
+            call(&core.home, Request::Session(SessionReq::Snapshot)).unwrap()
+        else {
             panic!()
         };
         if sessions
@@ -452,11 +456,11 @@ fn chat_slow_stop_append_preserves_queue_order_without_blocking_requests() {
     assert!(matches!(append.join().unwrap().unwrap(), Reply::Ack));
     let Reply::ChatPage { page, .. } = call(
         &core.home,
-        Request::ChatPage {
+        Request::Chat(ChatReq::ChatPage {
             id: session.id,
             before: None,
             after: None,
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -638,11 +642,11 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
     });
     let Reply::ChatPage { page, .. } = call(
         &core.home,
-        Request::ChatPage {
+        Request::Chat(ChatReq::ChatPage {
             id: "recovery-session".into(),
             before: None,
             after: None,
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -672,10 +676,10 @@ fn the_window_hears_that_the_schedule_list_changed() {
     let mut ws = core.dial();
     let since = match call(
         &core.home,
-        Request::Events {
+        Request::Session(SessionReq::Events {
             project: None,
             since: None,
-        },
+        }),
     )
     .unwrap()
     {
@@ -705,10 +709,10 @@ fn the_window_hears_that_the_schedule_list_changed() {
     }
     let events = match call(
         &core.home,
-        Request::Events {
+        Request::Session(SessionReq::Events {
             project: None,
             since: Some(since),
-        },
+        }),
     )
     .unwrap()
     {

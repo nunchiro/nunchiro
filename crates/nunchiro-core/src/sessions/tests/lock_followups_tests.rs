@@ -158,13 +158,13 @@ fn codex_switch_reads_the_hooks_check_off_the_lock() {
         );
         true
     })));
-    let request = Request::SwitchModel {
+    let request = Request::Session(crate::api::SessionReq::SwitchModel {
         id,
         model: Some("gpt-5".into()),
         effort: None,
         fast: None,
         ultracode: None,
-    };
+    });
     let _ = crate::sessions::switch_model(&registry, request); // the cat agent is refused later; the read is what counts
     assert!(
         IN_HOOKS_CHECK.take().is_none(),

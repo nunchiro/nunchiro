@@ -95,7 +95,12 @@ impl Core {
     }
     fn ready(&mut self) {
         let until = Instant::now() + Duration::from_secs(30);
-        while call(&self.home, Request::Snapshot).is_err() {
+        while call(
+            &self.home,
+            Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+        )
+        .is_err()
+        {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(20));
         }
@@ -125,7 +130,7 @@ impl Core {
     fn start(&self, kind: AgentKind, account: &str, label: &str) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -140,7 +145,7 @@ impl Core {
                     resume: None,
                     account: Some(account.into()),
                 },
-            },
+            }),
         ) {
             Ok(Reply::Started { session, .. }) => {
                 self.wait(&format!("env-{}", session.id));
@@ -150,7 +155,12 @@ impl Core {
         }
     }
     fn sessions(&self) -> Vec<Session> {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(
+            &self.home,
+            Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+        )
+        .unwrap()
+        {
             Reply::Snapshot { sessions, .. } => sessions,
             _ => panic!(),
         }
@@ -165,13 +175,13 @@ impl Core {
             // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
             let _ = call(
                 &self.home,
-                Request::SendText {
+                Request::Chat(nunchiro_core::api::ChatReq::SendText {
                     id: id.into(),
                     text: "exit\r".into(),
                     composer: false,
                     unheard: false,
                     seen: vec![],
-                },
+                }),
             );
             thread::sleep(Duration::from_millis(1500));
         }
@@ -180,13 +190,13 @@ impl Core {
     fn end(&self, id: &str) {
         call(
             &self.home,
-            Request::SendText {
+            Request::Chat(nunchiro_core::api::ChatReq::SendText {
                 id: id.into(),
                 text: "\r".into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         )
         .unwrap();
         self.exited(id);
@@ -347,9 +357,9 @@ fn account_remove_refused_in_use() {
     // (a working session's close keeps its row); a stopped or done row's Close deletes it after the Undo window.
     call(
         &core.home,
-        Request::Close {
+        Request::Session(nunchiro_core::api::SessionReq::Close {
             id: live.id.clone(),
-        },
+        }),
     )
     .unwrap();
     let err = core.remove(&account, RemoveStep::Check, false).unwrap_err();
@@ -359,9 +369,9 @@ fn account_remove_refused_in_use() {
     );
     call(
         &core.home,
-        Request::Close {
+        Request::Session(nunchiro_core::api::SessionReq::Close {
             id: resumable.id.clone(),
-        },
+        }),
     )
     .unwrap();
     // Ticket 92: inside the Undo window the closed row still blocks (Undo would bring it back); it counts as gone
@@ -631,7 +641,7 @@ fn prepared_start_refused_after_move() {
     let start = thread::spawn(move || {
         call(
             &home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -646,7 +656,7 @@ fn prepared_start_refused_after_move() {
                     resume: None,
                     account: Some("work".into()),
                 },
-            },
+            }),
         )
     });
     core.wait("version-held");
@@ -778,7 +788,7 @@ fn check_and_tab_start_share_one_lock_hold() {
     let start = thread::spawn(move || {
         call(
             &home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -793,7 +803,7 @@ fn check_and_tab_start_share_one_lock_hold() {
                     resume: None,
                     account: Some("work".into()),
                 },
-            },
+            }),
         )
     });
     core.wait("version-held");
@@ -817,7 +827,7 @@ fn start_refused_while_account_logs_out() {
     let start = |home: PathBuf, project: PathBuf| {
         call(
             &home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -832,7 +842,7 @@ fn start_refused_while_account_logs_out() {
                     resume: None,
                     account: Some("work".into()),
                 },
-            },
+            }),
         )
     };
     fs::write(core.home.join("hold"), "").unwrap();
@@ -858,7 +868,7 @@ fn start_refused_while_account_logs_out() {
     // A shell standing in the folder is no agent on the account, but Move still refuses while it runs.
     let shell = match call(
         &core.home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -873,7 +883,7 @@ fn start_refused_while_account_logs_out() {
                 resume: None,
                 account: None,
             },
-        },
+        }),
     ) {
         Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
@@ -909,7 +919,7 @@ fn login_tab_unchanged() {
 fn start_on(core: &Core, account: &str) -> Result<Reply, String> {
     call(
         &core.home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -924,7 +934,7 @@ fn start_on(core: &Core, account: &str) -> Result<Reply, String> {
                 resume: None,
                 account: Some(account.into()),
             },
-        },
+        }),
     )
 }
 fn logouts_file(core: &Core) -> Value {
@@ -1003,9 +1013,9 @@ fn close_and_remove_completes() {
     );
     call(
         &core.home,
-        Request::Close {
+        Request::Session(nunchiro_core::api::SessionReq::Close {
             id: login.id.clone(),
-        },
+        }),
     )
     .unwrap();
     assert!(matches!(
@@ -1034,9 +1044,9 @@ fn close_and_remove_refuses_session_landing_between() {
     assert!(core.remove(&account, RemoveStep::Check, false).is_err());
     call(
         &core.home,
-        Request::Close {
+        Request::Session(nunchiro_core::api::SessionReq::Close {
             id: login.id.clone(),
-        },
+        }),
     )
     .unwrap();
     let late = core.start(AgentKind::Claude, "work", "late one");

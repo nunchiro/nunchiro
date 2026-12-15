@@ -1008,14 +1008,16 @@ fn own_stretches(text: &str) -> Vec<String> {
 pub(crate) fn said(request: &crate::api::Request) -> Option<(String, String)> {
     use crate::api::Request;
     match request {
-        Request::SendText {
+        Request::Chat(crate::api::ChatReq::SendText {
             id,
             text,
             composer: true,
             unheard: false,
             ..
+        })
+        | Request::Chat(crate::api::ChatReq::SteerNow { id, text, .. }) => {
+            Some((id.clone(), text.clone()))
         }
-        | Request::SteerNow { id, text, .. } => Some((id.clone(), text.clone())),
         _ => None,
     }
 }

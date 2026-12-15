@@ -78,13 +78,13 @@ fn default_machine_without_folder_is_refused() {
     fs::create_dir_all(&proj).unwrap();
     let canon = fs::canonicalize(&proj).unwrap();
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
     let registry = Mutex::new(core);
 
@@ -147,13 +147,13 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
     fs::create_dir_all(&proj).unwrap();
 
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
 
     // Wire JSON tri-state: set both role_note and max_workers on macbook
@@ -196,14 +196,14 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
 
     // Unknown alias refused
     let err = core
-        .handle_heard(Request::MachineMetaSet {
+        .handle_heard(Request::Machine(crate::api::MachineReq::MachineMetaSet {
             target: MetaTarget::Alias {
                 alias: "ghost".into(),
             },
             role_note: Some(Some("nope".into())),
             max_workers: None,
             display_name: None,
-        })
+        }))
         .unwrap_err();
     assert!(err.contains("unknown machine"), "{err}");
 
@@ -215,26 +215,28 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
     let err = core
         .check_agent(
             &caller,
-            &Request::MachineMetaSet {
+            &Request::Machine(crate::api::MachineReq::MachineMetaSet {
                 target: MetaTarget::ThisMac,
                 role_note: Some(Some("hijack".into())),
                 max_workers: None,
                 display_name: None,
-            },
+            }),
         )
         .unwrap_err();
     assert!(err.contains("not granted"), "{err}");
 
     // Browser refused for MachineMetaSet and MachineList
-    let ml_json = serde_json::to_string(&Request::MachineList).unwrap();
+    let ml_json =
+        serde_json::to_string(&Request::Machine(crate::api::MachineReq::MachineList)).unwrap();
     assert!(crate::http::browser::allowed(&ml_json).is_err());
-    let mm_json = serde_json::to_string(&Request::MachineMetaSet {
-        target: MetaTarget::ThisMac,
-        role_note: None,
-        max_workers: None,
-        display_name: None,
-    })
-    .unwrap();
+    let mm_json =
+        serde_json::to_string(&Request::Machine(crate::api::MachineReq::MachineMetaSet {
+            target: MetaTarget::ThisMac,
+            role_note: None,
+            max_workers: None,
+            display_name: None,
+        }))
+        .unwrap();
     assert!(crate::http::browser::allowed(&mm_json).is_err());
 }
 
@@ -252,7 +254,9 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
     // With 0 paired environments, machines is empty and local is Some(This Mac).
     let Reply::Machines {
         machines, local, ..
-    } = core.handle_heard(Request::MachineList).unwrap()
+    } = core
+        .handle_heard(Request::Machine(crate::api::MachineReq::MachineList))
+        .unwrap()
     else {
         panic!("expected Reply::Machines");
     };
@@ -260,44 +264,46 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
     assert_eq!(local.as_ref().map(|l| l.label.as_str()), Some("This Mac"));
 
     // Add paired machine with two mapped projects + metadata on both This Mac and macbook
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
     let mut map = BTreeMap::new();
     map.insert(canon_a.clone(), PathBuf::from("/remote/proj-a"));
     map.insert(canon_b.clone(), PathBuf::from("/remote/proj-b"));
-    core.handle_heard(Request::MachineSet {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::MachineSet {
         alias: "macbook".into(),
         access: None,
         projects: Some(map),
-    })
+    }))
     .unwrap();
-    core.handle_heard(Request::MachineMetaSet {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::MachineMetaSet {
         target: MetaTarget::ThisMac,
         role_note: Some(Some("Coordinator box".into())),
         max_workers: Some(Some(3)),
         display_name: None,
-    })
+    }))
     .unwrap();
-    core.handle_heard(Request::MachineMetaSet {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::MachineMetaSet {
         target: MetaTarget::Alias {
             alias: "macbook".into(),
         },
         role_note: Some(Some("GPU runner".into())),
         max_workers: Some(Some(6)),
         display_name: None,
-    })
+    }))
     .unwrap();
 
     // Owner sees both projects + local + paired
     let Reply::Machines {
         machines, local, ..
-    } = core.handle_heard(Request::MachineList).unwrap()
+    } = core
+        .handle_heard(Request::Machine(crate::api::MachineReq::MachineList))
+        .unwrap()
     else {
         panic!("expected Reply::Machines");
     };
@@ -316,7 +322,12 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
     };
     let Reply::Machines {
         machines, local, ..
-    } = core.handle_agent(&caller, Request::MachineList).unwrap()
+    } = core
+        .handle_agent(
+            &caller,
+            Request::Machine(crate::api::MachineReq::MachineList),
+        )
+        .unwrap()
     else {
         panic!("expected Reply::Machines");
     };
@@ -359,30 +370,30 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
     )
     .unwrap();
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "unused".into(),
         host: "unused.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
-    core.handle_heard(Request::MachineMetaSet {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::MachineMetaSet {
         target: MetaTarget::Alias {
             alias: "macbook".into(),
         },
         role_note: Some(Some("Build Mac".into())),
         max_workers: Some(Some(2)),
         display_name: None,
-    })
+    }))
     .unwrap();
 
     let registry = Mutex::new(core);
@@ -522,13 +533,13 @@ fn corrupt_sidecar_fails_forget_early_while_reads_still_succeed() {
     let canon = fs::canonicalize(&proj).unwrap();
 
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: Some("alice".into()),
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
     let registry = Mutex::new(core);
     map_folder(&registry, home.path(), "macbook", &canon);
@@ -576,13 +587,13 @@ fn forget_machine_replay_cleans_leftover_state_and_re_removal_emits_fresh_notice
     // Pair macbook, set default_machine + metadata, then remove macbook from settings.json/machines.json
     // directly to simulate a crash right after settings write before ledger/meta cleanup ran.
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: Some("alice".into()),
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
     let registry = Mutex::new(core);
     map_folder(&registry, home.path(), "macbook", &canon);
@@ -646,7 +657,10 @@ fn forwarded_worker_cannot_coordinate_and_remote_caller_cannot_list_machines() {
         project: canon.clone(),
     };
     let err = core
-        .handle_agent(&caller, Request::MachineList)
+        .handle_agent(
+            &caller,
+            Request::Machine(crate::api::MachineReq::MachineList),
+        )
         .unwrap_err();
     assert!(
         err.contains("local to this Mac") || err.contains("operation not granted"),
@@ -671,13 +685,13 @@ fn forwarded_worker_cannot_coordinate_and_remote_caller_cannot_list_machines() {
 fn add_machine_replace_with_changed_host_invalidates_routes() {
     let home = TempHome::new("replace-host-invalidates-routes");
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "old.local".into(),
         user: Some("alice".into()),
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
     assert!(
         core.remote
@@ -688,24 +702,24 @@ fn add_machine_replace_with_changed_host_invalidates_routes() {
     assert_eq!(core.remote.routes.machine_for("sess-1"), Some("macbook"));
 
     // Updating user only (same host) keeps existing routes intact.
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "old.local".into(),
         user: Some("bob".into()),
         port: None,
         replace: true,
-    })
+    }))
     .unwrap();
     assert_eq!(core.remote.routes.machine_for("sess-1"), Some("macbook"));
 
     // Replacing with a different host invalidates stale routes and bumps alias generation.
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "new.local".into(),
         user: Some("bob".into()),
         port: None,
         replace: true,
-    })
+    }))
     .unwrap();
     assert_eq!(core.remote.routes.machine_for("sess-1"), None);
     let reloaded = crate::machines::routes::RouteStore::load(home.path(), &["macbook".into()]);
@@ -720,13 +734,13 @@ fn machine_meta_set_display_name_and_owner_only_refusal() {
     fs::create_dir_all(&proj).unwrap();
 
     let mut core = Sessions::open(home.path()).unwrap();
-    core.handle_heard(Request::AddMachine {
+    core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
         alias: "macbook".into(),
         host: "macbook.local".into(),
         user: None,
         port: None,
         replace: false,
-    })
+    }))
     .unwrap();
 
     // Set display_name via MachineMetaSet JSON for This Mac and peer alias.

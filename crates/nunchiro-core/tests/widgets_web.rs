@@ -103,7 +103,7 @@ impl Core {
     }
     fn start(&self, kind: AgentKind, label: &str, args: &[&str]) -> Session {
         let Reply::Started { session, .. } = self
-            .owner(Request::Start {
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -118,7 +118,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            })
+            }))
             .unwrap()
         else {
             panic!("not started")
@@ -137,10 +137,10 @@ impl Core {
     }
     fn screen(&self, id: &str) -> String {
         let Reply::Output { data, .. } = self
-            .owner(Request::Read {
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!()
@@ -148,7 +148,10 @@ impl Core {
         String::from_utf8_lossy(&data).into_owned()
     }
     fn session(&self, id: &str) -> Session {
-        let Reply::Snapshot { sessions, .. } = self.owner(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = self
+            .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         sessions.into_iter().find(|s| s.id == id).unwrap()
@@ -567,7 +570,10 @@ fn widgets_web_context_is_19s_shape() {
         serde_json::json!({"projects":[{"name":"proj"}],"sessions":[{"label":"리뷰-03","project":"proj","state":"running"}]})
     );
     // Exactly what a script widget's context.json holds.
-    let Reply::Snapshot { sessions, .. } = core.owner(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .owner(Request::Session(nunchiro_core::api::SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     assert_eq!(page.context, widgets::context(&sessions));
@@ -597,10 +603,10 @@ fn widgets_web_requests_owner_only() {
             "operation not granted"
         );
         let e = core
-            .owner(Request::Remote {
+            .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "m".into(),
                 request: Box::new(request),
-            })
+            }))
             .unwrap_err();
         assert!(e.contains("local owner-only"), "{e}");
     }
@@ -1243,10 +1249,10 @@ fn data_is_owner_only() {
     );
     // Another machine's owner.
     let e = core
-        .owner(Request::Remote {
+        .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "m".into(),
             request: Box::new(request),
-        })
+        }))
         .unwrap_err();
     assert!(e.contains("local owner-only"), "{e}");
     assert!(core.data("w").is_ok(), "the local owner reads it");

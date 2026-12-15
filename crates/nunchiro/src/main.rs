@@ -1,3 +1,4 @@
+use nunchiro_core::api::{ChatReq, MachineReq, PermissionReq, SessionReq};
 mod agent;
 mod board; // V2.5-35
 mod bot;
@@ -437,9 +438,9 @@ fn run() -> Result<(), String> {
         ensure_core(&home)?;
         call(
             &home,
-            Request::RemoteService {
+            Request::Machine(MachineReq::RemoteService {
                 restart: args.len() == 2,
-            },
+            }),
         )?;
         return Ok(());
     }
@@ -516,10 +517,10 @@ fn run() -> Result<(), String> {
     {
         return Err("not stopped".into());
     }
-    if let Request::SendText { id, .. } = &request {
+    if let Request::Chat(ChatReq::SendText { id, .. }) = &request {
         wait_started(&home, id)?;
     }
-    let list = matches!(request, Request::List);
+    let list = matches!(request, Request::Session(SessionReq::List));
     let mut reply = call(&home, request)?;
     // Ticket 1016: `session list` reads a session's state as the tree does; `snapshot --json` and the List the
     // machine channel mirrors keep the stored one (a shell left after its agent ended still runs).
@@ -548,7 +549,8 @@ fn wait_started(home: &Path, id: &str) -> Result<(), String> {
     let until = Instant::now() + bound;
     let mut seen_starting = false;
     loop {
-        let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::List) else {
+        let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Session(SessionReq::List))
+        else {
             return Ok(());
         };
         let Some(s) = sessions.iter().find(|s| s.id == id) else {
@@ -845,7 +847,9 @@ fn record_text(record: &nunchiro_core::record::Record) -> String {
 }
 // v1a-09: from a terminal, ask once, listing what the full quit ends. Scripts (no tty) and `--yes` skip it.
 fn confirm_stop(home: &Path) -> bool {
-    let Ok(Reply::Snapshot { sessions, .. }) = call_once(home, Request::Snapshot) else {
+    let Ok(Reply::Snapshot { sessions, .. }) =
+        call_once(home, Request::Session(SessionReq::Snapshot))
+    else {
         return true; // no core to describe; Stop reports its own error
     };
     let running: Vec<_> = sessions
@@ -1370,7 +1374,10 @@ fn permission_answers(home: &Path, args: &[String]) -> Result<(), String> {
         None => env::current_dir().map_err(|e| e.to_string())?,
     };
     ensure_core(home)?;
-    match call(home, Request::PermissionAnswers { project, on })? {
+    match call(
+        home,
+        Request::Permission(PermissionReq::PermissionAnswers { project, on }),
+    )? {
         Reply::Waiting { .. } => println!("{WAITING}"),
         Reply::PermissionAnswers { project, on } => println!(
             "verified yes {} for {}",
@@ -1494,49 +1501,54 @@ fn codex_reset(home: &Path, args: &[String]) -> Result<(), String> {
 }
 /// `session send-text`: keys typed into the session's terminal, as the CLI types them (no composer, nothing seen).
 fn send_text(id: &str, text: &str) -> Request {
-    Request::SendText {
+    Request::Chat(ChatReq::SendText {
         id: id.into(),
         text: text.into(),
         composer: false,
         unheard: false,
         seen: vec![],
+    })
+}
+fn send_keys(id: &str, keys: &[&str]) -> Request {
+    ChatReq::SendKeys {
+        id: id.into(),
+        keys: keys.iter().map(|s| (*s).into()).collect(),
+        seen: vec![],
+        composer: false,
     }
+    .into()
 }
 fn parse(args: &[String]) -> Result<Request, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["serve", "stop"] | ["serve", "stop", "--yes"] => Ok(Request::Stop),
-        ["snapshot", "--json"] => Ok(Request::Snapshot),
-        ["session", "list"] => Ok(Request::List),
-        ["session", "read", id] => Ok(Request::Read {
+        ["snapshot", "--json"] => Ok(Request::Session(SessionReq::Snapshot)),
+        ["session", "list"] => Ok(Request::Session(SessionReq::List)),
+        ["session", "read", id] => Ok(Request::Session(SessionReq::Read {
             id: (*id).into(),
             after: 0,
-        }),
-        ["session", "read", id, "--after", after] => Ok(Request::Read {
+        })),
+        ["session", "read", id, "--after", after] => Ok(Request::Session(SessionReq::Read {
             id: (*id).into(),
             after: after.parse().map_err(|_| "invalid byte cursor")?,
-        }),
+        })),
         ["session", "send-text", id, text] => Ok(send_text(id, text)),
-        ["session", "send-keys", id, keys @ ..] if !keys.is_empty() => Ok(Request::SendKeys {
-            id: (*id).into(),
-            keys: keys.iter().map(|s| (*s).into()).collect(),
-            seen: vec![],
-            composer: false,
-        }),
-        ["session", "close", id, "--why", why] => Ok(Request::SessionTidy {
+        ["session", "send-keys", id, keys @ ..] if !keys.is_empty() => Ok(send_keys(id, keys)),
+        ["session", "close", id, "--why", why] => Ok(Request::Session(SessionReq::SessionTidy {
             id: (*id).into(),
             why: (*why).into(),
-        }),
-        ["session", "close", id] => Ok(Request::Close { id: (*id).into() }),
-        ["session", "label", id, label] => Ok(Request::Label {
+        })),
+        ["session", "close", id] => Ok(SessionReq::Close { id: (*id).into() }.into()),
+        ["session", "label", id, label] => Ok(SessionReq::Label {
             id: (*id).into(),
             label: (*label).into(),
-        }),
-        ["session", "resize", id, cols, rows] => Ok(Request::Resize {
+        }
+        .into()),
+        ["session", "resize", id, cols, rows] => Ok(Request::Session(SessionReq::Resize {
             id: (*id).into(),
             cols: cols.parse().map_err(|_| "invalid columns")?,
             rows: rows.parse().map_err(|_| "invalid rows")?,
-        }),
+        })),
         ["session", "start", tail @ ..] => {
             let mut session = StartSession {
                 account: None,
@@ -1619,16 +1631,16 @@ fn parse(args: &[String]) -> Result<Request, String> {
                 session.kind = AgentKind::Acp;
                 session.args = vec![name];
             }
-            let start = Request::Start {
+            let start = Request::Session(SessionReq::Start {
                 session,
                 folder: None,
                 env,
                 receipt,
-            };
+            });
             Ok(match anyway {
-                true => Request::StartAnyway {
+                true => Request::Session(SessionReq::StartAnyway {
                     start: Box::new(start),
-                },
+                }),
                 false => start,
             })
         }

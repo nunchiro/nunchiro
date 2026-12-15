@@ -99,7 +99,12 @@ fn window(home: &Path, request: Value) -> Value {
     }
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -276,10 +281,10 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
         on_failure(Box::new(move || {
             let screen = match call(
                 &home,
-                Request::Read {
+                Request::Session(nunchiro_core::api::SessionReq::Read {
                     id: id.clone(),
                     after: 0,
-                },
+                }),
             ) {
                 Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
                 other => format!("{other:?}"),
@@ -322,10 +327,10 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
     }
     let screen = || match call(
         &home,
-        Request::Read {
+        Request::Session(nunchiro_core::api::SessionReq::Read {
             id: seat.id.clone(),
             after: 0,
-        },
+        }),
     ) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         _ => String::new(),
@@ -629,9 +634,9 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
     assert!(grants.exists());
     call(
         &home,
-        Request::Close {
+        Request::Session(nunchiro_core::api::SessionReq::Close {
             id: seat.id.clone(),
-        },
+        }),
     )
     .unwrap();
     wait("the closed run's grant file was removed", || {

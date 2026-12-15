@@ -1,6 +1,9 @@
 //! Discover Codex resume identity from rollout files opened by its own process tree.
 //! This is read-only and works with hook injection disabled; no global rollout guessing.
-use crate::{api::Request, server, store};
+use crate::{
+    api::{Request, SessionReq},
+    server, store,
+};
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -27,11 +30,11 @@ pub fn watch(
         // Idle CPU: a hook that named the session id ends the watch; each look runs `ps -A` and `lsof`.
         while alive.load(Ordering::SeqCst) && !identified.load(Ordering::SeqCst) {
             if let Some(agent_id) = discover(pid, &cwd) {
-                let request = Request::Hook {
+                let request = Request::Session(SessionReq::Hook {
                     id: session.clone(),
                     event: "SessionStart".into(),
                     payload: serde_json::json!({"session_id":agent_id}),
-                };
+                });
                 if server::call_with_token(&home, &token, request).is_ok() {
                     return;
                 }

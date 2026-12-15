@@ -246,7 +246,9 @@ pub(crate) fn run(home: &Path, registry: &Mutex<Sessions>, op: Op) -> Result<Rep
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let (log, project) = {
         let mut sessions = lock()?;
-        let Ok(api::Reply::Snapshot { sessions: list, .. }) = sessions.handle(Request::List) else {
+        let Ok(api::Reply::Snapshot { sessions: list, .. }) =
+            sessions.handle(Request::Session(crate::api::SessionReq::List))
+        else {
             return Err("session list unavailable".into());
         };
         let project = list
@@ -254,10 +256,10 @@ pub(crate) fn run(home: &Path, registry: &Mutex<Sessions>, op: Op) -> Result<Rep
             .find(|s| s.id == id && s.machine.is_none())
             .ok_or("session not found")?
             .project;
-        let log = sessions.handle(Request::Read {
+        let log = sessions.handle(Request::Session(crate::api::SessionReq::Read {
             id: id.clone(),
             after: 0,
-        })?;
+        }))?;
         (log, project)
     };
     let api::Reply::Output {

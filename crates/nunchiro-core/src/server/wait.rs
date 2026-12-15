@@ -19,17 +19,21 @@ pub(crate) fn reply_wait(request: &Request) -> Duration {
         return reply_wait(inner) + extra;
     }
     match request {
-        Request::Remote { request, .. }
-        | Request::Forwarded { request, .. }
-        | Request::MachineSettings { inner: request, .. } => reply_wait(request),
+        Request::Machine(crate::api::MachineReq::Remote { request, .. })
+        | Request::Machine(crate::api::MachineReq::Forwarded { request, .. })
+        | Request::Machine(crate::api::MachineReq::MachineSettings { inner: request, .. }) => {
+            reply_wait(request)
+        }
         // An auto trigger's fire starts its agent before it replies.
-        Request::Start { .. }
+        Request::Session(crate::api::SessionReq::Start { .. })
         | Request::TeamOpen { .. }
-        | Request::SwitchModel { .. }
+        | Request::Session(crate::api::SessionReq::SwitchModel { .. })
         | Request::Trigger {
             action: crate::schedule::triggers::Action::Fire { .. },
         } => START_REPLY_WAIT,
-        Request::RemoteService { restart: true } => RESTART_REPLY_WAIT,
+        Request::Machine(crate::api::MachineReq::RemoteService { restart: true }) => {
+            RESTART_REPLY_WAIT
+        }
         // A merge into main with no card, and a goal run's end, wait for the user's judge (`judge::LIMIT`).
         Request::Task { operation, .. } if operation == "merge" || operation == "goal-done" => {
             crate::judge::LIMIT + Duration::from_secs(150)

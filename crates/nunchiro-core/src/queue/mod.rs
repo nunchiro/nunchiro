@@ -50,6 +50,7 @@ pub mod view;
 pub use hooks::{
     ELICITATION, HOLD_HOOK_TIMEOUT_SECS, HOLD_MS, HOOK_BOUND_MS, LEGACY_HOLD_MS, SESSION_ALLOW,
 };
+pub use nunchiro_wire::approval::Answer;
 use once::once_per_place;
 use owner::OWNER_KINDS;
 pub use owner::OwnerAsk;
@@ -57,28 +58,6 @@ use screen::{
     another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,
 };
 use seen::{SeenIds, SeenKey};
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Answer {
-    AllowOnce,
-    Deny,
-    Choose {
-        index: usize,
-    },
-    /// V2-8e: deny, with a one-line instruction for the agent (`deny_note`); empty text is a plain deny.
-    DenyWith {
-        text: String,
-    },
-    /// V2-8e: the agent's own session-only "don't ask again" option (`Decision::allow_always`); never one that persists.
-    AllowAlways,
-    /// Home look S2-7 (11-17): a question's free-text choice (Claude's "Type something.", `Choice::takes_text`) with the
-    /// words to type there, one line (`deny_note`'s rules).
-    ChooseWith {
-        index: usize,
-        text: String,
-    },
-}
 /// V2-8e: the longest deny instruction, in characters.
 pub const DENY_NOTE_MAX: usize = 500;
 /// V2-8e: a deny instruction as one line: control and hidden characters (newlines, `board::rights::hidden`: line and

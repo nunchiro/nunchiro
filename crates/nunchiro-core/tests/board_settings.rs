@@ -322,7 +322,7 @@ fn board_settings_put_agent_refused() {
 fn agent_token(home: &Path) -> String {
     let id = match call(
         home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -341,7 +341,7 @@ fn agent_token(home: &Path) -> String {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -352,10 +352,10 @@ fn agent_token(home: &Path) -> String {
     loop {
         if let Ok(Reply::Output { data, .. }) = call(
             home,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.clone(),
                 after: 0,
-            },
+            }),
         ) && let Some(t) = String::from_utf8_lossy(&data)
             .lines()
             .find_map(|l| l.split_once("TOKEN:").map(|(_, t)| t))

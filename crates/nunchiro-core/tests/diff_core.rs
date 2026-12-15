@@ -77,23 +77,23 @@ fn list(dir: &Path, base: Option<Base>) -> Value {
     ok(diff::run(
         dir.into(),
         base,
-        Request::DiffList {
+        Request::Chat(nunchiro_core::api::ChatReq::DiffList {
             session: "s".into(),
             scope: Default::default(),
             git: false,
             fresh: false,
-        },
+        }),
     ))
 }
 fn patch(dir: &Path, base: &Base, path: &str) -> Response {
     diff::run(
         dir.into(),
         Some(base.clone()),
-        Request::DiffFile {
+        Request::Chat(nunchiro_core::api::ChatReq::DiffFile {
             session: "s".into(),
             path: path.into(),
             scope: Default::default(),
-        },
+        }),
     )
 }
 /// `path status` pairs of a list reply, sorted.
@@ -425,10 +425,16 @@ fn diff_writes_nothing_to_git() {
 fn diff_reply_shapes_are_stable() {
     // Published interface for tickets 12 and 13.
     let r: Request = serde_json::from_value(json!({"op":"diff_list","session":"s1"})).unwrap();
-    assert!(matches!(r, Request::DiffList { .. }));
+    assert!(matches!(
+        r,
+        Request::Chat(nunchiro_core::api::ChatReq::DiffList { .. })
+    ));
     let r: Request =
         serde_json::from_value(json!({"op":"diff_file","session":"s1","path":"a.txt"})).unwrap();
-    assert!(matches!(r, Request::DiffFile { .. }));
+    assert!(matches!(
+        r,
+        Request::Chat(nunchiro_core::api::ChatReq::DiffFile { .. })
+    ));
     let reply = Reply::Diff {
         base: Some(Base::Commit { sha: "abc".into() }),
         base_missing: false,
@@ -537,23 +543,23 @@ fn branch_list(dir: &Path, base: Option<Base>) -> Value {
     ok(diff::run(
         dir.into(),
         base,
-        Request::DiffList {
+        Request::Chat(nunchiro_core::api::ChatReq::DiffList {
             session: "s".into(),
             scope: diff::Scope::Branch,
             git: false,
             fresh: false,
-        },
+        }),
     ))
 }
 fn branch_patch(dir: &Path, base: Base, path: &str) -> Response {
     diff::run(
         dir.into(),
         Some(base),
-        Request::DiffFile {
+        Request::Chat(nunchiro_core::api::ChatReq::DiffFile {
             session: "s".into(),
             path: path.into(),
             scope: diff::Scope::Branch,
-        },
+        }),
     )
 }
 fn pair(path: &str, status: &str) -> (String, String) {

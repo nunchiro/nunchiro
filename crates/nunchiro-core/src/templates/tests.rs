@@ -280,11 +280,11 @@ fn install_writes_nothing_before_yes() {
     assert!(!home.join("team").exists());
 
     let reply = sessions
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: staged.item_id.clone(),
             answer: Answer::Deny,
             confirmed: false,
-        })
+        }))
         .unwrap();
     assert!(matches!(reply, Reply::Ack));
     assert!(sessions.queue.owner_decision(&staged.item_id).is_none());
@@ -404,11 +404,11 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
     assert!(!card.owner.as_ref().unwrap().yes_off_card());
 
     let err = sessions
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: staged.item_id.clone(),
             answer: Answer::AllowOnce,
             confirmed: false,
-        })
+        }))
         .unwrap_err();
     assert!(
         err.contains("answer it on its card"),
@@ -457,11 +457,11 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
         sessions
             .check_agent(
                 &caller,
-                &Request::Answer {
+                &Request::Approval(crate::api::ApprovalReq::Answer {
                     item: staged.item_id.clone(),
                     answer: Answer::AllowOnce,
                     confirmed: true,
-                },
+                }),
             )
             .is_err()
     );
@@ -554,7 +554,9 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
         else {
             panic!("no Install card")
         };
-        let Ok(Reply::Snapshot { asks, .. }) = sessions.handle(Request::List) else {
+        let Ok(Reply::Snapshot { asks, .. }) =
+            sessions.handle(Request::Session(crate::api::SessionReq::List))
+        else {
             panic!("no snapshot")
         };
         let view = asks.iter().find(|a| a.id == item).unwrap();
@@ -589,11 +591,11 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
     }
     assert!(shown.contains(&true), "{shown:?}");
     sessions
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: owner.item_id,
             answer: Answer::Deny,
             confirmed: false,
-        })
+        }))
         .unwrap();
     // A session in Home, where the chief's template installs.
     let place = Team::open(&home).home();

@@ -59,7 +59,7 @@ fn core_started_with_a_minimal_path_finds_an_agent_the_login_shell_adds() {
         .spawn()
         .unwrap();
     let until = Instant::now() + Duration::from_secs(30);
-    while call(&home, Request::Snapshot).is_err() {
+    while call(&home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < until, "core did not become ready");
         thread::sleep(Duration::from_millis(20));
     }
@@ -85,7 +85,7 @@ fn core_started_with_a_minimal_path_finds_an_agent_the_login_shell_adds() {
 
     let started = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             env: Default::default(),
             folder: None,
             receipt: None,
@@ -100,7 +100,7 @@ fn core_started_with_a_minimal_path_finds_an_agent_the_login_shell_adds() {
                 resume: None,
                 account: None,
             },
-        },
+        }),
     );
     assert!(matches!(started, Ok(Reply::Started { .. })), "{started:?}");
     let until = Instant::now() + Duration::from_secs(15);
@@ -264,7 +264,7 @@ fn own_path_keeps_priority_and_login_only_folders_are_appended() {
         .spawn()
         .unwrap();
     let until = Instant::now() + Duration::from_secs(30);
-    while call(&home, Request::Snapshot).is_err() {
+    while call(&home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < until, "core did not become ready");
         thread::sleep(Duration::from_millis(20));
     }

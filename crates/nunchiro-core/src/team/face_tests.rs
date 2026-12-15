@@ -342,11 +342,11 @@ fn agent_face_needs_owner_yes() {
     registry
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card.id.clone(),
             answer: Answer::Deny,
             confirmed: true,
-        })
+        }))
         .unwrap();
     assert!(read(&home, &bot_id).is_none());
     assert!(read_staged_png_checked(&home, stage_id, &sha[..16]).is_none());
@@ -369,11 +369,11 @@ fn agent_face_needs_owner_yes() {
     registry
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card2.id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
 
     assert!(matches!(
@@ -1030,11 +1030,11 @@ fn face_offer_replacement_discards_old_stage_and_drawn_yes_commits() {
     registry
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card2.id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
     assert!(home.join("team").join(&bot_id).join("face.png").is_file());
 
@@ -1059,11 +1059,11 @@ fn face_offer_replacement_discards_old_stage_and_drawn_yes_commits() {
     registry
         .lock()
         .unwrap()
-        .handle(Request::Answer {
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: drawn_card.id,
             answer: Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(
         read(&home, &bot_id),

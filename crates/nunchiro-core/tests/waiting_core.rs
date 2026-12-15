@@ -69,7 +69,10 @@ impl Core {
     }
     fn wait_ready(&self) {
         let until = Instant::now() + Duration::from_secs(30);
-        while !matches!(self.request(Request::Snapshot), Ok(Reply::Snapshot { .. })) {
+        while !matches!(
+            self.request(Request::Session(SessionReq::Snapshot)),
+            Ok(Reply::Snapshot { .. })
+        ) {
             assert!(Instant::now() < until, "core protocol did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
@@ -82,7 +85,7 @@ impl Core {
     }
     fn start_kind(&self, kind: AgentKind) -> Session {
         match self
-            .request(Request::Start {
+            .request(Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -97,7 +100,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            })
+            }))
             .unwrap()
         {
             Reply::Started { session, .. } => session,
@@ -119,18 +122,18 @@ fn real_core_detects_screen_and_routes_explicit_once_answer() {
     let session = core.start();
     let item = core.pending(&session.id);
     assert!(item.sources.contains("screen"));
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     thread::sleep(Duration::from_millis(80));
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: session.id,
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -143,7 +146,10 @@ impl Core {
     fn pending(&self, id: &str) -> nunchiro_core::queue::Decision {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
-            let Reply::Snapshot { sessions, .. } = self.request(Request::Snapshot).unwrap() else {
+            let Reply::Snapshot { sessions, .. } = self
+                .request(Request::Session(SessionReq::Snapshot))
+                .unwrap()
+            else {
                 panic!()
             };
             if let Some(i) = sessions
@@ -164,17 +170,18 @@ impl Core {
 fn permission_hook_returns_only_the_explicit_user_answer() {
     let core = Core::new();
     let s = core.start();
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let home = core.home.clone();
     let id = s.id.clone();
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: serde_json::json!({"tool_name":"Bash","nunchiro_event_id":"event-1"}),
-            },
+            }),
         )
     });
     let end = Instant::now() + Duration::from_secs(1);
@@ -187,11 +194,11 @@ fn permission_hook_returns_only_the_explicit_user_answer() {
         thread::sleep(Duration::from_millis(10));
     };
     assert!(!hook.is_finished());
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     let Reply::HookDecision {
         decision: Some(answer),
@@ -213,18 +220,21 @@ fn absent_window_returns_no_decision_immediately() {
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: serde_json::json!({"tool_name":"Bash","nunchiro_event_id":"event-2"}),
-            },
+            }),
         )
     });
     // Until the hook returns, answer its own item. A hook not waiting never takes it, and the answer then falls to
     // the screen, which refuses an item this screen does not show, so nothing is typed and the item stays.
     let until = Instant::now() + Duration::from_secs(30);
     while !hook.is_finished() {
-        let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = core
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         let pending = &sessions.iter().find(|x| x.id == s.id).unwrap().pending;
@@ -232,11 +242,11 @@ fn absent_window_returns_no_decision_immediately() {
             .iter()
             .find(|i| i.hook_event_id.as_deref() == Some("event-2"))
         {
-            let _ = core.request(Request::Answer {
+            let _ = core.request(Request::Approval(ApprovalReq::Answer {
                 item: i.id.clone(),
                 answer: nunchiro_core::queue::Answer::AllowOnce,
                 confirmed: true,
-            });
+            }));
             break;
         }
         assert!(Instant::now() < until, "the hook never reached the queue");
@@ -303,11 +313,11 @@ fn core_down_hook_is_silent_and_recovered_without_approval_on_restart() {
     assert!(!item.actionable);
     assert!(item.reconciled);
     assert!(
-        core.request(Request::Answer {
+        core.request(Request::Approval(ApprovalReq::Answer {
             item: item.id,
             answer: nunchiro_core::queue::Answer::AllowOnce,
             confirmed: true
-        })
+        }))
         .is_err()
     );
     assert!(!core.home.join("never").exists());
@@ -371,36 +381,36 @@ fn persistent_trust_needs_confirmation_and_is_never_sent() {
     let s = core.start();
     let item = core.pending(&s.id);
     let first = core
-        .request(Request::Answer {
+        .request(Request::Approval(ApprovalReq::Answer {
             item: item.id.clone(),
             answer: nunchiro_core::queue::Answer::Choose { index: 0 },
             confirmed: false,
-        })
+        }))
         .unwrap_err();
     assert!(first.contains("terminal"));
     let second = core
-        .request(Request::Answer {
+        .request(Request::Approval(ApprovalReq::Answer {
             item: item.id.clone(),
             answer: nunchiro_core::queue::Answer::Choose { index: 0 },
             confirmed: true,
-        })
+        }))
         .unwrap_err();
     assert!(second.contains("terminal"));
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: s.id.clone(),
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     assert!(!String::from_utf8_lossy(&data).contains("Done"));
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
 }
 #[test]
@@ -409,14 +419,16 @@ fn question_answer_uses_selected_keys() {
     let s = core.start();
     let item = core.pending(&s.id);
     assert_eq!(item.kind, nunchiro_core::queue::Kind::Question);
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::Choose { index: 1 },
         confirmed: false,
-    })
+    }))
     .unwrap();
     thread::sleep(Duration::from_millis(50));
-    let Reply::Output { data, .. } = core.request(Request::Read { id: s.id, after: 0 }).unwrap()
+    let Reply::Output { data, .. } = core
+        .request(Request::Session(SessionReq::Read { id: s.id, after: 0 }))
+        .unwrap()
     else {
         panic!()
     };
@@ -436,11 +448,11 @@ fn bad_transcript_does_not_disable_screen_or_shutdown() {
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{}.jsonl", s.agent_session_id.as_ref().unwrap()));
     fs::write(&path, "{not-json}\n").unwrap();
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "SessionStart".into(),
         payload: serde_json::json!({"transcript_path":path}),
-    })
+    }))
     .unwrap();
     let item = core.pending(&s.id);
     assert!(item.sources.contains("screen"));
@@ -465,7 +477,7 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
     )
     .unwrap();
     let Reply::Started { session: s, .. } = core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -480,7 +492,7 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -531,16 +543,17 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
                 break item;
             }
             assert!(Instant::now() < end, "no card");
-            core.request(Request::QueueConnect).unwrap();
+            core.request(Request::Approval(ApprovalReq::QueueConnect))
+                .unwrap();
             thread::sleep(Duration::from_millis(20));
         }
     };
     let answer = |item: &str, answer| {
-        core.request(Request::Answer {
+        core.request(Request::Approval(ApprovalReq::Answer {
             item: item.into(),
             answer,
             confirmed: true,
-        })
+        }))
     };
     // No window to ask: the publish is refused at once, and no card is left that nothing could answer.
     call(0, "Bash", serde_json::json!({"command": "npm publish"}));
@@ -553,7 +566,8 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
             .all(|i| i.hook_event_id.is_none())
     );
     // A window is there: the send waits on its card, which names the kind and offers no "allow always".
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     call(
         1,
         "mcp__fake__send_message",
@@ -573,7 +587,8 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
     answer(&item.id, nunchiro_core::queue::Answer::AllowOnce).unwrap();
     assert_eq!(wait_file("out-1.txt"), "");
     // The owner's deny refuses the call.
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     call(
         2,
         "Bash",
@@ -595,7 +610,8 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
     assert_eq!(decision(&wait_file("out-4.txt")).0, "deny");
     // Round 2: the owner never allows what the card does not show. A field the card would leave out (the journal
     // drops fields named like a secret) or a call too large for a card is refused, not asked.
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     call(
         5,
         "mcp__fake__send_message",
@@ -632,11 +648,11 @@ fn codex_waiting_works_with_injected_hooks_enabled_and_disabled() {
         assert_eq!(args.contains("--dangerously-bypass-hook-trust"), !disabled);
         assert_eq!(args.contains("hook PermissionRequest"), !disabled);
         assert!(args.contains("hook outward --codex"), "{args}"); // ticket 1149: with or without the others
-        core.request(Request::Answer {
+        core.request(Request::Approval(ApprovalReq::Answer {
             item: item.id,
             answer: nunchiro_core::queue::Answer::Deny,
             confirmed: false,
-        })
+        }))
         .unwrap();
     }
 }
@@ -646,11 +662,11 @@ fn hook_cannot_redirect_transcript_reader_to_arbitrary_user_data() {
     let s = core.start();
     let path = core.home.join("credentials.json");
     fs::write(&path, r#"{"token":"never-read"}"#).unwrap();
-    let response = core.request(Request::Hook {
+    let response = core.request(Request::Session(SessionReq::Hook {
         id: s.id,
         event: "SessionStart".into(),
         payload: serde_json::json!({"transcript_path":path}),
-    });
+    }));
     assert!(response.is_err());
 }
 #[test]
@@ -659,22 +675,24 @@ fn vanished_prompt_cannot_receive_a_queued_answer() {
     let s = core.start();
     let item = core.pending(&s.id);
     // A later tool/agent output redraws a normal composer before the user answers.
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "\n".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     thread::sleep(Duration::from_millis(60));
-    let response = core.request(Request::Answer {
+    let response = core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    });
+    }));
     assert!(response.is_err(), "stale prompt answer was accepted");
-    let Reply::Output { data, .. } = core.request(Request::Read { id: s.id, after: 0 }).unwrap()
+    let Reply::Output { data, .. } = core
+        .request(Request::Session(SessionReq::Read { id: s.id, after: 0 }))
+        .unwrap()
     else {
         panic!()
     };
@@ -701,11 +719,11 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
     let old = core.start();
     core.pending(&old.id);
     for event in ["UserPromptSubmit", "Stop", "PermissionRequest"] {
-        core.request(Request::Hook {
+        core.request(Request::Session(SessionReq::Hook {
             id: old.id.clone(),
             event: event.into(),
             payload: serde_json::json!({"prompt_id":"previous-turn","tool_name":"Bash"}),
-        })
+        }))
         .unwrap();
     }
     let old_item = core.pending(&old.id);
@@ -727,7 +745,7 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
         .unwrap();
     core.wait_ready();
     let Reply::Started { session: new, .. } = core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -742,7 +760,7 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
                 effort: None,
                 resume: old.agent_session_id.clone(),
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -756,19 +774,19 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
     assert_ne!(restored.id, old_item.id);
     for item in [old_item.id, restored.id.clone()] {
         assert!(
-            core.request(Request::Answer {
+            core.request(Request::Approval(ApprovalReq::Answer {
                 item,
                 answer: nunchiro_core::queue::Answer::AllowOnce,
                 confirmed: true
-            })
+            }))
             .is_err()
         );
     }
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: new.id.clone(),
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -795,35 +813,35 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
     };
     assert_ne!(fresh.id, restored.id);
     assert!(
-        core.request(Request::Answer {
+        core.request(Request::Approval(ApprovalReq::Answer {
             item: restored.id,
             answer: nunchiro_core::queue::Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .is_err()
     );
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: new.id.clone(),
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     assert!(!String::from_utf8_lossy(&data).contains("Done"));
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: fresh.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     thread::sleep(Duration::from_millis(50));
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: new.id,
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -856,7 +874,7 @@ fn a_permission_prompt_in_the_resume_seed_is_never_current_or_answerable() {
         .unwrap();
     core.wait_ready();
     let Reply::Started { session: new, .. } = core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -871,16 +889,16 @@ fn a_permission_prompt_in_the_resume_seed_is_never_current_or_answerable() {
                 effort: None,
                 resume: old.agent_session_id.clone(),
             },
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: new.id.clone(),
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -892,18 +910,21 @@ fn a_permission_prompt_in_the_resume_seed_is_never_current_or_answerable() {
     assert!(text[..marker].contains("Do you want to proceed?"));
     // Each request runs a screen observation pass first, so these snapshots have seen the whole replay.
     for _ in 0..3 {
-        let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = core
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         let session = sessions.iter().find(|s| s.id == new.id).unwrap();
         for item in &session.pending {
             assert!(item.reconciled && !item.actionable, "{item:?}");
             assert!(
-                core.request(Request::Answer {
+                core.request(Request::Approval(ApprovalReq::Answer {
                     item: item.id.clone(),
                     answer: nunchiro_core::queue::Answer::AllowOnce,
                     confirmed: true,
-                })
+                }))
                 .is_err(),
                 "an item from the seed was answerable"
             );
@@ -953,10 +974,10 @@ fn hook_timeout_and_disconnect_expose_native_prompt_while_pty_owner_stays_alive(
         let until = began + Duration::from_millis(2400);
         let data = loop {
             let Reply::Output { data, .. } = core
-                .request(Request::Read {
+                .request(Request::Session(SessionReq::Read {
                     id: session.id.clone(),
                     after: 0,
-                })
+                }))
                 .unwrap()
             else {
                 panic!()
@@ -980,18 +1001,18 @@ fn hook_timeout_and_disconnect_expose_native_prompt_while_pty_owner_stays_alive(
                 .len(),
             1
         );
-        core.request(Request::Answer {
+        core.request(Request::Approval(ApprovalReq::Answer {
             item: item.id,
             answer: nunchiro_core::queue::Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap();
         thread::sleep(Duration::from_millis(50));
         let Reply::Output { data, .. } = core
-            .request(Request::Read {
+            .request(Request::Session(SessionReq::Read {
                 id: session.id,
                 after: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!()
@@ -1014,27 +1035,28 @@ fn dialogs_never_type_choices_even_when_labels_look_temporary() {
         for confirmed in [false, true] {
             for index in [0, 1] {
                 assert!(
-                    core.request(Request::Answer {
+                    core.request(Request::Approval(ApprovalReq::Answer {
                         item: item.id.clone(),
                         answer: nunchiro_core::queue::Answer::Choose { index },
                         confirmed
-                    })
+                    }))
                     .is_err(),
                     "dialog option was typed"
                 );
             }
         }
-        let Reply::Output { data, .. } =
-            core.request(Request::Read { id: s.id, after: 0 }).unwrap()
+        let Reply::Output { data, .. } = core
+            .request(Request::Session(SessionReq::Read { id: s.id, after: 0 }))
+            .unwrap()
         else {
             panic!()
         };
         assert!(!String::from_utf8_lossy(&data).contains("Done"));
-        core.request(Request::Answer {
+        core.request(Request::Approval(ApprovalReq::Answer {
             item: item.id,
             answer: nunchiro_core::queue::Answer::Deny,
             confirmed: false,
-        })
+        }))
         .unwrap();
     }
 }
@@ -1074,7 +1096,10 @@ fn journal_unknown_and_malformed_events_are_quarantined_without_blocking_start()
     let bytes = fs::read(&path).unwrap();
     fs::write(core.home.join("hook-journal/bad.json"), b"{broken").unwrap();
     core.boot_again();
-    let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .request(Request::Session(SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     assert!(
@@ -1132,7 +1157,10 @@ fn journal_pending_overflow_is_quarantined_and_core_still_starts() {
         .unwrap();
     }
     core.boot_again();
-    let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .request(Request::Session(SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     let s = sessions.iter().find(|s| s.id == session.id).unwrap();
@@ -1180,18 +1208,19 @@ fn blocked_transcript_io_does_not_hold_the_registry_mutex() {
     fs::write(&path, "").unwrap();
     let held = hold::Hold::new(core.home.join("hold-open"), "");
     fs::write(core.home.join("hold-suffix"), &name).unwrap();
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id,
         event: "SessionStart".into(),
         payload: serde_json::json!({"transcript_path":path}),
-    })
+    }))
     .unwrap();
     hold::reached(
         &core.home.join("opened"),
         "the transcript observer never opened the transcript",
     );
     // The observer is parked opening the transcript; a registry it held would keep this waiting out the hold.
-    core.request(Request::Snapshot).unwrap();
+    core.request(Request::Session(SessionReq::Snapshot))
+        .unwrap();
     assert!(
         !core.home.join("open-released").exists(),
         "the transcript read must still be held"
@@ -1460,11 +1489,11 @@ fn nonregular_transcript_cannot_hold_shutdown_or_screen_observation() {
     let path = dir.join(format!("{}.jsonl", s.agent_session_id.as_ref().unwrap()));
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "SessionStart".into(),
         payload: serde_json::json!({"transcript_path":path}),
-    })
+    }))
     .unwrap();
     core.pending(&s.id);
     thread::sleep(Duration::from_millis(100));
@@ -1548,11 +1577,11 @@ fn hook_permission_keeps_its_tool_input_through_the_screen_edit_prompt() {
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start();
     let input = serde_json::json!({"file_path":"/p/a.txt","old_string":"original line","new_string":"edited by agent","replace_all":false});
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "PermissionRequest".into(),
         payload: serde_json::json!({"tool_name":"Edit","tool_input":input,"nunchiro_event_id":"edit-1"}),
-    })
+    }))
     .unwrap();
     let hooked = core.pending(&s.id);
     assert_eq!(hooked.kind, nunchiro_core::queue::Kind::Permission);
@@ -1582,14 +1611,16 @@ fn hook_permission_keeps_its_tool_input_through_the_screen_edit_prompt() {
         "a later screen poll replaced the hook text"
     );
     // Allow once types the "Yes" choice, never "Yes, and switch to accept edits".
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     thread::sleep(Duration::from_millis(80));
-    let Reply::Output { data, .. } = core.request(Request::Read { id: s.id, after: 0 }).unwrap()
+    let Reply::Output { data, .. } = core
+        .request(Request::Session(SessionReq::Read { id: s.id, after: 0 }))
+        .unwrap()
     else {
         panic!()
     };
@@ -1612,11 +1643,11 @@ fn a_late_answer_never_types_into_a_prompt_that_replaced_the_hook_request() {
     .unwrap();
     let s = core.start();
     let input = serde_json::json!({"file_path":"/p/a.txt","old_string":"original line","new_string":"edited by agent","replace_all":false});
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "PermissionRequest".into(),
         payload: serde_json::json!({"tool_name":"Edit","tool_input":input,"nunchiro_event_id":"edit-1"}),
-    })
+    }))
     .unwrap();
     let end = Instant::now() + Duration::from_secs(2);
     let held = loop {
@@ -1645,16 +1676,18 @@ fn a_late_answer_never_types_into_a_prompt_that_replaced_the_hook_request() {
         nunchiro_core::queue::Answer::Deny,
     ] {
         assert!(
-            core.request(Request::Answer {
+            core.request(Request::Approval(ApprovalReq::Answer {
                 item: held.id.clone(),
                 answer,
                 confirmed: false
-            })
+            }))
             .is_err()
         );
     }
     thread::sleep(Duration::from_millis(150));
-    let Reply::Output { data, .. } = core.request(Request::Read { id: s.id, after: 0 }).unwrap()
+    let Reply::Output { data, .. } = core
+        .request(Request::Session(SessionReq::Read { id: s.id, after: 0 }))
+        .unwrap()
     else {
         panic!()
     };
@@ -1673,20 +1706,20 @@ fn codex_prompt() -> String {
 }
 
 fn codex_hook(core: &Core, s: &Session, command: &str) {
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "PermissionRequest".into(),
         payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":command},"nunchiro_event_id":"codex-1"}),
-    })
+    }))
     .unwrap();
 }
 
 fn output(core: &Core, s: &Session) -> String {
     let Reply::Output { data, .. } = core
-        .request(Request::Read {
+        .request(Request::Session(SessionReq::Read {
             id: s.id.clone(),
             after: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -1720,11 +1753,11 @@ fn codex_approval_prompt_is_a_permission_and_a_late_answer_needs_its_own_request
             .collect::<Vec<_>>(),
         [(true, false), (false, true), (false, false)]
     );
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     thread::sleep(Duration::from_millis(80));
     assert!(output(&core, &s).contains("Done 1"));
@@ -1744,11 +1777,11 @@ fn a_different_codex_approval_prompt_is_refused() {
     );
     let hooked = item.sources.contains("hook").then_some(item.id);
     if let Some(id) = hooked {
-        let _ = core.request(Request::Answer {
+        let _ = core.request(Request::Approval(ApprovalReq::Answer {
             item: id,
             answer: nunchiro_core::queue::Answer::AllowOnce,
             confirmed: true,
-        });
+        }));
     }
     thread::sleep(Duration::from_millis(150));
     assert!(
@@ -1793,11 +1826,11 @@ fn a_different_codex_approval_prompt_is_refused() {
         nunchiro_core::queue::Answer::Deny,
     ] {
         assert!(
-            core.request(Request::Answer {
+            core.request(Request::Approval(ApprovalReq::Answer {
                 item: held.id.clone(),
                 answer,
                 confirmed: false
-            })
+            }))
             .is_err()
         );
     }
@@ -1882,11 +1915,11 @@ home::FAKE_INPUT_RAW),
         fs::write(core.home.join("hold-screen"), "").unwrap();
         let s = core.start();
         for (n, (tool, input)) in hooks.iter().enumerate() {
-            core.request(Request::Hook {
+            core.request(Request::Session(SessionReq::Hook {
                 id: s.id.clone(),
                 event: "PermissionRequest".into(),
                 payload: serde_json::json!({"tool_name":tool,"tool_input":input,"nunchiro_event_id":format!("{name}-{n}")}),
-            })
+            }))
             .unwrap();
         }
         let card = core.pending(&s.id);
@@ -1899,11 +1932,11 @@ home::FAKE_INPUT_RAW),
             nunchiro_core::queue::Answer::Choose { index: 0 },
         ] {
             let refused = core
-                .request(Request::Answer {
+                .request(Request::Approval(ApprovalReq::Answer {
                     item: card.id.clone(),
                     answer,
                     confirmed: true, // V2-8e: past the card's risky gate, to the refusal under test,
-                })
+                }))
                 .unwrap_err();
             assert!(
                 refused.contains("answer in the terminal"),
@@ -1919,21 +1952,23 @@ home::FAKE_INPUT_RAW),
         thread::sleep(Duration::from_millis(100));
         let typed = fs::read(core.home.join("typed.log")).unwrap_or_default();
         assert!(typed.is_empty(), "{name}: {typed:?} reached the prompt");
-        core.request(Request::Close { id: s.id }).unwrap();
+        core.request(Request::Session(SessionReq::Close { id: s.id }))
+            .unwrap();
     }
     // The hook path is unchanged for such a request: a live hook answers it.
     fs::write(core.home.join("screen.txt"), bash(" touch a")).unwrap();
     let s = core.start();
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let (home, id) = (core.home.clone(), s.id.clone());
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"touch a  "},"nunchiro_event_id":"live-1"}),
-            },
+            }),
         )
     });
     let end = Instant::now() + Duration::from_secs(1);
@@ -1945,11 +1980,11 @@ home::FAKE_INPUT_RAW),
         assert!(Instant::now() < end);
         thread::sleep(Duration::from_millis(10));
     };
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     let Reply::HookDecision {
         decision: Some(answer),
@@ -1995,17 +2030,20 @@ home::FAKE_INPUT_RAW),
     )
     .unwrap();
     let s = core.start();
-    core.request(Request::Hook {
+    core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "PermissionRequest".into(),
         payload: serde_json::json!({"tool_name":"Edit","tool_input":{"file_path":"/p/a.txt","old_string":"x ","new_string":"a"},"nunchiro_event_id":"u1"}),
-    })
+    }))
     .unwrap();
     let held = core.pending(&s.id);
     thread::sleep(Duration::from_millis(400));
     fs::write(core.home.join("swap"), "").unwrap();
     let pending = || {
-        let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = core
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         sessions.into_iter().find(|x| x.id == s.id).unwrap().pending
@@ -2026,11 +2064,11 @@ home::FAKE_INPUT_RAW),
         nunchiro_core::queue::Answer::Choose { index: 0 },
     ] {
         let refused = core
-            .request(Request::Answer {
+            .request(Request::Approval(ApprovalReq::Answer {
                 item: held.id.clone(),
                 answer,
                 confirmed: true, // V2-8e: past the card's risky gate, to the refusal under test,
-            })
+            }))
             .unwrap_err();
         assert!(refused.contains("answer in the terminal"), "{refused}");
     }
@@ -2050,11 +2088,11 @@ home::FAKE_INPUT_RAW),
         nunchiro_core::queue::Answer::Choose { index: 0 },
     ] {
         assert!(
-            core.request(Request::Answer {
+            core.request(Request::Approval(ApprovalReq::Answer {
                 item: card.id.clone(),
                 answer,
                 confirmed: false,
-            })
+            }))
             .is_err()
         );
     }
@@ -2107,16 +2145,19 @@ fn draw(core: &Core, text: &str) {
 }
 
 fn resize(core: &Core, s: &Session) {
-    core.request(Request::Resize {
+    core.request(Request::Session(SessionReq::Resize {
         id: s.id.clone(),
         cols: 60,
         rows: 50,
-    })
+    }))
     .unwrap();
 }
 
 fn pending_now(core: &Core, s: &Session) -> Vec<nunchiro_core::queue::Decision> {
-    let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+    let Reply::Snapshot { sessions, .. } = core
+        .request(Request::Session(SessionReq::Snapshot))
+        .unwrap()
+    else {
         panic!()
     };
     sessions.into_iter().find(|x| x.id == s.id).unwrap().pending
@@ -2129,11 +2170,11 @@ fn stored(core: &Core, id: &str) -> Vec<nunchiro_core::queue::Decision> {
     serde_json::from_value(disk["sessions"][id]["items"].clone()).unwrap()
 }
 fn allow(core: &Core, id: &str) -> Response {
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: id.into(),
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
 }
 
 fn typed(core: &Core) -> Vec<u8> {
@@ -2195,11 +2236,11 @@ fn same_size_resize_keeps_prompt_answerable() {
     let (core, s) = redraw_core();
     let item = core.pending(&s.id);
     for _ in 0..2 {
-        core.request(Request::Resize {
+        core.request(Request::Session(SessionReq::Resize {
             id: s.id.clone(),
             cols: 160,
             rows: 50,
-        })
+        }))
         .unwrap();
     }
     thread::sleep(Duration::from_millis(200));
@@ -2259,11 +2300,11 @@ home::FAKE_INPUT_RAW),
     let s2 = core.start();
     pty_size_seen_by_agent(&core, "50 160");
     let resize_to = |core: &Core, cols, rows| {
-        core.request(Request::Resize {
+        core.request(Request::Session(SessionReq::Resize {
             id: s2.id.clone(),
             cols,
             rows,
-        })
+        }))
         .unwrap();
     };
     resize_to(&core, 100, 30);
@@ -2271,7 +2312,10 @@ home::FAKE_INPUT_RAW),
     restart_core(&mut core);
     let end = Instant::now() + Duration::from_secs(10);
     loop {
-        let Reply::Snapshot { sessions, .. } = core.request(Request::Snapshot).unwrap() else {
+        let Reply::Snapshot { sessions, .. } = core
+            .request(Request::Session(SessionReq::Snapshot))
+            .unwrap()
+        else {
             panic!()
         };
         if sessions
@@ -2301,11 +2345,11 @@ home::FAKE_INPUT_RAW),
     .unwrap();
     let first = core.start();
     pty_size_seen_by_agent(&core, "50 160");
-    core.request(Request::Resize {
+    core.request(Request::Session(SessionReq::Resize {
         id: first.id.clone(),
         cols: 100,
         rows: 30,
-    })
+    }))
     .unwrap();
     pty_size_seen_by_agent(&core, "30 100");
     // An agent keeps 160 columns until a terminal view shows it (its prompts are read unwrapped behind the chat).
@@ -2315,24 +2359,24 @@ home::FAKE_INPUT_RAW),
     // A shell opens at the window's size, so its first prompt is drawn once.
     fs::remove_file(core.home.join("size.log")).unwrap();
     let shell = core.start_kind(AgentKind::Shell);
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: shell.id,
         text: "stty size > size.log\r".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    })
+    }))
     .unwrap();
     pty_size_seen_by_agent(&core, "30 100");
 }
 
 /// A resize the holder refuses (over 500 columns) leaves the recorded PTY size unknown.
 fn failed_resize(core: &Core, s: &Session) -> Response {
-    core.request(Request::Resize {
+    core.request(Request::Session(SessionReq::Resize {
         id: s.id.clone(),
         cols: 501,
         rows: 50,
-    })
+    }))
 }
 
 #[test]
@@ -2453,7 +2497,7 @@ fn shell(core: &Core, name: &str, script: &str) -> Session {
     let path = core.home.join(format!("{name}.sh"));
     fs::write(&path, script).unwrap();
     match core
-        .request(Request::Start {
+        .request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -2468,7 +2512,7 @@ fn shell(core: &Core, name: &str, script: &str) -> Session {
                 effort: None,
                 resume: None,
             },
-        })
+        }))
         .unwrap()
     {
         Reply::Started { session, .. } => session,
@@ -2659,11 +2703,11 @@ home::FAKE_INPUT_RAW),
         thread::spawn(move || {
             call(
                 &home,
-                Request::Hook {
+                Request::Session(SessionReq::Hook {
                     id,
                     event: "PermissionRequest".into(),
                     payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"touch a"},"nunchiro_event_id":event,"nunchiro_hold":true}),
-                },
+                }),
             )
         })
     };
@@ -2680,14 +2724,16 @@ home::FAKE_INPUT_RAW),
             thread::sleep(Duration::from_millis(10));
         }
     };
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let hook = held("hold-1");
     let item = item_of("hold-1");
     // A second request for the same event (a replay) waits its 1.4 s only and leaves the first one held: the long
     // holds are counted per waiter, so one event cannot take the server's connections.
     let replay = held("hold-1");
     thread::sleep(Duration::from_millis(1800)); // past any other hook's 1.4 s
-    core.request(Request::QueueConnect).unwrap(); // the window's beat
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap(); // the window's beat
     assert!(matches!(
         replay.join().unwrap().unwrap(),
         Reply::HookDecision { decision: None }
@@ -2696,11 +2742,11 @@ home::FAKE_INPUT_RAW),
         !hook.is_finished(),
         "the hook returned before its card was answered"
     );
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     let Reply::HookDecision {
         decision: Some(answer),
@@ -2714,16 +2760,17 @@ home::FAKE_INPUT_RAW),
     );
     // A key in the terminal is the person's own typing: it reaches the agent as always and the hold stays (Claude
     // draws its dialog while the hook runs; both ways answer).
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let hook = held("hold-2");
     let item = item_of("hold-2");
-    core.request(Request::SendText {
+    core.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "y".into(),
         seen: vec![],
         composer: false,
         unheard: false,
-    })
+    }))
     .unwrap();
     let end = Instant::now() + Duration::from_secs(2);
     while fs::read(core.home.join("typed.log")).unwrap_or_default() != b"y" {
@@ -2734,11 +2781,11 @@ home::FAKE_INPUT_RAW),
         thread::sleep(Duration::from_millis(20));
     }
     assert!(!hook.is_finished());
-    core.request(Request::Answer {
+    core.request(Request::Approval(ApprovalReq::Answer {
         item: item.id,
         answer: nunchiro_core::queue::Answer::Deny,
         confirmed: true,
-    })
+    }))
     .unwrap();
     let Reply::HookDecision {
         decision: Some(answer),
@@ -2754,7 +2801,8 @@ home::FAKE_INPUT_RAW),
     );
     // The agent ended the hook's client (the person answered in the terminal, or interrupted): the wait ends, and
     // the card no longer answers through a hook nobody reads.
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let mut gone = std::os::unix::net::UnixStream::connect(core.home.join("core.sock")).unwrap();
     let envelope = serde_json::json!({
         "token": fs::read_to_string(core.home.join("core.token")).unwrap(),
@@ -2766,25 +2814,26 @@ home::FAKE_INPUT_RAW),
     drop(gone);
     thread::sleep(Duration::from_millis(300));
     let refused = core
-        .request(Request::Answer {
+        .request(Request::Approval(ApprovalReq::Answer {
             item: item.id,
             answer: nunchiro_core::queue::Answer::AllowOnce,
             confirmed: true,
-        })
+        }))
         .unwrap_err();
     assert!(refused.contains("answer in the terminal"), "{refused}");
     // A question is not held: its choice is typed on the agent's dialog, so its hook returns in the usual 1.4 s.
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let (home, id) = (core.home.clone(), s.id.clone());
     let at = Instant::now();
     let question = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: serde_json::json!({"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Red or blue?","header":"Colour","multiSelect":false,"options":[{"label":"Red","description":"r"},{"label":"Blue","description":"b"}]}]},"nunchiro_event_id":"hold-q","nunchiro_hold":true}),
-            },
+            }),
         )
     });
     assert!(matches!(
@@ -2793,7 +2842,8 @@ home::FAKE_INPUT_RAW),
     ));
     assert!(at.elapsed() < Duration::from_millis(2500));
     // The window left: the hold ends by itself once its lease is over (3 s after the last beat).
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let hook = held("hold-3");
     item_of("hold-3");
     let at = Instant::now();
@@ -2826,16 +2876,17 @@ home::FAKE_INPUT_RAW),
     .unwrap();
     fs::write(core.home.join("hold-screen"), "").unwrap();
     let s = core.start();
-    core.request(Request::QueueConnect).unwrap();
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
     let (home, id) = (core.home.clone(), s.id.clone());
     let hook = thread::spawn(move || {
         call(
             &home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id,
                 event: "PermissionRequest".into(),
                 payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"touch a"},"nunchiro_event_id":"still-1"}),
-            },
+            }),
         )
     });
     let item = core.pending(&s.id);
@@ -2870,14 +2921,17 @@ fn close_idle_refuses_a_busy_session_and_closes_an_idle_one() {
     let core = Core::with_screen("ready\r\n");
     let s = core.start();
     let hook = |event: &str| {
-        core.request(Request::Hook {
+        core.request(Request::Session(SessionReq::Hook {
             id: s.id.clone(),
             event: event.into(),
             payload: serde_json::json!({}),
-        })
+        }))
         .unwrap();
     };
-    let state = || match core.request(Request::Snapshot).unwrap() {
+    let state = || match core
+        .request(Request::Session(SessionReq::Snapshot))
+        .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => {
             sessions.into_iter().find(|x| x.id == s.id).unwrap().state
         }
@@ -2885,12 +2939,12 @@ fn close_idle_refuses_a_busy_session_and_closes_an_idle_one() {
     };
     hook("UserPromptSubmit");
     let refused = core
-        .request(Request::CloseIdle { id: s.id.clone() })
+        .request(Request::Session(SessionReq::CloseIdle { id: s.id.clone() }))
         .unwrap_err();
     assert!(refused.contains("busy"), "{refused}");
     assert_eq!(state(), SessionState::Running);
     hook("Stop");
-    core.request(Request::CloseIdle { id: s.id.clone() })
+    core.request(Request::Session(SessionReq::CloseIdle { id: s.id.clone() }))
         .unwrap();
     assert_ne!(state(), SessionState::Running);
 }

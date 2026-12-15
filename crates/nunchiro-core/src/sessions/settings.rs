@@ -556,12 +556,14 @@ impl Sessions {
 /// Dispatches `AgentPermissionGet` and `AgentPermissionSet` (keeps `sessions.rs::handle` compact).
 pub(super) fn handle_agent_permission(sessions: &mut Sessions, req: Request) -> Response {
     match req {
-        Request::AgentPermissionGet => Ok(sessions.agent_permissions()),
-        Request::AgentPermissionSet {
+        Request::Permission(crate::api::PermissionReq::AgentPermissionGet) => {
+            Ok(sessions.agent_permissions())
+        }
+        Request::Permission(crate::api::PermissionReq::AgentPermissionSet {
             agent,
             choice,
             acp_agent,
-        } => sessions.set_agent_permission(agent, choice, acp_agent.as_deref()),
+        }) => sessions.set_agent_permission(agent, choice, acp_agent.as_deref()),
         _ => unreachable!(),
     }
 }

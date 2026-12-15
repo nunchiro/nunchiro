@@ -30,11 +30,11 @@ fn claude_seat(name: &str) -> Flood {
 }
 fn hook(f: &mut Flood, event: &str, payload: Value) {
     f.core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: f.id.clone(),
             event: event.into(),
             payload,
-        })
+        }))
         .unwrap();
 }
 /// Compaction transcript records followed by SessionStart(compact); no Stop follows an idle compaction.
@@ -136,11 +136,12 @@ fn a_compaction_inside_a_slash_skill_turn_works_until_the_turns_stop() {
 }
 
 fn hook_result(f: &mut Flood, event: &str, payload: Value) -> Response {
-    f.core.handle(Request::Hook {
-        id: f.id.clone(),
-        event: event.into(),
-        payload,
-    })
+    f.core
+        .handle(Request::Session(crate::api::SessionReq::Hook {
+            id: f.id.clone(),
+            event: event.into(),
+            payload,
+        }))
 }
 
 fn claude_project_dir(f: &Flood) -> PathBuf {
@@ -424,11 +425,11 @@ fn session_start_adversarial_adoption_variants_are_refused() {
     assert!(
         !f.core.authorize_hook(
             &peer_token,
-            &Request::Hook {
+            &Request::Session(crate::api::SessionReq::Hook {
                 id: f.id.clone(),
                 event: "SessionStart".into(),
                 payload: json!({"source": "clear", "session_id": cand, "cwd": cwd}),
-            },
+            }),
         ),
         "another session's token must never authorize SessionStart for this session"
     );
@@ -559,11 +560,11 @@ fn session_start_token_origin_recorded_refused_at_cap_and_in_use_checks_token_an
     let id2_orig = f.core.entries[&id2].meta.agent_session_id.clone().unwrap();
     let err = f
         .core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: id2.clone(),
             event: "SessionStart".into(),
             payload: json!({"source": "clear", "session_id": old_id, "cwd": cwd}),
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, "Claude session id changed");
     assert_eq!(
@@ -581,11 +582,11 @@ fn session_start_token_origin_recorded_refused_at_cap_and_in_use_checks_token_an
     assert!(f.core.closing.is_some());
     let err = f
         .core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: id2.clone(),
             event: "SessionStart".into(),
             payload: json!({"source": "clear", "session_id": closing_conv, "cwd": cwd}),
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, "Claude session id changed");
     assert_eq!(
@@ -652,11 +653,11 @@ fn resuming_pre_clear_conversation_preserves_taint_and_clamps() {
 
     // Adopt a new conversation via /clear.
     let new_conv = "56565656-1111-4222-8333-444444444444";
-    core.handle(Request::Hook {
+    core.handle(Request::Session(crate::api::SessionReq::Hook {
         id: s_id.clone(),
         event: "SessionStart".into(),
         payload: json!({"source": "clear", "session_id": new_conv, "cwd": cwd}),
-    })
+    }))
     .unwrap();
     assert_eq!(
         core.entries[&s_id].meta.agent_session_id.as_deref(),
@@ -751,7 +752,7 @@ fn resuming_pre_clear_conversation_preserves_taint_and_clamps() {
         .agent_session_id
         .clone();
     let err = reopened
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: resumed_new.id.clone(),
             event: "SessionStart".into(),
             payload: json!({
@@ -759,7 +760,7 @@ fn resuming_pre_clear_conversation_preserves_taint_and_clamps() {
                 "session_id": "67676767-1111-4222-8333-444444444444",
                 "cwd": cwd,
             }),
-        })
+        }))
         .unwrap_err();
     assert!(err.contains("too many prior"));
     assert_eq!(
@@ -785,11 +786,11 @@ fn resuming_pre_clear_conversation_preserves_taint_and_clamps() {
     crate::team::mark_outside(&home, &h_id, crate::team::Source::Mail).unwrap();
     let h_new = "68686868-1111-4222-8333-444444444444";
     reopened
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: h_id.clone(),
             event: "SessionStart".into(),
             payload: json!({"source": "clear", "session_id": h_new, "cwd": h_cwd}),
-        })
+        }))
         .unwrap();
     reopened.close(&h_id, true, true).unwrap();
     let mut h_resume = home_start;
@@ -843,11 +844,11 @@ fn sibling_seat_cannot_adopt_prior_historical_or_preexisting_transcript() {
     // 1. S2 cannot adopt S1's detached prior conv_1.
     let err = f
         .core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: s2_id.clone(),
             event: "SessionStart".into(),
             payload: json!({"source": "clear", "session_id": conv_1, "cwd": cwd}),
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, "Claude session id changed");
     assert_eq!(
@@ -865,11 +866,11 @@ fn sibling_seat_cannot_adopt_prior_historical_or_preexisting_transcript() {
         .unwrap();
     let err = f
         .core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: s2_id.clone(),
             event: "SessionStart".into(),
             payload: json!({"source": "clear", "session_id": historical_id, "cwd": cwd}),
-        })
+        }))
         .unwrap_err();
     assert_eq!(err, "Claude session id changed");
     assert_eq!(
@@ -893,11 +894,11 @@ fn sibling_seat_cannot_adopt_prior_historical_or_preexisting_transcript() {
     ] {
         let err = f
             .core
-            .handle(Request::Hook {
+            .handle(Request::Session(crate::api::SessionReq::Hook {
                 id: s2_id.clone(),
                 event: "SessionStart".into(),
                 payload: payload.clone(),
-            })
+            }))
             .unwrap_err();
         assert_eq!(err, "Claude session id changed", "payload: {payload}");
         assert_eq!(

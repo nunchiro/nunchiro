@@ -41,13 +41,16 @@ fn shell(core: &mut Sessions, home: &Path, args: &[&str]) -> Session {
     session
 }
 fn snapshot(core: &mut Sessions, id: &str) -> Session {
-    match core.handle(Request::Snapshot).unwrap() {
+    match core
+        .handle(Request::Session(crate::api::SessionReq::Snapshot))
+        .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id).unwrap(),
         _ => panic!(),
     }
 }
 fn permission(core: &mut Sessions, id: &str, event: &str, command: &str) {
-    core.handle(Request::Hook {
+    core.handle(Request::Session(crate::api::SessionReq::Hook {
         id: id.into(),
         event: "PermissionRequest".into(),
         payload: serde_json::json!({
@@ -55,7 +58,7 @@ fn permission(core: &mut Sessions, id: &str, event: &str, command: &str) {
             "tool_input": {"command": command},
             "nunchiro_event_id": event,
         }),
-    })
+    }))
     .unwrap();
     // As the server does while the hook process waits for its answer and a window is connected.
     core.queue.connect(queue::now_ms());
@@ -103,11 +106,11 @@ fn stale_request_no_write() {
     assert!(!restored.actionable && restored.reconciled);
     for answer in [queue::Answer::AllowOnce, queue::Answer::Deny] {
         assert!(
-            core.handle(Request::Answer {
+            core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: a.id.clone(),
                 answer,
                 confirmed: false,
-            })
+            }))
             .is_err()
         );
     }
@@ -119,11 +122,11 @@ fn stale_request_no_write() {
     assert!(b[0].text.contains("echo B"));
     for answer in [queue::Answer::AllowOnce, queue::Answer::Deny] {
         assert!(
-            core.handle(Request::Answer {
+            core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
                 item: a.id.clone(),
                 answer,
                 confirmed: false,
-            })
+            }))
             .is_err()
         );
     }
@@ -140,11 +143,11 @@ fn stale_request_no_write() {
         "0 hook responses"
     );
     // B itself, proved by its live hook, is answerable once.
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: b[0].id.clone(),
         answer: queue::Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert!(core.queue.hook_response("event-b").is_some());
     core.handle(Request::Stop).unwrap();
@@ -159,13 +162,13 @@ fn reattach_keeps_scrollback_and_writes() {
     let home = scratch("ring");
     let mut core = Sessions::open(&home).unwrap();
     let session = shell(&mut core, &home, &["/bin/cat"]);
-    core.handle(Request::SendText {
+    core.handle(Request::Chat(crate::api::ChatReq::SendText {
         id: session.id.clone(),
         text: "before\r".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     let text = |core: &Sessions| -> String {
         String::from_utf8_lossy(&core.entries[&session.id].pty.as_ref().unwrap().snapshot()).into()
@@ -184,18 +187,18 @@ fn reattach_keeps_scrollback_and_writes() {
         end,
         "same cursor"
     );
-    core.handle(Request::SendText {
+    core.handle(Request::Chat(crate::api::ChatReq::SendText {
         id: session.id.clone(),
         text: "after\r".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    })
+    }))
     .unwrap();
     wait("after echoed", || text(&core).contains("after"));
-    core.handle(Request::Close {
+    core.handle(Request::Session(crate::api::SessionReq::Close {
         id: session.id.clone(),
-    })
+    }))
     .unwrap();
     // Closed: its token hash is gone (revoked) and its agent ended.
     assert!(
@@ -330,9 +333,9 @@ fn reattach_keeps_run_start() {
         core.entries[&session.id].pty.as_ref().unwrap().run_start(),
         seed
     );
-    core.handle(Request::Close {
+    core.handle(Request::Session(crate::api::SessionReq::Close {
         id: session.id.clone(),
-    })
+    }))
     .unwrap();
     drop(core);
     let _ = fs::remove_dir_all(home);
@@ -356,7 +359,8 @@ fn reattach_keeps_a_start_that_is_over() {
         assert!(!core.entries[&fresh.id].observer.screen.started());
     }
     for id in [past.id, fresh.id] {
-        core.handle(Request::Close { id }).unwrap();
+        core.handle(Request::Session(crate::api::SessionReq::Close { id }))
+            .unwrap();
     }
     drop(core);
     let _ = fs::remove_dir_all(home);
@@ -466,7 +470,10 @@ fn older_holder_status_line() {
         "its token, by hash"
     );
     assert!(core.agent_caller("another-token").is_err());
-    core.handle(Request::Close { id: id.clone() }).unwrap();
+    core.handle(Request::Session(crate::api::SessionReq::Close {
+        id: id.clone(),
+    }))
+    .unwrap();
     let stop = fake.stops.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(&stop[12..17], &[0, 0, 0, 1, crate::holder::frame::STOP]);
     let _ = agent.wait();
@@ -529,7 +536,10 @@ fn unknown_holder_not_adopted() {
     drop(core);
     fs::remove_file(home.join("sessions.json")).unwrap();
     let mut core = Sessions::open(&home).unwrap();
-    match core.handle(Request::Snapshot).unwrap() {
+    match core
+        .handle(Request::Session(crate::api::SessionReq::Snapshot))
+        .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => assert!(sessions.is_empty(), "{sessions:?}"),
         _ => panic!(),
     }
@@ -715,7 +725,10 @@ fn restarted_caller(name: &str, marker: impl FnOnce(&Path)) -> Result<String, St
     marker(&ended_marker(&home, &id));
     let mut core = Sessions::open(&home).unwrap();
     let caller = core.agent_caller("agent-token").map(|c| c.id);
-    core.handle(Request::Close { id: id.clone() }).unwrap();
+    core.handle(Request::Session(crate::api::SessionReq::Close {
+        id: id.clone(),
+    }))
+    .unwrap();
     fake.stops.recv_timeout(Duration::from_secs(5)).unwrap();
     let _ = agent.wait();
     drop(core);
@@ -777,9 +790,13 @@ fn side_chat_refused_for_unattached_ended_parent() {
         .unwrap();
     let started = core.start(&launch).map(|s| s.id);
     if let Ok(side) = &started {
-        core.handle(Request::Close { id: side.clone() }).unwrap();
+        core.handle(Request::Session(crate::api::SessionReq::Close {
+            id: side.clone(),
+        }))
+        .unwrap();
     }
-    core.handle(Request::Close { id }).unwrap();
+    core.handle(Request::Session(crate::api::SessionReq::Close { id }))
+        .unwrap();
     fake.stops.recv_timeout(Duration::from_secs(5)).unwrap();
     let _ = agent.wait();
     drop(core);

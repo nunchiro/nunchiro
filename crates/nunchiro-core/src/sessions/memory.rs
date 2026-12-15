@@ -178,17 +178,22 @@ impl Sessions {
     /// that session, and reading it (its screen, transcript or row) marks the reader.
     pub(crate) fn pass_outside(&self, caller: &str, request: &Request) {
         let (from, to) = match request {
-            Request::AgentSend { id, .. }
-            | Request::AgentPrompt { id, .. }
-            | Request::SendText { id, .. }
-            | Request::SteerNow { id, .. }
-            | Request::SendKeys { id, .. }
-            | Request::AgentKeys { id, .. } => (caller.to_string(), id.clone()),
-            Request::Answer { item, .. } => match self.queue.decision(item) {
-                Ok(d) => (caller.to_string(), d.session_id),
-                Err(_) => return,
-            },
-            Request::AgentRead { id, .. } | Request::AgentGet { id } => {
+            Request::Session(crate::api::SessionReq::AgentSend { id, .. })
+            | Request::Session(crate::api::SessionReq::AgentPrompt { id, .. })
+            | Request::Chat(crate::api::ChatReq::SendText { id, .. })
+            | Request::Chat(crate::api::ChatReq::SteerNow { id, .. })
+            | Request::Chat(crate::api::ChatReq::SendKeys { id, .. })
+            | Request::Session(crate::api::SessionReq::AgentKeys { id, .. }) => {
+                (caller.to_string(), id.clone())
+            }
+            Request::Approval(crate::api::ApprovalReq::Answer { item, .. }) => {
+                match self.queue.decision(item) {
+                    Ok(d) => (caller.to_string(), d.session_id),
+                    Err(_) => return,
+                }
+            }
+            Request::Session(crate::api::SessionReq::AgentRead { id, .. })
+            | Request::Session(crate::api::SessionReq::AgentGet { id }) => {
                 (id.clone(), caller.to_string())
             }
             _ => return,

@@ -446,7 +446,7 @@ mod tests {
         f.core.entries.get_mut(&theirs).unwrap().meta.parent = Some(other.clone());
         f.core.grants.parents.insert(theirs.clone(), other.clone());
         // The old conversation ends; the new seat opens.
-        f.core.handle(Request::Close { id: old.clone() }).unwrap();
+        f.core.handle(SessionReq::Close { id: old }.into()).unwrap();
         let new = f.session("coord", &f.home.clone());
         f.core.entries.get_mut(&new).unwrap().meta.kind = AgentKind::Claude;
         f.core.seat_session(&new, "lead-1", None).unwrap();
@@ -628,15 +628,14 @@ mod tests {
             "\x1b[>0;276;0c",
             "\x1b]11;rgb:ffff/ffff/ffff\x1b\\",
         ] {
-            f.core
-                .handle(Request::SendText {
-                    id: parent.clone(),
-                    text: report.into(),
-                    seen: vec![],
-                    composer: false,
-                    unheard: false,
-                })
-                .unwrap();
+            let req = ChatReq::SendText {
+                id: parent.clone(),
+                text: report.into(),
+                seen: vec![],
+                composer: false,
+                unheard: false,
+            };
+            f.core.handle(req.into()).unwrap();
         }
         f.finish_turn(&child);
         f.core.wake_parents();
@@ -819,12 +818,11 @@ mod tests {
             3,
             "the lead is not ready: queued"
         );
-        f.core
-            .handle(Request::AgentPrompt {
-                id: parent.clone(),
-                text: "owner words".into(),
-            })
-            .unwrap();
+        let prompt = SessionReq::AgentPrompt {
+            id: parent.clone(),
+            text: "owner words".into(),
+        };
+        f.core.handle(prompt.into()).unwrap();
         f.finish_turn(&parent);
         assert!(f.core.deliver().unwrap());
         let delivered: Vec<_> = statuses(&f, &parent)
@@ -1020,7 +1018,9 @@ mod tests {
         f.finish_turn(&child);
         f.core.wake_parents();
         assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
-        f.core.handle(Request::Close { id: child.clone() }).unwrap();
+        f.core
+            .handle(SessionReq::Close { id: child }.into())
+            .unwrap();
         f.finish_turn(&parent);
         f.core.deliver().unwrap();
         assert_eq!(

@@ -417,11 +417,11 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
     let reply = answer_owner_off_lock(
         &sessions,
         &stopping,
-        Request::Answer {
+        Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id,
             answer: crate::queue::Answer::AllowOnce,
             confirmed: true,
-        },
+        }),
     )
     .expect("off-lock Lease approval must succeed without deadlocking Mutex<Sessions>");
     assert!(matches!(reply, crate::api::Reply::Ack));
@@ -701,11 +701,11 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
     let reply_1 = answer_owner_off_lock(
         &sessions,
         &stopping,
-        Request::Answer {
+        Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_1,
             answer: crate::queue::Answer::AllowOnce,
             confirmed: true,
-        },
+        }),
     )
     .expect("Lease approval must succeed cleanly through real HelperNext");
     assert!(matches!(reply_1, crate::api::Reply::Ack));
@@ -811,11 +811,11 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
     let reply_2 = answer_owner_off_lock(
         &sessions,
         &stopping,
-        Request::Answer {
+        Request::Approval(crate::api::ApprovalReq::Answer {
             item: step_card,
             answer: crate::queue::Answer::AllowOnce,
             confirmed: true,
-        },
+        }),
     )
     .expect("Step card approval after post-expiry disarm must re-arm and succeed");
     assert!(matches!(reply_2, crate::api::Reply::Ack));

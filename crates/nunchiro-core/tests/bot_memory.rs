@@ -33,7 +33,12 @@ fn raw(home: &Path, token: &str, request: Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -43,10 +48,10 @@ fn token_of(home: &Path, id: &str) -> String {
     wait("the session printed no token", || {
         let out = match call(
             home,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
             _ => String::new(),
@@ -75,11 +80,11 @@ fn transcript(home: &Path, s: &Session, lines: &[Value]) {
     fs::write(&path, body).unwrap();
     call(
         home,
-        Request::Hook {
+        Request::Session(nunchiro_core::api::SessionReq::Hook {
             id: s.id.clone(),
             event: "SessionStart".into(),
             payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
-        },
+        }),
     )
     .unwrap();
 }

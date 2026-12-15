@@ -1,0 +1,223 @@
+use super::*;
+
+std::thread_local! {
+    /// Run once by the next `send` on this thread, right after it wrote its request file.
+    pub(super) static AFTER_REQUEST: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
+fn swap_for_fifo(path: &Path) {
+    fs::remove_file(path).unwrap();
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+}
+
+/// Ticket 437: `send` hands SSH the handle that wrote the request. Its file swapped for a FIFO before SSH starts is
+/// never opened (a reopen by path would wait there for a writer), and SSH still reads the whole request.
+#[test]
+fn send_with_its_request_file_swapped_for_a_fifo_does_not_block() {
+    let dir = std::env::temp_dir().join(format!("ns-request-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let ssh = dir.join("ssh");
+    fs::write(
+        &ssh,
+        "#!/bin/sh\ncat > \"$(dirname \"$0\")/stdin\"\nprintf '{\"Err\":\"stub reply\"}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    // Only `send` here and channel/probe paths no unit test reaches spawn `NUNCHIRO_SSH`.
+    unsafe { std::env::set_var("NUNCHIRO_SSH", &ssh) };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let home = dir.clone();
+    std::thread::spawn(move || {
+        AFTER_REQUEST.set(Some(swap_for_fifo));
+        let _ = tx.send(send(
+            &home,
+            "mini",
+            Request::Session(SessionReq::List),
+            None,
+        ));
+    });
+    let reply = rx.recv_timeout(Duration::from_secs(10));
+    let stdin = fs::read_to_string(dir.join("stdin"));
+    let left: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("remote-"))
+        .collect();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(reply.expect("send blocked").unwrap_err(), "stub reply");
+    let sent: serde_json::Value = serde_json::from_str(&stdin.unwrap()).unwrap();
+    assert_eq!(sent["request"], serde_json::json!({"op":"list"}));
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Ticket 437: the request file swapped for a FIFO after it was written; SSH's stdin still reads the request at
+/// once from the kept handle.
+#[test]
+fn request_file_swapped_for_a_fifo_does_not_block() {
+    use std::io::Read;
+    let dir = std::env::temp_dir().join(format!("ns-request-file-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("remote-x.tmp");
+    let mut file = request_file(&path, b"{\"request\":1}").unwrap();
+    swap_for_fifo(&path);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut read = String::new();
+        let _ = tx.send(file.read_to_string(&mut read).map(|_| read));
+    });
+    let read = rx.recv_timeout(Duration::from_secs(2));
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(read.unwrap().unwrap(), "{\"request\":1}");
+}
+
+mod old_reader {
+    use super::*;
+
+    // Verbatim Config from 5d02b8dfa2bbee70d2570fa76e767fd1d42256b8, before ticket 41.
+    #[derive(Clone, Default, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub(crate) struct Config {
+        pub projects: BTreeMap<PathBuf, PathBuf>,
+    }
+}
+
+#[test]
+fn machine_config_old_reader_compatibility() {
+    let legacy = serde_json::json!({"projects":{"/local":"/remote"}});
+    let old: old_reader::Config = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(old.projects[Path::new("/local")], Path::new("/remote"));
+    let current: Config = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(current.projects, old.projects);
+    for (field, value) in [
+        ("host", serde_json::json!("macbook.local")),
+        ("user", serde_json::json!("me")),
+        ("port", serde_json::json!(22)),
+    ] {
+        let mut fixture = legacy.clone();
+        fixture[field] = value;
+        assert!(serde_json::from_value::<Config>(fixture.clone()).is_ok());
+        let error = serde_json::from_value::<old_reader::Config>(fixture)
+            .err()
+            .expect("the pre-change reader must reject the new field");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("unknown field `{field}`")),
+            "{error}"
+        );
+    }
+    let settings = serde_json::json!({"machines":{"macbook":Config {
+        projects: current.projects,
+        host: Some("macbook.local".into()), user: Some("me".into()), port: Some(22),
+        access: MachineAccess::default(),
+    }}});
+    let current: BTreeMap<String, Config> =
+        serde_json::from_value(settings["machines"].clone()).unwrap();
+    assert_eq!(current["macbook"].port, Some(22));
+    assert!(
+        serde_json::from_value::<BTreeMap<String, old_reader::Config>>(
+            settings["machines"].clone()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ssh_limit_extends_only_starts_switches_and_restarts() {
+    let start: Request = serde_json::from_value(serde_json::json!({
+        "op": "start",
+        "session": { "kind": "codex", "project": "/tmp/p" }
+    }))
+    .unwrap();
+    let wrapped_owner = Request::Machine(MachineReq::Admit {
+        cap: None,
+        start: Box::new(Request::Machine(MachineReq::MachineStart {
+            access: MachineAccess::ApprovalRequired,
+            start: Box::new(start.clone()),
+        })),
+    });
+    let wrapped_start_anyway = Request::Machine(MachineReq::Admit {
+        cap: Some(2),
+        start: Box::new(Request::Machine(MachineReq::MachineStart {
+            access: MachineAccess::FullAccess,
+            start: Box::new(Request::Session(SessionReq::StartAnyway {
+                start: Box::new(start.clone()),
+            })),
+        })),
+    });
+    let test_caller = Caller {
+        id: "c1".into(),
+        project: PathBuf::from("/tmp/p"),
+        permission_answers: false,
+        after_reading: None,
+        access: None,
+    };
+    let wrapped_agent = Request::Machine(MachineReq::Admit {
+        cap: None,
+        start: Box::new(Request::Machine(MachineReq::Forwarded {
+            caller: test_caller.clone(),
+            request: Box::new(start.clone()),
+        })),
+    });
+    let switch = Request::Session(SessionReq::SwitchModel {
+        id: "s1".into(),
+        model: Some("sonnet".into()),
+        effort: None,
+        ultracode: None,
+        fast: None,
+    });
+    assert_eq!(ssh_limit(&start), Duration::from_secs(115));
+    assert_eq!(ssh_limit(&wrapped_owner), Duration::from_secs(115));
+    assert_eq!(ssh_limit(&wrapped_start_anyway), Duration::from_secs(115));
+    assert_eq!(ssh_limit(&wrapped_agent), Duration::from_secs(115));
+    assert_eq!(ssh_limit(&switch), Duration::from_secs(115));
+    assert_eq!(
+        ssh_limit(&Request::Machine(MachineReq::RemoteService {
+            restart: true
+        })),
+        Duration::from_secs(55)
+    );
+    // Every non-start, non-switch, non-restart request stays at 6 s.
+    let quick = Duration::from_secs(6);
+    for req in [
+        Request::Session(SessionReq::List),
+        Request::Session(SessionReq::Snapshot),
+        Request::Machine(MachineReq::RemoteService { restart: false }),
+        Request::Machine(MachineReq::MachineStatus {
+            label: None,
+            retry: false,
+        }),
+        Request::Session(SessionReq::Close { id: "s1".into() }),
+        Request::Session(SessionReq::Read {
+            id: "s1".into(),
+            after: 0,
+        }),
+        Request::Session(SessionReq::AgentGet { id: "s1".into() }),
+        Request::TeamOpen {
+            name: "w1".into(),
+            level: None,
+        },
+        Request::Machine(MachineReq::Forwarded {
+            caller: test_caller,
+            request: Box::new(Request::Session(SessionReq::List)),
+        }),
+        Request::Machine(MachineReq::Admit {
+            cap: None,
+            start: Box::new(Request::Session(SessionReq::List)),
+        }),
+        Request::Machine(MachineReq::Remote {
+            machine: "other".into(),
+            request: Box::new(start.clone()),
+        }),
+        Request::Machine(MachineReq::MachineSettings {
+            machine: String::new(),
+            inner: Box::new(start),
+        }),
+    ] {
+        assert_eq!(ssh_limit(&req), quick, "{req:?}");
+    }
+}

@@ -1,10 +1,10 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
-864 crates/nunchiro-core/src/http/mod.rs::serve
-795 crates/nunchiro-core/src/server.rs::connection
+819 crates/nunchiro-core/src/http/mod.rs::serve
+794 crates/nunchiro-core/src/server.rs::connection
 800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
-681 crates/nunchiro-core/src/sessions.rs::Sessions::handle
+659 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 583 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 363 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
@@ -37,14 +37,14 @@
 156 crates/nunchiro-core/src/plugins.rs::handle
 155 app/src-tauri/src/browser/agent.rs::handle
 143 crates/nunchiro-core/src/ledger/view.rs::views
-142 crates/nunchiro-core/src/widgets/act.rs::handle
+136 crates/nunchiro-core/src/widgets/act.rs::handle
 130 crates/nunchiro-core/src/sessions/handoff_acp.rs::Sessions::spawn_acp
 140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/holder/mod.rs::serve
 139 crates/nunchiro-core/src/sandbox/proxy.rs::connect
 137 crates/nunchiro-core/src/process.rs::run_capped
 134 crates/nunchiro-core/src/http/browser.rs::connection
-131 crates/nunchiro/src/main.rs::parse
+127 crates/nunchiro/src/main.rs::parse
 130 crates/nunchiro-core/src/chat/legacy.rs::migrate
 125 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
 127 crates/nunchiro-core/src/plugins.rs::gates
@@ -63,7 +63,7 @@
 115 crates/nunchiro-core/src/approval/manifest.rs::inline_script
 115 crates/nunchiro-core/src/ledger/package.rs::apply
 114 crates/nunchiro-core/src/judge.rs::one
-113 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::handle_agent
+103 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::handle_agent
 110 crates/nunchiro-core/src/send_command.rs::call_in
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
 107 crates/nunchiro-core/src/machines/channel.rs::stream
@@ -71,7 +71,7 @@
 110 crates/nunchiro-core/src/sandbox/mod.rs::execute
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
 105 crates/nunchiro-core/src/sessions/model_mode.rs::Sessions::advance_switches
-107 crates/nunchiro-core/src/widgets/act.rs::web_act
+105 crates/nunchiro-core/src/widgets/act.rs::web_act
 104 crates/nunchiro-core/src/tree.rs::Tree::edited
 104 crates/nunchiro/src/board.rs::run
 103 crates/nunchiro-core/src/approval/manifest.rs::parse

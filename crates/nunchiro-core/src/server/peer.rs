@@ -36,29 +36,30 @@ pub(super) fn check_window_only(
     request: &mut crate::api::Request,
     relay_verified: bool,
 ) -> Result<(), String> {
-    if let crate::api::Request::Answer { item, .. } | crate::api::Request::WindowAnswer { item, .. } =
-        request
+    if let crate::api::Request::Approval(crate::api::ApprovalReq::Answer { item, .. })
+    | crate::api::Request::Approval(crate::api::ApprovalReq::WindowAnswer { item, .. }) = request
         && sessions.outward_card(item)
     {
         return Err("an Outbox card is answered in the Nunchiro window only".into());
     }
-    if let crate::api::Request::WindowAnswer {
+    if let crate::api::Request::Approval(crate::api::ApprovalReq::WindowAnswer {
         item,
         answer,
         confirmed,
-    } = request
+    }) = request
     {
         if !relay_verified {
             return Err(super::TRUST_WINDOW_ONLY.into());
         }
-        *request = crate::api::Request::Answer {
+        *request = crate::api::Request::Approval(crate::api::ApprovalReq::Answer {
             item: item.clone(),
             answer: answer.clone(),
             confirmed: *confirmed,
-        };
+        });
         return Ok(());
     }
-    if let crate::api::Request::Answer { item, answer, .. } = request
+    if let crate::api::Request::Approval(crate::api::ApprovalReq::Answer { item, answer, .. }) =
+        request
         && sessions
             .queue
             .decision(item)

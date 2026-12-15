@@ -93,11 +93,11 @@ fn a_prompt_sent_before_the_esc_still_ends_at_the_box() {
     std::thread::sleep(Duration::from_millis(5));
     stop_key(&mut f, &[]).unwrap();
     f.core
-        .handle(Request::Hook {
+        .handle(Request::Session(crate::api::SessionReq::Hook {
             id: f.id.clone(),
             event: "UserPromptSubmit".into(),
             payload: json!({"nunchiro_created": before}),
-        })
+        }))
         .unwrap();
     assert!(f.core.queue.attention(&f.id).working);
     wait_for("the stopped turn ends", &mut || {

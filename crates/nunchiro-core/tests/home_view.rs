@@ -34,7 +34,12 @@ fn raw(home: &Path, token: &str, request: Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -44,10 +49,10 @@ fn token_of(home: &Path, id: &str) -> String {
     wait("the session printed no token", || {
         let out = match call(
             home,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
             _ => String::new(),
@@ -88,7 +93,7 @@ fn mate(home: &Path, name: &str, project: Option<PathBuf>) -> Teammate {
 fn shell(home: &Path, project: &Path) {
     call(
         home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -103,7 +108,7 @@ fn shell(home: &Path, project: &Path) {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap();
 }

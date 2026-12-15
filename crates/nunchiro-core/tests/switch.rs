@@ -79,7 +79,7 @@ impl Core {
         let core = Self { home, process };
         let until = Instant::now() + Duration::from_secs(30);
         while !matches!(
-            call(&core.home, Request::Snapshot),
+            call(&core.home, Request::Session(SessionReq::Snapshot)),
             Ok(Reply::Snapshot { .. })
         ) {
             assert!(Instant::now() < until, "core did not become ready");
@@ -90,7 +90,7 @@ impl Core {
     fn start(&self, kind: AgentKind, model: Option<&str>) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -105,7 +105,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -114,7 +114,7 @@ impl Core {
         }
     }
     fn sessions(&self) -> Vec<Session> {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => sessions,
             _ => panic!(),
         }
@@ -209,7 +209,11 @@ fn switch_claude_codex_claude_core() {
 fn switch_new_target_takes_last_model_of_its_agent() {
     let core = Core::new();
     let earlier = core.start(AgentKind::Codex, Some("gpt-6-luna"));
-    call(&core.home, Request::Close { id: earlier.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: earlier.id }),
+    )
+    .unwrap();
     let claude = core.start(AgentKind::Claude, None);
     let codex = session(&core.handoff(&claude.id, "codex", "go"));
     assert_eq!(codex.model.as_deref(), Some("gpt-6-luna"));
@@ -225,9 +229,9 @@ fn switch_reuse_resumable() {
     });
     call(
         &core.home,
-        Request::Close {
+        Request::Session(SessionReq::Close {
             id: codex.id.clone(),
-        },
+        }),
     )
     .unwrap();
     assert_eq!(core.session(&codex.id).unwrap().state, SessionState::Closed);
@@ -256,11 +260,11 @@ fn switch_pending_permission_stays_core() {
     let claude = core.start(AgentKind::Claude, None);
     call(
         &core.home,
-        Request::Hook {
+        Request::Session(SessionReq::Hook {
             id: claude.id.clone(),
             event: "PermissionRequest".into(),
             payload: json!({"tool_name":"Bash","tool_input":{"command":"true"}}),
-        },
+        }),
     )
     .unwrap();
     let pending = |id: &str| core.session(id).unwrap().pending.len();

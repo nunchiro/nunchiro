@@ -54,12 +54,12 @@ pub(super) fn tag_request(
     registry: &Arc<Mutex<Sessions>>,
 ) {
     let target = match req {
-        Some(Request::SendText {
+        Some(Request::Chat(crate::api::ChatReq::SendText {
             id,
             composer: false,
             ..
-        })
-        | Some(Request::SendKeys { id, .. }) => id,
+        }))
+        | Some(Request::Chat(crate::api::ChatReq::SendKeys { id, .. })) => id,
         _ => return,
     };
     let Some(&(cursor, _, _)) = watches.get(target) else {

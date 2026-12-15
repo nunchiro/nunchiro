@@ -4,6 +4,7 @@
 //! `plugin__<id>__<part>`, whose proof carries a widget manifest built from that part and checked by the very rules a
 //! `widget.toml` takes, so a part runs in the same sandbox as a script widget and a web panel is served as a web
 //! widget. A plugin is off after it is made or copied in; on and approved, its parts run. Owner and window only.
+use crate::api::{ChatReq, MachineReq, SessionReq};
 use crate::{
     api::{Reply, Request, Response},
     approval, widgets,
@@ -1015,7 +1016,7 @@ pub(crate) fn handle(
     };
     let (script_on, web_on) = (sessions.script_widgets(), sessions.web_widgets());
     let all = match &action {
-        Action::Run { .. } => match sessions.handle(Request::Snapshot)? {
+        Action::Run { .. } => match sessions.handle(Request::Session(SessionReq::Snapshot))? {
             Reply::Snapshot { sessions, .. } => sessions,
             _ => return Err("unexpected snapshot reply".into()),
         },
@@ -1630,10 +1631,10 @@ pub(crate) fn take_replaced(
 pub(crate) fn sends_text(request: &Request) -> bool {
     matches!(
         request,
-        Request::AgentPrompt { .. }
-            | Request::AgentSend { .. }
-            | Request::SendText { .. }
-            | Request::SteerNow { .. }
+        Request::Session(SessionReq::AgentPrompt { .. })
+            | Request::Session(SessionReq::AgentSend { .. })
+            | Request::Chat(ChatReq::SendText { .. })
+            | Request::Chat(ChatReq::SteerNow { .. })
             | Request::RoomSend { .. }
             | Request::RoomReply { .. }
     )
@@ -1650,10 +1651,10 @@ pub(crate) fn check_request(
     nested: bool,
 ) -> Result<(), String> {
     match request {
-        Request::AgentPrompt { id, text }
-        | Request::AgentSend { id, text }
-        | Request::SendText { id, text, .. }
-        | Request::SteerNow { id, text, .. } => {
+        Request::Session(SessionReq::AgentPrompt { id, text })
+        | Request::Session(SessionReq::AgentSend { id, text })
+        | Request::Chat(ChatReq::SendText { id, text, .. })
+        | Request::Chat(ChatReq::SteerNow { id, text, .. }) => {
             *text = check_send_from(home, asker, sender, id, text)?
         }
         Request::RoomSend { to, body, .. } => {
@@ -1662,14 +1663,17 @@ pub(crate) fn check_request(
         Request::RoomReply { message, body, .. } => {
             *body = check_send_from(home, asker, sender, message, body)?;
         }
-        Request::Remote { request, .. } | Request::Forwarded { request, .. } => {
+        Request::Machine(MachineReq::Remote { request, .. })
+        | Request::Machine(MachineReq::Forwarded { request, .. }) => {
             check_request(home, asker, sender, request, true)?;
         }
-        Request::Start { session, .. } if nested => check_start(home, asker, session)?,
-        Request::Admit { start, .. }
-        | Request::MachineSettings { inner: start, .. }
-        | Request::MachineStart { start, .. }
-        | Request::StartAnyway { start }
+        Request::Session(SessionReq::Start { session, .. }) if nested => {
+            check_start(home, asker, session)?
+        }
+        Request::Machine(MachineReq::Admit { start, .. })
+        | Request::Machine(MachineReq::MachineSettings { inner: start, .. })
+        | Request::Machine(MachineReq::MachineStart { start, .. })
+        | Request::Session(SessionReq::StartAnyway { start })
             if nested =>
         {
             check_request(home, asker, sender, start, true)?

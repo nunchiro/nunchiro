@@ -24,10 +24,10 @@ const SCRIPT: &str = r#"$|=1; while (my $n = <STDIN>) { print "x" x $n }"#;
 fn end(home: &Path, id: &str, after: u64) -> u64 {
     match call(
         home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.into(),
             after,
-        },
+        }),
     ) {
         Ok(Reply::Output { end, .. }) => end,
         other => panic!("read: {other:?}"),
@@ -38,13 +38,13 @@ fn end(home: &Path, id: &str, after: u64) -> u64 {
 fn print(home: &Path, id: &str, bytes: u64, total: u64) {
     call(
         home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: id.into(),
             text: format!("{bytes}\n"),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
     home::wait_until("the turn's output", Duration::from_secs(30), || {
@@ -84,7 +84,7 @@ fn turns_after_a_full_replay_ring_leave_no_memory_behind() {
     let serve = home::spawn_serve(&home, &[]);
     let Reply::Started { session, .. } = call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -103,7 +103,7 @@ fn turns_after_a_full_replay_ring_leave_no_memory_behind() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -113,10 +113,10 @@ fn turns_after_a_full_replay_ring_leave_no_memory_behind() {
     let mut total = home::wait_until("the session's R", Duration::from_secs(30), || {
         match call(
             &home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: id.clone(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, end, .. }) if data.ends_with(b"R") => Ok(end),
             other => Err(format!("{other:?}").chars().take(200).collect::<String>()),

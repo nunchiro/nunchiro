@@ -235,10 +235,10 @@ fn r2_must1_relayed_set_mode_respects_left_and_blocks_global_mutation() {
     core.left = true;
     let err = super::super::model_mode::handle_heard_with_relay(
         &mut core,
-        Request::SetMode {
+        Request::Permission(crate::api::PermissionReq::SetMode {
             id: id.clone(),
             mode: "plan".into(),
-        },
+        }),
         true,
     )
     .unwrap_err();
@@ -285,10 +285,10 @@ fn r2_must1_relayed_set_mode_respects_left_and_blocks_global_mutation() {
     // Every fail-closed `maybe_relay == true` case blocks Destination `agents.permission` writes!
     let err = super::super::model_mode::handle_heard_with_relay(
         &mut core,
-        Request::SetMode {
+        Request::Permission(crate::api::PermissionReq::SetMode {
             id: id.clone(),
             mode: "auto".into(),
-        },
+        }),
         detected,
     )
     .unwrap_err();

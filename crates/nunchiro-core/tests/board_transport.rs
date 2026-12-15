@@ -86,7 +86,7 @@ fn board_requests_keep_legacy_snapshot_wire_and_queue_bytes_identical() {
     let core = Core::new();
     let queue = fs::read(core.home.join("queue.json")).unwrap();
     assert_eq!(
-        core.raw(Request::Snapshot),
+        core.raw(Request::Session(SessionReq::Snapshot)),
         include_str!("fixtures/board/snapshot-v1a.json")
     );
     let board: Response = serde_json::from_str(&core.raw(Request::BoardSnapshot)).unwrap();
@@ -101,13 +101,13 @@ fn board_requests_keep_legacy_snapshot_wire_and_queue_bytes_identical() {
     .unwrap();
     assert_eq!(created["Ok"]["board"]["cards"].as_array().unwrap().len(), 2);
     assert_eq!(
-        core.raw(Request::Snapshot),
+        core.raw(Request::Session(SessionReq::Snapshot)),
         include_str!("fixtures/board/snapshot-v1a.json")
     );
     assert_eq!(fs::read(core.home.join("queue.json")).unwrap(), queue);
     fs::write(core.home.join("board.json"), b"[]").unwrap();
     assert_eq!(
-        core.raw(Request::Snapshot),
+        core.raw(Request::Session(SessionReq::Snapshot)),
         include_str!("fixtures/board/snapshot-v1a.json")
     );
     assert!(
@@ -171,7 +171,7 @@ fn board_requests_are_served_by_the_authenticated_window_transport() {
 #[test]
 fn board_drag_releases_on_a_state_change_between_board_reads() {
     let core = Core::new();
-    let started: Value = serde_json::from_str(&core.raw(Request::Start {
+    let started: Value = serde_json::from_str(&core.raw(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -186,7 +186,7 @@ fn board_drag_releases_on_a_state_change_between_board_reads() {
             effort: None,
             resume: None,
         },
-    }))
+    })))
     .unwrap();
     let id = started["Ok"]["session"]["id"].as_str().unwrap().to_owned();
     let moved: Response = serde_json::from_str(&core.raw(Request::BoardMove {
@@ -197,11 +197,11 @@ fn board_drag_releases_on_a_state_change_between_board_reads() {
     .unwrap();
     assert!(moved.is_ok());
     for event in ["PermissionRequest", "UserPromptSubmit"] {
-        let reply: Response = serde_json::from_str(&core.raw(Request::Hook {
+        let reply: Response = serde_json::from_str(&core.raw(Request::Session(SessionReq::Hook {
             id: id.clone(),
             event: event.into(),
             payload: json!({}),
-        }))
+        })))
         .unwrap();
         assert!(reply.is_ok());
     }
@@ -244,7 +244,7 @@ fn board_observer_resets_stale_context_without_changing_legacy_replies() {
         let bytes = serde_json::to_vec(&bad).unwrap();
         fs::write(&path, &bytes).unwrap();
         assert_eq!(
-            core.raw(Request::Snapshot),
+            core.raw(Request::Session(SessionReq::Snapshot)),
             include_str!("fixtures/board/snapshot-v1a.json")
         );
         bad["seen"].as_object_mut().unwrap().remove("s");
@@ -261,7 +261,7 @@ fn board_observer_resets_stale_context_without_changing_legacy_replies() {
             Ok(Reply::BoardSnapshot { .. })
         ));
         let stable = fs::read(&path).unwrap();
-        core.raw(Request::Snapshot);
+        core.raw(Request::Session(SessionReq::Snapshot));
         assert_eq!(fs::read(&path).unwrap(), stable);
     }
 }

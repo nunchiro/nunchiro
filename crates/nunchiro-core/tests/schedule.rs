@@ -69,7 +69,7 @@ fn known(proj: &Path) -> BTreeSet<String> {
 fn shell(home: &Path, proj: &Path, script: &str) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -84,7 +84,7 @@ fn shell(home: &Path, proj: &Path, script: &str) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -93,7 +93,12 @@ fn shell(home: &Path, proj: &Path, script: &str) -> Session {
     }
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -182,10 +187,10 @@ fn now_ms() -> u64 {
 fn output(home: &Path, id: &str) -> String {
     match call(
         home,
-        Request::Read {
+        Request::Session(nunchiro_core::api::SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     ) {
         Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
         _ => String::new(),
@@ -1368,11 +1373,11 @@ fn a_seat_opens_at_the_asked_level() {
         for event in ["UserPromptSubmit", "Stop"] {
             call(
                 &home,
-                Request::Hook {
+                Request::Session(nunchiro_core::api::SessionReq::Hook {
                     id: seat.into(),
                     event: event.into(),
                     payload: json!({}),
-                },
+                }),
             )
             .unwrap();
         }
@@ -1467,11 +1472,11 @@ fn entry(home: &Path, id: &str) -> nunchiro_core::schedule::Entry {
 fn hook(home: &Path, session: &str, event: &str) {
     call(
         home,
-        Request::Hook {
+        Request::Session(nunchiro_core::api::SessionReq::Hook {
             id: session.into(),
             event: event.into(),
             payload: json!({}),
-        },
+        }),
     )
     .unwrap();
 }
@@ -1480,10 +1485,10 @@ fn hook(home: &Path, session: &str, event: &str) {
 fn cursor(home: &Path) -> u64 {
     match call(
         home,
-        Request::Events {
+        Request::Session(nunchiro_core::api::SessionReq::Events {
             project: None,
             since: None,
-        },
+        }),
     )
     .unwrap()
     {
@@ -1495,10 +1500,10 @@ fn wait_state(home: &Path, since: u64, session: &str, state: &str) {
     wait(&format!("{session} never reached {state}"), || {
         let Ok(Reply::Events { events, .. }) = call(
             home,
-            Request::Events {
+            Request::Session(nunchiro_core::api::SessionReq::Events {
                 project: None,
                 since: Some(since),
-            },
+            }),
         ) else {
             return false;
         };
@@ -1581,7 +1586,11 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
     let since = cursor(&home);
     hook(&home, &row.id, "UserPromptSubmit");
     wait_state(&home, since, &row.id, "working");
-    call(&home, Request::Close { id: row.id.clone() }).unwrap();
+    call(
+        &home,
+        Request::Session(nunchiro_core::api::SessionReq::Close { id: row.id.clone() }),
+    )
+    .unwrap();
     // Lead structure m5 F3: the user closed it, so it is no run to try again: its failure is the user's at once.
     wait("a session closed in its turn is not a failed run", || {
         entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Failed)
@@ -1764,12 +1773,12 @@ fn a_run_the_user_ends_from_its_terminal_is_not_run_again() {
     let (home, _core, due, first) = retry_run("sch-userend");
     call(
         &home,
-        Request::SendKeys {
+        Request::Chat(nunchiro_core::api::ChatReq::SendKeys {
             id: first.clone(),
             keys: vec!["ctrl+c".into()],
             seen: vec![],
             composer: false,
-        },
+        }),
     )
     .unwrap();
     wait(
@@ -2783,7 +2792,11 @@ fn a_failed_run_is_an_owner_card() {
     let since = cursor(&home);
     hook(&home, &session, "UserPromptSubmit");
     wait_state(&home, since, &session, "working");
-    call(&home, Request::Close { id: session }).unwrap();
+    call(
+        &home,
+        Request::Session(nunchiro_core::api::SessionReq::Close { id: session }),
+    )
+    .unwrap();
     wait("a run that ended in its turn raised no receipt", || {
         rcpt_of(&a).is_some_and(|r| {
             r["detail"] == "the session ended before the task was done · second time in a row"
@@ -3366,7 +3379,11 @@ fn a_waiting_start_of_an_ended_asker_starts_nothing() {
         .into_iter()
         .find(|r| r.label == "Main")
         .unwrap();
-    call(&l.home, Request::Close { id: lead.id }).unwrap();
+    call(
+        &l.home,
+        Request::Session(nunchiro_core::api::SessionReq::Close { id: lead.id }),
+    )
+    .unwrap();
     fs::write(&file, "1").unwrap();
     wait_long("the entries did not leave", || {
         waiting_list(&l.home).is_empty()

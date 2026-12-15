@@ -43,7 +43,7 @@ impl Core {
         let until = Instant::now() + Duration::from_secs(30);
         while !core.home.join("window.json").exists()
             || !matches!(
-                call(&core.home, Request::Snapshot),
+                call(&core.home, Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             )
         {
@@ -268,7 +268,7 @@ fn hook_and_stop_are_not_window_requests() {
     );
     assert!(reply(&mut ws, 8)["Err"].is_string());
     assert!(matches!(
-        call(&core.home, Request::Snapshot),
+        call(&core.home, Request::Session(SessionReq::Snapshot)),
         Ok(Reply::Snapshot { .. })
     ));
 }
@@ -278,7 +278,7 @@ fn watched_terminal_streams_output_and_replays_scrollback() {
     let core = Core::new();
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -293,7 +293,7 @@ fn watched_terminal_streams_output_and_replays_scrollback() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -341,7 +341,7 @@ fn an_echo_does_not_wait_for_the_loop_tick() {
     let core = Core::with_env(&[("NUNCHIRO_WINDOW_TICK_MS", "60000")]);
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -360,7 +360,7 @@ fn an_echo_does_not_wait_for_the_loop_tick() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -401,7 +401,7 @@ fn server_never_binds_beyond_loopback() {
 fn start_shell(core: &Core, program: &str) -> Session {
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -416,7 +416,7 @@ fn start_shell(core: &Core, program: &str) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -530,10 +530,10 @@ fn a_window_that_never_reads_is_dropped_and_frees_its_slot() {
     loop {
         let Ok(Reply::Output { data, .. }) = call(
             &core.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: session.id.clone(),
                 after: 0,
-            },
+            }),
         ) else {
             panic!("session read failed");
         };
@@ -662,10 +662,10 @@ fn an_owner_request_stays_fast_while_one_session_floods() {
                 assert!(matches!(
                     call(
                         &core.home,
-                        Request::Read {
+                        Request::Session(SessionReq::Read {
                             id: quiet.id.clone(),
                             after: 0
-                        }
+                        })
                     ),
                     Ok(Reply::Output { .. })
                 ));
@@ -680,10 +680,10 @@ fn an_owner_request_stays_fast_while_one_session_floods() {
     let flooded = |done: bool| {
         let Ok(Reply::Output { data, .. }) = call(
             &core.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: flood.id.clone(),
                 after: 0,
-            },
+            }),
         ) else {
             panic!()
         };
@@ -692,20 +692,20 @@ fn an_owner_request_stays_fast_while_one_session_floods() {
     let idle_before = median();
     call(
         &core.home,
-        Request::SendText {
+        Request::Chat(ChatReq::SendText {
             id: flood.id.clone(),
             text: "go\n".into(),
             composer: false,
             unheard: false,
             seen: vec![],
-        },
+        }),
     )
     .unwrap();
     // The stream has started when flood lines show (the typed `go` is echoed, so any output proves nothing), and it
     // runs until the stop file: it cannot end under the samples.
     wait_until("the stream starts", || {
         matches!(
-            call(&core.home, Request::Read { id: flood.id.clone(), after: 0 }),
+            call(&core.home, Request::Session(SessionReq::Read { id: flood.id.clone(), after: 0 })),
             Ok(Reply::Output { data, .. }) if data.windows(8).any(|w| w == b"xxxxxxxx")
         )
     });
@@ -721,10 +721,10 @@ fn an_owner_request_stays_fast_while_one_session_floods() {
     }
     let Ok(Reply::Output { end, .. }) = call(
         &core.home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: flood.id.clone(),
             after: 0,
-        },
+        }),
     ) else {
         panic!()
     };
@@ -750,7 +750,7 @@ fn snapshot_change_latency_unchanged() {
     let core = Core::new();
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -765,7 +765,7 @@ fn snapshot_change_latency_unchanged() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()

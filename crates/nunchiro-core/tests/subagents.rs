@@ -68,10 +68,10 @@ fn subagents_is_window_only() {
     core.transcript(&s, &format!("{}\n", launched("t1", "Explore: one")));
     let owner = call(
         &core.home,
-        Request::Subagents {
+        Request::Chat(ChatReq::Subagents {
             id: s.id.clone(),
             open: None,
-        },
+        }),
     );
     assert_eq!(
         owner.unwrap_err(),
@@ -79,13 +79,13 @@ fn subagents_is_window_only() {
     );
     let forwarded = call(
         &core.home,
-        Request::Remote {
+        Request::Machine(MachineReq::Remote {
             machine: "nowhere".into(),
-            request: Box::new(Request::Subagents {
+            request: Box::new(Request::Chat(ChatReq::Subagents {
                 id: s.id,
                 open: None,
-            }),
-        },
+            })),
+        }),
     );
     let err = forwarded.unwrap_err();
     assert!(err.contains("local owner-only"), "{err}");
@@ -109,10 +109,10 @@ fn subagents_refused_for_session_token() {
     let token = loop {
         let Reply::Output { data, .. } = call(
             &core.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: agent.id.clone(),
                 after: 0,
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -155,7 +155,11 @@ fn subagents_refused_for_session_token() {
         json!({"Err":"operation not granted"})
     );
     assert!(!core.reads(&s.id).concat().contains(CONTEXT_HEX));
-    call(&core.home, Request::Close { id: agent.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: agent.id }),
+    )
+    .unwrap();
 }
 
 /// "/context" as the fake Claude logs its stdin (hex).
@@ -171,7 +175,7 @@ fn t1059_context_refresh_only_into_idle_claude() {
     // input typed before it. A real Claude sends hooks only once it is up; here the fake's drawn box stands for that.
     let until = Instant::now() + Duration::from_secs(60);
     while !matches!(
-        call(&core.home, Request::Read { id: s.id.clone(), after: 0 }),
+        call(&core.home, Request::Session(SessionReq::Read { id: s.id.clone(), after: 0 })),
         Ok(Reply::Output { data, .. }) if String::from_utf8_lossy(&data).contains('❯')
     ) {
         assert!(Instant::now() < until, "the fake Claude drew no input box");
@@ -190,11 +194,11 @@ fn t1059_context_refresh_only_into_idle_claude() {
     let hook = |event: &str, payload: Value| {
         call(
             &core.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: s.id.clone(),
                 event: event.into(),
                 payload,
-            },
+            }),
         )
         .unwrap()
     };
@@ -217,7 +221,11 @@ fn t1059_context_refresh_only_into_idle_claude() {
         );
         thread::sleep(Duration::from_millis(50));
     }
-    call(&core.home, Request::Close { id: shell.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: shell.id }),
+    )
+    .unwrap();
 }
 
 /// A reporting ACP agent's children reach the tree through the same op, with its lifecycle states; its chat carries no
@@ -406,10 +414,10 @@ fn child_read_is_confined() {
         "128 bytes is allowed"
     );
     // The request has no path field to carry one.
-    let ask = serde_json::to_value(Request::Subagents {
+    let ask = serde_json::to_value(Request::Chat(ChatReq::Subagents {
         id: "x".into(),
         open: Some("y".into()),
-    })
+    }))
     .unwrap();
     assert_eq!(ask, json!({"op":"subagents","id":"x","open":"y"}));
     // A symlinked child file is never followed, even to a real file: parent fallback, nothing read.
@@ -554,10 +562,10 @@ fn session_token(core: &Core) -> (Session, String) {
     loop {
         let Reply::Output { data, .. } = call(
             &core.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: agent.id.clone(),
                 after: 0,
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -580,9 +588,11 @@ fn subagent_open_is_window_only() {
     let s = core.start(AgentKind::Claude, vec![]);
     core.transcript(&s, &format!("{}\n", launched("t1", "Explore: one")));
     core.child(&s, "aX1", "t1", &fixture("claude-child.jsonl"));
-    let ask = || Request::Subagents {
-        id: s.id.clone(),
-        open: Some("t1".into()),
+    let ask = || {
+        Request::Chat(ChatReq::Subagents {
+            id: s.id.clone(),
+            open: Some("t1".into()),
+        })
     };
     assert_eq!(
         call(&core.home, ask()).unwrap_err(),
@@ -590,10 +600,10 @@ fn subagent_open_is_window_only() {
     );
     let forwarded = call(
         &core.home,
-        Request::Remote {
+        Request::Machine(MachineReq::Remote {
             machine: "nowhere".into(),
             request: Box::new(ask()),
-        },
+        }),
     );
     assert!(forwarded.unwrap_err().contains("local owner-only"));
     let (agent, token) = session_token(&core);
@@ -610,7 +620,11 @@ fn subagent_open_is_window_only() {
         serde_json::from_str::<Value>(&answer).unwrap(),
         json!({"Err":"operation not granted"})
     );
-    call(&core.home, Request::Close { id: agent.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(SessionReq::Close { id: agent.id }),
+    )
+    .unwrap();
 }
 
 /// Codex: a stored session whose rollouts the test lays out under `CODEX_HOME/sessions/2026/10/27/`.
@@ -818,7 +832,7 @@ impl Core {
     fn start(&self, kind: AgentKind, args: Vec<String>) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -833,7 +847,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -859,11 +873,11 @@ impl Core {
         fs::write(&path, body).unwrap();
         call(
             &self.home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: s.id.clone(),
                 event: "SessionStart".into(),
                 payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
-            },
+            }),
         )
         .unwrap();
     }
@@ -876,7 +890,7 @@ impl Core {
             .collect()
     }
     fn snapshot(&self) -> Snapshot {
-        match call(&self.home, Request::Snapshot).unwrap() {
+        match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {
             Reply::Snapshot { sessions, .. } => Snapshot { sessions },
             _ => panic!(),
         }

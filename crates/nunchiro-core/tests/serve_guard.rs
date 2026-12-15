@@ -108,7 +108,7 @@ fn a_stopped_guard_does_not_stop_the_core_that_replaced_it() {
     drop(first); // must not send a second Stop to the home the new core now owns
     thread::sleep(Duration::from_millis(300));
     assert!(matches!(
-        call(&home, Request::Snapshot),
+        call(&home, Request::Session(SessionReq::Snapshot)),
         Ok(Reply::Snapshot { .. })
     ));
     drop(second);

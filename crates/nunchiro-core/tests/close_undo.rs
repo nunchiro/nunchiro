@@ -14,7 +14,7 @@ use std::{
 fn shell(home: &Path, script: &str) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -29,7 +29,7 @@ fn shell(home: &Path, script: &str) -> Session {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -38,7 +38,7 @@ fn shell(home: &Path, script: &str) -> Session {
     }
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(home, Request::Session(SessionReq::Snapshot)).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -94,10 +94,10 @@ fn undo_op_owner_only() {
     wait("session printed no token", || {
         let Ok(Reply::Output { data, .. }) = call(
             &home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: agent.clone(),
                 after: 0,
-            },
+            }),
         ) else {
             return false;
         };
@@ -107,7 +107,11 @@ fn undo_op_owner_only() {
             .map(|t| token = t.trim().to_string())
             .is_some()
     });
-    call(&home, Request::Close { id: id.clone() }).unwrap();
+    call(
+        &home,
+        Request::Session(SessionReq::Close { id: id.clone() }),
+    )
+    .unwrap();
     assert_eq!(
         raw(&home, &token, json!({"op":"close_undo","id":id})),
         json!({"Err":"operation not granted"})
@@ -130,7 +134,11 @@ fn restart_during_window_finishes_close() {
     // A hooks file as an agent session leaves one; the shell itself writes none.
     fs::write(home.join(format!("hooks-{id}.json")), "{}").unwrap();
     assert!(!files_of(&home, &id).is_empty());
-    call(&home, Request::Close { id: id.clone() }).unwrap();
+    call(
+        &home,
+        Request::Session(SessionReq::Close { id: id.clone() }),
+    )
+    .unwrap();
     let _ = core.child.kill(); // a crash: no Stop reaches it
     core.stop();
     let _core = home::spawn_serve(&home, &[]);
@@ -141,6 +149,9 @@ fn restart_during_window_finishes_close() {
             .contains(&id)
     );
     assert_eq!(files_of(&home, &id), Vec::<PathBuf>::new());
-    let undone = call(&home, Request::CloseUndo { id: id.clone() });
+    let undone = call(
+        &home,
+        Request::Session(SessionReq::CloseUndo { id: id.clone() }),
+    );
     assert_eq!(undone.unwrap_err(), "this close can no longer be undone");
 }

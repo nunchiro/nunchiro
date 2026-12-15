@@ -63,7 +63,7 @@ impl Core {
             .spawn()
             .unwrap();
         let until = Instant::now() + Duration::from_secs(30);
-        while call(&home, Request::Snapshot).is_err() {
+        while call(&home, Request::Session(SessionReq::Snapshot)).is_err() {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(20));
         }
@@ -91,7 +91,7 @@ impl Core {
         fs::write(self.home.join("screen"), screen.replace('\n', "\r\n")).unwrap();
         let id = match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -106,7 +106,7 @@ impl Core {
                     resume: None,
                     account: account.map(Into::into),
                 },
-            },
+            }),
         ) {
             Ok(Reply::Started { session, .. }) => session.id,
             other => panic!("{other:?}"),
@@ -117,11 +117,11 @@ impl Core {
         while !matches!(
             call(
                 &self.home,
-                Request::AgentRead {
+                Request::Session(SessionReq::AgentRead {
                     id: id.clone(),
                     source: "screen".into(),
                     lines: 50,
-                }
+                })
             ),
             Ok(Reply::Text { text }) if text.contains(&first)
         ) {
@@ -135,7 +135,7 @@ impl Core {
     }
     /// (agent, account id, mark) for every row of the usage reply.
     fn marks(&self) -> Vec<(Agent, String, Option<String>)> {
-        call(&self.home, Request::Snapshot).unwrap();
+        call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap();
         match call(
             &self.home,
             Request::AccountUsage {

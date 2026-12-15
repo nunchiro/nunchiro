@@ -1,5 +1,7 @@
 //! V2-8a: worktree facts and loss (read-only `git`), the window's one-field create, and the opt-in auto-clean of
 //! merged worktrees. Every `git` and `gh` call is a fixed argv with no shell; branch and URL pieces are single args.
+#[cfg(test)]
+use crate::api::SessionReq;
 use crate::api::{BranchRef, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 use crate::sessions::{Sessions, WorktreePlan};
 use std::{
@@ -1708,7 +1710,7 @@ mod tests {
         registry
             .lock()
             .unwrap()
-            .handle(Request::Close { id: session.id })
+            .handle(Request::Session(SessionReq::Close { id: session.id }))
             .unwrap();
         let _ = std::fs::remove_dir_all(home);
     }

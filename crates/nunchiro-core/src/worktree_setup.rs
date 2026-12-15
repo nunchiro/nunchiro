@@ -399,8 +399,8 @@ fn running_id(registry: &Mutex<Sessions>, id: &str) -> bool {
 /// `setup_status` and `setup_grant`: the owner's alone (the server refuses every other caller before this).
 pub(crate) fn serve(registry: &Mutex<Sessions>, request: Request) -> Response {
     let (path, grant) = match request {
-        Request::SetupStatus { path } => (path, None),
-        Request::SetupGrant { path, hash } => (path, Some(hash)),
+        Request::Approval(crate::api::ApprovalReq::SetupStatus { path }) => (path, None),
+        Request::Approval(crate::api::ApprovalReq::SetupGrant { path, hash }) => (path, Some(hash)),
         _ => return Err("expected a setup request".into()),
     };
     let (home, project, scripts) = project_of(registry, &path)?;

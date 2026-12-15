@@ -225,8 +225,10 @@ pub(crate) fn check_remote_destination_start(
 /// Extract inner `StartSession` from `Start` / `StartAnyway` if present.
 pub(crate) fn inner_start_session(request: &Request) -> Option<&StartSession> {
     match request {
-        Request::Start { session, .. } => Some(session),
-        Request::StartAnyway { start } => inner_start_session(start),
+        Request::Session(crate::api::SessionReq::Start { session, .. }) => Some(session),
+        Request::Session(crate::api::SessionReq::StartAnyway { start }) => {
+            inner_start_session(start)
+        }
         _ => None,
     }
 }
@@ -544,7 +546,11 @@ fn assemble_fleet<'a>(
             if !peer.needs_health_probe {
                 continue;
             }
-            match crate::machines::transport(home, &peer.alias, Request::Health) {
+            match crate::machines::transport(
+                home,
+                &peer.alias,
+                Request::Machine(crate::api::MachineReq::Health),
+            ) {
                 Ok(Reply::Health { health: snap }) => {
                     peer.reachability = if snap.machine.protocol != PROTOCOL {
                         Reachability::UpdateNeeded
@@ -880,16 +886,16 @@ pub(crate) fn build_remote_start_request(
 ) -> Request {
     let mut remote_session = session.clone();
     remote_session.project = remote_project;
-    let start = Request::Start {
+    let start = Request::Session(crate::api::SessionReq::Start {
         session: remote_session,
         folder: None,
         env: start_env.clone(),
         receipt: Some(receipt.to_string()),
-    };
+    });
     if anyway {
-        Request::StartAnyway {
+        Request::Session(crate::api::SessionReq::StartAnyway {
             start: Box::new(start),
-        }
+        })
     } else {
         start
     }

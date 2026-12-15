@@ -84,20 +84,20 @@ fn skill_proposal_writes_nothing_before_yes() {
     let card_id = core.queue.ask_owner("owner", ask).unwrap();
     // Unconfirmed yes (off-card) must be refused and write nothing.
     assert!(
-        core.handle(Request::Answer {
+        core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id.clone(),
             answer: Answer::AllowOnce,
             confirmed: false,
-        })
+        }))
         .is_err()
     );
     assert!(read_live(&home, "review").unwrap().is_none());
     // Confirmed yes on the card applies the skill.
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card_id.clone(),
         answer: Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     assert_eq!(
         read_live(&home, "review").unwrap().as_deref(),
@@ -429,11 +429,11 @@ fn session_and_remote_browser_cannot_apply_skill_diff_or_undo() {
     let ans_err = core
         .handle_agent(
             &caller,
-            Request::Answer {
+            Request::Approval(crate::api::ApprovalReq::Answer {
                 item: card_id.clone(),
                 answer: Answer::AllowOnce,
                 confirmed: true,
-            },
+            }),
         )
         .unwrap_err();
     assert!(!ans_err.is_empty());
@@ -654,11 +654,11 @@ fn bot_cannot_write_skill_file_directly() {
     assert!(
         core.handle_agent(
             &caller,
-            Request::Answer {
+            Request::Approval(crate::api::ApprovalReq::Answer {
                 item: card_id,
                 answer: Answer::AllowOnce,
                 confirmed: true,
-            },
+            }),
         )
         .is_err()
     );
@@ -746,11 +746,11 @@ fn dismiss_leaves_no_skill_file() {
     let card_id = core.queue.owner_items()[0].id.clone();
     assert_eq!(staged_files(&home).len(), 1);
 
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card_id.clone(),
         answer: Answer::Deny,
         confirmed: false,
-    })
+    }))
     .unwrap();
     assert!(core.queue.owner_decision(&card_id).is_none());
     assert!(read_live(&home, "review").unwrap().is_none());
@@ -825,11 +825,11 @@ fn regression_after_apply_raises_revert_card() {
     );
 
     // Owner approves the revert card -> live skill returns to v1.
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: cards[0].id.clone(),
         answer: Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     assert_eq!(
         read_live(&home, "review").unwrap().as_deref(),
@@ -955,11 +955,11 @@ fn apply_refused_when_staged_file_tampered_after_card_creation() {
         .join(format!("{staged}.md"));
     fs::write(&s_path, &tampered).unwrap();
 
-    let res = core.handle(Request::Answer {
+    let res = core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card.id,
         answer: Answer::AllowOnce,
         confirmed: true,
-    });
+    }));
     assert!(
         res.is_err(),
         "apply must refuse when staged bytes were tampered after card creation"
@@ -995,11 +995,11 @@ fn enqueue_proposal_does_not_delete_concurrent_unstaged_file() {
         "concurrent unstaged proposal file must not be deleted by enqueue_proposal"
     );
     let id_a = enqueue_proposal(&mut core, "owner", ask_a).unwrap();
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: id_a,
         answer: Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     assert_eq!(
         read_live(&home, "review").unwrap().as_deref(),
@@ -1025,11 +1025,11 @@ fn done_tasks_not_scored_as_failures_and_stamp_preserved_across_update() {
     })
     .unwrap();
     let id1 = core.queue.owner_items()[0].id.clone();
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: id1,
         answer: Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
 
     // Create task under v1, then update live skill to v2 BEFORE closing the task.
@@ -1044,11 +1044,11 @@ fn done_tasks_not_scored_as_failures_and_stamp_preserved_across_update() {
     })
     .unwrap();
     let id2 = core.queue.owner_items()[0].id.clone();
-    core.handle(Request::Answer {
+    core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: id2,
         answer: Answer::AllowOnce,
         confirmed: true,
-    })
+    }))
     .unwrap();
     let closed = ledger.close(&t.id, "merged", 200).unwrap();
     assert_eq!(

@@ -33,10 +33,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     super::ensure_core(home)?;
     let reply = super::call(
         home,
-        Request::MachineStatus {
+        Request::Machine(MachineReq::MachineStatus {
             label,
             retry: false,
-        },
+        }),
     )?;
     println!(
         "{}",
@@ -68,14 +68,15 @@ fn relay(home: &Path) -> Result<(), String> {
         serde_json::from_value(value["request"].clone()).map_err(|e| e.to_string())?;
     if matches!(
         request,
-        Request::Remote { .. } | Request::MachineStatus { .. }
+        Request::Machine(MachineReq::Remote { .. })
+            | Request::Machine(MachineReq::MachineStatus { .. })
     ) || (machines::is_local_only_machine_request(&request)
-        && !matches!(&request, Request::MachineSettings { machine, .. } if machine.is_empty()))
+        && !matches!(&request, Request::Machine(MachineReq::MachineSettings { machine, .. }) if machine.is_empty()))
     {
         return Err("nested remote request refused".into());
     }
     // Service requests are reachable only over the owner-authorized SSH transport.
-    if let Request::RemoteService { restart } = request {
+    if let Request::Machine(MachineReq::RemoteService { restart }) = request {
         if restart {
             let output =
                 std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
@@ -130,7 +131,7 @@ fn list_cmd(home: &Path, args: &[String]) -> Result<(), String> {
         _ => return Err("use nunchiro machine list [--json]".into()),
     };
     super::ensure_core(home)?;
-    let reply = super::call(home, Request::MachineList)?;
+    let reply = super::call(home, Request::Machine(MachineReq::MachineList))?;
     if json {
         println!(
             "{}",
@@ -214,12 +215,12 @@ fn meta_cmd(home: &Path, args: &[String]) -> Result<(), String> {
     super::ensure_core(home)?;
     super::call(
         home,
-        Request::MachineMetaSet {
+        Request::Machine(MachineReq::MachineMetaSet {
             target: target.clone(),
             role_note,
             max_workers,
             display_name: None,
-        },
+        }),
     )?;
     let file = machines::meta::load(home)?;
     let meta = match &target {
@@ -269,7 +270,9 @@ fn stream(home: &Path) -> Result<(), String> {
     loop {
         // shortcut: the core has no push API, so this reads it over the local socket every 200 ms (never an SSH
         // request); upgrade to a core event stream when one exists.
-        let Reply::Snapshot { sessions, .. } = super::call(home, Request::List)? else {
+        let Reply::Snapshot { sessions, .. } =
+            super::call(home, Request::Session(SessionReq::List))?
+        else {
             return Err("unexpected list reply".into());
         };
         // `ssh_login`: this core cannot read the login keychain; the other side tells the owner (it is read each
@@ -286,8 +289,9 @@ fn stream(home: &Path) -> Result<(), String> {
 }
 fn answer_item(request: &Request) -> Option<&str> {
     match request {
-        Request::Answer { item, .. } | Request::WindowAnswer { item, .. } => Some(item),
-        Request::Forwarded { request, .. } => answer_item(request),
+        Request::Approval(ApprovalReq::Answer { item, .. })
+        | Request::Approval(ApprovalReq::WindowAnswer { item, .. }) => Some(item),
+        Request::Machine(MachineReq::Forwarded { request, .. }) => answer_item(request),
         _ => None,
     }
 }
@@ -323,7 +327,9 @@ fn claim(home: &Path, item: &str) -> Result<std::path::PathBuf, String> {
     {
         Ok(_) => Ok(path),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let Reply::Snapshot { sessions, .. } = super::call_once(home, Request::List)? else {
+            let Reply::Snapshot { sessions, .. } =
+                super::call_once(home, Request::Session(SessionReq::List))?
+            else {
                 return Err("unexpected list reply".into());
             };
             if sessions

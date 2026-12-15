@@ -109,14 +109,17 @@ impl Fixture {
         };
         let until = Instant::now() + Duration::from_secs(30);
         while !f.home.join("window.json").exists()
-            || !matches!(call(&f.home, Request::Snapshot), Ok(Reply::Snapshot { .. }))
+            || !matches!(
+                call(&f.home, Request::Session(SessionReq::Snapshot)),
+                Ok(Reply::Snapshot { .. })
+            )
         {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
         let Reply::Started { session, .. } = call(
             &f.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -131,7 +134,7 @@ impl Fixture {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -145,7 +148,7 @@ impl Fixture {
     }
     /// A shell session that prints its own session token, which this returns with the session id.
     fn token_session(&self, project: &Path) -> (String, String) {
-        let Reply::Started { session, .. } = self.owner(Request::Start {
+        let Reply::Started { session, .. } = self.owner(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -164,15 +167,15 @@ impl Fixture {
                 effort: None,
                 resume: None,
             },
-        }) else {
+        })) else {
             panic!()
         };
         let until = Instant::now() + Duration::from_secs(5);
         loop {
-            let Reply::Output { data, .. } = self.owner(Request::Read {
+            let Reply::Output { data, .. } = self.owner(Request::Session(SessionReq::Read {
                 id: session.id.clone(),
                 after: 0,
-            }) else {
+            })) else {
                 panic!()
             };
             let text = String::from_utf8_lossy(&data).into_owned();
@@ -809,7 +812,7 @@ fn files_slow_search_does_not_delay_snapshot() {
             "the search never reached the held file",
         );
         // The search is parked inside its walk; a registry it held would make this time out instead.
-        let snapshot = call(&f.home, Request::Snapshot);
+        let snapshot = call(&f.home, Request::Session(SessionReq::Snapshot));
         assert!(
             matches!(snapshot, Ok(Reply::Snapshot { .. })),
             "{snapshot:?}"
@@ -831,7 +834,7 @@ fn files_list_does_not_hold_the_registry_while_git_runs() {
         let list = s.spawn(|| Window::open(&f).list(&f.session, ""));
         hold::reached(&f.home.join("git-held"), "files_list never ran git");
         // git is parked inside the listing; a registry it held would keep this waiting until git timed out.
-        let snapshot = call(&f.home, Request::Snapshot);
+        let snapshot = call(&f.home, Request::Session(SessionReq::Snapshot));
         assert!(
             matches!(snapshot, Ok(Reply::Snapshot { .. })),
             "{snapshot:?}"
@@ -874,7 +877,7 @@ fn files_an_oversized_ignore_file_is_skipped_reported_and_cannot_stall_the_core(
         .collect();
     assert!(paths.contains(&"ignored.log"), "{paths:?}");
     assert!(matches!(
-        call(&f.home, Request::Snapshot),
+        call(&f.home, Request::Session(SessionReq::Snapshot)),
         Ok(Reply::Snapshot { .. })
     ));
 }

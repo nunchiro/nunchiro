@@ -36,11 +36,11 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     }
     let args = serde_json::from_str(&json.ok_or(USAGE)?)
         .map_err(|e| format!("--args is not JSON: {e}"))?;
-    let request = Request::OutboxStage {
+    let request = Request::Approval(ApprovalReq::OutboxStage {
         tool: tool.ok_or(USAGE)?,
         args,
         source,
-    };
+    });
     super::ensure_core(home)?;
     match super::call(home, request)? {
         Reply::Text { text } => println!(

@@ -287,7 +287,7 @@ fn extensions_refused_inside_an_agent_session() {
     );
     let Ok(Reply::Started { .. }) = call(
         cli.home(),
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -302,7 +302,7 @@ fn extensions_refused_inside_an_agent_session() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     ) else {
         panic!("not started")
     };

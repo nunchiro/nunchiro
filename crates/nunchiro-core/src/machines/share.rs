@@ -538,12 +538,12 @@ mod tests {
     }
     #[test]
     fn a_paired_browser_is_refused_share_and_trust() {
-        use crate::api::Request;
-        let trust = Request::MachineTrust {
+        use crate::api::{MachineReq, Request};
+        let trust = Request::Machine(MachineReq::MachineTrust {
             alias: "s".into(),
             link: link(&good()),
-        };
-        for req in [Request::MachineShare, trust] {
+        });
+        for req in [Request::Machine(MachineReq::MachineShare), trust] {
             let frame = serde_json::json!({ "id": 1, "request": &req }).to_string();
             assert!(crate::http::browser::allowed(&frame).is_err());
         }

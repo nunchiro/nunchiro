@@ -78,20 +78,20 @@ fn widget_allow_read_stores_the_same_grant_as_the_window_request() {
     out_ok(&window.cli(&["widget", "allow", "open-prs", "--act"]));
     let Reply::ApprovalStatus { view } = call(
         &window.0,
-        Request::ApprovalStatus {
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalStatus {
             name: "open-prs".into(),
-        },
+        }),
     )
     .unwrap() else {
         panic!()
     };
     call(
         &window.0,
-        Request::ApprovalGrant {
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalGrant {
             name: "open-prs".into(),
             level: Level::Read,
             hash: view.hash,
-        },
+        }),
     )
     .unwrap();
 
@@ -166,7 +166,7 @@ fn widget_allow_refuses_inside_a_session_environment_and_writes_nothing() {
 fn in_session(h: &Home, script: &str) -> String {
     let started = call(
         &h.0,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -181,7 +181,7 @@ fn in_session(h: &Home, script: &str) -> String {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap();
     let Reply::Started { session, .. } = started else {
@@ -191,10 +191,10 @@ fn in_session(h: &Home, script: &str) -> String {
     loop {
         let Reply::Output { data, .. } = call(
             &h.0,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: session.id.clone(),
                 after: 0,
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -230,11 +230,11 @@ fn widget_session_cannot_approve_by_cli_or_by_its_token() {
     let reply = raw(
         &h.0,
         &token,
-        Request::ApprovalGrant {
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalGrant {
             name: "open-prs".into(),
             level: Level::Read,
             hash,
-        },
+        }),
     );
     assert!(reply.contains(r#""type":"waiting""#), "{reply}");
     assert!(!h.0.join("approvals.json").exists());
@@ -258,8 +258,12 @@ fn raw(home: &Path, token: &str, request: Request) -> String {
 const WAITING: &str = "waiting for the owner in the Nunchiro window";
 fn owner_items(h: &Home) -> Vec<serde_json::Value> {
     let token = fs::read_to_string(h.0.join("core.token")).unwrap();
-    let reply: serde_json::Value =
-        serde_json::from_str(&raw(&h.0, &token, Request::Snapshot)).unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&raw(
+        &h.0,
+        &token,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    ))
+    .unwrap();
     reply["Ok"]["owner_decisions"]
         .as_array()
         .cloned()
@@ -315,11 +319,11 @@ fn owner_click_on_widget_item_approves_at_shown_hash() {
     let hash = item["owner"]["hash"].as_str().unwrap().to_string();
     call(
         &h.0,
-        Request::ApprovalGrant {
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalGrant {
             name: "open-prs".into(),
             level: Level::Read,
             hash: hash.clone(),
-        },
+        }),
     )
     .unwrap();
     let status = approval::status(&h.0, "open-prs").unwrap();
@@ -339,11 +343,11 @@ fn widget_item_click_after_manifest_change_asks_again() {
     fs::write(&script, body).unwrap();
     let r = call(
         &h.0,
-        Request::ApprovalGrant {
+        Request::Approval(nunchiro_core::api::ApprovalReq::ApprovalGrant {
             name: "open-prs".into(),
             level: Level::Read,
             hash,
-        },
+        }),
     );
     assert!(r.is_err(), "{r:?}");
     assert_ne!(

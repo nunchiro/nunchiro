@@ -96,19 +96,21 @@ fn idle_core_cpu_real_home() {
                     let event = event.into();
                     ok(
                         home,
-                        Request::Hook {
+                        Request::Session(SessionReq::Hook {
                             id: s.id.clone(),
                             event,
                             payload,
-                        },
+                        }),
                     );
                 }
                 if n < 4 {
-                    ok(home, Request::Close { id: s.id });
+                    ok(home, Request::Session(SessionReq::Close { id: s.id }));
                 }
             }
             // The owner looked at each finished row on the board (its seen mark), as an owner's home records.
-            let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Snapshot) else {
+            let Ok(Reply::Snapshot { sessions, .. }) =
+                call(home, Request::Session(SessionReq::Snapshot))
+            else {
                 panic!("no snapshot");
             };
             for s in sessions {
@@ -149,11 +151,11 @@ fn idle_core_cpu_real_home() {
                 transcript(home, &s);
                 ok(
                     home,
-                    Request::Hook {
+                    Request::Session(SessionReq::Hook {
                         id: s.id.clone(),
                         event: "UserPromptSubmit".into(),
                         payload: serde_json::json!({"turn_id": "t1"}),
-                    },
+                    }),
                 );
                 live.push(s.id);
             }
@@ -164,25 +166,27 @@ fn idle_core_cpu_real_home() {
                 let (cols, rows) = (160, 48);
                 ok(
                     home,
-                    Request::Resize {
+                    Request::Session(SessionReq::Resize {
                         id: id.clone(),
                         cols,
                         rows,
-                    },
+                    }),
                 );
             }
             ok(
                 home,
-                Request::SendText {
+                Request::Chat(ChatReq::SendText {
                     id: shell.id.clone(),
                     text: "i=0; while [ $i -lt 60 ]; do echo \"line $i: total 48 drwxr-xr-x  12 owner staff 384 Nov 12 src\"; i=$((i+1)); done\r".into(),
                     seen: vec![],
                     composer: false,
                     unheard: false,
-                },
+                }),
             );
             thread::sleep(Duration::from_secs(3));
-            let Ok(Reply::Snapshot { sessions, .. }) = call(home, Request::Snapshot) else {
+            let Ok(Reply::Snapshot { sessions, .. }) =
+                call(home, Request::Session(SessionReq::Snapshot))
+            else {
                 panic!("no snapshot");
             };
             let states: Vec<_> = sessions.iter().map(|s| format!("{:?}", s.state)).collect();
@@ -226,11 +230,11 @@ fn idle_core_cpu_diff_dock_and_codex() {
         let s = start(home, home, AgentKind::Codex, "codex");
         ok(
             home,
-            Request::Hook {
+            Request::Session(SessionReq::Hook {
                 id: s.id,
                 event: "SessionStart".into(),
                 payload: serde_json::json!({"session_id": "00000000-0000-4000-8000-0000000005a1"}),
-            },
+            }),
         );
         start(home, &repo_with_changes(home), AgentKind::Shell, "shell")
     });
@@ -339,7 +343,7 @@ fn start(
 ) -> Session {
     match call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -354,7 +358,7 @@ fn start(
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap()
     {
@@ -381,7 +385,7 @@ fn spawn_core(home: &std::path::Path) -> std::process::Child {
         .spawn()
         .unwrap();
     let until = Instant::now() + Duration::from_secs(15);
-    while call(home, Request::Snapshot).is_err() {
+    while call(home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < until, "core did not start");
         thread::sleep(Duration::from_millis(50));
     }

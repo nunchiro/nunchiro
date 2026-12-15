@@ -524,10 +524,10 @@ fn pr_live_ops_window_only() {
         assert!(call(&core.home, req.clone()).is_err(), "{op}");
         let fwd = call(
             &core.home,
-            Request::Remote {
+            Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "nowhere".into(),
                 request: Box::new(req),
-            },
+            }),
         );
         assert!(fwd.unwrap_err().contains("local owner-only"), "{op}");
     }
@@ -815,7 +815,7 @@ impl Core {
     fn start_kind(&self, kind: AgentKind, args: Vec<String>) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(nunchiro_core::api::SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -830,7 +830,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {
@@ -854,10 +854,10 @@ impl Core {
         loop {
             let Reply::Output { data, .. } = call(
                 &self.home,
-                Request::Read {
+                Request::Session(nunchiro_core::api::SessionReq::Read {
                     id: agent.id.clone(),
                     after: 0,
-                },
+                }),
             )
             .unwrap() else {
                 panic!()
@@ -884,11 +884,11 @@ impl Core {
         fs::write(&path, body).unwrap();
         call(
             &self.home,
-            Request::Hook {
+            Request::Session(nunchiro_core::api::SessionReq::Hook {
                 id: s.id.clone(),
                 event: "SessionStart".into(),
                 payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
-            },
+            }),
         )
         .unwrap();
     }
@@ -1138,10 +1138,10 @@ fn merge_owner_only() {
         assert!(call(&core.home, req.clone()).is_err(), "{op}");
         let fwd = call(
             &core.home,
-            Request::Remote {
+            Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "nowhere".into(),
                 request: Box::new(req),
-            },
+            }),
         );
         assert!(fwd.unwrap_err().contains("local owner-only"), "{op}");
     }
@@ -1912,10 +1912,10 @@ fn pr_branch_window_only_and_off_by_default() {
     assert!(call(&core.home, req.clone()).is_err());
     let fwd = call(
         &core.home,
-        Request::Remote {
+        Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "nowhere".into(),
             request: Box::new(req),
-        },
+        }),
     );
     assert!(fwd.unwrap_err().contains("local owner-only"));
     assert!(gh_runs(&core).is_empty(), "{:?}", gh_runs(&core));

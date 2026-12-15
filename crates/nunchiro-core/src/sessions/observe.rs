@@ -7,7 +7,8 @@ impl Sessions {
     /// The owner's keys or text for a session's terminal (`handle_heard`: the window or the owner's socket, never an
     /// agent or the core's own send) are noted on it, so an agent end soon after is his (`USER_END_WINDOW`).
     pub(super) fn user_input(&mut self, request: &Request) -> &mut Self {
-        if let Request::SendText { id, .. } | Request::SendKeys { id, .. } = request
+        if let Request::Chat(crate::api::ChatReq::SendText { id, .. })
+        | Request::Chat(crate::api::ChatReq::SendKeys { id, .. }) = request
             && let Some(e) = self.entries.get_mut(id)
         {
             e.observer.user_input = Some(std::time::Instant::now());

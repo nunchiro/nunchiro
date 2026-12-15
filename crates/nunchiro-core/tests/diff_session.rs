@@ -47,7 +47,7 @@ impl Core {
         let until = Instant::now() + Duration::from_secs(30);
         while !core.home.join("window.json").exists()
             || !matches!(
-                call(&core.home, Request::Snapshot),
+                call(&core.home, Request::Session(SessionReq::Snapshot)),
                 Ok(Reply::Snapshot { .. })
             )
         {
@@ -59,7 +59,7 @@ impl Core {
     fn session(&self, project: &Path, args: &[&str]) -> String {
         let Reply::Started { session, .. } = call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -74,7 +74,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -117,10 +117,10 @@ impl Core {
         loop {
             let Ok(Reply::Output { data, .. }) = call(
                 &self.home,
-                Request::Read {
+                Request::Session(SessionReq::Read {
                     id: id.into(),
                     after: 0,
-                },
+                }),
             ) else {
                 panic!()
             };

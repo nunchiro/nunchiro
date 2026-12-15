@@ -339,7 +339,7 @@ fn print_task_reply(
         }
         Reply::Tasks { tasks, place } if !json => {
             let fleet = if place.is_some() {
-                match super::call_local(home, Request::MachineList) {
+                match super::call_local(home, Request::Machine(MachineReq::MachineList)) {
                     Ok(Reply::Machines {
                         machines,
                         local,

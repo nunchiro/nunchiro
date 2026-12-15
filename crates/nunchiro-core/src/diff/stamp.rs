@@ -479,12 +479,12 @@ mod tests {
         git(&["commit", "-q", "-m", "start"]);
         let base = Some(crate::diff::start(&top));
         let list = || {
-            let request = Request::DiffList {
+            let request = Request::Chat(crate::api::ChatReq::DiffList {
                 session: "s".into(),
                 scope: crate::diff::Scope::Session,
                 git: false,
                 fresh: false,
-            };
+            });
             match crate::diff::run(top.clone(), base.clone(), request) {
                 Ok(Reply::Diff { files, .. }) => files
                     .into_iter()
@@ -515,12 +515,12 @@ mod tests {
         git(&["commit", "-q", "-m", "start"]);
         let base = Some(crate::diff::start(&top));
         let list = |fresh: bool| {
-            let request = Request::DiffList {
+            let request = Request::Chat(crate::api::ChatReq::DiffList {
                 session: "s".into(),
                 scope: crate::diff::Scope::Session,
                 git: false,
                 fresh,
-            };
+            });
             match crate::diff::run(top.clone(), base.clone(), request) {
                 Ok(Reply::Diff { files, .. }) => {
                     files.into_iter().map(|c| c.path).collect::<Vec<_>>()

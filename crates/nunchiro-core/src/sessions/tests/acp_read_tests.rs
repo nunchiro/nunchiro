@@ -36,11 +36,11 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
             after_reading: None,
             access: None,
         },
-        Request::AgentRead {
+        Request::Session(crate::api::SessionReq::AgentRead {
             id: session.id,
             source: "transcript".into(),
             lines: 10,
-        },
+        }),
         &std::sync::atomic::AtomicBool::new(false),
         None,
     );
@@ -84,13 +84,14 @@ fn forwarded_read_of_live_acp_seat_returns_chat_and_marks_remote_caller() {
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let seat = core.start(&launch).unwrap();
-    let prompt = Request::AgentPrompt {
+    let prompt = Request::Session(crate::api::SessionReq::AgentPrompt {
         id: seat.id.clone(),
         text: "say:from the mail".into(),
-    };
+    });
     core.handle(prompt).unwrap();
     super::wait_for("the reply's turn end", &mut || {
-        core.handle(Request::List).unwrap();
+        core.handle(Request::Session(crate::api::SessionReq::List))
+            .unwrap();
         core.flush_delivery().unwrap();
         core.queue.attention(&seat.id).completion_seq >= 1
     });
@@ -112,11 +113,11 @@ fn forwarded_read_of_live_acp_seat_returns_chat_and_marks_remote_caller() {
                 after_reading: None,
                 access: None,
             },
-            Request::AgentRead {
+            Request::Session(crate::api::SessionReq::AgentRead {
                 id: seat.id.clone(),
                 source: source.into(),
                 lines: 50,
-            },
+            }),
             &std::sync::atomic::AtomicBool::new(false),
             None,
         );

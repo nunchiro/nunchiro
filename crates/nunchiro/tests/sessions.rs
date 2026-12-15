@@ -59,7 +59,7 @@ impl Harness {
             .unwrap();
         let h = Self { home, core };
         let until = Instant::now() + Duration::from_secs(30);
-        while call(&h.home, Request::Snapshot).is_err() {
+        while call(&h.home, Request::Session(SessionReq::Snapshot)).is_err() {
             assert!(Instant::now() < until, "core did not start");
             thread::sleep(Duration::from_millis(20));
         }
@@ -69,7 +69,7 @@ impl Harness {
         call(&self.home, r).unwrap()
     }
     fn start(&self, args: &[&str]) -> Session {
-        match self.request(Request::Start {
+        match self.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -84,16 +84,16 @@ impl Harness {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Reply::Started { session, .. } => session,
             _ => panic!("wrong reply"),
         }
     }
     fn read(&self, id: &str) -> String {
-        match self.request(Request::Read {
+        match self.request(Request::Session(SessionReq::Read {
             id: id.into(),
             after: 0,
-        }) {
+        })) {
             Reply::Output { data, .. } => String::from_utf8_lossy(&data).into(),
             _ => panic!("wrong reply"),
         }
@@ -139,18 +139,18 @@ fn three_working_agents_survive_twenty_client_reattachments() {
     }
     for i in 0..20 {
         for s in &sessions {
-            h.request(Request::SendText {
+            h.request(Request::Chat(ChatReq::SendText {
                 id: s.id.clone(),
                 text: format!("round-{i}\n"),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            });
+            }));
             h.wait_text(&s.id, &format!("ACK:round-{i}"));
             assert!(h.read(&s.id).contains("ORIGINAL"));
         }
     }
-    match h.request(Request::Snapshot) {
+    match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => {
             assert!(sessions.iter().all(|s| s.state == SessionState::Running))
         }
@@ -162,7 +162,7 @@ fn three_working_agents_survive_twenty_client_reattachments() {
 fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
     let mut h = Harness::new();
     for kind in [AgentKind::Claude, AgentKind::Codex] {
-        let s = match h.request(Request::Start {
+        let s = match h.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -177,14 +177,14 @@ fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Reply::Started { session, .. } => session,
             _ => panic!(),
         };
         h.wait_text(&s.id, "READY");
         assert!(s.untested, "unknown version must be untested");
     }
-    let before = match h.request(Request::Snapshot) {
+    let before = match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => sessions,
         _ => panic!(),
     };
@@ -202,7 +202,9 @@ fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
         .unwrap();
     let until = Instant::now() + Duration::from_secs(5);
     let after = loop {
-        if let Ok(Reply::Snapshot { sessions, .. }) = call(&h.home, Request::Snapshot) {
+        if let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&h.home, Request::Session(SessionReq::Snapshot))
+        {
             break sessions;
         }
         assert!(Instant::now() < until);
@@ -247,7 +249,7 @@ fn sessions_start_in_project_or_isolated_worktree() {
     }
     let mut ids = vec![];
     for worktree in [false, true] {
-        let s = match h.request(Request::Start {
+        let s = match h.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -262,7 +264,7 @@ fn sessions_start_in_project_or_isolated_worktree() {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Reply::Started { session, .. } => session,
             _ => panic!(),
         };
@@ -276,7 +278,7 @@ fn sessions_start_in_project_or_isolated_worktree() {
         ids.push(s.id);
     }
     for id in ids {
-        h.request(Request::Close { id });
+        h.request(Request::Session(SessionReq::Close { id }));
     }
 }
 
@@ -289,10 +291,10 @@ fn bounded_replay_preserves_bytes_and_reports_cursor_gaps() {
         "head -c 1100000 /dev/zero; printf 'TAIL'; exec /bin/cat",
     ]);
     h.wait_text(&s.id, "TAIL");
-    let end = match h.request(Request::Read {
+    let end = match h.request(Request::Session(SessionReq::Read {
         id: s.id.clone(),
         after: 0,
-    }) {
+    })) {
         Reply::Output {
             data,
             start,
@@ -307,10 +309,10 @@ fn bounded_replay_preserves_bytes_and_reports_cursor_gaps() {
         }
         _ => panic!(),
     };
-    match h.request(Request::Read {
+    match h.request(Request::Session(SessionReq::Read {
         id: s.id.clone(),
         after: end,
-    }) {
+    })) {
         Reply::Output {
             data, truncated, ..
         } => {
@@ -322,10 +324,10 @@ fn bounded_replay_preserves_bytes_and_reports_cursor_gaps() {
     assert!(
         call(
             &h.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: s.id.clone(),
                 after: end + 1
-            }
+            })
         )
         .is_err()
     );
@@ -339,80 +341,80 @@ fn labels_keys_close_and_input_limits_are_checked_through_socket() {
         "-c",
         "while read line; do printf 'ANSWER:%s\\n' \"$line\"; done",
     ]);
-    h.request(Request::Label {
+    h.request(Request::Session(SessionReq::Label {
         id: s.id.clone(),
         label: "Renamed".into(),
-    });
-    h.request(Request::SendText {
+    }));
+    h.request(Request::Chat(ChatReq::SendText {
         id: s.id.clone(),
         text: "눈치로".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    });
+    }));
     assert!(
         call(
             &h.home,
-            Request::SendKeys {
+            Request::Chat(ChatReq::SendKeys {
                 id: s.id.clone(),
                 keys: vec!["enter".into(), "invalid".into()],
                 seen: vec![],
                 composer: false
-            }
+            })
         )
         .is_err()
     );
-    h.request(Request::SendKeys {
+    h.request(Request::Chat(ChatReq::SendKeys {
         id: s.id.clone(),
         keys: vec!["enter".into()],
         seen: vec![],
         composer: false,
-    });
+    }));
     h.wait_text(&s.id, "ANSWER:눈치로");
     assert!(
         call(
             &h.home,
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id: s.id.clone(),
                 text: "X".repeat(65537),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            }
+            })
         )
         .is_err()
     );
     assert!(
         call(
             &h.home,
-            Request::Resize {
+            Request::Session(SessionReq::Resize {
                 id: s.id.clone(),
                 cols: 0,
                 rows: 24
-            }
+            })
         )
         .is_err()
     );
-    h.request(Request::Resize {
+    h.request(Request::Session(SessionReq::Resize {
         id: s.id.clone(),
         cols: 80,
         rows: 24,
-    });
-    h.request(Request::Close { id: s.id.clone() });
+    }));
+    h.request(Request::Session(SessionReq::Close { id: s.id.clone() }));
     assert!(
         call(
             &h.home,
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id: s.id.clone(),
                 text: "x".into(),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            }
+            })
         )
         .is_err()
     );
-    match h.request(Request::List) {
+    match h.request(Request::Session(SessionReq::List)) {
         Reply::Snapshot { sessions, .. } => {
             assert_eq!(sessions[0].state, SessionState::Closed);
             assert_eq!(sessions[0].label, "Renamed");
@@ -454,7 +456,7 @@ fn socket_rejects_bad_token_and_singleton_preserves_live_core() {
         .unwrap();
     assert!(!other.status.success());
     assert_eq!(std::fs::read(h.home.join("core.token")).unwrap(), token);
-    h.request(Request::Snapshot);
+    h.request(Request::Session(SessionReq::Snapshot));
 }
 
 #[test]
@@ -501,7 +503,7 @@ fn codex_hook_policy_and_injection_opt_out_preserve_user_config() {
                 std::fs::create_dir(h.home.join(".codex")).unwrap();
                 std::fs::write(h.home.join(".codex/hooks.json"), "{}").unwrap();
             }
-            let s = match h.request(Request::Start {
+            let s = match h.request(Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -516,7 +518,7 @@ fn codex_hook_policy_and_injection_opt_out_preserve_user_config() {
                     effort: Some("low".into()),
                     resume: None,
                 },
-            }) {
+            })) {
                 Reply::Started { session, .. } => session,
                 _ => panic!(),
             };
@@ -544,7 +546,7 @@ fn codex_hook_policy_and_injection_opt_out_preserve_user_config() {
                 output.contains(r#""-c", "check_for_update_on_startup=false""#),
                 "{output}"
             );
-            h.request(Request::Close { id: s.id });
+            h.request(Request::Session(SessionReq::Close { id: s.id }));
         }
     }
 }
@@ -564,13 +566,13 @@ fn stalled_terminal_input_does_not_freeze_snapshot_or_stop() {
     let sender = thread::spawn(move || {
         call(
             &home,
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id,
                 text: "x".repeat(65536),
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         )
     });
     thread::sleep(Duration::from_millis(50));
@@ -580,7 +582,7 @@ fn stalled_terminal_input_does_not_freeze_snapshot_or_stop() {
         .unwrap();
     let envelope = Envelope {
         token: std::fs::read_to_string(h.home.join("core.token")).unwrap(),
-        request: Request::Snapshot,
+        request: Request::Session(SessionReq::Snapshot),
     };
     writeln!(socket, "{}", serde_json::to_string(&envelope).unwrap()).unwrap();
     let mut line = String::new();
@@ -615,16 +617,16 @@ fn refused_terminal_write_marks_session_until_a_whole_write() {
     let send = |text: String| {
         call(
             &h.home,
-            Request::SendText {
+            Request::Chat(ChatReq::SendText {
                 id: s.id.clone(),
                 text,
                 composer: false,
                 unheard: false,
                 seen: vec![],
-            },
+            }),
         )
     };
-    let blocked = || match h.request(Request::Snapshot) {
+    let blocked = || match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => sessions[0].attention.input_blocked,
         _ => panic!(),
     };
@@ -664,7 +666,7 @@ fn malformed_metadata_shape_and_unlaunchable_agent_ids_remain_unchanged() {
 #[test]
 fn codex_identity_survives_restart_with_hook_injection_disabled() {
     let mut h = Harness::configured(Some(r#"{"disable_hook_injection":true}"#));
-    let s = match h.request(Request::Start {
+    let s = match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -679,7 +681,7 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
             effort: None,
             resume: None,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!(),
     };
@@ -691,7 +693,7 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
     assert_eq!(output.matches("hooks.").count(), 2, "{output}"); // hooks.PreToolUse, hooks.state
     let until = Instant::now() + Duration::from_secs(5);
     loop {
-        let sessions = match h.request(Request::Snapshot) {
+        let sessions = match h.request(Request::Session(SessionReq::Snapshot)) {
             Reply::Snapshot { sessions, .. } => sessions,
             _ => panic!(),
         };
@@ -716,7 +718,9 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
         .unwrap();
     let until = Instant::now() + Duration::from_secs(5);
     loop {
-        if let Ok(Reply::Snapshot { sessions, .. }) = call(&h.home, Request::Snapshot) {
+        if let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&h.home, Request::Session(SessionReq::Snapshot))
+        {
             assert_eq!(
                 sessions[0].agent_session_id.as_deref(),
                 Some("FAKE-CODEX-123")
@@ -766,7 +770,7 @@ fn harness_waits_for_protocol_readiness_after_socket_is_bound() {
         "/tests/fixtures/delayed-core"
     ));
     let h = Harness::with_command(None, command);
-    match h.request(Request::Snapshot) {
+    match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => assert!(sessions.is_empty()),
         _ => panic!(),
     }
@@ -796,13 +800,13 @@ fn quit_left_shell(h: &Harness, id: &str) {
 
 /// The terminal's own text (`composer: false`), as the owner types it in the pane.
 fn type_text(h: &Harness, id: &str, text: &str) {
-    h.request(Request::SendText {
+    h.request(Request::Chat(ChatReq::SendText {
         id: id.into(),
         text: text.into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    });
+    }));
 }
 
 fn process_running(pid: &str) -> bool {
@@ -833,7 +837,8 @@ fn close_and_stop_kill_helpers_after_the_leader_exits() {
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot)
+            if let Reply::Snapshot { sessions, .. } =
+                h.request(Request::Session(SessionReq::Snapshot))
                 && sessions[0].state == SessionState::Exited
             {
                 break;
@@ -845,7 +850,7 @@ fn close_and_stop_kill_helpers_after_the_leader_exits() {
         h.request(if full_stop {
             Request::Stop
         } else {
-            Request::Close { id: s.id }
+            Request::Session(SessionReq::Close { id: s.id })
         });
         let deadline = Instant::now() + Duration::from_secs(1);
         while process_running(pid) && Instant::now() < deadline {
@@ -879,7 +884,7 @@ fn core_recovers_after_accept_runs_out_of_file_descriptors() {
     drop(sockets);
     assert!(exited.is_none(), "accept EMFILE terminated the core");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while call(&h.home, Request::Snapshot).is_err() {
+    while call(&h.home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(
             Instant::now() < deadline,
             "core failed to recover after releasing clients"
@@ -1043,7 +1048,7 @@ fn claude_env(account: bool) -> (Harness, Option<PathBuf>, String) {
     let core = command.spawn().unwrap();
     let h = Harness { home, core };
     let until = Instant::now() + Duration::from_secs(30);
-    while call(&h.home, Request::Snapshot).is_err() {
+    while call(&h.home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < until, "core did not start");
         thread::sleep(Duration::from_millis(20));
     }
@@ -1056,7 +1061,7 @@ fn claude_env(account: bool) -> (Harness, Option<PathBuf>, String) {
             _ => panic!("wrong reply"),
         }
     });
-    let session = match h.request(Request::Start {
+    let session = match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -1071,7 +1076,7 @@ fn claude_env(account: bool) -> (Harness, Option<PathBuf>, String) {
             effort: None,
             resume: None,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!("wrong reply"),
     };
@@ -1188,7 +1193,7 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
         let sender = thread::spawn(move || {
             call(
                 &home,
-                Request::Start {
+                Request::Session(SessionReq::Start {
                     receipt: None,
                     env: Default::default(),
                     folder: None,
@@ -1211,7 +1216,7 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
                         effort: None,
                         resume: None,
                     },
-                },
+                }),
             )
         });
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1225,7 +1230,7 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
             .unwrap();
         let env = Envelope {
             token: std::fs::read_to_string(h.home.join("core.token")).unwrap(),
-            request: Request::Snapshot,
+            request: Request::Session(SessionReq::Snapshot),
         };
         writeln!(socket, "{}", serde_json::to_string(&env).unwrap()).unwrap();
         let mut line = String::new();
@@ -1244,7 +1249,7 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
 #[test]
 fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
     let mut h = Harness::new();
-    let start = |h: &Harness, resume| match h.request(Request::Start {
+    let start = |h: &Harness, resume| match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -1259,7 +1264,7 @@ fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
             effort: None,
             resume,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!(),
     };
@@ -1284,13 +1289,13 @@ fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while call(&h.home, Request::Snapshot).is_err() {
+    while call(&h.home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(10));
     }
     let resumed = start(&h, first.agent_session_id.clone());
     h.wait_text(&resumed.id, "READY");
-    match h.request(Request::Snapshot) {
+    match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => {
             assert_eq!(sessions.len(), 1);
             assert_eq!(sessions[0].agent_session_id, first.agent_session_id);
@@ -1312,7 +1317,7 @@ fn close_removes_only_its_own_hook_settings() {
     let h = Harness::new();
     let mut sessions = vec![];
     for _ in 0..2 {
-        let session = match h.request(Request::Start {
+        let session = match h.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1327,7 +1332,7 @@ fn close_removes_only_its_own_hook_settings() {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Reply::Started { session, .. } => session,
             _ => panic!(),
         };
@@ -1337,9 +1342,9 @@ fn close_removes_only_its_own_hook_settings() {
     let first = h.home.join(format!("hooks-{}.json", sessions[0].id));
     let second = h.home.join(format!("hooks-{}.json", sessions[1].id));
     assert!(first.exists() && second.exists());
-    h.request(Request::Close {
+    h.request(Request::Session(SessionReq::Close {
         id: sessions[0].id.clone(),
-    });
+    }));
     assert!(!first.exists());
     assert!(second.exists());
     h.request(Request::Stop);
@@ -1398,7 +1403,7 @@ fn stop_drains_in_flight_preparation_without_starting_an_agent() {
     let sender = thread::spawn(move || {
         call(
             &home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1413,7 +1418,7 @@ fn stop_drains_in_flight_preparation_without_starting_an_agent() {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
     });
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1439,7 +1444,7 @@ fn stop_drains_in_flight_preparation_without_starting_an_agent() {
 #[test]
 fn naturally_exited_agent_can_resume_without_an_intervening_snapshot() {
     let h = Harness::configured(Some(r#"{"disable_hook_injection":true}"#));
-    let start = |args, resume| match h.request(Request::Start {
+    let start = |args, resume| match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -1454,7 +1459,7 @@ fn naturally_exited_agent_can_resume_without_an_intervening_snapshot() {
             effort: None,
             resume,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!(),
     };
@@ -1469,7 +1474,7 @@ fn naturally_exited_agent_can_resume_without_an_intervening_snapshot() {
     }
     let resumed = start(vec![], first.agent_session_id.clone());
     h.wait_text(&resumed.id, "READY");
-    match h.request(Request::Snapshot) {
+    match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => {
             assert_eq!(sessions.len(), 1);
             assert_eq!(sessions[0].agent_session_id, first.agent_session_id);
@@ -1544,7 +1549,7 @@ fn codex_trust_only_config_keeps_injected_hooks() {
         };
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("config.toml"), config).unwrap();
-        let session = match h.request(Request::Start {
+        let session = match h.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1559,7 +1564,7 @@ fn codex_trust_only_config_keeps_injected_hooks() {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Reply::Started { session, .. } => session,
             _ => panic!(),
         };
@@ -1575,7 +1580,7 @@ fn codex_trust_only_config_keeps_injected_hooks() {
                 "repo {repo}: {config}: {arg}: {output}"
             );
         }
-        h.request(Request::Close { id: session.id });
+        h.request(Request::Session(SessionReq::Close { id: session.id }));
     }
 }
 
@@ -1592,7 +1597,7 @@ fn codex_args_cannot_turn_the_update_screen_back_on() {
     ] {
         let reply = call(
             &h.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1607,7 +1612,7 @@ fn codex_args_cannot_turn_the_update_screen_back_on() {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         );
         let error = reply.err().unwrap_or_else(|| panic!("{args:?} started"));
         assert!(
@@ -1730,7 +1735,7 @@ fn codex_unapproved_sources_disable_injected_hooks_and_bypass() {
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
             }
         }
-        let session = match h.request(Request::Start {
+        let session = match h.request(Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1749,7 +1754,7 @@ fn codex_unapproved_sources_disable_injected_hooks_and_bypass() {
                 effort: None,
                 resume: None,
             },
-        }) {
+        })) {
             Reply::Started { session, .. } => session,
             _ => panic!(),
         };
@@ -1791,7 +1796,7 @@ fn t1149_codex_arguments_that_name_hooks_are_refused() {
     ] {
         let refused = call(
             &h.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -1806,7 +1811,7 @@ fn t1149_codex_arguments_that_name_hooks_are_refused() {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap_err();
         assert!(refused.contains("outward"), "{args:?}: {refused}");
@@ -1816,7 +1821,7 @@ fn t1149_codex_arguments_that_name_hooks_are_refused() {
 fn start_codex(h: &Harness) -> Result<Reply, String> {
     call(
         &h.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -1831,7 +1836,7 @@ fn start_codex(h: &Harness) -> Result<Reply, String> {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
 }
 /// What the `codex` fixture answers the core's question before a start (its `codex-app-server.json`).
@@ -1877,7 +1882,7 @@ fn t1150_codex_that_will_not_run_the_outward_hook_is_not_started() {
         );
         assert!(!refused.contains("managed hooks only"), "{refused}");
     }
-    let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot) else {
+    let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
         panic!("no snapshot");
     };
     assert!(sessions.is_empty(), "a refused start left a session");
@@ -1888,7 +1893,7 @@ fn t1150_codex_that_will_not_run_the_outward_hook_is_not_started() {
     };
     h.wait_text(&session.id, "READY");
     assert!(h.read(&session.id).contains("hook outward --codex"));
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
 }
 
 /// Ticket 1150 round 2 (Codex look P1): a start needs Codex's yes. A Codex that cannot be asked is refused like one
@@ -1912,7 +1917,7 @@ fn t1150_codex_that_does_not_answer_is_not_started() {
         assert!(refused.contains("did not say"), "{answers}: {refused}");
         assert!(refused.contains("not started"), "{answers}: {refused}");
     }
-    let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot) else {
+    let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
         panic!("no snapshot");
     };
     assert!(sessions.is_empty(), "a refused start left a session");
@@ -1925,7 +1930,7 @@ fn t1150_codex_that_does_not_answer_is_not_started() {
     let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
         panic!("a Codex that answers late did not start");
     };
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
 }
 
 /// Ticket 1150 round 2 (Codex look P2): Codex is asked off the registry lock. While the asked Codex is parked on a hold
@@ -1942,7 +1947,7 @@ fn t1150_asking_codex_does_not_hold_the_registry_lock() {
     thread::scope(|scope| {
         let start = scope.spawn(|| start_codex(&h));
         hold::reached(&h.home.join("codex-asked"), "the start never asked Codex");
-        let Reply::Snapshot { .. } = h.request(Request::Snapshot) else {
+        let Reply::Snapshot { .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
             panic!("no snapshot");
         };
         assert!(
@@ -1953,7 +1958,7 @@ fn t1150_asking_codex_does_not_hold_the_registry_lock() {
         let Ok(Ok(Reply::Started { session, .. })) = start.join() else {
             panic!("the held Codex did not start once released");
         };
-        h.request(Request::Close { id: session.id });
+        h.request(Request::Session(SessionReq::Close { id: session.id }));
     });
 }
 
@@ -2015,7 +2020,7 @@ fn a_slow_codex_worktree_start_is_answered_to_its_caller() {
     let started = Instant::now();
     let reply = call(
         &h.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -2030,7 +2035,7 @@ fn a_slow_codex_worktree_start_is_answered_to_its_caller() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     );
     let took = started.elapsed();
     let Ok(Reply::Started { session, .. }) = reply else {
@@ -2040,7 +2045,7 @@ fn a_slow_codex_worktree_start_is_answered_to_its_caller() {
         took > Duration::from_secs(15),
         "not slow enough to test: {took:?}"
     );
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
     let _ = std::fs::remove_dir_all(bin);
 }
 
@@ -2062,7 +2067,8 @@ fn a_new_seat_is_held_under_memory_pressure() {
         let refused = start_codex(&h).expect_err("a seat started under memory pressure");
         assert!(refused.contains("memory"), "{refused}");
         assert!(refused.contains("not started"), "{refused}");
-        let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot) else {
+        let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot))
+        else {
             panic!("no snapshot");
         };
         assert!(sessions.is_empty(), "a held start left a session");
@@ -2071,7 +2077,7 @@ fn a_new_seat_is_held_under_memory_pressure() {
             "a held start left a holder"
         );
         let shell = h.start(&["/bin/cat"]);
-        h.request(Request::Close { id: shell.id });
+        h.request(Request::Session(SessionReq::Close { id: shell.id }));
     }
     // Normal pressure, and a reading that failed, start it.
     for level in ["1", "fail"] {
@@ -2079,7 +2085,7 @@ fn a_new_seat_is_held_under_memory_pressure() {
         let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
             panic!("level {level}: a seat was held");
         };
-        h.request(Request::Close { id: session.id });
+        h.request(Request::Session(SessionReq::Close { id: session.id }));
     }
 }
 
@@ -2088,7 +2094,7 @@ fn a_new_seat_is_held_under_memory_pressure() {
 fn only_the_owner_starts_a_held_seat_anyway() {
     let h = under_pressure("4");
     let start = |anyway: bool| {
-        let start = Request::Start {
+        let start = Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -2103,18 +2109,18 @@ fn only_the_owner_starts_a_held_seat_anyway() {
                 effort: None,
                 resume: None,
             },
-        };
+        });
         match anyway {
-            true => Request::StartAnyway {
+            true => Request::Session(SessionReq::StartAnyway {
                 start: Box::new(start),
-            },
+            }),
             false => start,
         }
     };
     let Ok(Reply::Started { session, .. }) = call(&h.home, start(true)) else {
         panic!("the owner's start anyway was held");
     };
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
     // A session's token (a plain terminal, which is no seat and opens under pressure).
     let s = print_env(&h, &["NUNCHIRO_TOKEN"]);
     h.wait_text(&s.id, "NUNCHIRO_TOKEN:");
@@ -2145,12 +2151,12 @@ fn only_the_owner_starts_a_held_seat_anyway() {
     assert!(refused.contains("memory"), "{refused}");
     // A session cannot start anyway, so it is not told to.
     assert!(!refused.contains("--anyway"), "{refused}");
-    let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot) else {
+    let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
         panic!("no snapshot");
     };
     let open = sessions.iter().filter(|s| s.state != SessionState::Closed);
     assert_eq!(open.count(), 1, "only the terminal runs: {sessions:?}");
-    h.request(Request::Close { id: s.id });
+    h.request(Request::Session(SessionReq::Close { id: s.id }));
 }
 
 /// One request over the window's WebSocket (the owner's app): its `response`.
@@ -2201,12 +2207,12 @@ fn the_window_starts_a_held_seat_anyway() {
     );
     assert_eq!(anyway["Ok"]["type"], "started", "{anyway}");
     let id = anyway["Ok"]["session"]["id"].as_str().unwrap().to_string();
-    h.request(Request::Close { id });
+    h.request(Request::Session(SessionReq::Close { id }));
     let h = under_pressure("2");
     let started = window_request(&h, start);
     assert_eq!(started["Ok"]["type"], "started", "{started}");
     let id = started["Ok"]["session"]["id"].as_str().unwrap().to_string();
-    h.request(Request::Close { id });
+    h.request(Request::Session(SessionReq::Close { id }));
 }
 
 /// A teammate's seat the owner opens from the window is held at critical like the window's start, and its "Start
@@ -2233,7 +2239,7 @@ fn the_window_opens_a_held_teammate_seat_anyway() {
     );
     assert_eq!(opened["Ok"]["type"], "team_opened", "{opened}");
     let session = opened["Ok"]["session"]["id"].as_str().unwrap().to_string();
-    h.request(Request::Close { id: session });
+    h.request(Request::Session(SessionReq::Close { id: session }));
 }
 
 /// A teammate's "New conversation" (`team_open` with `fresh`) held at critical opens with the window's Start anyway.
@@ -2257,7 +2263,7 @@ fn the_window_opens_a_held_new_conversation_anyway() {
     let opened = window_request(&h, fresh(true));
     assert_eq!(opened["Ok"]["type"], "team_opened", "{opened}");
     let session = opened["Ok"]["session"]["id"].as_str().unwrap().to_string();
-    h.request(Request::Close { id: session });
+    h.request(Request::Session(SessionReq::Close { id: session }));
 }
 
 /// A core whose memory reading is the file `level` (changed by the test), its waiting list read every 200 ms.
@@ -2352,7 +2358,7 @@ fn the_windows_held_start_waits_and_starts_by_itself() {
         "{event}"
     );
     let id = note["session"].as_str().unwrap().to_string();
-    let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot) else {
+    let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
         panic!("no snapshot");
     };
     assert!(
@@ -2361,13 +2367,13 @@ fn the_windows_held_start_waits_and_starts_by_itself() {
             .any(|s| s.id == id && s.state == SessionState::Running),
         "{sessions:?}"
     );
-    h.request(Request::Close { id });
+    h.request(Request::Session(SessionReq::Close { id }));
     std::fs::write(&level, "2").unwrap();
     let now = w.request(serde_json::json!({"op": "start_or_wait", "start": start}));
     assert_eq!(now["Ok"]["type"], "started", "{now}");
-    h.request(Request::Close {
+    h.request(Request::Session(SessionReq::Close {
         id: now["Ok"]["session"]["id"].as_str().unwrap().to_string(),
-    });
+    }));
 }
 
 /// A session's held start waits with its own sentence; the window starts one anyway and cancels another, and the
@@ -2437,7 +2443,7 @@ fn the_window_starts_anyway_or_cancels_a_sessions_waiting_start() {
     assert_eq!(cancelled["Ok"]["type"], "ack", "{cancelled}");
     let list = w.request(serde_json::json!({"op": "memory_wait_list"}));
     assert_eq!(list["Ok"]["entries"], serde_json::json!([]), "{list}");
-    let Reply::Snapshot { sessions, .. } = h.request(Request::Snapshot) else {
+    let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
         panic!("no snapshot");
     };
     let labels: Vec<_> = sessions
@@ -2450,7 +2456,7 @@ fn the_window_starts_anyway_or_cancels_a_sessions_waiting_start() {
         "{labels:?}"
     );
     for s in sessions {
-        h.request(Request::Close { id: s.id });
+        h.request(Request::Session(SessionReq::Close { id: s.id }));
     }
 }
 
@@ -2460,7 +2466,7 @@ fn resuming_a_saved_session_is_not_held() {
     let h = under_pressure("4");
     let reply = call(
         &h.home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -2475,12 +2481,12 @@ fn resuming_a_saved_session_is_not_held() {
                 effort: None,
                 resume: Some("FAKE-CODEX-123".into()),
             },
-        },
+        }),
     );
     let Ok(Reply::Started { session, .. }) = reply else {
         panic!("a resume was held: {reply:?}");
     };
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
 }
 
 /// A core that restarts while the Mac is low on memory brings back every saved session: only new seats are held.
@@ -2511,7 +2517,8 @@ fn a_core_restart_under_memory_pressure_brings_every_session_back() {
     h.core = command.spawn().unwrap();
     let until = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Ok(Reply::Snapshot { sessions, .. }) = call(&h.home, Request::Snapshot)
+        if let Ok(Reply::Snapshot { sessions, .. }) =
+            call(&h.home, Request::Session(SessionReq::Snapshot))
             && let Some(back) = sessions.iter().find(|s| s.id == session.id)
         {
             assert_eq!(back.state, SessionState::Running, "{back:?}");
@@ -2522,7 +2529,7 @@ fn a_core_restart_under_memory_pressure_brings_every_session_back() {
     }
     // A new seat on the restarted core is held.
     assert!(start_codex(&h).unwrap_err().contains("memory"));
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
 }
 
 #[test]
@@ -2581,25 +2588,26 @@ fn a_worktree_session_resumes_in_its_own_folder() {
                 .success()
         );
     }
-    let start = |h: &Harness, worktree, resume| match h.request(Request::Start {
-        receipt: None,
-        env: Default::default(),
-        folder: None,
-        session: StartSession {
-            account: None,
-            kind: AgentKind::Claude,
-            project: project.clone(),
-            worktree,
-            label: "conversation".into(),
-            args: vec![],
-            model: None,
-            effort: None,
-            resume,
-        },
-    }) {
-        Reply::Started { session, .. } => session,
-        _ => panic!(),
-    };
+    let start =
+        |h: &Harness, worktree, resume| match h.request(Request::Session(SessionReq::Start {
+            receipt: None,
+            env: Default::default(),
+            folder: None,
+            session: StartSession {
+                account: None,
+                kind: AgentKind::Claude,
+                project: project.clone(),
+                worktree,
+                label: "conversation".into(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume,
+            },
+        })) {
+            Reply::Started { session, .. } => session,
+            _ => panic!(),
+        };
     let first = start(&h, true, None);
     assert_ne!(first.cwd, project);
     h.wait_text(&first.id, &format!("CWD:{}", first.cwd.display()));
@@ -2622,7 +2630,7 @@ fn a_worktree_session_resumes_in_its_own_folder() {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while call(&h.home, Request::Snapshot).is_err() {
+    while call(&h.home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(10));
     }
@@ -2658,17 +2666,17 @@ fn restart_core(h: &mut Harness) {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while call(&h.home, Request::Snapshot).is_err() {
+    while call(&h.home, Request::Session(SessionReq::Snapshot)).is_err() {
         assert!(Instant::now() < deadline, "core did not restart");
         thread::sleep(Duration::from_millis(10));
     }
 }
 
 fn read_from_zero(h: &Harness, id: &str) -> (Vec<u8>, bool) {
-    match h.request(Request::Read {
+    match h.request(Request::Session(SessionReq::Read {
         id: id.into(),
         after: 0,
-    }) {
+    })) {
         Reply::Output {
             data, truncated, ..
         } => (data, truncated),
@@ -2690,7 +2698,7 @@ fn scrollback_survives_a_core_restart_and_seeds_the_resumed_session() {
     let mut h = Harness::new();
     let project = h.home.join("proj");
     std::fs::create_dir(&project).unwrap();
-    let start = |h: &Harness, resume| match h.request(Request::Start {
+    let start = |h: &Harness, resume| match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -2705,19 +2713,19 @@ fn scrollback_survives_a_core_restart_and_seeds_the_resumed_session() {
             effort: None,
             resume,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let first = start(&h, None);
     h.wait_text(&first.id, "READY");
-    h.request(Request::SendText {
+    h.request(Request::Chat(ChatReq::SendText {
         id: first.id.clone(),
         text: "MARK-1\n".into(),
         composer: false,
         unheard: false,
         seen: vec![],
-    });
+    }));
     h.wait_text(&first.id, "ACK:MARK-1");
     restart_core(&mut h);
 
@@ -2792,7 +2800,7 @@ fn close_deletes_scrollback_and_a_symlinked_folder_is_not_written_through() {
     restart_core(&mut h);
     let file = h.home.join("scrollback").join(&s.id);
     assert!(file.exists());
-    h.request(Request::Close { id: s.id.clone() });
+    h.request(Request::Session(SessionReq::Close { id: s.id.clone() }));
     // needs 120: a stopped shell's close is undoable for 10 s; a core stop ends the window, then file, view and row go.
     restart_core(&mut h);
     assert!(!file.exists(), "Close keeps the scrollback file");
@@ -2817,17 +2825,17 @@ fn close_deletes_scrollback_and_a_symlinked_folder_is_not_written_through() {
     assert!(
         call(
             &h.home,
-            Request::Read {
+            Request::Session(SessionReq::Read {
                 id: s.id.clone(),
                 after: 0
-            }
+            })
         )
         .is_err()
     );
 }
 
 fn listed(h: &Harness, id: &str) -> bool {
-    match h.request(Request::Snapshot) {
+    match h.request(Request::Session(SessionReq::Snapshot)) {
         Reply::Snapshot { sessions, .. } => sessions.iter().any(|s| s.id == id),
         _ => panic!(),
     }
@@ -2835,10 +2843,10 @@ fn listed(h: &Harness, id: &str) -> bool {
 fn no_view(h: &Harness, id: &str) -> bool {
     call(
         &h.home,
-        Request::Read {
+        Request::Session(SessionReq::Read {
             id: id.into(),
             after: 0,
-        },
+        }),
     )
     .is_err()
 }
@@ -2849,7 +2857,7 @@ fn close_keeps_shell_view_in_memory_only() {
     let mut h = Harness::new();
     let s = h.start(&["/bin/sh", "-c", "printf 'MARK-1'; exec /bin/cat"]);
     h.wait_text(&s.id, "MARK-1");
-    h.request(Request::Close { id: s.id.clone() });
+    h.request(Request::Session(SessionReq::Close { id: s.id.clone() }));
     let file = h.home.join("scrollback").join(&s.id);
     assert!(!file.exists(), "Close wrote the shell's scrollback");
     assert!(find(&read_from_zero(&h, &s.id).0, b"MARK-1", 0).is_some());
@@ -2874,14 +2882,14 @@ fn closed_shell_views_are_bounded() {
                 &format!("printf 'MARK-{i}-'; exec /bin/cat"),
             ]);
             h.wait_text(&s.id, &format!("MARK-{i}-"));
-            h.request(Request::Close { id: s.id.clone() });
+            h.request(Request::Session(SessionReq::Close { id: s.id.clone() }));
             s.id
         })
         .collect();
     // needs 120: closing a closed shell again removes it (its row hides at once, gone after the window).
-    h.request(Request::Close {
+    h.request(Request::Session(SessionReq::Close {
         id: ids[KEPT].clone(),
-    });
+    }));
     assert!(no_view(&h, &ids[KEPT]));
     assert!(
         no_view(&h, &ids[0]),
@@ -2904,7 +2912,7 @@ fn closed_shell_views_are_bounded() {
 #[test]
 fn close_deletes_agent_scrollback() {
     let mut h = Harness::new();
-    let s = match h.request(Request::Start {
+    let s = match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -2919,7 +2927,7 @@ fn close_deletes_agent_scrollback() {
             effort: None,
             resume: None,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!(),
     };
@@ -2927,7 +2935,7 @@ fn close_deletes_agent_scrollback() {
     restart_core(&mut h);
     let file = h.home.join("scrollback").join(&s.id);
     assert!(file.exists());
-    h.request(Request::Close { id: s.id.clone() });
+    h.request(Request::Session(SessionReq::Close { id: s.id.clone() }));
     // needs 120: an ended agent's close is undoable for 10 s; a core stop ends the window, then file and row go.
     restart_core(&mut h);
     assert!(!file.exists());
@@ -2943,9 +2951,9 @@ fn core_start_removes_scrollback_without_a_session_record() {
     h.wait_text(&kept.id, "MARK-1");
     let closed = h.start(&["/bin/sh", "-c", "printf 'MARK-2'; exec /bin/cat"]);
     h.wait_text(&closed.id, "MARK-2");
-    h.request(Request::Close {
+    h.request(Request::Session(SessionReq::Close {
         id: closed.id.clone(),
-    });
+    }));
     let folder = h.home.join("scrollback");
     std::fs::create_dir_all(&folder).unwrap();
     // A closed row's file (as if Close's delete had failed) and one for an id no row has.
@@ -2964,7 +2972,7 @@ fn core_start_removes_scrollback_without_a_session_record() {
 #[test]
 fn a_run_that_exited_in_this_core_seeds_its_resume() {
     let h = Harness::new();
-    let start = |args, resume| match h.request(Request::Start {
+    let start = |args, resume| match h.request(Request::Session(SessionReq::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -2979,7 +2987,7 @@ fn a_run_that_exited_in_this_core_seeds_its_resume() {
             effort: None,
             resume,
         },
-    }) {
+    })) {
         Reply::Started { session, .. } => session,
         _ => panic!(),
     };
@@ -2988,7 +2996,7 @@ fn a_run_that_exited_in_this_core_seeds_its_resume() {
     quit_left_shell(&h, &first.id);
     let deadline = Instant::now() + Duration::from_secs(5);
     while !matches!(
-        h.request(Request::Snapshot),
+        h.request(Request::Session(SessionReq::Snapshot)),
         Reply::Snapshot { ref sessions, .. }
             if sessions.iter().any(|s| s.id == first.id && s.state != SessionState::Running)
     ) {
@@ -3031,7 +3039,7 @@ fn history(h: &Harness, keep: Option<bool>, mask: Option<bool>) -> LifetimeSetti
 fn wait_exit(h: &Harness, id: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !matches!(
-        h.request(Request::Snapshot),
+        h.request(Request::Session(SessionReq::Snapshot)),
         Reply::Snapshot { ref sessions, .. }
             if sessions.iter().any(|s| s.id == id && s.state != SessionState::Running)
     ) {
@@ -3235,9 +3243,9 @@ fn every_scrollback_save_path_honours_keep_history() {
     assert!(!folder.join(&exited.id).exists(), "refresh wrote a file");
     let closed = h.start(&["/bin/sh", "-c", "printf 'MARK-CLOSE'; exec /bin/cat"]);
     h.wait_text(&closed.id, "MARK-CLOSE");
-    h.request(Request::Close {
+    h.request(Request::Session(SessionReq::Close {
         id: closed.id.clone(),
-    });
+    }));
     assert!(!folder.join(&closed.id).exists(), "Close wrote a file");
     let stopped = h.start(&["/bin/sh", "-c", "printf 'MARK-STOP'; exec /bin/cat"]);
     h.wait_text(&stopped.id, "MARK-STOP");
@@ -3509,7 +3517,7 @@ fn agent_start_env_reaches_the_agent_and_refused_keys_start_nothing() {
         panic!("not started");
     };
     h.wait_text(&session.id, "TASK:five=5 EMPTY:.");
-    let count = || match h.request(Request::List) {
+    let count = || match h.request(Request::Session(SessionReq::List)) {
         Reply::Snapshot { sessions, .. } => sessions.len(),
         _ => panic!("wrong reply"),
     };
@@ -3567,7 +3575,7 @@ fn agent_start_env_reaches_the_agent_and_refused_keys_start_nothing() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(count(), before);
-    h.request(Request::Close { id: session.id });
+    h.request(Request::Session(SessionReq::Close { id: session.id }));
 }
 
 /// A core on its own NUNCHIRO_HOME keeps its unset-default worktrees beside that home, not in the user's home.

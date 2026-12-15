@@ -33,18 +33,20 @@ pub fn run(
     // v1a-23 (needs 47): from inside a session the core does not approve; it raises one waiting item for the owner
     // (an agent must not approve what it asks the user to approve).
     ensure_core(home)?;
-    let Reply::ApprovalStatus { view } =
-        super::call(home, Request::ApprovalStatus { name: name.into() })?
+    let Reply::ApprovalStatus { view } = super::call(
+        home,
+        Request::Approval(ApprovalReq::ApprovalStatus { name: name.into() }),
+    )?
     else {
         return Err("unexpected reply".into());
     };
     let view = match super::call(
         home,
-        Request::ApprovalGrant {
+        Request::Approval(ApprovalReq::ApprovalGrant {
             name: name.into(),
             level,
             hash: view.hash,
-        },
+        }),
     )? {
         Reply::ApprovalStatus { view } => view,
         Reply::Waiting { .. } => {

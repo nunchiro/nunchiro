@@ -15,32 +15,7 @@ pub const CALLER: &str = "token-";
 pub const SECRET_PREFIX: &str = "nunchiro_";
 const FILE: &str = "tokens.json";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "TokensScope"))]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-    /// List, get, read, wait, room check and thread read.
-    Read,
-    /// Read, plus start, prompt/send, room send/ask/reply, and stop of the sessions this token started.
-    Supervised,
-    /// What a session token may do, except answers, keys and settings (no scope has those); types only into its own.
-    Full,
-    /// Fires triggers (`nunchiro trigger fire`) and nothing else.
-    Trigger,
-}
-impl std::str::FromStr for Scope {
-    type Err = String;
-    fn from_str(s: &str) -> Result<Self, String> {
-        match s {
-            "read" => Ok(Scope::Read),
-            "supervised" => Ok(Scope::Supervised),
-            "full" => Ok(Scope::Full),
-            "trigger" => Ok(Scope::Trigger),
-            _ => Err("scope is read, supervised, full or trigger".into()),
-        }
-    }
-}
+pub use nunchiro_wire::token::Scope;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

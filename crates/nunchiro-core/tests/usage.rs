@@ -432,10 +432,10 @@ fn machine_forwarding_allows_owner_usage_reads() {
     ] {
         let err = call(
             &core.home,
-            Request::Remote {
+            Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "elsewhere".into(),
                 request: Box::new(req),
-            },
+            }),
         )
         .unwrap_err();
         assert!(
@@ -579,7 +579,7 @@ fn account_usage_is_window_only() {
     // A session agent holds a token, not the window's: refused.
     let Reply::Started { session, .. } = call(
         &core.home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -598,7 +598,7 @@ fn account_usage_is_window_only() {
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -607,10 +607,10 @@ fn account_usage_is_window_only() {
     let token = loop {
         let Reply::Output { data, .. } = call(
             &core.home,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: session.id.clone(),
                 after: 0,
-            },
+            }),
         )
         .unwrap() else {
             panic!()
@@ -638,7 +638,11 @@ fn account_usage_is_window_only() {
         serde_json::from_str::<Value>(&answer).unwrap(),
         json!({"Err":"operation not granted"})
     );
-    call(&core.home, Request::Close { id: session.id }).unwrap();
+    call(
+        &core.home,
+        Request::Session(nunchiro_core::api::SessionReq::Close { id: session.id }),
+    )
+    .unwrap();
 }
 
 // ---- Ticket 211 A1 + D1: the owner's own linked default folder is followed read-only, bounded, labelled. ----

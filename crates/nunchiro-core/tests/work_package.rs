@@ -32,7 +32,12 @@ fn raw(home: &Path, token: &str, request: Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 fn rows(home: &Path) -> Vec<Session> {
-    match call(home, Request::Snapshot).unwrap() {
+    match call(
+        home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    )
+    .unwrap()
+    {
         Reply::Snapshot { sessions, .. } => sessions,
         other => panic!("{other:?}"),
     }
@@ -42,10 +47,10 @@ fn token_of(home: &Path, id: &str) -> String {
     wait("the session printed no token", || {
         let out = match call(
             home,
-            Request::Read {
+            Request::Session(nunchiro_core::api::SessionReq::Read {
                 id: id.into(),
                 after: 0,
-            },
+            }),
         ) {
             Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
             _ => String::new(),
@@ -127,7 +132,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     let mut core = serve();
     call(
         &home,
-        Request::Start {
+        Request::Session(nunchiro_core::api::SessionReq::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -142,7 +147,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
                 effort: None,
                 resume: None,
             },
-        },
+        }),
     )
     .unwrap();
     core.stop();

@@ -55,12 +55,12 @@ impl Core {
         core
     }
     fn snapshot(&self) -> Response {
-        call(&self.home, Request::Snapshot)
+        call(&self.home, Request::Session(SessionReq::Snapshot))
     }
     fn start(&self) -> Session {
         match call(
             &self.home,
-            Request::Start {
+            Request::Session(SessionReq::Start {
                 receipt: None,
                 env: Default::default(),
                 folder: None,
@@ -75,7 +75,7 @@ impl Core {
                     effort: None,
                     resume: None,
                 },
-            },
+            }),
         )
         .unwrap()
         {

@@ -1,13 +1,12 @@
-//! V2-4a: ACP agents (Agent Client Protocol v1 over stdio), declared in `agents.toml` and launched only at the content
-//! a human approved. An ACP session has no PTY and no holder: the agent is a child of the core and ends with it.
-//! Every request the agent makes of a person becomes a decision queue item whether or not a prompt is in flight, and
-//! is answered allow once or reject once only; the chat comes from `session/update`.
+//! ACP agents (Agent Client Protocol v1 over stdio), declared in `agents.toml` and launched only at the content
+//! a human approved. Requests become decision queue items; the chat comes from `session/update`.
 pub(crate) mod add;
 mod antigravity;
 pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
 pub(crate) mod isolation;
+pub mod mcp;
 pub(crate) mod modes;
 mod options;
 pub(crate) use modes::supports_skip_permissions_for_name;
@@ -609,8 +608,7 @@ pub(crate) struct Acp {
 }
 
 impl Acp {
-    /// `home` is the core's home: it and the agents' own config folders stay out of reach of the agent's file
-    /// requests, and the user's home folder itself is never a session root.
+    /// `home` is the core's home: it and the agents' config folders stay out of reach of the agent's file requests.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_readonly(
         proof: &crate::approval::AgentProof,
@@ -621,6 +619,7 @@ impl Acp {
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
         extra_permission_args: &[String],
+        effective_grants: Option<&crate::api::EffectiveGrants>,
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -676,6 +675,7 @@ impl Acp {
                 read_only,
                 ro_arg,
                 daily_arg,
+                mcp::resolve_for_launch(home, effective_grants),
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),

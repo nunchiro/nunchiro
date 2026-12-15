@@ -22,7 +22,6 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
     "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
     "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")
-    "life.reach", // caps/reach.rs ("on" derives and enforces seat Reach; default "off")
     "permissions.allow_full_access", // caps/canonical.rs (synced Allow Full access master unlock; default true)
     "skills.night", // team/skills.rs: opt-in night skill drafting from clean lessons only (default false)
     "providers.auto_update_idle", // agent_update.rs: opt-in idle auto-update for supported tools (default false)

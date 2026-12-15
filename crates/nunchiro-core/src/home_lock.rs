@@ -14,9 +14,8 @@ use std::path::Path;
 
 /// Settings > Permissions & Approvals: the Home seat's mode (`Mode`'s names; absent or unreadable = Ask).
 pub(crate) const MODE_KEY: &str = "home.chief_mode";
-/// Settings > Permissions & Approvals: `true` starts the seat with no MCP server at all, so the claude.ai account
-/// connectors (mail, calendar) never load (probe 2026-11-28: `--strict-mcp-config` with an empty `--mcp-config` lists no
-/// `mcp__` tool). Absent, null or false = the connectors load as before.
+/// Retired `settings.json` `features` key (`home.connectors_off`); per-bot `grants.json` is now authoritative.
+/// Kept for one-time startup migration and tolerant loading of older `settings.json` files.
 pub(crate) const CONNECTORS_OFF_KEY: &str = "home.connectors_off";
 /// A command card's tool and how the hook binds its line (`outbox::bound`).
 pub use crate::outbox::{COMMAND, bound};
@@ -93,11 +92,13 @@ pub(crate) fn in_home(home: &Path, cwd: &Path) -> bool {
     cwd_dir.starts_with(&home_dir)
 }
 
-/// Settings save for `CONNECTORS_OFF_KEY`: null or a boolean.
+/// Settings save for retired `CONNECTORS_OFF_KEY`: `null` clears the legacy key; non-null writes are refused.
 pub(crate) fn check_connectors_off(value: &Value) -> Result<(), String> {
     match value {
-        Value::Null | Value::Bool(_) => Ok(()),
-        _ => Err(format!("{CONNECTORS_OFF_KEY}: expected true or false")),
+        Value::Null => Ok(()),
+        _ => Err(format!(
+            "{CONNECTORS_OFF_KEY}: retired; configure per-bot grants instead"
+        )),
     }
 }
 
@@ -374,10 +375,9 @@ mod tests {
                 r#"--mcp-config={"mcpServers":{}}"#
             ])));
         }
-        assert!(
-            check_connectors_off(&json!(true)).is_ok()
-                && check_connectors_off(&json!(null)).is_ok()
-        );
+        assert!(check_connectors_off(&json!(null)).is_ok());
+        assert!(check_connectors_off(&json!(true)).is_err());
+        assert!(check_connectors_off(&json!(false)).is_err());
         assert!(check_connectors_off(&json!("yes")).is_err());
         // Layer 2: with the flag every MCP tool is refused, a read and a gated send too; built-ins are unchanged.
         let home = Path::new("/nonexistent-home");

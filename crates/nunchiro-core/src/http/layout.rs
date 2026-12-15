@@ -110,9 +110,7 @@ pub(crate) fn parse(text: &str) -> Result<Layout, String> {
         ));
     }
     let mut ids = Vec::new();
-    // No "at least one of tree, agents, waiting" rule (needs 26, 31): the Tree is required and always in the window, and
-    // shows waiting (D5b, needs 31 allows a signal-only panel); coordinator decision 2026-11-02, A22 / needs 107.
-    let root = check(doc.root, 0, &mut ids, &error)?;
+    let root = check(doc.root, 0, &mut ids, &error)?.unwrap_or_else(default_root);
     Ok(Layout {
         version: VERSION,
         _locked: serde::de::IgnoredAny,
@@ -120,12 +118,40 @@ pub(crate) fn parse(text: &str) -> Result<Layout, String> {
     })
 }
 
+fn default_root() -> Node {
+    Node {
+        id: "centre".into(),
+        size: None,
+        split: Some("column".into()),
+        widgets: None,
+        active: None,
+        children: Some(vec![
+            Node {
+                id: "terminal".into(),
+                size: None,
+                split: None,
+                widgets: Some(vec!["terminal".into()]),
+                active: None,
+                children: None,
+            },
+            Node {
+                id: "composer".into(),
+                size: None,
+                split: None,
+                widgets: Some(vec!["composer".into()]),
+                active: None,
+                children: None,
+            },
+        ]),
+    }
+}
+
 fn check(
     node: Spanned<SpannedNode>,
     depth: usize,
     ids: &mut Vec<String>,
     error: &dyn Fn(usize, &str) -> String,
-) -> Result<Node, String> {
+) -> Result<Option<Node>, String> {
     let at = node.span().start;
     let n = node.into_inner();
     if depth > MAX_DEPTH {
@@ -144,7 +170,8 @@ fn check(
     {
         return Err(error(size.span().start, "size must be 1 to 10000 px"));
     }
-    let (split, children, widgets) = match (n.split, n.children, n.widgets) {
+    let size = n.size.map(Spanned::into_inner);
+    let (split, children, widgets, active) = match (n.split, n.children, n.widgets) {
         (Some(split), Some(children), None) => {
             if !["row", "column"].contains(&split.get_ref().as_str()) {
                 return Err(error(
@@ -155,12 +182,21 @@ fn check(
             if !(2..=MAX_CHILDREN).contains(&children.get_ref().len()) {
                 return Err(error(children.span().start, "a split needs 2 to 16 zones"));
             }
-            let kids = children
-                .into_inner()
-                .into_iter()
-                .map(|c| check(c, depth + 1, ids, error))
-                .collect::<Result<Vec<_>, _>>()?;
-            (Some(split.into_inner()), Some(kids), None)
+            let mut kids = Vec::new();
+            for c in children.into_inner() {
+                if let Some(child) = check(c, depth + 1, ids, error)? {
+                    kids.push(child);
+                }
+            }
+            if kids.is_empty() {
+                return Ok(None);
+            }
+            if kids.len() == 1 {
+                let mut only = kids.pop().unwrap();
+                only.size = size;
+                return Ok(Some(only));
+            }
+            (Some(split.into_inner()), Some(kids), None, None)
         }
         (None, None, Some(widgets)) => {
             if !(1..=MAX_TABS).contains(&widgets.get_ref().len()) {
@@ -171,11 +207,21 @@ fn check(
             {
                 return Err(error(active.span().start, "active is past the last widget"));
             }
+            let raw_active = n.active.map(Spanned::into_inner).unwrap_or(0) as usize;
             let mut out = Vec::new();
-            for w in widgets.into_inner() {
-                out.push(check_widget(w, &error)?);
+            let mut mapped_active: Option<u32> = None;
+            for (idx, w) in widgets.into_inner().into_iter().enumerate() {
+                if let Some(kept) = check_widget(w, &error)? {
+                    if idx == raw_active {
+                        mapped_active = Some(out.len() as u32);
+                    }
+                    out.push(kept);
+                }
             }
-            (None, None, Some(out))
+            if out.is_empty() {
+                return Ok(None);
+            }
+            (None, None, Some(out), mapped_active.filter(|a| *a > 0))
         }
         _ => {
             return Err(error(
@@ -184,20 +230,20 @@ fn check(
             ));
         }
     };
-    Ok(Node {
+    Ok(Some(Node {
         id: n.id.into_inner(),
-        size: n.size.map(Spanned::into_inner),
+        size,
         split,
         widgets,
-        active: n.active.map(Spanned::into_inner).filter(|a| *a > 0),
+        active,
         children,
-    })
+    }))
 }
 
 fn check_widget(
     w: Spanned<String>,
     error: &dyn Fn(usize, &str) -> String,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let (raw_kind, pin) = w.get_ref().split_once('@').unwrap_or((w.get_ref(), ""));
     let pinned = w.get_ref().contains('@');
     // Renamed kinds: an older file loads under the new name and is written back with it.
@@ -207,12 +253,12 @@ fn check_widget(
         _ => None,
     };
     let kind = renamed.unwrap_or(raw_kind);
+    let retired = kind == "agents";
     // v1b-19: `widget:<name>` names a user widget by syntax only, so a missing one still loads.
     let user = kind
         .strip_prefix("widget:")
         .is_some_and(crate::approval::valid_name);
-    // Ticket 1070: the Agents widget is retired; an old file that names it still loads (the window drops it).
-    if !WIDGET_KINDS.contains(&kind) && kind != "agents" && !user {
+    if !WIDGET_KINDS.contains(&kind) && !retired && !user {
         return Err(error(
             w.span().start,
             &format!(
@@ -227,11 +273,14 @@ fn check_widget(
             "pin must name a session (1 to 128 bytes)",
         ));
     }
-    Ok(match renamed {
+    if retired {
+        return Ok(None);
+    }
+    Ok(Some(match renamed {
         Some(kind) if pinned => format!("{kind}@{pin}"),
         Some(kind) => kind.to_string(),
         None => w.into_inner(),
-    })
+    }))
 }
 
 /// The file as the window sees it: `layout` is null when there is no file (the default applies) or when it is
@@ -499,9 +548,9 @@ id = "tree"
 widgets = ["tree"]
 
 [[root.children.children]]
-id = "agents"
+id = "inspector"
 size = 190
-widgets = ["agents"]
+widgets = ["inspector"]
 
 [[root.children]]
 id = "centre"
@@ -541,8 +590,8 @@ widgets = ["composer"]
     #[test]
     fn widgets_layout_names_missing_user_widget() {
         let with = DEFAULT.replace(
-            "widgets = [\"agents\"]",
-            "widgets = [\"agents\", \"widget:not-there\", \"widget:pr@리뷰-03\"]",
+            "widgets = [\"inspector\"]",
+            "widgets = [\"inspector\", \"widget:not-there\", \"widget:pr@리뷰-03\"]",
         );
         let layout = parse(&with).unwrap();
         assert!(
@@ -551,7 +600,10 @@ widgets = ["composer"]
                 .contains("widget:not-there")
         );
         for bad in ["widget:", "widget:Bad", "widget:../x", "widgets:x"] {
-            let text = DEFAULT.replace("widgets = [\"agents\"]", &format!("widgets = [\"{bad}\"]"));
+            let text = DEFAULT.replace(
+                "widgets = [\"inspector\"]",
+                &format!("widgets = [\"{bad}\"]"),
+            );
             assert!(
                 parse(&text).err().unwrap().contains("unknown widget"),
                 "{bad}"
@@ -562,7 +614,7 @@ widgets = ["composer"]
     // v1b-28: pinned before the kinds moved to one shared list; the text must stay byte-equal.
     #[test]
     fn layout_toml_unknown_widget_message_is_unchanged() {
-        let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"ask\"]");
+        let bad = DEFAULT.replace("widgets = [\"inspector\"]", "widgets = [\"ask\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
             "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands"
@@ -593,7 +645,7 @@ widgets = ["composer"]
 
     #[test]
     fn errors_name_the_line() {
-        let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"chat\"]");
+        let bad = DEFAULT.replace("widgets = [\"inspector\"]", "widgets = [\"chat\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
             "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands"
@@ -612,7 +664,7 @@ widgets = ["composer"]
                 .unwrap()
                 .starts_with("layout.toml line 19:")
         );
-        let dup = DEFAULT.replace("id = \"agents\"", "id = \"tree\"");
+        let dup = DEFAULT.replace("id = \"inspector\"", "id = \"tree\"");
         assert!(
             parse(&dup)
                 .err()
@@ -631,21 +683,12 @@ widgets = ["composer"]
     }
 
     #[test]
-    fn newer_version_is_named_as_newer() {
-        let newer = DEFAULT.replace("version = 1", "version = 2\nfloating = true");
-        assert_eq!(
-            parse(&newer).err().unwrap(),
-            "layout.toml line 1: version 2 is newer than this Nunchiro reads (1)"
-        );
-    }
-
-    #[test]
     fn a_layout_without_waiting_zone_is_accepted() {
         // The Tree always shows waiting (D5b, needs 31), so a layout with no tree, agents or waiting zone is valid
         // (coordinator decision 2026-11-02, A22 / needs 107).
         let none = DEFAULT
             .replace("widgets = [\"tree\"]", "widgets = [\"terminal\"]")
-            .replace("widgets = [\"agents\"]", "widgets = [\"composer\"]")
+            .replace("widgets = [\"inspector\"]", "widgets = [\"composer\"]")
             .replace("widgets = [\"needs_you\"]", "widgets = [\"terminal\"]");
         assert!(parse(&none).is_ok());
     }

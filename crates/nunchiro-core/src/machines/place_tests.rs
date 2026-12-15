@@ -2564,3 +2564,28 @@ fn fix1_should_and_nit_guards_label_spoof_machine_limit_continues_access_and_tri
         "expected tried summary when all balanced attempts fail, got: {all_err}"
     );
 }
+
+#[test]
+fn placed_by_provenance_omits_default_local_and_records_rule_and_reason() {
+    let default_reply = PlacedReply::simple(&MachineRef::Local, "default_local", vec![]);
+    assert_eq!(default_reply.to_placed_by(), None);
+
+    let balanced_reply = PlacedReply::simple(
+        &MachineRef::alias("studio"),
+        "balanced",
+        vec![
+            "local: 2 of 4, normal".into(),
+            "studio: 0 of 4, prefer".into(),
+        ],
+    );
+    let pb = balanced_reply
+        .to_placed_by()
+        .expect("non-default placement produces PlacedBy");
+    assert_eq!(pb.rule, "balanced");
+    assert_eq!(pb.reason.as_deref(), Some("0 of 4, prefer"));
+
+    let pinned_reply = PlacedReply::simple(&MachineRef::alias("macbook"), "project_pinned", vec![]);
+    let pinned_pb = pinned_reply.to_placed_by().unwrap();
+    assert_eq!(pinned_pb.rule, "project_pinned");
+    assert_eq!(pinned_pb.reason, None);
+}

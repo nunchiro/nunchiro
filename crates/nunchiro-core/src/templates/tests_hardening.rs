@@ -93,20 +93,16 @@ fn load_target_has_no_existence_or_symlink_oracle_for_sessions() {
 }
 
 #[test]
-fn reach_sidecar_is_persisted_enforced_when_life_reach_off_and_fails_closed() {
+fn reach_sidecar_is_persisted_enforced_with_legacy_reach_key_on_disk_and_fails_closed() {
     let home = scratch_dir("reach-sidecar");
     let proj = scratch_dir("reach-proj");
+    fs::write(
+        home.join("settings.json"),
+        r#"{"features":{"life.reach":"off"}}"#,
+    )
+    .unwrap();
     let mut sessions = Sessions::open(&home).unwrap();
-    // Reach is on by default; this test needs the owner's explicit roll-back to "off".
-    sessions
-        .handle(Request::QuitSettings {
-            patch: crate::api::LifetimePatch {
-                features: Some([(crate::caps::REACH_KEY.to_string(), "off".into())].into()),
-                ..Default::default()
-            },
-        })
-        .unwrap();
-    assert!(!sessions.reach_enabled());
+    assert!(sessions.reach_enabled());
 
     let staged = stage_card(
         &mut sessions,

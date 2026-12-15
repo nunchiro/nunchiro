@@ -11338,6 +11338,7 @@ fn approved_arguments_reach_owner_starts_only() {
 }
 
 // Ticket 1002 lane 1: the Home seat lock's tests (kept apart: this file passed the publish scan's 1 MiB line).
+mod acp_mcp_tests;
 mod acp_perm_mode_tests; // Live ACP session/set_mode, availableModes vs launch-only, Allow Full access, Home lock
 mod acp_perm_r2_tests; // Security R2 regressions: B1, B2/MUST-3a, MUST-1, MUST-2/S-a, MUST-3b, S-b..S-e, SHOULD-1/2
 mod acp_read_tests; // agent read of an ACP seat's chat

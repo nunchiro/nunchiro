@@ -432,6 +432,37 @@ impl PlacedReply {
             tried: Vec::new(),
         }
     }
+
+    /// Converts a non-default placement reply into concise session snapshot provenance.
+    pub fn to_placed_by(&self) -> Option<crate::api::PlacedBy> {
+        if self.rule == "default_local" || self.rule.is_empty() {
+            return None;
+        }
+        let prefix = format!("{}: ", self.machine);
+        let reason = self
+            .because
+            .iter()
+            .find_map(|line| line.strip_prefix(&prefix))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(160).collect::<String>());
+        Some(crate::api::PlacedBy {
+            rule: self.rule.clone(),
+            reason,
+        })
+    }
+}
+
+/// Clones a cached remote `Session`, filling `placed_by` from the hub's local placement map when absent.
+pub(crate) fn with_remote_placed_by(
+    row: &crate::api::Session,
+    map: &BTreeMap<String, crate::api::PlacedBy>,
+) -> crate::api::Session {
+    let mut out = row.clone();
+    if out.placed_by.is_none() {
+        out.placed_by = map.get(&out.id).cloned();
+    }
+    out
 }
 
 /// Dry-run inputs for `Request::PlaceExplain`.

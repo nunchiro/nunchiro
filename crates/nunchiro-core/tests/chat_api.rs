@@ -78,6 +78,7 @@ mod no_transcript {
             browser_epoch: None,
             strict_mcp: false,
             effective_grants: None,
+            placed_by: None,
             home_mode: None,
             permission_mode: None,
             canonical_mode: None,

@@ -81,3 +81,92 @@ widgets = ["context", "context@리뷰-03"]
     );
     assert!(text.contains(r#"id = "context""#), "{text}");
 }
+
+#[test]
+fn widget_kinds_excludes_retired_agents_widget() {
+    assert!(
+        !WIDGET_KINDS.contains(&"agents"),
+        "WIDGET_KINDS must not include retired agents widget: {WIDGET_KINDS:?}"
+    );
+}
+
+#[test]
+fn saved_layout_with_retired_agents_zone_prunes_cleanly_on_load() {
+    let legacy = r#"version = 1
+
+[root]
+id = "main"
+split = "row"
+
+[[root.children]]
+id = "left"
+size = 256
+split = "column"
+
+[[root.children.children]]
+id = "tree"
+widgets = ["tree"]
+
+[[root.children.children]]
+id = "agents"
+size = 190
+widgets = ["agents"]
+
+[[root.children]]
+id = "centre"
+split = "column"
+
+[[root.children.children]]
+id = "terminal"
+widgets = ["agents", "agents@sess-1", "terminal"]
+active = 2
+
+[[root.children.children]]
+id = "composer"
+widgets = ["composer"]
+"#;
+    let parsed = layout::parse(legacy).expect("legacy agents layout must load cleanly");
+    let text = toml::to_string(&parsed).unwrap();
+    assert!(
+        !text.contains("agents"),
+        "migrated layout must not re-emit retired agents widget:\n{text}"
+    );
+    assert!(
+        text.contains("id = \"tree\"\nsize = 256\nwidgets = [\"tree\"]"),
+        "unwrapped 1-child split must preserve parent size:\n{text}"
+    );
+    assert!(
+        text.contains("id = \"terminal\"\nwidgets = [\"terminal\"]"),
+        "stacked agents entries must be stripped and active reset cleanly:\n{text}"
+    );
+    assert!(
+        !text.contains("active = "),
+        "active index 0 must be omitted after stripping earlier tabs:\n{text}"
+    );
+    let reparsed = layout::parse(&text).expect("migrated layout must re-parse cleanly");
+    assert_eq!(toml::to_string(&reparsed).unwrap(), text);
+}
+
+#[test]
+fn saved_layout_with_only_retired_agents_falls_back_to_default_root() {
+    let only_agents = r#"version = 1
+
+[root]
+id = "only"
+widgets = ["agents"]
+"#;
+    let parsed = layout::parse(only_agents).expect("agents-only layout must not error");
+    let text = toml::to_string(&parsed).unwrap();
+    assert!(!text.contains("agents"), "{text}");
+    assert!(text.contains(r#"widgets = ["terminal"]"#), "{text}");
+    assert!(text.contains(r#"widgets = ["composer"]"#), "{text}");
+}
+
+#[test]
+fn newer_version_is_named_as_newer() {
+    let newer = "version = 2\nfloating = true\n\n[root]\nid = \"only\"\nwidgets = [\"terminal\"]\n";
+    assert_eq!(
+        layout::parse(newer).err().unwrap(),
+        "layout.toml line 1: version 2 is newer than this Nunchiro reads (1)"
+    );
+}

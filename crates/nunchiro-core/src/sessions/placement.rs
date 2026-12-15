@@ -236,12 +236,55 @@ pub(crate) fn inner_start_session(request: &Request) -> Option<&StartSession> {
 /// Attach a `PlacedReply` to a `Reply::Started` response (passthrough for all other replies/errors).
 pub(crate) fn attach_placed(reply: Response, placed: PlacedReply) -> Response {
     reply.map(|r| match r {
-        Reply::Started { session, .. } => Reply::Started {
-            session,
-            placed: Some(placed),
-        },
+        Reply::Started { mut session, .. } => {
+            if session.placed_by.is_none() {
+                session.placed_by = placed.to_placed_by();
+            }
+            Reply::Started {
+                session,
+                placed: Some(placed),
+            }
+        }
         other => other,
     })
+}
+
+const REMOTE_PLACED_CAP: usize = 256;
+
+/// Persists non-default placement provenance onto the local session entry or remote cache so
+/// subsequent snapshots and the Session Inspector display `Placed by` accurately.
+pub(crate) fn record_placed_by(sessions: &mut Sessions, reply: &mut Reply, placed: &PlacedReply) {
+    let Some(placed_by) = placed.to_placed_by() else {
+        return;
+    };
+    let Reply::Started { session, .. } = reply else {
+        return;
+    };
+    session.placed_by = Some(placed_by.clone());
+    if session.machine.is_none() {
+        if let Some(entry) = sessions.entries.get_mut(&session.id) {
+            entry.meta.placed_by = Some(placed_by);
+            if let Err(e) = sessions.save() {
+                eprintln!("placed_by metadata not saved yet: {e}");
+            }
+        }
+    } else {
+        if sessions.remote.placed_by.len() >= REMOTE_PLACED_CAP
+            && let Some(first_key) = sessions.remote.placed_by.keys().next().cloned()
+        {
+            sessions.remote.placed_by.remove(&first_key);
+        }
+        sessions
+            .remote
+            .placed_by
+            .insert(session.id.clone(), placed_by.clone());
+        if let Some(alias) = session.machine.as_deref()
+            && let Some(rows) = sessions.remote.cache.get_mut(alias)
+            && let Some(row) = rows.iter_mut().find(|r| r.id == session.id)
+        {
+            row.placed_by = Some(placed_by);
+        }
+    }
 }
 
 /// Lightweight metadata extracted under `&Sessions` before off-lock health probes.
@@ -999,7 +1042,7 @@ pub(crate) fn execute_placed_start<'a>(
     };
     let run_local_cell = std::cell::RefCell::new(&mut run_local);
     let run_remote_cell = std::cell::RefCell::new(&mut run_remote);
-    let (reply, placed) = place::run_placement_attempts(
+    let (mut reply, placed) = place::run_placement_attempts(
         &decision,
         |t| {
             run_one(
@@ -1016,6 +1059,9 @@ pub(crate) fn execute_placed_start<'a>(
             )
         },
     )?;
+    if let Ok(mut s) = lock() {
+        record_placed_by(&mut s, &mut reply, &placed);
+    }
     attach_placed(Ok(reply), placed)
 }
 

@@ -425,7 +425,7 @@ test('a_remote_session_reads_nothing_of_this_mac', async ({ page, chatCore }) =>
 test('a_locked_home_seat_lists_the_home_only_servers', async ({ page, chatCore }) => {
   const s = chatCore.chat('home');
   const server = (name: string, more: object) => ({ name, agent: 'nunchiro', command: 'x', args: [], ...more });
-  await seed(page, { patch: { home_lock: true }, reply: (r) => (r.op === 'extensions_list' ? { type: 'extensions', items: [], mcp: [], own: [server('mail-home', { home_only: true }), server('everywhere', {})] } : undefined) });
+  await seed(page, { patch: { home_lock: true, effective_grants: undefined }, reply: (r) => (r.op === 'extensions_list' ? { type: 'extensions', items: [], mcp: [], own: [server('mail-home', { home_only: true }), server('everywhere', {})] } : undefined) });
   const w = await inspector(page, s.id);
   const mcp = w.locator('[data-tool="mcp"]').first();
   await mcp.getByRole('button').click();
@@ -478,4 +478,67 @@ test('a_long_role_never_widens_the_inspector', async ({ page, chatCore }) => {
   await w.evaluate((el: HTMLElement) => (el.style.width = '200px'));
   expect(await w.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   expect(await w.locator('.lrow[data-row="long"]').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test('placed_by_readout_shows_in_multi_machine_location_strip_and_hides_when_absent_or_default', async ({ page, chatCore }) => {
+  const s = chatCore.chat('placed');
+  await seed(page, {
+    machines: ['macbook'],
+    patch: { placed_by: { rule: 'balanced', reason: '1 of 4, prefer' } },
+  });
+  const w = await inspector(page, s.id);
+  const placed = w.locator('.insp-loc .insp-placed');
+  await expect(placed).toBeVisible();
+  await expect(placed).toHaveAttribute('data-placed-rule', 'balanced');
+  await expect(placed).toContainText('Placed by');
+  await expect(placed).toContainText('Balanced');
+  await expect(placed).toContainText('1 of 4, prefer');
+});
+
+test('placed_by_default_local_is_hidden_even_with_multiple_machines', async ({ page, chatCore }) => {
+  const s = chatCore.chat('placed-default');
+  await seed(page, {
+    machines: ['macbook'],
+    patch: { placed_by: { rule: 'default_local' } },
+  });
+  const w = await inspector(page, s.id);
+  await expect(w.locator('.insp-loc')).toBeVisible();
+  await expect(w.locator('.insp-loc .insp-placed')).toHaveCount(0);
+});
+
+test('effective_grants_surfaces_only_granted_mcp_servers_for_acp_and_respects_native_off', async ({ page, chatCore }) => {
+  const s = chatCore.chat('acp-mcp');
+  const server = (name: string, more: object = {}) => ({ name, agent: 'nunchiro', command: 'x', args: [], ...more });
+  await seed(page, {
+    patch: {
+      kind: 'acp',
+      acp_agent: 'demo-acp',
+      effective_grants: {
+        mcp_servers: ['granted-docs'],
+        skills: [],
+        native_mcp: 'off',
+        home_connectors: false,
+      },
+    },
+    reply: (r) =>
+      r.op === 'extensions_list'
+        ? {
+            type: 'extensions',
+            items: [],
+            mcp: [{ name: 'native-claude', agent: 'claude', command: 'x', args: [] }],
+            own: [server('granted-docs'), server('ungranted-other')],
+          }
+        : undefined,
+  });
+  await openChat(page, s.id);
+  await page.getByRole('button', { name: 'Open command palette' }).click();
+  await page.getByRole('combobox').fill('Open Inspector');
+  await page.getByRole('option', { name: /Open Inspector/ }).first().click();
+  const w = page.locator('.sbar[data-widget="inspector"] .insp');
+  await expect(w).toBeVisible();
+  const mcp = w.locator('[data-tool="mcp"]').first();
+  await expect(mcp).toContainText('1 on');
+  await mcp.getByRole('button').click();
+  await expect(mcp.locator('li')).toHaveCount(1);
+  await expect(mcp.locator('li')).toContainText(['granted-docs']);
 });

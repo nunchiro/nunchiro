@@ -895,18 +895,6 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
     let home = TestDir::new("outbox");
     let mut server = spawn_hands_server(&home);
 
-    // Enable `life.reach = "on"`.
-    nunchiro_core::server::call(
-        &home,
-        Request::QuitSettings {
-            patch: nunchiro_core::api::LifetimePatch {
-                features: Some([("life.reach".into(), json!("on"))].into()),
-                ..Default::default()
-            },
-        },
-    )
-    .unwrap();
-
     let project = home.join("proj");
     std::fs::create_dir_all(&project).unwrap();
     let read_token = |sid: &str| -> String {
@@ -1340,30 +1328,18 @@ int main(int argc, char **argv) {
         "CARDS_MAX failure must NOT leak a Pending record into EffectStore"
     );
 
-    // Turning `life.reach` off immediately denies Seat A.
-    nunchiro_core::server::call(
-        &home,
-        Request::QuitSettings {
-            patch: nunchiro_core::api::LifetimePatch {
-                features: Some([("life.reach".into(), json!("off"))].into()),
-                ..Default::default()
+    // Retired `life.reach = "off"` writes are refused so Reach enforcement cannot be disabled.
+    assert!(
+        nunchiro_core::server::call(
+            &home,
+            Request::QuitSettings {
+                patch: nunchiro_core::api::LifetimePatch {
+                    features: Some([("life.reach".into(), json!("off"))].into()),
+                    ..Default::default()
+                },
             },
-        },
-    )
-    .unwrap();
-    let off_err = nunchiro_core::server::call_hands_with_token(
-        &home,
-        &tok_a,
-        HandsReq::CalendarList {
-            from: None,
-            to: None,
-            calendar: None,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(
-        HandsRefusalCode::parse(&off_err),
-        Some(HandsRefusalCode::ReachDenied)
+        )
+        .is_err()
     );
 
     stop_helper.store(true, Ordering::Relaxed);

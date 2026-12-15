@@ -5,6 +5,10 @@
 // 4. Locks Design Book v0.5 token sync in web/src/book-tokens.css and web/src/themes/nunchiro.ts.
 // 5. Locks Design Book M04 Idle/Resting icon (`#st-idle`) and proves all contrast pairs in docs/design/design-book/index.html pass.
 // 6. Enforces that every user-facing `Settings > <Title>` reference across web, Rust, and guides names a live Settings rail page.
+// 7. Bans `arcspin` outside its keyframes (styles.css) and PlanStrip (chat/plan-strip.css), and any `var(--x)` without a
+//    fallback when `--x` is defined nowhere in web/src.
+// 8. Locks the HIG polish rules that CSS alone carries: contrast of dimmed or disabled text, focus rings, the Design Book switch,
+//    the 24px target floor and the long machine name.
 import { expect, test } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -221,4 +225,121 @@ test('settings_rail_title_parser_self_test: accepts live rail paths and rejects 
 test('settings_rail_titles_match_live_nav: every Settings > <Title> across web, Rust, and guides names a live rail page', () => {
   const stale = scanRepoForStaleRailTitles(REPO).map((h) => `${h.file}:${h.line}: ${h.segment}`);
   expect(stale).toEqual([]);
+});
+
+test('arcspin_runs_only_in_plan_strip: no other stylesheet may animate with it', () => {
+  const bad: string[] = [];
+  for (const file of cssFiles(SRC)) {
+    const rel = relative(SRC, file);
+    if (rel === 'chat/plan-strip.css') continue;
+    stripComments(readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
+      if (rel === 'styles.css' && /@keyframes\s+arcspin\b/.test(line)) return; // the one keyframes rule
+      if (/\barcspin\b/.test(line)) bad.push(`${rel}:${i + 1}: ${line.trim()} (Design Book rule 7: only PlanStrip spins)`);
+    });
+  }
+  expect(bad).toEqual([]);
+  // The one keyframes rule stays in styles.css, and PlanStrip keeps spinning with it.
+  const keyframes = cssFiles(SRC).filter((f) => /@keyframes\s+arcspin\b/.test(stripComments(readFileSync(f, 'utf8'))));
+  expect(keyframes.map((f) => relative(SRC, f))).toEqual(['styles.css']);
+  expect(rule('chat/plan-strip.css', '.pstrip .arc')).toMatch(/animation:\s*arcspin\b/);
+});
+
+/** Pairs that were undefined before the guard and sit outside the polish pass. Remove an entry when its file is fixed;
+ *  a new undefined token never belongs here. */
+const KNOWN_UNDEFINED = new Set([
+  'bots/templates.css --fg',
+  'board/board.css --dim',
+  'chat/chat.css --dim',
+  'chat/chat.css --border',
+  'settings/shell/shell.css --warn-bg',
+  'settings/shell/shell.css --err-bg',
+  'settings/shell/shell.css --err',
+]);
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? sourceFiles(join(dir, e.name)) : /\.(css|tsx?)$/.test(e.name) ? [join(dir, e.name)] : [],
+  );
+}
+
+test('no_undefined_css_variable_without_fallback: every var(--x) names a token that web/src defines', () => {
+  // Defined = declared (`--x:`) in any stylesheet or source file, or named as a quoted key (`'--x'`) that code sets at run time.
+  const defined = new Set<string>();
+  for (const file of sourceFiles(SRC)) {
+    // A commented-out `--x:` must not count as a definition.
+    const raw = readFileSync(file, 'utf8');
+    const text = file.endsWith('.css') ? stripComments(raw) : stripTsComments(raw);
+    for (const m of text.matchAll(/(--[\w-]+)\s*:/g)) defined.add(m[1]);
+    for (const m of text.matchAll(/['"`](--[\w-]+)['"`]/g)) defined.add(m[1]);
+  }
+  const bad: string[] = [];
+  for (const file of cssFiles(SRC)) {
+    const rel = relative(SRC, file);
+    stripComments(readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/var\(\s*(--[\w-]+)\s*([,)])/g)) {
+        if (m[2] === ')' && !defined.has(m[1]) && !KNOWN_UNDEFINED.has(`${rel} ${m[1]}`)) bad.push(`${rel}:${i + 1}: ${m[1]} is defined nowhere and has no fallback`);
+      }
+    });
+  }
+  expect(bad).toEqual([]);
+});
+
+/** The declarations of every rule in `file` (under web/src) whose selector list holds `selector`, as one line. */
+function rule(file: string, selector: string): string {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const hit = blocksOf(readFileSync(join(SRC, file), 'utf8')).filter((b) => b.selector.split(',').map(norm).includes(norm(selector)));
+  expect(hit, `${file}: no rule for ${selector}`).not.toHaveLength(0);
+  return hit.map((b) => norm(b.body)).join(' ');
+}
+const decl = (body: string, prop: string) => new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`).exec(body)?.[1].trim();
+
+test('hig_dimmed_and_disabled_text_keeps_aa_contrast', () => {
+  // An open project dims the bar glyphs only; the counts stay at full strength in --muted.
+  const dimBars = blocksOf(readFileSync(join(SRC, 'tree/tp2.css'), 'utf8')).filter((b) => b.selector.trim() === '.hbars[data-dim]' && /(^|[;\s])opacity\s*:/.test(b.body));
+  expect(dimBars.map((b) => b.selector)).toEqual([]);
+  expect(decl(rule('tree/tp2.css', '.hbars[data-dim] .hb > i'), 'opacity')).toBe('0.4');
+  const count = rule('tree/tp2.css', '.hbars[data-dim] .hbn');
+  expect(decl(count, 'color')).toBe('var(--muted)');
+  expect(decl(count, 'opacity')).toBe('1');
+  // A stale AGY quota pill is not faded; a dashed edge says it is cached.
+  const fade = blocksOf(readFileSync(join(SRC, 'usage/usage-v4.css'), 'utf8')).filter((b) => /\.is-stale\b/.test(b.selector) && /(^|[;\s])opacity\s*:/.test(b.body));
+  expect(fade.map((b) => b.selector)).toEqual([]);
+  expect(decl(rule('usage/usage-v4.css', '.usage4 .u5-prov-quota.is-stale .u5-prov-quota-chip'), 'outline')).toMatch(/dashed/);
+  // The reason a machine cannot start and the Inspector's disabled branch and PR lines are information, not decoration.
+  expect(decl(rule('tree/tp2.css', ".loc-target[aria-disabled='true']"), 'opacity')).toBe('1');
+  expect(decl(rule('inspector/inspector.css', '.insp-line:disabled'), 'opacity')).toBe('1');
+});
+
+test('hig_picker_menu_rows_draw_a_keyboard_ring_that_the_checked_fill_does_not_hide', () => {
+  const css = stripComments(readFileSync(join(SRC, 'picker/picker.css'), 'utf8'));
+  // `outline: none` may sit only on a `:focus:not(:focus-visible)` rule, or it hides the :focus-visible ring (same specificity, later).
+  for (const blk of blocksOf(css)) {
+    if (!/outline\s*:\s*none/.test(blk.body) || !/menuitem/.test(blk.selector)) continue;
+    for (const sel of blk.selector.split(',').map((x) => x.trim())) expect(sel, `picker.css:${blk.line}`).toContain(':not(:focus-visible)');
+  }
+  for (const role of ['menuitem', 'menuitemradio', 'menuitemcheckbox']) {
+    expect(decl(rule('picker/picker.css', `.pk-menu [role='${role}']:focus-visible`), 'outline'), role).toMatch(/solid var\(--focus-ring\)/);
+  }
+});
+
+test('hig_inspector_switch_matches_the_design_book_switch', () => {
+  expect(decl(rule('inspector/inspector.css', '.insp-switch::before'), 'background')).toBe('var(--tint-3)');
+  expect(decl(rule('inspector/inspector.css', '.insp-switch::before'), 'box-shadow')).toBe('var(--ring-faint)');
+  expect(decl(rule('inspector/inspector.css', ".insp-switch[aria-checked='true']::before"), 'background')).toBe('var(--text)');
+  expect(decl(rule('inspector/inspector.css', ".insp-switch[aria-checked='true']::after"), 'background')).toBe('var(--panel)');
+});
+
+test('hig_small_targets_reach_the_24px_floor', () => {
+  expect(decl(rule('usage/usage-v4.css', '.usage4 .u5-spot-clear'), 'min-height')).toBe('var(--hit)');
+  expect(decl(rule('machines/machines.css', '.mach-lab button'), 'min-height')).toBe('var(--hit)');
+  expect(decl(rule('machines/machines.css', '.mach-lab button'), 'min-width')).toBe('var(--hit)');
+  expect(decl(rule('tree/tp2.css', '.hpop-more'), 'min-height')).toBe('var(--hit)');
+});
+
+test('hig_long_machine_name_is_cut_and_the_path_column_stays', () => {
+  expect(decl(rule('tree/tp2.css', '.loc-row'), 'grid-template-columns')).toBe('var(--sp-12) fit-content(50%) minmax(0, 1fr) auto');
+  const name = rule('tree/tp2.css', '.loc-mname');
+  expect(decl(name, 'min-width')).toBe('0');
+  expect(decl(name, 'overflow')).toBe('hidden');
+  expect(decl(name, 'text-overflow')).toBe('ellipsis');
 });

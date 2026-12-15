@@ -715,7 +715,7 @@ button:disabled {
   cursor: grab;
 }
 /* Design book (tree rows, tabs): the tab and the session header draw the tree's state dot (.sdot, light-glass.css). The
-   arc stays for the other .st marks (board card, room, dialogs). */
+   other .st marks (board card, room, dialogs) draw a still arc: only PlanStrip spins (book rule 7, chat/plan-strip.css). */
 .st:not(.sdot)[data-s='working'] {
   width: 10px;
   height: 10px;
@@ -723,16 +723,10 @@ button:disabled {
   border: 2px solid var(--run-track);
   border-top-color: var(--run);
   border-right-color: var(--run);
-  animation: arcspin var(--motion-spin) linear infinite;
 }
 @keyframes arcspin {
   to {
     transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .st[data-s='working'] {
-    animation: none;
   }
 }
 /* Ticket 1041 lane 2 (the mockup's `.head`): a 32 px row, no rule under it; the name 13 medium, the details 11 muted. */

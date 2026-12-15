@@ -101,7 +101,12 @@ async function fleet(app: Page, specs: Spec[], aliases: { name: string; host?: s
         });
       }
       if (r?.op === 'machine_aliases') return ok(msg.id, { type: 'machine_aliases', aliases });
-      if (r?.op === 'machine_policy') return ok(msg.id, { type: 'ack' });
+      if (r?.op === 'machine_policy') {
+        // An unlink drops that machine's link (and its chip) from the next read.
+        const act = (r as unknown as { action?: { op?: string; to?: string } }).action;
+        if (act?.op === 'unlink') { const i = specs.findIndex((m) => m.alias === act.to); if (i >= 0) specs.splice(i, 1); }
+        return ok(msg.id, { type: 'ack' });
+      }
       if (r?.op === 'remote' && r.request?.op === 'health') return ok(msg.id, { type: 'health', health: health(String(r.machine), 0) });
       server.send(raw);
     });
@@ -526,4 +531,78 @@ test('calm_cards_device_icons_pills_and_fleet_summary', async ({ app, core }) =>
   await expect(fit).toHaveAttribute('title', 'Fit all machines in view');
   const sum = page(app).locator('.mach-map + .mach-map-sum');
   await expect(sum).toHaveText('4 machines, 3 links');
+});
+
+test('link_modal_keeps_tab_inside_returns_focus_to_its_opener_and_a_node_is_described_by_its_status', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await fleet(app, [{ alias: 'macbook', access: 'auto', active: 2 }, { alias: 'studio', access: 'approval-required' }]);
+  await openMachines(app);
+
+  // The node's name replaces its text for a screen reader, so its status line is its description; each card has its own id.
+  const nodes = page(app).locator('[data-machine-node]');
+  const described = await nodes.evaluateAll((els) =>
+    els.map((el) => ({ ids: (el.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean), meta: el.querySelector('.mach-node-meta')?.textContent?.trim() ?? '' })),
+  );
+  expect(described).toHaveLength(3);
+  for (const d of described) expect(d.ids.length).toBeGreaterThan(0);
+  const idsOf = await nodes.evaluateAll((els) => els.map((el) => (el.getAttribute('aria-describedby') ?? '').split(' ')[0]));
+  expect(new Set(idsOf).size).toBe(3);
+  const spoken = await nodes.nth(1).evaluate((el) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
+  expect(spoken).toContain(described[1].meta);
+
+  // Tab wraps at both ends of the dialog and never reaches the page behind it.
+  const chip = page(app).locator('[data-edge="macbook"] .mach-achip');
+  await chip.focus();
+  await app.keyboard.press('Enter');
+  const modal = app.getByRole('dialog', { name: 'Link This Mac to macbook' });
+  await expect(modal).toBeVisible();
+  const controls = modal.locator('button:not(:disabled), select:not(:disabled)');
+  await controls.last().focus();
+  await app.keyboard.press('Tab');
+  await expect(controls.first()).toBeFocused();
+  await app.keyboard.press('Shift+Tab');
+  await expect(controls.last()).toBeFocused();
+
+  // Escape returns focus to the control that opened the dialog, not to the Add button.
+  await app.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(chip).toBeFocused();
+
+  // So does a saved change.
+  await chip.focus();
+  await app.keyboard.press('Enter');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('radio', { name: 'Read only' }).click();
+  await modal.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(chip).toBeFocused();
+});
+
+test('link_modal_returns_focus_to_the_clicked_chip_not_an_older_control_and_to_Add_after_an_unlink', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await fleet(app, [{ alias: 'macbook', access: 'auto' }, { alias: 'studio', access: 'approval-required' }]);
+  await openMachines(app);
+
+  // WebKit does not move focus to a clicked button: focus the search box, then click the chip without focusing it.
+  const search = page(app).getByRole('searchbox', { name: 'Find a machine' });
+  const chip = page(app).locator('[data-edge="macbook"] .mach-achip');
+  await search.focus();
+  await chip.dispatchEvent('click');
+  const modal = app.getByRole('dialog', { name: 'Link This Mac to macbook' });
+  await expect(modal).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(chip).toBeFocused();
+
+  // An unlink removes the chip that opened the dialog: focus goes to the Add button, not the page body.
+  await search.focus();
+  await chip.dispatchEvent('click');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Unlink', exact: true }).click();
+  await modal.getByRole('button', { name: 'Unlink', exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(chip).toHaveCount(0);
+  await expect(app.getByRole('button', { name: 'Link a machine' })).toBeFocused();
 });

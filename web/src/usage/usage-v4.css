@@ -281,6 +281,7 @@
   line-height: 1.2;
   color: var(--u-accent);
   padding: 2px 7px;
+  min-height: var(--hit);
   border: 0;
   border-radius: var(--r-pill);
   background: var(--u-accent-soft);
@@ -425,8 +426,10 @@
   margin-top: var(--sp-4);
 }
 
-.usage4 .u5-prov-quota.is-stale {
-  opacity: 0.65;
+/* A cached quota is not faded (10px text must keep 4.5:1); a dashed edge drawn inside the chip says so. */
+.usage4 .u5-prov-quota.is-stale .u5-prov-quota-chip {
+  outline: 1px dashed var(--faint);
+  outline-offset: -1px;
 }
 
 .usage4 .u5-prov-quota-chip {

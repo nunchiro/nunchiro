@@ -585,17 +585,6 @@
 .arc {
   transform-box: fill-box;
   transform-origin: center;
-  animation: arcspin 1s linear infinite;
-}
-@keyframes arcspin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .arc {
-    animation: none;
-  }
 }
 /* The tooltip is out of flow: showing it moves no row (needs 49). Hover, keyboard focus and a tap show it; Escape hides it. */
 .row.wt2 .tip {

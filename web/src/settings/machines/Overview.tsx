@@ -1,6 +1,6 @@
 // Settings > Machines, the top of the page: the calm 1-Mac card, the fleet default row, and the
 // `Map | List` view of 2 or more machines. A click on a machine opens its detail panel below (MachineDetail.tsx).
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LinkView } from '../../api';
 import { accessLabel, writableLinks, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
@@ -180,6 +180,8 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
     ? t(m.updating ? 'machineUi.edge.updating' : 'machineUi.edge.reconnecting')
     : !m.online || m.active <= 0 ? stateWord(t, m) : `${stateWord(t, m)} · ${countText(t, m)}`;
   const sub = osLine(m);
+  // The label names the card and so replaces its text for a screen reader: the status and system lines are its description.
+  const uid = useId();
   return (
     <div className={`mach-node-wrap${match === 'true' ? ' match' : ''}`}>
       <button
@@ -189,6 +191,7 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
         data-match={match}
         aria-pressed={open}
         aria-label={t('machineUi.open', { name: m.name })}
+        aria-describedby={sub ? `${uid}-meta ${uid}-sub` : `${uid}-meta`}
         onClick={(e) => (e.currentTarget.focus(), onOpen())}
       >
         <span className="mach-node-top">
@@ -197,14 +200,14 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
           {/* Offline is already the status line; the chip stays for the other exceptions. */}
           {(m.online || m.updating) && <ExceptionChip t={t} m={m} />}
         </span>
-        <span className="mach-node-meta">
+        <span className="mach-node-meta" id={`${uid}-meta`}>
           <StateDot state={dotOf(m)} />
           {linksOut != null
             ? <span className="mach-node-links">{linksOutText(t, linksOut)}</span>
             : <span className="mach-num">{status}</span>}
           {place && <span className="mach-quiet">· {place}</span>}
         </span>
-        {sub && <span className="mach-node-sub">{sub}</span>}
+        {sub && <span className="mach-node-sub" id={`${uid}-sub`}>{sub}</span>}
       </button>
       {onQuickLink && (
         <button
@@ -231,7 +234,7 @@ function Edge({ t, m, link, host, geom, onEdit, setRef }: {
   link?: LinkView;
   host?: string | null;
   geom: EdgeGeom;
-  onEdit: () => void;
+  onEdit: (from: HTMLElement) => void;
   setRef: (el: HTMLSpanElement | null) => void;
 }) {
   const access = link?.access ?? m.access;
@@ -247,7 +250,7 @@ function Edge({ t, m, link, host, geom, onEdit, setRef }: {
       </svg>
       <span className="mach-edge-mid">
         <Transport t={t} m={m} cue={cue} />
-        <button type="button" className="mach-achip" aria-label={t('machineUi.edgeLabel', { from: t('machinesAccess.thisMac'), to: m.name, access: word })} onClick={onEdit}>
+        <button type="button" className="mach-achip" aria-label={t('machineUi.edgeLabel', { from: t('machinesAccess.thisMac'), to: m.name, access: word })} onClick={(e) => onEdit(e.currentTarget)}>
           {!m.updating && <StrokeIcon name={access === 'read-only' ? 'eye' : 'usage'} size={12} />}
           {word}
         </button>
@@ -265,7 +268,7 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
   query?: string;
   open: string | null;
   onOpen: (id: string) => void;
-  onEdit: (m: FleetMachine) => void;
+  onEdit: (m: FleetMachine, from: HTMLElement) => void;
   onQuickLink: () => void;
 }) {
   const home = list.find((m) => m.local)!;
@@ -440,7 +443,7 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
                     link={links.find((l) => l.to === m.alias && l.editable !== false)}
                     host={m.alias ? hosts[m.alias] : undefined}
                     geom={geom}
-                    onEdit={() => onEdit(m)}
+                    onEdit={(from) => onEdit(m, from)}
                     setRef={(el) => { edgeRefs.current[m.id] = el; }}
                   />
                   <Node

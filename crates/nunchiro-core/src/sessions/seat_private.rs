@@ -112,6 +112,12 @@ pub(crate) fn seat_user_homes(
 }
 
 impl Sessions {
+    fn connectors_off(&self) -> bool {
+        self.settings
+            .features
+            .get(crate::home_lock::CONNECTORS_OFF_KEY)
+            .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false))
+    }
     /// The user homes and config folders `seat`'s agent may read; `Err` names one that cannot be checked.
     fn seat_folders(&self, seat: &SeatSources) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
         let names = self
@@ -217,6 +223,7 @@ impl Sessions {
         if seat.in_home
             && seat.effective_grants.is_none()
             && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty()
+            && !(locked && self.connectors_off())
         {
             return Some("an own server marked home-only".into());
         }
@@ -248,6 +255,9 @@ impl Sessions {
             });
         }
         let strict = flags_strict || seat.strict;
+        if locked && self.connectors_off() {
+            return None;
+        }
         if let Some(found) = own().filter(|_| !locked) {
             return Some(found);
         }

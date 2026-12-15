@@ -119,7 +119,21 @@ pub(crate) fn problem_fix(
     if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
         return Err("core is stopping".into());
     }
-    let session = sessions.start_with_parent(&launch, Some(id))?;
+    let prior_placed_by = sessions
+        .entries
+        .get(id)
+        .and_then(|e| e.meta.placed_by.clone());
+    let mut session = sessions.start_with_parent(&launch, Some(id))?;
+    if session.placed_by.is_none()
+        && let Some(pb) = prior_placed_by
+        && let Some(entry) = sessions.entries.get_mut(&session.id)
+    {
+        entry.meta.placed_by = Some(pb.clone());
+        session.placed_by = Some(pb);
+        if let Err(e) = sessions.save() {
+            eprintln!("problem fix: placed_by not saved yet: {e}");
+        }
+    }
     launch.committed = true;
     // The new session runs either way: a failed close of the old row is logged, not returned. V2-6d: the core's own
     // close of a replaced row, so it closes at once (no Undo, and the user's pending close keeps its window).
@@ -421,6 +435,8 @@ impl Sessions {
             return Err("the Home seat lock is missing from this start".into());
         }
         verify_acp_home_isolation(&self.home, name, launch)?;
+        let resolved_mcp =
+            crate::acp::mcp::resolve_for_launch(&self.home, launch.effective_grants.as_ref());
         let acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -430,7 +446,7 @@ impl Sessions {
             launch.readonly_sandbox.as_ref(),
             daily_run.as_ref().map(|(s, p)| (s, p.as_path())),
             &launch.permission,
-            launch.effective_grants.as_ref(),
+            resolved_mcp.wire,
         )?;
         let id = launch.id.clone();
         match prior.first() {
@@ -440,7 +456,7 @@ impl Sessions {
         // In memory only: the agent never sees it (its env is the allowed names); an inside peer's owner token is
         // swapped for it, so the agent CLI run from the agent acts as this session.
         let token = super::spawn::session_token()?;
-        let meta = self.acp_session_meta(launch, name, &prior, &acp);
+        let meta = self.acp_session_meta(launch, name, &prior, &acp, &resolved_mcp.sent_names);
         // Ticket 1130 B-L3 round 3: the rows this run continues stay until `session/load` has succeeded (`refresh`
         // drops them then): the agent loads after this start, and a load that fails must leave the conversation, with
         // its id, in History.
@@ -563,6 +579,7 @@ impl Sessions {
         name: &str,
         prior: &[String],
         acp: &crate::acp::Acp,
+        sent_mcp_servers: &[String],
     ) -> Session {
         let start = &launch.start;
         Session {
@@ -609,8 +626,15 @@ impl Sessions {
             account_tab: false,
             home_lock: launch.home_lock,
             reach: None,
-            effective_grants: launch.effective_grants.clone(),
-            placed_by: None,
+            effective_grants: launch.effective_grants.as_ref().map(|g| {
+                crate::api::EffectiveGrants {
+                    mcp_servers: sent_mcp_servers.to_vec(),
+                    ..g.clone()
+                }
+            }),
+            placed_by: prior
+                .iter()
+                .find_map(|id| self.entries[id].meta.placed_by.clone()),
             browser_epoch: None,
             no_mcp: launch.no_mcp,
             strict_mcp: false,

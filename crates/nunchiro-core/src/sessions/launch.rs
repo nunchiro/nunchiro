@@ -611,6 +611,11 @@ impl Launch {
     pub(super) fn resolve_launch_grants(
         &mut self,
     ) -> Result<(crate::api::EffectiveGrants, Vec<String>), String> {
+        let legacy_off = self
+            .settings
+            .features
+            .get(crate::home_lock::CONNECTORS_OFF_KEY)
+            .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let effective_bot = self.teammate.as_deref().or(self.grants_bot.as_deref());
         let (bot_private, bot_grants, skills) = match effective_bot {
@@ -673,7 +678,7 @@ impl Launch {
             project_servers,
             session_preset_servers: self.session_preset_mcp.clone(),
             skills,
-            legacy_home_connectors_off: false,
+            legacy_home_connectors_off: legacy_off,
             request_no_mcp: self.no_mcp || (side && !self.home_lock),
             acp_variant,
             acp_isolation_proved,
@@ -1284,7 +1289,10 @@ pub(super) fn codex_restart_needs_isolation(
     if no_mcp {
         return Ok(true);
     }
-    let _ = settings;
+    let legacy_off = settings
+        .features
+        .get(crate::home_lock::CONNECTORS_OFF_KEY)
+        .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
     let (bot_private, bot_grants) = match effective_bot {
         Some(bid) => {
             let reach = crate::team::reach::load(home, bid)?;
@@ -1305,7 +1313,7 @@ pub(super) fn codex_restart_needs_isolation(
         project_servers: crate::extensions::own_server_names_for(home, project),
         session_preset_servers: Vec::new(),
         skills: Vec::new(),
-        legacy_home_connectors_off: false,
+        legacy_home_connectors_off: legacy_off,
         request_no_mcp: false,
         acp_variant: String::new(),
         acp_isolation_proved: false,

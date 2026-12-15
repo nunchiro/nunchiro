@@ -191,7 +191,7 @@ pub struct Session {
     /// core at spawn, never taken from a request. Omitted when false (an older row reads as a writer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
-    /// Derived capabilities reach; absent on older rows.
+    /// Derived capabilities reach when `life.reach` is `"on"`; absent when off or on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<crate::caps::Reach>,
     /// Resolved read-only launch grants (`mcp_servers`, `skills`, `native_mcp`, `home_connectors`);

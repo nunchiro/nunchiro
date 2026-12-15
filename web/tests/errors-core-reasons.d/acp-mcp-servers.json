@@ -1,11 +1,5 @@
 {
-  "invalid ACP MCP server name \"{}\"": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed; never returned to window requests",
-  "invalid ACP MCP stdio command": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed; never returned to window requests",
-  "invalid ACP MCP stdio args": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed; never returned to window requests",
-  "invalid ACP MCP stdio env": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed; never returned to window requests",
-  "invalid ACP MCP http url": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed; never returned to window requests",
-  "invalid ACP MCP http headers": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed; never returned to window requests",
-  "too many ACP MCP servers ({} > {})": "internal: encode_servers caps ACP mcpServers inside resolve_for_launch; never returned to window requests",
-  "duplicate ACP MCP server \"{}\"": "internal: encode_servers rejects duplicates inside resolve_for_launch; never returned to window requests",
-  "ACP MCP servers payload exceeds size limit": "internal: encode_servers caps wire payload bytes inside resolve_for_launch; never returned to window requests"
+  "invalid ACP MCP server name \"{}\"": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed with a warning log; never returned to window requests",
+  "invalid ACP MCP stdio command": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed with a warning log; never returned to window requests",
+  "invalid ACP MCP stdio args": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed with a warning log; never returned to window requests"
 }

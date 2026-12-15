@@ -249,8 +249,6 @@ pub(crate) fn attach_placed(reply: Response, placed: PlacedReply) -> Response {
     })
 }
 
-const REMOTE_PLACED_CAP: usize = 256;
-
 /// Persists non-default placement provenance onto the local session entry or remote cache so
 /// subsequent snapshots and the Session Inspector display `Placed by` accurately.
 pub(crate) fn record_placed_by(sessions: &mut Sessions, reply: &mut Reply, placed: &PlacedReply) {
@@ -269,15 +267,25 @@ pub(crate) fn record_placed_by(sessions: &mut Sessions, reply: &mut Reply, place
             }
         }
     } else {
-        if sessions.remote.placed_by.len() >= REMOTE_PLACED_CAP
-            && let Some(first_key) = sessions.remote.placed_by.keys().next().cloned()
-        {
-            sessions.remote.placed_by.remove(&first_key);
-        }
+        let live_ids: BTreeSet<&str> = sessions
+            .remote
+            .cache
+            .values()
+            .flatten()
+            .chain(
+                sessions
+                    .remote
+                    .unseen_starts
+                    .values()
+                    .flat_map(|m| m.values()),
+            )
+            .filter(|row| row.state == crate::api::SessionState::Running)
+            .map(|row| row.id.as_str())
+            .collect();
         sessions
             .remote
             .placed_by
-            .insert(session.id.clone(), placed_by.clone());
+            .insert(session.id.clone(), placed_by.clone(), &live_ids);
         if let Some(alias) = session.machine.as_deref()
             && let Some(rows) = sessions.remote.cache.get_mut(alias)
             && let Some(row) = rows.iter_mut().find(|r| r.id == session.id)

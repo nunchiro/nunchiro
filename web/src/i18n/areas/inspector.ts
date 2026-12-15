@@ -67,6 +67,8 @@ declare module '../index' {
     'inspector.skills': true;
     'inspector.plugins': true;
     'inspector.mcp': true;
+    'inspector.nativeMcpOff': true;
+    'inspector.nativeMcpInherited': true;
     'inspector.nOn': true;
     'inspector.own': true;
     'inspector.restartToApply': true;
@@ -142,6 +144,8 @@ export const en = {
   'inspector.skills': "Skills",
   'inspector.plugins': "Plugins",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "Native MCP: off",
+  'inspector.nativeMcpInherited': "Native MCP: inherited",
   'inspector.nOn': "{n} on",
   'inspector.own': "yours",
   'inspector.restartToApply': "Restart to apply {to} (running {from})",
@@ -215,6 +219,8 @@ export const ko = {
   'inspector.skills': "스킬",
   'inspector.plugins': "플러그인",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "네이티브 MCP: 끔",
+  'inspector.nativeMcpInherited': "네이티브 MCP: 상속됨",
   'inspector.nOn': "{n}개 켜짐",
   'inspector.own': "내 것",
   'inspector.restartToApply': "다시 시작하면 {to} 적용 (지금 {from})",
@@ -288,6 +294,8 @@ export const ja = {
   'inspector.skills': "スキル",
   'inspector.plugins': "プラグイン",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "ネイティブ MCP: オフ",
+  'inspector.nativeMcpInherited': "ネイティブ MCP: 継承",
   'inspector.nOn': "{n} 件オン",
   'inspector.own': "自分用",
   'inspector.restartToApply': "再起動すると {to} を適用（実行中 {from}）",
@@ -361,6 +369,8 @@ export const zhHans = {
   'inspector.skills': "技能",
   'inspector.plugins': "插件",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "原生 MCP：关闭",
+  'inspector.nativeMcpInherited': "原生 MCP：继承",
   'inspector.nOn': "{n} 个开启",
   'inspector.own': "你的",
   'inspector.restartToApply': "重启以应用 {to}（当前 {from}）",
@@ -434,6 +444,8 @@ export const zhHant = {
   'inspector.skills': "技能",
   'inspector.plugins': "外掛",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "原生 MCP：關閉",
+  'inspector.nativeMcpInherited': "原生 MCP：繼承",
   'inspector.nOn': "{n} 個開啟",
   'inspector.own': "你的",
   'inspector.restartToApply': "重新啟動以套用 {to}（目前 {from}）",
@@ -507,6 +519,8 @@ export const es = {
   'inspector.skills': "Habilidades",
   'inspector.plugins': "Plugins",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "MCP nativo: desactivado",
+  'inspector.nativeMcpInherited': "MCP nativo: heredado",
   'inspector.nOn': "{n} activos",
   'inspector.own': "tuyo",
   'inspector.restartToApply': "Reinicia para aplicar {to} (ahora {from})",
@@ -580,6 +594,8 @@ export const fr = {
   'inspector.skills': "Compétences",
   'inspector.plugins': "Plugins",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "MCP natif : désactivé",
+  'inspector.nativeMcpInherited': "MCP natif : hérité",
   'inspector.nOn': "{n} actifs",
   'inspector.own': "à vous",
   'inspector.restartToApply': "Redémarrez pour appliquer {to} (actuel {from})",
@@ -653,6 +669,8 @@ export const pt = {
   'inspector.skills': "Habilidades",
   'inspector.plugins': "Plugins",
   'inspector.mcp': "MCP",
+  'inspector.nativeMcpOff': "MCP nativo: desativado",
+  'inspector.nativeMcpInherited': "MCP nativo: herdado",
   'inspector.nOn': "{n} ativos",
   'inspector.own': "seu",
   'inspector.restartToApply': "Reinicie para aplicar {to} (agora {from})",

@@ -5,8 +5,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Retired `settings.json` `features` key (`life.reach`). Reach enforcement is always active;
-/// existing files containing this key still load cleanly, and `null` clears it on save.
+/// Window-only `settings.json` `features` flag controlling Reach derivation and enforcement. Off by default: only an
+/// explicit `"on"` turns it on. When on, a seat that can load a private-looking or unknown connector or server gets no
+/// open web.
 pub const REACH_KEY: &str = "life.reach";
 
 const BUILT_IN_PROFILE: &str = "default";
@@ -156,18 +157,17 @@ pub fn meet_parent_reach(reaches: impl IntoIterator<Item = Reach>) -> Option<Rea
     Some(acc)
 }
 
-/// Reach enforcement is always active; legacy `life.reach` values in `settings.json` are ignored.
-pub fn reach_enabled(_features: &BTreeMap<String, Value>) -> bool {
-    true
+/// Off by default: only an explicit `"on"` turns reach on (absent, `null`, `"off"` or a damaged value is off).
+pub fn reach_enabled(features: &BTreeMap<String, Value>) -> bool {
+    features.get(REACH_KEY).and_then(Value::as_str) == Some("on")
 }
 
-/// Settings save check for retired `life.reach`: `null` clears the legacy key; non-null writes are refused.
+/// Settings save check for `life.reach`: `null` (default `"off"`), `"off"`, or `"on"`. Refused fail-closed otherwise.
 pub(crate) fn check_reach_flag(value: &Value) -> Result<(), String> {
     match value {
         Value::Null => Ok(()),
-        _ => Err(format!(
-            "{REACH_KEY}: retired; reach enforcement is always on"
-        )),
+        Value::String(s) if matches!(s.as_str(), "off" | "on") => Ok(()),
+        _ => Err(format!("{REACH_KEY}: expected \"off\" or \"on\"")),
     }
 }
 

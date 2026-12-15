@@ -51,7 +51,19 @@ export function Schedules({ core, session, t }: { core: CoreClient; session: Ses
 const ENABLED = 'extensions.enabled';
 const DEFAULT_ON = ['nunchiro'];
 
-function Acc({ id, title, count, rows }: { id: string; title: string; count: string; rows: { key: string; name: string; tag: string }[] }) {
+function Acc({
+  id,
+  title,
+  count,
+  rows,
+  note,
+}: {
+  id: string;
+  title: string;
+  count: string;
+  rows: { key: string; name: string; tag: string }[];
+  note?: { state: string; text: string };
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div className="insp-tool" data-tool={id}>
@@ -62,14 +74,23 @@ function Acc({ id, title, count, rows }: { id: string; title: string; count: str
         <Icon name="chevron-down" size={12} />
       </button>
       {open && (
-        <ul className="insp-list insp-sublist">
-          {rows.map((r) => (
-            <li className="insp-row" key={r.key}>
-              <span className="insp-mono insp-cut insp-grow">{r.name}</span>
-              <span className="insp-tag">{r.tag}</span>
-            </li>
-          ))}
-        </ul>
+        <>
+          {note && (
+            <p className="insp-note insp-sublist" data-native-mcp={note.state}>
+              {note.text}
+            </p>
+          )}
+          {rows.length > 0 && (
+            <ul className="insp-list insp-sublist">
+              {rows.map((r) => (
+                <li className="insp-row" key={r.key}>
+                  <span className="insp-mono insp-cut insp-grow">{r.name}</span>
+                  <span className="insp-tag">{r.tag}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );
@@ -111,11 +132,23 @@ export function ToolsSection({ core, session, t }: { core: CoreClient; session: 
           })
           .map((m, i) => ({ key: `${m.agent}:${m.name}:${i}`, name: m.name, tag: t('inspector.own') }));
   const mcpRows = [...nativeMcp.map((m, i) => ({ key: `${m.agent}:${m.name}:${i}`, name: m.name, tag: m.agent })), ...ownRows];
+  const nativeNote = grants
+    ? {
+        state: grants.native_mcp,
+        text: grants.native_mcp === 'off' ? t('inspector.nativeMcpOff') : t('inspector.nativeMcpInherited'),
+      }
+    : undefined;
+  const acpInheritsNative = session.kind === 'acp' && grants?.native_mcp === 'inherit';
+  const mcpCount = acpInheritsNative
+    ? mcpRows.length > 0
+      ? `${t('inspector.nOn', { n: mcpRows.length })} · ${t('inspector.nativeMcpInherited')}`
+      : t('inspector.nativeMcpInherited')
+    : t('inspector.nOn', { n: mcpRows.length });
   return (
     <Section id="tools" title={t('inspector.tools')} open={open} onToggle={setOpen}>
       <Acc id="skills" title={t('inspector.skills')} count={t('inspector.nOn', { n: skills.length })} rows={skills.map((i) => ({ key: i.id, name: i.name, tag: tag(i) }))} />
       {plugins.length > 0 && <Acc id="plugins" title={t('inspector.plugins')} count={t('inspector.nOn', { n: plugins.length })} rows={plugins.map((i) => ({ key: i.id, name: i.name, tag: tag(i) }))} />}
-      <Acc id="mcp" title={t('inspector.mcp')} count={t('inspector.nOn', { n: mcpRows.length })} rows={mcpRows} />
+      <Acc id="mcp" title={t('inspector.mcp')} count={mcpCount} rows={mcpRows} note={nativeNote} />
     </Section>
   );
 }

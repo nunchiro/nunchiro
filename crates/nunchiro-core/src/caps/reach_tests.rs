@@ -352,15 +352,15 @@ fn project_seat_has_no_private_reach() {
     );
 }
 
-/// Backward compatibility: seats without `reach` deserialize to `Reach::default()`, while Reach
-/// enforcement is always active regardless of legacy `life.reach` values.
+/// Backward compatibility: with `life.reach` off (explicit rollback), seats without `reach` read as `Reach::default()` and
+/// behave identically to today (browser verbs are not blocked by Reach).
 #[test]
 fn old_seat_without_reach_reads_as_today() {
     let empty_features = BTreeMap::new();
-    assert!(reach_enabled(&empty_features));
+    assert!(!reach_enabled(&empty_features));
     let off_features: BTreeMap<String, serde_json::Value> =
         [(REACH_KEY.to_string(), json!("off"))].into();
-    assert!(reach_enabled(&off_features));
+    assert!(!reach_enabled(&off_features));
 
     let legacy_seat_json = r#"{
         "session": "s-legacy",
@@ -373,8 +373,8 @@ fn old_seat_without_reach_reads_as_today() {
     let caps = of_seat(&seat, &auto_place());
     assert_eq!(caps.reach, Reach::default());
 
+    // When life.reach == "off", browser::check_reach does not block even when reach.web == None.
     assert!(crate::browser::check_reach(false, caps.reach).is_ok());
-    assert!(crate::browser::check_reach(true, caps.reach).is_err());
 }
 
 /// Legal default: a private seat with no Named binding derives `web = WebReach::None` (start is not bricked), and
@@ -491,12 +491,32 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
         resume: None,
     };
 
+    // Explicit rollback ("off"): start path derives None and browser::serve does not refuse with reach_denied.
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([(REACH_KEY.to_string(), json!("off"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
     let mut launch = core.launch(mk_start(&proj));
     launch.cwd = proj.clone();
+    assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
     let req = nunchiro_wire::BrowserReq::Browser {
         verb: crate::browser::Verb::Tabs {},
         note: None,
     };
+    let off_err = crate::browser::serve(&home, false, &req, || Ok("s-private".into())).unwrap_err();
+    assert!(!off_err.starts_with("reach_denied:"), "{off_err}");
+
+    // Turn life.reach on.
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([(REACH_KEY.to_string(), json!("on"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
 
     // Project seat with no_mcp derives private=false, web=Sealed, hands=false.
     let mut no_mcp_launch = core.launch(mk_start(&proj));
@@ -602,30 +622,23 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     );
 }
 
-/// `life.reach` is retired: Reach is always enabled, non-null writes are refused, `null` clears
-/// legacy keys cleanly, and existing `settings.json` files on disk with legacy values still load.
+/// `life.reach` is a window-only feature flag (`"off"` | `"on"`, default `"on"`): invalid values, session writes,
+/// and remote writes are all refused fail-closed.
 #[test]
 fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
     let home = scratch("flag");
-    fs::write(
-        home.join("settings.json"),
-        r#"{"features":{"life.reach":"off","home.connectors_off":true}}"#,
-    )
-    .unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     let patch = |v| LifetimePatch {
         features: Some([(REACH_KEY.to_string(), v)].into()),
         ..Default::default()
     };
 
-    // Always on even when legacy settings.json had "off".
-    assert!(core.reach_enabled());
+    // Default is off.
+    assert!(!core.reach_enabled());
 
-    // Any non-null value (including legacy "on"/"off" and malformed values) is refused.
+    // Invalid values (empty, wrong case, booleans, numbers, objects, arrays, non-ASCII UTF-8, oversized) are rejected.
     let oversized = "x".repeat(5000);
     for bad in [
-        json!("on"),
-        json!("off"),
         json!(""),
         json!("ON"),
         json!("OFF"),
@@ -645,48 +658,60 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
             .handle(Request::QuitSettings {
                 patch: patch(bad.clone()),
             })
-            .expect_err(&format!(
-                "non-null life.reach value {bad:?} must be refused"
-            ));
+            .expect_err(&format!("invalid life.reach value {bad:?} must be refused"));
         assert!(
             err.contains(REACH_KEY) || err.contains("bytes"),
             "{bad:?}: {err}"
         );
     }
-    assert!(core.reach_enabled());
+    assert!(
+        !core.reach_enabled(),
+        "failed saves must keep the flag as it was"
+    );
 
-    // Null clears the retired key cleanly without disabling Reach.
+    // Owner save turns it on and off and clears with null.
+    core.handle(Request::QuitSettings {
+        patch: patch(json!("on")),
+    })
+    .unwrap();
+    assert!(core.reach_enabled());
+    core.handle(Request::QuitSettings {
+        patch: patch(json!("off")),
+    })
+    .unwrap();
+    assert!(!core.reach_enabled());
+    core.handle(Request::QuitSettings {
+        patch: patch(json!("on")),
+    })
+    .unwrap();
     core.handle(Request::QuitSettings {
         patch: patch(serde_json::Value::Null),
     })
     .unwrap();
-    assert!(core.reach_enabled());
+    assert!(
+        !core.reach_enabled(),
+        "null clears back to the default, off"
+    );
 
     // Session caller cannot write `life.reach`.
     let session = crate::grants::Caller {
         id: "s-agent".into(),
         project: home.clone(),
     };
-    let save_null = Request::QuitSettings {
-        patch: patch(serde_json::Value::Null),
+    let save_on = Request::QuitSettings {
+        patch: patch(json!("on")),
     };
     assert_eq!(
-        core.check_agent(&session, &save_null),
+        core.check_agent(&session, &save_on),
         Err("operation not granted".into())
     );
     // Remote machine settings cannot write `life.reach`.
     assert!(crate::machines::settings::check_quit_patch(&patch(json!("on"))).is_err());
 
-    // Legacy values on disk never turn Reach off.
-    for legacy in [
-        json!("off"),
-        json!(true),
-        json!(1),
-        json!("invalid"),
-        json!({}),
-    ] {
-        let features = [(REACH_KEY.to_string(), legacy)].into();
-        assert!(reach_enabled(&features));
+    // Only an explicit "on" turns reach on; a damaged value reads as the default, off.
+    for damaged in [json!(true), json!(1), json!("invalid"), json!({})] {
+        let features = [(REACH_KEY.to_string(), damaged)].into();
+        assert!(!reach_enabled(&features));
     }
 }
 

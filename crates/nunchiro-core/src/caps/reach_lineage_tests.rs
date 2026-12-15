@@ -1,6 +1,6 @@
 //! Lineage, browser gate, profile-binding, and widening security tests for `Reach` clamping.
 use super::*;
-use crate::api::{AgentKind, PermissionChoice, StartSession};
+use crate::api::{AgentKind, LifetimePatch, PermissionChoice, Request, StartSession};
 use crate::ledger::{Place, Seat};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -20,7 +20,15 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn enable_reach(_core: &mut crate::sessions::Sessions) {}
+fn enable_reach(core: &mut crate::sessions::Sessions) {
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([(REACH_KEY.to_string(), json!("on"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+}
 
 fn mk_start(dir: &std::path::Path, kind: AgentKind) -> StartSession {
     StartSession {

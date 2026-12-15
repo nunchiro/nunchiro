@@ -148,12 +148,18 @@ impl Sessions {
                 grants,
             );
         }
+        let connectors_off = no_mcp
+            || self
+                .settings
+                .features
+                .get(crate::home_lock::CONNECTORS_OFF_KEY)
+                .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
         extension_flags_for(
             &self.home,
             &self.settings,
             AgentKind::Codex,
             locked,
-            no_mcp,
+            connectors_off,
             project,
             cwd,
             config_dir,
@@ -720,7 +726,7 @@ impl Sessions {
             home_lock: is_home_locked, // ticket 1002
             reach: None,
             effective_grants: effective_grants.cloned(),
-            placed_by: None,
+            placed_by: prior_placed_by(&self.entries, &prior_ids),
             browser_epoch: None,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             start_receipt: None,
@@ -1655,6 +1661,15 @@ fn prior_parent(entries: &BTreeMap<String, Entry>, prior_ids: &[String]) -> Opti
     prior_ids
         .iter()
         .find_map(|id| entries[id].meta.parent.clone())
+}
+
+pub(super) fn prior_placed_by(
+    entries: &BTreeMap<String, Entry>,
+    prior_ids: &[String],
+) -> Option<crate::api::PlacedBy> {
+    prior_ids
+        .iter()
+        .find_map(|id| entries[id].meta.placed_by.clone())
 }
 
 fn prior_grants_bot(

@@ -51,6 +51,7 @@ pub(crate) mod machine_links;
 mod machines;
 pub(crate) mod memory;
 pub(crate) mod model_mode;
+pub(crate) mod next_switch;
 mod observe;
 mod outbox;
 mod pages;
@@ -163,9 +164,8 @@ struct Entry {
     stale: Option<Stale>,
     observer: waiting::Observer,
     delivery: EntryDelivery,
-    // v1a-10: a Claude model switch in flight, advanced by `tick` from what the screen shows; the launch's
-    // extra args, which a Codex restart passes again. `None` when not known: a session restored from disk or
-    // started as a resume (the conversation's first launch args are gone).
+    // v1a-10: Claude model switch in flight, advanced by `tick` from the screen;
+    // launch extra args (`None` on restored or resumed sessions).
     switch: Option<Switch>,
     args: Option<Vec<String>>,
     read_only: bool, // ORCH-2 K3: preserved when `--env` or `resume` clears `args`

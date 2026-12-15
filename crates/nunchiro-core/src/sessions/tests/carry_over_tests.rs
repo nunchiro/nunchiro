@@ -1,0 +1,415 @@
+//! Red-first and regression tests for `carry_over` on Codex and Claude-`fast` restarts (UX-MID-01 §5.4).
+use super::*;
+use crate::sessions::wake::Reached;
+use std::os::unix::fs::PermissionsExt;
+
+fn approve_bin(home: &Path, kind: AgentKind, bin: &Path) {
+    let check = crate::approval::command_check(
+        home,
+        kind,
+        bin.display().to_string(),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    crate::approval::command_grant(home, kind, check.hash.as_deref().unwrap()).unwrap();
+}
+
+fn setup_fake_agent(home: &Path, kind: AgentKind) -> PathBuf {
+    let name = if kind == AgentKind::Codex {
+        "codex"
+    } else {
+        "claude"
+    };
+    let bin = home.join("bin").join(name);
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    let script = if kind == AgentKind::Codex {
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '\\342\\200\\272 \\n'\nwhile :; do sleep 1; done\n",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/codex-app-server"
+            )
+        )
+    } else {
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'claude 2.1.326'; exit 0; fi\nprintf '\\342\\235\\257 \\n'\nwhile :; do sleep 1; done\n".into()
+    };
+    fs::write(&bin, script).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    approve_bin(home, kind, &bin);
+    bin
+}
+
+fn start_fake_session(
+    core: &mut Sessions,
+    project: &Path,
+    kind: AgentKind,
+    label: &str,
+    model: Option<&str>,
+    parent: Option<&str>,
+) -> String {
+    let launch = core.launch(StartSession {
+        kind,
+        project: project.to_path_buf(),
+        worktree: false,
+        label: label.into(),
+        args: vec![],
+        model: model.map(String::from),
+        effort: None,
+        resume: None,
+        account: None,
+    });
+    let launch = launch.prepare().unwrap();
+    let session = core.start_with_parent(&launch, None).unwrap();
+    let id = session.id;
+    let entry = core.entries.get_mut(&id).unwrap();
+    entry.meta.agent_session_id = Some(format!("conv-{id}"));
+    entry.args = Some(vec![]);
+    if kind == AgentKind::Claude {
+        entry.launch = Some(vec![]);
+    }
+    if let Some(p) = parent {
+        entry.meta.parent = Some(p.to_string());
+        core.grants.parents.insert(id.clone(), p.to_string());
+    }
+    // Draw an idle composer on the screen so switch_checks sees an empty input box.
+    let prompt = if kind == AgentKind::Codex {
+        "› \n"
+    } else {
+        "❯ \n"
+    };
+    entry.observer.screen.feed(prompt.as_bytes());
+    entry.observer.behind = false;
+    id
+}
+
+fn switch_codex(registry: &std::sync::Mutex<Sessions>, id: &str, model: &str) -> Response {
+    crate::sessions::switch_model(
+        registry,
+        Request::Session(SessionReq::SwitchModel {
+            id: id.into(),
+            model: Some(model.into()),
+            effort: None,
+            fast: None,
+            ultracode: None,
+        }),
+    )
+}
+
+#[test]
+fn restart_carries_queue_in_order_with_same_ids() {
+    let home = scratch("carry-queue");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_agent(&home, AgentKind::Codex);
+    setup_fake_agent(&home, AgentKind::Claude);
+
+    // Part 1: Codex model switch restart carries queued rows, order, ids, senders, and wake_keys.
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (codex_id, row1, row2, child_id) = {
+        let mut s = registry.lock().unwrap();
+        let codex_id = start_fake_session(&mut s, &project, AgentKind::Codex, "cx", Some("gpt-5"), None);
+        let child_id = start_fake_session(&mut s, &project, AgentKind::Codex, "w1", Some("gpt-5"), Some(&codex_id));
+        let r1 = s.begin_send("user", &codex_id, "first user prompt".into(), vec![], true, "queued").unwrap();
+        let r2 = s.begin_send(&child_id, &codex_id, "worker w1 done".into(), vec![], true, "queued").unwrap();
+        s.wake_rows.insert(r2.id.clone());
+        s.entries
+            .get_mut(&codex_id)
+            .unwrap()
+            .delivery
+            .wake_keys
+            .insert(r2.id.clone(), (child_id.clone(), Reached::Done, 1));
+        (codex_id, r1, r2, child_id)
+    };
+    let reply = switch_codex(&registry, &codex_id, "gpt-5.4").unwrap();
+    let Reply::Started { session: new_codex, .. } = reply else {
+        panic!("expected Started reply");
+    };
+    {
+        let mut s = registry.lock().unwrap();
+        let entry = &s.entries[&new_codex.id];
+        let ids: Vec<(&str, &str, &str)> = entry
+            .meta
+            .send_queue
+            .iter()
+            .map(|r| (r.id.as_str(), r.sender.as_str(), r.content.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                (row1.id.as_str(), "user", "first user prompt"),
+                (row2.id.as_str(), child_id.as_str(), "worker w1 done"),
+            ]
+        );
+        assert_eq!(
+            entry.delivery.wake_keys.get(&row2.id),
+            Some(&(child_id.clone(), Reached::Done, 1))
+        );
+
+        // Part 2: Claude `fast` restart carries queued rows too, and refuses when a row is `attempting`.
+        let claude_id = start_fake_session(&mut s, &project, AgentKind::Claude, "cl", Some("opus"), None);
+        s.queue.acp_turn(&claude_id, true).unwrap();
+        s.queue.acp_turn(&claude_id, false).unwrap(); // completion_seq == 1
+        let c1 = s.begin_send("user", &claude_id, "claude q1".into(), vec![], true, "attempting").unwrap();
+        let err = s
+            .handle(Request::Session(SessionReq::SwitchModel {
+                id: claude_id.clone(),
+                model: None,
+                effort: None,
+                fast: Some(true),
+                ultracode: None,
+            }))
+            .unwrap_err();
+        assert!(err.contains("submitting") || err.contains("submitted") || err.contains("in flight"), "{err}");
+        // Retire attempting row, add two queued rows, then fast restart succeeds and carries them.
+        s.finish_send(&claude_id, &c1.id, "delivered").unwrap();
+        let cq1 = s.begin_send("user", &claude_id, "claude row 1".into(), vec![], true, "queued").unwrap();
+        let cq2 = s.begin_send("user", &claude_id, "claude row 2".into(), vec![], true, "queued").unwrap();
+        let fast_reply = s
+            .handle(Request::Session(SessionReq::SwitchModel {
+                id: claude_id.clone(),
+                model: None,
+                effort: None,
+                fast: Some(true),
+                ultracode: None,
+            }))
+            .unwrap();
+        let Reply::Started { session: new_claude, .. } = fast_reply else {
+            panic!("expected Started reply for Claude fast");
+        };
+        let c_ids: Vec<&str> = s.entries[&new_claude.id]
+            .meta
+            .send_queue
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(c_ids, vec![cq1.id.as_str(), cq2.id.as_str()]);
+
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn restarted_worker_still_wakes_its_lead_once() {
+    let home = scratch("carry-worker-wakes");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_agent(&home, AgentKind::Codex);
+
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (lead_id, worker_id) = {
+        let mut s = registry.lock().unwrap();
+        let lead_id = start_fake_session(&mut s, &project, AgentKind::Codex, "lead", Some("gpt-5"), None);
+        let worker_id = start_fake_session(&mut s, &project, AgentKind::Codex, "w1", Some("gpt-5"), Some(&lead_id));
+        // Keep lead busy so wakes sit visibly in its send_queue.
+        s.queue.acp_turn(&lead_id, true).unwrap();
+        // Worker finishes turn 1 and wakes lead once.
+        s.queue.acp_turn(&worker_id, true).unwrap();
+        s.queue.acp_turn(&worker_id, false).unwrap();
+        s.wake_parents();
+        assert_eq!(s.entries[&lead_id].meta.send_queue.len(), 1);
+        // Simulate lead delivering turn 1's wake.
+        let wake_id = s.entries[&lead_id].meta.send_queue[0].id.clone();
+        s.finish_send(&lead_id, &wake_id, "delivered").unwrap();
+        (lead_id, worker_id)
+    };
+
+    // Restart worker on a new model.
+    let Reply::Started { session: new_worker, .. } =
+        switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
+    else {
+        panic!("expected Started");
+    };
+    {
+        let mut s = registry.lock().unwrap();
+        // Defect 2: grants.parents[new] == lead, old removed.
+        assert_eq!(s.grants.parents.get(&new_worker.id), Some(&lead_id));
+        assert!(!s.grants.parents.contains_key(&worker_id));
+        // Defect 4: already-told turn 1 (carried completion_seq) must NOT wake lead a second time.
+        s.wake_parents();
+        assert!(
+            s.entries[&lead_id].meta.send_queue.is_empty(),
+            "turn 1 was told twice after worker restart"
+        );
+        // Next turn (turn 2) DOES wake lead once.
+        s.queue.acp_turn(&new_worker.id, true).unwrap();
+        s.queue.acp_turn(&new_worker.id, false).unwrap();
+        s.wake_parents();
+        assert_eq!(s.entries[&lead_id].meta.send_queue.len(), 1);
+        assert_eq!(s.entries[&lead_id].meta.send_queue[0].sender, new_worker.id);
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn restarted_lead_is_woken_by_old_children_and_may_prompt_them() {
+    let home = scratch("carry-lead-children");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_agent(&home, AgentKind::Codex);
+
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (lead_id, live_child, ended_child) = {
+        let mut s = registry.lock().unwrap();
+        let lead_id = start_fake_session(&mut s, &project, AgentKind::Codex, "lead", Some("gpt-5"), None);
+        let live_child = start_fake_session(&mut s, &project, AgentKind::Codex, "live", Some("gpt-5"), Some(&lead_id));
+        let ended_child = start_fake_session(&mut s, &project, AgentKind::Codex, "ended", Some("gpt-5"), Some(&lead_id));
+        // Mark ended_child as Exited BEFORE wake_parents tells it.
+        if let Some(pty) = s.entries.get_mut(&ended_child).unwrap().pty.as_mut() {
+            let _ = pty.stop();
+        }
+        s.entries.get_mut(&ended_child).unwrap().pty = None;
+        s.entries.get_mut(&ended_child).unwrap().meta.state = SessionState::Exited;
+        (lead_id, live_child, ended_child)
+    };
+
+    let Reply::Started { session: new_lead, .. } =
+        switch_codex(&registry, &lead_id, "gpt-5.4").unwrap()
+    else {
+        panic!("expected Started");
+    };
+    {
+        let mut s = registry.lock().unwrap();
+        assert_eq!(s.grants.parents.get(&live_child), Some(&new_lead.id));
+        assert_eq!(s.entries[&live_child].meta.parent.as_deref(), Some(new_lead.id.as_str()));
+        assert_eq!(s.grants.parents.get(&ended_child), Some(&new_lead.id));
+        assert_eq!(s.entries[&ended_child].meta.parent.as_deref(), Some(new_lead.id.as_str()));
+        // Parent right (even under remote ownership rule) holds for the restarted lead.
+        let caller = crate::grants::Caller {
+            id: new_lead.id.clone(),
+            project: project.clone(),
+        };
+        assert!(s.grants.owns_as(true, &caller, &s.entries[&live_child].meta));
+        // Make new_lead busy so wakes queue visibly, then finish live_child and wake_parents.
+        s.queue.acp_turn(&new_lead.id, true).unwrap();
+        s.queue.acp_turn(&live_child, true).unwrap();
+        s.queue.acp_turn(&live_child, false).unwrap();
+        s.wake_parents();
+        let senders: std::collections::BTreeSet<String> = s.entries[&new_lead.id]
+            .meta
+            .send_queue
+            .iter()
+            .map(|r| r.sender.clone())
+            .collect();
+        assert!(senders.contains(&live_child), "live child did not wake restarted lead: {senders:?}");
+        assert!(senders.contains(&ended_child), "ended child did not wake restarted lead: {senders:?}");
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn worker_restart_keeps_its_queued_wake_on_the_lead() {
+    let home = scratch("carry-queued-wake");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_agent(&home, AgentKind::Codex);
+
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (lead_id, worker_id, wake_send_id) = {
+        let mut s = registry.lock().unwrap();
+        let lead_id = start_fake_session(&mut s, &project, AgentKind::Codex, "lead", Some("gpt-5"), None);
+        let worker_id = start_fake_session(&mut s, &project, AgentKind::Codex, "w1", Some("gpt-5"), Some(&lead_id));
+        s.queue.acp_turn(&lead_id, true).unwrap();
+        s.queue.acp_turn(&worker_id, true).unwrap();
+        s.queue.acp_turn(&worker_id, false).unwrap();
+        s.wake_parents();
+        assert_eq!(s.entries[&lead_id].meta.send_queue.len(), 1);
+        let wake_send_id = s.entries[&lead_id].meta.send_queue[0].id.clone();
+        (lead_id, worker_id, wake_send_id)
+    };
+
+    let Reply::Started { session: new_worker, .. } =
+        switch_codex(&registry, &worker_id, "gpt-5.4").unwrap()
+    else {
+        panic!("expected Started");
+    };
+    {
+        let mut s = registry.lock().unwrap();
+        // Defect 5: wake_parents() must NOT cancel the queued wake row on lead via wake_gone.
+        s.wake_parents();
+        assert_eq!(
+            s.entries[&lead_id].meta.send_queue.len(),
+            1,
+            "queued wake on lead was wrongly canceled after worker restart"
+        );
+        let row = &s.entries[&lead_id].meta.send_queue[0];
+        assert_eq!(row.id, wake_send_id);
+        assert_eq!(row.sender, new_worker.id);
+        assert_eq!(
+            s.entries[&lead_id].delivery.wake_keys.get(&wake_send_id).map(|(c, _, _)| c.as_str()),
+            Some(new_worker.id.as_str())
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn failed_restart_returns_queued_words() {
+    let home = scratch("carry-failed-restart");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let bin = setup_fake_agent(&home, AgentKind::Codex);
+
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (codex_id, row_id) = {
+        let mut s = registry.lock().unwrap();
+        let codex_id = start_fake_session(&mut s, &project, AgentKind::Codex, "cx", Some("gpt-5"), None);
+        let row = s
+            .begin_send("user", &codex_id, "keep these words".into(), vec![], true, "queued")
+            .unwrap();
+        (codex_id, row.id)
+    };
+
+    // Remove bin when the old Codex process receives TERM during stop, so the restart fails after stopping old.
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\ntrap 'rm -f \"{}\"; exit 0' TERM INT HUP\nprintf '\\342\\200\\272 \\n'\nwhile :; do sleep 0.05; done\n",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/codex-app-server"
+        ),
+        bin.display(),
+    );
+    fs::write(&bin, script).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    approve_bin(&home, AgentKind::Codex, &bin);
+
+    let (codex_id2, row_id2) = {
+        let mut s = registry.lock().unwrap();
+        let _ = s.close(&codex_id, true, false);
+        let id = start_fake_session(&mut s, &project, AgentKind::Codex, "cx2", Some("gpt-5"), None);
+        let row = s
+            .begin_send("user", &id, "keep these words".into(), vec![], true, "queued")
+            .unwrap();
+        (id, row.id)
+    };
+    let _ = row_id;
+    let err = switch_codex(&registry, &codex_id2, "gpt-5.4").unwrap_err();
+    assert!(err.contains("stopped and did not restart"), "{err}");
+    {
+        let mut s = registry.lock().unwrap();
+        let entry = &s.entries[&codex_id2];
+        assert_eq!(entry.meta.state, SessionState::Exited);
+        assert!(entry.meta.send_queue.is_empty(), "queued rows should be canceled");
+        assert!(
+            entry.meta.send_log.iter().any(|r| r.id == row_id2 && r.status == "canceled"),
+            "expected row {row_id2} canceled in send_log: {:?}",
+            entry.meta.send_log
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}

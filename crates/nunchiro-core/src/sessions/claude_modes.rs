@@ -509,8 +509,15 @@ impl Sessions {
             return Err("a model switch is already running for this session".into());
         }
         self.current(id)?; // v1a-19 r3
-        // v1a-15: the pending Enter would land in the picker.
-        if self.entry(id)?.delivery.pending_enter.is_some() {
+        // v1a-15: the pending Enter or an attempting send would land in the picker or be dropped on restart.
+        if self.entry(id)?.delivery.pending_enter.is_some()
+            || self
+                .entry(id)?
+                .meta
+                .send_queue
+                .iter()
+                .any(|s| s.status == "attempting")
+        {
             return Err("a prompt is being submitted; switch when it is idle".into());
         }
         let meta = self.entry(id)?.meta.clone();
@@ -940,6 +947,11 @@ impl Sessions {
         modes: Option<Modes>,
     ) -> Response {
         let entry = self.entry(id)?;
+        if entry.delivery.pending_enter.is_some()
+            || entry.meta.send_queue.iter().any(|s| s.status == "attempting")
+        {
+            return Err("a prompt is being submitted; switch when it is idle".into());
+        }
         if let Some(pty) = entry.pty.as_mut() {
             let pid = pty.pid();
             let started = pty.agent_started();
@@ -951,16 +963,30 @@ impl Sessions {
         let version_probe = entry.version_probe.take(); // V1A-89: the restart's row gets the version
         self.queue.close(id, false)?;
         self.save()?;
+        let carried = next_switch::take(self, id);
         launch.version_probe.set(version_probe);
         self.start_modes = modes;
         // The old agent has stopped: a confined seat's own Codex home is made clean again, since the seat could
         // plant files there after the switch's first refresh.
-        let result =
+        let mut result =
             refresh_seat_home(&launch).and_then(|()| self.start_with_parent(&launch, Some(id)));
         self.start_modes = None;
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
-        if let Ok(session) = &result {
-            self.entry(&session.id)?.args = Some(launch.start.args.clone()); // known: this restart chose them
+        match &mut result {
+            Ok(session) => {
+                self.entry(&session.id)?.args = Some(launch.start.args.clone()); // known: this restart chose them
+                next_switch::carry_over(self, id, &session.id, carried);
+                if let Err(e) = self.save() {
+                    eprintln!("session {}: carry_over save failed: {e}", session.id);
+                }
+                *session = self.snapshot_session(&self.entries[&session.id].meta);
+            }
+            Err(_) => {
+                next_switch::restore_canceled(self, id, carried);
+                if let Err(e) = self.save() {
+                    eprintln!("session {id}: cancel_queue save failed: {e}");
+                }
+            }
         }
         let result_text = match &result {
             Ok(s) => format!("restarted as {}", s.id),

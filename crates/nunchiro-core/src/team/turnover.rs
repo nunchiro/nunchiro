@@ -24,8 +24,7 @@ pub(crate) fn rules_with_budget(ledger: &crate::ledger::Ledger, p: &Path) -> Str
     }
 }
 
-/// Suggested choices of `Place.context_handover` (percent of the coordinator's context; 0 off), its allowed range, and its default.
-pub const CONTEXT_HANDOVERS: [u32; 4] = [70, 80, 90, 0];
+/// Allowed range and default of `Place.context_handover` (percent of the coordinator's context; 0 off).
 pub const CONTEXT_MIN: u32 = 50;
 pub const CONTEXT_MAX: u32 = 95;
 pub const CONTEXT_DEFAULT: u32 = 80;

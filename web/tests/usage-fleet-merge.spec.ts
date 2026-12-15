@@ -1157,3 +1157,49 @@ test('dedupeFleetLimits edge rules: S1 disjoint windows, S2 agy no-reset, S3 ren
   expect(sameDisplayName.accounts[0]!.machineIds).toEqual(['peer-1', 'peer-2']);
   expect(sameDisplayName.accounts[0]!.machines).toHaveLength(2);
 });
+
+test('dedupeFleetLimits mixed core versions: updated core with limits_at beats older peer lacking limits_at in both input orders', () => {
+  const rowBase = (overrides: Partial<AccountUsage>): AccountUsage => ({
+    agent: 'codex',
+    id: 'own',
+    today: 1000,
+    week: 5000,
+    partial: false,
+    last_24h: { tokens: 1000, cost_micro: 100, unpriced: 0 },
+    last_7d: { tokens: 5000, cost_micro: 500, unpriced: 0 },
+    ...overrides,
+  });
+
+  const nowSec = 1_700_000_600;
+  const reset7d = nowSec + 4 * 86_400;
+
+  const updatedLocal = {
+    machineId: 'this-mac',
+    machineName: 'This Mac',
+    local: true,
+    freshness: 'live' as const,
+    cachedAt: (nowSec - 60) * 1000,
+    rows: [rowBase({ agent: 'codex', id: 'own', limits_at: nowSec - 60, weekly: { left_pct: 5, resets_at: reset7d } })],
+    agyLimits: null,
+  };
+  const olderPeer = {
+    machineId: 'macbook',
+    machineName: 'macbook',
+    local: false,
+    freshness: 'live' as const,
+    cachedAt: nowSec * 1000,
+    fetchedAt: nowSec * 1000,
+    rows: [rowBase({ agent: 'codex', id: 'own', weekly: { left_pct: 90, resets_at: reset7d + 10 } })],
+    agyLimits: null,
+  };
+
+  // Order 1: updated local first, older peer second
+  const localFirst = dedupeFleetLimits([updatedLocal, olderPeer], nowSec * 1000);
+  expect(localFirst.accounts).toHaveLength(1);
+  expect(localFirst.accounts[0]!.row.weekly?.left_pct).toBe(5);
+
+  // Order 2: older peer first, updated local second
+  const peerFirst = dedupeFleetLimits([olderPeer, updatedLocal], nowSec * 1000);
+  expect(peerFirst.accounts).toHaveLength(1);
+  expect(peerFirst.accounts[0]!.row.weekly?.left_pct).toBe(5);
+});

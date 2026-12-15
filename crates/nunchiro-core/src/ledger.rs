@@ -28,7 +28,7 @@ pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 pub mod review;
 mod staff; // a place's defaults and their serde helpers
-pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
+pub use defaults::SAFETY_LIMIT;
 mod view;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::Ask as TaskAsk; // a policy builds its requests as a lead's CLI call

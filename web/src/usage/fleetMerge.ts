@@ -497,10 +497,9 @@ function isFresherCandidate(cand: FreshnessRank, cur: FreshnessRank): boolean {
   if (cand.observedAt !== null && cur.observedAt !== null && cand.observedAt !== cur.observedAt) {
     return cand.observedAt > cur.observedAt;
   }
-  // Fallback for older cores lacking `limits_at`: within a matching reset window, prefer lower left_pct (more used / safer).
+  // Fallback when either row lacks `limits_at` (older or mixed core versions): within a matching reset window, prefer lower left_pct (more used / safer).
   if (
-    cand.observedAt === null &&
-    cur.observedAt === null &&
+    (cand.observedAt === null || cur.observedAt === null) &&
     cand.hasData &&
     cur.hasData &&
     cand.minLeftPct !== null &&
@@ -627,10 +626,12 @@ function addMachineEntry(
 
 /**
  * Collate and deduplicate account-scoped limits (Claude, Codex, Antigravity) across the fleet.
- * Same-account cards across machines merge when their verified `account_fingerprint` matches,
- * or (when unavailable) when `(agent, normalized displayLabel)` matches and overlapping reset
- * timestamps agree within ±120s — keeping the single freshest snapshot (never summing percentages)
- * while preserving distinct accounts as separate cards.
+ * Incompatible reset timestamps (> ±120s on the same window kind) always stay separate, taking
+ * priority even over matching fingerprints. Otherwise, same-account cards across machines merge
+ * when their verified `account_fingerprint` matches, or (when unavailable) when `(agent,
+ * normalized displayLabel)` matches and overlapping reset timestamps agree within ±120s — keeping
+ * the single freshest snapshot (never summing percentages) while preserving distinct accounts as
+ * separate cards.
  */
 export function dedupeFleetLimits(
   inputs: FleetLimitsInput[],

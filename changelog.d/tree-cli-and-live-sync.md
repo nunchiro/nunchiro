@@ -1,0 +1,1 @@
+- Added `nunchiro tree list|remove|prune` to inspect and clean up sidebar tree projects (including missing folders) through the running core RPC, with live WebSocket `tree` broadcasts so open windows update immediately without reloading.

@@ -1817,6 +1817,15 @@ as `Found` (or `truncated` if the search hit its bound before matching) and are 
 ### `nunchiro projects runs-on <project> default|this|any|<m>`
 Owner-only command that sets where a project's workers run (`default`, `this`, `any`, or a writable linked machine that has a mapped folder for the project).
 
+### `nunchiro tree list [--json]`
+Owner only. Lists the projects currently filed in the sidebar tree (`added`, `groups`, `pins`, `names`) along with each folder's state reported by the running core (`ok`, `missing`, `offline`, `no_access` in `--json`; `[ok]`, `[missing]`, `[offline]`, `[no access]` in plain text).
+
+### `nunchiro tree remove <PATH> [--close-sessions]`
+Owner only. Removes `<PATH>` from the sidebar tree through the running core RPC (unpinning, ungrouping, un-adding, and clearing any custom name). Paths that no longer exist on disk still match their stored string (with trailing slashes and lexical `.`/`..` normalized). Matching the window's Remove dialog, refuses when the project has listed git worktrees, sessions running in another folder outside the project directory and its listed worktrees, or running sessions; when only non-running sessions in the project directory exist, refuses unless `--close-sessions` is passed, in which case those sessions are closed first.
+
+### `nunchiro tree prune [--close-sessions] [--dry-run]`
+Owner only. Queries folder states from the running core and removes only projects whose folder state is `missing` (never pruning `offline` unmounted volumes or `no_access` folders). Before acting on each project, re-reads sessions and listed worktrees; skips and reports projects with listed worktrees, sessions in another folder outside the project directory and listed worktrees, running sessions, or non-running sessions without `--close-sessions`. Continues past individual removal errors, prints the full removed/skipped/failed summary, and exits non-zero if any removal failed. `--dry-run` reports what would be removed without mutating anything.
+
 ### `nunchiro --version`
 Prints `nunchiro <version>`.
 

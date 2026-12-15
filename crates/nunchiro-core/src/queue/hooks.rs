@@ -106,7 +106,6 @@ impl Queue {
             hook_subagents: BTreeMap::new(),
             hold_caps: BTreeMap::new(),
             receipts,
-            pending_seal_agent_browser_ask: false,
         }
     }
     /// Tracks shown-only compaction state from main-session hooks and clearing signals without touching turn state or disk.

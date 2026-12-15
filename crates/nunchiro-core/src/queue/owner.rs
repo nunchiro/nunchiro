@@ -347,6 +347,43 @@ impl OwnerAsk {
                 | OwnerAsk::NightTidy { .. }
         )
     }
+    /// Whether `v0.1.0` (`b2cccee3b`) defines this `OwnerAsk` variant and can deserialize it in a
+    /// typed `Reply::Snapshot` (`v0.1.0` had no `#[serde(other)] Unknown`). Exhaustive so every
+    /// newly added variant must be classified explicitly as `false`.
+    pub(crate) fn known_in_v010(&self) -> bool {
+        match self {
+            OwnerAsk::Approval { .. }
+            | OwnerAsk::PermissionAnswers { .. }
+            | OwnerAsk::LeadAccounts
+            | OwnerAsk::Setup { .. }
+            | OwnerAsk::CodexReset { .. }
+            | OwnerAsk::Merge { .. }
+            | OwnerAsk::Goal { .. }
+            | OwnerAsk::Stall { .. }
+            | OwnerAsk::Schedule { .. }
+            | OwnerAsk::Outward { .. }
+            | OwnerAsk::Loop { .. }
+            | OwnerAsk::Tidy { .. }
+            | OwnerAsk::NightTidy { .. }
+            | OwnerAsk::SessionClose { .. }
+            | OwnerAsk::Trigger { .. }
+            | OwnerAsk::Playbook { .. }
+            | OwnerAsk::Roadmap { .. }
+            | OwnerAsk::Design { .. }
+            | OwnerAsk::GoalEnd { .. }
+            | OwnerAsk::Bot { .. } => true,
+            OwnerAsk::ItemAsk { .. }
+            | OwnerAsk::SealAgentBrowser
+            | OwnerAsk::FaceOffer { .. }
+            | OwnerAsk::SkillDiff { .. }
+            | OwnerAsk::Install { .. }
+            | OwnerAsk::Step { .. }
+            | OwnerAsk::Lease { .. }
+            | OwnerAsk::Handoff { .. }
+            | OwnerAsk::MachinePolicy { .. }
+            | OwnerAsk::Unknown => false,
+        }
+    }
 }
 /// The sentence an owner item says, from what it asks.
 fn owner_text(ask: &OwnerAsk) -> String {
@@ -807,40 +844,6 @@ impl Queue {
             Ok(())
         })?;
         Ok(id)
-    }
-    /// Records that an existing install still needs the one-time `SealAgentBrowser` card once an
-    /// owner window attaches or an agent browser verb runs (no-op if already queued on disk).
-    pub(crate) fn defer_seal_agent_browser_ask(&mut self) {
-        if !self
-            .disk
-            .owner
-            .iter()
-            .any(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
-        {
-            self.pending_seal_agent_browser_ask = true;
-        }
-    }
-    pub(crate) fn clear_pending_seal_agent_browser_ask(&mut self) {
-        self.pending_seal_agent_browser_ask = false;
-    }
-    /// Idempotently flushes a deferred `SealAgentBrowser` ask, returning `Ok(true)` iff a new card
-    /// was queued and persisted.
-    pub(crate) fn flush_seal_agent_browser_ask(&mut self, answered: bool) -> Result<bool, String> {
-        if !self.pending_seal_agent_browser_ask {
-            return Ok(false);
-        }
-        self.pending_seal_agent_browser_ask = false;
-        if answered
-            || self
-                .disk
-                .owner
-                .iter()
-                .any(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
-        {
-            return Ok(false);
-        }
-        self.ask_owner("owner", OwnerAsk::SealAgentBrowser)?;
-        Ok(true)
     }
     /// Ticket 1002 lane 2: drops the owner items `is` matches that were asked more than `max_age` ms before `now`, and
     /// returns them; a card with a yes waiting out its undo stays. Nothing is written when none is that old (the

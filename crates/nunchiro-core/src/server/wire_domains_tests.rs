@@ -37,6 +37,11 @@ fn send_raw(
     let (mut server_stream, mut client_stream) = UnixStream::pair().unwrap();
     client_stream.write_all(line.as_bytes()).unwrap();
     client_stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        BufReader::new(client_stream).read_line(&mut out).unwrap();
+        out
+    });
     connection(
         &mut server_stream,
         token,
@@ -49,9 +54,7 @@ fn send_raw(
     )
     .unwrap();
     drop(server_stream);
-    let mut out = String::new();
-    BufReader::new(client_stream).read_line(&mut out).unwrap();
-    out
+    reader.join().unwrap()
 }
 
 fn send_legacy(
@@ -605,101 +608,217 @@ fn truncated_refuse_local_only_and_malformed_wire_domain_line_behave_cleanly() {
 }
 
 #[test]
-fn first_agent_browser_request_flushes_deferred_seal_agent_browser_once() {
+fn unix_list_omits_persisted_post_v010_owner_asks_after_rollback() {
     use crate::api::SessionReq;
     use crate::queue::OwnerAsk;
 
-    let home = scratch_home("browser-defer-seal");
+    let home = scratch_home("v010-rollback-queue");
     std::fs::write(home.join("settings.json"), r#"{"keep_awake":true}"#).unwrap();
+
+    // Seed queue.json with a pre-existing seal_agent_browser item (simulating a prior upgrade
+    // rollback where v0.1.0 preserved the unknown owner item in queue.json), plus one v0.1.0-known
+    // owner ask (LeadAccounts) and every other post-v0.1.0 OwnerAsk variant.
+    {
+        let mut seed = Sessions::open(&home).unwrap();
+        seed.queue
+            .ask_owner("owner", OwnerAsk::SealAgentBrowser)
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s1",
+                OwnerAsk::PermissionAnswers {
+                    project: home.clone(),
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s2",
+                OwnerAsk::ItemAsk {
+                    task: "t1".into(),
+                    title: "Task".into(),
+                    place: home.clone(),
+                    ask_id: "a1".into(),
+                    text: "Question?".into(),
+                    options: vec![],
+                    by: "worker".into(),
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s3",
+                OwnerAsk::FaceOffer {
+                    bot: "b1".into(),
+                    bot_name: "Bot".into(),
+                    from: "lead".into(),
+                    place: home.clone(),
+                    stage: None,
+                    sha256: None,
+                    accent: None,
+                    extra: None,
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s4",
+                OwnerAsk::SkillDiff {
+                    name: "s".into(),
+                    base: None,
+                    next: "next".into(),
+                    hunks: vec!["+hi".into()],
+                    item: None,
+                    outside: false,
+                    revert: false,
+                    staged: String::new(),
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s5",
+                OwnerAsk::Install {
+                    key: "k1".into(),
+                    name: "Bot".into(),
+                    job: "Job".into(),
+                    group: crate::templates::TemplateGroup::Daily,
+                    place: home.clone(),
+                    hash: "h".into(),
+                    source_dir: None,
+                    parts: vec![],
+                    reach: crate::caps::Reach::default(),
+                    staged_by_owner: false,
+                    staged_by_label: None,
+                    details: crate::templates::InstallDetails::default(),
+                    imported: false,
+                    dropped: vec![],
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s6",
+                OwnerAsk::Step {
+                    space: "sp".into(),
+                    verb: crate::browser::Verb::Tabs {},
+                    label: "Send".into(),
+                    fields: vec![],
+                    url: "https://example.com".into(),
+                    shot: "abc".into(),
+                    state: "st".into(),
+                    note: None,
+                    hands: None,
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s7",
+                OwnerAsk::Lease {
+                    space: "sp".into(),
+                    host: "example.com".into(),
+                    note: None,
+                    hands: None,
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s8",
+                OwnerAsk::Handoff {
+                    space: "sp".into(),
+                    reason: crate::browser::step::HandoffReason::Pay,
+                    label: "Pay".into(),
+                    host: "example.com".into(),
+                    link: None,
+                    hands: None,
+                },
+            )
+            .unwrap();
+        seed.queue
+            .ask_owner(
+                "s9",
+                OwnerAsk::MachinePolicy {
+                    target: crate::machines::meta::MetaTarget::ThisMac,
+                    patch: crate::machines::policy::PolicyPatch::default(),
+                    reason: "reason".into(),
+                    summary: "summary".into(),
+                    from: "lead".into(),
+                    place: home.clone(),
+                },
+            )
+            .unwrap();
+    }
+
+    let queue_disk = std::fs::read_to_string(home.join("queue.json")).unwrap();
+    assert!(
+        queue_disk.contains("seal_agent_browser"),
+        "fixture must persist seal_agent_browser on disk before reopen"
+    );
+
+    // Reopen core with pre-existing post-v0.1.0 items already on disk.
     let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = Arc::new(AtomicBool::new(false));
     let quitting = AtomicBool::new(false);
     let token = "owner-tok";
 
-    // Right after startup, Request::List snapshot omits seal_agent_browser (v0.1.0-compatible).
-    match send_legacy(
-        &home,
-        &sessions,
-        &stopping,
-        &quitting,
-        token,
-        token,
+    // Unix socket Request::List and Request::AgentList must emit ONLY v0.1.0-known owner asks.
+    for req in [
         Request::Session(SessionReq::List),
-    )
-    .unwrap()
-    {
-        Reply::Snapshot {
-            owner_decisions, ..
-        } => assert!(owner_decisions.is_empty(), "{owner_decisions:?}"),
-        other => panic!("unexpected reply: {other:?}"),
+        Request::Session(SessionReq::AgentList { mine: false }),
+    ] {
+        match send_legacy(&home, &sessions, &stopping, &quitting, token, token, req).unwrap() {
+            Reply::Snapshot {
+                owner_decisions, ..
+            } => {
+                assert_eq!(
+                    owner_decisions.len(),
+                    1,
+                    "expected only PermissionAnswers in v0.1.0-compatible List reply, got: {owner_decisions:?}"
+                );
+                assert_eq!(
+                    owner_decisions[0].owner,
+                    Some(OwnerAsk::PermissionAnswers {
+                        project: home.clone(),
+                    })
+                );
+            }
+            other => panic!("unexpected reply: {other:?}"),
+        }
     }
 
-    let (session, agent_token) = {
-        let mut core = sessions.lock().unwrap();
-        start_live_shell(&mut core, &home, "browser-defer")
-    };
-
-    // First agent browser verb flushes the migration card even without a running desktop app.
-    let err1 = send_domain(
-        &home,
-        &sessions,
-        &stopping,
-        &quitting,
-        token,
-        &agent_token,
-        BrowserReq::Browser {
-            verb: Verb::Open {
-                url: "https://example.com".into(),
-            },
-            note: None,
-        },
-    )
-    .unwrap_err();
-    assert!(
-        err1.contains("Nunchiro app open"),
-        "expected app-not-open error in headless test, got: {err1}"
-    );
-
-    let first_id = {
-        let reg = sessions.lock().unwrap();
-        let cards: Vec<_> = reg
-            .queue
-            .owner_items()
-            .into_iter()
-            .filter(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
-            .collect();
-        assert_eq!(cards.len(), 1, "first browser verb must queue one card");
-        cards[0].id.clone()
-    };
-
-    // Second agent browser verb is idempotent and does not duplicate the card.
-    let _ = send_domain(
-        &home,
-        &sessions,
-        &stopping,
-        &quitting,
-        token,
-        &agent_token,
-        BrowserReq::Browser {
-            verb: Verb::Tabs {},
-            note: None,
-        },
-    );
-    {
-        let reg = sessions.lock().unwrap();
-        let cards: Vec<_> = reg
-            .queue
-            .owner_items()
-            .into_iter()
-            .filter(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
-            .collect();
-        assert_eq!(cards.len(), 1);
-        assert_eq!(cards[0].id, first_id);
-    }
-
-    let _ = sessions
+    // WS snapshot (Sessions::snapshot) and Unix Request::Snapshot still expose all 10 cards.
+    let ws_snap = sessions
         .lock()
         .unwrap()
-        .handle(Request::Session(SessionReq::Close { id: session.id }));
+        .snapshot(&crate::queue::view::Device::MAC)
+        .unwrap();
+    let unix_snap = send_legacy(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        token,
+        token,
+        Request::Session(SessionReq::Snapshot),
+    )
+    .unwrap();
+    for reply in [ws_snap, unix_snap] {
+        match reply {
+            Reply::Snapshot {
+                owner_decisions, ..
+            } => {
+                assert_eq!(owner_decisions.len(), 10, "{owner_decisions:?}");
+                assert!(
+                    owner_decisions
+                        .iter()
+                        .any(|d| matches!(d.owner, Some(OwnerAsk::SealAgentBrowser)))
+                );
+            }
+            other => panic!("unexpected reply: {other:?}"),
+        }
+    }
+
     let _ = std::fs::remove_dir_all(&home);
 }

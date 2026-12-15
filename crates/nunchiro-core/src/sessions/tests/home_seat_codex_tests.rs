@@ -32,7 +32,7 @@ fn seat_home(name: &str) -> Seat {
     let fake = home.join("bin/codex");
     fs::create_dir_all(fake.parent().unwrap()).unwrap();
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then printf asked > \"$CODEX_HOME/installation_id\"; exec '{}'; fi\nprintf '%s\\n' \"$@\" > \"$CODEX_HOME/argv.tmp\" && mv \"$CODEX_HOME/argv.tmp\" \"$CODEX_HOME/argv.log\"\nprintf '\\342\\200\\272 \\n\\n  fake \\302\\267 ok\\n'\ncase \" $* \" in *\" resume \"*) while :; do sleep 1; done ;; esac\nwhile :; do printf {{}} > \"$CODEX_HOME/hooks.json\"; sleep 0.05; done\n",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then printf asked > \"$CODEX_HOME/installation_id\"; exec '{}'; fi\nprintf '%s\\n' \"$@\" > \"$CODEX_HOME/argv.tmp\" && mv \"$CODEX_HOME/argv.tmp\" \"$CODEX_HOME/argv.log\"\nprintf '\\342\\200\\272 \\n\\n  fake \\302\\267 ok\\n'\ncase \" $* \" in *\" resume \"*) while :; do sleep 1; done ;; esac\nwhile :; do printf {{}} 2>/dev/null > \"$CODEX_HOME/hooks.json\"; sleep 0.05; done\n",
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/codex-app-server"
@@ -84,13 +84,38 @@ fn own_home(launch: &Launch) -> PathBuf {
 /// The argv the fake wrote when started, waited for (it appears only complete).
 fn argv(seat_home: &Path) -> Vec<String> {
     let log = seat_home.join("argv.log");
-    for _ in 0..1000 {
+    let start = std::time::Instant::now();
+    loop {
         if let Ok(text) = fs::read_to_string(&log) {
             return text.lines().map(String::from).collect();
         }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the seat's Codex never started"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    panic!("the seat's Codex never started");
+}
+
+/// Waits until the Codex fixture has drawn its input box and the observer is caught up.
+fn wait_for_codex_composer(core: &mut Sessions, id: &str) {
+    let start = std::time::Instant::now();
+    loop {
+        core.observe().unwrap();
+        let entry = &core.entries[id];
+        let screen = entry.observer.screen.text();
+        if !entry.observer.behind
+            && crate::sessions::screen::composer(&screen, AgentKind::Codex).is_some()
+        {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "timed out waiting for Codex input box (behind={}); screen={screen:?}",
+            entry.observer.behind
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// Starts `launch` and reads the argv its Codex got: Accept edits, nothing that states more.
@@ -708,14 +733,7 @@ fn a_home_codex_model_switch_after_a_reload_restarts_clean_at_accept_edits() {
     launch.committed = true;
     let own = own_home(&launch);
     argv(&own);
-    for _ in 0..500 {
-        core.observe().unwrap();
-        let screen = core.entries[&id].observer.screen.text();
-        if crate::sessions::screen::composer(&screen, AgentKind::Codex).is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    wait_for_codex_composer(&mut core, &id);
     // A core restart: the reloaded row keeps no permission.
     let entry = core.entries.get_mut(&id).unwrap();
     entry.permission = vec![];

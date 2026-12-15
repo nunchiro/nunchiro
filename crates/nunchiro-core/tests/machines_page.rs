@@ -95,11 +95,18 @@ cat >/dev/null
     }
     fn raw(&self, token: &str, req: Value) -> Value {
         let mut sock = UnixStream::connect(self.root.join("core.sock")).unwrap();
-        sock.set_read_timeout(Some(Duration::from_secs(10)))
+        sock.set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         writeln!(sock, "{}", json!({"token":token.trim(),"request":req})).unwrap();
+        let mut reader = BufReader::new(sock);
         let mut line = String::new();
-        BufReader::new(sock).read_line(&mut line).unwrap();
+        loop {
+            match reader.read_line(&mut line) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => panic!("core socket read failed for {req}: {e}"),
+            }
+        }
         serde_json::from_str(&line).unwrap()
     }
     fn list(&self) -> Value {
@@ -640,7 +647,7 @@ open(h+'/refused.tmp','w').write(json.dumps(out));os.replace(h+'/refused.tmp',h+
     );
     let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     socket
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     match tungstenite::client(request, socket) {
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => {
@@ -870,7 +877,7 @@ fn window(c: &Core) -> tungstenite::WebSocket<std::net::TcpStream> {
     );
     let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     socket
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let (ws, _) = tungstenite::client(request, socket).unwrap();
     ws
@@ -1114,20 +1121,31 @@ enum Got {
     Text(Value),
     Output(Value, Vec<u8>),
 }
-fn next(ws: &mut tungstenite::WebSocket<std::net::TcpStream>) -> Got {
+fn try_next(ws: &mut tungstenite::WebSocket<std::net::TcpStream>) -> Option<Got> {
     loop {
-        match ws.read().unwrap() {
-            tungstenite::Message::Text(text) => {
-                return Got::Text(serde_json::from_str(&text).unwrap());
+        match ws.read() {
+            Ok(tungstenite::Message::Text(text)) => {
+                return Some(Got::Text(serde_json::from_str(&text).unwrap()));
             }
-            tungstenite::Message::Binary(b) => {
+            Ok(tungstenite::Message::Binary(b)) => {
                 let n = u32::from_be_bytes(b[..4].try_into().unwrap()) as usize;
-                return Got::Output(
+                return Some(Got::Output(
                     serde_json::from_slice(&b[4..4 + n]).unwrap(),
                     b[4 + n..].to_vec(),
-                );
+                ));
             }
-            _ => {}
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                return None;
+            }
+            Err(e) => panic!("window websocket read failed: {e}"),
         }
     }
 }
@@ -1140,34 +1158,44 @@ fn snapshot_until(
     ws: &mut tungstenite::WebSocket<std::net::TcpStream>,
     mut check: impl FnMut(&[Value]) -> bool,
 ) -> Vec<Value> {
-    let end = Instant::now() + Duration::from_secs(10);
-    loop {
-        assert!(Instant::now() < end, "timed out");
-        if let Got::Text(v) = next(ws)
-            && v["event"] == "snapshot"
-            && check(v["sessions"].as_array().unwrap())
-        {
-            return v["sessions"].as_array().unwrap().clone();
-        }
-    }
+    home::wait_until(
+        "matching window snapshot",
+        Duration::from_secs(30),
+        || match try_next(ws) {
+            Some(Got::Text(v))
+                if v["event"] == "snapshot" && check(v["sessions"].as_array().unwrap()) =>
+            {
+                Ok(v["sessions"].as_array().unwrap().clone())
+            }
+            Some(Got::Text(v)) => Err(format!("non-matching text frame: {v}")),
+            Some(Got::Output(head, _)) => Err(format!("output frame: {head}")),
+            None => Err("no frame before socket read timeout".into()),
+        },
+    )
 }
 fn reply(ws: &mut tungstenite::WebSocket<std::net::TcpStream>, id: u64) -> Value {
-    loop {
-        if let Got::Text(v) = next(ws)
-            && v["id"] == id
-        {
-            return v["response"].clone();
-        }
-    }
+    home::wait_until(
+        &format!("window reply {id}"),
+        Duration::from_secs(30),
+        || match try_next(ws) {
+            Some(Got::Text(v)) if v["id"] == id => Ok(v["response"].clone()),
+            Some(Got::Text(v)) => Err(format!("other text frame: {v}")),
+            Some(Got::Output(head, _)) => Err(format!("output frame: {head}")),
+            None => Err("no frame before socket read timeout".into()),
+        },
+    )
 }
 fn output(ws: &mut tungstenite::WebSocket<std::net::TcpStream>, session: &str) -> (Value, Vec<u8>) {
-    loop {
-        if let Got::Output(head, data) = next(ws)
-            && head["session"] == session
-        {
-            return (head, data);
-        }
-    }
+    home::wait_until(
+        &format!("window output for {session}"),
+        Duration::from_secs(30),
+        || match try_next(ws) {
+            Some(Got::Output(head, data)) if head["session"] == session => Ok((head, data)),
+            Some(Got::Output(head, _)) => Err(format!("other output frame: {head}")),
+            Some(Got::Text(v)) => Err(format!("text frame: {v}")),
+            None => Err("no frame before socket read timeout".into()),
+        },
+    )
 }
 
 /// Q10 (real SSH look 11-17): the window's pushed snapshot had this Mac's rows only. It now carries the machine's rows
@@ -1313,22 +1341,30 @@ fn remote_tab_survives_a_dropped_master() {
     // The tab's read goes on once the channel is up, which can be before the window's next snapshot: the output
     // frame and the snapshot that clears the card come in either order.
     let (mut cleared, mut back) = (false, None);
-    let end = Instant::now() + Duration::from_secs(10);
-    while !cleared || back.is_none() {
-        assert!(Instant::now() < end, "timed out");
-        match next(&mut ws) {
-            Got::Text(v) if v["event"] == "snapshot" => {
-                cleared |= v["sessions"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|s| s["id"] == "q10-remote" && s["problem"].is_null());
+    let (head, data) = home::wait_until(
+        "remote tab recovery after dropped master",
+        Duration::from_secs(30),
+        || {
+            match try_next(&mut ws) {
+                Some(Got::Text(v)) if v["event"] == "snapshot" => {
+                    cleared |= v["sessions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|s| s["id"] == "q10-remote" && s["problem"].is_null());
+                }
+                Some(Got::Output(head, data)) if head["session"] == "q10-remote" => {
+                    back = Some((head, data));
+                }
+                _ => {}
             }
-            Got::Output(head, data) if head["session"] == "q10-remote" => back = Some((head, data)),
-            _ => {}
-        }
-    }
-    let (head, data) = back.unwrap();
+            if cleared && let Some(frame) = back.take() {
+                Ok(frame)
+            } else {
+                Err(format!("cleared={cleared}, has_output={}", back.is_some()))
+            }
+        },
+    );
     assert_eq!(
         (head["replay"].clone(), data),
         (json!(false), b"back\r\n".to_vec())

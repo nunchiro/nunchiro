@@ -11,12 +11,16 @@ fn short_home(tag: &str) -> PathBuf {
 
 fn idle_script(home: &Path) -> PathBuf {
     let script = home.join("idle.sh");
-    fs::write(
-        &script,
-        "#!/bin/sh\nstty raw -echo\ni=0; while [ ! -f stop ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done\n",
-    )
-    .unwrap();
-    fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    // Write once per test home: truncating idle.sh while a previous start_shell's PTY child is exec'ing it
+    // causes that earlier child to read an empty script and exit immediately under CI load.
+    if !script.exists() {
+        fs::write(
+            &script,
+            "#!/bin/sh\nstty raw -echo\ni=0; while [ ! -f stop ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    }
     script
 }
 

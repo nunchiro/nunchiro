@@ -213,6 +213,31 @@ def on_prompt(message):
         else:
             request("fs/write_text_file", {"sessionId": session, "path": path, "content": "written by fake"},
                     lambda m: end_turn())
+    elif text.startswith("term-touch:"):
+        path = text[11:]
+
+        def created(m):
+            if "error" in m:
+                update(session, {"sessionUpdate": "agent_message_chunk",
+                                 "content": {"type": "text", "text": "term-refused:" + str(m["error"].get("message", ""))}})
+                end_turn()
+                return
+            tid = m["result"]["terminalId"]
+            request("terminal/wait_for_exit", {"sessionId": session, "terminalId": tid},
+                    lambda m2: request("terminal/release", {"sessionId": session, "terminalId": tid},
+                                       lambda m3: end_turn()))
+        request("terminal/create", {"sessionId": session, "command": "/bin/sh",
+                                    "args": ["-c", 'touch "$1"', "sh", path]}, created)
+    elif text.startswith("direct-write:"):
+        path = text[13:]
+        try:
+            with open(path, "w") as f:
+                f.write("escaped")
+            msg = "direct-wrote"
+        except OSError as e:
+            msg = "direct-blocked:%d" % (e.errno or 0)
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": msg}})
+        end_turn()
     elif text == "term":
         def created(m):
             tid = m["result"]["terminalId"]
@@ -393,8 +418,11 @@ def open_result(session_id=None):
     return res
 
 for line in sys.stdin:
-    with open(LOG, "a") as log:
-        log.write(line if line.endswith("\n") else line + "\n")
+    try:
+        with open(LOG, "a") as log:
+            log.write(line if line.endswith("\n") else line + "\n")
+    except OSError:
+        pass
     try:
         message = json.loads(line)
     except ValueError:

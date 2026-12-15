@@ -280,7 +280,8 @@ impl Launch {
         launch.start_commit = Some(crate::diff::start(&launch.cwd)); // v1b-11
         launch.read_codex_sandbox(); // for this folder
         launch.ask_codex()?; // and in it
-        launch.prepare_checkout_keys();
+        launch.readonly_sandbox = None;
+        launch.prepare_checkout_keys()?;
         Ok(launch)
     }
     /// V1A-89: Start waits `VERSION_WAIT` for `--version`; a slower probe goes on under `VERSION_CEILING` and
@@ -360,15 +361,30 @@ impl Launch {
     /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
     fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
-            let expected = match self.start.kind {
-                AgentKind::Claude => ["--permission-mode", "plan", SIDE_CHAT_ARG],
-                AgentKind::Codex => ["--sandbox", "read-only", SIDE_CHAT_ARG],
-                _ => return Err("Side chat requires Claude or Codex".into()),
+            if self.start.resume.is_some() {
+                return Err("invalid temporary Side chat launch".into());
+            }
+            let valid = match self.start.kind {
+                AgentKind::Claude => {
+                    matches!(self.start.args.len(), 3..=5)
+                        && self.start.args[..3] == ["--permission-mode", "plan", SIDE_CHAT_ARG]
+                }
+                AgentKind::Codex => {
+                    matches!(self.start.args.len(), 3..=5)
+                        && self.start.args[..3] == ["--sandbox", "read-only", SIDE_CHAT_ARG]
+                }
+                AgentKind::Acp => {
+                    self.read_only
+                        && matches!(self.start.args.len(), 2..=4)
+                        && !self.start.args[0].is_empty()
+                        && !self.start.args[0].starts_with('-')
+                        && self.start.args[1] == SIDE_CHAT_ARG
+                }
+                AgentKind::Shell => {
+                    return Err("Side chat requires Claude, Codex, or an ACP agent".into());
+                }
             };
-            if self.start.resume.is_some()
-                || !matches!(self.start.args.len(), 3..=5)
-                || self.start.args[..3] != expected
-            {
+            if !valid {
                 return Err("invalid temporary Side chat launch".into());
             }
         }
@@ -586,7 +602,7 @@ impl Launch {
         self.settle_grants_and_lock(limits)?;
         self.read_codex_sandbox();
         self.ask_codex()?;
-        self.prepare_checkout_keys();
+        self.prepare_checkout_keys()?;
         Ok(self)
     }
     fn settle_grants_and_lock(
@@ -822,20 +838,21 @@ impl Launch {
         self.daily_sandbox = Some(spec);
         Ok(())
     }
-    /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
-    /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks.
-    pub(crate) fn prepare_checkout_keys(&mut self) {
+    /// Computes checkout keys (for writers) or read-only Seatbelt checkout spec (for read-only seats)
+    /// outside both registry and ledger locks. ACP Side chats always enforce read-only Seatbelt fail-closed.
+    pub(crate) fn prepare_checkout_keys(&mut self) -> Result<(), String> {
         if self.start.kind == AgentKind::Shell {
-            return;
+            return Ok(());
         }
         let is_ro =
             self.read_only || crate::caps::launched_read_only(self.start.kind, &self.start.args);
         if is_ro {
             if let Some(spec) = self.daily_sandbox.as_mut() {
                 spec.read_only = true;
-                return;
+                return Ok(());
             }
-            if crate::sandbox::seatbelt_enabled(&self.settings.features) {
+            if self.is_acp_side_chat() || crate::sandbox::seatbelt_enabled(&self.settings.features)
+            {
                 let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
                 if !canon_home.starts_with(&canon_cwd) {
@@ -852,12 +869,33 @@ impl Launch {
                     self.readonly_sandbox = Some(spec);
                 }
             }
-            return;
+            return self.check_acp_side_chat_sandbox();
         }
         self.checkout_key = Some(crate::ledger::checkout_key(&self.cwd));
         if let Ok(all) = crate::ledger::Ledger::open(&self.home).list() {
             self.worktree_keys = crate::ledger::open_worktree_keys(&all);
         }
+        Ok(())
+    }
+    pub(crate) fn is_acp_side_chat(&self) -> bool {
+        self.start.kind == AgentKind::Acp && self.start.args.iter().any(|a| a == SIDE_CHAT_ARG)
+    }
+    /// Fails closed when an ACP Side chat cannot enforce macOS read-only Seatbelt.
+    pub(crate) fn check_acp_side_chat_sandbox(&self) -> Result<(), String> {
+        if !self.is_acp_side_chat() || self.daily_sandbox.is_some() {
+            return Ok(());
+        }
+        if !crate::sandbox::seatbelt_available() {
+            return Err("ACP Side chat requires macOS Seatbelt read-only enforcement".into());
+        }
+        let Some(spec) = self.readonly_sandbox.as_ref() else {
+            return Err(
+                "ACP Side chat cannot run read-only when Nunchiro home is inside the project folder"
+                    .into(),
+            );
+        };
+        crate::sandbox::readonly_checkout_policy(spec)?;
+        Ok(())
     }
     /// Applies stored `agents.permission` startup mode for an ACP session, respecting `read_only`,
     /// Home lock (`<= AcceptEdits`), machine link caps, and the `Allow Full access` lock.

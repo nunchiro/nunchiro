@@ -1205,7 +1205,7 @@ fn o2_08_orch_seatbelt_switch_gates_readonly_sandbox_off_by_default() {
     let mut l_default = sessions.launch(ro_start());
     l_default.cwd = repo.clone();
     l_default.read_only = true;
-    l_default.prepare_checkout_keys();
+    l_default.prepare_checkout_keys().unwrap();
     assert!(
         l_default.readonly_sandbox.is_none(),
         "orch.seatbelt defaults to off; live sandbox-exec must not wrap read-only seats"
@@ -1224,7 +1224,7 @@ fn o2_08_orch_seatbelt_switch_gates_readonly_sandbox_off_by_default() {
     let mut l_on = sessions.launch(ro_start());
     l_on.cwd = repo.clone();
     l_on.read_only = true;
-    l_on.prepare_checkout_keys();
+    l_on.prepare_checkout_keys().unwrap();
     assert!(
         l_on.readonly_sandbox.is_some(),
         "orch.seatbelt = on must enable Seatbelt spec for read-only seats"
@@ -1232,7 +1232,7 @@ fn o2_08_orch_seatbelt_switch_gates_readonly_sandbox_off_by_default() {
 
     let mut l_writer = sessions.launch(writer_start());
     l_writer.cwd = repo.clone();
-    l_writer.prepare_checkout_keys();
+    l_writer.prepare_checkout_keys().unwrap();
     assert!(
         l_writer.readonly_sandbox.is_none(),
         "writers must never be wrapped in read-only Seatbelt"

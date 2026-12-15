@@ -112,9 +112,24 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       forking.current = true;
       try {
         const preview = (await core.request({ op: 'handoff_preview', id: from, through })) as Preview;
-        const startReq = startOp({ op: 'start', session: { kind: s.kind, project: s.cwd, resume: null, ...(s.account ? { account: s.account } : {}), ...(s.acp_agent ? { args: [s.acp_agent] } : {}) } }, anyway);
+        const { model, effort } = s as Session & { model?: string | null; effort?: string | null };
+        const startReq = startOp(
+          {
+            op: 'start',
+            session: {
+              kind: s.kind,
+              project: s.cwd,
+              resume: null,
+              ...(s.account ? { account: s.account } : {}),
+              ...(s.acp_agent ? { args: [s.acp_agent] } : {}),
+              ...(s.kind === 'acp' && model ? { model } : {}),
+              ...(s.kind === 'acp' && effort ? { effort } : {}),
+            },
+          },
+          anyway,
+        );
         const reply = (await core.request(onMachine(s.machine, startReq))) as { session: Session };
-        setHandoff({ from, fromKind: s.kind, to: s.kind, preview, text: preview.text, error: null, fork: { id: reply.session.id, through } });
+        setHandoff({ from, fromKind: s.kind, to: s.kind, ...(s.acp_agent ? { acp: s.acp_agent } : {}), preview, text: preview.text, error: null, fork: { id: reply.session.id, through } });
         open(reply.session.id);
       } catch (err) {
         setPaneNote(heldNote(t, err, agentName(s.kind, s.acp_agent), () => void fork(s, through, true)) ?? errorNote(t('err.note.notForked', { error: notePlain(t, err) }), err));

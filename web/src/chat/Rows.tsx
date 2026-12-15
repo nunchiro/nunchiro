@@ -651,7 +651,7 @@ function MessageActions({ session, through, text, children }: { session: string;
       clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopied(null), 1500);
     });
-  const fork = source?.kind === 'claude' || source?.kind === 'codex';
+  const fork = source?.kind === 'claude' || source?.kind === 'codex' || (source?.kind === 'acp' && !!source.acp_agent);
   return (
     <div className="message-actions" role="group" aria-label={t('chat.message.actions')}>
       {fork && (

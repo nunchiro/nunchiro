@@ -1,0 +1,3 @@
+{
+  "read-only session cannot create terminals": "agent: ACP terminal/create refusal for read-only sessions; never returned to window UI"
+}

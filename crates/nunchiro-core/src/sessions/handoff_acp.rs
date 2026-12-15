@@ -376,6 +376,28 @@ fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp
     }
 }
 
+fn acp_launch_agent(launch: &Launch) -> Result<&str, String> {
+    let start = &launch.start;
+    match start.args.as_slice() {
+        [name] => Ok(name.as_str()),
+        [name, flag, ..]
+            if flag == SIDE_CHAT_ARG
+                && matches!(start.args.len(), 2..=4)
+                && launch.read_only
+                && start.resume.is_none()
+                && !name.is_empty()
+                && !name.starts_with('-') =>
+        {
+            launch.check_acp_side_chat_sandbox()?;
+            Ok(name.as_str())
+        }
+        args if args.iter().any(|a| a == SIDE_CHAT_ARG) => {
+            Err("invalid temporary Side chat launch".into())
+        }
+        _ => Err("an ACP session takes its agent name only (acp:<name>)".into()),
+    }
+}
+
 // V2-4a: ACP sessions. The agent is a stdio child of the core (no PTY, no holder); it launches only at the
 // `agents.toml` content a human approved, checked again right here under the lock that spawns it.
 impl Sessions {
@@ -429,9 +451,7 @@ impl Sessions {
             return Err("a token session runs only Claude".into()); // ticket 573
         }
         let start = &launch.start;
-        let [name] = start.args.as_slice() else {
-            return Err("an ACP session takes its agent name only (acp:<name>)".into());
-        };
+        let name = acp_launch_agent(launch)?;
         if start.account.is_some() || launch.account.is_some() || launch.config.is_some() {
             return Err("an ACP agent has no account; it signs in on its own".into());
         }

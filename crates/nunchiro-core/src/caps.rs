@@ -443,6 +443,9 @@ pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
         (AgentKind::Codex, [flag, mode, ..]) => {
             flag == "--sandbox" && mode == "read-only" && codex_sandbox_stays_read_only(args)
         }
+        (AgentKind::Acp, [name, flag, ..]) => {
+            !name.is_empty() && !name.starts_with('-') && flag == crate::api::READ_ONLY_ARG
+        }
         _ => false,
     }
 }

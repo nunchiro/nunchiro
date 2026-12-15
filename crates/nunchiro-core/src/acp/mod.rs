@@ -887,7 +887,7 @@ impl Acp {
                     }
                     self.push(json!({"kind":"turn","turn_id":null,"state":state}));
                     if let Err(error) = end {
-                        self.push(json!({"kind":"message","role":"assistant","text":format!("Agent error: {error}")}));
+                        self.push(json!({"kind":"message","role":"assistant","notice":true,"text":format!("Agent error: {error}")}));
                     }
                     // Done only when nothing the turn asked is still open (not from `end_turn` alone).
                     self.ended = !self.asks.is_empty();
@@ -949,7 +949,7 @@ impl Acp {
             Err(error) => {
                 let what = if effort { "Thinking level" } else { "Model" };
                 self.flush();
-                self.push(json!({"kind":"message","role":"assistant",
+                self.push(json!({"kind":"message","role":"assistant","notice":true,
                     "text":format!("{what} change failed: {error}")}));
             }
         }
@@ -1275,7 +1275,7 @@ impl Acp {
                 Err(error) => {
                     let what = if effort { "thinking level" } else { "model" };
                     self.flush();
-                    self.push(json!({"kind":"message","role":"assistant",
+                    self.push(json!({"kind":"message","role":"assistant","notice":true,
                         "text":format!("The {what} {value} was not set ({error}); this agent runs on its own choice.")}));
                 }
             }
@@ -1368,7 +1368,7 @@ impl Acp {
         queue.remove(&item.id)?;
         // Ticket 1149: an outward `terminal/create` runs on the owner's allow only; a deny is an error to the agent.
         match &ask.terminal {
-            Some(params) if matches!(answer, queue::Answer::AllowOnce) => self
+            Some(params) if !meta.read_only && matches!(answer, queue::Answer::AllowOnce) => self
                 .client
                 .create_terminal(ask.rpc.clone(), params.clone())?,
             Some(_) => self.refuse(&ask)?,

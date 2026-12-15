@@ -242,12 +242,13 @@ impl Sessions {
         self.check_side_resume(&launch.start)?;
         let (command, account) = self.start_checks(launch)?; // claude_modes.rs, also a restart's before it stops
         self.refresh()?;
-        // Ticket 286 S3: the parent's agent, not its row: never from a shell left after the agent quit.
+        // Ticket 286 S3: the parent's agent, not its row: never from a shell left after the agent quit
+        // or an unattached ACP row with no live process.
         if let Some(parent) = side_parent(&launch.start)
             && !self
                 .entries
                 .get(&parent)
-                .is_some_and(|e| self.agent_running(e))
+                .is_some_and(|e| e.side_parent_attached() && self.agent_running(e))
         {
             return Err("Side chat parent is not running".into());
         }

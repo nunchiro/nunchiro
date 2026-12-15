@@ -12,7 +12,7 @@ use crate::{
             self, Action, FolderNote, FolderSource, LinkAccess, LinkView, MetaFileV2, PolicyPatch,
             ReadOnlyLink, WhenAction,
         },
-        read_only, share, valid_alias,
+        read_only, share, tailscale, valid_alias,
     },
     queue::{OwnerAsk, now_ms},
     store,
@@ -65,12 +65,18 @@ pub(crate) fn link_views(
             .get(&alias)
             .map(|h| h.machine.id.clone())
             .unwrap_or_else(|| alias.clone());
+        let transport = sessions
+            .remote
+            .transports
+            .get(&alias)
+            .cloned()
+            .unwrap_or_else(|| tailscale::classify_host(cfg.host.as_deref(), &alias).into());
         views.push(LinkView {
             from: from.clone(),
             to,
             alias: Some(alias.clone()),
             access: LinkAccess::from(cfg.access),
-            transport: "ssh".into(),
+            transport,
             state: link_state(sessions, &alias),
             editable: true,
         });
@@ -85,12 +91,24 @@ pub(crate) fn link_views(
             .get(alias)
             .map(|h| h.machine.id.clone())
             .unwrap_or_else(|| alias.clone());
+        let transport = if tailscale::is_tailscale_transport(&ro.transport)
+            || tailscale::classify_host(ro.host.as_deref(), alias) == "tailscale"
+            || sessions
+                .remote
+                .transports
+                .get(alias)
+                .is_some_and(|t| tailscale::is_tailscale_transport(t))
+        {
+            "tailscale".into()
+        } else {
+            ro.transport.clone()
+        };
         views.push(LinkView {
             from: from.clone(),
             to,
             alias: Some(alias.clone()),
             access: LinkAccess::ReadOnly,
-            transport: ro.transport.clone(),
+            transport,
             state: link_state(sessions, alias),
             editable: true,
         });
@@ -191,6 +209,7 @@ fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
     s.remote.unseen_starts.remove(alias);
     s.remote.answered.remove(alias);
     s.remote.health.remove(alias);
+    s.remote.transports.remove(alias);
     if s.remote.routes.invalidate_machine(alias)
         && let Err(e) = s.remote.routes.save(home)
     {
@@ -426,6 +445,7 @@ fn apply_link_locked<'a>(
             host,
             user,
             port,
+            transport,
             preview_folders,
             was_read_only,
             is_new_link,
@@ -512,6 +532,7 @@ fn apply_link_writable(
     host: Option<String>,
     user: Option<String>,
     port: Option<u32>,
+    transport: String,
     preview_folders: &BTreeMap<PathBuf, Vec<PathBuf>>,
     was_read_only: bool,
     is_new_link: bool,
@@ -575,6 +596,11 @@ fn apply_link_writable(
     s.settings.machines = machines;
     if conn_changed {
         tear_down_channel(s, home, to);
+    }
+    if tailscale::is_tailscale_transport(&transport) {
+        s.remote
+            .transports
+            .insert(to.to_string(), "tailscale".into());
     }
     Ok(Reply::Ack)
 }

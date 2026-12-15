@@ -19,6 +19,7 @@ pub(crate) mod refresh_tests;
 pub mod routes;
 pub(crate) mod settings; // SET-2
 pub mod share; // ticket 1050
+pub mod tailscale;
 mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
 pub use channel::{
@@ -180,6 +181,7 @@ pub(crate) struct State {
     pub answered: BTreeMap<String, BTreeMap<String, channel::Mark>>,
     pub routes: routes::RouteStore,
     pub health: BTreeMap<String, health::Snapshot>,
+    pub transports: BTreeMap<String, String>,
     pub placed_by: place::RemotePlacedBy,
 }
 #[derive(Serialize, Deserialize)]
@@ -1055,7 +1057,7 @@ pub(crate) fn status(
     let unfiltered = label.is_none();
     let v2 = policy::load_v2_or_default(home);
     let meta_file = v2.to_v1_shadow();
-    let (local, local_counts, alias_data) = {
+    let (mut local, local_counts, alias_data) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -1106,6 +1108,7 @@ pub(crate) fn status(
             },
         )
         .collect::<Result<Vec<_>, String>>()?;
+    meta::populate_local_name(&mut local);
     let local_health =
         unfiltered.then(|| health::collect_counts(home, local_counts.0, local_counts.1));
     let totals = unfiltered
@@ -1565,7 +1568,8 @@ pub(crate) fn list_cached_snapshot(
 }
 
 /// Complete a cached machine list off the `Sessions` registry lock by collecting local health.
-pub(crate) fn finish_list_cached(snap: CachedMachineList) -> Reply {
+pub(crate) fn finish_list_cached(mut snap: CachedMachineList) -> Reply {
+    meta::populate_local_name(&mut snap.local);
     let local_health = Some(health::collect_counts(
         &snap.home,
         snap.active,

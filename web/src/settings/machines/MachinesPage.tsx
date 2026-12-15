@@ -206,7 +206,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     {fleet && <PageSummary parts={[[t('summary.machines'), n], [t('machineUi.sumLinks'), n > 1 && (links.length || peers.length)], [t('machineUi.sumOffline'), n > 1 && peers.filter((m) => !m.online).length]]} />}
     {fleet && n === 1 && <SoloCard t={t} m={list[0]!} open={open === list[0]!.id} onOpen={() => toggleOpen(list[0]!.id)} />}
     {fleet && n > 1 && <>
-      {anyWritable(list) && <FleetRow t={t} value={fleet.runsOn} busy={busy} onChange={(v) => void policy('set', { target: { kind: 'this_mac' }, fleet_runs_on: v })} />}
+      {anyWritable(list) && <FleetRow t={t} value={fleet.runsOn} localName={list.find((m) => m.local)?.name} busy={busy} onChange={(v) => void policy('set', { target: { kind: 'this_mac' }, fleet_runs_on: v })} />}
       <div className="mach-sh">
         <h3>{t('page.machines')}</h3>
         <div className="mach-sh-tools">
@@ -229,10 +229,11 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
             list={list}
             links={links}
             hosts={Object.fromEntries((rows ?? []).map((r) => [r.machine, r.host]))}
+            transports={Object.fromEntries((rows ?? []).map((r) => [r.machine, r.transport]))}
             query={query}
             open={open}
             onOpen={toggleOpen}
-            onEdit={(m, from) => openLink({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } }, from)}
+            onEdit={(m, from) => openLink({ edit: { machine: m, link: links.find((l) => l.alias === m.alias || l.to === m.alias) } }, from)}
             onQuickLink={linkNew}
           />
         : <MachineList t={t} list={list} big={big} query={query} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}

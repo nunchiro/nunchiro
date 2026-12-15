@@ -881,3 +881,56 @@ fn machine_meta_set_refuses_read_only_host_and_wrong_case_without_orphan() {
             .is_some_and(|e| e.read_only.is_some())
     );
 }
+
+#[test]
+fn local_machine_exposes_real_hostname_when_display_name_unset() {
+    let home = TempHome::new("local-hostname-default");
+    let core = Sessions::open(home.path()).unwrap();
+    let Reply::Machines { local, .. } = crate::machines::list_cached(&core, None).unwrap() else {
+        panic!("expected Reply::Machines");
+    };
+    let local_json = serde_json::to_value(local.unwrap()).unwrap();
+    assert_eq!(local_json["label"], "This Mac");
+    assert!(local_json.get("display_name").is_none());
+    let local_name = local_json
+        .get("local_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    assert!(
+        !local_name.is_empty() && local_name != "This Mac" && local_name != "unknown",
+        "expected real local machine hostname in local_name, got: {local_json}"
+    );
+}
+
+#[test]
+fn link_views_classifies_tailscale_and_ssh_transports() {
+    let home = TempHome::new("link-views-tailscale");
+    let mut core = Sessions::open(home.path()).unwrap();
+    for (alias, host) in [
+        ("ts-ip", "100.88.12.34"),
+        ("ts-dns", "macbook.tail1234.ts.net"),
+        ("ts-v6", "fd7a:115c:a1e0::42"),
+        ("lan-box", "192.168.1.20"),
+    ] {
+        core.handle_heard(Request::Machine(crate::api::MachineReq::AddMachine {
+            alias: alias.into(),
+            host: host.into(),
+            user: None,
+            port: None,
+            replace: false,
+        }))
+        .unwrap();
+    }
+    let (_, links) = crate::sessions::machine_links::link_views(&core, home.path()).unwrap();
+    let transport_of = |alias: &str| {
+        links
+            .iter()
+            .find(|l| l.alias.as_deref() == Some(alias))
+            .map(|l| l.transport.as_str())
+            .unwrap()
+    };
+    assert_eq!(transport_of("ts-ip"), "tailscale");
+    assert_eq!(transport_of("ts-dns"), "tailscale");
+    assert_eq!(transport_of("ts-v6"), "tailscale");
+    assert_eq!(transport_of("lan-box"), "ssh");
+}

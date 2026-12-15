@@ -113,6 +113,7 @@ export function parseRefusalCode(message: string): RefusalCode | null {
 export interface LocalMachineInfo {
   label: string;
   display_name?: string | null;
+  local_name?: string | null;
   role_note?: string | null;
   max_workers?: number | null;
   active_workers?: number;

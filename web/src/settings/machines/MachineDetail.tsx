@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LinkView, MachinePolicyView } from '../../api';
 import { Icon } from '../../icons/Icon';
-import { accessLabel, type FleetMachine } from '../../machines/fleet';
+import { accessLabel, isTailscaleHost, isTailscaleTransport, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
 import { PLAIN } from '../../plainText';
 import { StrokeIcon } from '../shell/NavIcon';
@@ -103,7 +103,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const savedDisplayName = m.policy?.display_name?.trim() ?? '';
-  const defaultName = m.local ? t('machinesAccess.thisMac') : (m.alias ?? '');
+  const defaultName = m.local ? (m.defaultName || t('machinesAccess.thisMac')) : (m.alias ?? '');
   const dirtyName = nameDraft !== null && nameDraft.trim() !== savedDisplayName;
   const startRename = () => {
     setNameDraft(savedDisplayName);
@@ -176,7 +176,9 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
   const pct = h?.health.power?.source === 'battery' ? h.health.power.pct : null;
   const cores = h?.hw.cores ?? 0;
   const heavyAuto = Math.max(1, Math.floor(cores / 5));
-  const mine = m.local ? links : links.filter((l) => l.to === m.alias || l.from === m.alias);
+  const mine = m.local ? links : links.filter((l) => l.alias === m.alias || l.to === m.alias || l.from === m.alias);
+  const peerLink = !m.local ? links.find((l) => (l.alias === m.alias || l.to === m.alias) && l.editable !== false) : undefined;
+  const isTs = !m.local && (isTailscaleTransport(peerLink?.transport) || isTailscaleTransport(row?.transport) || isTailscaleHost(row?.host) || isTailscaleHost(row?.saved?.host) || isTailscaleHost(m.alias));
   const rules = m.policy?.when ?? DEFAULT_WHEN;
   const inFolders = projects.filter((p) => m.projects[p]).length;
   const connState = row?.channel?.state ?? m.channel?.state ?? (m.online ? 'up' : 'down');
@@ -188,7 +190,9 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
       <header className="mach-dh">
         <StrokeIcon name="server" />
         <h3>{m.name}</h3>
-        <span className={m.local ? 'mach-quiet' : 'mach-quiet mono'}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span>
+        {m.local
+          ? <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>
+          : <span className="mach-quiet mono">{m.alias}</span>}
         <span className="mach-quiet"><StateDot state={dotOf(m)} /> {stateWord(t, m)}</span>
         {!m.local && m.online && m.channel?.latency_ms != null && <span className={`mach-quiet mono${m.channel.latency_ms > 500 ? ' warn' : ''}`}>{t('machines.v25.ms', { ms: m.channel.latency_ms })}</span>}
         {m.updating && <span className="mach-chip acc">{t('machineUi.updatingAccess')}</span>}
@@ -426,7 +430,15 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
             {t('machineUi.projectsHere', { n: inFolders, of: projects.length })}{' '}
             <button type="button" className="mach-link" onClick={acts.openProjects}>{t('machineUi.openProjects')}</button>
           </p>
-          {m.readOnly ? <p className="mach-help mono">{`ssh ${m.alias}`}</p> : renderConnection?.(diagOpen)}
+          {m.readOnly
+            ? <>
+                <dl className="machine-kv">
+                  <dt>{t('machineUi.transport')}</dt>
+                  <dd>{isTs ? 'Tailscale' : 'SSH'}{m.online && m.channel?.latency_ms != null ? ` · ${t('machines.v25.ms', { ms: m.channel.latency_ms })}` : ''}</dd>
+                </dl>
+                <p className="mach-help mono">{`ssh ${m.alias}`}</p>
+              </>
+            : renderConnection?.(diagOpen)}
         </Coll>
       )}
     </article>

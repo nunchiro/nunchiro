@@ -91,3 +91,34 @@ fn macos_machine_form_detects_modern_mac_laptop_by_battery() {
         ("desktop", None)
     );
 }
+
+#[test]
+fn resolve_local_machine_name_prefers_computer_name_with_sanitized_fallbacks() {
+    assert_eq!(
+        resolve_local_machine_name(
+            Some("  Studio Mac mini \n"),
+            Some("studio-mac-mini"),
+            Some("studio.local")
+        ),
+        Some("Studio Mac mini".into())
+    );
+    assert_eq!(
+        resolve_local_machine_name(
+            Some("   \u{200B}\n"),
+            Some("work-laptop.local"),
+            Some("fallback.local")
+        ),
+        Some("work-laptop".into())
+    );
+    assert_eq!(
+        resolve_local_machine_name(None, None, Some("dev-box.local\n")),
+        Some("dev-box".into())
+    );
+    assert_eq!(
+        resolve_local_machine_name(Some("unknown"), Some(""), Some("unknown")),
+        None
+    );
+    let over: String = "a".repeat(120);
+    let sanitized = sanitize_machine_name(&over, false).unwrap();
+    assert_eq!(sanitized.chars().count(), 80);
+}

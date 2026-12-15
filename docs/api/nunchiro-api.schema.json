@@ -1588,7 +1588,7 @@
       "type": "object"
     },
     "Alias": {
-      "description": "Ticket 1068: an alias with the `HostName` and `User` its config Host block names (first value wins, as in ssh).",
+      "description": "Ticket 1068: an alias with the `HostName` and `User` its config Host block names (first value wins, as in ssh),\nplus optional discovery source and Tailscale transport metadata.",
       "properties": {
         "host": {
           "type": [
@@ -1598,6 +1598,30 @@
         },
         "name": {
           "type": "string"
+        },
+        "online": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tailscale_ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transport": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "user": {
           "type": [
@@ -4510,6 +4534,12 @@
             "port": null,
             "user": null
           }
+        },
+        "transport": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "user": {
           "type": [
@@ -8399,6 +8429,12 @@
         },
         "label": {
           "type": "string"
+        },
+        "local_name": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "max_workers": {
           "format": "uint32",

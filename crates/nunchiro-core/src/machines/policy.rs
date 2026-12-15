@@ -1430,6 +1430,7 @@ pub fn check_local_origin(home: &Path, from: Option<&str>) -> Result<(), String>
 pub fn validate_transport(raw: Option<String>) -> Result<String, String> {
     match raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None | Some("ssh") => Ok("ssh".into()),
+        Some("tailscale") => Ok("tailscale".into()),
         Some("ssh+tailscale") => Ok("ssh+tailscale".into()),
         Some(other) => Err(format!(
             "invalid link transport {other:?}; use ssh or ssh+tailscale"

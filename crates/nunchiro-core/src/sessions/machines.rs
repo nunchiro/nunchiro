@@ -249,6 +249,7 @@ impl Sessions {
         crate::machines::meta::LocalMachine {
             label: crate::machines::meta::local_label(),
             display_name: None,
+            local_name: None,
             role_note: meta_file.this_mac.role_note.clone(),
             max_workers: meta_file.this_mac.max_workers,
             active_workers: self.local_active_workers(),

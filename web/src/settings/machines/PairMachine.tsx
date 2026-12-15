@@ -44,11 +44,17 @@ export function PairMachine({ core, t, aliases, projects, prefill = '', focusUse
   };
   const input = useRef<HTMLInputElement>(null);
   const userInput = useRef<HTMLInputElement>(null);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelBlur = () => { if (blurTimer.current) { clearTimeout(blurTimer.current); blurTimer.current = null; } };
+  useEffect(() => () => cancelBlur(), []);
   useEffect(() => (focusUser ? userInput : input).current?.focus(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = aliases.map((a) => a.name).filter((a) => a.toLowerCase().includes(host.trim().toLowerCase())).slice(0, 8);
-  const expanded = listOpen && shown.length > 0 && !(shown.length === 1 && shown[0] === host);
+  const needle = host.trim().toLowerCase();
+  const shown = aliases
+    .filter((a) => (a.source === 'tailscale' ? `${a.name} ${a.host ?? ''} ${a.tailscale_ip ?? ''}` : a.name).toLowerCase().includes(needle))
+    .slice(0, 8);
+  const expanded = listOpen && shown.length > 0 && !(shown.length === 1 && (shown[0]!.name === host || shown[0]!.host === host));
   const offer = !edit && !user.trim() ? aliasFor(aliases, host) : undefined;
-  const choose = (a: string) => { setHost(a); setListOpen(false); setPick(-1); setProbe(null); unlink(); };
+  const choose = (a: Alias) => { cancelBlur(); setHost(a.source === 'tailscale' ? (a.host || a.name) : a.name); setListOpen(false); setPick(-1); setProbe(null); unlink(); };
   const details = () => ({ host: host.trim(), user: user.trim() || undefined, port: port.trim() ? Number(port) : undefined });
   const test = async () => {
     setTesting(true); setProbe(null); setMismatch(null); setCopyId(false);
@@ -107,11 +113,19 @@ export function PairMachine({ core, t, aliases, projects, prefill = '', focusUse
   const address = <>
     <div className="machine-combo">
       <input {...PLAIN} id="machine-alias" ref={input} role="combobox" aria-label={t('machines.host')} aria-autocomplete="list" aria-expanded={expanded} aria-controls="machine-aliases" aria-activedescendant={expanded && pick >= 0 ? `machine-alias-${pick}` : undefined}
-        value={host} onChange={(e) => { setHost(e.target.value); setListOpen(true); setPick(-1); setProbe(null); unlink(); }} onFocus={() => setListOpen(true)} onBlur={() => setListOpen(false)} onKeyDown={onHostKey} autoComplete="off" spellCheck={false} />
-      {expanded && <ul id="machine-aliases" role="listbox" aria-label={t('machines.suggestions')}>{shown.map((a, i) => <li key={a} id={`machine-alias-${i}`} role="option" aria-selected={i === pick} onMouseDown={(e) => { e.preventDefault(); choose(a); }}>{a}</li>)}</ul>}
+        value={host} onChange={(e) => { setHost(e.target.value); setListOpen(true); setPick(-1); setProbe(null); unlink(); }} onFocus={() => { cancelBlur(); setListOpen(true); }} onBlur={() => { cancelBlur(); blurTimer.current = setTimeout(() => setListOpen(false), 150); }} onKeyDown={onHostKey} autoComplete="off" spellCheck={false} />
+      {expanded && (
+        <ul id="machine-aliases" role="listbox" aria-label={t('machines.suggestions')}>
+          {shown.map((a, i) => (
+            <li key={a.name} id={`machine-alias-${i}`} role="option" aria-selected={i === pick} onMouseDown={(e) => { e.preventDefault(); choose(a); }}>
+              {a.source === 'tailscale' ? <>{a.name} <span className="mach-chip mut">{t('machineUi.tailscale')}</span></> : a.name}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
     {expanded && <p className="machine-hint">{t('machines.pickHint')}</p>}
-    {offer && <p className="machine-hint"><button type="button" className="machine-btn link" onClick={() => choose(offer.name)}>{aliasText(t, offer)}</button></p>}
+    {offer && <p className="machine-hint"><button type="button" className="machine-btn link" onClick={() => choose(offer)}>{aliasText(t, offer)}</button></p>}
     <p className="machine-hint">{t('machines.hostHelp')}</p>
     {refused && <p className="machine-hint"><Why id="why-machine-host" reason={t('settingsWhy.machineHost')} /></p>}
     {!edit && <div><button type="button" className="machine-btn link" aria-expanded={pasting} onClick={() => setPasting(!pasting)}>{t('machines.paste')}</button></div>}

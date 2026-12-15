@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CoreClient, FolderProbeResult, HealthSnapshot, LinkAccess, LinkView } from '../../api';
 import { rawError, ErrorLine } from '../../errors';
-import { accessLabel, type FleetMachine } from '../../machines/fleet';
+import { accessLabel, isTailscaleTransport, type FleetMachine } from '../../machines/fleet';
+import { PLAIN } from '../../plainText';
 import { basename } from '../../tree';
 import { StrokeIcon } from '../shell/NavIcon';
 import type { Alias, T } from './MachineRow';
@@ -38,6 +39,8 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
 }) {
   const known = new Set(list.map((m) => m.alias).filter(Boolean));
   const cands = aliases.filter((a) => !known.has(a.name));
+  const [filter, setFilter] = useState('');
+  const [user, setUser] = useState('');
   const [to, setTo] = useState(edit ? `m:${edit.machine.alias}` : '');
   const remote = edit?.link?.editable === false;
   const orig = edit ? (edit.link?.access ?? edit.machine.access ?? 'approval-required') : null;
@@ -48,27 +51,39 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  const needle = filter.trim().toLowerCase();
+  const filteredCands = needle
+    ? cands.filter((c) => `${c.name} ${c.host ?? ''} ${c.tailscale_ip ?? ''}`.toLowerCase().includes(needle))
+    : cands;
+  const sshCands = filteredCands.filter((c) => c.source !== 'tailscale');
+  const tsCands = filteredCands.filter((c) => c.source === 'tailscale');
   const cand = to.startsWith('cand:') ? cands.find((c) => c.name === to.slice(5)) : undefined;
+  const candIsTailscale = !!cand && (cand.source === 'tailscale' || isTailscaleTransport(cand.transport));
   // The alias the link is made under, and how ssh reaches it.
-  const target = edit ? { alias: edit.machine.alias!, host: undefined as string | undefined, user: undefined as string | undefined, port: undefined as number | undefined } : cand ? { alias: cand.name, host: cand.host, user: undefined as string | undefined, port: undefined as number | undefined } : null;
+  const target = edit
+    ? { alias: edit.machine.alias!, host: undefined as string | undefined, user: undefined as string | undefined, port: undefined as number | undefined }
+    : cand
+      ? { alias: cand.name, host: cand.host, user: user.trim() || undefined, port: undefined as number | undefined }
+      : null;
+  const probeTarget = cand?.source === 'tailscale' ? (target?.host || target?.alias) : target?.alias;
   const name = edit ? edit.machine.name : cand ? cand.name : '…';
   const fullLocked = !allowFull;
   // The check: Health and FolderProbe through the core's remote wrapper; it saves nothing.
   useEffect(() => {
     setCheck(null);
     setWaited(false);
-    if (!target || remote || edit) return;
+    if (!target || !probeTarget || remote || edit) return;
     let live = true;
     const wait = setTimeout(() => live && setWaited(true), 5000);
     void (async () => {
       const got: NonNullable<Check> = { found: {} };
       try {
-        const h = (await remoteCall(core, target.alias!, 'health')) as { health: HealthSnapshot };
+        const h = (await remoteCall(core, probeTarget, 'health')) as { health: HealthSnapshot };
         got.health = h.health;
         const f = (await machineCall(core, 'project_folders')) as { origins?: Record<string, string> };
         const origins = Object.entries(f.origins ?? {}).filter(([p]) => projects.includes(p));
         if (origins.length) {
-          const r = (await remoteCall(core, target.alias!, 'folder_probe', { repos: [...new Set(origins.map(([, o]) => o))], hints: [] })) as { probe: FolderProbeResult };
+          const r = (await remoteCall(core, probeTarget, 'folder_probe', { repos: [...new Set(origins.map(([, o]) => o))], hints: [] })) as { probe: FolderProbeResult };
           for (const [p, o] of origins) got.found[p] = r.probe.matches[o] ?? [];
         }
       } catch (e) {
@@ -80,9 +95,9 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
       live = false;
       clearTimeout(wait);
     };
-  }, [core, target?.alias, remote, edit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [core, probeTarget, remote, edit]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => root.current?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled), select, button')?.focus(), []);
-  const ready = !!target && (edit ? access !== orig : !!check || waited);
+  const ready = !!target && (edit ? access !== orig : !!check || waited || (cand?.source === 'tailscale' && user.trim().length > 0));
   const go = async () => {
     if (!target || busy) return;
     setBusy(true);
@@ -92,7 +107,14 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
       // those and maps only a single match. A `Read only` link maps no folder, so it sends none.
       const found = access === 'read-only' ? {} : (check?.found ?? {});
       const mapped = Object.values(found).filter((v) => v.length === 1).length;
-      const action: Record<string, unknown> = { to: target.alias, ...(target.host && target.host !== target.alias ? { host: target.host } : {}), ...(target.user ? { user: target.user } : {}), ...(target.port ? { port: target.port } : {}), access };
+      const action: Record<string, unknown> = {
+        to: target.alias,
+        ...(target.host && target.host !== target.alias ? { host: target.host } : {}),
+        ...(target.user ? { user: target.user } : {}),
+        ...(target.port ? { port: target.port } : {}),
+        ...(candIsTailscale ? { transport: 'ssh+tailscale' } : {}),
+        access,
+      };
       if (!edit && Object.keys(found).length) action.preview_folders = found;
       await policyCall(core, 'link', action);
       onDone(edit || access === 'read-only' ? t('machineUi.saved', { name, access: accessLabel(t, access) }) : t('machineUi.linked', { n: mapped }));
@@ -135,13 +157,65 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
           {edit ? (
             <span className="mach-fixed">{edit.machine.name} <span className="mono">· {edit.machine.alias}</span></span>
           ) : (
-            <select id="link-machine" className="sinp" value={to} onChange={(e) => (e.target.value === 'other' ? onOther() : setTo(e.target.value))}>
-              <option value="">{t('machineUi.chooseMachine')}</option>
-              {cands.length > 0 && <optgroup label={t('machineUi.foundSsh')}>{cands.map((c) => <option key={c.name} value={`cand:${c.name}`}>{c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}</option>)}</optgroup>}
-              <option value="other">{t('machineUi.otherAddress')}</option>
-            </select>
+            <div className="mach-link-picker">
+              {cands.length > 0 && (
+                <input
+                  {...PLAIN}
+                  type="search"
+                  className="sinp"
+                  aria-label={t('machineUi.filterMachines')}
+                  placeholder={t('machineUi.filterMachines')}
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+              )}
+              <select id="link-machine" className="sinp" value={to} onChange={(e) => { if (e.target.value === 'other') { onOther(); } else { setTo(e.target.value); setUser(''); } }}>
+                <option value="">{t('machineUi.chooseMachine')}</option>
+                {sshCands.length > 0 && (
+                  <optgroup label={t('machineUi.foundSsh')}>
+                    {sshCands.map((c) => (
+                      <option key={c.name} value={`cand:${c.name}`}>
+                        {`${c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}${isTailscaleTransport(c.transport) ? ' · Tailscale' : ''}`}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {tsCands.length > 0 && (
+                  <optgroup label={t('machineUi.foundTailscale')}>
+                    {tsCands.map((c) => (
+                      <option key={c.name} value={`cand:${c.name}`}>
+                        {`${c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}${c.online === false ? ` · ${t('machineUi.state.offline')}` : ''}`}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value="other">{t('machineUi.otherAddress')}</option>
+              </select>
+              {candIsTailscale && (
+                <span className="mach-link-meta">
+                  <span className="mach-chip mut" data-tailscale-badge="">{t('machineUi.tailscale')}</span>
+                  {cand?.host && <span className="mach-quiet mono">{cand.host}</span>}
+                  {cand?.tailscale_ip && cand.tailscale_ip !== cand.host && <span className="mach-quiet mono">{cand.tailscale_ip}</span>}
+                </span>
+              )}
+            </div>
           )}
         </div>
+        {!edit && cand?.source === 'tailscale' && (
+          <div className="mach-frow">
+            <label htmlFor="link-user">{t('machineUi.linkUser')}</label>
+            <input
+              {...PLAIN}
+              id="link-user"
+              className="sinp mono"
+              maxLength={64}
+              placeholder={t('machines.user')}
+              disabled={busy}
+              value={user}
+              onChange={(e) => setUser(e.target.value)}
+            />
+          </div>
+        )}
         <div className="mach-frow">
           <span id="link-access">{t('machineUi.access')}</span>
           <div className="mach-seg acc" role="radiogroup" aria-labelledby="link-access">

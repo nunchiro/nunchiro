@@ -2,7 +2,7 @@
 // `Map | List` view of 2 or more machines. A click on a machine opens its detail panel below (MachineDetail.tsx).
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LinkView } from '../../api';
-import { accessLabel, writableLinks, type FleetMachine } from '../../machines/fleet';
+import { accessLabel, isTailscaleHost, isTailscaleTransport, writableLinks, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
 import { StrokeIcon } from '../shell/NavIcon';
 import type { T } from './MachineRow';
@@ -65,7 +65,10 @@ export function SoloCard({ t, m, open, onOpen }: { t: T; m: FleetMachine; open: 
       <button type="button" className={`mach-solo${open ? ' on' : ''}`} data-machine-card="this-mac" data-machine-node="this-mac" aria-expanded={open} onClick={(e) => (e.currentTarget.focus(), onOpen())}>
         <StrokeIcon name="server" />
         <span className="mach-solo-body">
-          <span className="mach-solo-name">{t('machinesAccess.thisMac')}</span>
+          <span className="mach-solo-name">
+            <span>{m.name}</span>
+            {m.name !== t('machinesAccess.thisMac') && <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>}
+          </span>
           <span className="mach-solo-line">{room != null ? t('machineUi.soloLine', { n: m.active, room }) : t('machineUi.workers', { n: m.active })}</span>
           <span className="mach-solo-line">{[t(memTight(m) ? 'machineUi.memory.tight' : 'machineUi.memory.normal'), free && t('machineUi.free', { size: free })].filter(Boolean).join(' · ')}</span>
         </span>
@@ -77,12 +80,14 @@ export function SoloCard({ t, m, open, onOpen }: { t: T; m: FleetMachine; open: 
 }
 
 /** `New work runs on [ This Mac | Any ready machine ]`: the one fleet default, shown when a writable link exists. */
-export function FleetRow({ t, value, busy, onChange }: { t: T; value: 'this' | 'any'; busy: boolean; onChange: (v: 'this' | 'any') => void }) {
+export function FleetRow({ t, value, localName, busy, onChange }: { t: T; value: 'this' | 'any'; localName?: string; busy: boolean; onChange: (v: 'this' | 'any') => void }) {
+  const thisMac = t('machinesAccess.thisMac');
+  const thisLabel = localName && localName !== thisMac ? `${localName} (${thisMac})` : thisMac;
   return (
     <div className="mach-fleet" data-setting="machines.runsOn">
       <label htmlFor="mach-runs-on">{t('machineUi.runsOn')}</label>
       <select id="mach-runs-on" className="sinp" value={value} disabled={busy} onChange={(e) => onChange(e.target.value as 'this' | 'any')}>
-        <option value="this">{t('machinesAccess.thisMac')}</option>
+        <option value="this">{thisLabel}</option>
         <option value="any">{t('machineUi.anyReady')}</option>
       </select>
       <span className="mach-help">{t(value === 'any' ? 'machineUi.anyHelp' : 'machineUi.thisHelp')}</span>
@@ -100,7 +105,7 @@ const clampPan = (v: number) => Math.min(PAN_LIMIT, Math.max(-PAN_LIMIT, Math.ro
 export function matchesMachine(m: FleetMachine, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  const hay = `${m.name} ${m.alias ?? ''} ${m.policy?.role_note ?? ''} ${(m.policy?.labels ?? []).join(' ')}`.toLowerCase();
+  const hay = `${m.name} ${m.defaultName ?? ''} ${m.local ? 'this mac' : ''} ${m.alias ?? ''} ${m.policy?.role_note ?? ''} ${(m.policy?.labels ?? []).join(' ')}`.toLowerCase();
   return hay.includes(needle);
 }
 
@@ -110,18 +115,8 @@ const linksOutCount = (links: LinkView[], peerCount: number) =>
 const linksOutText = (t: T, n: number) =>
   n === 0 ? t('machineUi.linksOut.none') : n === 1 ? t('machineUi.linksOut.one') : t('machineUi.linksOut.many', { n });
 
-const isTailscaleHost = (host?: string | null): boolean => {
-  if (!host) return false;
-  const h = host.trim().toLowerCase();
-  if (h.endsWith('.ts.net')) return true;
-  const m = h.match(/^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return false;
-  const [b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  return b >= 64 && b <= 127 && c <= 255 && d <= 255;
-};
-
-const transportCue = (link?: LinkView, host?: string | null) =>
-  link?.transport?.toLowerCase() === 'tailscale' || isTailscaleHost(host) ? 'Tailscale' : 'SSH';
+const transportCue = (link?: LinkView, host?: string | null, detailTransport?: string | null) =>
+  isTailscaleTransport(link?.transport) || isTailscaleTransport(detailTransport) || isTailscaleHost(host) ? 'Tailscale' : 'SSH';
 
 /** The link line's state: the connection only, never the machine's work. A `connecting` or `reconnecting` channel is not
  *  `online` yet, so it is read before `online`. */
@@ -197,6 +192,9 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
         <span className="mach-node-top">
           <span className="mach-node-ico"><StrokeIcon name={deviceOf(m)} /></span>
           <span className="mach-node-name">{m.name}</span>
+          {m.local && m.name !== t('machinesAccess.thisMac') && (
+            <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>
+          )}
           {/* Offline is already the status line; the chip stays for the other exceptions. */}
           {(m.online || m.updating) && <ExceptionChip t={t} m={m} />}
         </span>
@@ -228,18 +226,19 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
 /** Curved SVG bezier link from This Mac to a peer: connection health by stroke style, transport capsule + clickable access
  *  chip, hollow arrowhead and eye glyph for `Read only`, amber outline for `Full access`, and `Updating access` while in
  *  flight. */
-function Edge({ t, m, link, host, geom, onEdit, setRef }: {
+function Edge({ t, m, link, host, transport, geom, onEdit, setRef }: {
   t: T;
   m: FleetMachine;
   link?: LinkView;
   host?: string | null;
+  transport?: string | null;
   geom: EdgeGeom;
   onEdit: (from: HTMLElement) => void;
   setRef: (el: HTMLSpanElement | null) => void;
 }) {
   const access = link?.access ?? m.access;
   const word = m.updating ? t('machineUi.updatingAccess') : accessLabel(t, access);
-  const cue = transportCue(link, host);
+  const cue = transportCue(link, host, transport);
   const pathD = `M ${geom.sx} ${geom.sy} C ${geom.c1x} ${geom.sy}, ${geom.c2x} ${geom.ey}, ${geom.ex} ${geom.ey}`;
   const arrowD = `M ${geom.ex - 1} ${geom.ey - 4.5} L ${geom.ex + 7} ${geom.ey} L ${geom.ex - 1} ${geom.ey + 4.5} Z`;
   return (
@@ -260,11 +259,12 @@ function Edge({ t, m, link, host, geom, onEdit, setRef }: {
 }
 
 /** 2-8 machines by default: interactive dot-grid canvas with zoom/pan, status legend, and curved SVG links. */
-export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpen, onEdit, onQuickLink }: {
+export function MachineMap({ t, list, links, hosts = {}, transports = {}, query = '', open, onOpen, onEdit, onQuickLink }: {
   t: T;
   list: FleetMachine[];
   links: LinkView[];
   hosts?: Record<string, string | null | undefined>;
+  transports?: Record<string, string | null | undefined>;
   query?: string;
   open: string | null;
   onOpen: (id: string) => void;
@@ -440,8 +440,9 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
                   <Edge
                     t={t}
                     m={m}
-                    link={links.find((l) => l.to === m.alias && l.editable !== false)}
+                    link={links.find((l) => (l.alias === m.alias || l.to === m.alias) && l.editable !== false)}
                     host={m.alias ? hosts[m.alias] : undefined}
+                    transport={m.alias ? transports[m.alias] : undefined}
                     geom={geom}
                     onEdit={(from) => onEdit(m, from)}
                     setRef={(el) => { edgeRefs.current[m.id] = el; }}
@@ -522,7 +523,7 @@ export function MachineList({ t, list, big, query = '', open, onOpen, onPlace }:
         {rows.length === 0 && <p className="mach-note">{t('machineUi.noMatch')}</p>}
         {rows.map((m) => (
           <div key={m.id} role="row" tabIndex={0} className={`mach-lr${open === m.id ? ' on' : ''}`} data-machine-item={m.id} aria-label={t('machineUi.open', { name: m.name })} onClick={(e) => !(e.target as HTMLElement).closest('select,button') && onOpen(m.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onOpen(m.id)}>
-            <span role="cell" className="mach-l-name"><button type="button" className="mach-l-btn" aria-label={t('machineUi.open', { name: m.name })} onClick={() => onOpen(m.id)}><StateDot state={dotOf(m)} /><b>{m.name}</b><span className={m.local ? 'mach-quiet' : 'mach-quiet mono'}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span></button></span>
+            <span role="cell" className="mach-l-name"><button type="button" className="mach-l-btn" aria-label={t('machineUi.open', { name: m.name })} onClick={() => onOpen(m.id)}><StateDot state={dotOf(m)} /><b>{m.name}</b>{m.local ? <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span> : <span className="mach-quiet mono">{m.alias}</span>}</button></span>
             <span role="cell">{!m.online ? '—' : <>{!m.readOnly && <Meter m={m} />}<span className="mach-num">{m.readOnly ? m.active : countText(t, m)}</span></>}</span>
             <span role="cell"><ExceptionChip t={t} m={m} /></span>
             <span role="cell">{m.readOnly ? '—' : (

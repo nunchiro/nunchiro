@@ -31,6 +31,7 @@ import { ImageChips } from '../images/Chips';
 import { useSideChats } from './useSideChats';
 import { boxText, useComposerSend } from './useComposerSend';
 import { useRefs } from './contextRefs';
+import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
 import { busyRow, takeRow, useQueue } from './queued';
@@ -231,6 +232,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const id = target.id;
     return core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
+        clearPendingSteer(id, row.id);
         forgetPrompt(row.id); // the start screen's prompt: its words are in a box again
         if ((box.dataset.draftFor ?? id) === id) return toBox(box, row.content); // a box with no draftFor is not the shared one
         // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so a held message and a draft

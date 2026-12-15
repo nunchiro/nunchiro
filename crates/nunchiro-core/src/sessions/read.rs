@@ -694,7 +694,8 @@ impl Sessions {
             .is_some_and(|e| e.agent_ended && e.card_due.is_none());
         meta.agent_ended = shell_left;
         let live = meta.state == SessionState::Running && !shell_left;
-        meta.pending_switch = live.then(|| next_switch::wire(self, &meta.id)).flatten();
+        meta.pending_switch =
+            next_switch::wire(self, &meta.id).filter(|ps| live || ps.state == "failed");
         self.snapshot_mode_fields(&mut meta, live, allow_full, ledger);
         meta.limit = self.session_limit(&meta.id, live, queue::now_ms() as i64 / 1000); // ticket 372
         // Look 1117 v13 (Home S3-5): only an ended local row is looked at, so a live one costs no stat per snapshot.

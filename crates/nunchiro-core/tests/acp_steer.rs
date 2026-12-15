@@ -224,7 +224,9 @@ fn acp_steer_delivers_queued_text_once_after_cancel() {
 
 #[test]
 fn acp_steer_timeout_keeps_text_visible() {
-    let core = Core::new("acpslow", &[("NUNCHIRO_STEER_SLOW_MS", "150")]);
+    use std::os::unix::fs::MetadataExt;
+
+    let core = Core::new("acpslow", &[("NUNCHIRO_STEER_SLOW_MS", "300")]);
     let id = core.start_acp();
     let gate = core.home.join("release-deaf");
     let p = core
@@ -236,16 +238,36 @@ fn acp_steer_timeout_keeps_text_visible() {
     assert_eq!(steer["Ok"]["send"]["status"], "queued", "{steer}");
     let send_id = steer["Ok"]["send"]["id"].as_str().unwrap().to_string();
 
-    // Wait for STEER_SLOW -> send_waits transitions from stopping to stop_slow.
-    home::wait_until("send_waits becomes stop_slow", TIMEOUT, || {
-        let s = core.session(&id);
-        let why = s["send_waits"][&send_id].as_str().unwrap_or("");
-        if why == "stop_slow" {
-            Ok(())
-        } else {
-            Err(json!({"why": why}))
-        }
-    });
+    // Initially waits as "stopping" before STEER_SLOW elapses.
+    let s0 = core.session(&id);
+    assert_eq!(
+        s0["send_waits"][&send_id].as_str(),
+        Some("stopping"),
+        "expected stopping before STEER_SLOW: {s0}"
+    );
+    let meta_before = fs::metadata(core.home.join("sessions.json")).unwrap();
+    let stamp_before = (
+        meta_before.ino(),
+        meta_before.mtime(),
+        meta_before.mtime_nsec(),
+    );
+
+    // Wait for STEER_SLOW -> send_waits transitions from stopping to stop_slow AND core persists the revision bump.
+    home::wait_until(
+        "send_waits becomes stop_slow with revision bump",
+        TIMEOUT,
+        || {
+            let s = core.session(&id);
+            let why = s["send_waits"][&send_id].as_str().unwrap_or("");
+            let meta_now = fs::metadata(core.home.join("sessions.json")).unwrap();
+            let stamp_now = (meta_now.ino(), meta_now.mtime(), meta_now.mtime_nsec());
+            if why == "stop_slow" && stamp_now != stamp_before {
+                Ok(())
+            } else {
+                Err(json!({"why": why, "saved": stamp_now != stamp_before}))
+            }
+        },
+    );
 
     // Row stays queued and no second prompt was written yet.
     let s = core.session(&id);

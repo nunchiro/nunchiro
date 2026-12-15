@@ -574,3 +574,216 @@ fn failed_restart_returns_queued_words() {
     }
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn failed_restart_caps_send_log_and_prunes_widget_hashes() {
+    let home = scratch("carry-failed-caplog");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let _bin = setup_fake_agent(&home, AgentKind::Claude);
+
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (claude_id, row_id) = {
+        let mut s = registry.lock().unwrap();
+        let id = start_fake_session(
+            &mut s,
+            &project,
+            AgentKind::Claude,
+            "cl",
+            Some("opus"),
+            None,
+        );
+        s.queue.acp_turn(&id, true).unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
+        // Pre-fill send_log to SEND_LOG_LIMIT (256).
+        let log = &mut s.entries.get_mut(&id).unwrap().meta.send_log;
+        for i in 0..crate::delivery::SEND_LOG_LIMIT {
+            log.push(crate::delivery::Send {
+                id: format!("hist-{i}"),
+                sender: "user".into(),
+                at: i as u64,
+                content: format!("msg {i}"),
+                keys: vec![],
+                submit: true,
+                status: "delivered".into(),
+                completion_seq: 0,
+                last_activity: 0,
+                settle: None,
+                remote: None,
+                replaced: None,
+            });
+        }
+        assert_eq!(
+            s.entries[&id].meta.send_log.len(),
+            crate::delivery::SEND_LOG_LIMIT
+        );
+        let row = s
+            .begin_send("user", &id, "overflow row".into(), vec![], true, "queued")
+            .unwrap();
+        s.send_meta
+            .widget_hashes
+            .insert(row.id.clone(), "hash-123".into());
+        (id, row.id)
+    };
+    let artifacts = home.join("artifacts");
+    let _ = fs::remove_dir_all(&artifacts);
+    fs::write(&artifacts, "block-restart").unwrap();
+    let err = crate::sessions::switch_model(
+        &registry,
+        Request::Session(SessionReq::SwitchModel {
+            id: claude_id.clone(),
+            model: Some("opus".into()),
+            effort: None,
+            fast: Some(true),
+            ultracode: None,
+        }),
+    )
+    .unwrap_err();
+    assert!(err.contains("stopped and did not restart"), "{err}");
+    {
+        let mut s = registry.lock().unwrap();
+        let entry = &s.entries[&claude_id];
+        assert!(
+            entry.meta.send_log.len() <= crate::delivery::SEND_LOG_LIMIT,
+            "send_log exceeded SEND_LOG_LIMIT: {}",
+            entry.meta.send_log.len()
+        );
+        assert!(
+            entry
+                .meta
+                .send_log
+                .iter()
+                .any(|r| r.id == row_id && r.status == "canceled"),
+            "canceled row missing from capped send_log"
+        );
+        assert!(
+            !s.send_meta.widget_hashes.contains_key(&row_id),
+            "widget_hashes still holds retired send_id {row_id}"
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    // Remove blocking artifacts file and prove Sessions::open reloads sessions.json cleanly without "send log limit exceeded".
+    let _ = fs::remove_file(&artifacts);
+    let reopened =
+        Sessions::open(&home).expect("Sessions::open must reload cleanly after restore_canceled");
+    assert!(reopened.entries.contains_key(&claude_id));
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn remote_lead_retains_worktree_grant_and_delivers_carried_send_after_codex_restart() {
+    let home = scratch("carry-remote-worktree");
+    let lead_project = home.join("lead-proj");
+    let worktree_dir = home.join("worker-wt");
+    fs::create_dir_all(&lead_project).unwrap();
+    fs::create_dir_all(&worktree_dir).unwrap();
+    let lead_project = fs::canonicalize(&lead_project).unwrap();
+    let worktree_dir = fs::canonicalize(&worktree_dir).unwrap();
+    setup_fake_agent(&home, AgentKind::Codex);
+
+    let core = Sessions::open(&home).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let (lead_id, worker_id, send_id) = {
+        let mut s = registry.lock().unwrap();
+        let lead_id = start_fake_session(
+            &mut s,
+            &lead_project,
+            AgentKind::Codex,
+            "remote-lead",
+            Some("gpt-5"),
+            None,
+        );
+        let worker_id = start_fake_session(
+            &mut s,
+            &worktree_dir,
+            AgentKind::Codex,
+            "wt-worker",
+            Some("gpt-5"),
+            Some(&lead_id),
+        );
+        s.grants.remote.insert(lead_id.clone());
+        s.grants
+            .worktrees
+            .insert(worker_id.clone(), worktree_dir.clone());
+        let row = s
+            .begin_send(
+                &lead_id,
+                &worker_id,
+                "from remote lead".into(),
+                vec![],
+                true,
+                "queued",
+            )
+            .unwrap();
+        assert_eq!(row.remote, Some(true));
+        (lead_id, worker_id, row.id)
+    };
+
+    let Reply::Started {
+        session: new_worker,
+        ..
+    } = switch_codex(&registry, &worker_id, "gpt-6-luna").unwrap()
+    else {
+        panic!("expected Started");
+    };
+    {
+        let mut s = registry.lock().unwrap();
+        assert_eq!(
+            s.grants.worktrees.get(&new_worker.id),
+            Some(&worktree_dir),
+            "grants.worktrees[new] must carry over from old worker"
+        );
+        assert!(
+            !s.grants.worktrees.contains_key(&worker_id),
+            "grants.worktrees[old] must be removed"
+        );
+        let caller = crate::grants::Caller {
+            id: lead_id.clone(),
+            project: lead_project.clone(),
+        };
+        assert!(
+            s.grants
+                .owns_as(true, &caller, &s.entries[&new_worker.id].meta),
+            "remote lead must still own restarted worktree worker"
+        );
+        // Feed an idle composer screen on new_worker and run delivery_pass: carried row must NOT be canceled by send_refused.
+        let entry = s.entries.get_mut(&new_worker.id).unwrap();
+        entry
+            .observer
+            .screen
+            .feed(b"\x1b[2J\x1b[H\xe2\x80\xba \r\n\r\n  gpt-6-luna medium \xc2\xb7 /tmp\r\n");
+        entry.observer.behind = false;
+        entry.observer.unlisted = false;
+        entry.observer.before_box = false;
+        s.delivery_pass().unwrap();
+        let entry = &s.entries[&new_worker.id];
+        assert!(
+            !entry
+                .meta
+                .send_log
+                .iter()
+                .any(|r| r.id == send_id && r.status == "canceled"),
+            "carried remote-lead send must NOT be canceled by send_refused: log={:?}",
+            entry.meta.send_log
+        );
+        assert!(
+            entry
+                .meta
+                .send_queue
+                .iter()
+                .any(|r| r.id == send_id && r.status == "attempting")
+                || entry
+                    .meta
+                    .send_log
+                    .iter()
+                    .any(|r| r.id == send_id && r.status == "delivered"),
+            "carried remote-lead send should be attempting or delivered: queue={:?} log={:?}",
+            entry.meta.send_queue,
+            entry.meta.send_log
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}

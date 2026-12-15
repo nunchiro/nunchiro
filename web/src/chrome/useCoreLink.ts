@@ -17,7 +17,7 @@ import { isImportedTab } from '../firstrun/imported';
 import { fetchDaily, inDigest, lastDaily, onDaily } from '../digest/digest';
 import { rawError } from '../errors';
 import { isRestart, restarting } from './restart';
-import { getDraft, setDraft } from '../composer-drafts';
+import { moveDraft } from '../composer-drafts';
 import { moveQueue } from '../chat/queued';
 import { hintTray } from './trayHint';
 import { isIdleParkEvent, windowFocused } from './idlePark';
@@ -57,6 +57,7 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
   useEffect(() => onDaily(() => setOwnerList(cards(rawOwner.current))), [setOwnerList]);
   const linkHad = useRef(false); // a snapshot since the link last came up listed sessions
   const byCommand = useRef(new Set<string>()); // ticket 1013 F6: command-closed sessions whose tab went once
+  const movedHeirs = useRef(new Set<string>()); // heir transitions already migrated once
   const orderRef = useRef<string[]>([]); // v1a-41: startup tabs open in the saved session order
   orderRef.current = settings.order;
   // Until the core's first layout.toml answer (a layout, none, or an error) the store holds the default, which has no
@@ -97,12 +98,11 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       const heir = new Map(list.flatMap((s) => (s.resumed_from ?? []).filter((old) => !known.has(old)).map((old) => [old, s.id] as const)));
       if (heir.size) {
         for (const [old, next] of heir) {
+          const edge = `${old}\0${next}`;
+          if (movedHeirs.current.has(edge)) continue;
+          movedHeirs.current.add(edge);
           moveQueue(old, next);
-          const draft = getDraft(old);
-          if (draft && !getDraft(next)) {
-            setDraft(next, draft);
-            setDraft(old, '');
-          }
+          moveDraft(old, next);
         }
         setTabs((t) => (t.some((id) => heir.has(id)) ? t.map((id) => heir.get(id) ?? id).filter((x, i, a) => a.indexOf(x) === i) : t));
         setActive((a) => (a && heir.get(a)) ?? a);

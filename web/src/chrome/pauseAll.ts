@@ -4,6 +4,8 @@
 // start (a person's, a lead's, another session's) still runs.
 import type { CoreClient } from '../api';
 import { interruptTurn } from '../chat/interrupt';
+import { STOP_RETURN_EVENT } from '../chat/stopped';
+import { getDraft, setDraft } from '../composer-drafts';
 import { errorNote, notePlain, type Note } from '../errors';
 import type { T } from '../i18n';
 import { listSchedules, pauseSchedule, scheduleList, triggerOp } from '../schedule/schedules';
@@ -36,9 +38,20 @@ async function run(core: CoreClient, sessions: Session[]): Promise<Paused> {
     const on = await read(triggerOp<{ name: string; paused?: boolean }>(core, { do: 'list' }).then((list) => list.filter((x) => !x.paused)));
     return all(on.map((x) => triggerOp(core, { do: 'pause', name: x.name, paused: true })));
   };
+  const mergeLiveDraft = (id: string, text: string) => {
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      const ev = new CustomEvent(STOP_RETURN_EVENT, { detail: { id, text, merge: true }, cancelable: true });
+      if (!window.dispatchEvent(ev)) return;
+    }
+    const box = typeof document !== 'undefined' ? document.querySelector<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`) : null;
+    const kept = box ? box.value : getDraft(id);
+    const merged = kept ? `${text}\n${kept}` : text;
+    if (box) box.value = merged;
+    setDraft(id, merged);
+  };
   // The agents go first in this list, so their Esc is on the wire before either list is read.
   const [agents, off, held] = await Promise.all([
-    all(sessions.filter((s) => s.state === 'running' && s.kind !== 'shell' && s.attention.working).map((s) => interruptTurn(core, s))),
+    all(sessions.filter((s) => s.state === 'running' && s.kind !== 'shell' && s.attention.working).map((s) => interruptTurn(core, s, mergeLiveDraft))),
     schedules(),
     triggers(),
   ]);

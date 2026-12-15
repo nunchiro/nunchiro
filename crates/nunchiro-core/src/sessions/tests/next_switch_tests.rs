@@ -1019,3 +1019,437 @@ fn midturn_switch_applies_for_claude_and_codex_before_next_prompt() {
     }
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn home_locked_acp_steer_refuses_bang_and_slash_prefixes() {
+    let home = scratch("acp-steer-homelock");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let (id, log) = start_fake_acp(&home, &project, &mut core, &[]);
+    core.entries.get_mut(&id).unwrap().meta.home_lock = true;
+
+    core.send("user", &id, "hold".into(), vec![], true).unwrap();
+    assert!(core.entries[&id].acp.as_ref().unwrap().prompting());
+
+    for bad in ["/status", "  /status", "!ls", "#note", "&bg"] {
+        let err = core
+            .steer_now("lead-1", &id, bad.into(), &[])
+            .expect_err(&format!("expected home_lock refusal for {bad:?}"));
+        assert_eq!(
+            err,
+            "text for the chief of staff's seat may not start with ! / # or &"
+        );
+    }
+    assert!(
+        core.entries[&id].meta.send_queue.is_empty(),
+        "refused prefixes must not queue rows"
+    );
+    assert!(
+        acp_logged(&log)
+            .iter()
+            .all(|m| m["method"] != "session/cancel"),
+        "refused prefixes must not send session/cancel"
+    );
+
+    let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn applying_switch_refuses_raw_enter_and_blank_composer_text() {
+    let home = scratch("switch-apply-guards");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let log = home.join("claude.stdin");
+    setup_fake_pty(&home, AgentKind::Claude, &log);
+
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let id = {
+        let mut s = registry.lock().unwrap();
+        let id = start_pty(&mut s, &project, AgentKind::Claude, Some("opus"));
+        s.queue.acp_turn(&id, true).unwrap();
+        id
+    };
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("sonnet"), None)).unwrap();
+
+    {
+        let mut s = registry.lock().unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
+        s.delivery_pass().unwrap();
+        assert!(s.entries[&id].switch.is_some());
+        assert!(next_switch::is_applying(&s, &id));
+
+        // Composer submits real words while Applying -> queued cleanly and sets held_enter.
+        let ok = s
+            .handle(Request::Chat(ChatReq::SendText {
+                id: id.clone(),
+                text: "valid words while applying".into(),
+                seen: vec![],
+                composer: true,
+                unheard: false,
+            }))
+            .unwrap();
+        assert!(matches!(ok, Reply::Ack));
+        assert!(s.entries[&id].delivery.held_enter);
+
+        let before = wait_for_bytes(&log, b"\x1bp");
+
+        // Non-composer raw SendKeys(["enter"]) must NOT consume held_enter or write to PTY.
+        let err_keys = s
+            .handle(Request::Chat(ChatReq::SendKeys {
+                id: id.clone(),
+                keys: vec!["enter".into()],
+                seen: vec![],
+                composer: false,
+            }))
+            .expect_err("raw non-composer enter must be refused while Applying");
+        assert_eq!(err_keys, "model switch in progress");
+        assert!(
+            s.entries[&id].delivery.held_enter,
+            "held_enter must stay armed for the composer's own Enter"
+        );
+
+        // Blank composer SendText ("\r" and whitespace-only) must ALSO be refused and write 0 bytes.
+        for blank in ["\r", "   ", "\x1b[200~\r\x1b[201~"] {
+            let err_blank = s
+                .handle(Request::Chat(ChatReq::SendText {
+                    id: id.clone(),
+                    text: blank.into(),
+                    seen: vec![],
+                    composer: true,
+                    unheard: false,
+                }))
+                .expect_err(&format!(
+                    "blank composer SendText {blank:?} must be refused while Applying"
+                ));
+            assert_eq!(err_blank, "model switch in progress");
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let after = fs::read(&log).unwrap_or_default();
+        assert_eq!(
+            after.len(),
+            before.len(),
+            "refused raw enter and blank composer text must write 0 PTY bytes: {:?}",
+            String::from_utf8_lossy(&after[before.len()..])
+        );
+
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn acp_steer_refuses_when_not_in_a_turn() {
+    let home = scratch("acp-steer-idle-guard");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let (id, _log) = start_fake_acp(&home, &project, &mut core, &[]);
+
+    let err = {
+        let queue = &mut core.queue;
+        let acp = core.entries.get_mut(&id).unwrap().acp.as_mut().unwrap();
+        assert!(!acp.prompting());
+        acp.steer(queue, "send-idle").unwrap_err()
+    };
+    assert_eq!(err, "agent is not in a turn");
+    let acp = core.entries[&id].acp.as_ref().unwrap();
+    assert!(acp.steer_phase().is_none());
+    assert!(acp.steer_stop_phase().is_none());
+
+    let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn acp_send_text_cr_clears_stale_held_enter() {
+    let home = scratch("acp-held-enter-reset");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let (id, _log) = start_fake_acp(&home, &project, &mut core, &[]);
+
+    // Send without trailing \r -> sets held_enter = true.
+    core.handle(Request::Chat(ChatReq::SendText {
+        id: id.clone(),
+        text: "say:first".into(),
+        seen: vec![],
+        composer: false,
+        unheard: false,
+    }))
+    .unwrap();
+    assert!(core.entries[&id].delivery.held_enter);
+
+    // Send with trailing \r -> clears stale held_enter back to false.
+    core.handle(Request::Chat(ChatReq::SendText {
+        id: id.clone(),
+        text: "say:second\r".into(),
+        seen: vec![],
+        composer: false,
+        unheard: false,
+    }))
+    .unwrap();
+    assert!(!core.entries[&id].delivery.held_enter);
+
+    // Follow-up lone Enter must now error instead of silently acking stale held_enter.
+    let err = core
+        .handle(Request::Chat(ChatReq::SendKeys {
+            id: id.clone(),
+            keys: vec!["enter".into()],
+            seen: vec![],
+            composer: false,
+        }))
+        .unwrap_err();
+    assert!(err.contains("an ACP agent has no terminal"), "{err}");
+
+    let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn failed_deferred_codex_restart_remains_visible_on_exited_session_until_dismissed() {
+    let home = scratch("codex-failed-visible");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let log = home.join("codex.stdin");
+    setup_fake_pty(&home, AgentKind::Codex, &log);
+
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let id = {
+        let mut s = registry.lock().unwrap();
+        let id = start_pty(&mut s, &project, AgentKind::Codex, Some("gpt-5"));
+        s.queue.acp_turn(&id, true).unwrap();
+        id
+    };
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-6-luna"), None)).unwrap();
+
+    let nonce = {
+        let mut s = registry.lock().unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
+        next_switch::advance(&mut s);
+        let ns = s.entries[&id].delivery.next_switch.as_ref().unwrap();
+        assert!(ns.is_applying());
+        ns.nonce
+    };
+
+    // Force restart failure AFTER old Codex stops by replacing home/artifacts with a regular file.
+    let artifacts = home.join("artifacts");
+    let _ = fs::remove_dir_all(&artifacts);
+    fs::write(&artifacts, "block-codex-restart").unwrap();
+
+    next_switch::run_codex_job(&registry, &id, nonce, Some("gpt-6-luna".into()), None);
+
+    {
+        let mut s = registry.lock().unwrap();
+        assert_eq!(s.entries[&id].meta.state, SessionState::Exited);
+        // Subsequent advance() must NOT wipe Failed on the exited session!
+        next_switch::advance(&mut s);
+        let snap = s.snapshot_session(&s.entries[&id].meta);
+        let ps = snap
+            .pending_switch
+            .expect("failed deferred Codex restart must remain visible on exited session");
+        assert_eq!(ps.state, "failed");
+        assert!(
+            ps.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("stopped and did not restart"),
+            "{ps:?}"
+        );
+    }
+
+    // Dismissing with the running pair clears the Failed chip even on the exited session.
+    let ack = crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-5"), None))
+        .expect("dismissing failed switch on exited session must Ack");
+    assert!(matches!(ack, Reply::Ack));
+    {
+        let mut s = registry.lock().unwrap();
+        assert!(
+            s.snapshot_session(&s.entries[&id].meta)
+                .pending_switch
+                .is_none()
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn immediate_switch_on_blocked_state_clears_stale_pending_switch() {
+    let home = scratch("switch-clear-stale");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let log = home.join("claude.stdin");
+    setup_fake_pty(&home, AgentKind::Claude, &log);
+
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let id = {
+        let mut s = registry.lock().unwrap();
+        let id = start_pty(&mut s, &project, AgentKind::Claude, Some("opus"));
+        s.queue.acp_turn(&id, true).unwrap();
+        id
+    };
+    // Queue a pending switch while working, then end turn and put a usage limit on screen (so blocked_state == true).
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("sonnet"), None)).unwrap();
+    {
+        let mut s = registry.lock().unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
+        let reset = claude_reset_ahead();
+        let screen = format!(
+            "\x1b[2J\x1b[H You've hit your 5-hour limit \u{b7} resets {reset} (Asia/Seoul)\r\n────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n"
+        );
+        s.entries
+            .get_mut(&id)
+            .unwrap()
+            .observer
+            .screen
+            .feed(screen.as_bytes());
+        crate::usage::observe_limit(
+            &s.home,
+            &id,
+            AgentKind::Claude,
+            None,
+            &screen,
+            queue::now_ms() as i64 / 1000,
+            &crate::usage::local_offset,
+        );
+        let snap = s.snapshot_session(&s.entries[&id].meta);
+        assert!(snap.limit.is_some(), "expected usage limit on snapshot");
+        assert!(snap.pending_switch.is_some());
+    }
+
+    // Newer immediate pick runs via blocked_state -> succeeds and clears the stale pending_switch!
+    let reply =
+        crate::sessions::switch_model(&registry, switch_req(&id, Some("haiku"), None)).unwrap();
+    assert!(matches!(reply, Reply::Delivery { .. }));
+    {
+        let mut s = registry.lock().unwrap();
+        assert!(
+            s.entries[&id].delivery.next_switch.is_none(),
+            "stale pending_switch must be cleared when a newer immediate pick succeeds"
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn claude_pending_switch_failure_surfaces_concrete_picker_reason() {
+    let home = scratch("claude-fail-reason");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let log = home.join("claude.stdin");
+    setup_fake_pty(&home, AgentKind::Claude, &log);
+
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let id = {
+        let mut s = registry.lock().unwrap();
+        let id = start_pty(&mut s, &project, AgentKind::Claude, Some("opus"));
+        s.queue.acp_turn(&id, true).unwrap();
+        id
+    };
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("sonnet"), None)).unwrap();
+
+    {
+        let mut s = registry.lock().unwrap();
+        s.queue.acp_turn(&id, false).unwrap();
+        s.delivery_pass().unwrap();
+        assert!(s.entries[&id].switch.is_some());
+        // Backdate picker send past 4s timeout so advance_switches fails with concrete picker timeout reason.
+        s.entries
+            .get_mut(&id)
+            .unwrap()
+            .switch
+            .as_mut()
+            .unwrap()
+            .sent = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(6))
+            .unwrap();
+        s.advance_switches().unwrap();
+        let ps = s
+            .snapshot_session(&s.entries[&id].meta)
+            .pending_switch
+            .expect("failed switch must remain visible");
+        assert_eq!(ps.state, "failed");
+        assert_eq!(
+            ps.error.as_deref(),
+            Some("the picker did not show what was expected in time")
+        );
+        let _ = s.handle(Request::Stop);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn acp_steer_slow_bumps_revision_once() {
+    let home = scratch("acp-slow-rev");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let (id, _log) = start_fake_acp(&home, &project, &mut core, &[]);
+    let gate = home.join("gate-slow-rev");
+
+    core.send(
+        "user",
+        &id,
+        format!("hold-deaf:{}", gate.display()),
+        vec![],
+        true,
+    )
+    .unwrap();
+    let Reply::Delivery { send: steer_row } = core
+        .steer_now("user", &id, "say:after-rev".into(), &[])
+        .unwrap()
+    else {
+        panic!("expected Delivery");
+    };
+    core.tick().unwrap();
+    let snap0 = core.snapshot_session(&core.entries[&id].meta);
+    assert_eq!(
+        snap0.send_waits.get(&steer_row.id).map(String::as_str),
+        Some("stopping")
+    );
+    let rev0 = core.revision();
+
+    // Backdate steer past STEER_SLOW (10s) and tick -> slow_told flips and increments Sessions::revision once.
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .acp
+        .as_mut()
+        .unwrap()
+        .backdate_steer(std::time::Duration::from_secs(12));
+    core.tick().unwrap();
+    let rev1 = core.revision();
+    assert!(
+        rev1 > rev0,
+        "STEER_SLOW transition must increment Sessions::revision ({rev0} -> {rev1})"
+    );
+    let snap1 = core.snapshot_session(&core.entries[&id].meta);
+    assert_eq!(
+        snap1.send_waits.get(&steer_row.id).map(String::as_str),
+        Some("stop_slow")
+    );
+
+    // Subsequent tick must NOT bump revision again.
+    core.tick().unwrap();
+    assert_eq!(
+        core.revision(),
+        rev1,
+        "STEER_SLOW must bump revision once, not every tick"
+    );
+
+    fs::write(&gate, "go").unwrap();
+    let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}

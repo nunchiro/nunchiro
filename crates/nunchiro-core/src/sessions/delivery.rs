@@ -259,11 +259,14 @@ impl EntryDelivery {
             || self.next_switch.as_ref().is_some_and(|s| s.is_active())
     }
 
-    /// Whether a pending Enter or submit verification check wants fine ticks.
+    /// Whether a pending Enter, submit verification check, or applying/retrying switch wants fine ticks.
     pub(super) fn in_flight(&self) -> bool {
         self.pending_enter.is_some()
             || self.submitted.is_some()
-            || self.next_switch.as_ref().is_some_and(|s| s.is_active())
+            || self
+                .next_switch
+                .as_ref()
+                .is_some_and(|s| s.is_applying() || s.rest_since.is_some())
     }
 
     /// Prunes expired timers and stale dropped-copy references no longer in `meta.send_queue`.

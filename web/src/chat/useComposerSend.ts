@@ -1,6 +1,6 @@
 // Chat: the composer's send path (split out of App.tsx, needs 183).
 import { STOP_RETURN_EVENT } from './stopped';
-import { interruptTurn, logRow } from './interrupt';
+import { interruptTurn, logRow, syncPendingSteers, trackPendingSteer } from './interrupt';
 import { errorNote, heldNote, notePlain, plainError, rawError, startOp, type Note } from '../errors';
 import { useEffect, useRef, useState } from 'react';
 import { CoreRefusal, CoreClient, hasRefusalCode, type Account } from '../api';
@@ -264,15 +264,22 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     setDrafts((d) => ({ ...d, [id]: true }));
   };
   // v9-B-N2-S3-1: the message a Stop interrupted before any output comes back to an empty composer; a draft is never replaced.
+  // `merge: true` (from Pause everything returning canceled ACP steer rows) prepends ahead of any live draft.
   useEffect(() => {
     const on = (e: Event) => {
-      const { id, text } = (e as CustomEvent<{ id: string; text: string }>).detail;
+      const { id, text, merge } = (e as CustomEvent<{ id: string; text: string; merge?: boolean }>).detail;
+      if (merge) {
+        e.preventDefault();
+        rowsToDraft(id, text);
+        return;
+      }
       const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`);
       if (!(box ? box.value : getDraft(id))) rowsToDraft(id, text);
     };
     window.addEventListener(STOP_RETURN_EVENT, on);
     return () => window.removeEventListener(STOP_RETURN_EVENT, on);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- rowsToDraft reads no state
+  useEffect(() => syncPendingSteers(sessions), [sessions]);
   /** A row already out of storage goes in through a detached box: the live box belongs to whatever the user is typing. */
   const deliver = (target: Session, row: Row) => {
     const el = document.createElement('textarea');
@@ -294,6 +301,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       const reply = (await core.request({ op: 'steer_now', id: target.id, text: row.text, seen: target.pending.map((d) => d.id) })) as { send?: { id?: string; status?: string } };
       // Stop's own delivery can fail and still reply Ok; then the text was never queued.
       if (reply?.send?.status === 'failed') throw new CoreRefusal('the interrupt did not go through');
+      if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, row.text);
       // Ticket 1056 (ticket 371 item 15's guard): Claude takes it at its next step, so the row stays, marked, until the
       // transcript shows it (`watchSent`).
       if (target.kind === 'claude' && reply?.send?.id) markSent(target.id, rowId, { send: reply.send.id, seq: seqOf(target), at: Date.now(), base });
@@ -505,7 +513,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     noDraft(target.id);
     if (refs.length) takeRefs(target.id);
     try {
-      await core.request({ op: 'steer_now', id: target.id, text, seen: target.pending.map((d) => d.id) });
+      const reply = (await core.request({ op: 'steer_now', id: target.id, text, seen: target.pending.map((d) => d.id) })) as { send?: { id?: string; status?: string } };
+      if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, text);
       saved.done();
       noteSteer(target.id, text);
     } catch (e) {

@@ -197,3 +197,46 @@ test('acp_steer_ctrl_enter_and_two_windows_send_once', async ({ app, context, co
   expect(prompts(log).filter((p) => p === 'once across windows')).toHaveLength(1);
   await second.close();
 });
+
+test('acp_steer_stop_preserves_multi_row_order_and_cancels_pre_snapshot_steer', async ({ app, core }) => {
+  const { id, log } = startAcp(core, 'steerer-d');
+  const gate = path.join(core.home, 'release-d');
+
+  // Gate snapshot forwarding so we can test Stop immediately after steer_now BEFORE its snapshot arrives.
+  let holdSnapshots = false;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      if (typeof m === 'string' && holdSnapshots) {
+        const f = JSON.parse(m) as { event?: string };
+        if (f.event === 'snapshot') return;
+      }
+      ws.send(m);
+    });
+  });
+
+  await startHeldTurn(core, app, id, gate);
+
+  // Queue two ACP steer rows via the core, then type a live draft in the box.
+  await box(app).fill('first steer row');
+  await box(app).press('Control+Enter');
+  await expect(held(app).locator('.queued-text')).toHaveText('first steer row');
+  ownerOk(core, { op: 'steer_now', id, text: 'second steer row', seen: [] });
+  await expect(held(app).locator('.queued-text')).toHaveCount(2);
+
+  // Submit a third steer while snapshots are paused so it is only known via its steer_now reply (pre-snapshot).
+  holdSnapshots = true;
+  await box(app).fill('third pre-snapshot steer');
+  await box(app).press('Control+Enter');
+  await expect(box(app)).toHaveValue('');
+  await box(app).fill('live draft');
+
+  // Pressing Stop cancels all 3 rows (including the pre-snapshot one) and restores chronological order: t1\nt2\nt3\ndraft.
+  await app.locator('.composer .send').click();
+  holdSnapshots = false;
+  await expect(box(app)).toHaveValue('first steer row\nsecond steer row\nthird pre-snapshot steer\nlive draft', { timeout: 10_000 });
+  fs.writeFileSync(gate, 'go');
+  await expect(app.locator('.composer .send')).not.toHaveAccessibleName('Stop', { timeout: 10_000 });
+  expect(prompts(log).filter((p) => p.includes('steer'))).toHaveLength(0);
+});

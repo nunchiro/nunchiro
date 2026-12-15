@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import type { PendingSwitch, Session } from '../src/types';
+import { agentsToml, fakeAcp, owner, ownerOk, tomlEntry } from './acp-fakes';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 
 const HOOK = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, id, event] = process.argv.slice(1);
@@ -33,10 +34,11 @@ type Snap = Session & { pending_switch?: PendingSwitch | null };
 type Frame = { event?: string; sessions?: Snap[]; id?: number; request?: { op: string; [k: string]: unknown } };
 
 async function wire(app: Page) {
+  const replays = new Map<object, () => void>();
   const w = {
     sent: [] as { op: string; [k: string]: unknown }[],
     edit: null as ((sessions: Snap[]) => Snap[]) | null,
-    again: () => {},
+    again: () => replays.forEach((go) => go()),
   };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -49,13 +51,15 @@ async function wire(app: Page) {
       if (typeof m !== 'string') return ws.send(m);
       const f = JSON.parse(m) as Frame;
       if (f.event !== 'snapshot') return ws.send(m);
-      w.again = () => {
+      const send = () => {
         const copy = JSON.parse(m) as Frame;
         if (w.edit && copy.sessions) copy.sessions = w.edit(copy.sessions);
         ws.send(JSON.stringify(copy));
       };
-      w.again();
+      replays.set(ws, send);
+      send();
     });
+    ws.onClose(() => replays.delete(ws));
   });
   return w;
 }
@@ -193,4 +197,126 @@ test('picker_pending_codex_menu_copy_and_delayed_tab_follow_keeps_draft_and_queu
   await expect(box(app)).toHaveValue('half typed draft');
   await expect(qrows(app)).toHaveCount(1);
   await expect(qrows(app).first().locator('.qt')).toHaveText('queued for new codex');
+});
+
+test('picker_pending_move_queue_waits_for_starting_and_core_queue_without_stale_gate_wedge', async ({ app, core }) => {
+  fakeAgents(core);
+  const w = await wire(app);
+  const proj = core.project('codex-starting');
+  const old = core.cli('session', 'start', '--kind', 'codex', '--project', proj).session as Session;
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${old.id}"]`).click();
+  hook(core, old.id, 'UserPromptSubmit');
+  await expect(app.locator('.composer .send')).toHaveAccessibleName('Stop', { timeout: 10_000 });
+
+  // Seed a realistic local queue on `old` with a Turn-1 gate (seq: 0), stale busy lock, and stale `sent` marker from oldId.
+  await app.evaluate((oldId) => {
+    localStorage.setItem(
+      'nunchiro.composer.queue.v1',
+      JSON.stringify({
+        [oldId]: {
+          rows: [{ id: 'row-1', text: 'local after core', sent: { send: 'old-send', seq: 0, at: Date.now() } }],
+          gate: { seq: 0 },
+          busy: { row: 'row-1', at: Date.now() },
+        },
+      }),
+    );
+    window.dispatchEvent(new StorageEvent('storage', { key: 'nunchiro.composer.queue.v1' }));
+  }, old.id);
+  await expect(qrows(app)).toHaveCount(1);
+
+  w.edit = (list) =>
+    list.map((x) => (x.id === old.id ? { ...x, pending_switch: { model: 'gpt-5.4', effort: 'high', state: 'applying', at: 1 } } : x));
+  w.again();
+  await expect(pend(app)).toHaveAttribute('data-pending-switch', 'applying');
+
+  const nextId = 'codex-resumed-starting';
+  let nextState: { starting: boolean; send_queue: { id: string; sender: string; at: number; content: string; status: string }[] } = {
+    starting: true,
+    send_queue: [{ id: 'core-q1', sender: 'user', at: 1, content: 'core carried row', status: 'queued' }],
+  };
+  w.edit = (list) =>
+    list.flatMap((x) =>
+      x.id !== old.id
+        ? [x]
+        : [
+            {
+              ...x,
+              id: nextId,
+              state: 'running' as const,
+              agent_ended: false,
+              model: 'gpt-5.4',
+              effort: 'high',
+              resumed_from: [old.id],
+              pending_switch: null,
+              completion_seq: 0,
+              starting: nextState.starting,
+              send_queue: nextState.send_queue,
+              attention: { ...x.attention, working: false },
+            } as Snap,
+          ],
+    );
+
+  // Phase 1: replacement is starting: true, working: false, completion_seq: 0, with a core-carried send_queue row.
+  w.again();
+  await expect(app.locator(`.tab[data-tab="${nextId}"]`)).toBeVisible();
+  await app.waitForTimeout(250);
+  expect(w.sent.filter((r) => r.op === 'send_text' && r.id === nextId)).toHaveLength(0);
+  await expect(qrows(app)).toHaveCount(1);
+
+  // Phase 2: starting: false, but core send_queue still holds a queued row -> local queue must NOT overtake it!
+  nextState = {
+    starting: false,
+    send_queue: [{ id: 'core-q1', sender: 'user', at: 1, content: 'core carried row', status: 'queued' }],
+  };
+  w.again();
+  await app.waitForTimeout(250);
+  expect(w.sent.filter((r) => r.op === 'send_text' && r.id === nextId)).toHaveLength(0);
+  await expect(qrows(app)).toHaveCount(1);
+
+  // Phase 3: starting: false AND core send_queue is empty (still completion_seq: 0) -> moved row drains promptly without stale gate wedge!
+  nextState = { starting: false, send_queue: [] };
+  w.again();
+  await expect.poll(() => w.sent.filter((r) => r.op === 'send_text' && r.id === nextId).length).toBe(1);
+  expect(String(w.sent.find((r) => r.op === 'send_text' && r.id === nextId)?.text)).toContain('local after core');
+});
+
+test('picker_pending_acp_model_pick_omits_effort_for_different_model', async ({ app, core }) => {
+  const name = 'picker-acp';
+  const cmd = fakeAcp(core, name, `${name} 1.0`);
+  fs.writeFileSync(agentsToml(core), tomlEntry(name, cmd));
+  const hash = ownerOk(core, { op: 'acp_agent_status', name }).view.hash as string;
+  ownerOk(core, { op: 'acp_agent_grant', name, hash });
+  const id = owner(core, {
+    op: 'start',
+    session: { kind: 'acp', project: core.project('acp-pick'), args: [name], model: null, effort: null, resume: null },
+  }).Ok!.session.id as string;
+
+  await expect.poll(() => (core.cli('snapshot', '--json').sessions as (Session & { model?: string | null })[]).find((s) => s.id === id)?.model).toBe('fast');
+  const w = await wire(app);
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${id}"]`).click();
+
+  // Start a held turn so picking a model queues a pending switch while running on model="fast", effort="high".
+  const gate = path.join(core.home, 'release-acp-pick');
+  ownerOk(core, { op: 'agent_prompt', id, text: `hold-deaf:${gate}` });
+  await expect(app.locator('.composer .send')).toHaveAccessibleName('Stop', { timeout: 10_000 });
+
+  await chip(app, 'model').click();
+  await expect(menu(app, 'model')).toBeVisible();
+  await menu(app, 'model').getByRole('menuitemradio', { name: /Smart/i }).click();
+
+  // Picking a different ACP model must NOT carry over the running model's effort ("high"): sends effort: null!
+  await expect.poll(() => w.sent.filter((r) => r.op === 'switch_model').length).toBeGreaterThanOrEqual(1);
+  const req = w.sent.filter((r) => r.op === 'switch_model').at(-1);
+  expect(req?.model).toBe('smart');
+  expect(req?.effort ?? null).toBeNull();
+  await expect(pend(app)).toHaveAttribute('data-pending-switch', 'queued');
+  await expect(pend(app).locator('.pk-pend-t')).toContainText('Smart');
+  await expect(pend(app).locator('.pk-pend-t')).not.toContainText('Default');
+
+  // Release the turn -> model switches cleanly to smart with no Failed chip!
+  fs.writeFileSync(gate, 'go');
+  await expect.poll(() => (core.cli('snapshot', '--json').sessions as (Session & { model?: string | null })[]).find((s) => s.id === id)?.model).toBe('smart');
+  await expect(pend(app)).toHaveCount(0);
 });

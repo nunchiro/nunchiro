@@ -9,7 +9,7 @@ import { rememberSideChats } from '../chat/SideChat';
 import { replace as replaceSplit, sessionOf, useSplits } from '../split/store';
 import { sessionName } from '../Sidebar';
 import { restartable, restarting, restartRequest } from './restart';
-import { getDraft, setDraft } from '../composer-drafts';
+import { getDraft, moveDraft, setDraft } from '../composer-drafts';
 import { moveQueue } from '../chat/queued';
 import { forgetClosed, noteClosed, takeClosed, useClosed, type Closed } from './closedTabs';
 import { show as paneShow } from '../pane/store';
@@ -328,11 +328,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     // useComposerSend's ended-session cleanup runs.
     if (modelReplacement) {
       moveQueue(old, next);
-      const draft = getDraft(old);
-      if (draft) {
-        setDraft(next, draft);
-        setDraft(old, '');
-      }
+      moveDraft(old, next);
     }
     setTabs((t) => t.map((x) => (x === old ? next : x)).filter((x, i, a) => a.indexOf(x) === i));
     setActive((a) => (a === old ? next : a));

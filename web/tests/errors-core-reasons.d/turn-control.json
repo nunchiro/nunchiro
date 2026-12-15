@@ -1,0 +1,3 @@
+{
+  "agent is not in a turn": "internal: defensive precondition guard in Acp::steer; sessions::acp_steer checks prompting first and falls back to normal send when idle"
+}

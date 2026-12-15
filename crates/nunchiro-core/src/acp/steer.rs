@@ -35,6 +35,9 @@ impl Acp {
     /// Ok(true): one `session/cancel` was written. Ok(false): a stop for this prompt is already on its way.
     pub fn steer(&mut self, queue: &mut Queue, send: &str) -> Result<bool, String> {
         let _ = self.session.as_ref().ok_or("agent is starting")?;
+        if !self.prompting || self.prompt_id == 0 {
+            return Err("agent is not in a turn".into());
+        }
         if let Some(st) = self.steer.as_mut()
             && st.prompt == self.prompt_id
         {
@@ -100,8 +103,18 @@ impl Acp {
         std::mem::take(&mut self.steer_dirty)
     }
 
+    #[cfg(test)]
+    pub(crate) fn backdate_steer(&mut self, ago: Duration) {
+        if let Some(st) = self.steer.as_mut()
+            && let Some(earlier) = Instant::now().checked_sub(ago)
+        {
+            st.at = earlier;
+        }
+    }
+
     /// Cancels the turn: every open permission answers `cancelled` (an elicitation `cancel`), then `session/cancel`.
-    /// Requests the agent makes after this reach the queue like any other.
+    /// While a steer is active, requests the agent makes after this are refused until `TurnEnd` (otherwise they reach
+    /// the queue like any other).
     pub fn cancel(&mut self, queue: &mut Queue) -> Result<(), String> {
         let session = self.session.clone().ok_or("agent is starting")?;
         for (item, ask) in std::mem::take(&mut self.asks) {

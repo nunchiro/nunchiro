@@ -47,6 +47,7 @@ pub(super) fn acp_steer(sessions: &mut Sessions, sender: &str, id: &str, text: S
         return sessions.send(sender, id, String::new(), vec!["esc".into()], false);
     }
     let meta = sessions.entry(id)?.meta.clone();
+    send::check_home_lock_prefix(sender, meta.home_lock, &text)?;
     let snapshot = sessions.snapshot_session(&meta);
     if crate::delivery::blocked(&snapshot.pending) {
         return Err("agent_blocked".into());
@@ -76,12 +77,14 @@ pub(super) fn acp_steer(sessions: &mut Sessions, sender: &str, id: &str, text: S
     match steered {
         Ok(_) => {
             if sender != "user" && !text.trim().is_empty() {
-                sessions.typed(
+                send::typed_changed(
+                    sessions,
                     sender,
                     id,
                     &text,
                     crate::room::By::Agent,
                     Some(row.id.clone()),
+                    row.replaced.as_ref().map(|r| r.plugin.clone()),
                 );
             }
             Ok(Reply::Delivery { send: row })

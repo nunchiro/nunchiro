@@ -181,7 +181,16 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       setMsg({ text: plainError(docT(), e), error: true, details: rawError(e) });
     }
   };
-  const keepEffort = (m: Pick) => (kind === 'acp' ? acpEfforts : efforts(kind, m)).some((e) => e.value === activeEffort) ? activeEffort : null;
+  // ACP `acpEfforts` describes only the currently running model; when switching to a different ACP model,
+  // omit effort (`null`) so an incompatible level from the old model never causes a false Failed chip.
+  const keepEffort = (m: Pick) => {
+    if (kind === 'acp') {
+      if (m !== model) return null;
+      const candidate = activeEffort ?? effort;
+      return acpEfforts.some((e) => e.value === candidate) ? candidate : null;
+    }
+    return efforts(kind, m).some((e) => e.value === activeEffort) ? activeEffort : null;
+  };
   const pickModel = (m: Pick) => choose({ model: m, effort: keepEffort(m) });
   const pickEffort = (e: Pick) => choose({ model: activeModel, effort: e });
   // Ticket 358: a custom id Claude's picker cannot switch to starts a new Claude session in this folder on it.
@@ -452,7 +461,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     const fromModel = nameModel(model, running);
     const toModel = nameModel(pendingModel);
     const modelChanged = pendingModel !== model;
-    const effortChanged = pendingEffort !== effort;
+    const effortChanged = pendingEffort !== effort && !(kind === 'acp' && pendingEffort === null);
     const from = modelChanged ? fromModel : word || t('mw.picker.default');
     const to = modelChanged && effortChanged ? `${toModel} · ${nameEffort(pendingModel, pendingEffort)}` : modelChanged ? toModel : nameEffort(pendingModel, pendingEffort);
     const text =

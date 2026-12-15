@@ -321,6 +321,8 @@ export interface Session {
   ended_ask?: string;
   /** The core's send queue (api.rs `send_queue`): rows not delivered yet, by any sender. */
   send_queue?: SendRow[];
+  /** True while a newly started/restarted session is still starting up (api.rs `starting`). */
+  starting?: boolean;
   /** Why each queued row waits, by send id (api.rs `send_waits`, snapshot only). */
   send_waits?: Record<string, string>;
   /** UX-MID-01: pending mid-turn model/effort switch (api.rs `pending_switch`, snapshot only). */

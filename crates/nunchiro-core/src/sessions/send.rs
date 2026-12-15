@@ -342,7 +342,15 @@ impl Sessions {
                 ),
                 _ => (None, None),
             };
-            self.typed_changed(sender, id, &said, crate::room::By::Agent, row, changed);
+            typed_changed(
+                self,
+                sender,
+                id,
+                &said,
+                crate::room::By::Agent,
+                row,
+                changed,
+            );
         }
         Ok(reply)
     }
@@ -358,40 +366,7 @@ impl Sessions {
         by: crate::room::By,
         send: Option<String>,
     ) {
-        self.typed_changed(sender, id, text, by, send, None)
-    }
-    /// `typed` for a line a plugin's check changed: the room's copy names the plugin (`changed_by`).
-    fn typed_changed(
-        &mut self,
-        sender: &str,
-        id: &str,
-        text: &str,
-        by: crate::room::By,
-        send: Option<String>,
-        changed: Option<String>,
-    ) {
-        if sender == id || !self.entries.contains_key(sender) {
-            return;
-        }
-        let Some(room) = self
-            .room_project(id)
-            .filter(|r| self.room_project(sender).as_ref() == Some(r))
-        else {
-            return;
-        };
-        let line = String::from_utf8_lossy(&crate::logs::mask(text.trim().as_bytes())).into_owned();
-        let cut: String = line.chars().take(2000).collect();
-        let body = if cut.len() < line.len() {
-            cut + "…"
-        } else {
-            cut
-        };
-        if let Err(e) = crate::room::Log::open(&self.home, &room)
-            .changed_by(changed)
-            .typed(sender, id, body, by, send)
-        {
-            eprintln!("typed line not kept in the room: {e}");
-        }
+        typed_changed(self, sender, id, text, by, send, None)
     }
     /// A line the core itself types into an agent's input box: a worker's finish line, the room's notice. A Claude or
     /// Codex box takes no other session's line while it holds words or keys typed by hand (`delivery::EDITED`). Such a line is
@@ -436,12 +411,7 @@ impl Sessions {
             return Err("agent is not running".into());
         }
         crate::delivery::check_text(meta.kind, &text)?;
-        // Ticket 1002 lane 1 (Fable check M5d): agent-sent text never opens a locked seat's bash mode (`!`), a slash
-        // command, a memory line or a background run.
-        if sender != "user" && meta.home_lock && text.trim_start().starts_with(['!', '/', '#', '&'])
-        {
-            return Err("text for the chief of staff's seat may not start with ! / # or &".into());
-        }
+        check_home_lock_prefix(sender, meta.home_lock, &text)?;
         if keys.len() > 100 {
             return Err("too many keys".into());
         }
@@ -921,6 +891,53 @@ pub(super) fn key_bytes(key: &str) -> Result<Vec<u8>, String> {
     })
 }
 
+/// `typed` for a line a plugin's check changed: the room's copy names the plugin (`changed_by`).
+pub(super) fn typed_changed(
+    sessions: &mut Sessions,
+    sender: &str,
+    id: &str,
+    text: &str,
+    by: crate::room::By,
+    send: Option<String>,
+    changed: Option<String>,
+) {
+    if sender == id || !sessions.entries.contains_key(sender) {
+        return;
+    }
+    let Some(room) = sessions
+        .room_project(id)
+        .filter(|r| sessions.room_project(sender).as_ref() == Some(r))
+    else {
+        return;
+    };
+    let line = String::from_utf8_lossy(&crate::logs::mask(text.trim().as_bytes())).into_owned();
+    let cut: String = line.chars().take(2000).collect();
+    let body = if cut.len() < line.len() {
+        cut + "…"
+    } else {
+        cut
+    };
+    if let Err(e) = crate::room::Log::open(&sessions.home, &room)
+        .changed_by(changed)
+        .typed(sender, id, body, by, send)
+    {
+        eprintln!("typed line not kept in the room: {e}");
+    }
+}
+
+/// Ticket 1002 lane 1 (Fable check M5d): agent-sent text never opens a locked seat's bash mode (`!`), a slash
+/// command, a memory line or a background run. Shared by `send_inner` and `acp_steer`.
+pub(super) fn check_home_lock_prefix(
+    sender: &str,
+    home_lock: bool,
+    text: &str,
+) -> Result<(), String> {
+    if sender != "user" && home_lock && text.trim_start().starts_with(['!', '/', '#', '&']) {
+        return Err("text for the chief of staff's seat may not start with ! / # or &".into());
+    }
+    Ok(())
+}
+
 /// CHAT-PERMCHIP: Shift+Tab cycles Claude's permission mode (it can reach bypass), so only the user's own click
 /// presses it, and only into Claude; every other key keeps today's rule.
 pub(super) fn check_key(sender: &str, kind: AgentKind, key: &str) -> Result<(), String> {
@@ -1170,9 +1187,7 @@ fn acp_send_text(sessions: &mut Sessions, id: &str, text: &str) -> Response {
         return Err(ACP_NO_TERMINAL.into());
     }
     let reply = sessions.send("user", id, words.clone(), vec![], true)?;
-    if !plain.ends_with('\r') {
-        sessions.entry(id)?.delivery.held_enter = true;
-    }
+    sessions.entry(id)?.delivery.held_enter = !plain.ends_with('\r');
     sessions.told(id, &words);
     Ok(reply)
 }
@@ -1207,10 +1222,17 @@ pub(super) fn handle_send_text(
     seen: Vec<String>,
     composer: bool,
 ) -> Response {
-    // Enter or a letter in an open model picker would save a default model; raw terminal input is
-    // refused while a switch is applying (composer text is held in `composer_send_text`).
+    // Enter or a letter in an open model picker would save a default model; raw terminal input and
+    // blank composer text are refused while a switch is applying (non-empty composer text is held
+    // in `composer_send_text`).
+    let composer_words = composer
+        && !text
+            .replace("\x1b[200~", "")
+            .replace("\x1b[201~", "")
+            .trim()
+            .is_empty();
     if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
-        && !composer
+        && !composer_words
         && text != "\x1b"
     {
         return Err("model switch in progress".into());
@@ -1359,7 +1381,8 @@ pub(super) fn handle_send_keys(
         return sessions.agent_keys("user", &id, keys, true);
     }
     let is_esc = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"));
-    let held_enter = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("enter"))
+    let held_enter = (composer || sessions.entry(&id)?.meta.kind == AgentKind::Acp)
+        && matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("enter"))
         && sessions.entry(&id)?.delivery.held_enter;
     if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
         && !is_esc

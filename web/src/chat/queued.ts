@@ -144,14 +144,18 @@ export function takeAll(id: string): string {
   return change(id, () => ({ rows: [] })) ? text : '';
 }
 
-/** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs. */
+/** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs.
+ *  Strips stale turn gate, busy lock, and per-session `sent` markers that belonged to `oldId`. */
 export function moveQueue(oldId: string, newId: string): void {
   if (oldId === newId) return;
+  const source = read()[oldId];
+  if (!source?.rows.length) return;
   const all = { ...read() };
-  const q = all[oldId];
-  if (!q?.rows.length) return;
+  const movedRows: Row[] = source.rows.map(({ id, text }) => ({ id, text }));
   const existing = all[newId];
-  all[newId] = existing ? { ...existing, rows: [...q.rows, ...existing.rows] } : q;
+  all[newId] = existing
+    ? { ...existing, rows: [...movedRows, ...existing.rows] }
+    : { rows: movedRows, ...(source.paused ? { paused: true } : {}) };
   delete all[oldId];
   try {
     localStorage.setItem(KEY, JSON.stringify(all));
@@ -186,9 +190,15 @@ export const markSent = (id: string, rowId: string, sent: Sent) =>
 /** The send did not reach the agent (canceled, stopped, never shown): the row is an ordinary row again, once, and the list waits. */
 export const unsend = (id: string, rowId: string) =>
   void change(id, (q) => ({ ...q, paused: true, rows: q.rows.map((r) => (r.id === rowId ? { id: r.id, text: r.text } : r)) }));
-/** A row may be typed now: never into a question, where the text would be taken as the answer, nor while it compacts. */
+/** A row may be typed now: never while starting, into a question (where text would be taken as the answer),
+ *  while compacting, or ahead of rows the core's own send_queue still holds. */
 const rested = (s: Session) => !s.attention.working && !s.attention.compacting;
-const ready = (s: Session) => agentState(s) === 'running' && rested(s) && !asks(s);
+const ready = (s: Session) =>
+  agentState(s) === 'running' &&
+  !s.starting &&
+  rested(s) &&
+  !asks(s) &&
+  !s.send_queue?.some((r) => r.status === 'queued' || r.status === 'attempting');
 
 /** The release decision for one session: the next row, already out of storage, or how long until it is worth asking again. */
 export function nextRow(s: Session): { row?: Row; retryIn?: number } {

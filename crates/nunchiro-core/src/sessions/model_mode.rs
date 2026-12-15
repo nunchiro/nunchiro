@@ -865,31 +865,7 @@ impl Sessions {
                 Step::Done | Step::Fail(_) => {
                     let switch = self.entry(&id)?.switch.take().unwrap();
                     let result = if let Step::Fail(reason) = step {
-                        // v1a-22: the key closes the picker or takes back the typed `p`/`s` (meta+p rebound); a dialog
-                        // on this tick's screen gets no key and becomes a card, an ended session gets nothing.
-                        if ended {
-                        } else if let Some(item) = dialog_beside_picker(&screen) {
-                            // The send still closes below; a card error must not leave it attempting.
-                            if let Err(error) = self.queue.screen(
-                                &id,
-                                item.kind,
-                                item.text,
-                                item.choices,
-                                queue::now_ms(),
-                            ) {
-                                eprintln!("switch dialog card failed: {error}");
-                            }
-                        } else {
-                            // Ticket 287: every key the switch can have typed into the box (`p` when meta+p is
-                            // rebound, then `s`) is taken back with one Backspace each; otherwise Esc closes the picker.
-                            let typed = composer(&screen, AgentKind::Claude)
-                                .filter(|t| ["p", "s", "ps"].contains(&t.as_str()));
-                            if let Ok(pty) = self.live(&id) {
-                                let keys = typed
-                                    .map_or_else(|| b"\x1b".to_vec(), |t| b"\x7f".repeat(t.len()));
-                                let _ = crate::pty::write_seat_text(pty, &id, &keys);
-                            }
-                        }
+                        clean_failed_switch(self, &id, ended, &screen, &switch.send, reason);
                         format!("failed: {reason}")
                     } else {
                         let entry = self.entry(&id)?;
@@ -900,12 +876,15 @@ impl Sessions {
                         entry.meta.model = switch.model.clone();
                         "switched".into()
                     };
-                    let status = if step == Step::Done {
-                        "delivered"
-                    } else {
-                        "failed"
-                    };
-                    self.finish_send(&id, &switch.send, status)?;
+                    self.finish_send(
+                        &id,
+                        &switch.send,
+                        if step == Step::Done {
+                            "delivered"
+                        } else {
+                            "failed"
+                        },
+                    )?;
                     switch_log(
                         &id,
                         Some(AgentKind::Claude),
@@ -918,6 +897,41 @@ impl Sessions {
         }
         Ok(())
     }
+}
+
+/// Cleans up a failed Claude model-picker switch: raises any dialog beside the picker as a card,
+/// otherwise closes the picker or backspaces any leaked `p`/`s` keys, and records the failure reason.
+fn clean_failed_switch(
+    sessions: &mut Sessions,
+    id: &str,
+    ended: bool,
+    screen: &str,
+    send_id: &str,
+    reason: &str,
+) {
+    // v1a-22: the key closes the picker or takes back the typed `p`/`s` (meta+p rebound); a dialog
+    // on this tick's screen gets no key and becomes a card, an ended session gets nothing.
+    if ended {
+    } else if let Some(item) = dialog_beside_picker(screen) {
+        // The send still closes below; a card error must not leave it attempting.
+        if let Err(error) =
+            sessions
+                .queue
+                .screen(id, item.kind, item.text, item.choices, queue::now_ms())
+        {
+            eprintln!("switch dialog card failed: {error}");
+        }
+    } else {
+        // Ticket 287: every key the switch can have typed into the box (`p` when meta+p is
+        // rebound, then `s`) is taken back with one Backspace each; otherwise Esc closes the picker.
+        let typed =
+            composer(screen, AgentKind::Claude).filter(|t| ["p", "s", "ps"].contains(&t.as_str()));
+        if let Ok(pty) = sessions.live(id) {
+            let keys = typed.map_or_else(|| b"\x1b".to_vec(), |t| b"\x7f".repeat(t.len()));
+            let _ = crate::pty::write_seat_text(pty, id, &keys);
+        }
+    }
+    next_switch::fail_claude_switch(sessions, id, send_id, reason);
 }
 
 /// True when `request` is `Request::SetMode` (kept in domain layer for transport relay checks).
@@ -1109,6 +1123,16 @@ pub(super) fn handle_switch_model(
         return sessions.fast_restart(id, on);
     }
     let result = sessions.switch_model(id, model.clone(), effort.clone());
+    if result.is_ok()
+        && let Some(e) = sessions.entries.get_mut(id)
+        && e.delivery
+            .next_switch
+            .as_ref()
+            .is_some_and(|ns| !ns.is_applying())
+    {
+        e.delivery.next_switch = None;
+        sessions.changed();
+    }
     if let Err(error) = &result {
         switch_log(id, None, &model, &effort, &format!("refused: {error}"));
     }

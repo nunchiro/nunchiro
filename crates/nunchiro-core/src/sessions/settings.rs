@@ -349,6 +349,9 @@ impl Sessions {
         if keep_awake_changed {
             crate::keep_awake::wake();
         }
+        if !self.settings.auto_clean_worktrees {
+            crate::worktree_clean::clear_home_blockers(&self.home);
+        }
         if self
             .settings
             .features

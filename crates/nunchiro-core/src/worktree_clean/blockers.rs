@@ -2,17 +2,51 @@
 use crate::api::{Worktree, WorktreeLoss};
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use super::{Candidate, loss, merged};
 
-const BLOCKERS_FILE: &str = "worktree-clean-blockers.json";
 const SAMPLE_MAX: usize = 3;
 
+/// Refusal returned by `Sessions::reserve_path` when a live session runs in the worktree.
+pub(crate) const RESERVE_LIVE: &str = "close live worktree sessions first";
+
+/// In-memory per-home auto-clean blocker reasons, replaced wholesale at the end of each pass and
+/// cleared when auto-clean is turned off or a worktree is manually removed/forgotten.
+static BLOCKERS: Mutex<BTreeMap<PathBuf, BTreeMap<PathBuf, String>>> = Mutex::new(BTreeMap::new());
+
+/// Typed classification of a worktree reservation refusal during an auto-clean pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReserveFailure {
+    Stopping,
+    LiveSession,
+    Busy(String),
+}
+
+impl ReserveFailure {
+    pub(super) fn classify(err: &str, stopping: bool) -> Self {
+        if stopping || err == "core is stopping" {
+            Self::Stopping
+        } else if err == RESERVE_LIVE {
+            Self::LiveSession
+        } else {
+            Self::Busy(err.to_string())
+        }
+    }
+
+    pub(super) fn blocker_reason(self) -> Option<String> {
+        match self {
+            Self::Stopping => None,
+            Self::LiveSession => Some("active session running in worktree".into()),
+            Self::Busy(err) => Some(format!("worktree busy: {err}")),
+        }
+    }
+}
+
 /// Formats the exact human-readable reason why `loss` prevents auto-clean from removing a merged
-/// worktree on `branch`, or `None` when the worktree is clean and on `branch`.
+/// worktree on `branch`, or `None` when auto-clean would not refuse it.
 pub fn describe_loss_blocker(loss: &WorktreeLoss, branch: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if loss.too_large {
@@ -45,37 +79,45 @@ pub fn describe_loss_blocker(loss: &WorktreeLoss, branch: &str) -> Option<String
                 ignored.push(rel.to_string());
             }
         }
+        let had_uncommitted = !dirty.is_empty() || !untracked.is_empty() || !scratch.is_empty();
         push_category(&mut parts, "dirty working tree", &dirty, 0);
-        push_category(
-            &mut parts,
-            "untracked files",
-            &untracked,
-            overflow(loss.uncommitted_total, loss.uncommitted.len()),
-        );
+        push_category(&mut parts, "untracked files", &untracked, 0);
+        let extra_uncommitted = overflow(loss.uncommitted_total, loss.uncommitted.len());
+        if extra_uncommitted > 0 {
+            if had_uncommitted {
+                parts.push(format!("+{extra_uncommitted} more uncommitted changes"));
+            } else {
+                parts.push(format!("{extra_uncommitted} uncommitted changes"));
+            }
+        }
         push_category(&mut parts, ".scratch/ leftovers", &scratch, 0);
-        push_category(
-            &mut parts,
-            "ignored files",
-            &ignored,
-            overflow(loss.ignored_total, loss.ignored.len()),
-        );
+        let extra_ignored = overflow(loss.ignored_total, loss.ignored.len());
+        if !ignored.is_empty() {
+            push_category(&mut parts, "ignored files", &ignored, extra_ignored);
+        } else if extra_ignored > 0 {
+            parts.push(format!("+{extra_ignored} more ignored files"));
+        }
     }
-    if loss.kept_on.as_deref() != Some(branch) {
+    // A detached HEAD or another branch only blocks auto-clean when there are unpushed commits that
+    // the kept branch ref cannot protect; a clean detached HEAD with 0 unpushed commits is removable.
+    if loss.unpushed_total > 0 && loss.kept_on.as_deref() != Some(branch) {
+        let n = loss.unpushed_total;
+        let commits = if n == 1 { "commit" } else { "commits" };
         match loss.kept_on.as_deref() {
-            None => parts.push(format!("detached HEAD (expected branch {branch})")),
-            Some(other) => parts.push(format!("checked out on branch {other} (expected {branch})")),
+            None => parts.push(format!(
+                "detached HEAD with {n} unpushed {commits} (expected branch {branch})"
+            )),
+            Some(other) => parts.push(format!(
+                "checked out on branch {other} with {n} unpushed {commits} (expected {branch})"
+            )),
         }
     }
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// Formats a reservation failure into a concise human-readable blocker reason.
-pub(super) fn describe_reserve_blocker(err: &str) -> String {
-    if err.contains("live") {
-        "active session running in worktree".into()
-    } else {
-        format!("worktree busy: {err}")
-    }
+/// Formats a reservation failure into a concise human-readable blocker reason, or `None` when stopping.
+pub(super) fn describe_reserve_blocker(err: &str, stopping: bool) -> Option<String> {
+    ReserveFailure::classify(err, stopping).blocker_reason()
 }
 
 fn is_scratch_rel(rel: &str) -> bool {
@@ -101,71 +143,55 @@ fn push_category(out: &mut Vec<String>, label: &str, items: &[String], extra_unl
     }
 }
 
-/// Reads the persisted auto-clean blocker map for `home` (fail-closed: missing, link, or corrupt -> empty).
-fn load_map(home: &Path) -> BTreeMap<PathBuf, String> {
-    let path = home.join(BLOCKERS_FILE);
-    let Ok(bytes) = crate::store::read_regular(&path) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
-/// Persists `map` to `<home>/worktree-clean-blockers.json`, or removes the file when empty.
-fn write_map(home: &Path, map: &BTreeMap<PathBuf, String>) {
-    let path = home.join(BLOCKERS_FILE);
-    if map.is_empty() {
-        let _ = fs::remove_file(path);
-        return;
-    }
-    if let Ok(bytes) = serde_json::to_vec(map) {
-        let _ = crate::store::atomic_write(&path, &bytes);
-    }
-}
-
-/// Returns the latest recorded auto-clean blocker reason for `path` in `home`, if any.
+/// Returns the latest recorded in-memory auto-clean blocker reason for `path` in `home`, if any.
 pub fn blocker_reason_for(home: &Path, path: &Path) -> Option<String> {
-    load_map(home).remove(path)
+    BLOCKERS
+        .lock()
+        .ok()?
+        .get(home)
+        .and_then(|by_path| by_path.get(path))
+        .cloned()
 }
 
-/// Syncs `deferred` into `<home>/worktree-clean-blockers.json`, dropping any `listed` path that is
-/// no longer blocked and preserving entries for paths outside this list.
-pub(super) fn sync_blockers(home: &Path, listed: &[PathBuf], deferred: &BTreeMap<PathBuf, String>) {
-    let mut map = load_map(home);
-    let before = map.clone();
-    for path in listed {
-        map.remove(path);
-    }
-    for (path, reason) in deferred {
-        map.insert(path.clone(), reason.clone());
-    }
-    if map != before {
-        write_map(home, &map);
-    }
-}
-
-/// Clears previously recorded blocker entries for `paths` when auto-clean is disabled.
-pub(super) fn clear_blockers(home: &Path, paths: &BTreeMap<PathBuf, String>) {
-    if paths.is_empty() {
+/// Replaces the in-memory blocker map for `home` wholesale with `deferred`.
+pub(super) fn replace_blockers(home: &Path, deferred: &BTreeMap<PathBuf, String>) {
+    let Ok(mut map) = BLOCKERS.lock() else {
         return;
-    }
-    let mut map = load_map(home);
-    let before = map.len();
-    for path in paths.keys() {
-        map.remove(path);
-    }
-    if map.len() != before {
-        write_map(home, &map);
+    };
+    if deferred.is_empty() {
+        map.remove(home);
+    } else {
+        map.insert(home.to_path_buf(), deferred.clone());
     }
 }
 
-/// Logs any newly deferred or changed blocker reason once so operators see why auto-clean skipped a worktree.
+/// Clears all in-memory auto-clean blocker entries for `home` (e.g. when auto-clean is turned off).
+pub fn clear_home_blockers(home: &Path) {
+    if let Ok(mut map) = BLOCKERS.lock() {
+        map.remove(home);
+    }
+}
+
+/// Clears any in-memory auto-clean blocker entry for a manually removed or forgotten worktree `path`.
+pub fn clear_blocker_for(home: &Path, path: &Path) {
+    let Ok(mut map) = BLOCKERS.lock() else {
+        return;
+    };
+    if let Some(by_path) = map.get_mut(home) {
+        by_path.remove(path);
+        if by_path.is_empty() {
+            map.remove(home);
+        }
+    }
+}
+
+/// Logs any newly deferred or changed blocker reason once and updates the in-memory map for `home`.
 pub(super) fn finalize_pass(
     home: &Path,
     list: &[Worktree],
     prev: &BTreeMap<PathBuf, String>,
     next: &BTreeMap<PathBuf, String>,
 ) {
-    let listed: Vec<PathBuf> = list.iter().map(|w| w.path.clone()).collect();
     for (path, reason) in next {
         if prev.get(path) != Some(reason) {
             let branch = list
@@ -179,20 +205,7 @@ pub(super) fn finalize_pass(
             );
         }
     }
-    sync_blockers(home, &listed, next);
-}
-
-/// Evaluates a single due worktree right before removal, returning `Ok(excuse)` when clean or `Err(reason)`.
-pub(super) fn check_due_loss(
-    path: &Path,
-    project: &Path,
-    branch: &str,
-) -> Result<WorktreeLoss, String> {
-    let l = loss(path, project).map_err(|e| format!("could not inspect worktree changes: {e}"))?;
-    if let Some(reason) = describe_loss_blocker(&l, branch) {
-        return Err(reason);
-    }
-    Ok(l)
+    replace_blockers(home, next);
 }
 
 /// Evaluates every non-missing worktree in `list`, returning auto-clean candidates plus exact blocker
@@ -207,18 +220,55 @@ pub(super) fn evaluate_candidates(
     for w in list.iter().filter(|w| !w.missing) {
         let uncommitted = w.facts.as_ref().map_or(1, |f| f.uncommitted);
         let is_running = running.iter().any(|r| r.starts_with(&w.path));
-        let is_merged = !stop() && merged(&w.project, &w.branch);
-        let blocker = if !is_merged {
-            None
-        } else if is_running {
-            Some("active session running in worktree".to_string())
-        } else if w.facts.is_none() {
-            Some("could not inspect worktree git status".to_string())
-        } else {
-            match loss(&w.path, &w.project) {
-                Ok(l) => describe_loss_blocker(&l, &w.branch),
-                Err(e) => Some(format!("could not inspect worktree changes: {e}")),
+        if stop() {
+            candidates.push(Candidate {
+                path: w.path.clone(),
+                merged: false,
+                uncommitted,
+                running: is_running,
+            });
+            continue;
+        }
+        // Check cheap conditions first so active-session or unreadable worktrees never run `loss()`.
+        if is_running {
+            if merged(&w.project, &w.branch) {
+                deferred.insert(w.path.clone(), "active session running in worktree".into());
             }
+            candidates.push(Candidate {
+                path: w.path.clone(),
+                merged: false,
+                uncommitted,
+                running: true,
+            });
+            continue;
+        }
+        if w.facts.is_none() {
+            if merged(&w.project, &w.branch) {
+                deferred.insert(
+                    w.path.clone(),
+                    "could not inspect worktree git status".into(),
+                );
+            }
+            candidates.push(Candidate {
+                path: w.path.clone(),
+                merged: false,
+                uncommitted,
+                running: false,
+            });
+            continue;
+        }
+        if !merged(&w.project, &w.branch) {
+            candidates.push(Candidate {
+                path: w.path.clone(),
+                merged: false,
+                uncommitted,
+                running: false,
+            });
+            continue;
+        }
+        let blocker = match loss(&w.path, &w.project) {
+            Ok(l) => describe_loss_blocker(&l, &w.branch),
+            Err(e) => Some(format!("could not inspect worktree changes: {e}")),
         };
         if let Some(reason) = blocker {
             deferred.insert(w.path.clone(), reason);
@@ -226,16 +276,20 @@ pub(super) fn evaluate_candidates(
                 path: w.path.clone(),
                 merged: false,
                 uncommitted,
-                running: is_running,
+                running: false,
             });
         } else {
             candidates.push(Candidate {
                 path: w.path.clone(),
-                merged: is_merged,
+                merged: true,
                 uncommitted,
-                running: is_running,
+                running: false,
             });
         }
     }
     (candidates, deferred)
 }
+
+#[cfg(test)]
+#[path = "blockers_tests.rs"]
+mod tests;

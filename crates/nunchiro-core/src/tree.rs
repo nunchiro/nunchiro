@@ -276,9 +276,6 @@ pub fn check_edit(edit: TreeEdit) -> Result<TreeEdit, String> {
                 .ok()
                 .and_then(|p| p.to_str().map(String::from))
                 .unwrap_or(project);
-            let project = crate::worktree_clean::linked_parent_repo(Path::new(&project))
-                .and_then(|p| p.to_str().map(String::from))
-                .unwrap_or(project);
             Ok(TreeEdit::Add {
                 project,
                 added: true,
@@ -927,3 +924,7 @@ mod tests {
         assert!(tree.moved(old, "blog").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod extra_tests;

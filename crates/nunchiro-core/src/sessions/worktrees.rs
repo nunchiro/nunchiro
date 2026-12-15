@@ -40,7 +40,7 @@ impl Sessions {
             .values()
             .any(|e| e.meta.cwd.starts_with(path) && e.meta.state == SessionState::Running)
         {
-            return Err("close live worktree sessions first".into());
+            return Err(crate::worktree_clean::RESERVE_LIVE.into());
         }
         self.removing_worktrees.insert(path.to_path_buf());
         Ok(())
@@ -402,6 +402,13 @@ pub(super) fn read_worktree_store(file: &Path) -> Result<Option<Vec<u8>>, String
 struct WorktreeStore {
     version: u32,
     worktrees: Vec<Worktree>,
+}
+
+fn write_worktree_disk(file: &Path, disk: &WorktreeStore) -> Result<(), String> {
+    store::atomic_write(
+        file,
+        &serde_json::to_vec_pretty(disk).map_err(|e| e.to_string())?,
+    )
 }
 pub(crate) const WORKTREE_BUSY: &str = "worktree operation in progress"; // v1a-21
 /// A worktree's git calls (add, remove, ref reads) end after this.
@@ -882,10 +889,10 @@ impl WorktreePlan {
                     }
                     opened = Some(worktree);
                 }
-                store::atomic_write(
-                    &file,
-                    &serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?,
-                )?;
+                write_worktree_disk(&file, &disk)?;
+                if matches!(self.operation.as_str(), "forget" | "remove") {
+                    crate::worktree_clean::clear_blocker_for(&self.home, path);
+                }
             }
             // Ticket 990: the team mark only; no git call.
             "team" => {
@@ -896,10 +903,7 @@ impl WorktreePlan {
                     .find(|w| &w.path == path && allowed(w))
                     .ok_or("worktree not managed or outside grants")?;
                 worktree.team = (!self.label.is_empty()).then(|| self.label.clone());
-                store::atomic_write(
-                    &file,
-                    &serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?,
-                )?;
+                write_worktree_disk(&file, &disk)?;
             }
             _ => return Err("invalid worktree operation".into()),
         }

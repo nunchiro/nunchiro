@@ -145,6 +145,28 @@ fn dispatch_token_request(home: &Path, owner: bool, req: &TokenReq) -> Response 
     }
 }
 
+/// Owner-only tree/close requests whose disk checks run strictly off the registry lock.
+#[allow(clippy::result_large_err)]
+fn dispatch_owner_tree_or_close<'a>(
+    sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    request: Request,
+    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+) -> Result<Response, (std::sync::MutexGuard<'a, Sessions>, Request)> {
+    // Q9 en-b-J6-2: an added folder is checked on disk off the registry lock (owner only: `check_agent` above).
+    if let Request::Tree(TreeReq::TreeEdit { edit }) = request {
+        drop(sessions);
+        let edit = match crate::tree::check_edit(edit) {
+            Ok(edit) => edit,
+            Err(e) => return Ok(Err(e)),
+        };
+        return Ok(relock()
+            .ok_or_else(|| "session registry unavailable".to_string())
+            .and_then(|mut s| s.handle(Request::Tree(TreeReq::TreeEdit { edit }))));
+    }
+    crate::sessions::close_request_off_lock(sessions, home, request, false, relock)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
@@ -465,16 +487,12 @@ fn connection(
             }
             .into());
         }
-        // Q9 en-b-J6-2: an added folder is checked on disk off the registry lock (owner only: `check_agent` above).
-        if caller.is_none()
-            && let Request::Tree(TreeReq::TreeEdit { edit }) = env.request
-        {
-            drop(sessions);
-            let edit = crate::tree::check_edit(edit)?;
-            return registry
-                .lock()
-                .map_err(|_| "session registry unavailable")?
-                .handle(Request::Tree(TreeReq::TreeEdit { edit }));
+        if caller.is_none() {
+            match dispatch_owner_tree_or_close(sessions, home, env.request, || registry.lock().ok())
+            {
+                Ok(reply) => return reply,
+                Err((s, req)) => (sessions, env.request) = (s, req),
+            }
         }
         if caller.is_none() && matches!(env.request, Request::ProjectFolders) {
             drop(sessions); // ticket 1040: owner only, as above

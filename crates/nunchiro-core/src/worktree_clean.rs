@@ -3,8 +3,11 @@
 mod blockers;
 mod linked;
 
-pub use blockers::{blocker_reason_for, describe_loss_blocker};
-pub use linked::{linked_git_worktree, linked_parent_repo};
+pub(crate) use blockers::RESERVE_LIVE;
+pub use blockers::{
+    blocker_reason_for, clear_blocker_for, clear_home_blockers, describe_loss_blocker,
+};
+pub use linked::linked_git_worktree;
 
 use crate::api::{BranchRef, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 use crate::sessions::{Sessions, WorktreePlan};
@@ -944,7 +947,7 @@ pub fn pass(
         return vec![];
     }
     if !on {
-        blockers::clear_blockers(home, &cleaner.deferred);
+        blockers::clear_home_blockers(home);
         cleaner.due(false, now_ms, &[]);
         return vec![];
     }
@@ -958,20 +961,21 @@ pub fn pass(
             continue;
         };
         if stop() {
-            continue;
+            break;
         }
         if let Err(err) = reserve(&path) {
-            deferred.insert(path, blockers::describe_reserve_blocker(&err));
+            if let Some(reason) = blockers::describe_reserve_blocker(&err, stop()) {
+                deferred.insert(path, reason);
+            }
             continue;
         }
-        let excuse = match blockers::check_due_loss(&path, &w.project, &w.branch) {
-            Ok(l) => Some(l),
-            Err(reason) => {
-                release(&path);
-                deferred.insert(path, reason);
-                continue;
-            }
-        };
+        // Merged means the branch's commits are in the base; they also stay on the kept branch. Only those are
+        // excused (never an uncommitted file, never a detached HEAD), read again at the moment of removal below.
+        let excuse = loss(&path, &w.project).ok().filter(|l| {
+            l.uncommitted_total == 0
+                && l.ignored_total == 0
+                && l.kept_on.as_deref() == Some(w.branch.as_str())
+        });
         let mut plan = WorktreePlan::owner(home, root, "remove", Some(path.clone()));
         plan.excuse(excuse);
         let removed = plan.run();

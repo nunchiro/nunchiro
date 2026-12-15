@@ -1,6 +1,7 @@
 //! One window frame's answer on the frame loop: layout, watches, and the requests the loop runs itself.
 use super::*;
 use crate::api::{ApprovalReq, ChatReq, MachineReq, SessionReq};
+use crate::sessions::close_off_lock;
 
 type Reg = Mutex<Sessions>;
 
@@ -305,7 +306,7 @@ pub(super) fn answer(
                     };
                 // Ticket 1013 F6: the window's own Close keeps the done tab; the owner socket's is a command's.
                 if let Request::Session(SessionReq::Close { id }) = &request {
-                    return sessions.close(id, true, true);
+                    return close_off_lock(sessions, home, id, true, || registry.lock().ok());
                 }
                 // The owner's decision: a folder named in a message the owner typed in this window's composer is the
                 // Assistant's for the conversation (the app's window only: not the paired browser, a socket, a

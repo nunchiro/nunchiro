@@ -52,11 +52,6 @@ pub fn linked_git_worktree(project: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((worktree, parent))
 }
 
-/// Returns the canonical main checkout path if `path` is a verified linked git worktree, else `None`.
-pub fn linked_parent_repo(path: &Path) -> Option<PathBuf> {
-    linked_git_worktree(path).map(|(_, parent)| parent)
-}
-
 /// The path a git link file holds after `prefix`, resolved from the file's folder. `None` for a file
 /// that is not a regular file (judged on the opened handle; a symlink or FIFO is refused at once),
 /// exceeds `LINK_MAX`, or does not hold one single-line entry with `prefix`.
@@ -68,4 +63,36 @@ fn link(file: &Path, prefix: &str) -> Option<PathBuf> {
         return None;
     }
     Some(file.parent()?.join(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_submodule_is_not_classified_as_linked_worktree() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("linked-submodule-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("super");
+        let module_admin = repo.join(".git/modules/sub");
+        let submodule = repo.join("sub");
+        fs::create_dir_all(&module_admin).unwrap();
+        fs::create_dir_all(&submodule).unwrap();
+        let sub_canon = fs::canonicalize(&submodule).unwrap();
+        let admin_canon = fs::canonicalize(&module_admin).unwrap();
+        fs::write(
+            sub_canon.join(".git"),
+            format!("gitdir: {}\n", admin_canon.display()),
+        )
+        .unwrap();
+        fs::write(
+            admin_canon.join("gitdir"),
+            format!("{}\n", sub_canon.join(".git").display()),
+        )
+        .unwrap();
+        assert_eq!(linked_git_worktree(&sub_canon), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

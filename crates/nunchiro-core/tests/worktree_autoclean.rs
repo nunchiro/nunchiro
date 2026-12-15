@@ -500,29 +500,30 @@ fn auto_clean_surfaces_exact_blocker_reasons_for_deferred_merged_worktrees() {
     // 4. Merged worktree with an active session.
     let active = core.merged_worktree("with-session");
 
+    // 5. Clean detached-HEAD merged worktree (0 unpushed commits): must still be auto-cleaned, not deferred.
+    let detached = core.merged_worktree("clean-detached");
+    git(&detached, &["checkout", "-q", "--detach", "HEAD"]);
+
     let mut c = Cleaner::default();
     assert!(
         core.pass(&mut c, true, T0, std::slice::from_ref(&active))
             .is_empty()
     );
-    assert!(
-        core.pass(&mut c, true, T0 + DELAY_MS, std::slice::from_ref(&active))
-            .is_empty()
+    let done = core.pass(&mut c, true, T0 + DELAY_MS, std::slice::from_ref(&active));
+    assert_eq!(
+        done.iter().map(|d| d.path.clone()).collect::<Vec<_>>(),
+        vec![detached.clone()],
+        "clean detached-HEAD worktree with no unpushed commits should be auto-cleaned"
     );
+    assert!(!detached.exists());
     for p in [&untracked, &scratch, &dirty, &active] {
         assert!(p.exists(), "blocked worktree {} was removed", p.display());
     }
+    // Blocker state is strictly in-memory; no blockers JSON file is written on disk.
+    assert!(!core.home.join("worktree-clean-blockers.json").exists());
 
-    // `worktree list` surfaces exact human-readable blocker reasons on `facts.auto_clean_blocked`.
-    let listed = core.wt("list", json!({})).unwrap();
     let blocker_of = |path: &Path| -> Option<String> {
-        listed["worktrees"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|w| w["path"].as_str() == path.to_str())
-            .and_then(|w| w["facts"]["auto_clean_blocked"].as_str())
-            .map(String::from)
+        nunchiro_core::worktree_clean::blocker_reason_for(&core.home, path)
     };
 
     let b_untracked = blocker_of(&untracked).unwrap_or_default();
@@ -530,28 +531,28 @@ fn auto_clean_surfaces_exact_blocker_reasons_for_deferred_merged_worktrees() {
         b_untracked.contains("untracked")
             && b_untracked.contains("BRIEF.md")
             && b_untracked.contains("REPORT.md"),
-        "expected untracked BRIEF.md/REPORT.md blocker, got: {b_untracked:?} (list: {listed})"
+        "expected untracked BRIEF.md/REPORT.md blocker, got: {b_untracked:?}"
     );
 
     let b_scratch = blocker_of(&scratch).unwrap_or_default();
     assert!(
         b_scratch.contains(".scratch"),
-        "expected .scratch blocker, got: {b_scratch:?} (list: {listed})"
+        "expected .scratch blocker, got: {b_scratch:?}"
     );
 
     let b_dirty = blocker_of(&dirty).unwrap_or_default();
     assert!(
         b_dirty.contains("dirty") && b_dirty.contains("a.txt"),
-        "expected dirty working tree blocker naming a.txt, got: {b_dirty:?} (list: {listed})"
+        "expected dirty working tree blocker naming a.txt, got: {b_dirty:?}"
     );
 
     let b_active = blocker_of(&active).unwrap_or_default();
     assert!(
         b_active.contains("active session"),
-        "expected active session blocker, got: {b_active:?} (list: {listed})"
+        "expected active session blocker, got: {b_active:?}"
     );
 
-    // Cleaner in-memory state matches the persisted facts blockers.
+    // Cleaner in-memory state matches the in-memory facts blockers.
     assert_eq!(c.blocker_reason(&untracked), Some(b_untracked.as_str()));
     assert_eq!(c.blocker_reason(&scratch), Some(b_scratch.as_str()));
     assert_eq!(c.blocker_reason(&dirty), Some(b_dirty.as_str()));
@@ -582,4 +583,15 @@ fn auto_clean_surfaces_exact_blocker_reasons_for_deferred_merged_worktrees() {
     );
     assert!(!untracked.exists());
     assert_eq!(c.blocker_reason(&untracked), None);
+
+    // Turning auto-clean off clears all remaining in-memory blockers for this home.
+    assert!(blocker_of(&scratch).is_some());
+    assert!(blocker_of(&dirty).is_some());
+    assert!(
+        core.pass(&mut c, false, T0 + 2 * DELAY_MS + 2, &[])
+            .is_empty()
+    );
+    assert_eq!(blocker_of(&scratch), None);
+    assert_eq!(blocker_of(&dirty), None);
+    assert_eq!(blocker_of(&active), None);
 }

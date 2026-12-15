@@ -179,56 +179,104 @@ impl Sessions {
     /// `window`: the window's own Close (http), which keeps a running session's row and so its done tab; any other
     /// close marks the row `closed_by_command` (ticket 1013 F6).
     pub(crate) fn close(&mut self, id: &str, owner: bool, window: bool) -> Response {
+        let (reply, candidate) = self.close_with_head_candidate(id, owner, window);
+        if let Some(project) = candidate {
+            // No folder check here (Q9 en-b-J6-2: under the registry lock; the path came from a session).
+            self.file_project_head(&project);
+        }
+        reply
+    }
+    /// Closes `id` without performing any filesystem checks under the registry lock, returning the project
+    /// folder candidate that needs an off-lock folder/worktree check before being added to `tree.toml`.
+    fn close_with_head_candidate(
+        &mut self,
+        id: &str,
+        owner: bool,
+        window: bool,
+    ) -> (Response, Option<PathBuf>) {
         if let Some(entry) = self.entries.get_mut(id) {
             entry.delivery.clear_on_close_start();
         }
         self.forget_home(id); // words left in its box that never came home
         self.close_hold.acp_loading.remove(id); // a resume closed before its load ended: the rows it continued stay
-        let project = self.entry(id)?.meta.project.clone();
+        let entry = match self.entry(id) {
+            Ok(e) => e,
+            Err(e) => return (Err(e), None),
+        };
+        let project = entry.meta.project.clone();
         // An account's Login or Logout tab runs in the account's config folder, which is no project (nightly 11-19:
         // closing the login filed that folder in the tree, accounts-login-filing).
-        let account_tab = self.entry(id)?.meta.account_tab;
-        let linked = self.entry(id)?.linked.clone();
+        let account_tab = entry.meta.account_tab;
+        let linked = entry.linked.clone();
+        let side_chat = entry.meta.side_chat;
+        let state = entry.meta.state;
         // V2-6d: a stopped or done session goes in two phases (its turn is over, so nothing is lost by waiting).
-        let reply = if !self.entry(id)?.meta.side_chat
-            && self.entry(id)?.meta.state != SessionState::Running
-        {
+        let reply = if !side_chat && state != SessionState::Running {
             self.close_later(id, owner)
         } else {
-            let before = std::mem::replace(&mut self.entry(id)?.meta.closed_by_command, !window);
+            let before = match self.entry(id) {
+                Ok(e) => std::mem::replace(&mut e.meta.closed_by_command, !window),
+                Err(e) => return (Err(e), None),
+            };
             let reply = self.close_now(id, owner);
-            if reply.is_err() {
-                self.entry(id)?.meta.closed_by_command = before;
+            if reply.is_err()
+                && let Ok(e) = self.entry(id)
+            {
+                e.meta.closed_by_command = before;
             }
             reply
         };
-        if reply.is_ok() && !account_tab {
-            self.keep_project_head(&project, linked.as_deref());
-        }
+        let candidate = if reply.is_ok() && !account_tab {
+            self.prepare_project_head(&project, linked.as_deref())
+        } else {
+            None
+        };
         if reply.is_ok() {
             self.coordinator_left(id);
         }
-        reply
+        (reply, candidate)
     }
     /// Look 1117 v10 N5: a project stays in the tree until it is removed. The tree drops the head of an unfiled project
     /// whose rows are all closed (web `withoutClosedHeads`, for Remove from tree), so closing its last live session files
     /// it as added. Remove from tree closes every session first and un-adds it last. The Home folder is no project row.
     /// Q9 en-b-J6-1: a pinned, grouped or named project is filed as added too, else the row's removal (close_later,
     /// finish_close) leaves it unknown and the next edit's or start's prune drops its pin, group and name.
-    fn keep_project_head(&mut self, project: &Path, linked: Option<&Path>) {
-        let live_in_project = self
+    ///
+    /// Never performs disk I/O under the registry lock: returns `Some(project)` when an off-lock folder/worktree
+    /// check is needed before filing `project` into `tree.toml` `added`.
+    fn prepare_project_head(&mut self, project: &Path, linked: Option<&Path>) -> Option<PathBuf> {
+        let name = project.to_str()?;
+        let Ok(tree) = &self.tree else {
+            return None;
+        };
+        let added = tree.added.iter().any(|p| p == name);
+        let live = self
             .entries
             .values()
             .any(|e| e.meta.project == project && e.meta.state != SessionState::Closed);
-        if live_in_project {
-            return;
+        if added
+            || live
+            || crate::team::Team::open(&self.home).home() == project
+            || crate::agent_canary::turn_folder(&self.home, project)
+        {
+            return None;
         }
-        // Never pin a linked git worktree as a standalone project; keep its parent repo instead when valid.
-        let resolved_parent = linked
-            .map(Path::to_path_buf)
-            .or_else(|| crate::worktree_clean::linked_parent_repo(project));
-        let target = resolved_parent.as_deref().unwrap_or(project);
-        let Some(name) = target.to_str() else {
+        // Q9 en-b-J6-1: preserve explicit user customization (pin, group, or custom name) immediately, even if
+        // the folder is missing on disk so Locate still works and prune never drops the user's filing.
+        if is_filed_in_tree(tree, name) {
+            self.file_project_head(project);
+            return None;
+        }
+        // Never pin a linked git worktree or `.scratch/` workspace as a standalone project (and never auto-add
+        // its parent repo on close).
+        if linked.is_some() || crate::tree::is_scratch_path(project) {
+            return None;
+        }
+        Some(project.to_path_buf())
+    }
+    /// Files `project` into `tree.toml` `added` when it still has no live sessions and is not yet added.
+    fn file_project_head(&mut self, project: &Path) {
+        let Some(name) = project.to_str() else {
             return;
         };
         let Ok(tree) = &self.tree else {
@@ -238,13 +286,11 @@ impl Sessions {
         let live = self
             .entries
             .values()
-            .any(|e| e.meta.project == target && e.meta.state != SessionState::Closed);
+            .any(|e| e.meta.project == project && e.meta.state != SessionState::Closed);
         if added
             || live
-            || crate::team::Team::open(&self.home).home() == target
-            || crate::agent_canary::turn_folder(&self.home, target)
-            || crate::tree::is_scratch_path(target)
-            || crate::tree::folder_state(target) == crate::tree::FolderState::Missing
+            || crate::team::Team::open(&self.home).home() == project
+            || crate::agent_canary::turn_folder(&self.home, project)
         {
             return;
         }
@@ -252,7 +298,8 @@ impl Sessions {
             project: name.into(),
             added: true,
         };
-        // A full tree is refused: the head then goes as before.
+        // No folder check here (Q9 en-b-J6-2: under the registry lock; the path came from a session). A full tree is
+        // refused: the head then goes as before.
         if let Ok(next) = tree.edited(&add, None)
             && next.save_and_notify(&self.home).is_ok()
         {
@@ -459,6 +506,101 @@ impl Sessions {
     }
 }
 
+/// Closes `id` for the owner and runs any folder-state or linked-worktree check strictly off the registry lock.
+pub(crate) fn close_off_lock<'a>(
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    id: &str,
+    window: bool,
+    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+) -> Response {
+    let (reply, candidate) = sessions.close_with_head_candidate(id, true, window);
+    drop(sessions);
+    if let Some(project) = candidate {
+        finish_project_head_off_lock(home, &project, relock);
+    }
+    reply
+}
+
+/// Handles owner close requests so any folder-state or linked-worktree check runs strictly off the registry lock.
+#[allow(clippy::result_large_err)]
+pub(crate) fn close_request_off_lock<'a>(
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    request: Request,
+    window: bool,
+    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+) -> Result<Response, (std::sync::MutexGuard<'a, Sessions>, Request)> {
+    let (reply, candidate) = match request {
+        Request::Session(SessionReq::Close { id }) => {
+            if !window {
+                sessions.changed();
+                if sessions.left {
+                    return Ok(Err("core is stopping".into()));
+                }
+            }
+            sessions.close_with_head_candidate(&id, true, window)
+        }
+        Request::Session(SessionReq::SessionTidy { id, .. }) => {
+            sessions.changed();
+            if sessions.left {
+                return Ok(Err("core is stopping".into()));
+            }
+            if let Err(e) = sessions.refresh().and_then(|()| sessions.observe()) {
+                return Ok(Err(e));
+            }
+            sessions.close_with_head_candidate(&id, true, false)
+        }
+        Request::Session(SessionReq::CloseIdle { id }) => {
+            sessions.changed();
+            if sessions.left {
+                return Ok(Err("core is stopping".into()));
+            }
+            if let Err(e) = sessions.refresh().and_then(|()| sessions.observe()) {
+                return Ok(Err(e));
+            }
+            let a = sessions.queue.attention(&id);
+            let busy = a.working
+                || a.waiting
+                || match sessions.entry(&id) {
+                    Ok(e) => !e.meta.send_queue.is_empty(),
+                    Err(e) => return Ok(Err(e)),
+                };
+            if busy {
+                return Ok(Err(format!("{id} is busy: not closed")));
+            }
+            sessions.close_with_head_candidate(&id, true, false)
+        }
+        other => return Err((sessions, other)),
+    };
+    drop(sessions);
+    if let Some(project) = candidate {
+        finish_project_head_off_lock(home, &project, relock);
+    }
+    Ok(reply)
+}
+
+/// Checks `project` on disk off the registry lock before filing it into `tree.toml`: a missing folder or
+/// linked git worktree (resolved with the home-folder guard) is skipped rather than pinned as a ghost project.
+fn finish_project_head_off_lock<'a>(
+    home: &Path,
+    project: &Path,
+    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+) {
+    let state = crate::tree::folder_state_within(project, crate::tree::FOLDER_CHECK_BOUND);
+    if state == crate::tree::FolderState::Missing {
+        return;
+    }
+    if state == crate::tree::FolderState::Ok
+        && super::settings::linked_worktree::linked_parent(home, project).is_some()
+    {
+        return;
+    }
+    if let Some(mut sessions) = relock() {
+        sessions.file_project_head(project);
+    }
+}
+
 pub(super) fn stop_stale(stale: &Stale, owner: bool) -> bool {
     let holder = Some((stale.record.pid, stale.record.started));
     if let Err(e) = crate::holder::stop_at(&stale.record.socket, holder) {
@@ -576,6 +718,15 @@ fn droppable(
         })
         .map(|m| m.id.clone())
         .collect()
+}
+/// True when `tree` already carries explicit user customization (a pin, group membership, or custom name) for `name`.
+fn is_filed_in_tree(tree: &crate::tree::Tree, name: &str) -> bool {
+    tree.pins.iter().any(|p| p == name)
+        || tree.names.contains_key(name)
+        || tree
+            .groups
+            .iter()
+            .any(|g| g.projects.iter().any(|p| p == name))
 }
 /// Ticket 621: the projects tree.toml files by a pin, a group or a name.
 fn filed_projects(tree: &crate::tree::Tree) -> std::collections::BTreeSet<String> {

@@ -286,13 +286,10 @@ fn usage_op_off_frame_loop() {
     // The transport must route the public operation to the job seam exercised by the slow-reader unit test.
     let source = include_str!("../src/http/mod.rs");
     let branch = source
-        .split("Some(Request::SessionContext { .. })) => {")
+        .split("Some(Request::Chat(ChatReq::SessionContext { .. }))")
         .nth(1)
         .expect("no context operation on the frame loop");
-    let branch = branch
-        .split("Some(Request::AccountUsage { .. })")
-        .next()
-        .unwrap();
+    let branch = branch.split("Ok(frame)").next().unwrap();
     assert!(branch.contains("dispatch_session_context("));
     let helper = source
         .split("fn dispatch_session_context(")

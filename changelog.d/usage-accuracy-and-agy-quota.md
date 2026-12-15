@@ -1,0 +1,3 @@
+- Usage scanning now gives Claude, Codex, and Antigravity independent scan budgets, skips transcript files older than the requested range by modification time, and reads the newest files first so large histories never starve other providers or drop recent days.
+- Usage now follows verified user-owned symlinked top-level Claude and Codex transcript roots (such as external drives) automatically while continuing to refuse unsafe targets and symlinks inside subdirectories.
+- The Antigravity card in Usage Cost and Tokens views now shows official 5-hour and weekly remaining quota percentages alongside local Nunchiro session totals, with a direct link to Limits.

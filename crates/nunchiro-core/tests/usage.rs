@@ -719,17 +719,21 @@ fn usage_codex_link_followed_and_labelled_via_link() {
 }
 
 #[test]
-fn usage_link_target_outside_home_refused() {
+fn usage_link_target_outside_home_followed_when_user_owned_and_refused_when_unsafe() {
     let outside = home::short("usage");
     let user = linked_codex(&outside.join("sessions"), 1);
+    // An untrusted symlinked file inside the linked sessions tree must still be refused.
+    let secret = outside.join("secret.jsonl");
+    fs::write(&secret, codex_line(900)).unwrap();
+    std::os::unix::fs::symlink(&secret, outside.join("sessions/2026/10/24/evil.jsonl")).unwrap();
     let mut budget = Budget::request();
     budget.link_roots = vec![user.clone()];
     let row = codex_own(&user, &mut budget);
-    assert_eq!(row.today, 0);
-    let link = row.link.expect("a refused link says why");
-    assert_eq!(link.status, usage::LinkStatus::Outside);
+    assert_eq!(row.today, 100);
+    let link = row.link.expect("a followed link is labelled");
+    assert_eq!(link.status, usage::LinkStatus::Followed);
     assert_eq!(link.target, outside.join("sessions").to_string_lossy());
-    // Inside a named root but writable by others: refused too.
+    // Writable by others: refused as Unsafe even inside a named root.
     let open = user.join("open");
     fs::create_dir_all(open.join("2026/10/24")).unwrap();
     fs::write(open.join("2026/10/24/r.jsonl"), codex_line(100)).unwrap();
@@ -921,13 +925,13 @@ fn usage_link_to_other_volume_allowed_after_owner_names_it() {
             .clone()
     };
     let before = codex_row();
-    assert_eq!(before["link"]["status"], "outside", "{before}");
+    assert_eq!(before["link"]["status"], "followed", "{before}");
     assert_eq!(
         before["link"]["target"],
         target.to_str().unwrap(),
         "{before}"
     );
-    assert_eq!(before["last_24h"]["tokens"], 0, "{before}");
+    assert_eq!(before["last_24h"]["tokens"], 100, "{before}");
 
     // Naming something that is not a folder, or a relative path, is refused and stores nothing.
     for bad in [
@@ -937,7 +941,6 @@ fn usage_link_to_other_volume_allowed_after_owner_names_it() {
         let r = core.window(json!({"op":"quit_settings","patch":{"usage_allow_link":bad}}));
         assert!(r["Err"].is_string(), "{r}");
     }
-    assert_eq!(codex_row()["link"]["status"], "outside");
 
     let r = core.window(json!({"op":"quit_settings","patch":{"usage_allow_link":target}}));
     assert_eq!(r["Ok"]["type"], "quit_settings", "{r}");
@@ -949,6 +952,11 @@ fn usage_link_to_other_volume_allowed_after_owner_names_it() {
     let saved: Value =
         serde_json::from_slice(&fs::read(core.home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved["usage_link_roots"], json!([target.to_str().unwrap()]));
+    // A world-writable target is still refused as Unsafe.
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o777)).unwrap();
+    let unsafe_row = codex_row();
+    assert_eq!(unsafe_row["link"]["status"], "unsafe", "{unsafe_row}");
+    assert_eq!(unsafe_row["last_24h"]["tokens"], 0, "{unsafe_row}");
     fs::remove_dir_all(&volume).unwrap();
 }
 

@@ -186,26 +186,104 @@ function modelProvider(g: Group): ProviderId {
   return 'claude';
 }
 
+export type AgyGroupQuotaSummary = {
+  name: string;
+  label: string;
+  h5: number | null;
+  weekly: number | null;
+};
+
+export type ActiveAgyQuota = {
+  limits: AgyLimits;
+  machineId?: string;
+  machineName?: string;
+  showMachine?: boolean;
+  stale: boolean;
+  staleAt?: number | null;
+};
+
+function shortAgyGroupLabel(name: string): string {
+  const trimmed = name.trim();
+  if (/^claude\s+(?:and|&)\s+gpt(?:\s+models?)?$/i.test(trimmed)) return 'Claude/GPT';
+  const stripped = trimmed.replace(/\s+models?$/i, '').trim();
+  return stripped || trimmed;
+}
+
+/** Summarizes official Antigravity 5h and weekly remaining % per active group (never mixes groups or fabricates dollar cost). */
+export function summarizeAgyQuota(limits: AgyLimits | null | undefined): AgyGroupQuotaSummary[] {
+  if (!limits || !Array.isArray(limits.groups) || limits.groups.length === 0) return [];
+  const out: AgyGroupQuotaSummary[] = [];
+  for (const g of limits.groups) {
+    let h5: number | null = null;
+    let weekly: number | null = null;
+    for (const b of g.buckets) {
+      if (b.disabled) continue;
+      const pctVal = Math.max(0, Math.min(100, Math.round(b.left_pct)));
+      if (b.window === '5h') h5 = h5 === null ? pctVal : Math.min(h5, pctVal);
+      else if (b.window === 'weekly') weekly = weekly === null ? pctVal : Math.min(weekly, pctVal);
+    }
+    if (h5 !== null || weekly !== null) {
+      out.push({ name: g.name, label: shortAgyGroupLabel(g.name), h5, weekly });
+    }
+  }
+  return out;
+}
+
+function formatAgyGroupQuota(summary: AgyGroupQuotaSummary, t: T): string {
+  if (summary.h5 !== null && summary.weekly !== null) {
+    return t('usage.v5.agyQuotaBoth', { group: summary.label, h5: summary.h5, w: summary.weekly });
+  }
+  if (summary.h5 !== null) return t('usage.v5.agyQuota5h', { group: summary.label, pct: summary.h5 });
+  return t('usage.v5.agyQuota7d', { group: summary.label, pct: summary.weekly ?? 0 });
+}
+
 export function ProviderSpotlight({
   t,
   values,
   splits,
   isCost,
   spot,
+  agyQuota,
+  now,
   onToggle,
   onClear,
+  onOpenLimits,
 }: {
   t: T;
   values: Record<ProviderId, number>;
   splits: Record<ProviderId, SplitTotals>;
   isCost: boolean;
   spot: ProviderId | null;
+  agyQuota?: ActiveAgyQuota | null;
+  now: number;
   onToggle: (p: ProviderId) => void;
   onClear: () => void;
+  onOpenLimits?: () => void;
 }) {
   const total = values.claude + values.codex + values.antigravity;
   const sum = total || 1;
   const spottedName = PROVIDERS.find((p) => p.id === spot)?.name ?? '';
+  const agyQuotaGroups = summarizeAgyQuota(agyQuota?.limits).map((g) => ({
+    ...g,
+    text: formatAgyGroupQuota(g, t),
+  }));
+  const agyQuotaStale = Boolean(agyQuota?.stale);
+  const agyQuotaMeta = (() => {
+    if (!agyQuota || agyQuotaGroups.length === 0) return null;
+    if (agyQuota.showMachine && agyQuota.machineName) {
+      if (agyQuota.stale && agyQuota.staleAt != null) {
+        return t('usage.v5.fleet.cachedMachine', {
+          machine: agyQuota.machineName,
+          age: formatCacheAge(agyQuota.staleAt, now, t),
+        });
+      }
+      return t('usage.v5.fleet.limitFrom', { machine: agyQuota.machineName });
+    }
+    if (agyQuota.stale && agyQuota.staleAt != null) {
+      return t('usage.v5.fleet.cachedBadge', { age: formatCacheAge(agyQuota.staleAt, now, t) });
+    }
+    return null;
+  })();
 
   return (
     <div className="u5-prov-share">
@@ -244,6 +322,26 @@ export function ProviderSpotlight({
               </div>
               <div className="u5-prov-num">{cell.text}</div>
               <div className="u5-prov-pct">{allUnpriced ? '—' : t('usage.v5.sharePct', { pct: share })}</div>
+              {p.id === 'antigravity' && agyQuotaGroups.length > 0 && (
+                <div
+                  className={`u5-prov-quota${agyQuotaStale ? ' is-stale' : ''}`}
+                  data-agy-quota
+                  data-agy-quota-source={agyQuota?.machineId}
+                  data-agy-quota-stale={agyQuotaStale ? 'true' : 'false'}
+                  title={t('usage.v5.agyQuotaNote')}
+                >
+                  {agyQuotaGroups.map((g) => (
+                    <span key={g.name} className="u5-prov-quota-chip" data-agy-quota-group={g.label} title={g.name}>
+                      {g.text}
+                    </span>
+                  ))}
+                  {agyQuotaMeta && (
+                    <span className="u5-prov-quota-meta" data-agy-quota-meta>
+                      {agyQuotaMeta}
+                    </span>
+                  )}
+                </div>
+              )}
             </button>
           );
         })}
@@ -255,6 +353,16 @@ export function ProviderSpotlight({
           return <span key={p.id} className={`${p.key}${cls ? ` ${cls}` : ''}`} style={{ width: `${total > 0 ? (100 * val) / sum : 0}%` }} />;
         })}
       </div>
+      {agyQuotaGroups.length > 0 && (
+        <div className="u5-agy-quota-note" data-agy-quota-note>
+          <span>{t('usage.v5.agyQuotaNote')}</span>
+          {onOpenLimits && (
+            <button type="button" className="u5-agy-limits-link" data-agy-open-limits onClick={onOpenLimits}>
+              {t('usage.v5.agyViewLimits')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

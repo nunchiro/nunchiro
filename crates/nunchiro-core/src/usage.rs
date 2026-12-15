@@ -20,17 +20,20 @@ use crate::{
 };
 mod acp_ledger;
 pub mod agy_limits;
+mod fs_roots;
 pub(crate) use acp_ledger::{
     CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,
 };
 pub use agy_limits::{AgyBucket, AgyGroup, AgyLimits};
+pub(crate) use fs_roots::walk;
+pub use fs_roots::{allow_root, open_regular};
+use fs_roots::{resolve_link, walk_candidates};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
     io::{self, BufRead, BufReader, Read},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
@@ -262,15 +265,18 @@ const MAX_LINE: usize = 1 << 20;
 const MAX_DEPTH: u8 = 8;
 const DAY: i64 = 86_400;
 
-/// What one request may spend across all its rows, so a tree an agent can write cannot stall a window job. The
-/// defaults cover a heavy user (about 18 000 Codex rollouts a year; a week of Claude transcripts is far below
-/// 20 000 files or 2 GiB); the first limit hit marks the rest of the request partial.
+/// Per-provider scan caps, so a tree an agent can write cannot stall a window job or let one heavy provider starve
+/// another. `rows_with` and `detail` give each provider (Claude, Codex, and Antigravity's ACP ledger) an independent
+/// slice via `for_provider`, so one request's worst-case total bound is ~3x these caps (up to ~1.5M entries, ~60 000
+/// files, or ~6 GiB across all three). The defaults cover a heavy user (about 18 000 Codex rollouts a year; a week
+/// of Claude transcripts is far below 20 000 files or 2 GiB); hitting a cap marks that provider's rows (and the
+/// request's `partial` flag) partial without starving sibling providers.
 pub struct Budget {
     entries: usize,
     files: usize,
     bytes: u64,
     pub partial: bool,
-    /// Folders a link in the user's own default folder may point into (canonical); empty follows none.
+    /// Retained for struct compatibility; `resolve_link` verifies top-level symlink targets by ownership and mode.
     pub link_roots: Vec<PathBuf>,
     /// (entries, files, bytes) one linked scan may spend, inside this budget: the owner check is weak on a
     /// `noowners` volume, so a planted link cannot point the scan at an unbounded tree.
@@ -293,79 +299,18 @@ impl Budget {
     pub fn request() -> Self {
         Self::new(500_000, 20_000, 2 << 30)
     }
-}
-
-/// The folders a link may point into: the user's home, the folders the owner named in Usage (settings.json
-/// `usage_link_roots`, written by `quit_settings`), and, as a hidden extra for scripts, the canonical paths in
-/// `NUNCHIRO_USAGE_LINK_ROOTS` (colon-separated). Each is canonicalized again here.
-fn link_roots(home: &Path) -> Vec<PathBuf> {
-    let named = std::env::var("NUNCHIRO_USAGE_LINK_ROOTS").unwrap_or_default();
-    let saved = crate::store::read_settings(&home.join("settings.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["usage_link_roots"].as_array().cloned())
-        .unwrap_or_default();
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(
-            named
-                .split(':')
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from),
-        )
-        .chain(saved.iter().filter_map(|v| v.as_str().map(PathBuf::from)))
-        .filter_map(|p| fs::canonicalize(p).ok())
-        .collect()
-}
-
-/// The owner's "Allow this folder": `path` as one canonical, existing folder, or why not.
-pub fn allow_root(path: &Path) -> Result<PathBuf, String> {
-    if !path.is_absolute() {
-        return Err("the folder to allow must be an absolute path".into());
+    /// Independent per-provider budget slice with the same caps so one large provider cannot starve another.
+    fn for_provider(&self) -> Self {
+        Self {
+            entries: self.entries,
+            files: self.files,
+            bytes: self.bytes,
+            partial: false,
+            link_roots: self.link_roots.clone(),
+            link_cap: self.link_cap,
+            limits_only: self.limits_only,
+        }
     }
-    let root = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if root.is_dir() {
-        Ok(root)
-    } else {
-        Err(format!("{} is not a folder", root.display()))
-    }
-}
-
-/// `dir` when it is a link: one `realpath`, then the target must be a folder inside a named root, owned by this user
-/// and not writable by group or world. `Err` is the label to show; the scan reads nothing then.
-fn resolve_link(dir: &Path, roots: &[PathBuf]) -> Option<Result<PathBuf, Link>> {
-    if !fs::symlink_metadata(dir).ok()?.file_type().is_symlink() {
-        return None;
-    }
-    let refused = |target: String, status| Err(Link { target, status });
-    let Ok(target) = fs::canonicalize(dir) else {
-        let shown = fs::read_link(dir).unwrap_or_default();
-        return Some(refused(shown.to_string_lossy().into(), LinkStatus::Unsafe));
-    };
-    let shown = target.to_string_lossy().to_string();
-    if !roots.iter().any(|r| target.starts_with(r)) {
-        return Some(refused(shown, LinkStatus::Outside));
-    }
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: geteuid has no arguments and cannot fail.
-    let mine = unsafe { libc::geteuid() };
-    // The checks run on an opened handle (O_DIRECTORY | O_NOFOLLOW), so they judge the folder this open reached, not a
-    // path that can change between the check and the open.
-    // shortcut: the walk below re-opens the target by path (std has no openat/fdopendir), so a swap of the target or a
-    // parent between this check and the walk is not caught; reads only, no nested links, capped. Upgrade with a
-    // handle-based walk (rustix/nix openat) if the link roots ever include a folder others can write above.
-    let safe = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(&target)
-        .and_then(|d| d.metadata())
-        .is_ok_and(|m| m.is_dir() && m.uid() == mine && m.mode() & 0o022 == 0);
-    Some(if safe {
-        Ok(target)
-    } else {
-        refused(shown, LinkStatus::Unsafe)
-    })
 }
 
 /// Seconds east of UTC at the epoch second `t` in this machine's zone.
@@ -408,7 +353,6 @@ fn reply_with_agy(home: &Path, limits: bool, refresh: bool, agy_bin: Option<&Pat
     // Canonical, as the accounts requests do, so `real_folder` opens the same path.
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     let mut budget = Budget::request();
-    budget.link_roots = link_roots(&home);
     budget.limits_only = limits;
     let rows = rows(&home, &own, now, &local_offset, &mut budget)?;
     let agy_limits = (!limits)
@@ -429,6 +373,63 @@ pub fn rows(
 ) -> Result<Vec<Row>, String> {
     rows_with(home, own, now, offset, budget, 8 * DAY, &mut |_, _, _| true)
 }
+#[allow(clippy::too_many_arguments)]
+fn scan_account_folder(
+    folder: Option<PathBuf>,
+    added: bool,
+    agent: Agent,
+    id: &str,
+    now: i64,
+    offset: &dyn Fn(i64) -> i64,
+    budget: &mut Budget,
+    horizon: i64,
+    each: &mut dyn FnMut(Agent, &str, &Event) -> bool,
+) -> (Scanned, Option<Link>) {
+    let sub = subfolder(agent);
+    match folder {
+        // Claude writes no limits into its transcripts, so a limits-only read opens none of them.
+        Some(_) if budget.limits_only && agent == Agent::Claude => (Scanned::default(), None),
+        // An added account may not hold a link (its sign-in records rule): it counts 0.
+        Some(f) if added && !real_dir(&f.join(sub)) => (Scanned::default(), None),
+        Some(f) => match resolve_link(&f, sub) {
+            None => (
+                scan_all(
+                    &f.join(sub),
+                    agent,
+                    now,
+                    offset,
+                    &mut |_| {},
+                    budget,
+                    horizon,
+                    &mut |e| each(agent, id, e),
+                ),
+                None,
+            ),
+            Some(Err(refused)) if !added => (Scanned::default(), Some(refused)),
+            Some(Ok(target)) if !added => {
+                let (found, capped) =
+                    scan_linked(&target, agent, now, offset, budget, horizon, &mut |e| {
+                        each(agent, id, e)
+                    });
+                let status = if capped {
+                    LinkStatus::Capped
+                } else {
+                    LinkStatus::Followed
+                };
+                (
+                    found,
+                    Some(Link {
+                        target: target.to_string_lossy().into(),
+                        status,
+                    }),
+                )
+            }
+            Some(_) => (Scanned::default(), None),
+        },
+        None => (Scanned::default(), None),
+    }
+}
+
 /// `rows`, reading files written within `horizon` and handing every counted record to `each` (agent, account id).
 fn rows_with(
     home: &Path,
@@ -442,6 +443,7 @@ fn rows_with(
     let accounts = registered(home).unwrap_or_default();
     let mut rows = vec![];
     for agent in [Agent::Claude, Agent::Codex] {
+        let mut prov = budget.for_provider();
         let folders = std::iter::once(("own".to_string(), own(agent), false)).chain(
             accounts
                 .iter()
@@ -449,58 +451,12 @@ fn rows_with(
                 .map(|(_, id)| (id.clone(), real_folder(home, agent, id, false).ok(), true)),
         );
         for (id, folder, added) in folders {
-            let mut link = None;
-            let found = match folder {
-                // Claude writes no limits into its transcripts, so a limits-only read opens none of them.
-                Some(_) if budget.limits_only && agent == Agent::Claude => Scanned::default(),
-                // An added account may not hold a link (its sign-in records rule): it counts 0.
-                Some(f) if added && !real_dir(&f.join(subfolder(agent))) => Scanned::default(),
-                Some(f) => {
-                    let dir = f.join(subfolder(agent));
-                    match resolve_link(&dir, &budget.link_roots) {
-                        None => scan_all(
-                            &dir,
-                            agent,
-                            now,
-                            offset,
-                            &mut |_| {},
-                            budget,
-                            horizon,
-                            &mut |e| each(agent, &id, e),
-                        ),
-                        Some(Err(refused)) if !added => {
-                            link = Some(refused);
-                            Scanned::default()
-                        }
-                        Some(Ok(target)) if !added => {
-                            let (found, capped) = scan_linked(
-                                &target,
-                                agent,
-                                now,
-                                offset,
-                                budget,
-                                horizon,
-                                &mut |e| each(agent, &id, e),
-                            );
-                            let status = if capped {
-                                LinkStatus::Capped
-                            } else {
-                                LinkStatus::Followed
-                            };
-                            link = Some(Link {
-                                target: target.to_string_lossy().into(),
-                                status,
-                            });
-                            found
-                        }
-                        Some(_) => Scanned::default(),
-                    }
-                }
-                None => Scanned::default(),
-            };
+            let (found, link) = scan_account_folder(
+                folder, added, agent, &id, now, offset, &mut prov, horizon, each,
+            );
             let totals = found.totals;
             let limit_resets = limit_of(home, agent, &id, now);
-            // Ticket 1036: Claude writes no limits into its transcripts; its status line record has them.
+            // Claude writes no limits into its transcripts; its status line record has them.
             let told = (agent == Agent::Claude)
                 .then(|| claude_limits(home).remove(&id))
                 .flatten();
@@ -514,7 +470,7 @@ fn rows_with(
                 id,
                 today: totals.today,
                 week: totals.week,
-                partial: budget.partial
+                partial: prov.partial
                     || link
                         .as_ref()
                         .is_some_and(|l| l.status == LinkStatus::Capped),
@@ -535,15 +491,16 @@ fn rows_with(
                 unpriced_models: found.unpriced_models.into_iter().collect(),
             });
         }
+        budget.partial |= prov.partial;
     }
     Ok(rows)
 }
 
 /// The v4 Usage page (usage.html v4, lane v25c-usage-split): sums over a rolling range for its tiles, token mix, busy
-/// hours and tabs, and the 42 local days of its intensity grid. Read from the same local records as `rows`, in the
-/// same budget; nothing is stored. Lifted from Orca (MIT License, Copyright (c) 2026 Lovecast Inc.; 1.4.214): the
-/// cache share (cache read / (new input + cache read), `usage-overview-model.ts:72-73`) and the 42-day window
-/// (`UsageOverviewPane.tsx:13`).
+/// hours and tabs, and the 42-slot local-day intensity grid (populated over the queried range). Read from the same
+/// local records as `rows`, in independent per-provider budgets; nothing is stored. Lifted from Orca (MIT License,
+/// Copyright (c) 2026 Lovecast Inc.; 1.4.214): the cache share (cache read / (new input + cache read),
+/// `usage-overview-model.ts:72-73`) and the 42-day window (`UsageOverviewPane.tsx:13`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Sum {
@@ -617,7 +574,7 @@ pub struct Detail {
     pub total: Sum,
     /// Local days in the range with any tokens.
     pub active_days: u32,
-    /// The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` runs 42 days to today.
+    /// The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` has 42 slots ending today, populated over the queried range.
     pub first_day: i64,
     pub daily: Vec<u64>,
     /// Tokens by local weekday and hour, Monday 00:00 first (7 x 24), over the range.
@@ -1004,8 +961,8 @@ pub fn detail(
         return Err("days must be 1, 7, 30 or 90".into());
     }
     let mut d = Detailer::new(now, days, offset);
-    let horizon = (i64::from(days).max(GRID_DAYS) + 1) * DAY;
-    rows_with(
+    let horizon = i64::from(days) * DAY;
+    let scanned_rows = rows_with(
         home,
         own,
         now,
@@ -1014,20 +971,28 @@ pub fn detail(
         horizon,
         &mut |agent, id, e| !filter.keeps(agent, id, e) || d.add(agent, id, e),
     )?;
-    acp_ledger::scan_ledger(home, now, horizon, budget, &mut |provider, e| {
-        if provider != "antigravity" {
-            return true;
-        }
-        !filter.keeps_acp(provider, e) || d.add_record(provider, None, "local", e)
-    });
-    Ok(d.finish(budget.partial))
+    let mut acp_budget = budget.for_provider();
+    acp_ledger::scan_ledger(
+        home,
+        now,
+        horizon + DAY,
+        &mut acp_budget,
+        &mut |provider, e| {
+            if provider != "antigravity" {
+                return true;
+            }
+            !filter.keeps_acp(provider, e) || d.add_record(provider, None, "local", e)
+        },
+    );
+    budget.partial |= acp_budget.partial;
+    let rows_partial = scanned_rows.iter().any(|r| r.partial);
+    Ok(d.finish(budget.partial || rows_partial))
 }
 /// The window's `usage_detail` request (owner and window only, like `account_usage`).
 pub fn detail_reply(home: &Path, days: u32, filter: Filter) -> Response {
     let now = now_secs()?;
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     let mut budget = Budget::request();
-    budget.link_roots = link_roots(&home);
     let detail = detail(
         &home,
         &own_folder,
@@ -1444,16 +1409,16 @@ fn scan_all(
     let day_of = |t: i64| (t + offset(t)).div_euclid(DAY);
     let today = day_of(now);
     let first = today - 6;
-    // A file last written before the window's first local day (a day of slack for zone changes) holds no line in it.
-    let oldest = (first * DAY - offset(now) - DAY).min(now - horizon.max(8 * DAY));
+    // Skip files strictly older than the query horizon minus a 1-day safety margin for timezone/clock skew.
+    let oldest = now - horizon - DAY;
     let mut files = vec![];
-    walk(dir, 0, &mut files, budget);
-    // Newest first (Codex names its folders by date): when a cap trips, it drops the old rollouts, not the limits.
-    files.sort_by(|a, b| b.cmp(a));
+    walk_candidates(dir, 0, oldest, &mut files, budget);
+    // Newest mtime first (reverse path tie-breaker): when a byte/file cap trips, the newest days are always read first.
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     let mut out = Scanned::default();
     let mut seen = HashSet::new();
     let mut buf = Vec::with_capacity(MAX_LINE + 1);
-    'files: for path in files {
+    'files: for (_, path) in files {
         // Size and time come from the open handle: the listing is stale by now and an agent can write there.
         let Some((file, meta)) = open_regular(&path) else {
             continue;
@@ -1592,44 +1557,6 @@ fn codex_limits(line: &str, now: i64) -> Option<(i64, Option<Limit>, Option<Limi
         }
     }
     Some((at, session, weekly))
-}
-
-/// The file and its metadata when `path` is a regular file now: never through a link, and non-blocking so a FIFO
-/// swapped in after the listing cannot hold the open.
-pub fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
-    meta.is_file().then_some((file, meta))
-}
-
-/// Regular `.jsonl` files below `dir`, never through a link.
-pub(crate) fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>, budget: &mut Budget) {
-    if depth > MAX_DEPTH {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if budget.entries == 0 {
-            budget.partial = true;
-            return;
-        }
-        budget.entries -= 1;
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() {
-            walk(&path, depth + 1, out, budget);
-        } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
-            out.push(path);
-        }
-    }
 }
 
 /// One line into `buf` (cleared first), at most `MAX_LINE` bytes: a longer line is drained to its newline and left

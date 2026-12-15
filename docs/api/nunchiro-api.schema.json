@@ -4320,7 +4320,7 @@
           "type": "integer"
         },
         "first_day": {
-          "description": "The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` runs 42 days to today.",
+          "description": "The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` has 42 slots ending today, populated over the queried range.",
           "format": "int64",
           "type": "integer"
         },
@@ -24691,7 +24691,7 @@
       ]
     },
     "Sum": {
-      "description": "The v4 Usage page (usage.html v4, lane v25c-usage-split): sums over a rolling range for its tiles, token mix, busy\nhours and tabs, and the 42 local days of its intensity grid. Read from the same local records as `rows`, in the\nsame budget; nothing is stored. Lifted from Orca (MIT License, Copyright (c) 2026 Lovecast Inc.; 1.4.214): the\ncache share (cache read / (new input + cache read), `usage-overview-model.ts:72-73`) and the 42-day window\n(`UsageOverviewPane.tsx:13`).",
+      "description": "The v4 Usage page (usage.html v4, lane v25c-usage-split): sums over a rolling range for its tiles, token mix, busy\nhours and tabs, and the 42-slot local-day intensity grid (populated over the queried range). Read from the same\nlocal records as `rows`, in independent per-provider budgets; nothing is stored. Lifted from Orca (MIT License,\nCopyright (c) 2026 Lovecast Inc.; 1.4.214): the cache share (cache read / (new input + cache read),\n`usage-overview-model.ts:72-73`) and the 42-day window (`UsageOverviewPane.tsx:13`).",
       "properties": {
         "cache_saved_micro": {
           "description": "Estimated list-price savings from cache reads vs uncached input, in micro-dollars.",

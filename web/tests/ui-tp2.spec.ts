@@ -35,7 +35,7 @@ async function harness(app: Page, opts: Opts = {}) {
       if (st === 'dead') Object.assign(s, { state: 'failed', ended_at: at });
       // `shut`: closed by hand earlier today; it is a done item at once, with no 10 minutes as a row.
       if (st === 'shut') Object.assign(s, { state: 'closed', ended_at: at, closed_at: at });
-      if (p.children !== undefined) s.children = { total: p.children };
+      if (p.children !== undefined) s.children = { running: p.children, needs_you: 0, failed: 0 };
       if (st === 'ended') Object.assign(s, { state: 'exited', ended_at: at, started_at: at - 4 * MIN });
       const n = p.asks ?? (st === 'need' ? 1 : 0);
       s.pending = Array.from({ length: n }, (_, i) => ({ id: `d-${s.label}-${i}`, session_id: s.id, scope: s.project, kind: 'permission', text: `Run step ${i}`, choices: [], observed_at: at, actionable: false }));

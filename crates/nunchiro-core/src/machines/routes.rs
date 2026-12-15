@@ -171,6 +171,25 @@ impl RouteStore {
     }
 }
 
+/// Recomputes snapshot descendant counts after remote rows are merged into the local snapshot.
+pub(super) fn merge_snapshot_children(
+    rows: &mut [crate::api::Session],
+    local_len: usize,
+    children: &BTreeMap<(String, String), super::Child>,
+) {
+    if rows.len() <= local_len {
+        return;
+    }
+    let parents = children
+        .iter()
+        .map(|((_, id), c)| (id.as_str(), c.parent.as_str()));
+    crate::queue::child_counts::recompute_after_remote_merge(
+        rows,
+        &super::meta::local_label(),
+        parents,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

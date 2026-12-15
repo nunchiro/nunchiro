@@ -837,6 +837,11 @@ pub(crate) fn clean(alias: &str, rows: Vec<Session>) -> Vec<Session> {
             row.pending.retain(|d| {
                 d.session_id == row.id && store::valid_id(&d.id) && items.insert(d.id.clone())
             });
+            row.attention.activity = row
+                .attention
+                .activity
+                .as_deref()
+                .and_then(crate::queue::activity::sanitize_and_truncate);
             row.machine = Some(alias.into());
             row
         })
@@ -851,6 +856,9 @@ fn clean_text(bytes: &[u8]) -> String {
         .take(512)
         .collect()
 }
+#[cfg(test)]
+#[path = "channel_tests.rs"]
+mod channel_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

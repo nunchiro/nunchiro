@@ -729,6 +729,16 @@
   width: 12px; /* the summary chevron's size, so "Working" starts where the summary label does */
   height: 12px;
 }
+.wline .wtime {
+  flex: none;
+}
+.wline .wact {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
 
 /* v25-design-chat: under a shown chat the composer sits on the chat's own background, as the claude-feel-2 .dock
    does, so no band splits the pane from its composer. Ticket 1041: the box is one tint step with no border and no

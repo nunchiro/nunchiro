@@ -452,10 +452,27 @@ impl Sessions {
         let allow_full = has_live_mode_session
             .then(|| super::settings::allow_full_access(&self.settings, &self.home));
         let ledger = has_live_acp.then(|| crate::ledger::Ledger::open(&self.home).load_snapshot());
-        let sessions: Vec<Session> = self
+        let mut sessions: Vec<Session> = self
             .started_order()
             .map(|e| self.snapshot_session_with(&e.meta, allow_full, ledger.as_ref()))
             .collect();
+        let local_subagents: BTreeMap<String, u32> = self
+            .entries
+            .iter()
+            .filter_map(|(id, e)| {
+                let count = match e.acp.as_ref() {
+                    Some(acp) => crate::queue::child_counts::running_subagents(acp.kids()),
+                    None => self.queue.running_subagents(id),
+                };
+                (count > 0).then(|| (id.clone(), count))
+            })
+            .collect();
+        crate::queue::child_counts::populate(
+            &mut sessions,
+            &crate::machines::meta::local_label(),
+            &local_subagents,
+            &BTreeMap::new(),
+        );
         let owner_decisions = self.owner_items_read(); // v1a-23
         let asks = queue::view::all(&sessions, &owner_decisions, dev);
         let owner_decisions = queue::view::legacy_for(owner_decisions, dev);

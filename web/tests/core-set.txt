@@ -110,3 +110,6 @@ chat-turn-files.spec.ts | chat_turn_card_does_not_move_while_the_turn_ends
 
 # task dependencies on the Team board: waiting, blocking, freed, stuck and early cards; the drawer and the Wait for menu
 task-deps.spec.ts
+
+# sidebar snapshot descendant counts, live working activity append, and read-only project location popover
+sidebar-snapshot.spec.ts

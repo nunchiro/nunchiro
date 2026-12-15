@@ -83,6 +83,8 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             folder_gone: false,
             ended_ask: None,
             modes: None,
+            children: None,
+            by_machine: None,
         };
         let sessions = root.join("codex/sessions");
         fs::create_dir_all(&sessions).unwrap();

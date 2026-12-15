@@ -1794,7 +1794,7 @@ fn mcp_tool_descriptions_clarify_queued_cancel_and_exact_stop_id() {
     for name in ["agent_prompt", "agent_send"] {
         let desc = find(name)["description"].as_str().unwrap();
         assert!(
-            desc.contains("queued behind the active turn")
+            desc.contains("is queued (not yet delivered)")
                 && desc.contains("nunchiro agent cancel"),
             "{name} description missing queued/cancel clarity: {desc}"
         );

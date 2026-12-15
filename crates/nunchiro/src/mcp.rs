@@ -116,7 +116,7 @@ fn tools() -> Vec<Tool> {
         agent_start(),
         Tool {
             name: "agent_prompt",
-            description: "Type a prompt into an agent and submit it (nunchiro agent prompt); with wait, until a state. If the agent is busy, the prompt is queued behind the active turn (not yet delivered) and the result includes note and cancel_command (nunchiro agent cancel <session> <send-id>).",
+            description: "Type a prompt into an agent and submit it (nunchiro agent prompt); with wait, until a state. If the agent is not ready for input, the prompt is queued (not yet delivered) and the result includes note and cancel_command (nunchiro agent cancel <session> <send-id>).",
             schema: || {
                 schema(
                     &["agent", "text"],
@@ -141,7 +141,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "agent_send",
-            description: "Send text to an agent (submits to agents; types without Enter into shells; nunchiro agent send). If the agent is busy, the send is queued behind the active turn (not yet delivered) and the result includes note and cancel_command (nunchiro agent cancel <session> <send-id>).",
+            description: "Send text to an agent (submits to agents; types without Enter into shells; nunchiro agent send). If the agent is not ready for input, the send is queued (not yet delivered) and the result includes note and cancel_command (nunchiro agent cancel <session> <send-id>).",
             schema: || {
                 schema(
                     &["agent", "text"],

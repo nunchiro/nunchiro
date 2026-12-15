@@ -30,15 +30,24 @@ fn cancel_command(session_id: &str, send_id: &str, machine: Option<&str>) -> Str
 /// prints the exact cancel command.
 fn queued_notice(session: &Session, send_id: &str, machine: Option<&str>) -> String {
     let cancel = cancel_command(&session.id, send_id, machine);
-    if status(session) == "blocked" {
-        format!(
-            "queued: prompt is waiting while agent is blocked (not yet delivered); cancel with: {cancel}"
-        )
-    } else {
-        format!(
+    match status(session) {
+        "working" => format!(
             "queued: prompt is waiting behind an active turn (not yet delivered); cancel with: {cancel}"
-        )
+        ),
+        "blocked" => format!(
+            "queued: prompt is waiting while agent is blocked (not yet delivered); cancel with: {cancel}"
+        ),
+        _ => format!(
+            "queued: prompt is waiting until the agent is ready for input (not yet delivered); cancel with: {cancel}"
+        ),
     }
+}
+fn find_send<'a>(session: &'a Session, send_id: &str) -> Option<&'a nunchiro_core::delivery::Send> {
+    session
+        .send_queue
+        .iter()
+        .chain(session.send_log.iter())
+        .find(|s| s.id == send_id)
 }
 /// Backward-compatible delivery JSON: preserves `type: "delivery"` and `send` untouched while adding `note` and
 /// `cancel_command` so callers (including MCP tools) see why the prompt is queued and how to drop it.
@@ -60,6 +69,39 @@ fn output_queued_delivery(
 ) -> Result<(), String> {
     eprintln!("{}", queued_notice(session, &send.id, machine));
     println!("{}", queued_delivery_value(session, send, machine)?);
+    Ok(())
+}
+fn fresh_queued_delivery(
+    session: &Session,
+    send: &nunchiro_core::delivery::Send,
+    machine: Option<&str>,
+) -> Result<(Option<String>, serde_json::Value), String> {
+    let current = find_send(session, &send.id).unwrap_or(send);
+    if current.status != "queued" {
+        let value = serde_json::to_value(Reply::Delivery {
+            send: current.clone(),
+        })
+        .map_err(|e| e.to_string())?;
+        return Ok((None, value));
+    }
+    if at_dialog(session) {
+        return Err(kept_behind(session, &current.id, machine));
+    }
+    Ok((
+        Some(queued_notice(session, &current.id, machine)),
+        queued_delivery_value(session, current, machine)?,
+    ))
+}
+fn output_fresh_queued_delivery(
+    session: &Session,
+    send: &nunchiro_core::delivery::Send,
+    machine: Option<&str>,
+) -> Result<(), String> {
+    let (notice, value) = fresh_queued_delivery(session, send, machine)?;
+    if let Some(notice) = notice {
+        eprintln!("{notice}");
+    }
+    println!("{value}");
     Ok(())
 }
 /// Ends with exit 2 for a prompt kept behind such a question: which session waits at what, that the prompt is kept,
@@ -766,11 +808,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             if send.status == "queued" && (!wait || *command == "send") {
                 // Kept behind a question: exit 2 with the reason, as for every blocked agent.
                 let session = get(home, &id)?;
-                if at_dialog(&session) {
-                    return Err(kept_behind(&session, &send.id, machine.as_deref()));
-                }
-                output_queued_delivery(&session, &send, machine.as_deref())?;
-                return Ok(());
+                return output_fresh_queued_delivery(&session, &send, machine.as_deref());
             }
             if *command == "send" {
                 return output(&get(home, &id)?);
@@ -780,12 +818,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             let mut delivered_since = None;
             loop {
                 let session = get(home, &id)?;
-                let row = session
-                    .send_queue
-                    .iter()
-                    .chain(session.send_log.iter())
-                    .find(|s| s.id == send.id)
-                    .ok_or("send log entry missing")?;
+                let row = find_send(&session, &send.id).ok_or("send log entry missing")?;
                 if matches!(row.status.as_str(), "failed" | "canceled") {
                     return Err(format!("send {}", row.status));
                 }

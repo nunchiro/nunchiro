@@ -69,6 +69,8 @@ mod spawn;
 mod start;
 #[cfg(test)]
 pub(crate) use start::{for_tests::*, own_config_folders, tests_seed_meta};
+mod state;
+use state::{BoardCache, BreakerDedup, CloseHold, SendQueueMeta, TokenOrigins};
 mod unattended; // ORCH-2 U3 and the policy pass's registry reads
 pub(crate) mod worktrees;
 pub(crate) use {
@@ -270,11 +272,7 @@ pub struct Sessions {
     remote_epoch: String,
     start_modes: Option<Modes>, // W35: `start_with_modes`, for one `spawn`
     home: PathBuf,
-    /// Ticket 752: the conversations of dropped Closed token rows and their origins, saved in sessions.json.
-    token_conversations: Vec<store::TokenConversation>,
-    /// Ticket 961: a set-aside store's origins could not all be read (`store::load_all`), so any conversation may be
-    /// a token's: a token's resume of one with no known origin is refused.
-    origins_lost: bool,
+    token_origins: TokenOrigins,
     // v1b-02: plans never perform I/O while the registry is locked.
     chat: crate::chat::Cache,
     settings: Settings,
@@ -284,23 +282,13 @@ pub struct Sessions {
     pub(crate) grants: crate::grants::Grants,
     // Ticket 159: per worker, the (state, turn) wakes already sent or dropped (in memory, like `grants`).
     wakes: BTreeMap<String, std::collections::BTreeSet<(wake::Reached, u64)>>,
-    /// ORCH-2 K7: breaker turn/crash dedup maps (zero steady-state ledger reads).
-    breaker_turn_seen: BTreeMap<String, u64>,
-    breaker_crash_seen: std::collections::BTreeSet<String>,
+    breaker: BreakerDedup,
     room: room::State, // ticket 571
     /// The Assistant's folders on their way in (`folders`), by run.
     folder_grants: BTreeMap<String, folders::Granting>,
     /// Ticket 1137: per plain shell still waiting for a window's size, the file that ends the wait (`spawn`).
     size_waits: BTreeMap<String, PathBuf>,
-    // v1b-20: queued widget acts by send id -> the approved hash their text was rendered from (in memory: a restart
-    // never replays a queued send).
-    widget_hashes: BTreeMap<String, String>,
-    // V2-8e: queued deny instructions by send id (in memory, like `widget_hashes`): each waits until no prompt shows.
-    deny_notes: std::collections::BTreeSet<String>,
-    /// Look 11-17 v6r B5-S2-3: the answers to a Codex async question by send id (in memory, like `deny_notes`). Each
-    /// goes into the turn that waits for it: Codex sleeps a minute at a time for the answer, and held for the turn's
-    /// end as every other send is, it came 60 to 130 s late.
-    steers: std::collections::BTreeSet<String>,
+    send_meta: SendQueueMeta,
     /// The finish lines the core queued for a worker, by send id (in memory). The core typed them, so they go in also
     /// after that worker's agent ended: ticket 286 stops what an ended agent itself had queued, and a worker that
     /// exited while its lead could not take the line was never heard of.
@@ -315,29 +303,8 @@ pub struct Sessions {
     /// Ticket 1056: the wake lines joined into a written wake row, by that row's send id (in memory). They stay
     /// `attempting` until that row ends, and then end as it does (`mark_send`).
     joined_rows: BTreeMap<String, Vec<String>>,
-    /// Ticket 1085: automatic rows put back in the queue once after a dropped Enter, by send id; a second drop fails.
-    retried: std::collections::BTreeSet<String>,
-    /// Ticket 1094: a user message (by send id) whose Enter was dropped again waits until then before the next try.
-    retry_at: BTreeMap<String, std::time::Instant>,
-    /// Ticket 1094: dropped Enters of each queued user row, by send id (in memory).
-    drops: BTreeMap<String, u32>,
-    /// Ticket 1121: queued rows (by send id) the core will not paste again (`Session::stopped_sends`), in memory.
-    spent: std::collections::BTreeSet<String>,
-    /// Ticket 1121: by send id, when a guarded row first and last found no clean box (`CLEAN_WAIT`).
-    clean_wait: BTreeMap<String, (std::time::Instant, std::time::Instant)>,
-    /// Gap rule: rows (send id) the owner said to send now: no wait for his typing, no Later.
-    now_rows: std::collections::BTreeSet<String>,
-    /// Gap rule: rows the owner put off until after his next prompt, by send id: `None` until a submit of his went in,
-    /// then the turns finished at that moment; the row waits until a turn ends after it.
-    later_rows: BTreeMap<String, Option<u64>>,
-    /// Gap rule: rows the owner attached to his next prompt; they go in with it, under his words.
-    attached: std::collections::BTreeSet<String>,
-    /// Text left in the terminal comes home (home.rs): the clears written and not seen yet, the words the composer has
-    /// not taken (also on disk), the sessions whose Type in terminal just went off, and each session's still output.
-    homing: BTreeMap<String, home::Homing>,
-    drafts_home: BTreeMap<String, home::DraftHome>,
-    home_ask: std::collections::BTreeSet<String>,
-    home_quiet: BTreeMap<String, (u64, std::time::Instant)>,
+    /// Text left in the terminal comes home (home.rs): clears, aside drafts, quiet tracking, and asks.
+    home_drafts: home::HomeDrafts,
     /// Home view change 4: the leads (teammate id, prompt) a goal the user sent must reach; `team::wake_goals` opens
     /// each seat off the registry lock and hands it the goal.
     pub(crate) goal_wakes: Vec<(String, String)>,
@@ -355,11 +322,7 @@ pub struct Sessions {
     window_size: Option<(u16, u16)>,
     // Ticket 32: account folder -> its logout tab (in memory). While that row is listed, no agent starts on the folder.
     pub(crate) logouts: BTreeMap<PathBuf, String>,
-    board_error: Option<String>, // v1b-15
-    // S9: the rows the board last observed, with the `board_key` they were built at.
-    board_rows: Option<(u64, Vec<Session>)>,
-    // S9: the `board_key` and time of the last board observation.
-    board_observed: Option<(u64, std::time::Instant)>,
+    board: BoardCache,
     // v1a-33: opens a new session's folder off the lock; tests swap it for a fake refusal or hang.
     folder_probe: fn(&Path) -> std::io::Result<()>,
     // v1a-33: probe threads not yet answered, at most PROBES_MAX.
@@ -372,22 +335,10 @@ pub struct Sessions {
     switch_hooks: Option<(switch_hooks::Key, bool, crate::outward::CodexAsk)>,
     // Ticket 990: the owner's Stop ran (`stop`); a start that was preparing outside the lock sees it (`stopped`).
     halted: bool,
-    /// Ticket 1130 B-L3 round 3: by resumed ACP session, the rows it continues. An ACP agent loads a conversation
-    /// after its start (`session/load`), so those rows stay, with the conversation id, until the load succeeded
-    /// (`refresh`): a load that fails leaves the conversation in History; nothing ever drops them on a failure. In
-    /// memory only: after a core restart they stay as well.
-    acp_loading: BTreeMap<String, Vec<String>>,
-    /// Ticket 1130 B-L3 round 5: the rows an Undo is about to continue, while that op runs (`hold_row`). With the rows
-    /// in `acp_loading` they are out of the Closed-row bound (`drop_closed`): each is the only place its conversation
-    /// id lives until the resume has succeeded.
-    held_rows: std::collections::BTreeSet<String>,
+    close_hold: CloseHold,
     /// Ticket 1003 (Codex note on w79): each spent Outbox mail (with when it was spent), whose waiting-for row waits
     /// for that very call's PostToolUse; a failed call fires no PostToolUse, so its row is never made.
     outbox_sending: Vec<(u64, queue::Approved)>,
-    // v1a-68 r3 (needs 78): closed shells whose view is held in memory, oldest first, at most CLOSED_VIEWS.
-    closed_views: std::collections::VecDeque<String>,
-    // V2-6d: the one stopped or done session closed less than CLOSE_UNDO_MS ago, out of `entries` and sessions.json.
-    closing: Option<Closing>,
     // Ticket 1073: every conversation id a saved row held (ran.json), which outlives the row's close.
     ran: std::sync::Mutex<crate::import::Ran>,
     // Ticket 999: a pass changed rows that are not on disk yet (`save_unsaved`); any `save` writes them with the rest.
@@ -641,19 +592,33 @@ impl Sessions {
             Request::Chat(ChatReq::CancelSend { id, send }) => {
                 send::handle_cancel_send(self, &id, &send)
             }
-            // v1b-15, v1b-16; V2.5-35: the owner's and the window's board requests, through the rights check.
-            Request::BoardSnapshot
-            | Request::BoardSeen { .. }
-            | Request::BoardPut { .. }
-            | Request::BoardDelete { .. }
-            | Request::BoardMove { .. }
-            | Request::BoardColumnsPut { .. }
-            | Request::BoardSettingsPut { .. } // V2.5-38
-            | Request::BoardTaskPut { .. }
-            | Request::BoardUndo { .. }
-            | Request::BoardDone { .. }
-            | Request::BoardAdd { .. }
-            | Request::BoardSelf => self.board(crate::board::rights::Writer::Owner, request),
+            // v1b-15, v1b-16, v1b-17, v1b-18; V2.5-35: board reads, card mutations, resolve, and sources.
+            Request::Board(board) => match board {
+                BoardReq::BoardResolve {
+                    identity,
+                    updated_at,
+                } => crate::board::resolve(
+                    &self.home,
+                    &self
+                        .entries
+                        .values()
+                        .map(|e| self.snapshot_session(&e.meta))
+                        .collect::<Vec<_>>(),
+                    &identity,
+                    updated_at,
+                ),
+                BoardReq::BoardSourceStatus { name } => Ok(Reply::ApprovalStatus {
+                    view: crate::approval::source_status(&self.home, &name)?,
+                }),
+                BoardReq::BoardSourceGrant { name, level, hash } => {
+                    self.approve(crate::approval::SubjectKind::Source, &name, level, &hash)
+                }
+                BoardReq::BoardSourceMove { name, id, column } => {
+                    crate::board::sources::move_card(&self.home, &name, &id, &column)?;
+                    Ok(Reply::Ack)
+                }
+                other => self.board(crate::board::rights::Writer::Owner, Request::Board(other)),
+            },
             // v2-9a: one write per edit, on disk before the reply; a refused edit changes nothing.
             // V2.5-15: a path must lie inside a project some session record names.
             Request::ProjectCreate { .. } => {
@@ -678,19 +643,21 @@ impl Sessions {
             Request::ProjectFolders | Request::ProjectLocate { .. } => {
                 Err("project folder requests run off the registry lock".into()) // ticket 1040: `locate`
             }
-            Request::TreeGet => self.tree.clone().map(|tree| Reply::Tree { tree }),
-            Request::TreeEdit { edit } => {
-                let known = (!store::kept_aside(&self.home, "sessions.json"))
-                    .then(|| project_set(&self.entries));
-                let next = self
-                    .tree
-                    .as_ref()
-                    .map_err(Clone::clone)?
-                    .edited(&edit, known.as_ref())?;
-                next.save_and_notify(&self.home)?;
-                self.tree = Ok(next.clone());
-                Ok(Reply::Tree { tree: next })
-            }
+            Request::Tree(tree) => match tree {
+                TreeReq::TreeGet => self.tree.clone().map(|tree| Reply::Tree { tree }),
+                TreeReq::TreeEdit { edit } => {
+                    let known = (!store::kept_aside(&self.home, "sessions.json"))
+                        .then(|| project_set(&self.entries));
+                    let next = self
+                        .tree
+                        .as_ref()
+                        .map_err(Clone::clone)?
+                        .edited(&edit, known.as_ref())?;
+                    next.save_and_notify(&self.home)?;
+                    self.tree = Ok(next.clone());
+                    Ok(Reply::Tree { tree: next })
+                }
+            },
             Request::Session(
                 SessionReq::Start { .. }
                 | SessionReq::StartAnyway { .. }
@@ -713,20 +680,6 @@ impl Sessions {
             | Request::RoomRead { .. }
             | Request::RoomPin { .. }
             | Request::RoomAnswer { .. }) => self.room(None, request),
-            // v1b-18: owner only through check_agent's allow-list; writes only board.json.
-            Request::BoardResolve {
-                identity,
-                updated_at,
-            } => crate::board::resolve(
-                &self.home,
-                &self
-                    .entries
-                    .values()
-                    .map(|e| self.snapshot_session(&e.meta))
-                    .collect::<Vec<_>>(),
-                &identity,
-                updated_at,
-            ),
             Request::Session(SessionReq::Read { id, after }) => read_replay(
                 &self.home,
                 self.entries.get(&id).ok_or("session not found")?,
@@ -793,32 +746,8 @@ impl Sessions {
             Request::Note { .. } => Err("note requests run off the registry lock".into()), // `notes::serve`
             Request::Role { .. } => Err("role requests run off the registry lock".into()), // `roles::serve`
             // V2.5-11: owner only (check_agent, server's remote list, the browser role's allowlist).
-            Request::ScheduleList => self.schedules.shown().map(|schedules| Reply::Schedules { schedules }),
-            Request::ScheduleAdd { run, at, daily, replace, days } => {
-                let now = crate::queue::now_ms();
-                let known = self.known_projects();
-                self.schedules.add_on(
-                    run,
-                    crate::schedule::When { at, daily, days },
-                    replace.as_deref(),
-                    &known,
-                    now,
-                    &crate::usage::local_offset,
-                )?;
-                self.schedules_changed();
-                self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
-            }
-            Request::ScheduleRemove { id } => self.schedule_remove(&id),
-            // Ticket 993
-            Request::SchedulePause { id, paused } => self.schedule_pause(&id, paused),
-            Request::SchedulePrecheck { id, command } => self.schedule_precheck(&id, &command), // ORCH-2 U4
+            Request::Schedule(schedule) => schedules::handle_schedule(self, schedule),
             Request::Routine { action } => self.routine_op(action),
-            // The run starts a session off the registry lock (`schedule::run_now`; server.rs, http/mod.rs).
-            Request::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
-            // A proposal is a lead's ask for the owner's card; the owner needs none.
-            Request::SchedulePropose { .. } | Request::ScheduleChange { .. } => {
-                schedules::schedule_from_a_lead()
-            }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::SkillPropose { .. } | Request::SkillUndo { .. } => {
@@ -869,17 +798,6 @@ impl Sessions {
             Request::ExitBlockers { holder_floor } => Ok(Reply::ExitBlockers {
                 count: self.exit_blockers(holder_floor),
             }),
-            // v1b-17: new requests remain owner-only through check_agent's allow-list.
-            Request::BoardSourceStatus { name } => Ok(Reply::ApprovalStatus {
-                view: crate::approval::source_status(&self.home, &name)?,
-            }),
-            Request::BoardSourceGrant { name, level, hash } => {
-                self.approve(crate::approval::SubjectKind::Source, &name, level, &hash)
-            }
-            Request::BoardSourceMove { name, id, column } => {
-                crate::board::sources::move_card(&self.home, &name, &id, &column)?;
-                Ok(Reply::Ack)
-            }
             // v1b-08
             Request::FilesList { .. }
             | Request::FileRead { .. }
@@ -908,11 +826,7 @@ impl Sessions {
             // v1a-07b: served by the window through the server (http::layout::forward).
             Request::Layout { .. } => Err("layout commands need the window".into()),
             // v1b-19: owner dispatch runs these outside the registry lock (widgets::handle).
-            Request::WidgetList
-            | Request::WidgetRun { .. }
-            | Request::WidgetAct { .. } /* v1b-20 */
-            | Request::WidgetPage { .. } /* v1b-22 */ | Request::WidgetPageData { .. }
-            | Request::Plugin { .. } => {
+            Request::Widget(_) | Request::Plugin { .. } => {
                 Err("widget requests run outside the registry lock".into())
             }
             Request::Trigger { .. } => {
@@ -1052,13 +966,13 @@ impl Sessions {
         // is accepted there. The hash is kept so an Undo writes back the same record.
         let entry = self.entries.remove(id).ok_or("session not found")?;
         let until = close_clock() + CLOSE_UNDO_MS;
-        self.closing = Some(Closing {
+        self.close_hold.closing = Some(Closing {
             entry,
             until,
             owner,
         });
         if let Err(e) = self.save() {
-            let closing = self.closing.take().unwrap();
+            let closing = self.close_hold.closing.take().unwrap();
             self.entries.insert(id.to_string(), closing.entry);
             return Err(e);
         }
@@ -1067,7 +981,9 @@ impl Sessions {
     /// V2-6d phase 2: once `now` reaches its deadline, the pending close runs as Close always did, then the record
     /// goes. The tick calls it with core time; tests pass their own.
     pub(crate) fn finish_close(&mut self, now: u64) {
-        let Some(Closing { entry, owner, .. }) = self.closing.take_if(|c| now >= c.until) else {
+        let Some(Closing { entry, owner, .. }) =
+            self.close_hold.closing.take_if(|c| now >= c.until)
+        else {
             return;
         };
         let id = entry.meta.id.clone();
@@ -1087,7 +1003,7 @@ impl Sessions {
         } else if self.token_origin(&self.entries[id].meta).is_none() {
             // Ticket 621 round 3: a token row stays, Closed, so a later resume of its conversation keeps the token's limits.
             self.entries.remove(id);
-            self.closed_views.retain(|other| other != id);
+            self.close_hold.closed_views.retain(|other| other != id);
             if let Err(e) = self.queue.retain_sessions(|other| other != id) {
                 eprintln!("close {id}: queue state not dropped: {e}"); // ticket 750
             }
@@ -1148,10 +1064,10 @@ impl Sessions {
         entry.meta.problem = None; // v2-5b
         if kept {
             // Closing a closed shell again moves it to the newest place, never a second one.
-            self.closed_views.retain(|other| other != id);
-            self.closed_views.push_back(id.to_string());
-            while self.closed_views.len() > close::CLOSED_VIEWS {
-                let oldest = self.closed_views.pop_front().unwrap();
+            self.close_hold.closed_views.retain(|other| other != id);
+            self.close_hold.closed_views.push_back(id.to_string());
+            while self.close_hold.closed_views.len() > close::CLOSED_VIEWS {
+                let oldest = self.close_hold.closed_views.pop_front().unwrap();
                 if let Some(entry) = self.entries.get_mut(&oldest) {
                     entry.saved = None.into();
                 }

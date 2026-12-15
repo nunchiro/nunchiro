@@ -40,7 +40,7 @@ fn find_session_by_id_or_agent<'a>(sessions: &'a Sessions, id: &str) -> Option<&
     {
         return Some(&e.meta);
     }
-    if let Some(c) = sessions.closing.as_ref()
+    if let Some(c) = sessions.close_hold.closing.as_ref()
         && (c.entry.meta.id == id || c.entry.meta.owns_agent_session_id(id))
     {
         return Some(&c.entry.meta);
@@ -391,7 +391,7 @@ fn collect_routes_locked(sessions: &Sessions) -> BTreeMap<String, MachineRef> {
             routes.entry(conv.to_string()).or_insert(MachineRef::Local);
         }
     }
-    if let Some(c) = sessions.closing.as_ref() {
+    if let Some(c) = sessions.close_hold.closing.as_ref() {
         routes
             .entry(c.entry.meta.id.clone())
             .or_insert(MachineRef::Local);

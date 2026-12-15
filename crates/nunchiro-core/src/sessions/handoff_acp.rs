@@ -413,6 +413,7 @@ impl Sessions {
                     .iter()
                     .any(|id| self.entries[id].meta.state == SessionState::Running)
                     || self
+                        .close_hold
                         .acp_loading
                         .values()
                         .any(|rows| rows.iter().any(|row| prior.contains(row)))
@@ -467,13 +468,13 @@ impl Sessions {
         // drops them then): the agent loads after this start, and a load that fails must leave the conversation, with
         // its id, in History.
         if !prior.is_empty() {
-            self.acp_loading.insert(id.clone(), prior);
+            self.close_hold.acp_loading.insert(id.clone(), prior);
         }
         super::launch::persist_daily_grants(&self.home, &id, &meta.folders);
         self.entries
             .insert(id.clone(), acp_entry(meta.clone(), token, launch, acp));
         if let Err(e) = self.save() {
-            rollback_failed_acp_save(&mut self.entries, &mut self.acp_loading, &id);
+            rollback_failed_acp_save(&mut self.entries, &mut self.close_hold.acp_loading, &id);
             return Err(e);
         }
         // shortcut: the agent's own list decides at apply time (`Acp::want` says an unlisted value in the chat and

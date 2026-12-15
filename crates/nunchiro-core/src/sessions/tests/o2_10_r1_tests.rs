@@ -939,7 +939,7 @@ fn o2_10_u_mf_9_breaker_gates_card_sync_and_unseated_crash_retry() {
     core.entries.get_mut(&fast_crash).unwrap().meta.state = SessionState::Failed;
     core.sync_breaker();
     assert!(
-        !core.breaker_crash_seen.contains(&fast_crash),
+        !core.breaker.crash_seen.contains(&fast_crash),
         "unseated crash must not be permanently dropped from breaker_crash_seen"
     );
     // Once seated, next `sync_breaker` counts it!
@@ -950,7 +950,7 @@ fn o2_10_u_mf_9_breaker_gates_card_sync_and_unseated_crash_retry() {
         })
         .unwrap();
     core.sync_breaker();
-    assert!(core.breaker_crash_seen.contains(&fast_crash));
+    assert!(core.breaker.crash_seen.contains(&fast_crash));
     assert_eq!(ledger.list().unwrap()[0].watch.breaker, 1);
 
     // Open breaker and raise breaker-* ask + queue card.

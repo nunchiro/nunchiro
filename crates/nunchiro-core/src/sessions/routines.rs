@@ -99,7 +99,7 @@ impl Sessions {
         request: &Request,
     ) -> Result<(), String> {
         match request {
-            Request::ScheduleList
+            Request::Schedule(ScheduleReq::ScheduleList)
             | Request::Session(crate::api::SessionReq::SessionTidy { .. }) => {
                 self.schedule_reach(caller).map(drop)
             }
@@ -118,18 +118,20 @@ impl Sessions {
         request: &Request,
     ) -> Response {
         match request {
-            Request::ScheduleList => {
+            Request::Schedule(ScheduleReq::ScheduleList) => {
                 let place = self.schedule_reach(caller)?;
                 self.schedules_in(place.as_deref())
                     .map(|schedules| Reply::Schedules { schedules })
             }
-            Request::SchedulePropose {
+            Request::Schedule(ScheduleReq::SchedulePropose {
                 who,
                 when,
                 task,
                 level,
-            } => self.schedule_propose(caller, who, when, task.clone(), *level),
-            Request::ScheduleChange { id, change } => self.schedule_change(caller, id, change),
+            }) => self.schedule_propose(caller, who, when, task.clone(), *level),
+            Request::Schedule(ScheduleReq::ScheduleChange { id, change }) => {
+                self.schedule_change(caller, id, change)
+            }
             Request::Routine { action } if !action.is_mutation() => {
                 let place = self.schedule_reach(caller)?;
                 let ids: BTreeSet<String> = self

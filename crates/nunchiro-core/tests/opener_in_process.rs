@@ -28,7 +28,7 @@ fn an_in_process_core_records_open() {
         project: project_text.clone(),
         added: true,
     };
-    server::call(&home, Request::TreeEdit { edit }).unwrap();
+    server::call(&home, Request::Tree(TreeReq::TreeEdit { edit })).unwrap();
     let opened = server::call(
         &home,
         Request::OpenInEditor {

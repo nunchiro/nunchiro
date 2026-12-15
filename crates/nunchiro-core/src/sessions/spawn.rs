@@ -459,7 +459,7 @@ impl Sessions {
             .entries
             .values()
             .map(|e| &e.meta)
-            .chain(self.closing.as_ref().map(|c| &c.entry.meta))
+            .chain(self.close_hold.closing.as_ref().map(|c| &c.entry.meta))
             .filter(|m| {
                 start
                     .resume
@@ -467,21 +467,16 @@ impl Sessions {
                     .is_some_and(|r| m.kind == start.kind && m.owns_agent_session_id(r))
             })
             .find_map(|m| self.token_origin(m))
-            .or_else(|| {
-                // Ticket 752: a dropped token row's conversation keeps its origin in sessions.json.
-                self.token_conversations
-                    .iter()
-                    .find(|t| {
-                        t.kind == start.kind && start.resume.as_ref() == Some(&t.conversation)
-                    })
-                    .map(|t| t.origin.clone())
-            });
+            .or_else(|| self.token_origins.find(start.kind, start.resume.as_ref()));
         if let (Some(caller), Some(prior)) = (&origin, &prior_origin)
             && caller != prior
         {
             return Err("this conversation ran under another token; it can be resumed only by that token or the owner".into());
         }
-        if origin.is_some() && prior_origin.is_none() && start.resume.is_some() && self.origins_lost
+        if origin.is_some()
+            && prior_origin.is_none()
+            && start.resume.is_some()
+            && self.token_origins.lost
         {
             return Err("a set-aside session store could not be read, so this conversation's token is unknown; only the owner can resume it".into());
         }

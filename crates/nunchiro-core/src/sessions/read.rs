@@ -650,7 +650,7 @@ impl Sessions {
         meta.attention = Box::new(self.attention_of(&meta.id));
         // Ticket 1121: shown only, so an older core never meets it in a store.
         meta.stopped_sends = (meta.send_queue.iter())
-            .filter(|s| s.status == "queued" && self.spent.contains(&s.id))
+            .filter(|s| s.status == "queued" && self.send_meta.spent.contains(&s.id))
             .map(|s| s.id.clone())
             .collect();
         if self.recovery_warnings > 0 {
@@ -732,7 +732,7 @@ impl Sessions {
         .collect();
         // Gap rule: why each queued row waits. Shown only, like `stopped_sends`.
         let blocked = crate::delivery::blocked(&meta.pending);
-        meta.draft_home = self.drafts_home.get(&meta.id).cloned(); // home.rs
+        meta.draft_home = self.home_drafts.drafts_home.get(&meta.id).cloned(); // home.rs
         meta.take_back = live && self.taken_back_row(&meta.id).is_some(); // home.rs
         self.turnover_shown(&mut meta, live);
         // Type in terminal: the agent's box is on a current screen and nothing asks.

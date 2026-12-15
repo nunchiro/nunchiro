@@ -35,11 +35,11 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         ["create" | "add", rest @ ..] => {
             let (request, column, why) = add(rest)?;
             let title = match &request {
-                Request::BoardAdd { title, .. } => title.clone(),
+                Request::Board(BoardReq::BoardAdd { title, .. }) => title.clone(),
                 _ => unreachable!(),
             };
-            let before = ids(&call(home, Request::BoardSnapshot)?);
-            let columns = call(home, Request::BoardSnapshot)?;
+            let before = ids(&call(home, Request::Board(BoardReq::BoardSnapshot))?);
+            let columns = call(home, Request::Board(BoardReq::BoardSnapshot))?;
             // The column is resolved before anything is written, so an unknown one leaves no card.
             let column = column.map(|c| column_id(&columns, &c)).transpose()?;
             let mut board = call(home, request)?;
@@ -55,7 +55,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["note", id, text] => {
-            let board = call(home, Request::BoardSnapshot)?;
+            let board = call(home, Request::Board(BoardReq::BoardSnapshot))?;
             let card = cards(&board)
                 .into_iter()
                 .find(|c| c["source"] == "manual" && c["id"] == *id)
@@ -72,16 +72,16 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["move", id, column] => {
-            let board = call(home, Request::BoardSnapshot)?;
+            let board = call(home, Request::Board(BoardReq::BoardSnapshot))?;
             let column = column_id(&board, column)?;
             let source = card_source(&board, id);
             let board = call(
                 home,
-                Request::BoardMove {
+                Request::Board(BoardReq::BoardMove {
                     source,
                     id: id.to_string(),
                     column: column.clone(),
-                },
+                }),
             )?;
             landed(&board, id, &column, json)
         }
@@ -93,10 +93,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             };
             let board = call(
                 home,
-                Request::BoardDone {
+                Request::Board(BoardReq::BoardDone {
                     id: id.to_string(),
                     receipt,
-                },
+                }),
             )?;
             let done = board["columns"]
                 .as_array()
@@ -107,7 +107,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             landed(&board, id, &done, json)
         }
         ["self"] => {
-            let board = call(home, Request::BoardSelf)?;
+            let board = call(home, Request::Board(BoardReq::BoardSelf))?;
             let card = cards(&board).into_iter().next();
             match (card, json) {
                 (card, true) => print(&card.unwrap_or(Value::Null)),
@@ -130,7 +130,7 @@ fn usage() -> String {
 }
 
 fn run_list(home: &Path, json: bool) -> Result<(), String> {
-    let mut board = call(home, Request::BoardSnapshot)?;
+    let mut board = call(home, Request::Board(BoardReq::BoardSnapshot))?;
     mark_archived(&mut board);
     if json {
         return print(&board);
@@ -368,7 +368,7 @@ fn put(
 ) -> Result<Value, String> {
     call(
         home,
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: card["id"].as_str().map(String::from),
             title: card["title"].as_str().unwrap_or_default().to_string(),
             note: note.unwrap_or_else(|| card["note"].as_str().unwrap_or_default().to_string()),
@@ -376,7 +376,7 @@ fn put(
             column: Some(
                 column.unwrap_or_else(|| card["column"].as_str().unwrap_or_default().to_string()),
             ),
-        },
+        }),
     )
 }
 
@@ -419,13 +419,13 @@ fn add(args: &[&str]) -> Result<(Request, Option<String>, Option<String>), Strin
             _ => return Err(usage()),
         }
     }
-    let request = Request::BoardAdd {
+    let request = Request::Board(BoardReq::BoardAdd {
         title: title.ok_or("board create needs a TITLE")?,
         group,
         reference,
         waits_on: (!waits_on.is_empty()).then_some(waits_on),
         attachments: (!attachments.is_empty()).then_some(attachments),
-    };
+    });
     Ok((request, column, why))
 }
 

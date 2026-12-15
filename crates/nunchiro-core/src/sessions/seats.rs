@@ -438,9 +438,9 @@ impl Sessions {
     /// Ticket 1130 B-L3 round 5: holds row `id` out of the Closed-row bound while an Undo that continues it runs.
     pub(crate) fn hold_row(&mut self, id: &str, on: bool) {
         if on {
-            self.held_rows.insert(id.into());
+            self.close_hold.held_rows.insert(id.into());
         } else {
-            self.held_rows.remove(id);
+            self.close_hold.held_rows.remove(id);
         }
     }
     /// Ticket 1130 B-L3 round 2: a teammate's new conversation keeps the session that started its old seat (its Lead),
@@ -721,6 +721,7 @@ impl Sessions {
         // R2-MF-3: a seat whose run is being resumed over ACP is that live run until its load ends (`settle_acp_loads`
         // moves the seat then), so neither K4 nor K9 reads it as stopped in between.
         let id = self
+            .close_hold
             .acp_loading
             .iter()
             .find(|(next, prior)| {

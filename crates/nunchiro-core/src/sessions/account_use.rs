@@ -168,7 +168,7 @@ impl Sessions {
         let mut blocking = vec![];
         let mut others = 0;
         // V2-6d: a close-pending row can still come back by Undo, so it counts like `snapshot` shows it.
-        let pending = self.closing.as_ref().map(|c| &c.entry);
+        let pending = self.close_hold.closing.as_ref().map(|c| &c.entry);
         for (meta, closing) in self
             .entries
             .values()

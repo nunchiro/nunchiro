@@ -62,7 +62,7 @@ fn read_tree_event(
 fn tree_edit_broadcasts_live_tree_event_to_non_feed_windows_only() {
     // Paired-browser connections receive `tree` pushes because `TreeGet` is `Br::Watch`.
     assert_eq!(
-        crate::access::access_row(&Request::TreeGet).paired_browser,
+        crate::access::access_row(&Request::Tree(TreeReq::TreeGet)).paired_browser,
         crate::access::BrowserAccess::Watch
     );
 
@@ -106,16 +106,15 @@ fn tree_edit_broadcasts_live_tree_event_to_non_feed_windows_only() {
     }
 
     // Simulate a CLI/Unix-socket Request::TreeEdit directly on the core registry.
-    let add = TreeEdit::Add {
+    let add = crate::tree::check_edit(TreeEdit::Add {
         project: proj_str.clone(),
         added: true,
-    }
-    .checked()
+    })
     .unwrap();
     registry
         .lock()
         .unwrap()
-        .handle(Request::TreeEdit { edit: add })
+        .handle(Request::Tree(TreeReq::TreeEdit { edit: add }))
         .unwrap();
 
     // Both normal windows receive `{"event":"tree","tree":...}` promptly.
@@ -167,11 +166,11 @@ fn tree_edit_broadcasts_live_tree_event_to_non_feed_windows_only() {
         registry
             .lock()
             .unwrap()
-            .handle(Request::TreeEdit {
+            .handle(Request::Tree(TreeReq::TreeEdit {
                 edit: TreeEdit::GroupDissolve {
                     name: "no-such-group".into(),
                 },
-            })
+            }))
             .is_err()
     );
     let refused_ev = read_tree_event(&mut win2, Duration::from_millis(250), |_| true);

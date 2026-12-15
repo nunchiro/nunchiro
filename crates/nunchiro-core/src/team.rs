@@ -64,29 +64,7 @@ impl Teammate {
     }
 }
 
-/// Ticket 992: how much a task needs. Ordered, so Auto's upper limit is a `min`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "TeamLevel"))]
-#[serde(rename_all = "snake_case")]
-pub enum Level {
-    Light,
-    Standard,
-    Deep,
-}
-impl Level {
-    pub const ALL: [Level; 3] = [Level::Light, Level::Standard, Level::Deep];
-    pub fn word(self) -> &'static str {
-        match self {
-            Level::Light => "light",
-            Level::Standard => "standard",
-            Level::Deep => "deep",
-        }
-    }
-    pub fn parse(word: &str) -> Option<Level> {
-        Level::ALL.into_iter().find(|l| l.word() == word)
-    }
-}
+pub use nunchiro_wire::schedule::Level;
 
 /// Ticket 992: one cell of the level table, what a seat at that level starts with (absent: the agent's default).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

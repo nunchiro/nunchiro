@@ -154,12 +154,12 @@ pub(super) fn answer(
                 read_subagents(registry, &id, open.as_deref())
             }
             // Q9 en-b-J6-2: an added folder is checked on disk off the registry lock.
-            Request::TreeEdit { edit } => {
-                let edit = edit.checked()?;
+            Request::Tree(TreeReq::TreeEdit { edit }) => {
+                let edit = crate::tree::check_edit(edit)?;
                 registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?
-                    .handle(Request::TreeEdit { edit })
+                    .handle(Request::Tree(TreeReq::TreeEdit { edit }))
             }
             // Ticket 1040: the folder stats and a Locate's folder check run off the registry lock too.
             Request::ProjectFolders => crate::sessions::locate::folders(registry),
@@ -282,7 +282,7 @@ pub(super) fn answer(
                 crate::server::hands::answer_owner_off_lock(registry, stopping, request)
             }
             // v1b-20: the window holds the owner token; the act locks the registry itself.
-            request @ Request::WidgetAct { .. } => {
+            request @ Request::Widget(WidgetReq::WidgetAct { .. }) => {
                 crate::widgets::act::handle(home, registry, None, request)
             }
             request @ (Request::BotTemplates

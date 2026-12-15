@@ -14,7 +14,7 @@ use super::{
     CODE_ITEM_MOVE_REFUSED, Column, Receipt, Snapshot, Source, State, handle_as_merging,
     handle_task_merging, items, record_refusal,
 };
-use crate::api::{BoardTaskRequest, Reply, Request, Response, Session, SessionState};
+use crate::api::{BoardReq, BoardTaskRequest, Reply, Request, Response, Session, SessionState};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
@@ -178,30 +178,30 @@ fn check_text(request: &Request) -> Result<(), String> {
     let roles =
         |list: &Option<Vec<super::Attachment>>| list.iter().flatten().all(|a| plain(&a.role));
     let ok = match request {
-        Request::BoardPut { title, note, .. } => {
+        Request::Board(BoardReq::BoardPut { title, note, .. }) => {
             plain(title)
                 && !note
                     .chars()
                     .any(|c| (c.is_control() && c != '\n' && c != '\t') || hidden(c))
         }
-        Request::BoardAdd {
+        Request::Board(BoardReq::BoardAdd {
             title,
             group,
             reference,
             attachments,
             ..
-        } => {
+        }) => {
             plain(title)
                 && group.as_deref().is_none_or(plain)
                 && reference.as_deref().is_none_or(plain)
                 && roles(attachments)
         }
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             group,
             reference,
             attachments,
             ..
-        } => {
+        }) => {
             group.as_deref().is_none_or(plain)
                 && reference.as_deref().is_none_or(plain)
                 && roles(attachments)
@@ -236,7 +236,13 @@ pub(super) fn actor(sessions: &[Session], writer: Writer) -> String {
 }
 
 fn snapshot(home: &Path, sessions: &[Session], merging: &[String]) -> Result<Snapshot, String> {
-    match handle_as_merging(home, sessions, Request::BoardSnapshot, "owner", merging)? {
+    match handle_as_merging(
+        home,
+        sessions,
+        Request::Board(BoardReq::BoardSnapshot),
+        "owner",
+        merging,
+    )? {
         Reply::BoardSnapshot { board } => Ok(board),
         _ => Err("board snapshot expected".into()),
     }
@@ -346,10 +352,10 @@ fn serve_fast_path(
 ) -> Result<Result<Reply, Request>, String> {
     let session = matches!(writer, Writer::Session(_));
     match request {
-        Request::BoardSnapshot => {
+        Request::Board(BoardReq::BoardSnapshot) => {
             return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
         }
-        Request::BoardSelf => {
+        Request::Board(BoardReq::BoardSelf) => {
             let Writer::Session(caller) = writer else {
                 return Err("board self runs inside a session".into());
             };
@@ -368,16 +374,16 @@ fn serve_fast_path(
             board.cards = mine.into_iter().collect();
             return Ok(Ok(Reply::BoardSnapshot { board }));
         }
-        Request::BoardSeen { .. }
-        | Request::BoardDelete { .. }
-        | Request::BoardColumnsPut { .. }
-        | Request::BoardSettingsPut { .. }
-        | Request::BoardUndo { .. }
+        Request::Board(BoardReq::BoardSeen { .. })
+        | Request::Board(BoardReq::BoardDelete { .. })
+        | Request::Board(BoardReq::BoardColumnsPut { .. })
+        | Request::Board(BoardReq::BoardSettingsPut { .. })
+        | Request::Board(BoardReq::BoardUndo { .. })
             if session =>
         {
             return Err("operation not granted".into());
         }
-        Request::BoardUndo { id } => {
+        Request::Board(BoardReq::BoardUndo { id }) => {
             return handle_task_merging(
                 home,
                 sessions,
@@ -387,32 +393,32 @@ fn serve_fast_path(
             )
             .map(Ok);
         }
-        Request::BoardSeen { .. }
-        | Request::BoardDelete { .. }
-        | Request::BoardColumnsPut { .. }
-        | Request::BoardSettingsPut { .. } => {
+        Request::Board(BoardReq::BoardSeen { .. })
+        | Request::Board(BoardReq::BoardDelete { .. })
+        | Request::Board(BoardReq::BoardColumnsPut { .. })
+        | Request::Board(BoardReq::BoardSettingsPut { .. }) => {
             return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
         }
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             receipt: Some(Some(ref r)),
             ..
-        }
-        | Request::BoardDone {
+        })
+        | Request::Board(BoardReq::BoardDone {
             receipt: Some(ref r),
             ..
-        } => check_receipt(r)?,
+        }) => check_receipt(r)?,
         _ => {}
     }
     if !session {
         match request {
-            Request::BoardTaskPut {
+            Request::Board(BoardReq::BoardTaskPut {
                 id,
                 group,
                 reference,
                 receipt,
                 waits_on,
                 attachments,
-            } => {
+            }) => {
                 let task = BoardTaskRequest::BoardTaskPut {
                     id,
                     group,
@@ -423,7 +429,8 @@ fn serve_fast_path(
                 };
                 return handle_task_merging(home, sessions, task, actor, merging).map(Ok);
             }
-            Request::BoardPut { .. } | Request::BoardMove { .. } => {
+            Request::Board(BoardReq::BoardPut { .. })
+            | Request::Board(BoardReq::BoardMove { .. }) => {
                 return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
             }
             other => return Ok(Err(other)),
@@ -450,22 +457,22 @@ fn plan_write<'a>(
     };
     let has_receipt = |card: &Value| !card["receipt"].is_null();
     match request {
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id,
             title,
             note,
             session_id,
             column,
-        } => plan_put(
+        }) => plan_put(
             home, sessions, board, writer, actor, merging, id, title, note, session_id, column,
         ),
-        Request::BoardAdd {
+        Request::Board(BoardReq::BoardAdd {
             title,
             group,
             reference,
             waits_on,
             attachments,
-        } => Ok(plan_add(
+        }) => Ok(plan_add(
             home,
             sessions,
             board,
@@ -478,17 +485,17 @@ fn plan_write<'a>(
             waits_on,
             attachments,
         )),
-        Request::BoardMove { source, id, column } => plan_move(
+        Request::Board(BoardReq::BoardMove { source, id, column }) => plan_move(
             home, sessions, board, writer, actor, merging, source, id, column,
         ),
-        Request::BoardTaskPut {
+        Request::Board(BoardReq::BoardTaskPut {
             id,
             group,
             reference,
             receipt,
             waits_on,
             attachments,
-        } => {
+        }) => {
             let card = manual(&id)?;
             let mut linked: Vec<String> = card["session_id"]
                 .as_str()
@@ -520,7 +527,7 @@ fn plan_write<'a>(
                 }),
             ))
         }
-        Request::BoardDone { id, receipt } => {
+        Request::Board(BoardReq::BoardDone { id, receipt }) => {
             plan_done(home, sessions, board, writer, actor, merging, id, receipt)
         }
         _ => Err("not a board request".into()),
@@ -576,13 +583,13 @@ fn plan_put<'a>(
             handle_as_merging(
                 home,
                 sessions,
-                Request::BoardPut {
+                Request::Board(BoardReq::BoardPut {
                     id: id.clone(),
                     title: title.clone(),
                     note: note.clone(),
                     session_id: session_id.clone(),
                     column: over.or_else(|| column.clone()),
-                },
+                }),
                 actor,
                 merging,
             )
@@ -627,13 +634,13 @@ fn plan_add<'a>(
             move_only: false,
         },
         Box::new(move |_| {
-            let put = Request::BoardPut {
+            let put = Request::Board(BoardReq::BoardPut {
                 id: None,
                 title: title.clone(),
                 note: String::new(),
                 session_id: session_id.clone(),
                 column: None,
-            };
+            });
             let reply = handle_as_merging(home, sessions, put, actor, merging)?;
             if !has_task {
                 return Ok(reply);
@@ -658,9 +665,13 @@ fn plan_add<'a>(
                 attachments: attachments.clone(),
             };
             handle_task_merging(home, sessions, task, actor, merging).inspect_err(|_| {
-                if let Err(e) =
-                    handle_as_merging(home, sessions, Request::BoardDelete { id }, actor, merging)
-                {
+                if let Err(e) = handle_as_merging(
+                    home,
+                    sessions,
+                    Request::Board(BoardReq::BoardDelete { id }),
+                    actor,
+                    merging,
+                ) {
                     eprintln!("board: refused add not taken back: {e}");
                 }
             })
@@ -731,11 +742,11 @@ fn plan_move<'a>(
             handle_as_merging(
                 home,
                 sessions,
-                Request::BoardMove {
+                Request::Board(BoardReq::BoardMove {
                     source: actual_source,
                     id: id.clone(),
                     column: over.unwrap_or_else(|| column.clone()),
-                },
+                }),
                 actor,
                 merging,
             )
@@ -783,7 +794,7 @@ fn plan_done<'a>(
                         return handle_as_merging(
                             home,
                             sessions,
-                            Request::BoardSnapshot,
+                            Request::Board(BoardReq::BoardSnapshot),
                             actor,
                             merging,
                         );
@@ -791,11 +802,11 @@ fn plan_done<'a>(
                     return handle_as_merging(
                         home,
                         sessions,
-                        Request::BoardMove {
+                        Request::Board(BoardReq::BoardMove {
                             source: Source::Item,
                             id: id.clone(),
                             column: col,
-                        },
+                        }),
                         actor,
                         merging,
                     );
@@ -803,10 +814,10 @@ fn plan_done<'a>(
                 return handle_as_merging(
                     home,
                     sessions,
-                    Request::BoardDone {
+                    Request::Board(BoardReq::BoardDone {
                         id: id.clone(),
                         receipt: receipt.clone(),
-                    },
+                    }),
                     actor,
                     merging,
                 );
@@ -828,11 +839,11 @@ fn plan_done<'a>(
             handle_as_merging(
                 home,
                 sessions,
-                Request::BoardMove {
+                Request::Board(BoardReq::BoardMove {
                     source: Source::Manual,
                     id: id.clone(),
                     column,
-                },
+                }),
                 actor,
                 merging,
             )
@@ -881,7 +892,7 @@ pub(crate) fn close_write(
     };
     let has_receipt = |card: &Value| !card["receipt"].is_null();
     let (card, to, links, receipt, move_only) = match request {
-        Request::BoardDone { id, receipt } => {
+        Request::Board(BoardReq::BoardDone { id, receipt }) => {
             let (Some(card), Some(to)) = (
                 find("manual", id).or_else(|| find("item", id)),
                 done_column(&board.columns),
@@ -895,7 +906,7 @@ pub(crate) fn close_write(
             let receipt = receipt.is_some() || has_receipt(card);
             (card, to.to_string(), links(card), receipt, true)
         }
-        Request::BoardMove { source, id, column } => {
+        Request::Board(BoardReq::BoardMove { source, id, column }) => {
             let kind = match source {
                 Source::Manual => "manual",
                 Source::Session => "session",
@@ -914,13 +925,13 @@ pub(crate) fn close_write(
             }
             (card, column.clone(), links(card), has_receipt(card), true)
         }
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: Some(id),
             title,
             note,
             session_id,
             column: Some(column),
-        } => {
+        }) => {
             // R2-NIT-1 / R3-NIT-1 / R4-MF-1: reject malformed text or a newly supplied unknown
             // session_id before the guard closes the ledger, preserving Ticket 621's `!had(sid)`
             // exemption when the card already holds a pruned/resumed creator session_id.

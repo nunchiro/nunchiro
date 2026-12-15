@@ -146,7 +146,7 @@ impl Sessions {
                 before.back();
                 self.schedules = crate::schedule::Schedules::load(&home);
                 for (id, project, cwd) in rows {
-                    let closing = self.closing.as_mut().map(|c| &mut c.entry);
+                    let closing = self.close_hold.closing.as_mut().map(|c| &mut c.entry);
                     let row = closing.filter(|e| e.meta.id == id);
                     if let Some(entry) = row.or(self.entries.get_mut(&id)) {
                         (entry.meta.project, entry.meta.cwd) = (project, cwd);
@@ -159,7 +159,7 @@ impl Sessions {
 
     /// The project's session rows (the one in its close-undo window too) at the new folder; what they were, to put back.
     fn rows_located(&mut self, from: &Path, to: &Path) -> Vec<(String, PathBuf, PathBuf)> {
-        let closing = self.closing.as_mut().map(|c| &mut c.entry);
+        let closing = self.close_hold.closing.as_mut().map(|c| &mut c.entry);
         let mine = self.entries.values_mut().chain(closing);
         mine.filter(|e| e.meta.project == from)
             .map(|e| {

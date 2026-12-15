@@ -104,7 +104,7 @@ fn rows(home: &Path) -> Vec<Session> {
     }
 }
 fn schedules(home: &Path) -> Vec<nunchiro_core::schedule::Entry> {
-    match call(home, Request::ScheduleList).unwrap() {
+    match call(home, Request::Schedule(ScheduleReq::ScheduleList)).unwrap() {
         Reply::Schedules { schedules } => schedules,
         other => panic!("{other:?}"),
     }
@@ -323,9 +323,9 @@ fn a_schedule_run_is_held_under_memory_pressure() {
         "a held run started a seat"
     );
     // Run now at warning: the window's press is held at critical only.
-    let now = Request::ScheduleRunNow {
+    let now = Request::Schedule(ScheduleReq::ScheduleRunNow {
         id: made.id.clone(),
-    };
+    });
     call(&home, now.clone()).unwrap();
     wait("Run now did not start at warning", || {
         rows(&home).iter().any(|r| r.label == "nightly")
@@ -357,13 +357,13 @@ fn schedule_survives_restart() {
     shell(&home, &proj, "exec cat");
     let Reply::Schedules { schedules: added } = call(
         &home,
-        Request::ScheduleAdd {
+        Request::Schedule(ScheduleReq::ScheduleAdd {
             run: run(&proj, "later"),
             at: "03:30".into(),
             daily: true,
             replace: None,
             days: vec![],
-        },
+        }),
     )
     .unwrap() else {
         panic!()
@@ -384,9 +384,9 @@ fn schedule_survives_restart() {
     );
     call(
         &home,
-        Request::ScheduleRemove {
+        Request::Schedule(ScheduleReq::ScheduleRemove {
             id: kept[0].id.clone(),
-        },
+        }),
     )
     .unwrap();
     assert!(schedules(&home).is_empty());
@@ -1963,7 +1963,11 @@ fn leads_with(tag: &str, env: &[(&str, &str)]) -> Leads {
     let (chief, main) = (token_of(&home, "Chief"), token_of(&home, "Main"));
     // The two once entries fired and stay listed (switched off); the tests start from an empty list.
     for e in schedules(&home) {
-        call(&home, Request::ScheduleRemove { id: e.id }).unwrap();
+        call(
+            &home,
+            Request::Schedule(ScheduleReq::ScheduleRemove { id: e.id }),
+        )
+        .unwrap();
     }
     Leads {
         _core: core,
@@ -3309,13 +3313,17 @@ fn a_removed_or_paused_schedule_does_not_start_after_waiting() {
             .unwrap()
             .id
     };
-    call(&home, Request::ScheduleRemove { id: id("nightly") }).unwrap();
     call(
         &home,
-        Request::SchedulePause {
+        Request::Schedule(ScheduleReq::ScheduleRemove { id: id("nightly") }),
+    )
+    .unwrap();
+    call(
+        &home,
+        Request::Schedule(ScheduleReq::SchedulePause {
             id: id("late"),
             paused: true,
-        },
+        }),
     )
     .unwrap();
     assert!(waiting_list(&home).is_empty(), "{:?}", waiting_list(&home));
@@ -3338,7 +3346,11 @@ fn run_now_held_keeps_the_waiting_run() {
     let (home, _proj, file, _core) = waiting_runs("sch-wait-runnow", &["nightly"]);
     let id = schedules(&home)[0].id.clone();
     fs::write(&file, "4").unwrap();
-    let refused = call(&home, Request::ScheduleRunNow { id: id.clone() }).unwrap_err();
+    let refused = call(
+        &home,
+        Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.clone() }),
+    )
+    .unwrap_err();
     assert!(refused.contains("memory"), "{refused}");
     assert_eq!(
         waiting_list(&home).len(),
@@ -3429,7 +3441,7 @@ fn a_held_once_schedule_runs_once_when_memory_frees() {
 fn a_removed_once_schedule_does_not_start_after_waiting() {
     let (home, _proj, file, _core) = waiting_runs_as("sch-once-gone", &["once"], false, 600_000);
     let id = schedules(&home)[0].id.clone();
-    call(&home, Request::ScheduleRemove { id }).unwrap();
+    call(&home, Request::Schedule(ScheduleReq::ScheduleRemove { id })).unwrap();
     assert!(waiting_list(&home).is_empty());
     fs::write(&file, "1").unwrap();
     thread::sleep(Duration::from_millis(2500));
@@ -3469,7 +3481,11 @@ fn run_now_held_keeps_a_waiting_once_run() {
     let (home, _proj, file, _core) = waiting_runs_as("sch-once-runnow", &["once"], false, 600_000);
     let id = schedules(&home)[0].id.clone();
     fs::write(&file, "4").unwrap();
-    let refused = call(&home, Request::ScheduleRunNow { id: id.clone() }).unwrap_err();
+    let refused = call(
+        &home,
+        Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.clone() }),
+    )
+    .unwrap_err();
     assert!(refused.contains("memory"), "{refused}");
     assert_eq!(
         waiting_list(&home).len(),

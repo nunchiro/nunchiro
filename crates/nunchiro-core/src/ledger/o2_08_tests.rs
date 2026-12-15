@@ -731,13 +731,13 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
     let crate::api::Reply::BoardSnapshot { board } = crate::board::handle_as(
         &home,
         &snap,
-        crate::api::Request::BoardPut {
+        crate::api::Request::Board(crate::api::BoardReq::BoardPut {
             id: None,
             title: "Board guarded item".into(),
             note: String::new(),
             session_id: Some(w1.clone()),
             column: Some("todo".into()),
-        },
+        }),
         "owner",
     )
     .unwrap() else {
@@ -813,11 +813,11 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         &registry,
         &home,
         &caller,
-        &crate::api::Request::BoardMove {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardMove {
             source: crate::board::Source::Manual,
             id: card_id.clone(),
             column: "review".into(),
-        },
+        }),
     )
     .unwrap();
 
@@ -826,10 +826,10 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         &registry,
         &home,
         &caller,
-        &crate::api::Request::BoardDone {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardDone {
             id: card_id.clone(),
             receipt: None,
-        },
+        }),
     )
     .unwrap_err();
     assert!(
@@ -842,11 +842,11 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         &registry,
         &home,
         &caller,
-        &crate::api::Request::BoardMove {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardMove {
             source: crate::board::Source::Manual,
             id: card_id.clone(),
             column: "done".into(),
-        },
+        }),
     )
     .unwrap_err();
     assert!(
@@ -866,10 +866,10 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         &registry,
         &home,
         &caller,
-        &crate::api::Request::BoardDone {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardDone {
             id: card_id,
             receipt: None,
-        },
+        }),
     )
     .unwrap();
     let closed = ledger

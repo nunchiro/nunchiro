@@ -11,7 +11,7 @@ use super::corpus_tests::{
     sample_start_req,
 };
 use super::*;
-use crate::api::{AgentKind, LifetimePatch, Request};
+use crate::api::{AgentKind, LifetimePatch, Request, ScheduleReq};
 use crate::grants::Caller;
 use crate::sessions::Sessions;
 use crate::tokens::Scope;
@@ -589,7 +589,7 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
                 assert!(!legacy_ask);
                 let requires_lead_seat = matches!(
                     &req,
-                    Request::ScheduleList
+                    Request::Schedule(ScheduleReq::ScheduleList)
                         | Request::Session(crate::api::SessionReq::SessionTidy { .. })
                         | Request::Routine { .. }
                 );

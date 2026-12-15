@@ -89,15 +89,16 @@ fn board_requests_keep_legacy_snapshot_wire_and_queue_bytes_identical() {
         core.raw(Request::Session(SessionReq::Snapshot)),
         include_str!("fixtures/board/snapshot-v1a.json")
     );
-    let board: Response = serde_json::from_str(&core.raw(Request::BoardSnapshot)).unwrap();
+    let board: Response =
+        serde_json::from_str(&core.raw(Request::Board(BoardReq::BoardSnapshot))).unwrap();
     assert!(matches!(board, Ok(Reply::BoardSnapshot { .. })));
-    let created: Value = serde_json::from_str(&core.raw(Request::BoardPut {
+    let created: Value = serde_json::from_str(&core.raw(Request::Board(BoardReq::BoardPut {
         id: None,
         title: "Manual".into(),
         note: String::new(),
         session_id: Some("s".into()),
         column: None,
-    }))
+    })))
     .unwrap();
     assert_eq!(created["Ok"]["board"]["cards"].as_array().unwrap().len(), 2);
     assert_eq!(
@@ -111,7 +112,7 @@ fn board_requests_keep_legacy_snapshot_wire_and_queue_bytes_identical() {
         include_str!("fixtures/board/snapshot-v1a.json")
     );
     assert!(
-        serde_json::from_str::<Response>(&core.raw(Request::BoardSnapshot))
+        serde_json::from_str::<Response>(&core.raw(Request::Board(BoardReq::BoardSnapshot)))
             .unwrap()
             .is_err()
     );
@@ -189,11 +190,11 @@ fn board_drag_releases_on_a_state_change_between_board_reads() {
     })))
     .unwrap();
     let id = started["Ok"]["session"]["id"].as_str().unwrap().to_owned();
-    let moved: Response = serde_json::from_str(&core.raw(Request::BoardMove {
+    let moved: Response = serde_json::from_str(&core.raw(Request::Board(BoardReq::BoardMove {
         source: nunchiro_core::board::Source::Session,
         id: id.clone(),
         column: "review".into(),
-    }))
+    })))
     .unwrap();
     assert!(moved.is_ok());
     for event in ["PermissionRequest", "UserPromptSubmit"] {
@@ -205,7 +206,8 @@ fn board_drag_releases_on_a_state_change_between_board_reads() {
         .unwrap();
         assert!(reply.is_ok());
     }
-    let board: Value = serde_json::from_str(&core.raw(Request::BoardSnapshot)).unwrap();
+    let board: Value =
+        serde_json::from_str(&core.raw(Request::Board(BoardReq::BoardSnapshot))).unwrap();
     let card = board["Ok"]["board"]["cards"]
         .as_array()
         .unwrap()
@@ -221,11 +223,11 @@ fn board_drag_releases_on_a_state_change_between_board_reads() {
 #[test]
 fn board_observer_resets_stale_context_without_changing_legacy_replies() {
     let core = Core::new();
-    let reply: Response = serde_json::from_str(&core.raw(Request::BoardMove {
+    let reply: Response = serde_json::from_str(&core.raw(Request::Board(BoardReq::BoardMove {
         source: nunchiro_core::board::Source::Session,
         id: "s".into(),
         column: "review".into(),
-    }))
+    })))
     .unwrap();
     assert!(reply.is_ok());
     let path = core.home.join("board.json");
@@ -257,7 +259,8 @@ fn board_observer_resets_stale_context_without_changing_legacy_replies() {
             "only stale markers should change for {field}"
         );
         assert!(matches!(
-            serde_json::from_str::<Response>(&core.raw(Request::BoardSnapshot)).unwrap(),
+            serde_json::from_str::<Response>(&core.raw(Request::Board(BoardReq::BoardSnapshot)))
+                .unwrap(),
             Ok(Reply::BoardSnapshot { .. })
         ));
         let stable = fs::read(&path).unwrap();

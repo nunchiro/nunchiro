@@ -22,7 +22,7 @@ impl Home {
         }
     }
     fn snapshot(&self, sessions: &[Session]) -> board::Snapshot {
-        self.request(sessions, Request::BoardSnapshot)
+        self.request(sessions, Request::Board(BoardReq::BoardSnapshot))
     }
 }
 impl Drop for Home {
@@ -227,10 +227,10 @@ fn board_seen_completion_is_durable_and_stale_seen_cannot_hide_a_new_turn() {
     );
     let board = home.request(
         std::slice::from_ref(&s),
-        Request::BoardSeen {
+        Request::Board(BoardReq::BoardSeen {
             id: s.id.clone(),
             completion_seq: 1,
-        },
+        }),
     );
     assert_eq!(board.cards[0]["column"], "done");
     assert_eq!(
@@ -240,20 +240,20 @@ fn board_seen_completion_is_durable_and_stale_seen_cannot_hide_a_new_turn() {
     s.completion_seq = 2;
     let board = home.request(
         std::slice::from_ref(&s),
-        Request::BoardSeen {
+        Request::Board(BoardReq::BoardSeen {
             id: s.id.clone(),
             completion_seq: 1,
-        },
+        }),
     );
     assert_eq!(board.cards[0]["column"], "review");
     assert!(
         board::handle(
             &home.0,
             std::slice::from_ref(&s),
-            Request::BoardSeen {
+            Request::Board(BoardReq::BoardSeen {
                 id: s.id.clone(),
                 completion_seq: 3
-            }
+            })
         )
         .is_err()
     );
@@ -267,13 +267,13 @@ fn board_manual_card_create_edit_link_move_delete_survives_restart() {
     let s = session("linked");
     let created = home.request(
         std::slice::from_ref(&s),
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Read review".into(),
             note: "Check evidence".into(),
             session_id: Some(s.id.clone()),
             column: None,
-        },
+        }),
     );
     let card = created
         .cards
@@ -286,13 +286,13 @@ fn board_manual_card_create_edit_link_move_delete_survives_restart() {
     let created_at = card["updated_at"].as_u64().unwrap();
     let edited = home.request(
         &[s],
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: Some(id.clone()),
             title: "Review read".into(),
             note: "Done".into(),
             session_id: None,
             column: Some("review".into()),
-        },
+        }),
     );
     let card = edited
         .cards
@@ -307,15 +307,15 @@ fn board_manual_card_create_edit_link_move_delete_survives_restart() {
     assert!(restored.cards[0]["session_id"].is_null());
     let board = home.request(
         &[],
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Manual,
             id: id.clone(),
             column: "done".into(),
-        },
+        }),
     );
     assert_eq!(board.cards[0]["column"], "done");
     assert!(
-        home.request(&[], Request::BoardDelete { id })
+        home.request(&[], Request::Board(BoardReq::BoardDelete { id }))
             .cards
             .is_empty()
     );
@@ -343,13 +343,13 @@ fn board_card_edit_keeps_a_link_whose_session_is_gone() {
     let s = session("linked");
     let created = home.request(
         std::slice::from_ref(&s),
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Read review".into(),
             note: String::new(),
             session_id: Some(s.id.clone()),
             column: None,
-        },
+        }),
     );
     let manual = |b: &board::Snapshot| {
         b.cards
@@ -359,12 +359,14 @@ fn board_card_edit_keeps_a_link_whose_session_is_gone() {
             .clone()
     };
     let id = manual(&created)["id"].as_str().unwrap().to_owned();
-    let put = |id: Option<String>, session: &str| Request::BoardPut {
-        id,
-        title: "Review read".into(),
-        note: String::new(),
-        session_id: Some(session.into()),
-        column: None,
+    let put = |id: Option<String>, session: &str| {
+        Request::Board(BoardReq::BoardPut {
+            id,
+            title: "Review read".into(),
+            note: String::new(),
+            session_id: Some(session.into()),
+            column: None,
+        })
     };
     let edited = home.request(&[], put(Some(id.clone()), "linked"));
     assert_eq!(manual(&edited)["title"], "Review read");
@@ -384,11 +386,11 @@ fn board_drag_holds_across_activity_and_restart_but_releases_on_state_change() {
     s.attention.working = true; // ticket 1090: in a turn, so its own column is Working
     let moved = home.request(
         std::slice::from_ref(&s),
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Session,
             id: s.id.clone(),
             column: "review".into(),
-        },
+        }),
     );
     assert_eq!(moved.cards[0]["column"], "review");
     s.label = "Renamed".into();
@@ -409,11 +411,11 @@ fn board_drag_holds_across_activity_and_restart_but_releases_on_state_change() {
     );
     let _ = home.request(
         std::slice::from_ref(&s),
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Session,
             id: s.id.clone(),
             column: "review".into(),
-        },
+        }),
     );
     s.completion_seq += 1;
     s.attention.working = true;
@@ -429,13 +431,13 @@ fn board_broken_and_newer_store_is_refused_without_changing_its_bytes() {
     let home = Home::new();
     home.request(
         &[],
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Preserve".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
+        }),
     );
     let path = home.0.join("board.json");
     let good: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -466,7 +468,7 @@ fn board_broken_and_newer_store_is_refused_without_changing_its_bytes() {
         let bytes = serde_json::to_vec(&bad).unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(
-            board::handle(&home.0, &[], Request::BoardSnapshot).is_err(),
+            board::handle(&home.0, &[], Request::Board(BoardReq::BoardSnapshot)).is_err(),
             "accepted {bad}"
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -478,13 +480,13 @@ fn board_invalid_requests_leave_store_unchanged_and_updates_preserve_extra_field
     let home = Home::new();
     home.request(
         &[],
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Keep".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
+        }),
     );
     let path = home.0.join("board.json");
     let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -494,50 +496,50 @@ fn board_invalid_requests_leave_store_unchanged_and_updates_preserve_extra_field
     let bytes = serde_json::to_vec(&disk).unwrap();
     fs::write(&path, &bytes).unwrap();
     for request in [
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: " ".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
-        Request::BoardPut {
+        }),
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Valid".into(),
             note: String::new(),
             session_id: Some("missing".into()),
             column: None,
-        },
-        Request::BoardPut {
+        }),
+        Request::Board(BoardReq::BoardPut {
             id: Some("missing".into()),
             title: "Valid".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
-        Request::BoardMove {
+        }),
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Manual,
             id: id.clone(),
             column: "missing".into(),
-        },
-        Request::BoardDelete {
+        }),
+        Request::Board(BoardReq::BoardDelete {
             id: "missing".into(),
-        },
-        Request::BoardSeen {
+        }),
+        Request::Board(BoardReq::BoardSeen {
             id: "missing".into(),
             completion_seq: 0,
-        },
+        }),
     ] {
         assert!(board::handle(&home.0, &[], request).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
     home.request(
         &[],
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Manual,
             id,
             column: "review".into(),
-        },
+        }),
     );
     let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(disk["future"], serde_json::json!({"retain":true}));
@@ -561,7 +563,7 @@ fn board_nonregular_inputs_are_refused_without_following_or_overwriting_them() {
     fs::write(&outside, &bytes).unwrap();
     fs::remove_file(home.0.join("board.json")).unwrap();
     symlink(&outside, home.0.join("board.json")).unwrap();
-    assert!(board::handle(&home.0, &[], Request::BoardSnapshot).is_err());
+    assert!(board::handle(&home.0, &[], Request::Board(BoardReq::BoardSnapshot)).is_err());
     assert_eq!(fs::read(&outside).unwrap(), bytes);
     assert!(
         home.0
@@ -579,13 +581,13 @@ fn board_unchanged_snapshots_and_noop_manual_updates_do_not_rewrite_store() {
     let home = Home::new();
     home.request(
         &[],
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Keep".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
+        }),
     );
     let path = home.0.join("board.json");
     let first = home.snapshot(&[]);
@@ -593,13 +595,13 @@ fn board_unchanged_snapshots_and_noop_manual_updates_do_not_rewrite_store() {
     let id = first.cards[0]["id"].as_str().unwrap().to_owned();
     let board = home.request(
         &[],
-        Request::BoardPut {
+        Request::Board(BoardReq::BoardPut {
             id: Some(id),
             title: "Keep".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        },
+        }),
     );
     assert_eq!(board.cards, first.cards);
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
@@ -612,10 +614,10 @@ fn board_future_seen_store_stamp_is_reset_without_hiding_unread_turn() {
     s.completion_seq = 1;
     home.request(
         std::slice::from_ref(&s),
-        Request::BoardSeen {
+        Request::Board(BoardReq::BoardSeen {
             id: s.id.clone(),
             completion_seq: 1,
-        },
+        }),
     );
     let path = home.0.join("board.json");
     let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -640,11 +642,11 @@ fn board_moving_a_held_session_preserves_future_record_fields() {
     let s = session("s");
     home.request(
         std::slice::from_ref(&s),
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Session,
             id: s.id.clone(),
             column: "review".into(),
-        },
+        }),
     );
     let path = home.0.join("board.json");
     let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -652,11 +654,11 @@ fn board_moving_a_held_session_preserves_future_record_fields() {
     fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
     home.request(
         &[s],
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Session,
             id: "s".into(),
             column: "done".into(),
-        },
+        }),
     );
     let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(disk["held"]["s"]["future"], "preserve");
@@ -669,11 +671,11 @@ fn board_future_held_completion_releases_the_card_without_other_changes() {
     s.attention.working = true; // ticket 1090: in a turn, so its own column is Working
     home.request(
         std::slice::from_ref(&s),
-        Request::BoardMove {
+        Request::Board(BoardReq::BoardMove {
             source: board::Source::Session,
             id: s.id.clone(),
             column: "review".into(),
-        },
+        }),
     );
     let path = home.0.join("board.json");
     let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

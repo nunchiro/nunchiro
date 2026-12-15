@@ -230,92 +230,68 @@ impl When {
     }
 }
 
-/// What a schedule starts: the owner's closed choice, never a raw `StartSession`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "ScheduleRun"))]
-#[serde(deny_unknown_fields)]
-pub struct Run {
-    pub kind: AgentKind,
-    pub project: PathBuf,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    /// Ticket 981: what the session is told when it starts. `None`: the session only opens.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-    /// Ticket 981: the teammate (team.rs id) that does the task. Its folder, agent, name and brief are read at each
-    /// fire; `kind`, `project` and `label` here are what they were when the schedule was made, for the list.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub teammate: Option<String>,
-    /// Ticket 992: the level the teammate's seat opens at for this task (team.rs `open_seat`). Absent asks none and
-    /// is not written, so an entry from before levels keeps its MAC. Never stored for a teammate that leads its place
-    /// (look 11-17 v8: its seat is not replaced for a scheduled run).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub level: Option<crate::team::Level>,
+pub use nunchiro_wire::schedule::Run;
+
+/// Kind, model and effort from the window's own lists; a name of printable characters.
+pub(crate) fn check_run(run: &Run) -> Result<(), String> {
+    check_run_stored(run)?;
+    check_run_model(run)
 }
-impl Run {
-    /// Kind, model and effort from the window's own lists; a name of printable characters.
-    pub(crate) fn check(&self) -> Result<(), String> {
-        self.check_stored()?;
-        self.check_model()
+
+/// `check_run` without the model: what a stored entry must still pass after an update retires its model or effort
+/// (Q9 ja-J12-1). The model is checked when the entry is made and when it fires.
+pub(crate) fn check_run_stored(run: &Run) -> Result<(), String> {
+    // Ticket 994: a teammate may run an ACP agent. Its agent, model and effort are read from the teammate at
+    // each fire (`team::open_seat`); what is stored here is for the list.
+    let acp = run.kind == AgentKind::Acp && run.teammate.is_some();
+    if !acp && !matches!(run.kind, AgentKind::Claude | AgentKind::Codex) {
+        return Err("a schedule runs Claude or Codex only".into());
     }
-    /// `check` without the model: what a stored entry must still pass after an update retires its model or effort
-    /// (Q9 ja-J12-1). The model is checked when the entry is made and when it fires.
-    pub(crate) fn check_stored(&self) -> Result<(), String> {
-        // Ticket 994: a teammate may run an ACP agent. Its agent, model and effort are read from the teammate at
-        // each fire (`team::open_seat`); what is stored here is for the list.
-        let acp = self.kind == AgentKind::Acp && self.teammate.is_some();
-        if !acp && !matches!(self.kind, AgentKind::Claude | AgentKind::Codex) {
-            return Err("a schedule runs Claude or Codex only".into());
-        }
-        if self.label.chars().count() > LABEL_MAX || self.label.chars().any(char::is_control) {
-            return Err("schedule name is too long or has control characters".into());
-        }
-        if let Some(task) = &self.task {
-            // Tab and newline are fine in a task; other control characters are not.
-            if task.trim().is_empty()
-                || task.chars().count() > TASK_MAX
-                || task
-                    .chars()
-                    .any(|c| c.is_control() && c != '\n' && c != '\t')
-            {
-                return Err(format!(
-                    "a schedule's task has 1 to {TASK_MAX} characters and no control characters"
-                ));
-            }
-        }
-        if let Some(id) = &self.teammate
-            && (!crate::store::valid_id(id) || self.task.is_none())
+    if run.label.chars().count() > LABEL_MAX || run.label.chars().any(char::is_control) {
+        return Err("schedule name is too long or has control characters".into());
+    }
+    if let Some(task) = &run.task {
+        // Tab and newline are fine in a task; other control characters are not.
+        if task.trim().is_empty()
+            || task.chars().count() > TASK_MAX
+            || task
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
         {
-            return Err("a teammate's schedule needs a teammate and a task".into());
+            return Err(format!(
+                "a schedule's task has 1 to {TASK_MAX} characters and no control characters"
+            ));
         }
-        if self.level.is_some() && self.teammate.is_none() {
-            return Err("only a teammate's schedule has a level".into());
-        }
-        Ok(())
     }
-    fn check_model(&self) -> Result<(), String> {
-        if self.kind == AgentKind::Acp && self.teammate.is_some() {
-            return Ok(());
-        }
-        crate::sessions::check_model(self.kind, self.model.as_deref(), self.effort.as_deref())
+    if let Some(id) = &run.teammate
+        && (!crate::store::valid_id(id) || run.task.is_none())
+    {
+        return Err("a teammate's schedule needs a teammate and a task".into());
     }
-    fn start(&self) -> StartSession {
-        StartSession {
-            kind: self.kind,
-            project: self.project.clone(),
-            worktree: false,
-            label: self.label.clone(),
-            args: vec![],
-            model: self.model.clone(),
-            effort: self.effort.clone(),
-            resume: None,
-            account: None,
-        }
+    if run.level.is_some() && run.teammate.is_none() {
+        return Err("only a teammate's schedule has a level".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn check_run_model(run: &Run) -> Result<(), String> {
+    if run.kind == AgentKind::Acp && run.teammate.is_some() {
+        return Ok(());
+    }
+    crate::sessions::check_model(run.kind, run.model.as_deref(), run.effort.as_deref())
+}
+
+fn run_start(run: &Run) -> StartSession {
+    StartSession {
+        kind: run.kind,
+        project: run.project.clone(),
+        worktree: false,
+        label: run.label.clone(),
+        args: vec![],
+        model: run.model.clone(),
+        effort: run.effort.clone(),
+        resume: None,
+        account: None,
     }
 }
 
@@ -593,7 +569,7 @@ impl Schedules {
         now_ms: u64,
         offset: &dyn Fn(i64) -> i64,
     ) -> Result<Entry, String> {
-        run.check()?;
+        check_run(&run)?;
         match &run.teammate {
             // The teammate's own folder (a project, or the team's Home folder, which is no project of the tree).
             Some(id) => {
@@ -1021,7 +997,7 @@ fn read(path: &Path, key: &[u8]) -> Result<Vec<Entry>, String> {
         }
         check_at(&e.at, e.daily).map_err(|m| format!("{FILE}: {m}"))?;
         check_days(&e.days, e.daily).map_err(|m| format!("{FILE}: {m}"))?;
-        e.run.check_stored().map_err(|m| format!("{FILE}: {m}"))?;
+        check_run_stored(&e.run).map_err(|m| format!("{FILE}: {m}"))?;
         if let Some(p) = &e.precheck {
             check_precheck(p).map_err(|m| format!("{FILE}: {m}"))?;
         }
@@ -1461,8 +1437,8 @@ pub(crate) fn start(
         });
     }
     // A model retired since the entry was made is this run's failure, not the whole file's (`check_stored`).
-    run.check_model()?;
-    let (session, first) = (run.start(), run.task.clone());
+    check_run_model(run)?;
+    let (session, first) = (run_start(run), run.task.clone());
     let home = lock(registry)?.home().to_path_buf();
     crate::plugins::check_start(&home, asker, &session)?;
     // The task is a message a schedule sends: it passes the message checks before anything starts.

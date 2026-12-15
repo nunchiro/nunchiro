@@ -59,20 +59,20 @@ fn lines(e: &Entry) -> String {
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let level = |word: &String| nunchiro_core::team::Level::parse(word).ok_or(USAGE);
     let (request, json) = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["list"] => (Request::ScheduleList, false),
-        ["list", "--json"] => (Request::ScheduleList, true),
+        ["list"] => (Request::Schedule(ScheduleReq::ScheduleList), false),
+        ["list", "--json"] => (Request::Schedule(ScheduleReq::ScheduleList), true),
         ["set", id, "--precheck", command] => (
-            Request::SchedulePrecheck {
+            Request::Schedule(ScheduleReq::SchedulePrecheck {
                 id: id.into(),
                 command: command.into(),
-            },
+            }),
             false,
         ),
         ["change", id, change @ ("pause" | "resume" | "remove")] => (
-            Request::ScheduleChange {
+            Request::Schedule(ScheduleReq::ScheduleChange {
                 id: id.into(),
                 change: change.into(),
-            },
+            }),
             false,
         ),
         ["propose", ..] => {
@@ -89,12 +89,12 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
                 }
             }
             (
-                Request::SchedulePropose {
+                Request::Schedule(ScheduleReq::SchedulePropose {
                     who: who.ok_or(USAGE)?,
                     when: when.ok_or(USAGE)?,
                     task: task.ok_or(USAGE)?,
                     level: asked,
-                },
+                }),
                 false,
             )
         }

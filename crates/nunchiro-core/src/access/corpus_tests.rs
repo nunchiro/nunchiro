@@ -3,7 +3,10 @@
 //! Completeness is enforced at compile time by an exhaustive `match` with NO `_` arm.
 
 use super::*;
-use crate::api::{AgentKind, LifetimePatch, PermissionChoice, RemoveStep, Request, StartSession};
+use crate::api::{
+    AgentKind, BoardReq, LifetimePatch, PermissionChoice, RemoveStep, Request, ScheduleReq,
+    StartSession, TreeReq, WidgetReq,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -365,106 +368,112 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "BoardAdd",
-            Request::BoardAdd {
+            Request::Board(BoardReq::BoardAdd {
                 title: "card".into(),
                 group: None,
                 reference: None,
                 waits_on: None,
                 attachments: None,
-            },
+            }),
         ),
         (
             "BoardColumnsPut",
-            Request::BoardColumnsPut {
+            Request::Board(BoardReq::BoardColumnsPut {
                 revision: "rev-1".into(),
                 columns: vec![],
-            },
+            }),
         ),
-        ("BoardDelete", Request::BoardDelete { id: "c1".into() }),
+        (
+            "BoardDelete",
+            Request::Board(BoardReq::BoardDelete { id: "c1".into() }),
+        ),
         (
             "BoardDone",
-            Request::BoardDone {
+            Request::Board(BoardReq::BoardDone {
                 id: "c1".into(),
                 receipt: None,
-            },
+            }),
         ),
         (
             "BoardMove",
-            Request::BoardMove {
+            Request::Board(BoardReq::BoardMove {
                 source: crate::board::Source::Manual,
                 id: "c1".into(),
                 column: "done".into(),
-            },
+            }),
         ),
         (
             "BoardPut",
-            Request::BoardPut {
+            Request::Board(BoardReq::BoardPut {
                 id: None,
                 title: "card".into(),
                 note: String::new(),
                 session_id: None,
                 column: None,
-            },
+            }),
         ),
         (
             "BoardResolve",
-            Request::BoardResolve {
+            Request::Board(BoardReq::BoardResolve {
                 identity: "c1".into(),
                 updated_at: 1,
-            },
+            }),
         ),
         (
             "BoardSeen",
-            Request::BoardSeen {
+            Request::Board(BoardReq::BoardSeen {
                 id: "c1".into(),
                 completion_seq: 1,
-            },
+            }),
         ),
-        ("BoardSelf", Request::BoardSelf),
+        ("BoardSelf", Request::Board(BoardReq::BoardSelf)),
         (
             "BoardSettingsPut",
-            Request::BoardSettingsPut {
+            Request::Board(BoardReq::BoardSettingsPut {
                 revision: "rev-1".into(),
                 stale_minutes: 30,
                 turn_end_nudge: false,
                 done_days: None,
-            },
+            }),
         ),
-        ("BoardSnapshot", Request::BoardSnapshot),
+        ("BoardSnapshot", Request::Board(BoardReq::BoardSnapshot)),
         (
             "BoardSourceGrant",
-            Request::BoardSourceGrant {
+            Request::Board(BoardReq::BoardSourceGrant {
                 name: "src1".into(),
                 level: crate::approval::Level::Read,
                 hash: "deadbeef".into(),
-            },
+            }),
         ),
         (
             "BoardSourceMove",
-            Request::BoardSourceMove {
+            Request::Board(BoardReq::BoardSourceMove {
                 name: "src1".into(),
                 id: "c1".into(),
                 column: "done".into(),
-            },
+            }),
         ),
         (
             "BoardSourceStatus",
-            Request::BoardSourceStatus {
+            Request::Board(BoardReq::BoardSourceStatus {
                 name: "src1".into(),
-            },
+            }),
         ),
         (
             "BoardTaskPut",
-            Request::BoardTaskPut {
+            Request::Board(BoardReq::BoardTaskPut {
                 id: "c1".into(),
                 group: None,
                 reference: None,
                 receipt: None,
                 waits_on: None,
                 attachments: None,
-            },
+            }),
         ),
-        ("BoardUndo", Request::BoardUndo { id: "c1".into() }),
+        (
+            "BoardUndo",
+            Request::Board(BoardReq::BoardUndo { id: "c1".into() }),
+        ),
         (
             "BotExport",
             Request::BotExport {
@@ -1232,52 +1241,52 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "ScheduleAdd",
-            Request::ScheduleAdd {
+            Request::Schedule(ScheduleReq::ScheduleAdd {
                 run: sample_schedule_run(),
                 at: "09:00".into(),
                 daily: true,
                 replace: None,
                 days: vec![],
-            },
+            }),
         ),
         (
             "ScheduleChange",
-            Request::ScheduleChange {
+            Request::Schedule(ScheduleReq::ScheduleChange {
                 id: "sch-1".into(),
                 change: "pause".into(),
-            },
+            }),
         ),
-        ("ScheduleList", Request::ScheduleList),
+        ("ScheduleList", Request::Schedule(ScheduleReq::ScheduleList)),
         (
             "SchedulePause",
-            Request::SchedulePause {
+            Request::Schedule(ScheduleReq::SchedulePause {
                 id: "sch-1".into(),
                 paused: true,
-            },
+            }),
         ),
         (
             "SchedulePrecheck",
-            Request::SchedulePrecheck {
+            Request::Schedule(ScheduleReq::SchedulePrecheck {
                 id: "sch-1".into(),
                 command: String::new(),
-            },
+            }),
         ),
         (
             "SchedulePropose",
-            Request::SchedulePropose {
+            Request::Schedule(ScheduleReq::SchedulePropose {
                 who: "bot".into(),
                 when: "daily 09:00".into(),
                 task: "check".into(),
                 level: None,
-            },
+            }),
         ),
         (
             "ScheduleRemove",
-            Request::ScheduleRemove { id: "sch-1".into() },
+            Request::Schedule(ScheduleReq::ScheduleRemove { id: "sch-1".into() }),
         ),
         (
             "ScheduleRunNow",
-            Request::ScheduleRunNow { id: "sch-1".into() },
+            Request::Schedule(ScheduleReq::ScheduleRunNow { id: "sch-1".into() }),
         ),
         (
             "SendAttach",
@@ -1464,14 +1473,14 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "TreeEdit",
-            Request::TreeEdit {
+            Request::Tree(TreeReq::TreeEdit {
                 edit: crate::tree::TreeEdit::GroupCreate {
                     name: "g1".into(),
                     project: "/tmp/p".into(),
                 },
-            },
+            }),
         ),
-        ("TreeGet", Request::TreeGet),
+        ("TreeGet", Request::Tree(TreeReq::TreeGet)),
         (
             "Trigger",
             Request::Trigger {
@@ -1508,7 +1517,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
         ),
         (
             "WidgetAct",
-            Request::WidgetAct {
+            Request::Widget(WidgetReq::WidgetAct {
                 name: "w1".into(),
                 session: None,
                 row: Some(0),
@@ -1517,23 +1526,26 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 target: None,
                 hash: None,
                 frame: None,
-            },
+            }),
         ),
-        ("WidgetList", Request::WidgetList),
-        ("WidgetPage", Request::WidgetPage { name: "w1".into() }),
+        ("WidgetList", Request::Widget(WidgetReq::WidgetList)),
+        (
+            "WidgetPage",
+            Request::Widget(WidgetReq::WidgetPage { name: "w1".into() }),
+        ),
         (
             "WidgetPageData",
-            Request::WidgetPageData {
+            Request::Widget(WidgetReq::WidgetPageData {
                 name: "w1".into(),
                 hash: "deadbeef".into(),
-            },
+            }),
         ),
         (
             "WidgetRun",
-            Request::WidgetRun {
+            Request::Widget(WidgetReq::WidgetRun {
                 name: "w1".into(),
                 session: None,
-            },
+            }),
         ),
         (
             "WindowAnswer",

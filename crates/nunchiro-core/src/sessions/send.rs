@@ -663,7 +663,7 @@ impl Sessions {
             if let Reply::Delivery { send } = &reply
                 && send.status == "queued"
             {
-                self.steers.insert(send.id.clone());
+                self.send_meta.steers.insert(send.id.clone());
             }
             return Ok(reply);
         }
@@ -698,7 +698,9 @@ impl Sessions {
         if let Reply::Delivery { send } = &reply
             && send.status == "queued"
         {
-            self.widget_hashes.insert(send.id.clone(), hash.into());
+            self.send_meta
+                .widget_hashes
+                .insert(send.id.clone(), hash.into());
         }
         Ok(reply)
     }
@@ -1030,7 +1032,7 @@ pub(super) fn handle_chat_knock(sessions: &mut Sessions, chat: ChatReq) -> Respo
             if on {
                 entry.delivery.direct_until = Some(std::time::Instant::now() + DIRECT_QUIET);
             } else if entry.delivery.direct_until.take().is_some() {
-                sessions.home_ask.insert(id); // what he left in the box comes home once he stops
+                sessions.home_drafts.home_ask.insert(id); // what he left in the box comes home once he stops
             }
             Ok(Reply::Ack)
         }
@@ -1095,8 +1097,8 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
         return Err("send is not queued".into());
     }
     // A prompt canceled after a dropped Enter needed human intervention (counted once).
-    if (sessions.drops.contains_key(send) || sessions.retried.contains(send))
-        && !sessions.spent.contains(send)
+    if (sessions.send_meta.drops.contains_key(send) || sessions.send_meta.retried.contains(send))
+        && !sessions.send_meta.spent.contains(send)
     {
         crate::record::count(&sessions.home, false, false, true);
     }
@@ -1390,8 +1392,9 @@ pub(super) fn mark_send(
     let attention = sessions.queue.attention(id);
     // A row whose Enter was dropped before went again by the core's own hand; one the core gave up
     // on (`spent`) was counted as needing a person then.
-    let dropped = sessions.drops.contains_key(send) || sessions.retried.contains(send);
-    let spent = sessions.spent.contains(send);
+    let dropped =
+        sessions.send_meta.drops.contains_key(send) || sessions.send_meta.retried.contains(send);
+    let spent = sessions.send_meta.spent.contains(send);
     let meta = &mut sessions
         .entries
         .get_mut(id)
@@ -1407,7 +1410,7 @@ pub(super) fn mark_send(
         let agent = row.sender != "user";
         let owner_sent = !agent && row.submit && status == "delivered";
         let ended = deliver::Ended::of(&row);
-        retire_send(meta, &mut sessions.widget_hashes, row, status);
+        retire_send(meta, &mut sessions.send_meta.widget_hashes, row, status);
         // Record delivery time in the room's cursors.json (never onto the send row, so older cores
         // do not reject an unknown key).
         if agent
@@ -1461,7 +1464,12 @@ pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), 
         .partition(|s| s.status == "queued");
     meta.send_queue = kept;
     for send in gone {
-        retire_send(meta, &mut sessions.widget_hashes, send, "canceled");
+        retire_send(
+            meta,
+            &mut sessions.send_meta.widget_hashes,
+            send,
+            "canceled",
+        );
     }
     Ok(())
 }

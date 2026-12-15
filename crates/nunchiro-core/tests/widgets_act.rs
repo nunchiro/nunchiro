@@ -177,10 +177,10 @@ impl Core {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
             let Reply::WidgetRun { run } = self
-                .owner(Request::WidgetRun {
+                .owner(Request::Widget(WidgetReq::WidgetRun {
                     name: name.into(),
                     session: Some(session.into()),
-                })
+                }))
                 .unwrap()
             else {
                 panic!()
@@ -193,7 +193,7 @@ impl Core {
         }
     }
     fn act(&self, name: &str, session: &str, row: usize, ran_at_ms: u64) -> Response {
-        self.owner(Request::WidgetAct {
+        self.owner(Request::Widget(WidgetReq::WidgetAct {
             name: name.into(),
             session: Some(session.into()),
             row: Some(row),
@@ -202,7 +202,7 @@ impl Core {
             target: None,
             hash: None,
             frame: None,
-        })
+        }))
     }
     fn session(&self, id: &str) -> Session {
         let Reply::Snapshot { sessions, .. } = self
@@ -285,7 +285,8 @@ fn widgets_act_without_grant_sends_nothing() {
     assert!(core.session(&target.id).send_log.is_empty());
     assert!(core.bytes("received").is_empty());
     // The list tells the window rows are not clickable.
-    let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+    let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+    else {
         panic!()
     };
     assert!(
@@ -302,7 +303,8 @@ fn widgets_act_without_grant_sends_nothing() {
 fn widgets_act_one_click_sends_once() {
     let core = Core::on("once");
     let (target, ran) = core.pick(Level::Act, rows());
-    let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+    let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+    else {
         panic!()
     };
     let listed = list.widgets.iter().find(|w| w.name == "pick").unwrap();
@@ -374,7 +376,7 @@ fn widgets_act_never_without_click() {
 #[test]
 fn widgets_act_cannot_answer() {
     // The request has exactly these fields: no answer, item, keys or text reaches the core from the window.
-    let v = serde_json::to_value(Request::WidgetAct {
+    let v = serde_json::to_value(Request::Widget(WidgetReq::WidgetAct {
         name: "w".into(),
         session: Some("s".into()),
         row: Some(0),
@@ -383,7 +385,7 @@ fn widgets_act_cannot_answer() {
         target: None,
         hash: None,
         frame: None,
-    })
+    }))
     .unwrap();
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort();
@@ -430,7 +432,8 @@ fn widgets_act_changed_after_grant_refused() {
     .unwrap();
     let e = core.act("pick", &target.id, 0, ran).unwrap_err();
     assert!(e.contains("changed"), "{e}");
-    let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+    let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+    else {
         panic!()
     };
     let w = list.widgets.iter().find(|w| w.name == "pick").unwrap();
@@ -456,7 +459,7 @@ fn widgets_act_session_token_refused() {
     let e = raw(
         &core.home,
         &token,
-        Request::WidgetAct {
+        Request::Widget(WidgetReq::WidgetAct {
             name: "pick".into(),
             session: Some(target.id.clone()),
             row: Some(0),
@@ -465,7 +468,7 @@ fn widgets_act_session_token_refused() {
             target: None,
             hash: None,
             frame: None,
-        },
+        }),
     )
     .unwrap_err();
     assert_eq!(e, "operation not granted");
@@ -473,7 +476,7 @@ fn widgets_act_session_token_refused() {
     let e = core
         .owner(Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "m".into(),
-            request: Box::new(Request::WidgetAct {
+            request: Box::new(Request::Widget(WidgetReq::WidgetAct {
                 name: "pick".into(),
                 session: Some(target.id.clone()),
                 row: Some(0),
@@ -482,7 +485,7 @@ fn widgets_act_session_token_refused() {
                 target: None,
                 hash: None,
                 frame: None,
-            }),
+            })),
         }))
         .unwrap_err();
     assert!(e.contains("local owner-only"), "{e}");
@@ -729,7 +732,7 @@ fn widgets_act_target_by_label() {
     assert!(wait(|| core.bytes("received") == SENT, 5));
     // A placement without a session has no project, so no act.
     let e = core
-        .owner(Request::WidgetAct {
+        .owner(Request::Widget(WidgetReq::WidgetAct {
             name: "pick".into(),
             session: None,
             row: Some(0),
@@ -738,7 +741,7 @@ fn widgets_act_target_by_label() {
             target: None,
             hash: None,
             frame: None,
-        })
+        }))
         .unwrap_err();
     assert!(e.contains("placement's session"), "{e}");
 }

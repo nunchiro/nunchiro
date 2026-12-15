@@ -3,7 +3,7 @@
 mod home;
 
 use nunchiro_core::{
-    api::{AgentKind, Reply, Request, SessionReq, SessionState, StartSession},
+    api::{AgentKind, Reply, Request, SessionReq, SessionState, StartSession, TreeReq},
     server,
     tree::TreeEdit,
 };
@@ -20,11 +20,11 @@ fn cli(home: &Path, args: &[&str]) -> Output {
 }
 
 fn tree_edit(home: &Path, edit: TreeEdit) {
-    server::call(home, Request::TreeEdit { edit }).unwrap();
+    server::call(home, Request::Tree(TreeReq::TreeEdit { edit })).unwrap();
 }
 
 fn tree_get(home: &Path) -> nunchiro_core::tree::Tree {
-    match server::call(home, Request::TreeGet).unwrap() {
+    match server::call(home, Request::Tree(TreeReq::TreeGet)).unwrap() {
         Reply::Tree { tree } => tree,
         other => panic!("expected tree reply, got {other:?}"),
     }

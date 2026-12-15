@@ -90,13 +90,13 @@ impl Core {
         fs::rename(tmp, self.source(name)).unwrap();
     }
     fn resolve(&self, identity: &str, updated_at: u64) -> Response {
-        self.call(Request::BoardResolve {
+        self.call(Request::Board(BoardReq::BoardResolve {
             identity: identity.into(),
             updated_at,
-        })
+        }))
     }
     fn board(&self) -> Value {
-        serde_json::to_value(self.call(Request::BoardSnapshot).unwrap()).unwrap()
+        serde_json::to_value(self.call(Request::Board(BoardReq::BoardSnapshot)).unwrap()).unwrap()
     }
 }
 impl Drop for Core {
@@ -147,24 +147,24 @@ fn board_queue_column_kind_manual_and_integration_raise() {
     let core = Core::new();
     core.config(&["roadmap"]);
     let Reply::BoardSnapshot { board } = core
-        .call(Request::BoardPut {
+        .call(Request::Board(BoardReq::BoardPut {
             id: None,
             title: "결정할 카드".into(),
             note: String::new(),
             session_id: None,
             column: None,
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     let id = board.cards[0]["id"].as_str().unwrap().to_string();
     assert!(core.decisions().is_empty(), "working column raised");
-    core.call(Request::BoardMove {
+    core.call(Request::Board(BoardReq::BoardMove {
         source: nunchiro_core::board::Source::Manual,
         id: id.clone(),
         column: "ask".into(),
-    })
+    }))
     .unwrap();
     // The board_move ack already refreshed the items.
     let d = core.decisions();
@@ -203,11 +203,11 @@ fn board_queue_session_cards_raise_nothing_even_when_dragged_into_the_column() {
     core.config(&[]);
     core.start();
     for id in ["failed", "ended"] {
-        core.call(Request::BoardMove {
+        core.call(Request::Board(BoardReq::BoardMove {
             source: nunchiro_core::board::Source::Session,
             id: id.into(),
             column: "ask".into(),
-        })
+        }))
         .unwrap();
         // The move's own refresh, before the tick's next one.
         assert!(core.decisions().is_empty(), "session {id} raised");
@@ -248,21 +248,21 @@ fn board_queue_leaving_deleted_or_removed_source_drops_without_resolving() {
     core.config(&[]);
     core.within_1s("source removed", |d| d.is_empty());
     let Reply::BoardSnapshot { board } = core
-        .call(Request::BoardPut {
+        .call(Request::Board(BoardReq::BoardPut {
             id: None,
             title: "Manual".into(),
             note: String::new(),
             session_id: None,
             column: Some("ask".into()),
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     assert_eq!(core.decisions().len(), 1);
-    core.call(Request::BoardDelete {
+    core.call(Request::Board(BoardReq::BoardDelete {
         id: board.cards[0]["id"].as_str().unwrap().into(),
-    })
+    }))
     .unwrap();
     assert!(core.decisions().is_empty());
     assert_eq!(resolved(&core.home), Value::Null);
@@ -445,13 +445,13 @@ fn board_queue_project_comes_from_the_card_or_the_linked_session() {
             {"id": "known", "title": "Known", "updated_at": 1, "project": "/project", "needs_decision": {"question": "Q"}},
         ]),
     );
-    core.call(Request::BoardPut {
+    core.call(Request::Board(BoardReq::BoardPut {
         id: None,
         title: "Linked".into(),
         note: String::new(),
         session_id: Some("s".into()),
         column: Some("ask".into()),
-    })
+    }))
     .unwrap();
     let d = core.within_1s("three items", |d| d.len() == 3);
     let project = |identity: &str| {
@@ -579,7 +579,7 @@ fn board_queue_broken_resolutions_store_is_refused_untouched() {
         let bytes = store.to_string();
         fs::write(core.home.join("board.json"), &bytes).unwrap();
         assert!(core.resolve("integration:roadmap:a", 1).is_err());
-        assert!(core.call(Request::BoardSnapshot).is_err());
+        assert!(core.call(Request::Board(BoardReq::BoardSnapshot)).is_err());
         // The last good items stay and the snapshot still answers.
         assert_eq!(core.decisions().len(), 1);
         assert_eq!(

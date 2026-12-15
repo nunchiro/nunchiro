@@ -212,12 +212,10 @@ pub fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<std::path::Path
 pub fn located(to: &str) -> Result<String, String> {
     #[cfg(test)]
     stall(Path::new(to));
-    match (TreeEdit::Add {
+    match check_edit(TreeEdit::Add {
         project: to.into(),
         added: true,
-    })
-    .checked()?
-    {
+    })? {
         TreeEdit::Add { project, .. } => Ok(project),
         _ => unreachable!("checked keeps the edit's kind"),
     }
@@ -253,79 +251,31 @@ pub struct TreeGroup {
     pub name: String,
     pub projects: Vec<String>,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum TreeEdit {
-    /// A group is born with its first member: the project moves in from any other group.
-    GroupCreate {
-        name: String,
-        project: String,
-    },
-    GroupRename {
-        from: String,
-        to: String,
-    },
-    /// Members become ungrouped.
-    GroupDissolve {
-        name: String,
-    },
-    /// `index` is the place among the target group's projects once the moved one has left it (so it is also the final
-    /// place); absent appends, past the end clamps. Added for the Undo of a move; an older client sends none.
-    ProjectMove {
-        project: String,
-        group: Option<String>,
-        #[serde(default)]
-        index: Option<usize>,
-    },
-    Pin {
-        project: String,
-        pinned: bool,
-    },
-    /// F15: a picked folder is a project before any session starts in it; `added` false removes it again.
-    Add {
-        project: String,
-        added: bool,
-    },
-    /// 370: the name shown for a project; empty goes back to its folder name.
-    ProjectName {
-        project: String,
-        name: String,
-    },
-    Fold {
-        key: String,
-        folded: bool,
-    },
-    /// Restores a prior folding exactly.
-    FoldSet {
-        folded: Vec<String>,
-    },
-}
-impl TreeEdit {
-    /// The disk half of an Add, which callers run before they take the registry lock (Q9 en-b-J6-2: a stat on a stalled
-    /// network mount held every request). Ticket 702: a typed path is added like a picked one, so a typo must not become
-    /// a project row; only on add, removing a project whose folder is gone stays possible. Ticket 991 A5: stored as
-    /// sessions store their project (canonical), so /var/x and /private/var/x are one row.
-    pub fn checked(self) -> Result<Self, String> {
-        match self {
-            TreeEdit::Add {
+pub use nunchiro_wire::tree::TreeEdit;
+
+/// The disk half of an Add, which callers run before they take the registry lock (Q9 en-b-J6-2: a stat on a stalled
+/// network mount held every request). Ticket 702: a typed path is added like a picked one, so a typo must not become
+/// a project row; only on add, removing a project whose folder is gone stays possible. Ticket 991 A5: stored as
+/// sessions store their project (canonical), so /var/x and /private/var/x are one row.
+pub fn check_edit(edit: TreeEdit) -> Result<TreeEdit, String> {
+    match edit {
+        TreeEdit::Add {
+            project,
+            added: true,
+        } => {
+            if let Some(why) = add_refusal(Path::new(&project)) {
+                return Err(why);
+            }
+            let project = fs::canonicalize(&project)
+                .ok()
+                .and_then(|p| p.to_str().map(String::from))
+                .unwrap_or(project);
+            Ok(TreeEdit::Add {
                 project,
                 added: true,
-            } => {
-                if let Some(why) = add_refusal(Path::new(&project)) {
-                    return Err(why);
-                }
-                let project = fs::canonicalize(&project)
-                    .ok()
-                    .and_then(|p| p.to_str().map(String::from))
-                    .unwrap_or(project);
-                Ok(TreeEdit::Add {
-                    project,
-                    added: true,
-                })
-            }
-            edit => Ok(edit),
+            })
         }
+        edit => Ok(edit),
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -770,16 +720,16 @@ mod tests {
             added,
         };
         let tree = Tree::default()
-            .edited(&add(&folder, true).checked().unwrap(), None)
+            .edited(&check_edit(add(&folder, true)).unwrap(), None)
             .unwrap();
         assert_eq!(tree.added, std::slice::from_ref(&folder));
         let typo = format!("{folder}/no-such-folder");
-        assert_eq!(add(&typo, true).checked().unwrap_err(), "not a folder");
+        assert_eq!(check_edit(add(&typo, true)).unwrap_err(), "not a folder");
         // Q9 en-b-J6-2: under the registry lock the edit reads no disk; the refusal above came before it.
         assert!(tree.edited(&add(&typo, true), None).is_ok());
         let file = dir.join("a-file");
         fs::write(&file, "").unwrap();
-        assert!(add(&file.to_string_lossy(), true).checked().is_err());
+        assert!(check_edit(add(&file.to_string_lossy(), true)).is_err());
         // The folder goes away: removing its row still works.
         fs::remove_dir_all(&dir).unwrap();
         assert!(
@@ -803,9 +753,9 @@ mod tests {
             added: true,
         };
         let tree = Tree::default()
-            .edited(&add(&link).checked().unwrap(), None)
+            .edited(&check_edit(add(&link)).unwrap(), None)
             .unwrap();
-        let tree = tree.edited(&add(&real).checked().unwrap(), None).unwrap();
+        let tree = tree.edited(&check_edit(add(&real)).unwrap(), None).unwrap();
         assert_eq!(tree.added, [real.to_string_lossy().into_owned()]);
     }
 
@@ -818,11 +768,10 @@ mod tests {
         fs::create_dir_all(&inside).unwrap();
         fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
         let add = |project: &Path| {
-            TreeEdit::Add {
+            check_edit(TreeEdit::Add {
                 project: project.to_string_lossy().into_owned(),
                 added: true,
-            }
-            .checked()
+            })
         };
         // Root reads any folder; there is nothing to refuse then.
         if fs::read_dir(&shut).is_err() {

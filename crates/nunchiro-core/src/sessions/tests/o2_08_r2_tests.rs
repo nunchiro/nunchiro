@@ -401,13 +401,17 @@ fn r2_mf3_acp_resume_takes_the_seats() {
     core.entries.get_mut(&old).unwrap().meta.state = SessionState::Exited;
     let failed = cat_as(&mut core, &repo, AgentKind::Acp);
     let next = cat_as(&mut core, &repo, AgentKind::Acp);
-    core.acp_loading.insert(next.clone(), vec![old.clone()]);
+    core.close_hold
+        .acp_loading
+        .insert(next.clone(), vec![old.clone()]);
     assert!(
         core.seat_now(&old).live,
         "R2-MF-3: a seat whose run is loading over ACP reads as stopped"
     );
 
-    core.acp_loading.insert(failed.clone(), vec![old.clone()]);
+    core.close_hold
+        .acp_loading
+        .insert(failed.clone(), vec![old.clone()]);
     core.settle_acp_loads(vec![(failed, false)]);
     assert_eq!(
         seats(&ledger),
@@ -535,7 +539,7 @@ fn r3_sf1_writer_gates_treat_acp_loading_prior_as_live() {
         .unwrap();
     core.entries.get_mut(&old).unwrap().meta.state = SessionState::Exited;
     let loading = cat_as(&mut core, &wt1, AgentKind::Acp);
-    core.acp_loading.insert(loading, vec![old]);
+    core.close_hold.acp_loading.insert(loading, vec![old]);
 
     let child = cat_as(&mut core, &wt2, AgentKind::Claude);
     let child_session = core.entries[&child].meta.clone();
@@ -560,13 +564,13 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
     let mut core = Sessions::open(&home).unwrap();
     let lead = cat_as(&mut core, &repo, AgentKind::Claude);
     let snap = core.snapshot_sessions();
-    let put_create = Request::BoardPut {
+    let put_create = Request::Board(BoardReq::BoardPut {
         id: None,
         title: "Card".into(),
         note: String::new(),
         session_id: Some(lead.clone()),
         column: None,
-    };
+    });
     let Ok(Reply::BoardSnapshot { board }) = crate::board::rights::serve(
         &home,
         &snap,
@@ -582,13 +586,13 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
         .and_then(|c| c["id"].as_str())
         .unwrap()
         .to_string();
-    let bad_done = Request::BoardPut {
+    let bad_done = Request::Board(BoardReq::BoardPut {
         id: Some(card_id.clone()),
         title: "Card".into(),
         note: String::new(),
         session_id: Some("nonexistent-session".into()),
         column: Some("done".into()),
-    };
+    });
     let err = match crate::board::rights::close_write(&home, &snap, &lead, &bad_done) {
         Err(e) => e,
         Ok(_) => panic!("R3-NIT-1: close_write accepted nonexistent session_id on BoardPut"),
@@ -599,13 +603,13 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
     );
     // R4-MF-1 (Ticket 621): keeping a card's already-linked pruned/resumed creator session_id
     // must remain allowed on BoardPut edits/moves.
-    let kept_pruned = Request::BoardPut {
+    let kept_pruned = Request::Board(BoardReq::BoardPut {
         id: Some(card_id),
         title: "Card".into(),
         note: "Updated note".into(),
         session_id: Some(lead.clone()),
         column: Some("working".into()),
-    };
+    });
     assert!(
         crate::board::rights::close_write(&home, &[], &lead, &kept_pruned).is_ok(),
         "R4-MF-1: close_write rejected a card keeping its own pruned creator session_id"

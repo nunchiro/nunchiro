@@ -96,7 +96,7 @@ impl Sessions {
             }
             // Queued, never written now: the prompt may still be on screen, where typed text would pick its options.
             let send = self.begin_send("user", &session, note, vec![], true, "queued")?;
-            self.deny_notes.insert(send.id.clone());
+            self.send_meta.deny_notes.insert(send.id.clone());
             return Ok(Reply::Delivery { send });
         }
         self.answer_inner(id, answer, confirmed, None, false, queue::now_ms())
@@ -914,13 +914,13 @@ impl Sessions {
                 // Q9 tt-J4-3: queued before the card goes, so a failed save never drops the card with its answer.
                 let send =
                     self.begin_send("user", &item.session_id, text, vec![], true, "queued")?;
-                self.steers.insert(send.id.clone());
+                self.send_meta.steers.insert(send.id.clone());
                 queued = Some(send.id);
             }
             if let Err(e) = self.queue.remove(id) {
                 // Codex round 2: the card stays, so its answer goes too; a second press would queue a second copy.
                 if let Some(send) = queued {
-                    self.steers.remove(&send);
+                    self.send_meta.steers.remove(&send);
                     self.entry(&item.session_id)?
                         .meta
                         .send_queue

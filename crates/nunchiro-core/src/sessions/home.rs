@@ -6,6 +6,15 @@
 use super::*;
 
 pub use crate::api::DraftHome;
+
+/// Per-session homecoming state for text left in an agent's terminal input box.
+#[derive(Default)]
+pub(super) struct HomeDrafts {
+    pub(super) homing: BTreeMap<String, Homing>,
+    pub(super) drafts_home: BTreeMap<String, DraftHome>,
+    pub(super) home_ask: std::collections::BTreeSet<String>,
+    pub(super) home_quiet: BTreeMap<String, (u64, std::time::Instant)>,
+}
 /// A clear the core wrote and is waiting to see on the screen.
 pub(super) struct Homing {
     /// What the side file holds: earlier words no window took, then `line`.
@@ -68,6 +77,7 @@ impl Sessions {
                 .as_ref()
                 .is_none_or(|p| p.end() != e.observer.output_offset)
             || self
+                .home_drafts
                 .home_quiet
                 .get(id)
                 .is_none_or(|(_, t)| t.elapsed() < SWITCH_SETTLE)
@@ -89,7 +99,7 @@ impl Sessions {
     }
     /// One pass of the homecoming for session `id`: starts it (file, then Ctrl+U), or sees it through.
     pub(super) fn bring_home(&mut self, id: &str) -> Result<(), String> {
-        if let Some(h) = self.homing.get(id) {
+        if let Some(h) = self.home_drafts.homing.get(id) {
             let (stuck, filed, late) = (h.stuck, h.filed, h.at.elapsed() >= CLEAR_SHOWS);
             let (words, line) = (h.words.clone(), h.line.clone());
             let shown = self
@@ -99,13 +109,15 @@ impl Sessions {
             if self.box_empty(id) {
                 // The clear showed (late or not): the words are the composer's now. Not when the side copy went
                 // because the box still showed them: then the owner emptied it himself.
-                self.homing.remove(id);
+                self.home_drafts.homing.remove(id);
                 if filed {
                     let entry = self.entry(id)?;
                     entry.delivery.input = Default::default();
                     entry.delivery.clear_dropped_copy();
                     let at = self.aside_at(id);
-                    self.drafts_home.insert(id.into(), DraftHome { words, at });
+                    self.home_drafts
+                        .drafts_home
+                        .insert(id.into(), DraftHome { words, at });
                 }
                 return Ok(());
             }
@@ -113,19 +125,19 @@ impl Sessions {
                 eprintln!(
                     "session {id}: the box did not read empty after its clear; nothing more is written"
                 );
-                self.homing.get_mut(id).unwrap().stuck = true;
+                self.home_drafts.homing.get_mut(id).unwrap().stuck = true;
             }
             if stuck || late {
                 if shown.as_deref().is_some_and(|s| s.trim() == line) {
                     // The words are still in the box: nothing is written again. The side copy stays a while longer in
                     // case the clear only shows late, then goes (the box has them).
-                    if filed && h_age(&self.homing[id]) >= KEEP_STUCK {
+                    if filed && h_age(&self.home_drafts.homing[id]) >= KEEP_STUCK {
                         self.unfile(id)?;
-                        self.homing.get_mut(id).unwrap().filed = false;
+                        self.home_drafts.homing.get_mut(id).unwrap().filed = false;
                     }
                 } else {
                     // Other words (he typed): this homecoming is over; a new one may start from them.
-                    self.homing.remove(id);
+                    self.home_drafts.homing.remove(id);
                     if filed {
                         self.unfile(id)?;
                     }
@@ -140,7 +152,7 @@ impl Sessions {
         // stay in front of them (one line each).
         let at = queue::now_ms();
         let line = words.clone();
-        let words = match self.drafts_home.get(id) {
+        let words = match self.home_drafts.drafts_home.get(id) {
             Some(before) => format!("{}\n{words}", before.words),
             None => words,
         };
@@ -154,7 +166,7 @@ impl Sessions {
         // Two Ctrl+U per row and one more (`clear_box_first`): the line, then the break before it.
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(3))?;
         self.entry(id)?.delivery.submitted = None;
-        self.homing.insert(
+        self.home_drafts.homing.insert(
             id.into(),
             Homing {
                 words,
@@ -168,7 +180,7 @@ impl Sessions {
     }
     /// The side file goes back to the words no window took yet (or goes, with none).
     fn unfile(&self, id: &str) -> Result<(), String> {
-        match self.drafts_home.get(id) {
+        match self.home_drafts.drafts_home.get(id) {
             Some(before) => store::atomic_write(
                 &aside(&self.home, id),
                 &serde_json::to_vec(before).map_err(|e| e.to_string())?,
@@ -188,10 +200,15 @@ impl Sessions {
     }
     /// The window's composer took session `id`'s words: the side file goes.
     pub(super) fn draft_taken(&mut self, id: &str, at: u64) -> Response {
-        if self.drafts_home.get(id).is_none_or(|d| d.at != at) {
+        if self
+            .home_drafts
+            .drafts_home
+            .get(id)
+            .is_none_or(|d| d.at != at)
+        {
             return Ok(Reply::Ack); // an older hand-over: the words since then stay
         }
-        self.drafts_home.remove(id);
+        self.home_drafts.drafts_home.remove(id);
         match fs::remove_file(aside(&self.home, id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
             _ => {}
@@ -230,16 +247,16 @@ impl Sessions {
     }
     /// Session `id` is closed: its words that never came home go with it.
     pub(super) fn forget_home(&mut self, id: &str) {
-        self.homing.remove(id);
-        self.home_ask.remove(id);
-        self.home_quiet.remove(id);
-        if self.drafts_home.remove(id).is_some() || aside(&self.home, id).exists() {
+        self.home_drafts.homing.remove(id);
+        self.home_drafts.home_ask.remove(id);
+        self.home_drafts.home_quiet.remove(id);
+        if self.home_drafts.drafts_home.remove(id).is_some() || aside(&self.home, id).exists() {
             let _ = fs::remove_file(aside(&self.home, id));
         }
     }
     /// At start: side files of sessions the store no longer has.
     pub(super) fn drop_orphan_asides(&mut self) {
-        let gone: Vec<String> = (self.drafts_home.keys())
+        let gone: Vec<String> = (self.home_drafts.drafts_home.keys())
             .filter(|id| !self.entries.contains_key(*id))
             .cloned()
             .collect();
@@ -252,19 +269,27 @@ impl Sessions {
     pub(super) fn home_pass(&mut self, wants: &[String]) -> Result<bool, String> {
         self.note_quiet();
         let live = &self.entries;
-        self.homing.retain(|id, _| live.contains_key(id));
-        self.home_ask.retain(|id| live.contains_key(id));
-        let mut ids: Vec<String> = self.homing.keys().chain(&self.home_ask).cloned().collect();
+        self.home_drafts
+            .homing
+            .retain(|id, _| live.contains_key(id));
+        self.home_drafts.home_ask.retain(|id| live.contains_key(id));
+        let mut ids: Vec<String> = self
+            .home_drafts
+            .homing
+            .keys()
+            .chain(&self.home_drafts.home_ask)
+            .cloned()
+            .collect();
         ids.extend(wants.iter().cloned());
         ids.sort();
         ids.dedup();
         let mut wrote = false;
         for id in ids {
-            let before = self.homing.contains_key(&id);
+            let before = self.home_drafts.homing.contains_key(&id);
             self.bring_home(&id)?;
-            wrote |= !before && self.homing.contains_key(&id);
-            if !self.homing.contains_key(&id) && !self.owner_text(&id) {
-                self.home_ask.remove(&id);
+            wrote |= !before && self.home_drafts.homing.contains_key(&id);
+            if !self.home_drafts.homing.contains_key(&id) && !self.owner_text(&id) {
+                self.home_drafts.home_ask.remove(&id);
             }
         }
         Ok(wrote)
@@ -325,21 +350,25 @@ impl Sessions {
         delivery.submitted = None;
         delivery.input = Default::default();
         self.finish_send(id, &send, "queued")?;
-        self.later_rows.insert(send, None);
+        self.send_meta.later_rows.insert(send, None);
         Ok(Reply::Ack)
     }
     /// The output offset each session last showed and since when (the homecoming reads a still screen only).
     pub(super) fn note_quiet(&mut self) {
         let now = std::time::Instant::now();
         let live = &self.entries;
-        self.home_quiet.retain(|id, _| live.contains_key(id));
+        self.home_drafts
+            .home_quiet
+            .retain(|id, _| live.contains_key(id));
         for (id, e) in &self.entries {
             let offset = e.observer.output_offset;
-            match self.home_quiet.get_mut(id) {
+            match self.home_drafts.home_quiet.get_mut(id) {
                 Some(q) if q.0 == offset => {}
                 Some(q) => *q = (offset, now),
                 None => {
-                    self.home_quiet.insert(id.clone(), (offset, now));
+                    self.home_drafts
+                        .home_quiet
+                        .insert(id.clone(), (offset, now));
                 }
             }
         }

@@ -393,7 +393,7 @@ mod tests {
             .unwrap(),
             Request::Session(SessionReq::Snapshot),
             Request::FirstRun,
-            Request::WidgetList,
+            Request::Widget(crate::api::WidgetReq::WidgetList),
             Request::AgentModels,
             Request::AgentUpdateState,
             Request::Approval(ApprovalReq::AgentCommandStatus {

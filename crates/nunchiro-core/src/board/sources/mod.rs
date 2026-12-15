@@ -591,14 +591,14 @@ mod tests {
         fs::write(home.join("sources/demo/payload"), vec![b'x'; 1024 * 1024]).unwrap();
         fs::write(home.join("board.toml"),"version=1\n[[columns]]\nid='working'\ntitle='Working'\n[sources]\nversion=1\n[[sources.entries]]\nname='demo'\nkind='command'\nsubject='demo'\n").unwrap();
         let before = crate::approval::read_count();
-        super::super::handle(&home, &[], crate::api::Request::BoardSnapshot).unwrap();
+        super::super::handle(&home, &[], crate::api::BoardReq::BoardSnapshot.into()).unwrap();
         assert_eq!(
             crate::approval::read_count(),
             before,
             "foreground hashed command bytes"
         );
         fs::write(home.join("sources/demo/payload"), "changed").unwrap();
-        super::super::handle(&home, &[], crate::api::Request::BoardSnapshot).unwrap();
+        super::super::handle(&home, &[], crate::api::BoardReq::BoardSnapshot.into()).unwrap();
         assert_eq!(
             crate::approval::read_count(),
             before,
@@ -622,22 +622,22 @@ mod tests {
             project: home.clone(),
         };
         for request in [
-            crate::api::Request::BoardSourceStatus {
+            crate::api::BoardReq::BoardSourceStatus {
                 name: "demo".into(),
             },
-            crate::api::Request::BoardSourceGrant {
+            crate::api::BoardReq::BoardSourceGrant {
                 name: "demo".into(),
                 level: crate::approval::Level::Read,
                 hash: "a".repeat(64),
             },
-            crate::api::Request::BoardSourceMove {
+            crate::api::BoardReq::BoardSourceMove {
                 name: "demo".into(),
                 id: "card".into(),
                 column: "done".into(),
             },
         ] {
             assert_eq!(
-                sessions.handle_agent(&caller, request).unwrap_err(),
+                sessions.handle_agent(&caller, request.into()).unwrap_err(),
                 "operation not granted"
             );
         }

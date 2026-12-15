@@ -544,7 +544,8 @@ fn session_start_token_origin_recorded_refused_at_cap_and_in_use_checks_token_an
     );
     assert!(
         f.core
-            .token_conversations
+            .token_origins
+            .conversations
             .contains(&crate::store::TokenConversation {
                 kind: AgentKind::Claude,
                 conversation: old_id.clone(),
@@ -579,7 +580,7 @@ fn session_start_token_origin_recorded_refused_at_cap_and_in_use_checks_token_an
     let closing_conv = f.core.entries[&id3].meta.agent_session_id.clone().unwrap();
     f.core.close(&id3, true, true).unwrap(); // Running -> Closed
     f.core.close(&id3, true, true).unwrap(); // Closed -> self.closing (Undo window)
-    assert!(f.core.closing.is_some());
+    assert!(f.core.close_hold.closing.is_some());
     let err = f
         .core
         .handle(Request::Session(crate::api::SessionReq::Hook {
@@ -596,10 +597,11 @@ fn session_start_token_origin_recorded_refused_at_cap_and_in_use_checks_token_an
 
     // (b) Fail-closed when token_conversations is at TOKEN_CONVERSATIONS cap.
     let mut idx = 0usize;
-    while f.core.token_conversations.len() < crate::store::TOKEN_CONVERSATIONS {
+    while f.core.token_origins.conversations.len() < crate::store::TOKEN_CONVERSATIONS {
         idx += 1;
         f.core
-            .token_conversations
+            .token_origins
+            .conversations
             .push(crate::store::TokenConversation {
                 kind: AgentKind::Claude,
                 conversation: format!("00000000-0000-4000-8000-{idx:012}"),

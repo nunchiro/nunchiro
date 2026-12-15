@@ -174,7 +174,7 @@ impl Core {
         approval::grant(&self.home, name, level, &v.hash).unwrap();
     }
     fn page(&self, name: &str) -> Result<web::Page, String> {
-        self.owner(Request::WidgetPage { name: name.into() })
+        self.owner(Request::Widget(WidgetReq::WidgetPage { name: name.into() }))
             .map(|r| match r {
                 Reply::WidgetPage { page } => page,
                 _ => panic!("not a page"),
@@ -206,7 +206,7 @@ impl Core {
         hash: &str,
         frame: Option<String>,
     ) -> Response {
-        self.owner(Request::WidgetAct {
+        self.owner(Request::Widget(WidgetReq::WidgetAct {
             name: name.into(),
             session: Some(session.into()),
             row: None,
@@ -215,7 +215,7 @@ impl Core {
             target: Some(target),
             hash: Some(hash.into()),
             frame,
-        })
+        }))
     }
 }
 impl Drop for Core {
@@ -420,7 +420,7 @@ fn widgets_web_target_rules() {
     assert_eq!(send.sender, "widget:w");
     // Mixed or empty forms are refused before anything else.
     let e = core
-        .owner(Request::WidgetAct {
+        .owner(Request::Widget(WidgetReq::WidgetAct {
             name: "w".into(),
             session: Some(a.id.clone()),
             row: Some(0),
@@ -429,12 +429,12 @@ fn widgets_web_target_rules() {
             target: Some(to("dup")),
             hash: None,
             frame: None,
-        })
+        }))
         .unwrap_err();
     assert!(e.contains("row and ran_at_ms"), "{e}");
     // The web form without the hash its confirm was drawn for is refused too.
     let e = core
-        .owner(Request::WidgetAct {
+        .owner(Request::Widget(WidgetReq::WidgetAct {
             name: "w".into(),
             session: Some(a.id.clone()),
             row: None,
@@ -443,7 +443,7 @@ fn widgets_web_target_rules() {
             target: Some(to("dup")),
             hash: None,
             frame: None,
-        })
+        }))
         .unwrap_err();
     assert!(e.contains("text, target and hash"), "{e}");
 }
@@ -461,7 +461,8 @@ fn widgets_web_setting_off_refuses_page_and_act() {
         web::OFF
     );
     // Listed, with the setting reported so the window marks it off; script widgets' setting is separate.
-    let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
+    let Reply::Widgets { list } = core.owner(Request::Widget(WidgetReq::WidgetList)).unwrap()
+    else {
         panic!()
     };
     assert!(!list.web_enabled && !list.enabled);
@@ -587,17 +588,22 @@ fn widgets_web_requests_owner_only() {
     core.grant("w", Level::Act);
     let token = fs::read_to_string(core.project.join(".token-received")).unwrap();
     assert!(!token.is_empty());
-    let act = || Request::WidgetAct {
-        name: "w".into(),
-        session: Some(target.id.clone()),
-        row: None,
-        ran_at_ms: None,
-        text: Some("hello".into()),
-        target: Some(to("target")),
-        hash: Some("h".into()),
-        frame: None,
+    let act = || {
+        Request::Widget(WidgetReq::WidgetAct {
+            name: "w".into(),
+            session: Some(target.id.clone()),
+            row: None,
+            ran_at_ms: None,
+            text: Some("hello".into()),
+            target: Some(to("target")),
+            hash: Some("h".into()),
+            frame: None,
+        })
     };
-    for request in [Request::WidgetPage { name: "w".into() }, act()] {
+    for request in [
+        Request::Widget(WidgetReq::WidgetPage { name: "w".into() }),
+        act(),
+    ] {
         assert_eq!(
             raw(&core.home, &token, request.clone()).unwrap_err(),
             "operation not granted"
@@ -617,7 +623,7 @@ fn widgets_web_requests_owner_only() {
 #[test]
 fn widgets_web_request_shapes() {
     // The web form on the wire is exactly {op, name, session, text, target, hash}; the row form keeps its keys.
-    let v = serde_json::to_value(Request::WidgetAct {
+    let v = serde_json::to_value(Request::Widget(WidgetReq::WidgetAct {
         name: "w".into(),
         session: Some("s".into()),
         row: None,
@@ -626,7 +632,7 @@ fn widgets_web_request_shapes() {
         target: Some(to("x")),
         hash: Some("h".into()),
         frame: None,
-    })
+    }))
     .unwrap();
     assert_eq!(
         v,
@@ -638,13 +644,13 @@ fn widgets_web_request_shapes() {
     .unwrap();
     assert!(matches!(
         start,
-        Request::WidgetAct {
+        Request::Widget(WidgetReq::WidgetAct {
             target: Some(web::Target {
                 start: Some(AgentKind::Claude),
                 session: None
             }),
             ..
-        }
+        })
     ));
     // An unknown target field is a parse error, not ignored.
     assert!(serde_json::from_value::<Request>(
@@ -652,7 +658,7 @@ fn widgets_web_request_shapes() {
     )
     .is_err());
     assert_eq!(
-        serde_json::to_value(Request::WidgetPage { name: "w".into() }).unwrap(),
+        serde_json::to_value(Request::Widget(WidgetReq::WidgetPage { name: "w".into() })).unwrap(),
         serde_json::json!({"op":"widget_page","name":"w"})
     );
     assert!(widgets::WINDOW_REQUESTS.contains(&"widget_page"));
@@ -886,7 +892,7 @@ fn v1b_34_r2_act_from_a_frame_framed_without_act_is_refused() {
     assert!(core.bytes("received").is_empty());
     // A frame never rides on the script widget's row form.
     let e = core
-        .owner(Request::WidgetAct {
+        .owner(Request::Widget(WidgetReq::WidgetAct {
             name: "w".into(),
             session: Some(target.id.clone()),
             row: Some(0),
@@ -895,7 +901,7 @@ fn v1b_34_r2_act_from_a_frame_framed_without_act_is_refused() {
             target: None,
             hash: None,
             frame: Some(web::frame_id("w", &hash, true)),
-        })
+        }))
         .unwrap_err();
     assert!(e.contains("row and ran_at_ms"), "{e}");
     // The act frame of the current hash sends.
@@ -919,10 +925,10 @@ impl Core {
     }
     /// `data` from a frame framed at `hash`.
     fn data_for(&self, name: &str, hash: &str) -> Response {
-        self.owner(Request::WidgetPageData {
+        self.owner(Request::Widget(WidgetReq::WidgetPageData {
             name: name.into(),
             hash: hash.into(),
-        })
+        }))
     }
     fn put(&self, id: &str, data: serde_json::Value) -> nunchiro_core::pages::PageMeta {
         let list = nunchiro_core::pages::PageTemplate::List;
@@ -989,10 +995,10 @@ fn data_method_is_read_only() {
     }
     assert_eq!(tree(&dir), before, "reading the page wrote nothing");
     assert_eq!(
-        serde_json::to_value(Request::WidgetPageData {
+        serde_json::to_value(Request::Widget(WidgetReq::WidgetPageData {
             name: "w".into(),
             hash: "h".into()
-        })
+        }))
         .unwrap(),
         serde_json::json!({"op":"widget_page_data","name":"w","hash":"h"})
     );
@@ -1227,10 +1233,10 @@ fn data_is_owner_only() {
         serde_json::json!({"items": [{"key": "a", "title": "one"}]}),
     );
     let hash = core.page("w").unwrap().hash;
-    let request = Request::WidgetPageData {
+    let request = Request::Widget(WidgetReq::WidgetPageData {
         name: "w".into(),
         hash,
-    };
+    });
     // A session's own token (an agent caller).
     let agent = fs::read_to_string(core.project.join(".token-received")).unwrap();
     assert!(!agent.is_empty());

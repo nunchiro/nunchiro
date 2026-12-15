@@ -1,18 +1,18 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
-790 crates/nunchiro-core/src/http/mod.rs::serve
+789 crates/nunchiro-core/src/http/mod.rs::serve
 794 crates/nunchiro-core/src/server.rs::connection
 800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
-424 crates/nunchiro-core/src/sessions.rs::Sessions::handle
-583 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
-350 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
+392 crates/nunchiro-core/src/sessions.rs::Sessions::handle
+579 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
+340 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 344 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 266 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
 251 crates/nunchiro-core/src/http/answer.rs::answer
-224 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
+219 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 257 crates/nunchiro-core/src/team.rs::open_seat
 248 crates/nunchiro-core/src/server/listen.rs::serve_locked
 248 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
@@ -21,7 +21,7 @@
 196 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
 213 crates/nunchiro/src/agent.rs::verb
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert
-209 crates/nunchiro-core/src/board/mod.rs::run
+205 crates/nunchiro-core/src/board/mod.rs::run
 207 crates/nunchiro/src/extensions.rs::run
 204 crates/nunchiro-core/src/server/worktree_op.rs::worktree
 201 crates/nunchiro-core/src/team/turnover.rs::turn_over
@@ -61,7 +61,6 @@
 115 crates/nunchiro-core/src/approval/manifest.rs::inline_script
 115 crates/nunchiro-core/src/ledger/package.rs::apply
 114 crates/nunchiro-core/src/judge.rs::one
-103 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::handle_agent
 110 crates/nunchiro-core/src/send_command.rs::call_in
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
 107 crates/nunchiro-core/src/machines/channel.rs::stream

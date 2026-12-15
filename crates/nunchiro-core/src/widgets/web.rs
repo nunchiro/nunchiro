@@ -5,7 +5,6 @@
 //! `web_widgets` setting is off (ticket 23 turns it on) or the folder is not approved as it is now.
 use super::Context;
 use crate::{
-    api::AgentKind,
     approval::{self, Level},
     pages::PageData,
 };
@@ -60,17 +59,7 @@ pub struct Page {
     pub context: Context,
 }
 
-/// Where a web widget's act goes: a running session labelled `session` in the placement's project, or a new
-/// `start` agent there. Exactly one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct Target {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start: Option<AgentKind>,
-}
+pub use nunchiro_wire::widget::Target;
 
 /// v1b-34: the window's frame id for a page (app `widget_page.rs`, web `frameId`): `w-<name>-<16 hex of the hash>`,
 /// plus `-act` when the page was framed with act (served only while act is granted, under the act policy).

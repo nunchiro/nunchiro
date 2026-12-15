@@ -1,13 +1,14 @@
 //! Flat-wire `Serialize` and `Deserialize` codec for `api::Request`.
 //!
-//! Dispatches the 6 migrated domain sub-enums directly to their field decoders (single
+//! Dispatches the 10 migrated domain sub-enums directly to their field decoders (single
 //! `read_unique_map` pass, bounded `Box<Request>` nesting depth) and delegates the remaining
 //! legacy variants directly to `#[serde(remote = "Self")]` on `Request` with zero duplicate
 //! DTOs and zero conversion shims (ADR 0004 §1).
 use super::{
-    APPROVAL_ALL_OPS, ApprovalReq, CHAT_ALL_OPS, ChatReq, MACHINE_ALL_OPS, MachineReq,
-    PERMISSION_ALL_OPS, PermissionReq, Request, SESSION_ALL_OPS, SessionReq, TOKEN_ALL_OPS,
-    TokenReq,
+    APPROVAL_ALL_OPS, ApprovalReq, BOARD_ALL_OPS, BoardReq, CHAT_ALL_OPS, ChatReq, MACHINE_ALL_OPS,
+    MachineReq, PERMISSION_ALL_OPS, PermissionReq, Request, SCHEDULE_ALL_OPS, SESSION_ALL_OPS,
+    ScheduleReq, SessionReq, TOKEN_ALL_OPS, TREE_ALL_OPS, TokenReq, TreeReq, WIDGET_ALL_OPS,
+    WidgetReq,
 };
 use nunchiro_wire::flat::read_unique_map;
 use serde::de::{self, MapAccess, Visitor};
@@ -299,29 +300,11 @@ pub(crate) const LEGACY_ALL_OPS: &[&str] = &[
     "first_run",
     "problem_fix",
     "worktree",
-    "board_snapshot",
-    "board_seen",
-    "board_put",
-    "board_delete",
-    "board_move",
-    "board_resolve",
-    "board_columns_put",
-    "board_settings_put",
-    "board_task_put",
-    "board_undo",
-    "board_done",
-    "board_add",
-    "board_self",
-    "tree_get",
-    "tree_edit",
     "stop",
     "exit",
     "exit_if_idle",
     "exit_blockers",
     "window_auth",
-    "board_source_status",
-    "board_source_grant",
-    "board_source_move",
     "files_list",
     "file_read",
     "file_write",
@@ -348,11 +331,6 @@ pub(crate) const LEGACY_ALL_OPS: &[&str] = &[
     "quit_settings",
     "git_providers",
     "layout",
-    "widget_list",
-    "widget_run",
-    "widget_act",
-    "widget_page",
-    "widget_page_data",
     "plugin",
     "trigger",
     "project_create",
@@ -365,14 +343,7 @@ pub(crate) const LEGACY_ALL_OPS: &[&str] = &[
     "project_icon_get",
     "project_folders",
     "project_locate",
-    "schedule_list",
-    "schedule_add",
-    "schedule_remove",
-    "schedule_run_now",
-    "schedule_pause",
-    "schedule_precheck",
     "routine",
-    "schedule_propose",
     "trigger_propose",
     "skill_propose",
     "skill_undo",
@@ -387,7 +358,6 @@ pub(crate) const LEGACY_ALL_OPS: &[&str] = &[
     "bot_template_install",
     "bot_export",
     "bot_memory",
-    "schedule_change",
     "team_open",
     "task",
     "role",
@@ -437,6 +407,30 @@ impl From<ChatReq> for Request {
     }
 }
 
+impl From<BoardReq> for Request {
+    fn from(req: BoardReq) -> Self {
+        Self::Board(req)
+    }
+}
+
+impl From<TreeReq> for Request {
+    fn from(req: TreeReq) -> Self {
+        Self::Tree(req)
+    }
+}
+
+impl From<ScheduleReq> for Request {
+    fn from(req: ScheduleReq) -> Self {
+        Self::Schedule(req)
+    }
+}
+
+impl From<WidgetReq> for Request {
+    fn from(req: WidgetReq) -> Self {
+        Self::Widget(req)
+    }
+}
+
 impl Serialize for Request {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -446,6 +440,10 @@ impl Serialize for Request {
             Self::Approval(req) => req.serialize(serializer),
             Self::Session(req) => req.serialize(serializer),
             Self::Chat(req) => req.serialize(serializer),
+            Self::Board(req) => req.serialize(serializer),
+            Self::Tree(req) => req.serialize(serializer),
+            Self::Schedule(req) => req.serialize(serializer),
+            Self::Widget(req) => req.serialize(serializer),
             other => Request::serialize(other, serializer),
         }
     }
@@ -513,6 +511,14 @@ fn decode_request_fields<E: de::Error>(
         SessionReq::from_fields_at_depth(op_str, &mut fields, depth).map(Request::Session)
     } else if CHAT_ALL_OPS.contains(&op_str) {
         ChatReq::from_fields(op_str, &mut fields).map(Request::Chat)
+    } else if BOARD_ALL_OPS.contains(&op_str) {
+        BoardReq::from_fields(op_str, &mut fields).map(Request::Board)
+    } else if TREE_ALL_OPS.contains(&op_str) {
+        TreeReq::from_fields(op_str, &mut fields).map(Request::Tree)
+    } else if SCHEDULE_ALL_OPS.contains(&op_str) {
+        ScheduleReq::from_fields(op_str, &mut fields).map(Request::Schedule)
+    } else if WIDGET_ALL_OPS.contains(&op_str) {
+        WidgetReq::from_fields(op_str, &mut fields).map(Request::Widget)
     } else if LEGACY_ALL_OPS.contains(&op_str) {
         fields.insert("op".into(), Value::String(op));
         Request::deserialize(Value::Object(fields)).map_err(de::Error::custom)

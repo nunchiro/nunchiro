@@ -391,7 +391,7 @@ fn the_new_requests_are_the_owners_only() {
         let refused = f.core.handle_agent(&peer, request.clone());
         assert!(refused.is_err(), "{request:?}: {refused:?}");
     }
-    assert!(f.core.now_rows.is_empty() && f.core.later_rows.is_empty());
+    assert!(f.core.send_meta.now_rows.is_empty() && f.core.send_meta.later_rows.is_empty());
 }
 
 #[test]
@@ -701,13 +701,16 @@ fn settled_waiting_card_is_not_in_flight() {
 fn deliver_idle_fast_path_returns_false_cleanly() {
     let mut f = seat("gap-idle-deliver", AgentKind::Claude, &claude_box(""));
     f.core.tick().unwrap();
-    f.core.deny_notes.insert("stale-send".into());
+    f.core.send_meta.deny_notes.insert("stale-send".into());
     assert!(
         !f.core.has_delivery_work(),
         "idle seat should have no delivery work"
     );
     assert_eq!(f.core.deliver(), Ok(false));
-    assert!(f.core.deny_notes.is_empty(), "stale send set pruned");
+    assert!(
+        f.core.send_meta.deny_notes.is_empty(),
+        "stale send set pruned"
+    );
     assert!(f.core.next_deadline().is_none(), "no timers on idle seat");
 }
 
@@ -880,7 +883,10 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
         DIRECT_QUIET,
     );
     let retry_wait = Duration::from_secs(12);
-    f.core.retry_at.insert(queued.id.clone(), base + retry_wait);
+    f.core
+        .send_meta
+        .retry_at
+        .insert(queued.id.clone(), base + retry_wait);
     in_band(
         "retry_at",
         f.core.next_deadline().expect("retry_at deadline"),
@@ -919,8 +925,8 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
     let mut f = seat("dl-homing", AgentKind::Claude, &claude_box("my draft"));
     f.core.tick().unwrap();
     let off = f.core.entries[&f.id].observer.output_offset;
-    f.core.home_ask.insert(f.id.clone());
-    f.core.home_quiet.insert(
+    f.core.home_drafts.home_ask.insert(f.id.clone());
+    f.core.home_drafts.home_quiet.insert(
         f.id.clone(),
         (
             off,
@@ -928,7 +934,10 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
         ),
     );
     f.core.deliver().unwrap();
-    assert!(f.core.homing.contains_key(&f.id), "homing started");
+    assert!(
+        f.core.home_drafts.homing.contains_key(&f.id),
+        "homing started"
+    );
     in_band(
         "homing",
         f.core.next_deadline().expect("homing deadline"),

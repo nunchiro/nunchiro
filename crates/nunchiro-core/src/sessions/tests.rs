@@ -1553,9 +1553,11 @@ fn stop_drops_act_hashes_of_canceled_sends() {
         .join(format!("hashes-{}", std::process::id()));
     fs::create_dir_all(&home).unwrap();
     let mut core = Sessions::open(&fs::canonicalize(&home).unwrap()).unwrap();
-    core.widget_hashes.insert("gone".into(), "hash".into());
+    core.send_meta
+        .widget_hashes
+        .insert("gone".into(), "hash".into());
     core.stop().unwrap();
-    assert!(core.widget_hashes.is_empty());
+    assert!(core.send_meta.widget_hashes.is_empty());
     let _ = fs::remove_dir_all(home);
 }
 // Ticket 1122 B: after the owner's Stop no start goes through (its holder would outlive the core).
@@ -2844,7 +2846,7 @@ fn a_codex_async_answer_goes_into_the_turn_that_waits_for_it() {
             .all(|e| e.delivery.pending_enter.is_none())
     );
     f.core.tick().unwrap();
-    assert!(f.core.steers.is_empty(), "forgotten with its row");
+    assert!(f.core.send_meta.steers.is_empty(), "forgotten with its row");
 }
 fn skip_hold_now() -> Option<SkipHold> {
     Some(SkipHold {
@@ -6895,8 +6897,8 @@ fn t1094_a_retried_message_does_not_hold_a_new_one() {
     f.core.prompt_as_user(&id, "old".into()).unwrap();
     let old = rows(&f).into_iter().find(|s| s.content == "old").unwrap();
     assert_eq!(old.status, "queued");
-    f.core.drops.insert(old.id.clone(), 2);
-    f.core.retry_at.insert(
+    f.core.send_meta.drops.insert(old.id.clone(), 2);
+    f.core.send_meta.retry_at.insert(
         old.id.clone(),
         std::time::Instant::now() + std::time::Duration::from_secs(60),
     );
@@ -6919,6 +6921,7 @@ fn t1094_a_retried_message_does_not_hold_a_new_one() {
         "the old message waits out its retry time"
     );
     f.core
+        .send_meta
         .retry_at
         .insert(old.id.clone(), std::time::Instant::now());
     w14_tick_until(&mut f, 20, "the old message never went", |f| {
@@ -8076,10 +8079,10 @@ fn idle_board_builds_rows_once() {
     for id in [&target, &other] {
         let id = id.clone();
         assert!(
-            core.handle(Request::BoardSeen {
+            core.handle(Request::Board(BoardReq::BoardSeen {
                 id,
                 completion_seq: 0
-            })
+            }))
             .is_ok()
         );
     }
@@ -8088,7 +8091,7 @@ fn idle_board_builds_rows_once() {
     let mut built = snapshots(&core);
     assert!(built >= 2, "the board did not read the rows");
     for _ in 0..5 {
-        core.board_observed = None; // past the idle clock: the board reads, from the cache
+        core.board.observed = None; // past the idle clock: the board reads, from the cache
         core.observe_board();
     }
     assert_eq!(
@@ -8104,7 +8107,7 @@ fn idle_board_builds_rows_once() {
     ];
     for (n, change) in moves.into_iter().enumerate() {
         change(&mut core.entry(&target).unwrap().meta, &other);
-        core.board_observed = None;
+        core.board.observed = None;
         core.observe_board();
         assert_eq!(snapshots(&core), built + 2, "move {n} was not seen");
         built += 2;
@@ -8209,13 +8212,15 @@ fn deny_note_dropped_when_send_left_queue() {
         quiet: now,
         before: String::new(),
     });
-    core.deny_notes.extend([held.id.clone(), "gone".into()]);
+    core.send_meta
+        .deny_notes
+        .extend([held.id.clone(), "gone".into()]);
     core.flush_delivery().unwrap();
-    assert_eq!(core.deny_notes, [held.id.clone()].into());
+    assert_eq!(core.send_meta.deny_notes, [held.id.clone()].into());
     core.entry(&target).unwrap().switch = None;
     send::mark_send(&mut core, &target, &held.id, "canceled").unwrap();
     core.flush_delivery().unwrap();
-    assert!(core.deny_notes.is_empty());
+    assert!(core.send_meta.deny_notes.is_empty());
     finish(core, home);
 }
 // V2.5-85: across ticks a session's sends go out one per tick in queue order; a row whose sender may not send is
@@ -8302,7 +8307,9 @@ fn exit_cancel_rows_match_mark_send() {
     let (mut core, home, target, _, sends) = exited_with_queue("match300", 4);
     core.entry(&target).unwrap().meta.send_queue[1].status = "attempting".into();
     for send in &sends {
-        core.widget_hashes.insert(send.id.clone(), "hash".into());
+        core.send_meta
+            .widget_hashes
+            .insert(send.id.clone(), "hash".into());
     }
     core.flush_delivery().unwrap();
     let mut want: Vec<_> = [0, 2, 3]
@@ -8318,7 +8325,7 @@ fn exit_cancel_rows_match_mark_send() {
         [(sends[1].id.clone(), "attempting".into())]
     );
     assert_eq!(
-        core.widget_hashes.keys().collect::<Vec<_>>(),
+        core.send_meta.widget_hashes.keys().collect::<Vec<_>>(),
         [&sends[1].id]
     );
     send::mark_send(&mut core, &target, &sends[1].id, "canceled").unwrap();
@@ -8330,7 +8337,7 @@ fn exit_cancel_rows_match_mark_send() {
         as_json(&core.entries[&target].meta.send_log),
         as_json(&want)
     );
-    assert!(core.widget_hashes.is_empty());
+    assert!(core.send_meta.widget_hashes.is_empty());
     finish(core, home);
 }
 // Ticket 300 twin, threat: a send retired under the wrong session. `mark_send` finds the row in the named
@@ -8341,7 +8348,9 @@ fn retire_step_never_crosses_sessions() {
     let send = queued(&mut core, "user", &target);
     let kept = queued(&mut core, "user", &other);
     for id in [&send.id, &kept.id] {
-        core.widget_hashes.insert(id.clone(), "hash".into());
+        core.send_meta
+            .widget_hashes
+            .insert(id.clone(), "hash".into());
     }
     assert_eq!(
         send::mark_send(&mut core, &other, &send.id, "canceled"),
@@ -8355,7 +8364,10 @@ fn retire_step_never_crosses_sessions() {
         [(kept.id.clone(), "queued".into())]
     );
     assert!(core.entries[&other].meta.send_log.is_empty());
-    assert_eq!(core.widget_hashes.keys().collect::<Vec<_>>(), [&kept.id]);
+    assert_eq!(
+        core.send_meta.widget_hashes.keys().collect::<Vec<_>>(),
+        [&kept.id]
+    );
     finish(core, home);
 }
 // Ticket 300 twin, threat: an exit drops another session's queued answer. The other session's queue, log and
@@ -8364,7 +8376,8 @@ fn retire_step_never_crosses_sessions() {
 fn exit_retire_keeps_other_sessions_queue() {
     let (mut core, home, target, other, _) = exited_with_queue("keep300", 3);
     let theirs = queue_many(&mut core, &other, ["user", "user"], 3);
-    core.widget_hashes
+    core.send_meta
+        .widget_hashes
         .insert(theirs[1].id.clone(), "hash".into());
     core.entries
         .get_mut(&other)
@@ -8376,7 +8389,7 @@ fn exit_retire_keeps_other_sessions_queue() {
     assert_eq!(queue_of(&core, &other), before);
     assert!(core.entries[&other].meta.send_log.is_empty());
     assert_eq!(
-        core.widget_hashes.keys().collect::<Vec<_>>(),
+        core.send_meta.widget_hashes.keys().collect::<Vec<_>>(),
         [&theirs[1].id]
     );
     assert_eq!(core.entries[&target].meta.send_log.len(), 3);
@@ -8589,12 +8602,13 @@ fn exit_lock_step1_behaviour_unchanged() {
 fn exit_cancels_all_pending_sends_with_one_save() {
     use std::sync::atomic::Ordering::SeqCst;
     let (mut core, home, target, _, sends) = exited_with_queue("exit300", 50);
-    core.widget_hashes
+    core.send_meta
+        .widget_hashes
         .insert(sends[7].id.clone(), "hash".into());
     let before = core.saves.load(SeqCst);
     core.flush_delivery().unwrap();
     assert_eq!(core.saves.load(SeqCst) - before, 1);
-    assert!(core.widget_hashes.is_empty());
+    assert!(core.send_meta.widget_hashes.is_empty());
     let want: Vec<_> = sends.iter().map(|s| (s.id.clone(), "canceled")).collect();
     let saved = crate::store::load_live(&home).unwrap().0;
     for meta in [
@@ -9376,7 +9390,7 @@ fn finish_close_failure_saves_once_and_keeps_row() {
             core.entries.contains_key(&id),
             "a failed close keeps the row"
         );
-        assert!(core.closing.is_none());
+        assert!(core.close_hold.closing.is_none());
     }
     end_writes(registry, home);
 }
@@ -9480,14 +9494,14 @@ fn sleep_then_wall_setback_does_not_lengthen_window() {
             id: id.clone(),
         }))
         .unwrap();
-        let until = core.closing.as_ref().unwrap().until;
+        let until = core.close_hold.closing.as_ref().unwrap().until;
         assert_eq!(clock_ms(&o, t + 100, t + 100), t + 100);
         let after_sleep = clock_ms(&o, t + 200, t + 200 + CLOSE_UNDO_MS);
         let after_setback = clock_ms(&o, t + 300, t + 300);
         assert!(after_setback >= until, "{after_setback} < {until}");
         assert!(after_setback >= after_sleep);
         core.finish_close(after_setback);
-        assert!(core.closing.is_none(), "the window stays ended");
+        assert!(core.close_hold.closing.is_none(), "the window stays ended");
         assert!(undo(&mut core, &id).is_err());
     }
     end_writes(registry, home);
@@ -9527,11 +9541,14 @@ fn undo_window_ignores_wall_clock_going_back() {
         .unwrap();
         // The deadline is read back: Close takes its own clock reading, which a loaded host can move past any
         // earlier one.
-        let until = core.closing.as_ref().unwrap().until;
+        let until = core.close_hold.closing.as_ref().unwrap().until;
         core.finish_close(until - 1);
-        assert!(core.closing.is_some(), "kept one ms before the deadline");
+        assert!(
+            core.close_hold.closing.is_some(),
+            "kept one ms before the deadline"
+        );
         core.finish_close(until);
-        assert!(core.closing.is_none(), "ended at the deadline");
+        assert!(core.close_hold.closing.is_none(), "ended at the deadline");
     }
     end_writes(registry, home);
     // A wall-clock change cannot be simulated in-process: the proof is that none of the three window sites reads it.
@@ -9568,17 +9585,20 @@ fn undo_expires_across_simulated_sleep() {
             id: id.clone(),
         }))
         .unwrap();
-        let until = core.closing.as_ref().unwrap().until;
+        let until = core.close_hold.closing.as_ref().unwrap().until;
         // The wall clock set back changes nothing.
         core.finish_close(clock_ms(&offset, t + 100, 0));
         assert!(
-            core.closing.is_some(),
+            core.close_hold.closing.is_some(),
             "kept when only the wall clock is behind"
         );
         // The monotonic clock stood still through a sleep; the wall clock moved past the deadline.
         let after_sleep = clock_ms(&offset, t + 100, until);
         core.finish_close(after_sleep);
-        assert!(core.closing.is_none(), "the sleep ended the window");
+        assert!(
+            core.close_hold.closing.is_none(),
+            "the sleep ended the window"
+        );
         assert!(undo(&mut core, &id).is_err() && !core.entries.contains_key(&id));
     }
     end_writes(registry, home);
@@ -9643,7 +9663,7 @@ fn account_remove_refusal_names_closing_row() {
     assert!(error.contains("(closing, Undo window)"), "{error}");
     {
         let mut core = registry.lock().unwrap();
-        let entry = core.closing.take().unwrap().entry;
+        let entry = core.close_hold.closing.take().unwrap().entry;
         core.entries.insert(id.clone(), entry);
         core.entries.get_mut(&id).unwrap().meta.state = SessionState::Exited;
     }
@@ -9670,12 +9690,17 @@ fn close_hides_row_keeps_data_for_10s() {
             .contains(&id)
         );
         assert!(!listed(&mut core, Request::Session(crate::api::SessionReq::List)).contains(&id)); // what Search's Sessions scope reads
-        assert!(core.closing.as_ref().is_some_and(|c| c.entry.meta.id == id));
+        assert!(
+            core.close_hold
+                .closing
+                .as_ref()
+                .is_some_and(|c| c.entry.meta.id == id)
+        );
         core.finish_close(closed + CLOSE_UNDO_MS - 1_000);
         assert!(crate::scrollback::load(&home, &id).unwrap().is_some());
-        assert!(core.closing.is_some());
+        assert!(core.close_hold.closing.is_some());
         core.finish_close(closed + CLOSE_UNDO_MS);
-        assert!(core.closing.is_none());
+        assert!(core.close_hold.closing.is_none());
         assert!(!core.entries.contains_key(&id));
         assert!(
             !listed(
@@ -9703,20 +9728,20 @@ fn undo_restores_exactly() {
         label: "kept label".into(),
     }))
     .unwrap();
-    core.handle(Request::BoardPut {
+    core.handle(Request::Board(BoardReq::BoardPut {
         id: None,
         title: "linked".into(),
         note: String::new(),
         session_id: Some(id.clone()),
         column: None,
-    })
+    }))
     .unwrap();
     // The session's own card, dragged to another column: a drag holds while the session is unchanged.
-    core.handle(Request::BoardMove {
+    core.handle(Request::Board(BoardReq::BoardMove {
         source: crate::board::Source::Session,
         id: id.clone(),
         column: "done".into(),
-    })
+    }))
     .unwrap();
     let board = || fs::read(home.join("board.json")).unwrap();
     let (board_before, rows_before) = (board(), fs::read(home.join("sessions.json")).unwrap());
@@ -9752,7 +9777,7 @@ fn undo_restores_exactly() {
     assert_eq!(crate::scrollback::load(&home, &id).unwrap(), scrollback);
     assert_eq!(board(), board_before);
     assert_eq!(fs::read(home.join("sessions.json")).unwrap(), rows_before);
-    assert!(core.closing.is_none());
+    assert!(core.close_hold.closing.is_none());
     // Undo again, or after the window: refused in plain words, nothing changes.
     assert_eq!(
         undo(&mut core, &id).unwrap_err(),
@@ -9871,7 +9896,8 @@ fn closed_rows_stay_bounded_after_200_closes() {
         project: other.to_str().unwrap().into(),
         pinned: true,
     };
-    core.handle(Request::TreeEdit { edit: pin }).unwrap();
+    core.handle(Request::Tree(TreeReq::TreeEdit { edit: pin }))
+        .unwrap();
     for id in [&parent, &chain, &lone] {
         core.handle(Request::Session(crate::api::SessionReq::Close {
             id: id.clone(),
@@ -10141,7 +10167,7 @@ fn a_token_session_closed_through_undo_resumes_with_its_token_limits() {
         id: id.clone(),
     }))
     .unwrap();
-    assert!(core.closing.is_some());
+    assert!(core.close_hold.closing.is_some());
     let stored = store::load_live(&home).unwrap().0;
     let row = stored
         .iter()
@@ -10230,7 +10256,7 @@ fn drop_closed_bounds_token_rows_and_keeps_their_origins() {
         0,
         "every token row was older than the newest 50"
     );
-    assert_eq!(core.token_conversations.len(), 60);
+    assert_eq!(core.token_origins.conversations.len(), 60);
     core.handle(Request::Stop).unwrap();
     drop(core);
     let mut core = Sessions::open(&home).unwrap();
@@ -10249,7 +10275,8 @@ fn drop_closed_bounds_token_rows_and_keeps_their_origins() {
         conversation: store::new_id().unwrap(),
         origin: "token-filler".into(),
     };
-    core.token_conversations
+    core.token_origins
+        .conversations
         .resize(store::TOKEN_CONVERSATIONS - 10, filler);
     let kept = token_rows(&mut core, 20);
     for _ in 0..60 {
@@ -10262,7 +10289,7 @@ fn drop_closed_bounds_token_rows_and_keeps_their_origins() {
         .filter(|e| e.meta.state == SessionState::Closed && e.meta.token_origin.is_none())
         .count();
     assert_eq!(others, CLOSED_KEEP);
-    assert!(core.token_conversations.len() <= store::TOKEN_CONVERSATIONS);
+    assert!(core.token_origins.conversations.len() <= store::TOKEN_CONVERSATIONS);
     core.handle(Request::Stop).unwrap();
     drop(core);
     let _ = fs::remove_dir_all(home);
@@ -10410,7 +10437,7 @@ fn working_session_close_not_undoable() {
         id: id.clone(),
     }))
     .unwrap();
-    assert!(core.closing.is_none());
+    assert!(core.close_hold.closing.is_none());
     assert_eq!(core.entries[&id].meta.state, SessionState::Closed);
     assert!(!core.scrollback_pending());
     assert_eq!(crate::scrollback::load(&home, &id).unwrap(), None);
@@ -10443,7 +10470,7 @@ fn undo_op_refused_to_session_callers() {
         ),
         Err("operation not granted".into())
     );
-    assert!(core.closing.is_some());
+    assert!(core.close_hold.closing.is_some());
     drop(core);
     end_writes(registry, home);
 }
@@ -10514,7 +10541,7 @@ fn failed_finish_keeps_the_row() {
     core.close(&id, false, false).unwrap();
     assert!(!core.entries.contains_key(&id));
     core.finish_close(u64::MAX);
-    assert!(core.closing.is_none());
+    assert!(core.close_hold.closing.is_none());
     assert!(
         listed(
             &mut core,
@@ -10613,7 +10640,7 @@ fn stop_inside_window_finishes_close() {
     }))
     .unwrap();
     core.handle(Request::Stop).unwrap();
-    assert!(core.closing.is_none());
+    assert!(core.close_hold.closing.is_none());
     assert_eq!(crate::scrollback::load(&home, &id).unwrap(), None);
     drop(core);
     Sessions::drain_scrollback(&registry);
@@ -11960,7 +11987,10 @@ fn a_task_card_needs_the_person_only_while_its_merge_card_waits() {
     let task = ledger
         .seat_on(&task.id, &worker.id, "Builder", None, 2, &|_| true)
         .unwrap();
-    let column = |core: &mut Sessions| match core.handle(Request::BoardSnapshot).unwrap() {
+    let column = |core: &mut Sessions| match core
+        .handle(Request::Board(BoardReq::BoardSnapshot))
+        .unwrap()
+    {
         Reply::BoardSnapshot { board } => board
             .cards
             .iter()
@@ -11969,7 +11999,7 @@ fn a_task_card_needs_the_person_only_while_its_merge_card_waits() {
             .unwrap(),
         _ => unreachable!(),
     };
-    core.handle(Request::BoardAdd {
+    core.handle(Request::Board(BoardReq::BoardAdd {
         title: "Task C".into(),
         group: None,
         reference: None,
@@ -11978,9 +12008,12 @@ fn a_task_card_needs_the_person_only_while_its_merge_card_waits() {
             session_id: worker.id.clone(),
             role: "builder".into(),
         }]),
-    })
+    }))
     .unwrap();
-    let id = match core.handle(Request::BoardSnapshot).unwrap() {
+    let id = match core
+        .handle(Request::Board(BoardReq::BoardSnapshot))
+        .unwrap()
+    {
         Reply::BoardSnapshot { board } => {
             board.cards.iter().find(|c| c["title"] == "Task C").unwrap()["id"]
                 .as_str()
@@ -11989,11 +12022,11 @@ fn a_task_card_needs_the_person_only_while_its_merge_card_waits() {
         }
         _ => unreachable!(),
     };
-    core.handle(Request::BoardMove {
+    core.handle(Request::Board(BoardReq::BoardMove {
         source: crate::board::Source::Manual,
         id,
         column: "needs-decision".into(),
-    })
+    }))
     .unwrap();
     assert_eq!(
         column(&mut core),
@@ -12666,7 +12699,7 @@ fn a_dropped_automatic_line_left_in_an_idle_box_is_cleared_and_sent_again() {
         "one repaste, then its Enter"
     );
     assert_eq!(send_row(&f, &row.id).status, "delivered");
-    assert!(!f.core.clean_wait.contains_key(&row.id));
+    assert!(!f.core.send_meta.clean_wait.contains_key(&row.id));
 }
 /// A key the owner types after the drop makes the box his: nothing in it is cleared and the line keeps waiting.
 #[test]
@@ -13074,7 +13107,7 @@ fn t1121_a_repaste_never_glues() {
         .into_iter()
         .find(|s| s.content == "hi there")
         .unwrap();
-    f.core.drops.insert(row.id.clone(), 1);
+    f.core.send_meta.drops.insert(row.id.clone(), 1);
     f.core.entries.get_mut(&id).unwrap().delivery.left_typed = true;
     hook(&mut f, "Stop");
     for _ in 0..5 {
@@ -13107,7 +13140,7 @@ fn t1121_repastes_are_bounded() {
         .into_iter()
         .find(|s| s.content == "hi there")
         .unwrap();
-    f.core.drops.insert(row.id.clone(), REPASTES + 1);
+    f.core.send_meta.drops.insert(row.id.clone(), REPASTES + 1);
     hook(&mut f, "Stop");
     for _ in 0..5 {
         f.core.tick().unwrap();
@@ -13155,7 +13188,7 @@ fn a_dropped_row_is_never_pasted_again_behind_other_words() {
             .into_iter()
             .find(|s| s.content == "reply ok #9")
             .unwrap();
-        f.core.drops.insert(row.id.clone(), 1);
+        f.core.send_meta.drops.insert(row.id.clone(), 1);
         f.core.entries.get_mut(&id).unwrap().delivery.left_typed = true;
         hook(&mut f, "Stop");
         for _ in 0..5 {
@@ -13215,7 +13248,7 @@ fn t1121_the_repaste_bound_is_exact() {
             .into_iter()
             .find(|s| s.content == "hi there")
             .unwrap();
-        f.core.drops.insert(row.id.clone(), n);
+        f.core.send_meta.drops.insert(row.id.clone(), n);
         hook(&mut f, "Stop");
         for _ in 0..5 {
             f.core.tick().unwrap();
@@ -13255,12 +13288,13 @@ fn t1121_a_later_row_waits_for_a_read_box() {
     let copies = |f: &Flood| got(f).windows(9).filter(|w| w == b"new words").count();
     assert_eq!(copies(&f), 0, "pasted into an unread box");
     assert!(
-        f.core.clean_wait.contains_key(&row.id),
+        f.core.send_meta.clean_wait.contains_key(&row.id),
         "the guard holds it"
     );
     // The wait ran out: stopped, still queued, never pasted, even into a box read later.
     let long_ago = std::time::Instant::now() - CLEAN_WAIT - std::time::Duration::from_secs(1);
     f.core
+        .send_meta
         .clean_wait
         .insert(row.id.clone(), (long_ago, std::time::Instant::now()));
     f.core.tick().unwrap();
@@ -13308,11 +13342,12 @@ fn t1121_a_stopped_automatic_line_fails() {
         .core
         .begin_send(&id, &id, "room notice".into(), vec![], true, "queued")
         .unwrap();
-    f.core.retried.insert(row.id.clone());
+    f.core.send_meta.retried.insert(row.id.clone());
     f.core.tick().unwrap();
     assert_eq!(send_row(&f, &row.id).status, "queued");
     let long_ago = std::time::Instant::now() - CLEAN_WAIT - std::time::Duration::from_secs(1);
     f.core
+        .send_meta
         .clean_wait
         .insert(row.id.clone(), (long_ago, std::time::Instant::now()));
     f.core.tick().unwrap();
@@ -13430,7 +13465,7 @@ fn end_seat_keeps_the_row_of_a_seat_whose_run_just_ended() {
     core.end_seat(&id).unwrap();
     core.finish_close(u64::MAX);
     assert!(core.entries.contains_key(&id), "its row stays in History");
-    assert!(core.closing.is_none());
+    assert!(core.close_hold.closing.is_none());
     // A running seat is closed, and its row stays as well.
     core.entries.get_mut(&id).unwrap().meta.state = SessionState::Running;
     core.end_seat(&id).unwrap();
@@ -13471,7 +13506,8 @@ fn the_closed_row_bound_spares_held_and_loading_rows() {
     close(&mut core, &held);
     close(&mut core, &loading);
     core.hold_row(&held, true);
-    core.acp_loading
+    core.close_hold
+        .acp_loading
         .insert("a-resumed-run".into(), vec![loading.clone()]);
     for n in 0..60 {
         let id = start(&mut core, &format!("s{n}"));
@@ -13490,7 +13526,7 @@ fn the_closed_row_bound_spares_held_and_loading_rows() {
     };
     assert_eq!(closed(&core), CLOSED_KEEP + 2, "and neither is counted");
     core.hold_row(&held, false);
-    core.acp_loading.clear();
+    core.close_hold.acp_loading.clear();
     let id = start(&mut core, "last");
     close(&mut core, &id);
     assert!(!core.entries.contains_key(&held) && !core.entries.contains_key(&loading));
@@ -13816,10 +13852,10 @@ fn a_session_cannot_set_a_schedule_precheck() {
         project: f.home.clone(),
     };
     for command in ["true", ""] {
-        let ask = Request::SchedulePrecheck {
+        let ask = Request::Schedule(ScheduleReq::SchedulePrecheck {
             id: "x".into(),
             command: command.into(),
-        };
+        });
         assert_eq!(
             f.core.check_agent(&caller, &ask).unwrap_err(),
             "operation not granted"

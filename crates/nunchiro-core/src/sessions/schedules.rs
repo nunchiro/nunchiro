@@ -33,6 +33,46 @@ pub(crate) fn shown_as_stored(task: &str) -> Result<(), String> {
 }
 /// Trigger proposals a place's lead keeps waiting at once, so they never fill the owner's cards.
 const TRIGGER_PROPOSALS: usize = 3;
+
+/// Owner-path dispatch for `ScheduleReq` variants (extracted from `Sessions::handle`).
+pub(super) fn handle_schedule(sessions: &mut Sessions, schedule: ScheduleReq) -> Response {
+    match schedule {
+        ScheduleReq::ScheduleList => sessions
+            .schedules
+            .shown()
+            .map(|schedules| Reply::Schedules { schedules }),
+        ScheduleReq::ScheduleAdd {
+            run,
+            at,
+            daily,
+            replace,
+            days,
+        } => {
+            let now = crate::queue::now_ms();
+            let known = sessions.known_projects();
+            sessions.schedules.add_on(
+                run,
+                crate::schedule::When { at, daily, days },
+                replace.as_deref(),
+                &known,
+                now,
+                &crate::usage::local_offset,
+            )?;
+            sessions.schedules_changed();
+            sessions
+                .schedules
+                .shown()
+                .map(|schedules| Reply::Schedules { schedules })
+        }
+        ScheduleReq::ScheduleRemove { id } => sessions.schedule_remove(&id),
+        ScheduleReq::SchedulePause { id, paused } => sessions.schedule_pause(&id, paused),
+        ScheduleReq::SchedulePrecheck { id, command } => sessions.schedule_precheck(&id, &command),
+        ScheduleReq::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
+        ScheduleReq::SchedulePropose { .. } | ScheduleReq::ScheduleChange { .. } => {
+            schedule_from_a_lead()
+        }
+    }
+}
 impl Sessions {
     /// Ticket 993: whose schedules a session reads. Only the live seat of a place's lead reads any: `Some(place)`
     /// for a project's lead, `None` (every place) for the Home lead. A token, a session on another machine and every

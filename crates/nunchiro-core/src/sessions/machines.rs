@@ -280,7 +280,8 @@ impl Sessions {
                 return true;
             }
             let meta = self.entries.get(cur).map(|e| &e.meta).or_else(|| {
-                self.closing
+                self.close_hold
+                    .closing
                     .as_ref()
                     .filter(|c| c.entry.meta.id == cur)
                     .map(|c| &c.entry.meta)

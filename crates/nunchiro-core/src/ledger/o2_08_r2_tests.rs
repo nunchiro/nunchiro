@@ -103,13 +103,13 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
     let crate::api::Reply::BoardSnapshot { board } = crate::board::handle_as(
         &home,
         &snap,
-        crate::api::Request::BoardPut {
+        crate::api::Request::Board(crate::api::BoardReq::BoardPut {
             id: None,
             title: "Guarded".into(),
             note: String::new(),
             session_id: Some(builder.clone()),
             column: Some("todo".into()),
-        },
+        }),
         "owner",
     )
     .unwrap() else {
@@ -154,10 +154,10 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
         &registry,
         &home,
         &as_caller(&outsider, &elsewhere),
-        &crate::api::Request::BoardDone {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardDone {
             id: card.clone(),
             receipt: Some(receipt()),
-        },
+        }),
     )
     .unwrap();
     assert!(
@@ -170,10 +170,10 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
         &registry,
         &home,
         &as_caller(&builder, &proj),
-        &crate::api::Request::BoardDone {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardDone {
             id: card.clone(),
             receipt: None,
-        },
+        }),
     )
     .unwrap();
     assert!(
@@ -190,13 +190,13 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
             Ok(true)
         })
         .unwrap();
-    let put = crate::api::Request::BoardPut {
+    let put = crate::api::Request::Board(crate::api::BoardReq::BoardPut {
         id: Some(card.clone()),
         title: "Guarded".into(),
         note: String::new(),
         session_id: None,
         column: Some("done".into()),
-    };
+    });
     assert!(super::close::is_board_close(&put));
     let err = super::close::guard_board_close(&registry, &home, &as_caller(&coord, &proj), &put)
         .unwrap_err();
@@ -238,10 +238,10 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
         &registry,
         &home,
         &as_caller(&builder, &proj),
-        &crate::api::Request::BoardDone {
+        &crate::api::Request::Board(crate::api::BoardReq::BoardDone {
             id: card.clone(),
             receipt: Some(receipt()),
-        },
+        }),
     )
     .unwrap();
     assert!(!is_open(&ledger, &task.id));
@@ -793,13 +793,13 @@ fn r2_nit1_a_refused_board_put_closes_nothing() {
     let crate::api::Reply::BoardSnapshot { board } = crate::board::handle_as(
         &home,
         &snap,
-        crate::api::Request::BoardPut {
+        crate::api::Request::Board(crate::api::BoardReq::BoardPut {
             id: None,
             title: "Text".into(),
             note: String::new(),
             session_id: Some(builder.clone()),
             column: Some("todo".into()),
-        },
+        }),
         "owner",
     )
     .unwrap() else {
@@ -836,13 +836,13 @@ fn r2_nit1_a_refused_board_put_closes_nothing() {
         project: proj.clone(),
     };
     for title in ["", "Te\u{202E}xt"] {
-        let put = crate::api::Request::BoardPut {
+        let put = crate::api::Request::Board(crate::api::BoardReq::BoardPut {
             id: Some(card.clone()),
             title: title.into(),
             note: String::new(),
             session_id: None,
             column: Some("done".into()),
-        };
+        });
         let got = super::close::guard_board_close(&registry, &home, &caller, &put);
         assert!(got.is_err(), "R2-NIT-1: {title:?} was not refused: {got:?}");
         assert!(

@@ -13,75 +13,102 @@ pub(crate) fn serialize_unit_op<S: Serializer>(
     map.end()
 }
 
-struct UniqueJsonValue(Value);
+/// Maximum nesting depth allowed when decoding JSON values via [`read_unique_map`],
+/// matching `serde_json`'s streaming recursion limit so `from_value` is equally bounded.
+pub const MAX_JSON_DEPTH: usize = 128;
 
-impl<'de> serde::Deserialize<'de> for UniqueJsonValue {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct UniqueVisitor;
+struct UniqueJsonSeed {
+    depth: usize,
+}
+
+impl<'de> de::DeserializeSeed<'de> for UniqueJsonSeed {
+    type Value = Value;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(de::Error::custom("recursion limit exceeded"));
+        }
+
+        struct UniqueVisitor {
+            depth: usize,
+        }
 
         impl<'de> de::Visitor<'de> for UniqueVisitor {
-            type Value = UniqueJsonValue;
+            type Value = Value;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str("a JSON value without duplicate object keys")
             }
 
             fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::Bool(v)))
+                Ok(Value::Bool(v))
             }
 
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::Number(v.into())))
+                Ok(Value::Number(v.into()))
             }
 
             fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::Number(v.into())))
+                Ok(Value::Number(v.into()))
             }
 
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
                 serde_json::Number::from_f64(v)
-                    .map(|n| UniqueJsonValue(Value::Number(n)))
+                    .map(Value::Number)
                     .ok_or_else(|| de::Error::custom("non-finite float"))
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::String(v.to_string())))
+                Ok(Value::String(v.to_string()))
             }
 
             fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::String(v)))
+                Ok(Value::String(v))
             }
 
             fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::Null))
+                Ok(Value::Null)
             }
 
             fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(UniqueJsonValue(Value::Null))
+                Ok(Value::Null)
             }
 
             fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                if self.depth >= MAX_JSON_DEPTH {
+                    return Err(de::Error::custom("recursion limit exceeded"));
+                }
                 let mut out = Vec::new();
-                while let Some(UniqueJsonValue(el)) = seq.next_element()? {
+                while let Some(el) = seq.next_element_seed(UniqueJsonSeed {
+                    depth: self.depth + 1,
+                })? {
                     out.push(el);
                 }
-                Ok(UniqueJsonValue(Value::Array(out)))
+                Ok(Value::Array(out))
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                if self.depth >= MAX_JSON_DEPTH {
+                    return Err(de::Error::custom("recursion limit exceeded"));
+                }
                 let mut obj = JsonMap::new();
                 while let Some(k) = map.next_key::<String>()? {
                     if obj.contains_key(&k) {
                         return Err(de::Error::custom(format!("duplicate field `{k}`")));
                     }
-                    let UniqueJsonValue(v) = map.next_value()?;
+                    let v = map.next_value_seed(UniqueJsonSeed {
+                        depth: self.depth + 1,
+                    })?;
                     obj.insert(k, v);
                 }
-                Ok(UniqueJsonValue(Value::Object(obj)))
+                Ok(Value::Object(obj))
             }
         }
 
-        deserializer.deserialize_any(UniqueVisitor)
+        deserializer.deserialize_any(UniqueVisitor { depth: self.depth })
     }
 }
 
@@ -101,7 +128,7 @@ pub fn read_unique_map<'de, A: MapAccess<'de>>(
             if fields.contains_key(&key) {
                 return Err(de::Error::custom(format!("duplicate field `{key}`")));
             }
-            let UniqueJsonValue(val) = map.next_value()?;
+            let val = map.next_value_seed(UniqueJsonSeed { depth: 1 })?;
             fields.insert(key, val);
         }
     }

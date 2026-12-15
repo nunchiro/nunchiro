@@ -1043,6 +1043,17 @@ pub(super) fn handle_chat_knock(sessions: &mut Sessions, chat: ChatReq) -> Respo
             Err("diff requests run outside the registry lock".into())
         }
         ChatReq::ImagePut { .. } => Err("image uploads run outside the registry lock".into()),
-        _ => unreachable!("earlier ChatReq arms handled in Sessions::handle"),
+        ChatReq::ChatPage { .. }
+        | ChatReq::HandoffPreview { .. }
+        | ChatReq::HandoffSend { .. }
+        | ChatReq::Subagents { .. }
+        | ChatReq::SessionContext { .. }
+        | ChatReq::SteerNow { .. }
+        | ChatReq::CancelSend { .. }
+        | ChatReq::SendText { .. }
+        | ChatReq::SendKeys { .. } => Err(format!(
+            "unexpected chat request `{}` in knock handler",
+            chat.op_name()
+        )),
     }
 }

@@ -53,14 +53,6 @@ pub const SESSION_ALL_OPS: &[&str] = &[
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SessionReq {
-    AgentSend {
-        id: String,
-        text: String,
-    },
-    AgentPrompt {
-        id: String,
-        text: String,
-    },
     /// The window's composer, before it sends a message: only the words the owner typed in it (no pasted text, handoff
     /// context or image path). The folders they name become the Assistant's for this run (`folder_grant`; window only);
     /// the window holds its message until they are in.
@@ -72,6 +64,14 @@ pub enum SessionReq {
     FolderRemove {
         id: String,
         folder: PathBuf,
+    },
+    AgentSend {
+        id: String,
+        text: String,
+    },
+    AgentPrompt {
+        id: String,
+        text: String,
     },
     AgentKeys {
         id: String,
@@ -404,10 +404,10 @@ impl SessionReq {
     /// Exhaustive flat-wire `op` tag for this request variant.
     pub const fn op_name(&self) -> &'static str {
         match self {
-            Self::AgentSend { .. } => "agent_send",
-            Self::AgentPrompt { .. } => "agent_prompt",
             Self::FolderOffer { .. } => "folder_offer",
             Self::FolderRemove { .. } => "folder_remove",
+            Self::AgentSend { .. } => "agent_send",
+            Self::AgentPrompt { .. } => "agent_prompt",
             Self::AgentKeys { .. } => "agent_keys",
             Self::AgentRead { .. } => "agent_read",
             Self::AgentGet { .. } => "agent_get",
@@ -439,10 +439,10 @@ impl SessionReq {
     /// Exhaustive canonical PascalCase variant name.
     pub const fn variant_name(&self) -> &'static str {
         match self {
-            Self::AgentSend { .. } => "AgentSend",
-            Self::AgentPrompt { .. } => "AgentPrompt",
             Self::FolderOffer { .. } => "FolderOffer",
             Self::FolderRemove { .. } => "FolderRemove",
+            Self::AgentSend { .. } => "AgentSend",
+            Self::AgentPrompt { .. } => "AgentPrompt",
             Self::AgentKeys { .. } => "AgentKeys",
             Self::AgentRead { .. } => "AgentRead",
             Self::AgentGet { .. } => "AgentGet",
@@ -511,7 +511,9 @@ impl nunchiro_vocab::ClassifiedRequest for SessionReq {
 fn de_session_lifecycle<E: de::Error>(
     op: &str,
     fields: &mut JsonMap<String, Value>,
+    depth: usize,
 ) -> Result<Option<SessionReq>, E> {
+    use super::legacy_codec::take_request;
     Ok(Some(match op {
         "start" => SessionReq::Start {
             session: take_typed(fields, "session")?,
@@ -520,10 +522,10 @@ fn de_session_lifecycle<E: de::Error>(
             receipt: take_opt(fields, "receipt")?,
         },
         "start_anyway" => SessionReq::StartAnyway {
-            start: take_typed(fields, "start")?,
+            start: take_request(fields, "start", depth + 1)?,
         },
         "start_or_wait" => SessionReq::StartOrWait {
-            start: take_typed(fields, "start")?,
+            start: take_request(fields, "start", depth + 1)?,
         },
         "memory_wait_list" => SessionReq::MemoryWaitList,
         "memory_wait_go" => SessionReq::MemoryWaitGo {
@@ -632,6 +634,27 @@ fn de_session_agent<E: de::Error>(
     }
 }
 
+impl SessionReq {
+    /// Decode a `SessionReq` directly from an already-validated `(op, fields)` map.
+    pub fn from_fields<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+    ) -> Result<Self, E> {
+        Self::from_fields_at_depth(op, fields, 0)
+    }
+
+    pub(super) fn from_fields_at_depth<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+        depth: usize,
+    ) -> Result<Self, E> {
+        if let Some(req) = de_session_lifecycle(op, fields, depth)? {
+            return Ok(req);
+        }
+        de_session_agent(op, fields)
+    }
+}
+
 impl<'de> Deserialize<'de> for SessionReq {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct SessionReqVisitor;
@@ -645,10 +668,7 @@ impl<'de> Deserialize<'de> for SessionReq {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (op, mut fields) = read_unique_map(map, "op")?;
-                if let Some(req) = de_session_lifecycle(&op, &mut fields)? {
-                    return Ok(req);
-                }
-                de_session_agent(&op, &mut fields)
+                SessionReq::from_fields_at_depth(&op, &mut fields, 0)
             }
         }
 

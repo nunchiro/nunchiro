@@ -4,12 +4,8 @@ use crate::api::{ApprovalReq, ChatReq, MachineReq, SessionReq};
 
 type Reg = Mutex<Sessions>;
 
-fn answer_machine(
-    registry: &Reg,
-    home: &Path,
-    req: MachineReq,
-) -> std::ops::ControlFlow<Response, Request> {
-    std::ops::ControlFlow::Break(match req {
+fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
+    match req {
         MachineReq::ForgetMachine { alias } => crate::sessions::forget_machine(registry, &alias),
         MachineReq::MachineDetails { alias } => crate::machines::discovery::reply(registry, alias),
         MachineReq::MachineAliases => crate::machines::aliases::reply(registry, home),
@@ -23,8 +19,18 @@ fn answer_machine(
         MachineReq::MachineStatus { label, retry } => {
             crate::machines::status(registry, home, label, retry)
         }
-        other => return std::ops::ControlFlow::Continue(Request::Machine(other)),
-    })
+        other => {
+            let sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?;
+            let (mut sessions, request) =
+                match Sessions::run_off_lock_io(sessions, home, Request::Machine(other)) {
+                    Ok(reply) => return reply,
+                    Err(pair) => pair,
+                };
+            sessions.handle_heard(request)
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,13 +178,7 @@ pub(super) fn answer(
             Request::Chat(ChatReq::SessionContext { id, refresh }) => {
                 crate::session_context::reply(home, registry, &id, refresh)
             }
-            Request::Machine(req) => match answer_machine(registry, home, req) {
-                std::ops::ControlFlow::Break(reply) => reply,
-                std::ops::ControlFlow::Continue(request) => registry
-                    .lock()
-                    .map_err(|_| "session registry unavailable")?
-                    .handle_heard(request),
-            },
+            Request::Machine(req) => answer_machine(registry, home, req),
             Request::AccountUsage { limits, refresh } => crate::usage::reply(home, limits, refresh),
             Request::UsageDetail {
                 days,

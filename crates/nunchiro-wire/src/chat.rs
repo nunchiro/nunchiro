@@ -512,6 +512,19 @@ fn de_chat_delivery<E: de::Error>(
     }
 }
 
+impl ChatReq {
+    /// Decode a `ChatReq` directly from an already-validated `(op, fields)` map.
+    pub fn from_fields<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+    ) -> Result<Self, E> {
+        if let Some(req) = de_chat_reads(op, fields)? {
+            return Ok(req);
+        }
+        de_chat_delivery(op, fields)
+    }
+}
+
 impl<'de> Deserialize<'de> for ChatReq {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct ChatReqVisitor;
@@ -525,10 +538,7 @@ impl<'de> Deserialize<'de> for ChatReq {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (op, mut fields) = read_unique_map(map, "op")?;
-                if let Some(req) = de_chat_reads(&op, &mut fields)? {
-                    return Ok(req);
-                }
-                de_chat_delivery(&op, &mut fields)
+                ChatReq::from_fields(&op, &mut fields)
             }
         }
 

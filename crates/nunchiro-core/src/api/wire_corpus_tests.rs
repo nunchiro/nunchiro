@@ -921,3 +921,208 @@ fn migrated_sub_enums_match_access_table_with_zero_drift_and_reserved_phone_scop
     let back: Envelope = serde_json::from_value(val).unwrap();
     assert_eq!(variant_name(&back.request), "SetMode");
 }
+
+#[test]
+fn minimal_payload_deserialization_covers_machine_and_session_optional_default_patch_fields() {
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"add_machine","alias":"m1","host":"m1.local"}"#)
+            .unwrap(),
+        Request::Machine(MachineReq::AddMachine {
+            user: None,
+            port: None,
+            replace: false,
+            ..
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"machine_set","alias":"m1"}"#).unwrap(),
+        Request::Machine(MachineReq::MachineSet {
+            access: None,
+            projects: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(
+            r#"{"op":"machine_settings","inner":{"op":"agent_permission_get"}}"#
+        )
+        .unwrap(),
+        Request::Machine(MachineReq::MachineSettings { ref machine, .. }) if machine.is_empty()
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"admit","start":{"op":"list"}}"#).unwrap(),
+        Request::Machine(MachineReq::Admit { cap: None, .. })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"machine_details"}"#).unwrap(),
+        Request::Machine(MachineReq::MachineDetails { alias: None })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"machine_probe","host":"m1.local"}"#).unwrap(),
+        Request::Machine(MachineReq::MachineProbe {
+            user: None,
+            port: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"machine_status"}"#).unwrap(),
+        Request::Machine(MachineReq::MachineStatus {
+            label: None,
+            retry: false
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"place_explain","project":"/tmp/p"}"#).unwrap(),
+        Request::Machine(MachineReq::PlaceExplain {
+            machine: None,
+            ref needs,
+            mode: None,
+            kind: None,
+            continues: None,
+            class: None,
+            ..
+        }) if needs.is_empty()
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"place_start","start":{"op":"list"}}"#).unwrap(),
+        Request::Machine(MachineReq::PlaceStart {
+            machine: None,
+            ref needs,
+            ..
+        }) if needs.is_empty()
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(
+            r#"{"op":"folder_probe","repos":["github.com/org/repo"]}"#
+        )
+        .unwrap(),
+        Request::Machine(MachineReq::FolderProbe { ref hints, .. }) if hints.is_empty()
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"agent_failover","id":"s1"}"#).unwrap(),
+        Request::Session(SessionReq::AgentFailover {
+            account: None,
+            model: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"events"}"#).unwrap(),
+        Request::Session(SessionReq::Events {
+            project: None,
+            since: None
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(
+            r#"{"op":"start","session":{"kind":"codex","project":"/tmp/p","label":"w"}}"#
+        )
+        .unwrap(),
+        Request::Session(SessionReq::Start {
+            folder: None,
+            ref env,
+            receipt: None,
+            ..
+        }) if env.is_empty()
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"read","id":"s1"}"#).unwrap(),
+        Request::Session(SessionReq::Read { after: 0, .. })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"switch_model","id":"s1"}"#).unwrap(),
+        Request::Session(SessionReq::SwitchModel {
+            model: None,
+            effort: None,
+            fast: None,
+            ultracode: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        serde_json::from_str::<Request>(r#"{"op":"agent_list"}"#).unwrap(),
+        Request::Session(SessionReq::AgentList { mine: false })
+    ));
+}
+
+#[test]
+fn deep_nested_envelopes_fail_cleanly_within_2mib_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let wrap_remote = |depth: usize| -> Value {
+                let mut cur = json!({"op": "list"});
+                for _ in 0..depth {
+                    cur = json!({"op": "remote", "machine": "m1", "request": cur});
+                }
+                cur
+            };
+            let wrap_start_anyway = |depth: usize| -> Value {
+                let mut cur = json!({"op": "list"});
+                for _ in 0..depth {
+                    cur = json!({"op": "start_anyway", "start": cur});
+                }
+                cur
+            };
+
+            // Exact nesting limit succeeds via both streaming from_str and from_value.
+            let at_limit = wrap_remote(MAX_REQUEST_NESTING);
+            assert!(serde_json::from_value::<Request>(at_limit.clone()).is_ok());
+            assert!(serde_json::from_str::<Request>(&at_limit.to_string()).is_ok());
+
+            // One level past MAX_REQUEST_NESTING fails cleanly.
+            let over_one = wrap_remote(MAX_REQUEST_NESTING + 1);
+            let err_val = serde_json::from_value::<Request>(over_one.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(err_val.contains("nesting"), "unexpected error: {err_val}");
+            let err_str = serde_json::from_str::<Request>(&over_one.to_string())
+                .unwrap_err()
+                .to_string();
+            assert!(err_str.contains("nesting"), "unexpected error: {err_str}");
+
+            // ~120 nested envelopes must fail cleanly without exhausting the 2 MiB stack.
+            for deep in [wrap_remote(120), wrap_start_anyway(120)] {
+                let raw = deep.to_string();
+                assert!(serde_json::from_str::<Request>(&raw).is_err());
+                assert!(serde_json::from_value::<Request>(deep).is_err());
+            }
+
+            // Over-depth JSON payload (140 levels) inside from_value fails at MAX_JSON_DEPTH.
+            let mut nested = json!(0);
+            for _ in 0..140 {
+                let mut map = serde_json::Map::new();
+                map.insert("k".into(), nested);
+                nested = Value::Object(map);
+            }
+            let hook = json!({"op": "hook", "id": "s1", "event": "Stop", "payload": nested});
+            let err = serde_json::from_value::<Request>(hook)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("recursion limit exceeded"),
+                "expected recursion limit error, got: {err}"
+            );
+        })
+        .expect("spawn 2 MiB test thread");
+    handle
+        .join()
+        .expect("2 MiB thread completed without stack overflow");
+}
+
+#[test]
+fn core_sub_enum_schema_order_matches_all_ops() {
+    let check_ops = |schema: schemars::Schema, expected: &[&str]| {
+        let val = serde_json::to_value(schema).unwrap();
+        let ops: Vec<&str> = val["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["properties"]["op"]["const"].as_str().unwrap())
+            .collect();
+        assert_eq!(ops, expected);
+    };
+    check_ops(schemars::schema_for!(MachineReq), MACHINE_ALL_OPS);
+    check_ops(schemars::schema_for!(SessionReq), SESSION_ALL_OPS);
+}

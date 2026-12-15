@@ -11,7 +11,7 @@
 344 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 266 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
-257 crates/nunchiro-core/src/http/answer.rs::answer
+251 crates/nunchiro-core/src/http/answer.rs::answer
 257 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 257 crates/nunchiro-core/src/team.rs::open_seat
 248 crates/nunchiro-core/src/server/listen.rs::serve_locked

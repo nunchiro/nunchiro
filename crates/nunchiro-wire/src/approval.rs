@@ -10,7 +10,7 @@ use nunchiro_vocab::{
 };
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map as JsonMap, Value};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -251,6 +251,67 @@ impl ApprovalReq {
             Self::OutboxStage { .. } | Self::OutboxSpend { .. } => SEAT_LOCAL_LOCKED_HOMELOCK,
         }
     }
+    /// Decode an `ApprovalReq` directly from an already-validated `(op, fields)` map.
+    pub fn from_fields<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+    ) -> Result<Self, E> {
+        match op {
+            "queue_connect" => Ok(ApprovalReq::QueueConnect),
+            "answer" => Ok(ApprovalReq::Answer {
+                item: take_typed(fields, "item")?,
+                answer: take_typed(fields, "answer")?,
+                confirmed: take_default(fields, "confirmed")?,
+            }),
+            "window_answer" => Ok(ApprovalReq::WindowAnswer {
+                item: take_typed(fields, "item")?,
+                answer: take_typed(fields, "answer")?,
+                confirmed: take_default(fields, "confirmed")?,
+            }),
+            "approval_status" => Ok(ApprovalReq::ApprovalStatus {
+                name: take_typed(fields, "name")?,
+            }),
+            "approval_grant" => Ok(ApprovalReq::ApprovalGrant {
+                name: take_typed(fields, "name")?,
+                level: take_typed(fields, "level")?,
+                hash: take_typed(fields, "hash")?,
+            }),
+            "setup_status" => Ok(ApprovalReq::SetupStatus {
+                path: take_typed(fields, "path")?,
+            }),
+            "setup_grant" => Ok(ApprovalReq::SetupGrant {
+                path: take_typed(fields, "path")?,
+                hash: take_typed(fields, "hash")?,
+            }),
+            "agent_command_status" => Ok(ApprovalReq::AgentCommandStatus {
+                agent: take_typed(fields, "agent")?,
+            }),
+            "agent_command_check" => Ok(ApprovalReq::AgentCommandCheck {
+                agent: take_typed(fields, "agent")?,
+                path: take_typed(fields, "path")?,
+                args: take_default(fields, "args")?,
+                env: take_default(fields, "env")?,
+            }),
+            "agent_command_grant" => Ok(ApprovalReq::AgentCommandGrant {
+                agent: take_typed(fields, "agent")?,
+                hash: take_typed(fields, "hash")?,
+            }),
+            "agent_command_reset" => Ok(ApprovalReq::AgentCommandReset {
+                agent: take_typed(fields, "agent")?,
+                draft_only: take_default(fields, "draft_only")?,
+            }),
+            "outbox_stage" => Ok(ApprovalReq::OutboxStage {
+                tool: take_typed(fields, "tool")?,
+                args: take_typed(fields, "args")?,
+                source: take_opt(fields, "source")?,
+            }),
+            "outbox_spend" => Ok(ApprovalReq::OutboxSpend {
+                tool: take_typed(fields, "tool")?,
+                args_hash: take_typed(fields, "args_hash")?,
+            }),
+            other => Err(de::Error::unknown_variant(other, APPROVAL_ALL_OPS)),
+        }
+    }
 }
 
 impl nunchiro_vocab::ClassifiedRequest for ApprovalReq {
@@ -272,61 +333,7 @@ impl<'de> Deserialize<'de> for ApprovalReq {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (op, mut fields) = read_unique_map(map, "op")?;
-                match op.as_str() {
-                    "queue_connect" => Ok(ApprovalReq::QueueConnect),
-                    "answer" => Ok(ApprovalReq::Answer {
-                        item: take_typed(&mut fields, "item")?,
-                        answer: take_typed(&mut fields, "answer")?,
-                        confirmed: take_default(&mut fields, "confirmed")?,
-                    }),
-                    "window_answer" => Ok(ApprovalReq::WindowAnswer {
-                        item: take_typed(&mut fields, "item")?,
-                        answer: take_typed(&mut fields, "answer")?,
-                        confirmed: take_default(&mut fields, "confirmed")?,
-                    }),
-                    "approval_status" => Ok(ApprovalReq::ApprovalStatus {
-                        name: take_typed(&mut fields, "name")?,
-                    }),
-                    "approval_grant" => Ok(ApprovalReq::ApprovalGrant {
-                        name: take_typed(&mut fields, "name")?,
-                        level: take_typed(&mut fields, "level")?,
-                        hash: take_typed(&mut fields, "hash")?,
-                    }),
-                    "setup_status" => Ok(ApprovalReq::SetupStatus {
-                        path: take_typed(&mut fields, "path")?,
-                    }),
-                    "setup_grant" => Ok(ApprovalReq::SetupGrant {
-                        path: take_typed(&mut fields, "path")?,
-                        hash: take_typed(&mut fields, "hash")?,
-                    }),
-                    "agent_command_status" => Ok(ApprovalReq::AgentCommandStatus {
-                        agent: take_typed(&mut fields, "agent")?,
-                    }),
-                    "agent_command_check" => Ok(ApprovalReq::AgentCommandCheck {
-                        agent: take_typed(&mut fields, "agent")?,
-                        path: take_typed(&mut fields, "path")?,
-                        args: take_default(&mut fields, "args")?,
-                        env: take_default(&mut fields, "env")?,
-                    }),
-                    "agent_command_grant" => Ok(ApprovalReq::AgentCommandGrant {
-                        agent: take_typed(&mut fields, "agent")?,
-                        hash: take_typed(&mut fields, "hash")?,
-                    }),
-                    "agent_command_reset" => Ok(ApprovalReq::AgentCommandReset {
-                        agent: take_typed(&mut fields, "agent")?,
-                        draft_only: take_default(&mut fields, "draft_only")?,
-                    }),
-                    "outbox_stage" => Ok(ApprovalReq::OutboxStage {
-                        tool: take_typed(&mut fields, "tool")?,
-                        args: take_typed(&mut fields, "args")?,
-                        source: take_opt(&mut fields, "source")?,
-                    }),
-                    "outbox_spend" => Ok(ApprovalReq::OutboxSpend {
-                        tool: take_typed(&mut fields, "tool")?,
-                        args_hash: take_typed(&mut fields, "args_hash")?,
-                    }),
-                    other => Err(de::Error::unknown_variant(other, APPROVAL_ALL_OPS)),
-                }
+                ApprovalReq::from_fields(&op, &mut fields)
             }
         }
 

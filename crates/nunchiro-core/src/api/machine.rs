@@ -408,35 +408,37 @@ impl nunchiro_vocab::ClassifiedRequest for MachineReq {
 fn de_machine_envelopes<E: de::Error>(
     op: &str,
     fields: &mut JsonMap<String, Value>,
+    depth: usize,
 ) -> Result<Option<MachineReq>, E> {
+    use super::legacy_codec::take_request;
     Ok(Some(match op {
         "remote_service" => MachineReq::RemoteService {
             restart: take_typed(fields, "restart")?,
         },
         "remote" => MachineReq::Remote {
             machine: take_typed(fields, "machine")?,
-            request: take_typed(fields, "request")?,
+            request: take_request(fields, "request", depth + 1)?,
         },
         "machine_start" => MachineReq::MachineStart {
             access: take_typed(fields, "access")?,
-            start: take_typed(fields, "start")?,
+            start: take_request(fields, "start", depth + 1)?,
         },
         "machine_settings" => MachineReq::MachineSettings {
             machine: take_default(fields, "machine")?,
-            inner: take_typed(fields, "inner")?,
+            inner: take_request(fields, "inner", depth + 1)?,
         },
         "admit" => MachineReq::Admit {
             cap: take_opt(fields, "cap")?,
-            start: take_typed(fields, "start")?,
+            start: take_request(fields, "start", depth + 1)?,
         },
         "place_start" => MachineReq::PlaceStart {
             machine: take_opt(fields, "machine")?,
             needs: take_default(fields, "needs")?,
-            start: take_typed(fields, "start")?,
+            start: take_request(fields, "start", depth + 1)?,
         },
         "forwarded" => MachineReq::Forwarded {
             caller: take_typed(fields, "caller")?,
-            request: take_typed(fields, "request")?,
+            request: take_request(fields, "request", depth + 1)?,
         },
         _ => return Ok(None),
     }))
@@ -509,6 +511,27 @@ fn de_machine_ops<E: de::Error>(
     }
 }
 
+impl MachineReq {
+    /// Decode a `MachineReq` directly from an already-validated `(op, fields)` map.
+    pub fn from_fields<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+    ) -> Result<Self, E> {
+        Self::from_fields_at_depth(op, fields, 0)
+    }
+
+    pub(super) fn from_fields_at_depth<E: de::Error>(
+        op: &str,
+        fields: &mut JsonMap<String, Value>,
+        depth: usize,
+    ) -> Result<Self, E> {
+        if let Some(req) = de_machine_envelopes(op, fields, depth)? {
+            return Ok(req);
+        }
+        de_machine_ops(op, fields)
+    }
+}
+
 impl<'de> Deserialize<'de> for MachineReq {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct MachineReqVisitor;
@@ -522,10 +545,7 @@ impl<'de> Deserialize<'de> for MachineReq {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (op, mut fields) = read_unique_map(map, "op")?;
-                if let Some(req) = de_machine_envelopes(&op, &mut fields)? {
-                    return Ok(req);
-                }
-                de_machine_ops(&op, &mut fields)
+                MachineReq::from_fields_at_depth(&op, &mut fields, 0)
             }
         }
 

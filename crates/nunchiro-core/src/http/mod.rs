@@ -686,7 +686,11 @@ fn spawn_machine_frame(
         MachineReq::MachineTrust { alias, link } => {
             crate::machines::share::trust(&registry, &home, &alias, &link)
         }
-        _ => crate::machines::aliases::reply(&registry, &home),
+        MachineReq::MachineAliases => crate::machines::aliases::reply(&registry, &home),
+        other => Err(format!(
+            "unexpected machine job request `{}`",
+            other.op_name()
+        )),
     })
 }
 

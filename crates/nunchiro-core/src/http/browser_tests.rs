@@ -22,11 +22,16 @@ impl Drop for Core {
 }
 
 fn core(tag: &str) -> Core {
+    core_with(tag, |_| {})
+}
+
+fn core_with(tag: &str, seed: impl FnOnce(&Path)) -> Core {
     let home = std::env::temp_dir().join(format!("ns-browser-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
     std::fs::write(home.join("machines.json"), r#"{"version":1,"machines":[]}"#).unwrap();
+    seed(&home);
     let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = Arc::new(AtomicBool::new(false));
     // No real interfaces: a test never binds this Mac's Tailscale address.
@@ -198,6 +203,83 @@ fn reply(ws: &mut Ws, id: u64) -> serde_json::Value {
             }
         }
     }
+}
+
+#[test]
+fn browser_starts_off_even_when_saved_enabled() {
+    // Reserve a free port, then release it so an enabled listener would succeed in binding it.
+    let saved_port = {
+        let probe = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        probe.local_addr().unwrap().port()
+    };
+    let saved_devices = serde_json::to_string_pretty(&vec![BrowserDevice {
+        id: "dev-1".into(),
+        name: "Phone".into(),
+        token_sha256: crate::store::token_sha256("kept-device-token"),
+        created_ms: 1_700_000_000_000,
+        last_used_ms: crate::queue::now_ms(),
+        peer: "127.0.0.1".into(),
+    }])
+    .unwrap();
+
+    let c = core_with("startoff", |home| {
+        std::fs::write(
+            home.join("browser-access.json"),
+            serde_json::json!({ "enabled": true, "port": saved_port }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(home.join("browser-devices.json"), &saved_devices).unwrap();
+    });
+    let devices_path = c.home.join("browser-devices.json");
+
+    for _ in 0..200 {
+        if c.browser.wakes.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(50));
+
+    let status = c.browser.status();
+    assert!(!status.enabled, "must always start with web access off");
+    assert_eq!(status.port, saved_port, "saved port must be preserved");
+    assert!(
+        status.addresses.is_empty(),
+        "zero bound listeners on startup: {:?}",
+        status.addresses
+    );
+    assert!(
+        TcpStream::connect((Ipv4Addr::LOCALHOST, saved_port)).is_err(),
+        "saved port must not be listening on startup"
+    );
+    assert_eq!(status.devices.len(), 1);
+    assert_eq!(status.devices[0].id, "dev-1");
+    assert_eq!(status.devices[0].name, "Phone");
+    assert_eq!(
+        std::fs::read_to_string(&devices_path).unwrap(),
+        saved_devices,
+        "browser-devices.json must stay intact"
+    );
+
+    // Runtime window Op::Set still turns web access on using the preserved port.
+    let reply = c
+        .browser
+        .window_op(Op::Set {
+            enabled: true,
+            port: None,
+        })
+        .unwrap();
+    let crate::api::Reply::BrowserAccess { status } = reply else {
+        panic!("expected BrowserAccess reply");
+    };
+    assert!(status.enabled);
+    assert_eq!(status.port, saved_port);
+    assert_eq!(status.addresses, vec![format!("127.0.0.1:{saved_port}")]);
+    let addr: SocketAddr = status.addresses[0].parse().unwrap();
+    assert!(
+        browser_ws(addr, "kept-device-token").is_ok(),
+        "preserved device remains paired once re-enabled at runtime"
+    );
 }
 
 #[test]
@@ -1039,7 +1121,7 @@ fn browser_port_taken_shows_problem() {
             })
             .is_err()
     );
-    // The setting persists across a reload of the core.
+    // The chosen port is written to disk; startup always resets enabled to false.
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(c.home.join("browser-access.json")).unwrap())
             .unwrap();

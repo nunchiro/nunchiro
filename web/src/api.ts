@@ -913,7 +913,7 @@ export class CoreClient {
     return this.send({ request });
   }
 
-  /** V2.5-15: Settings > Browser access and the pairing sheet (window only; a browser is refused). */
+  /** V2.5-15: web access control and the pairing sheet (window only; a browser is refused). */
   async browserAccess(op: BrowserOp): Promise<BrowserStatus> {
     if (this.scopedOnly) throw new ScopedClientError();
     return ((await this.send({ browser: op })) as { status: BrowserStatus }).status;

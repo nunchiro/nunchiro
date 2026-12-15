@@ -180,7 +180,7 @@ test('peer_and_this_mac_rename_updates_map_list_detail_escapes_resets_and_shows_
   await expect(peerDetail.locator('.mach-dh h3')).toHaveText('Build Book');
   await expect(peerDetail.locator('.mach-dh')).toContainText('macbook');
   await expect(page(app).locator('[data-machine-node="macbook"] .mach-node-name')).toHaveText('Build Book');
-  await expect(page(app).locator('[data-machine-node="macbook"] .mach-node-sub')).toHaveText('macbook');
+  await expect(page(app).locator('[data-machine-node="macbook"] .mach-node-sub')).toHaveText('macOS 15');
 
   // List view shows renamed machine while keeping canonical data-machine-item id and alias.
   await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
@@ -227,7 +227,7 @@ test('peer_and_this_mac_rename_updates_map_list_detail_escapes_resets_and_shows_
   ).toContainEqual({ op: 'set', target: { kind: 'this_mac' }, display_name: 'Home Mini' });
   await expect(localDetail.locator('.mach-dh h3')).toHaveText('Home Mini');
   await expect(page(app).locator('[data-machine-node="this-mac"] .mach-node-name')).toHaveText('Home Mini');
-  await expect(page(app).locator('[data-machine-node="this-mac"] .mach-node-sub')).toHaveText('This Mac');
+  await expect(page(app).locator('[data-machine-node="this-mac"] .mach-node-sub')).toHaveText('macOS 15');
 
   // Server refusal shows inline validation alert without clobbering saved name.
   nextRefusal = 'display name cannot contain control or hidden characters';

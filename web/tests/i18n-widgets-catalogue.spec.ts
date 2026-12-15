@@ -178,6 +178,7 @@ const LATER = new Set([
   'decisions.trustAsk', 'decisions.trustWhy', // (#326): the folder-trust question on the chat card, English only
   'decisions.outward.calendar', 'decisions.outward.mail', 'decisions.outward.post', 'decisions.outward.publish', // the outward-action mark on a card, added later
   'decisions.holdAllow', 'decisions.holdTip', 'decisions.holdHint', 'decisions.terminalOnlyWhy', // Hold-to-Allow and the terminal-only card, added later
+  'approval.readsPage', 'decisions.openCard', // added later by browser page approval and receipt-cards migration
 ]);
 const newKeys = () => Object.keys(EN).filter((k) => PREFIXES.some((p) => k.startsWith(p)) && !LATER.has(k));
 

@@ -66,9 +66,12 @@ test('acceptance 3: scrolled up and mid-Hangul composition, 20 incoming events m
   await openChat(page, s.id);
   const view = chat(page, s.id);
   await expect(view.getByText('답 39')).toBeVisible();
-  await view.locator('.cscroll').hover();
-  await page.mouse.wheel(0, -900);
-  await expect.poll(() => view.locator('.cscroll').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(400);
+  await expect(async () => {
+    await view.locator('.cscroll').hover();
+    await page.mouse.wheel(0, -900);
+    const gap = await view.locator('.cscroll').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    expect(gap).toBeGreaterThan(400);
+  }).toPass({ timeout: 10_000 });
   const box = page.locator('.cbox textarea');
   await box.focus();
   const typed = '로그를 남기';

@@ -288,6 +288,11 @@ test('levels994_schedules: a schedule row, the form and a proposal card show the
   add(core, { teammate: 'mate-code', task: 'Run the tests.', level: 'deep' }, '07:00');
   add(core, { teammate: 'mate-chief', task: 'Write the morning report.', level: 'deep' }, '08:00'); // an old entry: a lead with a level
   await openWindow(app, {}, core);
+  // Load Codex's dynamic model catalog (agent_models) before opening Schedules.
+  await openSettings(app);
+  await goPage(app, 'providers');
+  await expect(app.locator('#s-accounts [role="option"][data-agent="codex"]')).toBeVisible();
+  await app.getByRole('button', { name: 'Close Settings', exact: true }).click();
   const widget = await openWidget(app);
   const item = (name: string) => widget.locator('.sched-item', { has: app.locator('.sched-go', { hasText: name }) });
   await expect(item('Inbox').locator('.lvl-mark')).toHaveText('Haiku');
@@ -353,6 +358,11 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   add(core, { teammate: 'mate-code', task: 'Run the tests.', level: 'standard' }, '07:00');
   add(core, { teammate: 'mate-long', task: 'Write the report.', level: 'deep' }, '08:00');
   await openWindow(app, {}, core);
+  // Load Codex's dynamic model catalog (agent_models) before opening Schedules.
+  await openSettings(app);
+  await goPage(app, 'providers');
+  await expect(app.locator('#s-accounts [role="option"][data-agent="codex"]')).toBeVisible();
+  await app.getByRole('button', { name: 'Close Settings', exact: true }).click();
   const widget = await openWidget(app);
   const item = (where: Locator, name: string) => where.locator('.sched-item', { has: app.locator('.sched-go', { hasText: name }) });
   // The side widget: the effort alone; the whole pair is the tooltip.

@@ -16,10 +16,10 @@ test('empty_state_block: the headline is centred above a bottom composer that th
   await expect(block.getByRole('heading')).toHaveText('What should we build in lumen?');
   await expect(block).toContainText('Write what you want the agent to do');
   await expect(block.locator('.composer')).toHaveCount(0);
-  const box = page.locator('.wg[data-widget="composer"] .composer');
+  const box = page.locator('.sview-composer .composer');
   const input = box.locator('textarea#composer');
   await expect(input).toBeVisible();
-  const top = () => box.evaluate((el) => el.getBoundingClientRect().top);
+  const top = () => box.locator('.cbox').evaluate((el) => el.getBoundingClientRect().top);
   const before = await top();
   const area = await view.locator('.cscroll').evaluate((el) => {
     const r = el.getBoundingClientRect();

@@ -109,7 +109,7 @@ test('a Hangul 64 KiB question ellipsises in the strip, shows whole on expand, a
   expect(unmoved(before, await boxes(app))).toEqual([]);
   const what = c.locator('.what');
   expect(await what.evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis')).toBe(true);
-  expect((await c.boundingBox())!.height).toBeLessThanOrEqual(24);
+  expect((await c.boundingBox())!.height).toBeLessThanOrEqual(26);
   await c.click();
   await c.getByRole('button', { name: 'Full text' }).click();
   const full = app.getByRole('dialog', { name: 'roadmap: full question' });

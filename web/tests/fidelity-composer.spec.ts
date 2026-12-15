@@ -82,7 +82,7 @@ test('mode_chip_names_mode: the permission chip names the mode the CLI showed, i
   await openWindow(app);
   await tab(app, s.id).click();
   const chip = composer(app).getByRole('button', { name: 'Permission mode' });
-  await expect(chip).toHaveText(/^Normal/); // ticket 285 (needs 207): "Manual" is listed as Normal
+  await expect(chip).toHaveText(/^Manual/); // mode.manual (#577)
   await chip.click(); // ticket 285: the click opens the list; one pick, the CLI's mode read back from its footer
   await app.getByRole('menuitemradio', { name: /^Accept edits/ }).click();
   await expect(chip).toHaveText(/^Accept edits/);
@@ -338,7 +338,7 @@ test('model_chip_names_reported_model: a Default start shows the model the trans
   transcript(core, plain.cwd, id, 1000, 'claude-fable-5-2');
   await openWindow(app);
   await tab(app, plain.id).click();
-  await expect(app.locator('.composer .pk-chip[data-picker="model"]')).toHaveText('Claude · Fable 5.2');
+  await expect(app.locator('.composer .pk-chip[data-picker="model"]')).toHaveText('Claude · Fable 5.2', { timeout: 15_000 });
 });
 
 // B8 (ticket 991): the "switch when idle" hint floats above the chips, never squeezes them, and goes once the agent is idle.
@@ -485,7 +485,7 @@ test('same_data_side_by_side: the mockup and the app render one fixture light an
     const perm = composer(app).getByRole('button', { name: 'Permission mode' });
     if (scheme === SCHEMES[0]) {
       await expect.poll(() => core.read(s.id)).toContain('❯');
-      await expect(perm).toHaveText(/^Normal/);
+      await expect(perm).toHaveText(/^Manual/);
       await perm.click(); // ticket 285: the click opens the list; one pick (the CLI opens on Manual, listed as Normal)
       await app.getByRole('menuitemradio', { name: /^Accept edits/ }).click();
     }

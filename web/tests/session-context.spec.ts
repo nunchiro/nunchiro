@@ -58,11 +58,9 @@ test('ring_hidden_when_unknown', async ({ page, chatCore }) => {
   await expect.poll(() => f.requests.includes(b.id)).toBe(true); await expect(ring(page)).toHaveCount(0);
   f.state(b.id, { machine: 'remote' }); await expect(ring(page)).toHaveCount(0);
   await page.locator(`.tab[data-tab="${a.id}"]`).click();
-  await expect(ring(page)).toBeVisible(); // a known cached value must also disappear for a remote session
-  const requests = f.requests.length;
+  await expect(ring(page)).toBeVisible(); // remote sessions keep the context ring enabled (only unknown / olderRemote hides it)
   f.state(a.id, { machine: 'remote' });
-  await expect(ring(page)).toHaveCount(0);
-  expect(f.requests).toHaveLength(requests);
+  await expect(ring(page)).toBeVisible();
 });
 test('ring_refresh_cadence', async ({ page, chatCore }) => {
   const [a,b] = sessions(chatCore);

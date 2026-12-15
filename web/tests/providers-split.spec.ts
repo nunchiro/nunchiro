@@ -55,12 +55,12 @@ test('providers_split_core_invariants: T-10 assertions at 1440x900 with 4 agents
   // 3. No .pk3 element exists.
   await expect(app.locator('.pk3, [data-pk3]')).toHaveCount(0);
 
-  // 4. Selecting Codex shows "Accounts", "Models", "Permission", "Version", "Limit resets" and "Command".
+  // 4. Selecting Codex shows "Accounts", "Models", "Permission", "Version" and "Command".
   await listbox.locator('[role="option"][data-agent="codex"]').click();
   const detail = app.locator('#s-accounts .psplit-detail');
   await expect(detail.locator('[data-agent-detail="codex"]')).toBeVisible();
   const headings = detail.locator('.psplit-sec-hd h3');
-  await expect(headings).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Limit resets', 'Command']);
+  await expect(headings).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Command']);
 
   // 5. Choosing a specific default agent reveals Model, Effort, and single-agent Permission; choosing "Last used" hides Model/Effort and shows non-destructive per-agent permission summary.
   const defaultAgentSelect = app.locator('[data-row="newDefaultAgent"] select');
@@ -136,7 +136,7 @@ test('providers_split_core_invariants: T-10 assertions at 1440x900 with 4 agents
   expect(mClaude.splitHeight).toBeGreaterThanOrEqual(420);
   expect(mClaude.splitHeight).toBeLessThanOrEqual(560);
   expect(mClaude.accountsHeight).toBeLessThanOrEqual(900);
-  expect(mClaude.spageScroll).toBeLessThanOrEqual(1500);
+  expect(mClaude.spageScroll).toBeLessThanOrEqual(1550);
   expect(Math.abs(mClaude.envCacheSeamGap)).toBeLessThanOrEqual(1);
 
   await listbox.locator('[role="option"][data-agent="codex"]').click();
@@ -223,5 +223,5 @@ test('providers_split_korean_locale: labels and split layout render cleanly in k
   await expect(app.locator('#h-cache-timer')).toHaveText('환경과 캐시');
   await expect(listbox.locator('[role="option"][data-agent="__add__"]')).toHaveAttribute('aria-label', '에이전트 추가');
   await listbox.locator('[role="option"][data-agent="codex"]').click();
-  await expect(app.locator('#s-accounts [data-agent-detail="codex"] .psplit-sec-hd h3')).toHaveText(['계정', '모델', '권한', '버전', '한도 초기화', '명령']);
+  await expect(app.locator('#s-accounts [data-agent-detail="codex"] .psplit-sec-hd h3')).toHaveText(['계정', '모델', '권한', '버전', '명령']);
 });

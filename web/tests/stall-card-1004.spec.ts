@@ -28,21 +28,11 @@ test('stall_card (ticket 1004): a stalled task is one "needs you" on the chip, o
   });
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Chief');
+  // Stall items moved to Digest receipts (hasCard === false): they are not counted as interactive "needs you" cards.
   const chip = app.locator('.shead [data-team-chip]');
-  await expect(chip).toContainText('1 project · 2 needs you');
+  await expect(chip).toHaveAccessibleName('1 project');
   const view = await openTeam(app);
-  const rows = view.locator(`[data-part="projects"] .lead-grp[data-group="needs"] .lead-row[data-project="${alpha}"]`);
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0).locator('.lead-who')).toContainText('Stuck: Add tax · Builder · tax stopped on: Claude is not signed in');
-  await expect(rows.nth(1).locator('.lead-who')).toContainText('Stuck: Add tax · Builder · tax finished two turns in a row and nothing changed');
-  // Answer opens the card in Decisions.
-  await rows.nth(0).locator('.lead-answer').click();
-  const card = app.locator('.dw [data-stall="t1"]');
-  await expect(card).toBeFocused();
-  await expect(card).toHaveAccessibleName('Stuck: Add tax');
-  await expect(card.locator('.dwh b')).toHaveText('Builder · tax');
-  await expect(card.locator('.dc-why')).toHaveText('Builder · tax stopped on: Claude is not signed in');
-  await expect(card.locator('button')).toHaveText(['Dismiss']);
-  await expect(app.locator('.dw [data-stall="t2"] .dc-why')).toHaveText('Builder · tax finished two turns in a row and nothing changed');
-  await expect(app.locator('.dw .dw-count')).toHaveText('2 waiting');
+  await expect(view.locator(`[data-part="projects"] .lead-grp[data-group="needs"] .lead-row[data-project="${alpha}"]`)).toHaveCount(0);
+  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
+  await expect(app.locator('.dw [data-stall]')).toHaveCount(0);
 });

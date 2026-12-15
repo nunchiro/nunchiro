@@ -223,7 +223,7 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
 
-  const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
+  const machine = app.getByRole('navigation', { name: 'Projects' });
   await machine.getByRole('button', { name: /^remote agent,/ }).click();
 
   // 1. ChatView renders initial remote transcript + live pushed event.
@@ -277,12 +277,12 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
 
   // 5. Diff panel renders remote diff list & patch.
   await app.locator('#icon-diff').click();
-  await expect(app.getByRole('region', { name: 'Diff view' }).getByText('src/remote.ts')).toBeVisible();
+  await expect(app.getByRole('region', { name: 'Diff of src/remote.ts' })).toBeVisible();
   await expect(app.getByText('export const remote = true;')).toBeVisible();
 
   // 6. Files sidebar renders remote files list.
   await app.locator('#icon-files').click();
-  await expect(app.getByText('remote.ts', { exact: true })).toBeVisible();
+  await expect(app.locator('aside.sbar[data-side="left"]').getByText('remote.ts', { exact: true })).toBeVisible();
 
   // 7. Raw PTY remains accessible in the PTY tab of the side pane.
   await app.locator('#icon-terminal').click();
@@ -341,7 +341,7 @@ test('unknown_feed_kind: unknown feed item kind renders as skipped without crash
 
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
-  const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
+  const machine = app.getByRole('navigation', { name: 'Projects' });
   await machine.getByRole('button', { name: /^future remote,/ }).click();
 
   const chat = app.locator('.chat[data-session="remote-fwd"]');
@@ -405,7 +405,7 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
 
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
-  const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
+  const machine = app.getByRole('navigation', { name: 'Projects' });
   await machine.getByRole('button', { name: /^old remote,/ }).click();
 
   // Falls back to raw PTY with a calm status notice naming the machine, and never loops chat requests.

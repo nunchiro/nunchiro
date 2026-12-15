@@ -10,86 +10,33 @@ import { cardsInThisFile } from './digest-cards';
 
 cardsInThisFile(test);
 
-test('failed_run_card (v8 Home S2-B): a failed scheduled run is a card with Run again and Dismiss; the icon, the chip, Decisions and Home say one number, and Home lists the failure once', async ({ app, core }) => {
+test('failed_run_card (v8 Home S2-B): a failed scheduled run records as a Digest receipt (not a Decisions card) and marks Schedules', async ({ app, core }) => {
   tokenClaude(core);
   const demo = core.project('demo');
   core.shell(demo, 'main');
   const team = [{ id: 'mate-chief', name: 'Chief', lead: true }];
   mates(core, [...team, { id: 'mate-lister', name: 'Lister' }]);
   const lister = add(core, { teammate: 'mate-lister', task: 'List the files.', level: 'light' }, '21:00');
-  // The run cannot start (its teammate is gone): the core keeps the failure on the entry and raises its card.
+  // The run cannot start (its teammate is gone): the core keeps the failure on the entry and records a Digest receipt.
   mates(core, team);
   expect(owner(core, { op: 'schedule_run_now', id: lister.id }).Err).toContain('Lister is no longer a teammate');
-  // Every answer the window sends, as sent.
-  const answers: { item: string; answer: { type: string }; confirmed: boolean }[] = [];
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m).request : null;
-      if (r?.op === 'answer') answers.push(r);
-      server.send(m);
-    });
-    server.onMessage((m) => ws.send(m));
-  });
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Chief');
 
-  // One number everywhere: the lead's chip, the Team icon's badge and name, Decisions.
+  // Receipt kinds are not counted as interactive "needs you" cards on the lead's chip, Team icon, or Decisions.
   const chip = app.locator('.shead [data-team-chip]');
-  await expect(chip).toHaveAccessibleName('1 project · 1 needs you');
-  const icon = app.locator('nav[data-bar="right"] [data-icon="team"] .ai');
-  await expect(icon.locator('.rcount')).toHaveText('1');
-  await expect(icon).toHaveAccessibleName('Team · 1 needs you');
-  // Home lists the failure once: the digest's row and the card are one row, with Answer.
-  await chip.click();
-  const needs = app.locator('.sbar[data-widget="team"] .teamv [data-part="projects"] .lead-grp[data-group="needs"]');
-  await expect(needs).toHaveAccessibleName('Needs you · 1');
-  const failed = needs.locator(`[data-failed-run="${lister.id}"]`);
-  await expect(failed).toHaveCount(1);
-  await expect(failed.locator('.lead-who')).toHaveText('Scheduled run failed: Lister is no longer a teammate');
-  // Answer opens the card in Decisions. The card's `session_id` is the schedule's id: no tab opens for it.
-  await failed.getByRole('button', { name: 'Answer', exact: true }).click();
-  await expect(app.locator('.dw .dw-count')).toHaveText('1 waiting');
-  const card = app.locator('.dw [data-schedule-card="failed"]');
-  await expect(card).toHaveAccessibleName(/^Scheduled run failed: Lister · Every day 9:00\sPM/);
-  await expect(card.locator('.mc-head b')).toHaveText('Scheduled run failed');
-  await expect(card.locator('.sched-line')).toHaveText('Lister · Every day 9:00 PM');
-  await expect(card.locator('.sched-ctask')).toHaveText('Lister is no longer a teammate');
-  await expect(card.locator('.sched-by')).toHaveCount(0);
-  await expect(card.getByRole('button')).toHaveText(['Lister', 'Run again', 'Dismiss']);
-  await expect(app.locator(`.tab[data-tab="${lister.id}"]`)).toHaveCount(0);
-  // Look 1117 v12/v13 Home S3-4: Run again is the row's Run now. With its cause still there the run fails again: the same
-  // card stays and says so (it said nothing).
-  const first = await card.getAttribute('data-item');
-  await card.getByRole('button', { name: 'Run again', exact: true }).click();
-  // Ticket 1002 lane 4 (mockup frame 3): that is its second failure in a row, so the card says so (a new card in its
-  // place, which is the word the S3-4 alert was) and offers Pause schedule and Keep it on, with the run's own reason
-  // and its next run.
-  await expect(card.locator('.mc-head b')).toHaveText('Failed twice in a row');
-  await expect(card.locator('.sched-ctask')).toHaveText('Lister is no longer a teammate');
-  await expect(card.locator('.sched-by')).toHaveText(/^It runs again /);
-  await expect(card.getByRole('button')).toHaveText(['Lister', 'Pause schedule', 'Keep it on']);
-  // Its text changed (the core's reason names the streak), so it is a new item in place of the first.
-  await expect(card).not.toHaveAttribute('data-item', first!);
-  const twice = await card.getAttribute('data-item');
-  await expect(app.locator('.dw .dw-count')).toHaveText('1 waiting');
-  // The card's name opens the Schedules widget on that row.
-  await card.getByRole('button', { name: 'Show Lister in Schedules', exact: true }).click();
-  await expect(app.locator('.sbar[data-widget="schedules"] .schedv')).toBeVisible();
-  await expect(row(app, lister.id).locator('.sched-go')).toHaveAttribute('aria-expanded', 'true');
-  // Keep it on (the deny) drops only the card, and every number with it. The row keeps its failed run; Home lists it no more (look v9
-  // home S2-1: the digest lists a failed run only while its card waits).
-  await app.locator('#icon-decisions').click();
-  await card.getByRole('button', { name: 'Keep it on', exact: true }).click();
-  await expect.poll(() => answers[0]).toMatchObject({ op: 'answer', item: twice, answer: { type: 'deny' }, confirmed: true });
-  await expect(card).toHaveCount(0);
   await expect(chip).toHaveAccessibleName('1 project');
+  const icon = app.locator('nav[data-bar="right"] [data-icon="team"] .ai');
   await expect(icon.locator('.rcount')).toHaveCount(0);
   await expect(icon).toHaveAccessibleName('Team');
   await expect(app.locator('#icon-schedules .wdot[data-failed]')).toBeVisible();
-  await icon.click();
-  await expect(app.locator('.sbar[data-widget="team"] .teamv [data-part="projects"]')).toBeVisible();
-  await expect(failed).toHaveCount(0);
+  await app.locator('#icon-decisions').click();
+  await expect(app.locator('.dw [data-schedule-card="failed"]')).toHaveCount(0);
+  // The Schedules widget still shows the failed run and its reason.
+  await openWidget(app);
+  await expect(row(app, lister.id)).toBeVisible();
+  await row(app, lister.id).locator('.sched-go').click();
+  await expect(row(app, lister.id).locator('.sched-last')).toContainText('failed: Lister is no longer a teammate');
 });
 
 // The core says when the schedule list changed ({"event":"schedules"} on the window's socket), so the window reads then,

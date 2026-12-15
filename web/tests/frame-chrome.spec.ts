@@ -68,7 +68,7 @@ test('board_five_columns', async ({ app, core }) => {
   for (const h of await cols.locator('.bch').all()) {
     await expect(h.locator('b')).not.toHaveText('');
     await expect(h.locator('.bcount')).toBeVisible();
-    expect(await h.evaluate((e) => getComputedStyle(e, '::before').content)).not.toBe('none'); // status dot
+    await expect(h.locator('.bcol-ic')).toBeVisible(); // BRD-1 column status icon
   }
 });
 

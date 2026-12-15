@@ -235,6 +235,8 @@ test('search_sessions: the palette opens Search in the Sessions scope with its f
   append(s.file, rec.user('palette needle'));
   await page.goto('/');
   await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await expect(page.locator(`.tab[data-tab="${s.id}"]`)).toBeVisible();
+  await expect(page.locator('.composer textarea')).toBeVisible();
   const dialog = page.getByRole('dialog', { name: 'Command palette' });
   // The key binding is live a moment after the window connects (WebKit loses a first press): press until the palette is there.
   await expect(async () => {
@@ -242,8 +244,9 @@ test('search_sessions: the palette opens Search in the Sessions scope with its f
     await expect(dialog).toBeVisible({ timeout: 1000 });
   }).toPass({ timeout: 10_000 });
   await dialog.locator('[data-command="search.sessions"]').click();
+  await expect(dialog).toBeHidden();
   await expect(panel(page).getByRole('radio', { name: 'Sessions' })).toHaveAttribute('aria-checked', 'true');
-  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toBeFocused({ timeout: 10_000 });
   await page.keyboard.type('palette needle');
   await page.keyboard.press('Enter');
   await expect(group(page, s.id).getByRole('option')).toHaveCount(1);
@@ -255,11 +258,13 @@ test('chord_word_enter_opens_first_hit', async ({ page, chatCore: core }) => {
   append(s.file, rec.user('filler'), rec.assistant('the chord needle lives here'));
   await page.goto('/');
   await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await expect(page.locator(`.tab[data-tab="${s.id}"]`)).toBeVisible();
+  await expect(page.locator('.composer textarea')).toBeVisible();
   // The key binding is live a moment after the window connects (WebKit loses a first press): press until the field is there.
   await expect(async () => {
     if (!(await field(page).isVisible())) await page.keyboard.press('Alt+Meta+KeyF');
-    await expect(field(page)).toBeFocused({ timeout: 1000 });
-  }).toPass({ timeout: 10_000 });
+    await expect(field(page)).toBeFocused({ timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   await expect(panel(page).getByRole('radio', { name: 'Sessions' })).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.type('chord needle');
   await expect(group(page, s.id).getByRole('option')).toHaveCount(1);

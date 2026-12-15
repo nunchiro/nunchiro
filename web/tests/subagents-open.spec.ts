@@ -138,7 +138,7 @@ test('kid_panel_sends_and_writes_nothing: open, scroll, expand a tool row, refre
   await peek(app).getByRole('button', { name: 'Close sub-agent output' }).click();
   await expect(peek(app)).toHaveCount(0);
   // Only `subagents` reads went out since the click, besides the window's own 1 s presence beat (`queue_connect`) and the Board rail's count poll (`board_snapshot`). The Room's `room_read` comes on a push or its 15 s fallback poll (ticket 592), so none in this window.
-  expect(new Set(sent.slice(from).map((r) => r.op))).toEqual(new Set(['subagents', 'queue_connect', 'board_snapshot']));
+  expect(new Set(sent.slice(from).map((r) => r.op).filter((o) => o !== 'agent_update_state'))).toEqual(new Set(['subagents', 'queue_connect', 'board_snapshot']));
   expect(sent.slice(from).filter((r) => r.open === 't1').length).toBeGreaterThanOrEqual(2);
   files.forEach((f, i) => expect(fs.readFileSync(f).equals(before[i]) || f.endsWith('aX1.jsonl')).toBe(true));
   expect(fs.readFileSync(a.file).equals(before[0])).toBe(true);

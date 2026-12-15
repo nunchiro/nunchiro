@@ -18,9 +18,10 @@ async function seeded(app: Page, core: Core, name = 'nunchiro') {
   core.agent(p, 'agent-a', 'go-a');
   core.agent(p, 'agent-b', 'go-b');
   await openWindow(app);
-  fs.writeFileSync(path.join(p, 'go-a'), '');
-  fs.writeFileSync(path.join(p, 'go-b'), '');
   const head = app.locator(`.grp[data-project="${name}"] .row.head`);
+  fs.writeFileSync(path.join(p, 'go-a'), '');
+  await expect(you(head)).toHaveAttribute('data-n', '1', { timeout: 10_000 });
+  fs.writeFileSync(path.join(p, 'go-b'), '');
   await expect(you(head)).toHaveAttribute('data-n', '2', { timeout: 10_000 });
   return head;
 }

@@ -57,7 +57,7 @@ test('a layout.toml that names the Agents widget loads without an error and keep
   await openWindow(app);
   await expect(app.locator('.status .lerr')).toHaveCount(0);
   await expect(app.locator('[data-zone-id="agents"]')).toHaveCount(0);
-  for (const id of ['tree', 'terminal', 'waiting', 'composer']) await expect(app.locator(`[data-zone-id="${id}"]`)).toHaveCount(1);
+  for (const id of ['tree', 'terminal']) await expect(app.locator(`[data-zone-id="${id}"]`)).toHaveCount(1);
 });
 
 // Ticket 1070: the account was the one fact only the widget showed; the Board's session card shows it now.
@@ -69,5 +69,7 @@ test('the Board session card shows the account of its session', async ({ app, co
   fs.writeFileSync(path.join(core.home, 'accounts.toml'), `version = 1\n\n[[accounts]]\nagent = "claude"\nid = "${ID}"\nlabel = "Work"\n`);
   core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'with-account', '--account', 'Work');
   await openBoard(app, core);
-  await expect(cardOf(app, 'with-account').locator('[data-account]')).toHaveText('Work');
+  const card = cardOf(app, 'with-account');
+  await card.locator('.bchip-more').click();
+  await expect(card.locator('[data-account]')).toHaveText('Work');
 });

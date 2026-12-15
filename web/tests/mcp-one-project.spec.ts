@@ -21,7 +21,7 @@ test('mcp_for_one_project: the For select sends the project, the row names it, a
   const own = app.locator('[data-mcp="own"]');
   const pick = own.getByRole('combobox', { name: 'Sessions that get the server' });
   await expect(pick).toHaveValue('');
-  await expect(pick.locator('option')).toHaveText(['All projects', 'demo']);
+  await expect(pick.locator('option')).toHaveText(['All projects', 'Home only', 'demo']);
   const add = async (name: string, project: string) => {
     await own.getByRole('textbox', { name: 'Command' }).fill(`${name}-mcp --stdio`);
     await own.getByRole('textbox', { name: 'Server name' }).fill(name);

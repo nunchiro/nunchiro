@@ -222,6 +222,7 @@ test('tidy_session_in_subfolder_keeps_worktree: a running session in a subfolder
 });
 
 test('tidy_undo_restores: one Undo re-adds everything removed; a core refusal leaves that one and the toast counts only the removed', async ({ app, core }) => {
+  test.slow();
   const s = await start(app, core);
   await openAll(app);
   s.release();

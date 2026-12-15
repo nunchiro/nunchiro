@@ -25,9 +25,7 @@ test('tidy_card (ticket 1005): an oversize memory is one card in Decisions with 
   });
   await openWindow(app, {}, core);
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
-  await expect(app.locator('.dw .dw-count')).toHaveText('1 waiting');
-  const card = app.locator('.dw [data-tidy="mate-scout"]');
-  await expect(card).toHaveAccessibleName("Scout's MEMORY.md is too long");
-  await expect(card.locator('.dc-why')).toHaveText('It is over the 6 KB a brief quotes, so the rest does not reach Scout. Let Scout tidy it?');
-  await expect(card.locator('button')).toHaveText(['Tidy it', 'Not now']);
+  // Tidy items moved to Digest receipts (hasCard === false): they do not render as interactive Decisions cards.
+  await expect(app.locator('.dw [data-tidy]')).toHaveCount(0);
+  await expect(app.locator('.dw')).toContainText('Nothing waiting');
 });

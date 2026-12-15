@@ -42,15 +42,21 @@ test('O-337: project default branch persists, updates worktree branches default_
 
   const select = app.getByLabel('Project default branch', { exact: true });
   await expect(select).toBeVisible();
+  await expect(select.locator('option[value="develop"]')).toBeAttached({ timeout: 10_000 });
   await expect(select).toHaveValue('');
   await select.selectOption('develop');
   await expect(select).toHaveValue('develop');
 
   // Persists across reload and drives worktree default_base & creation when --base is omitted.
   await app.reload();
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible({ timeout: 10_000 });
   await openSettings(app);
   await goPage(app, 'projects');
-  await expect(app.getByLabel('Project default branch', { exact: true })).toHaveValue('develop');
+  await expect(app.locator('.pj-row .pj-open, .pj-one .pj-head h2').first()).toBeVisible({ timeout: 10_000 });
+  if (await app.locator('.pj-row .pj-open').count()) await app.locator('.pj-row .pj-open').first().click();
+  const reloadedSelect = app.getByLabel('Project default branch', { exact: true });
+  await expect(reloadedSelect.locator('option[value="develop"]')).toBeAttached({ timeout: 10_000 });
+  await expect(reloadedSelect).toHaveValue('develop');
 
   const branchesReply = owner(core, {
     op: 'worktree',

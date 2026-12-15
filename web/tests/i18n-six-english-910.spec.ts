@@ -18,7 +18,7 @@ const KEEP = new Set(
     // products, agents, services
     'Nunchiro', 'Claude', 'Codex', 'Aider', 'Gemini', 'Cursor', 'Grok', 'OpenCode', 'Opus', 'Sonnet', 'Haiku', 'Fable', 'Antigravity', 'Muse',
     'OpenRouter', 'GLM', 'Kimi', 'goose', 'Git', 'GitHub', 'GitLab', 'Forgejo', 'Gitea', 'Azure', 'DevOps', 'Bitbucket', 'Tailscale',
-    'WireGuard', 'Ghostty', 'iTerm', 'iTerm2', 'Zed', 'Finder', 'macOS', 'Mac', 'cdnjs', 'jsdelivr', 'localhost', 'Anthropic', 'OpenAI', 'Homebrew',
+    'WireGuard', 'Ghostty', 'iTerm', 'iTerm2', 'Zed', 'Finder', 'macOS', 'Mac', 'cdnjs', 'jsdelivr', 'localhost', 'Anthropic', 'OpenAI', 'Homebrew', 'Cask',
     'GitCafe', 'Google', // a Git host and a search engine named on the Git and in-app browser pages
     'Gmail', // the mail connector's product name (Settings > Permissions & Approvals)
     // agent products in Settings > Providers' add tiles, named as their makers name them
@@ -48,10 +48,12 @@ const KEEP = new Set(
     'Source', 'Pro', 'IBM', 'Plex', 'D2Coding', 'Meslo', 'LGS', 'FiraCode', 'CaskaydiaCove', 'SauceCodePro', 'BlexMono', 'JetBrainsMono',
     'D2CodingLigature', 'MesloLGS',
     // theme names
-    'Light', 'Dark', 'Catppuccin', 'Latte', 'Solarized', 'Color', 'Schemes',
+    'Light', 'Dark', 'Catppuccin', 'Latte', 'Solarized', 'Color', 'Schemes', 'Stone', 'Warm', 'Charcoal',
     // macOS sound names
     'Glass', 'Ping', 'Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Hero', 'Morse', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink',
     'SOUL', // a product concept name (the bot's SOUL file)
+    'Hands', // Nunchiro's desktop-control feature name
+    'Normal', // cognate identical in French ("Normal") and English
     'WebKit', // the browser engine's product name
     'Web', // ja and zh write Web in Latin (スマートフォンと Web)
     'Issue', // GitHub's feature name, kept in Latin elsewhere in the ja and zh-Hant catalogues
@@ -143,7 +145,7 @@ for (const lang of LANGS) {
     for (const id of ids) {
       await goPage(nav.page(), id);
       if (id === 'providers') await expect(app.locator('.settings .sbody .psplit-dhead').first()).toBeVisible();
-      if (id === 'usage') await expect(app.locator('#s-usage .lim').first()).toBeVisible();
+      if (id === 'usage') await expect(app.locator('#s-usage .u5-card').first()).toBeVisible();
       if (id === 'git') await expect(app.locator('.settings .sbody .prov[data-provider="git"] .chip')).toBeVisible();
       await expect(app.locator('.settings .sbody [aria-busy="true"]')).toHaveCount(0);
       await scan(`settings ${id}`, '.settings');

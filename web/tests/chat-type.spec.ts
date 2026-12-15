@@ -82,7 +82,7 @@ test('defaults_leave_chat_unchanged', async ({ page, chatCore }) => {
   expect(await css(page, '.cin', 'font-family')).toBe(await page.evaluate(() => getComputedStyle(document.body).fontFamily));
   expect(await css(page, '.md pre', 'font-size')).toBe('11.5px');
   expect(await css(page, '.md pre', 'font-family')).toMatch(/^"?SF Mono"?, Menlo, D2Coding, monospace$/);
-  expect(await css(page, '.md p code', 'font-size')).toBe('12px');
+  expect(await css(page, '.md p code', 'font-size')).toBe('11.5px');
   expect(await css(page, '.cbox textarea', 'font-size')).toBe('14.5px');
   // styles.css's .cbox textarea list, as this engine serialises it (Chromium writes BlinkMacSystemFont as system-ui).
   const composerList = await page.evaluate(() => {

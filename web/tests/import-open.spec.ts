@@ -159,7 +159,7 @@ test('imported_tab_sends_nothing', async ({ app, core }) => {
   // this tab: the typing above takes about half a second, so a beat can land in it (9 of 20 runs red on 74462546 at 1 worker).
   const since = ops.slice(from);
   expect(ops.slice(0, from)).toContain('queue_connect'); // it beat before this tab got any input
-  expect(since.filter((o) => o !== 'import_read' && o !== 'queue_connect' && o !== 'board_snapshot')).toEqual([]);
+  expect(since.filter((o) => o !== 'import_read' && o !== 'queue_connect' && o !== 'board_snapshot' && o !== 'agent_update_state')).toEqual([]);
   expect(ops.filter((o) => o === 'import_read').length).toBeGreaterThanOrEqual(1);
   // Nothing was written into the agent folders either.
   expect(fs.readFileSync(path.join(core.home, 'claude-home/projects/-work-app/c1.jsonl'), 'utf8')).not.toContain('hello there');

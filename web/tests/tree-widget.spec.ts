@@ -176,7 +176,7 @@ test('tree_widget_one_only (hand-edited file with three)', async ({ app, core })
   await openWindow(app);
   await expect(app.locator('.lnote', { hasText: 'layout.toml had 3 Trees: kept the first, removed 2' })).toBeVisible();
   await expect.poll(() => trees(app)).toEqual({ icons: 0, zones: 1, rendered: 1 });
-  expect(await zones(app)).toEqual(['tree', 'terminal', 'waiting', 'composer']);
+  expect(await zones(app)).toEqual(['tree', 'terminal']);
   await expect.poll(() => treeLines(core)).toBe(1);
   expect(errors).toEqual([]);
 });
@@ -186,7 +186,7 @@ test('tree_zone_layout_kept_on_load', async ({ app, core }) => {
   fs.writeFileSync(layoutFile(core), TREE_ZONE);
   await openWindow(app);
   await expect(zone(app, 'tree').locator('.tree')).toBeVisible();
-  expect(await zones(app)).toEqual(['tree', 'terminal', 'waiting', 'composer']);
+  expect(await zones(app)).toEqual(['tree', 'terminal']);
   // The zone wins over the stored bar icon (the default bars have one): a move, never a copy; no removal notice.
   await expect.poll(() => trees(app)).toEqual({ icons: 0, zones: 1, rendered: 1 });
   await app.waitForTimeout(300);
@@ -377,10 +377,10 @@ test('tree_in_zone_rows_unchanged', async ({ app, core }) => {
   // A library card dropped on a project row in the zone nests under it.
   await startEdit(app);
   const head = z.locator('.row.head[data-project-path]').filter({ hasText: 'other' });
-  await card(app, 'context').scrollIntoViewIfNeeded();
-  await drag(app, card(app, 'context'), head, { release: false });
+  await card(app, 'inspector').scrollIntoViewIfNeeded();
+  await drag(app, card(app, 'inspector'), head, { release: false });
   await expect(head).toHaveAttribute('data-hot', '');
   await app.mouse.up();
-  await expect(z.locator('.grp[data-project="other"] .view[data-view="context"]')).toBeVisible();
+  await expect(z.locator('.grp[data-project="other"] .view[data-view="inspector"]')).toBeVisible();
   expect(errors).toEqual([]);
 });

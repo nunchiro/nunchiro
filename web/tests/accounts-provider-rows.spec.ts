@@ -96,10 +96,10 @@ test('every_section_of_a_detail_pane_is_present_in_order: Claude, Codex, an appr
   await expect(heads('claude')).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Command']);
 
   await selectAgent(app, 'codex');
-  await expect(heads('codex')).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Limit resets', 'Command']);
+  await expect(heads('codex')).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Command']);
 
   await selectAgent(app, 'acme');
-  await expect(heads('acme')).toHaveText(['Sign in', 'Try', 'Models', 'Version', 'Command']);
+  await expect(heads('acme')).toHaveText(['Sign in', 'Try', 'Models', 'Permission', 'Version', 'Command']);
 
   await selectAgent(app, 'antigravity');
   await expect(heads('antigravity').first()).toHaveText('Sign in');

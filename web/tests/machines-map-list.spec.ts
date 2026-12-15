@@ -1,6 +1,6 @@
 // Settings > Machines on the live fleet snapshot: the calm 1-Mac card, Map | List, the inline
 // detail panel below the machines, the 2-field Link modal with its folder preview, Projects as the one folder editor,
-// Phone & web access for This Mac only, and the shared machine module (order, pill, start-picker rows, Desktop signs).
+// and the shared machine module (order, pill, start-picker rows, Desktop signs).
 // The fleet is stood in for on the window's socket; the real core answers everything else.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';

@@ -52,7 +52,6 @@ const BEFORE: Record<string, string> = {
   worktreeRoot: "Folder for new worktrees",
   language: "Language",
   machines: "Machines", // pins brought up to FIELDS as of main 20c098fe
-  browserAccess: "Allow phone & web access",
   browserEngine: "Search engine", // the In-app browser page (ticket 255)
   browserHome: "Home page",
   browserZoom: "Default zoom",

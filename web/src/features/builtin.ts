@@ -5,9 +5,9 @@ import type { Field } from './registry';
 // Ticket 250 (needs 190, 192): the pages of the approved final draft, in nav order, each in its group; D2 (owner 2026-11-06)
 // split its Accounts & Usage page in two; ticket 391 merged Agents and Accounts into Providers and moved Orchestration
 // and Advanced into 스킬·훅 (the registered `extensions`), so 14; ticket 993 moved Schedules to its own widget
-// (schedule/SchedulesView.tsx), so 13. Ids are stored as
+// (schedule/SchedulesView.tsx), so 13; Phone & web access left the Desktop's Settings, so 11. Ids are stored as
 // the window's last page, so they never change once shipped (alerts = Notifications, keys = Keyboard).
-export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'providers', 'usage', 'git', 'machines', 'browser', 'libraries'];
+export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'providers', 'usage', 'git', 'machines', 'libraries'];
 
 /**
  * Feature pages registered lazily by `features/*.tsx` (loaded with SettingsView): `settings.ts` `parse()` accepts
@@ -39,7 +39,6 @@ export const BUILTIN_GROUP: Record<string, string> = {
   usage: 'agents',
   git: 'code',
   machines: 'connections',
-  browser: 'connections',
   libraries: 'system',
 };
 
@@ -52,7 +51,7 @@ export const NAV: Record<'general' | 'interface' | 'agents' | 'code' | 'connecti
   interface: ['appearance', 'terminal', 'layout', 'alerts', 'keys'],
   agents: ['providers', 'usage', 'team', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins'],
   code: ['git', 'projects'],
-  connections: ['machines', 'browser'],
+  connections: ['machines'],
   system: ['permissions', 'libraries', 'onboarding', 'about'],
 };
 
@@ -67,6 +66,7 @@ export const MOVED_PAGES: Record<string, string> = {
   orchestration: 'extensions',
   history: 'terminal', // D1: Terminal history card lives on Terminal
   assistants: 'approvals', // SET-PARITY-01: its rows are the Home chief of staff section there
+  browser: 'machines', // Phone & web access has no Desktop page; `inapp-browser` is a different page and stays
 };
 
 /** Section anchor to scroll into view when an old page id redirects into its new home. */
@@ -81,7 +81,6 @@ export const BUILTIN_FIELDS: Field[] = [
   { page: 'usage', key: 'usage.codex_resets', at: '[data-setting="usage.codex_resets"]' }, // needs 225
   { page: 'usage', key: 'usage.codex_reset_agent', at: '[data-setting="usage.codex_reset_agent"]' },
   { page: 'machines', key: 'machines', at: '#h-machines' },
-  { page: 'browser', key: 'browserAccess', at: '[data-setting="browserAccess"]' }, // V2.5-15
   { page: 'appearance', key: 'density', at: '[data-setting="density"]' }, // D-20261108-07: the row height stepper (key kept; any language)
   { page: 'appearance', key: 'tabFont', at: '[data-setting="tabFont"]' },
   { page: 'appearance', key: 'chatWidth', at: '[data-setting="chatWidth"]' },

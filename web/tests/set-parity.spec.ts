@@ -89,7 +89,7 @@ test('macos_permissions_title: the OS grants page keeps its id, reads macOS perm
   await expect(app.locator('.settings > nav button[data-page="approvals"]')).toBeVisible();
 });
 
-test('approvals_takes_the_assistants_row: the rail stays at 22 and the page holds its four sections', async ({ app }) => {
+test('approvals_takes_the_assistants_row: the rail stays within 22 and the page holds its four sections', async ({ app }) => {
   expect(new Set(Object.values(NAV).flat()).size).toBeLessThanOrEqual(RAIL_MAX);
   expect(NAV.agents).toEqual(['providers', 'usage', 'team', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins']);
   await openWindow(app);

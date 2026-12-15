@@ -56,11 +56,10 @@ test('inapp_browser_page_in_agents_group_with_fixed_section_ids', async ({ app, 
   const agents = await app.getByRole('group', { name: 'Agents' }).locator('button[data-page]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')));
   expect(agents).toContain('inapp-browser');
   await expect(app.locator('.settings > nav button[data-page="inapp-browser"]')).toHaveAttribute('aria-current', 'page');
-  // Its rail icon is the browser glyph (same as Phone & web access), not the gear.
+  // Its rail icon is the browser glyph, not the gear.
   const icon = (id: string) => app.locator(`.settings > nav button[data-page="${id}"] .nico svg`).evaluate((e) => e.innerHTML);
   const own = await icon('inapp-browser');
   expect(own).not.toBe(await icon('general'));
-  expect(own).toBe(await icon('browser'));
   await expect(app.getByRole('region', { name: 'Browser defaults' })).toBeVisible();
   for (const name of ['Search engine', 'Home page', 'Default zoom', 'Agent page size', 'User agent', 'Show the browser when an agent opens a page']) await expect(app.locator('.spage > .sbody').getByLabel(name, { exact: true }).first()).toBeVisible();
   // Korean: the nav button and title follow the window's language.

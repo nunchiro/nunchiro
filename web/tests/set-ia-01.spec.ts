@@ -1,6 +1,6 @@
-// SET-IA-01 (OD-13): Settings IA and the locked nouns. `Machines` is the one machine list, page `browser` (Phone & web access)
-// is the phone door of This Mac only, `What comes to you` lives on Notifications, and the two Claude Studio catalogue themes
-// are the default themes (owner 2026-12-13, ending the OD-8 wait). RAIL_MAX stays 22 (settings-rail-fit.spec.ts).
+// Settings IA and the locked nouns. `Machines` is the one machine list, `What comes to you` lives on
+// Notifications, and the two Claude Studio catalogue themes are the default themes.
+// RAIL_MAX stays 22 (settings-rail-fit.spec.ts).
 import { expect, openWindow, test } from './fixtures';
 import { mockMachines, row } from './machines-mock';
 import { goPage } from './settings-nav';
@@ -9,23 +9,12 @@ import { BUILTIN_FIELDS } from '../src/features/builtin';
 
 const openSettings = (app: import('@playwright/test').Page) => app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
 
-test('browser_page_has_no_machine_list: Phone & web access describes This Mac only; Machines is the one list', async ({ app, core }) => {
+test('machines_is_the_one_machine_list: a search for `machines` lands on it', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await mockMachines(app, [row('macbook', 'up', { access: 'auto' }), row('studio', 'down')]);
   await openWindow(app);
   await openSettings(app);
-  await goPage(app, 'browser');
   const settings = app.locator('.settings');
-  await expect(settings.locator('.phd h1')).toHaveText('Phone & web access');
-  await expect(settings.locator('> nav button[data-page="browser"]')).toHaveText(/Phone & web access/);
-  await expect(settings.getByRole('switch', { name: 'Allow phone & web access', exact: true })).toBeVisible();
-  // No Paired machines card, no machine row, no machine alias anywhere on the page.
-  await expect(settings.locator('#sec-paired-machines')).toHaveCount(0);
-  await expect(settings.locator('[data-paired]')).toHaveCount(0);
-  await expect(settings).not.toContainText('Paired machines');
-  await expect(settings).not.toContainText('macbook');
-  await expect(settings).not.toContainText('studio');
-  // The machine list is the Machines page, and a search for `machines` lands there.
   await expect(settings.locator('> nav button[data-page="machines"]')).toHaveText(/^Machines$/);
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('machines');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Machines$/ }).first().click();

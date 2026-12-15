@@ -811,7 +811,7 @@ fn serve(
                     handle_queue_connect(id, registry, &mut ws, &mut queue_beat_at)?;
                     continue;
                 }
-                // V2.5-15: Settings > Browser access and the pairing sheet, window only like `ThemeFrame`.
+                // V2.5-15: web access control and the pairing sheet, window only like `ThemeFrame`.
                 if let Ok(frame) = serde_json::from_str::<BrowserFrame>(&text) {
                     let response = browsers.window_op(frame.browser);
                     ws.send(Message::Text(
@@ -1980,7 +1980,7 @@ struct ChatFrame {
     before: Option<u64>,
 }
 
-// V2.5-15: Settings > Browser access and the pairing sheet's Allow / Deny; window only, never an `api::Request`.
+// V2.5-15: web access control and the pairing sheet's Allow / Deny; window only, never an `api::Request`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BrowserFrame {

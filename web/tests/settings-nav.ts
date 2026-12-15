@@ -39,7 +39,6 @@ const TITLE_ID: Record<string, string> = {
   'macOS permissions': 'permissions',
   About: 'about',
   Onboarding: 'onboarding',
-  'Phone & web access': 'browser',
   'Artifact libraries': 'libraries',
   'SSH machines': 'machines',
 };

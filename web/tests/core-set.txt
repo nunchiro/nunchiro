@@ -44,6 +44,7 @@ board.spec.ts
 settings.spec.ts
 settings-search.spec.ts
 settings-one-head.spec.ts
+settings-rail-fit.spec.ts | phone_and_web_access_is_gone
 
 # the existing gate's pixel and dead-click checks and the browser-access pair
 visual-conformance.spec.ts

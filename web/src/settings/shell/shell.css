@@ -419,7 +419,7 @@
 .settings[role='region'] .sbody section h3:not(.khead):not(.sgroup) {
   font-size: var(--fs-2);
 }
-/* A section title nested in a header row (Browser access, Machines) has the same 13 px; descriptions are 12 px anywhere. */
+/* A section title nested in a header row (e.g. Machines) has the same 13 px; descriptions are 12 px anywhere. */
 .settings[role='region'] .sbody section h2 {
   font-size: var(--fs-13);
 }
@@ -1044,7 +1044,7 @@
 .settings[role='region'] .sstep input[aria-invalid='true'] {
   color: var(--error);
 }
-/* A section made of several kit sections (Orchestration, Browser access, Libraries): no box of its own. */
+/* A section made of several kit sections (Orchestration, Libraries): no box of its own. */
 .settings[role='region'] .sbody > :is(section, div).ssec-group {
   margin: 0;
   padding: 0;

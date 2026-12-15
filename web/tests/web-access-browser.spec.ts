@@ -3,24 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from './fixtures';
-import { enable, freePort, openBrowserAccess, pair, phone } from './web-access-shared';
-import { openWindow } from './fixtures';
+import { browserOp, enable, freePort, pair, phone } from './web-access-shared';
 
 test.setTimeout(60_000);
 
-test('settings-browser-access-reachable', async ({ app }) => {
-  await openWindow(app);
-  // Two clicks from the visible Settings control; the toggle starts off and, with nothing paired, an empty state (v25-fix-settings).
-  await openBrowserAccess(app);
-  await expect(app.getByRole('switch', { name: 'Allow phone & web access', exact: true })).not.toBeChecked();
-  // needs 192 (ticket 250 r3): final.html draws the Paired browsers card with its empty state.
-  await expect(app.getByRole('heading', { name: 'Paired browsers' })).toHaveCount(1);
-  await expect(app.getByText('None yet. Turn on access to get a pairing code.')).toBeVisible();
-});
-
-test('browser-pairing-shows-code', async ({ app, browser }) => {
+test('browser-pairing-shows-code', async ({ app, core, browser }) => {
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
   await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
   await page.getByRole('button', { name: 'Pair' }).click();
@@ -33,7 +22,7 @@ test('browser-pairing-shows-code', async ({ app, browser }) => {
   await expect(sheet).toContainText('From this Mac (same-computer request). An agent could have sent it.');
   await sheet.getByRole('button', { name: 'Deny' }).click();
   await expect(page.getByRole('alert')).toHaveText('The pairing was denied or expired.');
-  await expect(app.getByText('No browser paired yet')).toBeVisible(); // v25-fix-settings empty state
+  expect(browserOp(core, { op: 'status' }).devices).toEqual([]);
 });
 
 test('browser-watch-and-answer', async ({ app, core, browser }) => {
@@ -41,10 +30,11 @@ test('browser-watch-and-answer', async ({ app, core, browser }) => {
   const asks = core.agent(p, 'asks', 'go');
   const echo = core.shell(p, 'echo');
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const { page, errors } = await phone(browser, `http://127.0.0.1:${port}/`);
   await pair(app, page);
-  await expect(app.locator('.browser-page')).toContainText('paired from 127.0.0.1');
+  const [device] = browserOp(core, { op: 'status' }).devices;
+  expect(device.peer).toContain('127.0.0.1');
   // Watch: the sessions are listed and one's output shows.
   await expect(page.getByRole('button', { name: /^echo/ })).toBeVisible();
   // Answer: the agent's question reaches the phone; its answer reaches the agent and is noticed on the Mac.
@@ -67,18 +57,13 @@ test('browser-watch-and-answer', async ({ app, core, browser }) => {
   await expect(page.locator('.browser-output .xterm-rows')).toContainText('hello from the phone');
   expect(errors).toEqual([]);
   // Revoke on the Mac closes the phone's connection.
-  // Ticket 991 Q6-11: the paired browser is a kit row; its Revoke names the browser and is the kit's button.
-  const device = app.locator('.browser-page [data-row="device"]');
-  await expect(device.locator('.snm')).toContainText('·');
-  await expect(app.locator('.browser-page .machine-btn')).toHaveCount(0);
-  await expect(device.locator('button.btn.danger')).toHaveText('Revoke');
-  await device.getByRole('button', { name: /^Revoke .*·/ }).click();
+  browserOp(core, { op: 'revoke', device: device.id });
   await expect(page.getByRole('status').filter({ hasText: 'Disconnected' })).toBeVisible();
 });
 
-test('browser-start-not-offered', async ({ app, browser }) => {
+test('browser-start-not-offered', async ({ app, core, browser }) => {
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
   await pair(app, page);
   await expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible();

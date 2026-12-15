@@ -560,7 +560,7 @@ pub enum Reply {
         port: u16,
         token: String,
     },
-    // V2.5-15: Settings > Browser access, window only (`http::browser::Op`, never a `Request`).
+    // V2.5-15: web access status, window only (`http::browser::Op`, never a `Request`).
     BrowserAccess {
         status: crate::http::browser::Status,
     },

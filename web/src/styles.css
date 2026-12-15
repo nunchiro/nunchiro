@@ -83,7 +83,7 @@ progress {
   border-radius: var(--field-r);
   background: var(--tint-1);
   color: var(--text);
-  font-family: var(--font-ui); /* not inherit: a page with its own body stack (Machines, Browser access) must not change the field */
+  font-family: var(--font-ui); /* not inherit: a page with its own body stack (e.g. Machines) must not change the field */
   font-size: var(--fs-13);
 }
 :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden'], [type='color'], [type='button'], [type='submit'], [type='reset'], [type='image']), textarea, select):disabled {

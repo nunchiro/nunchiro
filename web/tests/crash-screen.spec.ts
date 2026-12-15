@@ -94,10 +94,10 @@ const langThrows = (page: Page) =>
     });
   });
 
-test('the browser role has the same screen', async ({ app, browser }) => {
+test('the browser role has the same screen', async ({ app, core, browser }) => {
   test.setTimeout(60_000);
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const context = await browser.newContext();
   const page = await context.newPage();
   await crashing(page, null); // the clipboard recorder only: the shipped build has no switch to set

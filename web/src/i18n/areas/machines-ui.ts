@@ -184,7 +184,6 @@ declare module '../index' {
     'machineUi.useFolder': true;
     'machineUi.onAt': true;
     'machineUi.runsHere': true;
-    'machineUi.phoneReach': true;
     'machineUi.mapZoom': true;
     'machineUi.zoomOut': true;
     'machineUi.zoomIn': true;
@@ -392,7 +391,6 @@ export const en = {
   'machineUi.useFolder': 'Use this folder',
   'machineUi.onAt': 'On {machine} · {path}',
   'machineUi.runsHere': 'Runs on {machine}',
-  'machineUi.phoneReach': 'A phone reaches your other machines through this Mac. A Read only machine stays Read only on the phone.',
   'machineUi.mapZoom': 'Map zoom',
   'machineUi.zoomOut': 'Zoom out',
   'machineUi.zoomIn': 'Zoom in',
@@ -599,7 +597,6 @@ export const ko = {
   'machineUi.useFolder': '이 폴더 사용',
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine}에서 실행',
-  'machineUi.phoneReach': '휴대폰은 이 Mac을 통해 다른 머신에 접근합니다. 읽기 전용 머신은 휴대폰에서도 읽기 전용입니다.',
   'machineUi.mapZoom': '지도 확대/축소',
   'machineUi.zoomOut': '축소',
   'machineUi.zoomIn': '확대',
@@ -806,7 +803,6 @@ export const ja = {
   'machineUi.useFolder': 'このフォルダーを使う',
   'machineUi.onAt': '{machine} · {path}',
   'machineUi.runsHere': '{machine} で実行',
-  'machineUi.phoneReach': 'スマートフォンはこの Mac を通じて他のマシンに届きます。読み取り専用のマシンはスマートフォンでも読み取り専用のままです。',
   'machineUi.mapZoom': 'マップのズーム',
   'machineUi.zoomOut': '縮小',
   'machineUi.zoomIn': '拡大',
@@ -1013,7 +1009,6 @@ export const zhHans = {
   'machineUi.useFolder': '使用此文件夹',
   'machineUi.onAt': '位于 {machine} · {path}',
   'machineUi.runsHere': '运行在 {machine}',
-  'machineUi.phoneReach': '手机通过这台 Mac 访问你的其他机器。只读机器在手机上仍为只读。',
   'machineUi.mapZoom': '地图缩放',
   'machineUi.zoomOut': '缩小',
   'machineUi.zoomIn': '放大',
@@ -1220,7 +1215,6 @@ export const zhHant = {
   'machineUi.useFolder': '使用此資料夾',
   'machineUi.onAt': '位於 {machine} · {path}',
   'machineUi.runsHere': '執行於 {machine}',
-  'machineUi.phoneReach': '手機透過這台 Mac 存取你的其他機器。唯讀機器在手機上仍為唯讀。',
   'machineUi.mapZoom': '地圖縮放',
   'machineUi.zoomOut': '縮小',
   'machineUi.zoomIn': '放大',
@@ -1427,7 +1421,6 @@ export const es = {
   'machineUi.useFolder': 'Usar esta carpeta',
   'machineUi.onAt': 'En {machine} · {path}',
   'machineUi.runsHere': 'Se ejecuta en {machine}',
-  'machineUi.phoneReach': 'Un teléfono llega a tus otras máquinas a través de este Mac. Una máquina de solo lectura sigue siendo de solo lectura en el teléfono.',
   'machineUi.mapZoom': 'Zoom del mapa',
   'machineUi.zoomOut': 'Alejar',
   'machineUi.zoomIn': 'Acercar',
@@ -1634,7 +1627,6 @@ export const fr = {
   'machineUi.useFolder': 'Utiliser ce dossier',
   'machineUi.onAt': 'Sur {machine} · {path}',
   'machineUi.runsHere': 'S’exécute sur {machine}',
-  'machineUi.phoneReach': 'Un téléphone atteint vos autres machines via ce Mac. Une machine en lecture seule reste en lecture seule sur le téléphone.',
   'machineUi.mapZoom': 'Zoom de la carte',
   'machineUi.zoomOut': 'Zoom arrière',
   'machineUi.zoomIn': 'Zoom avant',
@@ -1841,7 +1833,6 @@ export const pt = {
   'machineUi.useFolder': 'Usar esta pasta',
   'machineUi.onAt': 'Em {machine} · {path}',
   'machineUi.runsHere': 'Roda em {machine}',
-  'machineUi.phoneReach': 'Um telefone alcança suas outras máquinas por meio deste Mac. Uma máquina somente leitura continua somente leitura no telefone.',
   'machineUi.mapZoom': 'Zoom do mapa',
   'machineUi.zoomOut': 'Diminuir zoom',
   'machineUi.zoomIn': 'Aumentar zoom',

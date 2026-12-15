@@ -139,10 +139,13 @@ pub(crate) fn of(home: &Path) -> Arc<Browser> {
     if let Some(b) = all.iter().find(|b| b.home == home) {
         return b.clone();
     }
-    let settings = std::fs::read(home.join("browser-access.json"))
+    let mut settings: Settings = std::fs::read(home.join("browser-access.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    // Desktop Settings no longer exposes a switch or revoke UI for web access, so always start
+    // with the listener off while keeping the saved port and paired devices intact.
+    settings.enabled = false;
     let b = Arc::new(Browser {
         home: home.to_path_buf(),
         settings: Mutex::new(settings),
@@ -419,7 +422,7 @@ impl Browser {
         }
     }
 
-    /// Settings > Browser access and the pairing sheet; reached only from the window frame loop.
+    /// Web access control and the pairing sheet; reached only from the window frame loop.
     pub(crate) fn window_op(&self, op: Op) -> crate::api::Response {
         match op {
             Op::Status => {}

@@ -32,12 +32,12 @@ function proxy(from: number, to: number) {
   return server;
 }
 
-test('browser-insecure-context-loads', { tag: '@chromium' }, async ({ app, browser }) => {
+test('browser-insecure-context-loads', { tag: '@chromium' }, async ({ app, core, browser }) => {
   const port = await freePort();
   const front = await freePort();
   const server = proxy(front, port);
   try {
-    await enable(app, port);
+    await enable(app, core, port);
     const { page, errors } = await phone(browser, `http://nunchiro.test:${front}/`);
     expect(await page.evaluate(() => isSecureContext)).toBe(false);
     // The features missing there, listed for the report; the page must not need them.

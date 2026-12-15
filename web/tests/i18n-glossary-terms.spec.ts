@@ -54,7 +54,6 @@ const USTED_KEPT: Record<string, string> = {
   'acpLogin.whatAgent': 'subjunctive: "pide a {name} que inicie"',
   'orch.example2': 'subjunctive: "Haz que Codex escriba"',
   'settings.desc.orchestration': 'subjunctive: "Permite que un agente reparta … y luego revise"',
-  'settings.desc.browser': 'subjunctive: "Permite que un navegador … abra Nunchiro"',
 };
 
 const STALE_KEYS = /stale|^tree\.strip\.y$|^board\.strip\.hint$/;

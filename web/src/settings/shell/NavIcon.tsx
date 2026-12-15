@@ -57,7 +57,6 @@ const PAGE_ICON: Record<string, string> = {
   orchestration: 'orch',
   git: 'git-branch',
   machines: 'server',
-  browser: 'browser',
   'inapp-browser': 'browser', // ticket 255: a registered page with its own icon (the Octicons browser glyph)
   libraries: 'package',
   history: 'history',

@@ -41,9 +41,9 @@ pwTest.describe('raw reason on widget lines', () => {
   });
 });
 
-test('raw_reason_pairing_553: an unknown pairing refusal keeps the plain line and shows its own words under Details', async ({ app, browser }) => {
+test('raw_reason_pairing_553: an unknown pairing refusal keeps the plain line and shows its own words under Details', async ({ app, core, browser }) => {
   const port = await freePort();
-  await enable(app, port);
+  await enable(app, core, port);
   const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
   await page.route('**/pair', (route) =>
     route.request().method() === 'POST' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'could not save the pairing: disk I/O' }) }) : route.fallback(),

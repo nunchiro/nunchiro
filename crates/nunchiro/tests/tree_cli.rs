@@ -3,7 +3,7 @@
 mod home;
 
 use nunchiro_core::{
-    api::{AgentKind, Reply, Request, SessionState, StartSession},
+    api::{AgentKind, Reply, Request, SessionReq, SessionState, StartSession},
     server,
     tree::TreeEdit,
 };
@@ -33,7 +33,7 @@ fn tree_get(home: &Path) -> nunchiro_core::tree::Tree {
 fn start_shell(home: &Path, project: &Path, cmd: &str) -> String {
     let reply = server::call(
         home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             session: StartSession {
                 account: None,
                 kind: AgentKind::Shell,
@@ -48,7 +48,7 @@ fn start_shell(home: &Path, project: &Path, cmd: &str) -> String {
             folder: None,
             env: Default::default(),
             receipt: None,
-        },
+        }),
     )
     .unwrap();
     match reply {
@@ -59,7 +59,9 @@ fn start_shell(home: &Path, project: &Path, cmd: &str) -> String {
 
 fn wait_exited(home: &Path, id: &str) {
     home::wait_for("shell session to exit", Duration::from_secs(10), || {
-        let Ok(Reply::Snapshot { sessions, .. }) = server::call(home, Request::List) else {
+        let Ok(Reply::Snapshot { sessions, .. }) =
+            server::call(home, Request::Session(SessionReq::List))
+        else {
             return false;
         };
         sessions
@@ -237,7 +239,9 @@ fn tree_remove_enforces_running_and_non_running_session_guards() {
     );
     let after_tree = tree_get(&home);
     assert!(!after_tree.added.contains(&exit_s), "{after_tree:?}");
-    let Reply::Snapshot { sessions, .. } = server::call(&home, Request::List).unwrap() else {
+    let Reply::Snapshot { sessions, .. } =
+        server::call(&home, Request::Session(SessionReq::List)).unwrap()
+    else {
         panic!("expected snapshot");
     };
     assert!(
@@ -246,7 +250,7 @@ fn tree_remove_enforces_running_and_non_running_session_guards() {
     );
 
     // Clean up running session before guard drops.
-    let _ = server::call(&home, Request::Close { id: run_id });
+    let _ = server::call(&home, Request::Session(SessionReq::Close { id: run_id }));
 }
 
 #[test]
@@ -342,13 +346,18 @@ fn tree_prune_supports_dry_run_skips_running_and_honors_close_sessions() {
     let t2 = tree_get(&home);
     assert!(!t2.added.contains(&exited_s), "{t2:?}");
     assert!(t2.added.contains(&keep_s), "{t2:?}");
-    let Reply::Snapshot { sessions, .. } = server::call(&home, Request::List).unwrap() else {
+    let Reply::Snapshot { sessions, .. } =
+        server::call(&home, Request::Session(SessionReq::List)).unwrap()
+    else {
         panic!("expected snapshot");
     };
     assert!(!sessions.iter().any(|s| s.id == exited_id));
     assert!(sessions.iter().any(|s| s.id == running_id));
 
-    let _ = server::call(&home, Request::Close { id: running_id });
+    let _ = server::call(
+        &home,
+        Request::Session(SessionReq::Close { id: running_id }),
+    );
 }
 
 #[test]
@@ -606,7 +615,7 @@ fn tree_remove_and_prune_refuse_listed_worktrees_and_elsewhere_sessions() {
     // Start an exited shell session inside the worktree (project = repo, cwd = wt_path).
     let wt_sess_id = match server::call(
         &home,
-        Request::Start {
+        Request::Session(SessionReq::Start {
             session: StartSession {
                 account: None,
                 kind: AgentKind::Shell,
@@ -621,7 +630,7 @@ fn tree_remove_and_prune_refuse_listed_worktrees_and_elsewhere_sessions() {
             folder: Some(wt_path.clone()),
             env: Default::default(),
             receipt: None,
-        },
+        }),
     )
     .unwrap()
     {
@@ -675,7 +684,11 @@ fn tree_remove_and_prune_refuse_listed_worktrees_and_elsewhere_sessions() {
     assert!(tree_get(&home).added.contains(&repo_s));
 
     // 4. Closing the elsewhere session lifts the block and allows removal.
-    server::call(&home, Request::Close { id: wt_sess_id }).unwrap();
+    server::call(
+        &home,
+        Request::Session(SessionReq::Close { id: wt_sess_id }),
+    )
+    .unwrap();
     let rm_ok = cli(&home, &["tree", "remove", &repo_s]);
     assert!(
         rm_ok.status.success(),

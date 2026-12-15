@@ -122,7 +122,7 @@ fn fetch_tree(home: &Path) -> Result<Tree, String> {
 }
 
 fn fetch_sessions(home: &Path) -> Result<Vec<Session>, String> {
-    match super::call(home, Request::List)? {
+    match super::call(home, Request::Session(SessionReq::List))? {
         Reply::Snapshot { sessions, .. } => Ok(sessions),
         _ => Err("unexpected session list reply".into()),
     }
@@ -423,7 +423,10 @@ fn remove_resolved(
 ) -> Result<(), String> {
     let non_running = removal_sessions(sessions, project, worktrees, close_sessions)?;
     for s in non_running {
-        super::call(home, Request::Close { id: s.id.clone() })?;
+        super::call(
+            home,
+            Request::Session(SessionReq::Close { id: s.id.clone() }),
+        )?;
     }
     clear_tree_entry(home, project)
 }

@@ -128,7 +128,9 @@ fn stale_closed_child_wake_canceled_in_one_tick_while_parent_busy() {
     f.core.wake_parents();
     assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
 
-    f.core.handle(Request::Close { id: child.clone() }).unwrap();
+    f.core
+        .handle(SessionReq::Close { id: child.clone() }.into())
+        .unwrap();
     f.core.wake_parents();
 
     assert!(f.core.entries[&parent].meta.send_queue.is_empty());
@@ -150,7 +152,7 @@ fn closing_parent_clears_tracked_wake_keys() {
     assert_eq!(f.core.entries[&parent].delivery.wake_keys.len(), 1);
 
     f.core
-        .handle(Request::Close { id: parent.clone() })
+        .handle(SessionReq::Close { id: parent.clone() }.into())
         .unwrap();
     assert!(
         f.core
@@ -220,7 +222,9 @@ fn terminal_exited_and_failed_wakes_preserved_while_parent_busy() {
     }
 
     // Closing one ended worker eagerly cancels only its wake; the other stays queued.
-    f.core.handle(Request::Close { id: w2.clone() }).unwrap();
+    f.core
+        .handle(SessionReq::Close { id: w2.clone() }.into())
+        .unwrap();
     f.core.wake_parents();
     assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
     assert_eq!(
@@ -342,10 +346,13 @@ fn never_cancels_attempting_joined_core_memory_or_user_rows() {
 
     // Queue user prompt, memory_line, core_line, and two worker wakes on the busy parent.
     f.core
-        .handle(Request::AgentPrompt {
-            id: parent.clone(),
-            text: "owner prompt".into(),
-        })
+        .handle(
+            SessionReq::AgentPrompt {
+                id: parent.clone(),
+                text: "owner prompt".into(),
+            }
+            .into(),
+        )
         .unwrap();
     f.core.memory_line(&parent, "memory note".into()).unwrap();
     f.core.core_line(&parent, "core nudge".into()).unwrap();
@@ -379,8 +386,12 @@ fn never_cancels_attempting_joined_core_memory_or_user_rows() {
         .insert(w2_row_id.clone(), vec!["joined-child".into()]);
 
     // Close both workers so their wakes would be stale if unprotected.
-    f.core.handle(Request::Close { id: child.clone() }).unwrap();
-    f.core.handle(Request::Close { id: w2.clone() }).unwrap();
+    f.core
+        .handle(SessionReq::Close { id: child.clone() }.into())
+        .unwrap();
+    f.core
+        .handle(SessionReq::Close { id: w2.clone() }.into())
+        .unwrap();
     f.core.wake_parents();
 
     // None of the 5 rows (user, memory, core, attempting wake, joined batch head) may be canceled.
@@ -558,10 +569,13 @@ fn manual_cancel_does_not_requeue_wake() {
 
     // Owner manually cancels the queued wake: must NOT untell wakes or re-queue on the next tick.
     f.core
-        .handle(Request::CancelSend {
-            id: parent.clone(),
-            send: send_id,
-        })
+        .handle(
+            ChatReq::CancelSend {
+                id: parent.clone(),
+                send: send_id,
+            }
+            .into(),
+        )
         .unwrap();
     f.core.wake_parents();
     assert!(f.core.entries[&parent].meta.send_queue.is_empty());
@@ -598,4 +612,52 @@ fn requeued_single_wake_after_dropped_enter_is_cancelable_and_replaceable() {
     assert!(f.core.row_gone(&parent, &row));
     f.core.wake_parents();
     assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+}
+
+#[test]
+fn closed_task_with_open_worker_keeps_canceled_wake_suppressed() {
+    let (mut f, parent, child) = busy_pair("closed-task-open-worker");
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger
+        .make(&f.home, Some("lead"), "work", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&task.id, &child, "w1", None, 1, &|_| true)
+        .unwrap();
+
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    // Close only the task, leaving the worker session open in Done.
+    ledger.close(&task.id, "done", queue::now_ms()).unwrap();
+    assert!(f.core.wake_gone(&child));
+
+    // Parent becomes idle: deliver() cancels via row_gone/wake_gone, and wake_parents() must not
+    // re-queue or deliver the suppressed Done wake.
+    f.core.queue.acp_turn(&parent, false).unwrap();
+    f.finish_turn(&parent);
+    f.core.deliver().unwrap();
+    f.core.wake_parents();
+
+    let expected = [(
+        "worker w1 ended a turn (no report yet)".to_string(),
+        "canceled".to_string(),
+    )];
+    assert!(
+        f.core.entries[&parent].meta.send_queue.is_empty(),
+        "{:?}",
+        statuses(&f, &parent)
+    );
+    assert_eq!(statuses(&f, &parent), expected);
+
+    // Second pass must remain unchanged.
+    f.core.deliver().unwrap();
+    f.core.wake_parents();
+    assert!(
+        f.core.entries[&parent].meta.send_queue.is_empty(),
+        "{:?}",
+        statuses(&f, &parent)
+    );
+    assert_eq!(statuses(&f, &parent), expected);
 }

@@ -377,9 +377,9 @@ impl Sessions {
 }
 
 /// Cancels a queued parent-wake row that became stale or was replaced by a newer wake, clearing
-/// its `wake_rows` mark and removing its recorded `(Reached, seq)` from `wakes` so the child can
-/// re-notify if it later re-enters the same state at the same `completion_seq`.
-/// Never called for owner-initiated cancels.
+/// its `wake_rows` mark and removing its recorded `(Reached, seq)` from `wakes` (when the worker
+/// is not `wake_gone`) so the child can re-notify if it later re-enters the same state at the
+/// same `completion_seq`. Never called for owner-initiated cancels.
 pub(super) fn cancel_wake_row(
     sessions: &mut Sessions,
     parent_id: &str,
@@ -393,6 +393,7 @@ pub(super) fn cancel_wake_row(
     send::mark_send(sessions, parent_id, send_id, "canceled")?;
     sessions.wake_rows.remove(send_id);
     if let Some((child_id, reached, seq)) = key
+        && !sessions.wake_gone(&child_id)
         && let Some(told) = sessions.wakes.get_mut(&child_id)
     {
         told.remove(&(reached, seq));

@@ -422,8 +422,8 @@ fn allow_always_is_refused_for_a_persistent_option_or_a_risky_request() {
 }
 
 /// Ticket 1030: a held Claude hook for `command` carrying `suggestions`, with Claude's three-option prompt on screen.
-/// Gives the core, the session, the item and the hook's thread.
-fn session_allow_case(
+/// Gives the core, the session, the item and the hook's thread without asserting `risky`.
+fn session_allow_hook(
     name: &str,
     command: &str,
     suggestions: impl FnOnce(&str) -> Value,
@@ -457,6 +457,16 @@ fn session_allow_case(
             .as_array()
             .is_some_and(|x| x.contains(&json!("screen")) && x.contains(&json!("hook")))
     });
+    (core, s, item, hook)
+}
+
+/// Ticket 1030: `session_allow_hook` for a non-risky command (`item["risky"] == false`).
+fn session_allow_case(
+    name: &str,
+    command: &str,
+    suggestions: impl FnOnce(&str) -> Value,
+) -> (Core, Session, Value, thread::JoinHandle<Response>) {
+    let (core, s, item, hook) = session_allow_hook(name, command, suggestions);
     assert_eq!(item["risky"], false, "{item}");
     (core, s, item, hook)
 }
@@ -530,14 +540,34 @@ fn allow_for_this_session_forwards_its_own_exact_rule_when_every_suggestion_is_w
 }
 
 #[test]
-/// Look v34 S2-1: a command with a pattern character ("*") would be read by Claude as a pattern: no button, the answer
-/// is refused, nothing is typed, and Deny still answers the hook.
+/// Look v34 S2-1: even a non-risky command with a quoted pattern character ("*") would be read by Claude as a pattern:
+/// no button, the answer is refused, nothing is typed, and Deny still answers the hook.
 fn allow_for_this_session_is_not_offered_for_a_command_with_a_pattern_character() {
     let (core, _s, item, hook) = session_allow_case(
         "aap",
+        "ls '*.txt'",
+        |_| json!([{"type":"addRules","behavior":"allow","rules":[{"toolName":"Bash","ruleContent":"ls '*.txt'"}],"destination":"session"}]),
+    );
+    assert!(item.get("allow_always").is_none(), "{item}");
+    assert!(item.get("allow_scope").is_none(), "{item}");
+    assert!(core.answer(&item, Answer::AllowAlways).is_err());
+    assert_eq!(core.typed(), b"");
+    assert!(core.answer(&item, Answer::Deny).is_ok());
+    let Ok(Reply::HookDecision { decision: Some(d) }) = hook.join().unwrap() else {
+        panic!("no hook decision")
+    };
+    assert_eq!(d["hookSpecificOutput"]["decision"]["behavior"], "deny");
+}
+
+#[test]
+/// Unquoted shell globs fail closed as risky (`risky` absent in JSON) and never offer "Allow for this session".
+fn allow_for_this_session_is_not_offered_for_an_unquoted_glob() {
+    let (core, _s, item, hook) = session_allow_hook(
+        "aag",
         "ls *.txt",
         |_| json!([{"type":"addRules","behavior":"allow","rules":[{"toolName":"Bash","ruleContent":"ls *.txt"}],"destination":"session"}]),
     );
+    assert!(item.get("risky").is_none(), "{item}");
     assert!(item.get("allow_always").is_none(), "{item}");
     assert!(item.get("allow_scope").is_none(), "{item}");
     assert!(core.answer(&item, Answer::AllowAlways).is_err());

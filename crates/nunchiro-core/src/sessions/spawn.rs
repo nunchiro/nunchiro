@@ -824,7 +824,7 @@ impl Sessions {
                     identified,
                     ..Default::default()
                 },
-                input: crate::delivery::Input::default(),
+                delivery: EntryDelivery::default(),
                 // v1a-10
                 switch: None,
                 walk: None,

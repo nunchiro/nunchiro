@@ -36,6 +36,8 @@ mod answer;
 mod close;
 mod codex_config;
 mod deliver;
+mod delivery;
+use delivery::{EntryDelivery, HandSent, PendingEnter, Submitted};
 mod digest; // lead structure m5 F3: the Digest's inputs and switches
 pub(crate) mod face;
 pub(crate) mod failover; // ORCH-2 §2.6: agent failover (account carry / model switch)
@@ -48,13 +50,12 @@ mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;
 pub(crate) mod memory;
-pub(crate) mod placement;
-use send::retire_send;
 pub(crate) mod model_mode;
 mod observe;
 mod outbox;
 mod pages;
 mod persist;
+pub(crate) mod placement;
 mod program;
 mod read;
 mod refresh;
@@ -63,7 +64,6 @@ pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for e
 mod screen;
 mod seats;
 mod send;
-use send::{hand_edits, typed_error};
 mod settings;
 mod spawn;
 mod start;
@@ -160,7 +160,7 @@ struct Entry {
     /// V2-1b: a live holder this core did not attach (another protocol, or not answering), while its agent runs.
     stale: Option<Stale>,
     observer: waiting::Observer,
-    input: crate::delivery::Input,
+    delivery: EntryDelivery,
     // v1a-10: a Claude model switch in flight, advanced by `tick` from what the screen shows; the launch's
     // extra args, which a Codex restart passes again. `None` when not known: a session restored from disk or
     // started as a resume (the conversation's first launch args are gone).
@@ -282,21 +282,16 @@ pub struct Sessions {
     entries: BTreeMap<String, Entry>,
     recovery_warnings: usize,
     pub(crate) grants: crate::grants::Grants,
-    delivery_inflight: BTreeMap<String, u64>,
     // Ticket 159: per worker, the (state, turn) wakes already sent or dropped (in memory, like `grants`).
     wakes: BTreeMap<String, std::collections::BTreeSet<(wake::Reached, u64)>>,
     /// ORCH-2 K7: breaker turn/crash dedup maps (zero steady-state ledger reads).
     breaker_turn_seen: BTreeMap<String, u64>,
     breaker_crash_seen: std::collections::BTreeSet<String>,
     room: room::State, // ticket 571
-    // v1a-15: per session, the submit send whose pasted text is written and whose Enter a later tick writes.
-    pending_enter: BTreeMap<String, PendingEnter>,
     /// The Assistant's folders on their way in (`folders`), by run.
     folder_grants: BTreeMap<String, folders::Granting>,
     /// Ticket 1137: per plain shell still waiting for a window's size, the file that ends the wait (`spawn`).
     size_waits: BTreeMap<String, PathBuf>,
-    /// Look 11-17 v8 N1: per session, the last submit whose Enter the core wrote and has not seen taken (`verify_submits`).
-    submitted: BTreeMap<String, Submitted>,
     // v1b-20: queued widget acts by send id -> the approved hash their text was rendered from (in memory: a restart
     // never replays a queued send).
     widget_hashes: BTreeMap<String, String>,
@@ -320,35 +315,16 @@ pub struct Sessions {
     /// Ticket 1056: the wake lines joined into a written wake row, by that row's send id (in memory). They stay
     /// `attempting` until that row ends, and then end as it does (`mark_send`).
     joined_rows: BTreeMap<String, Vec<String>>,
-    /// Ticket 1085: sessions whose input box still holds an automatic line the core pasted and whose Enter was dropped
-    /// (in memory). The next submit there clears it first (`clear_box_first`), so the owner's words never join it.
-    left_typed: std::collections::BTreeSet<String>,
     /// Ticket 1085: automatic rows put back in the queue once after a dropped Enter, by send id; a second drop fails.
     retried: std::collections::BTreeSet<String>,
-    /// Ticket 1094: when each `delivery_inflight` mark was set (in memory), so an idle agent releases it (`delivery_open`).
-    inflight_at: BTreeMap<String, std::time::Instant>,
     /// Ticket 1094: a user message (by send id) whose Enter was dropped again waits until then before the next try.
     retry_at: BTreeMap<String, std::time::Instant>,
     /// Ticket 1094: dropped Enters of each queued user row, by send id (in memory).
     drops: BTreeMap<String, u32>,
-    /// Ticket 1094 r5: by session, the user's row whose dropped paste the core left in the box. Gone once the core
-    /// clears the box (Ctrl+U), pastes into it again, or an Enter sends it: only while it is set can his own Enter
-    /// have sent that copy.
-    copy_left: BTreeMap<String, String>,
-    /// Ticket 1094 r6: by session, what the owner typed by hand since that drop (None once a key or text the core
-    /// cannot follow went in): the box proves the copy only as the paste with exactly these words around it.
-    hand_typed: BTreeMap<String, Option<String>>,
     /// Ticket 1121: queued rows (by send id) the core will not paste again (`Session::stopped_sends`), in memory.
     spent: std::collections::BTreeSet<String>,
     /// Ticket 1121: by send id, when a guarded row first and last found no clean box (`CLEAN_WAIT`).
     clean_wait: BTreeMap<String, (std::time::Instant, std::time::Instant)>,
-    /// Ticket 1094 r6: by session, the dropped row his own Enter sent with the box as proven (send id, completion_seq
-    /// and working at his Enter, its time in ms and as an Instant). It is delivered once a turn starts after that
-    /// Enter (`settle_hand_sent`); until then the core does not paste it, and with no turn it goes again.
-    hand_sent: BTreeMap<String, (String, u64, bool, u64, std::time::Instant)>,
-    /// Gap rule: by session, until when the owner counts as typing there (`Typing`, a key in its terminal). Another
-    /// sender's line waits until then (in memory, as every mark below: queued rows never outlive a core).
-    typing_until: BTreeMap<String, std::time::Instant>,
     /// Gap rule: rows (send id) the owner said to send now: no wait for his typing, no Later.
     now_rows: std::collections::BTreeSet<String>,
     /// Gap rule: rows the owner put off until after his next prompt, by send id: `None` until a submit of his went in,
@@ -356,8 +332,6 @@ pub struct Sessions {
     later_rows: BTreeMap<String, Option<u64>>,
     /// Gap rule: rows the owner attached to his next prompt; they go in with it, under his words.
     attached: std::collections::BTreeSet<String>,
-    /// Type in terminal: by session, until when the owner types in the agent's own box (`Direct`, renewed by his keys).
-    direct_until: BTreeMap<String, std::time::Instant>,
     /// Text left in the terminal comes home (home.rs): the clears written and not seen yet, the words the composer has
     /// not taken (also on disk), the sessions whose Type in terminal just went off, and each session's still output.
     homing: BTreeMap<String, home::Homing>,
@@ -398,18 +372,6 @@ pub struct Sessions {
     switch_hooks: Option<(switch_hooks::Key, bool, crate::outward::CodexAsk)>,
     // Ticket 990: the owner's Stop ran (`stop`); a start that was preparing outside the lock sees it (`stopped`).
     halted: bool,
-    // Ticket 990: what the window's composer typed into a session and has not entered yet (`send_text`, then the
-    // Enter of `send_keys`): the entered text is what the user told a sub-bot (`told`).
-    composed: std::collections::HashMap<String, String>,
-    /// Look 11-17 v5 item 1: sessions whose composer text was queued behind a start question; the composer's own Enter
-    /// that follows it writes nothing.
-    held_enter: std::collections::HashSet<String>,
-    /// Ticket 992: for each session, the count of finished turns (`completion_seq`) its last input needs before its
-    /// input box is known empty again: any text or key sent to it (by the user, an agent or the core's own delivery)
-    /// sets it to the count at that moment, plus one while a turn runs (text typed during a turn is still in the box
-    /// when that turn ends). A session not in the map (all of them after a core restart) is never known empty. Only
-    /// a seat past its mark is idle (`seat_idle`).
-    touched: std::collections::HashMap<String, u64>,
     /// Ticket 1130 B-L3 round 3: by resumed ACP session, the rows it continues. An ACP agent loads a conversation
     /// after its start (`session/load`), so those rows stay, with the conversation id, until the load succeeded
     /// (`refresh`): a load that fails leaves the conversation in History; nothing ever drops them on a failure. In
@@ -655,26 +617,7 @@ impl Sessions {
             Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
                 Err("folder access is given and removed in the Nunchiro window only".into())
             }
-            Request::AgentPrompt { id, text } => {
-                let reply = match self.send("user", &id, text.clone(), vec![], true) {
-                    // The owner's words to a session that waits at a question in its terminal (a start question such
-                    // as folder trust) are kept, not refused: typed now they would answer the question, so they wait
-                    // in the session's queue, go in once it is answered there, and are dropped like any queued send.
-                    // The question's own card says which session waits; a session's prompt is still refused.
-                    Err(e)
-                        if e == "agent_blocked"
-                            && (self.queue.items_of(&id).iter())
-                                .any(|item| item.kind == queue::Kind::Dialog) =>
-                    {
-                        Reply::Delivery {
-                            send: self.begin_send("user", &id, text.clone(), vec![], true, "queued")?,
-                        }
-                    }
-                    sent => sent?,
-                };
-                self.told(&id, &text); // ticket 990: a sub-bot's lead learns what the user said to it
-                Ok(reply)
-            }
+            Request::AgentPrompt { id, text } => send::handle_agent_prompt(self, &id, text),
             Request::SteerNow { id, text, seen } => {
                 let reply = self.steer_now("user", &id, text.clone(), &seen)?;
                 self.told(&id, &text); // ticket 990, as AgentPrompt
@@ -690,27 +633,7 @@ impl Sessions {
             }
             Request::AgentRead { id, source, lines } => self.agent_read(&id, &source, lines),
             Request::AgentFailover { .. } => Err("agent failover requires socket dispatch".into()),
-            Request::CancelSend { id, send } => {
-                let row = self
-                    .entry(&id)?
-                    .meta
-                    .send_queue
-                    .iter()
-                    .find(|s| s.id == send)
-                    .ok_or("send not found")?;
-                if row.status != "queued" {
-                    return Err("send is not queued".into());
-                }
-                // The delivery record: a prompt canceled after a dropped Enter needed a person (once: a row the core
-                // gave up on was counted then).
-                if (self.drops.contains_key(&send) || self.retried.contains(&send))
-                    && !self.spent.contains(&send)
-                {
-                    crate::record::count(&self.home, false, false, true);
-                }
-                self.finish_send(&id, &send, "canceled")?;
-                Ok(Reply::Ack)
-            }
+            Request::CancelSend { id, send } => send::handle_cancel_send(self, &id, &send),
             // v1b-15, v1b-16; V2.5-35: the owner's and the window's board requests, through the rights check.
             Request::BoardSnapshot
             | Request::BoardSeen { .. }
@@ -806,267 +729,13 @@ impl Sessions {
                 seen,
                 composer,
                 unheard: _,
-            } => {
-                // v1a-10: Enter or a letter in Claude's open picker would save a default model.
-                if self.entry(&id)?.switch.is_some() && text != "\x1b" {
-                    return Err("model switch in progress".into());
-                }
-                // CHAT-MODELIST r2: nothing is typed while a mode walk passes through modes the owner did not pick.
-                if self.walk_hold(&id) && text != "\x1b" {
-                    return Err(MODE_BUSY.into());
-                }
-                self.check_send_text_caps(&id, &text)?;
-                self.lead_enter(&id, &text)?;
-                if composer {
-                    self.composer_live(&id)?;
-                    if let Some(reply) = self.acp_composer(&id, &text)? {
-                        return Ok(reply); // an ACP agent has no terminal: one prompt (send.rs)
-                    }
-                    // Look 11-17 v5 item 1 (rule b): typed into a start question, the text's Enter answers it ("No,
-                    // exit" ends Claude). Held as the first prompt is held, and delivered once the input box is back.
-                    // Look 1117 v13 N13-S2-3: so is a send while any request waits, seen or not: held, never typed.
-                    if self.dialog_on_screen(&id)? {
-                        let text = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
-                        // As every queued send: a row over the size limit would be written to sessions.json and
-                        // refuse the next core start (Codex look).
-                        crate::delivery::check_text(self.entry(&id)?.meta.kind, &text)?;
-                        self.begin_send("user", &id, text, vec![], true, "queued")?;
-                        self.held_enter.insert(id);
-                        return Ok(Reply::Ack);
-                    }
-                    self.key_gate(&id, &seen)?;
-                    // Ticket 1085: the core pasted a line here and its Enter waits (a turn runs, or the paste is not
-                    // drawn yet). Typed now, the owner's words joined that line and his Enter sent both as one message.
-                    // They wait in the queue as above and go alone after it.
-                    if self.pending_enter.contains_key(&id) {
-                        let text = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
-                        crate::delivery::check_text(self.entry(&id)?.meta.kind, &text)?;
-                        self.begin_send("user", &id, text, vec![], true, "queued")?;
-                        self.held_enter.insert(id);
-                        return Ok(Reply::Ack);
-                    }
-                    // Gap rule: nothing is typed behind text in the agent's box, and a prompt that takes attached
-                    // messages is joined with them by the delivery walk: queued as his prompt, as above.
-                    let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
-                    let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
-                    if !words.trim().is_empty()
-                        && (self.owner_text(&id) || joinable(&words) && self.has_attached(&id))
-                    {
-                        crate::delivery::check_text(self.entry(&id)?.meta.kind, &words)?;
-                        self.begin_send("user", &id, words, vec![], true, "queued")?;
-                        if !plain.ends_with('\r') {
-                            self.held_enter.insert(id);
-                        }
-                        return Ok(Reply::Ack);
-                    }
-                    self.held_enter.remove(&id);
-                    self.clear_box_first(&id)?;
-                }
-                // Ticket 992: only the terminal's own reports (focus, mouse) are no input.
-                // Seventh look: nor its answers to an agent's questions (Claude asks for the terminal's name and
-                // colours when it starts and xterm.js answers through this request): a device or mode report
-                // (`CSI ?` or `CSI >`), a DCS or an OSC string. No key sends one of these.
-                let report = terminal_report(&text);
-                if report && self.report_held(&id, &text)? {
-                    return Ok(Reply::Ack);
-                }
-                // Look 11-17 v6r B6-S2-1: nor do they edit Claude's input box. A lead's terminal shown for a question
-                // sent its focus reports; marked as edited by hand, the box refused every worker's finish line and room
-                // notice (`Input::submit`), and the lead heard nothing until the user wrote to it.
-                if !report && !composer && !text.ends_with('\r') {
-                    self.typing(&id); // gap rule: a key in the terminal is the owner typing there
-                }
-                // Type in terminal: his keys there keep it on.
-                if !report
-                    && !composer
-                    && let Some(until) = self.direct_until.get_mut(&id)
-                {
-                    *until = std::time::Instant::now() + DIRECT_QUIET;
-                }
-                if !report && text.ends_with('\r') {
-                    self.owner_submitted(&id); // gap rule: his Enter there releases a Later after its turn
-                }
-                if !report {
-                    self.submitted.remove(&id); // the box holds the user's own words from here
-                    self.left_typed.remove(&id); // ticket 1085: so nothing in it is cleared as the core's own
-                }
-                let uncertain = !report && hand_edits(self.entry(&id)?.meta.kind);
-                if uncertain {
-                    self.entry(&id)?.input.mark_uncertain();
-                }
-                // Ticket 1094 r6: what he types into a box that may hold a dropped copy, as plain text; anything else
-                // (a control key, a line break inside) leaves the box unprovable.
-                if !report && let Some(typed) = self.hand_typed.get_mut(&id) {
-                    let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
-                    let body = plain.strip_suffix('\r').unwrap_or(&plain);
-                    let known = !body.chars().any(char::is_control);
-                    // Round 6 (security look): bounded by the largest send row (`delivery::SEND_LIMIT`): a box past it
-                    // proves no copy of a row, and the string never grows with chunks that bring no Enter.
-                    *typed = typed
-                        .take()
-                        .filter(|t| known && t.len() + body.len() <= crate::delivery::SEND_LIMIT)
-                        .map(|t| t + body);
-                }
-                // Ticket 1094 r4: read before his Enter goes, while the box still shows what it sends.
-                let taken = if text.ends_with('\r') {
-                    self.taken_by_hand(&id)
-                } else {
-                    vec![]
-                };
-                let before = self.queue.attention(&id);
-                // v25-sendkeys: these bytes may have landed partway; the window must not type the text again.
-                crate::pty::write_seat_text(self.live(&id)?, &id, text.as_bytes())
-                    .map_err(|error| typed_error(error, uncertain))?;
-                if text.ends_with('\r') && hand_edits(self.entry(&id)?.meta.kind) {
-                    self.entry(&id)?.input = Default::default();
-                }
-                if text.ends_with('\r') {
-                    self.copy_gone(&id); // r5: his Enter sent the box, the copy with it if it was there
-                }
-                // Ticket 1094 r6: not delivered yet: only a turn that starts after this Enter proves it went.
-                for send in taken {
-                    self.hand_sent.insert(
-                        id.clone(),
-                        (
-                            send,
-                            before.completion_seq,
-                            before.working,
-                            queue::now_ms(),
-                            std::time::Instant::now(),
-                        ),
-                    );
-                }
-                if !report {
-                    self.touch_input(&id);
-                }
-                if composer {
-                    // Without the paste marks the window wraps a prompt in (seen in the real app's room line).
-                    self.composed.insert(
-                        id,
-                        text.replace("\x1b[200~", "").replace("\x1b[201~", ""),
-                    );
-                }
-                Ok(Reply::Ack)
-            }
+            } => send::handle_send_text(self, id, text, seen, composer),
             Request::SendKeys {
                 id,
                 keys,
                 seen,
                 composer,
-            } => {
-                self.touch_input(&id); // ticket 992: Up can recall an old prompt into the box
-                self.submitted.remove(&id); // N1: a key of the user's (Stop puts a stopped prompt back in the box)
-                // CHAT-PERMCHIP r2: Shift+Tab changes a mode, so even the owner's raw keys take the one gate.
-                if keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab")) {
-                    return self.agent_keys("user", &id, keys, true);
-                }
-                // v1a-10: see SendText.
-                if self.entry(&id)?.switch.is_some()
-                    && !matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"))
-                {
-                    return Err("model switch in progress".into());
-                }
-                if self.walk_hold(&id)
-                    && !matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"))
-                {
-                    return Err(MODE_BUSY.into());
-                }
-                let mut data = Vec::new();
-                for key in &keys {
-                    data.extend(key_bytes(key)?);
-                }
-                // ticket 115: Stop is a lone Esc; one sent before a dialog's snapshot would answer that dialog (deny).
-                if has_bare_esc(&keys)? && self.entry(&id)?.switch.is_none() {
-                    self.key_gate(&id, &seen)?;
-                }
-                // ticket 123: the composer's follow-up Enter takes the same gate; the flag never widens past one Enter.
-                if composer {
-                    self.composer_live(&id)?;
-                    if data != b"\r" {
-                        return Err("composer gate: only a single enter".into());
-                    }
-                    // Look 11-17 v5 item 1: the Enter of a text the core queued goes with it; none answers a question.
-                    if self.held_enter.remove(&id) {
-                        return Ok(Reply::Ack);
-                    }
-                    if let Err(reason) = self.key_gate(&id, &seen) {
-                        let entry = self.entry(&id)?;
-                        // A stale screen cannot prove Ctrl+U will miss a dialog.
-                        if entry.observer.behind
-                            || entry.observer.screen.detect(entry.meta.kind).is_some()
-                        {
-                            return Err(format!(
-                                "{reason}; current line not cleared: a dialog is focused or the screen is not current"
-                            ));
-                        }
-                        // A hook can queue a request before its dialog draws; it may draw after this screen check.
-                        crate::pty::write_seat_text(self.live(&id)?, &id, b"\x15").map_err(
-                            |error| {
-                                format!("{reason}; current line could not be cleared: {error}")
-                            },
-                        )?;
-                        // Ctrl+U clears only the cursor line, so earlier pasted lines can remain.
-                        self.entry(&id)?.input.mark_uncertain();
-                        return Err(format!("{reason}; current line cleared"));
-                    }
-                    // After the key gate, which clears a line typed before an unseen request (N13-S2-3: on Claude's
-                    // permission prompt this Enter would pick its first option).
-                    if self.dialog_on_screen(&id)? {
-                        return Err("agent_blocked: a question is on the screen; answer it first".into());
-                    }
-                }
-                let uncertain = hand_edits(self.entry(&id)?.meta.kind);
-                if uncertain {
-                    self.entry(&id)?.input.mark_uncertain();
-                }
-                // Ticket 1094 r6: a key other than Enter (an arrow, a backspace) changes the box in ways not followed.
-                if data != b"\r"
-                    && let Some(typed) = self.hand_typed.get_mut(&id)
-                {
-                    *typed = None;
-                }
-                // Ticket 1094 r4: see SendText.
-                let taken = if data.ends_with(b"\r") {
-                    self.taken_by_hand(&id)
-                } else {
-                    vec![]
-                };
-                let before = self.queue.attention(&id);
-                // v25-sendkeys: see SendText.
-                crate::pty::write_seat_text(self.live(&id)?, &id, &data)
-                    .map_err(|error| typed_error(error, uncertain))?;
-                if interrupt_key(&keys) {
-                    self.interrupted(&id)?;
-                }
-                if data.ends_with(b"\r") && hand_edits(self.entry(&id)?.meta.kind) {
-                    self.entry(&id)?.input = Default::default();
-                }
-                if data.ends_with(b"\r") {
-                    self.copy_gone(&id); // r5: his Enter sent the box, the copy with it if it was there
-                }
-                // Ticket 1094 r6: not delivered yet: only a turn that starts after this Enter proves it went.
-                for send in taken {
-                    self.hand_sent.insert(
-                        id.clone(),
-                        (
-                            send,
-                            before.completion_seq,
-                            before.working,
-                            queue::now_ms(),
-                            std::time::Instant::now(),
-                        ),
-                    );
-                }
-                if data.ends_with(b"\r") {
-                    self.owner_submitted(&id); // gap rule: his Enter releases a Later after its turn
-                }
-                // Ticket 990: the composer's Enter sends what it typed: a sub-bot's lead learns it in one line.
-                if composer && let Some(text) = self.composed.remove(&id) {
-                    self.submitted(&id, &text, true);
-                    self.told(&id, &text);
-                }
-                Ok(Reply::Ack)
-            }
+            } => send::handle_send_keys(self, id, keys, seen, composer),
             Request::Resize { id, cols, rows } => {
                 self.resize_pty(&id, cols, rows)?;
                 // Ticket 991 A11: the next PTY opens at it. aS2-1: kept on disk, so a shell the CLI starts before
@@ -1107,8 +776,7 @@ impl Sessions {
             }
             Request::LimitResume { id, on } => self.limit_resume(&id, on, queue::now_ms() as i64 / 1000), // ticket 372
             Request::Typing { id } => {
-                self.entry(&id)?;
-                self.typing(&id);
+                self.entry(&id)?.delivery.mark_typing(TYPING_QUIET);
                 Ok(Reply::Ack)
             }
             Request::SendNow { id, send } => self.knock_choice(&id, &send, Knock::Now),
@@ -1116,11 +784,10 @@ impl Sessions {
             Request::SendAttach { id, send } => self.knock_choice(&id, &send, Knock::Attach),
             Request::SendDetach { id, send } => self.knock_choice(&id, &send, Knock::Detach),
             Request::Direct { id, on } => {
-                self.entry(&id)?;
+                let entry = self.entry(&id)?;
                 if on {
-                    self.direct_until
-                        .insert(id, std::time::Instant::now() + DIRECT_QUIET);
-                } else if self.direct_until.remove(&id).is_some() {
+                    entry.delivery.direct_until = Some(std::time::Instant::now() + DIRECT_QUIET);
+                } else if entry.delivery.direct_until.take().is_some() {
                     self.home_ask.insert(id); // what he left in the box comes home once he stops
                 }
                 Ok(Reply::Ack)
@@ -1390,81 +1057,6 @@ impl Sessions {
         self.advance_grants();
         self.advance_switches() // v1a-10
     }
-    /// `finish_send` without its save, for a caller that saves once after many rows (ticket 300).
-    fn mark_send(&mut self, id: &str, send: &str, status: &str) -> Result<(), String> {
-        if status == "attempting" {
-            // Ticket 992: the queued prompt goes into the box now. Not at "delivered": by then its turn may run, and
-            // the mark would ask for one finished turn too many.
-            self.touch_input(id);
-        }
-        let attention = self.queue.attention(id);
-        // The delivery record: a row whose Enter was dropped before went again by the core's own hand; one the core gave
-        // up on (`spent`) was counted as needing a person then.
-        let dropped = self.drops.contains_key(send) || self.retried.contains(send);
-        let spent = self.spent.contains(send);
-        let meta = &mut self.entries.get_mut(id).ok_or("session not found")?.meta;
-        let index = meta
-            .send_queue
-            .iter()
-            .position(|s| s.id == send)
-            .ok_or("send not found")?;
-        if !matches!(status, "queued" | "attempting") {
-            let row = meta.send_queue.remove(index);
-            let agent = row.sender != "user";
-            let owner_sent = !agent && row.submit && status == "delivered";
-            let ended = deliver::Ended::of(&row); // what the delivery record keeps of it (`record_end`)
-            retire_send(meta, &mut self.widget_hashes, row, status);
-            // Ticket 1089: the room shows when a seat's line reached this seat. The time goes to the room's
-            // cursors.json, never onto the send row: an older core refuses a store with a key it does not know.
-            if agent
-                && status == "delivered"
-                && let Some(room) = self.room_project(id)
-                && let Err(e) =
-                    crate::room::Log::open(&self.home, &room).reached(&[send.to_string()])
-            {
-                eprintln!("delivery time not kept in the room: {e}");
-            }
-            // Ticket 1056: the wake lines joined into this row went, failed or were canceled with it.
-            for joined in self.joined_rows.remove(send).unwrap_or_default() {
-                if self.entries[id]
-                    .meta
-                    .send_queue
-                    .iter()
-                    .any(|s| s.id == joined)
-                {
-                    self.mark_send(id, &joined, status)?;
-                }
-            }
-            if owner_sent {
-                self.owner_submitted(id); // gap rule: a Later goes after the turn this prompt starts
-            }
-            self.record_end(id, &ended, status, dropped, spent);
-            return Ok(());
-        }
-        let row = &mut meta.send_queue[index];
-        if status == "attempting" {
-            row.completion_seq = attention.completion_seq;
-            row.last_activity = attention.last_activity;
-        }
-        row.status = status.into();
-        Ok(())
-    }
-    /// Ticket 300: an ended session's queued sends, canceled in queue order through `retire_send`, as `mark_send`
-    /// retires one. This cancel walks this session's queue and no other. The caller saves once for the pass.
-    fn cancel_own_queue(&mut self, id: &str) -> Result<(), String> {
-        let meta = &mut self.entries.get_mut(id).ok_or("session not found")?.meta;
-        #[cfg(test)]
-        self.exit_walked
-            .fetch_add(meta.send_queue.len(), std::sync::atomic::Ordering::SeqCst);
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut meta.send_queue)
-            .into_iter()
-            .partition(|s| s.status == "queued");
-        meta.send_queue = kept;
-        for send in gone {
-            retire_send(meta, &mut self.widget_hashes, send, "canceled");
-        }
-        Ok(())
-    }
     /// V2-6d phase 1: the row leaves `entries` (snapshot, search, tokens) and sessions.json at once, so a core that
     /// ends inside the window finishes the close on its next start (`open` sweeps files no row owns). Its files and
     /// queue state stay until `finish_close`. One at a time: an earlier pending close ends now.
@@ -1560,6 +1152,7 @@ impl Sessions {
         };
         let kept = view.is_some();
         entry.pty = None;
+        entry.delivery.clear_on_closed();
         entry.token_hash = None; // V2-1b: revoked
         entry.saved = view.into(); // v1a-40: never read back from disk after Close
         entry.meta.pid = None;

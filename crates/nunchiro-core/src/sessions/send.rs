@@ -78,7 +78,7 @@ impl Sessions {
         let claude = entry.meta.kind == AgentKind::Claude
             && entry.acp.is_none()
             && entry.meta.machine.is_none();
-        let typed = entry.input.pending() || !entry.meta.send_queue.is_empty();
+        let typed = entry.delivery.input.pending() || !entry.meta.send_queue.is_empty();
         let meta = entry.meta.clone();
         let shown = self.snapshot_session(&meta);
         crate::session_context::may_refresh(
@@ -167,7 +167,7 @@ impl Sessions {
         Ok(send)
     }
     pub(super) fn finish_send(&mut self, id: &str, send: &str, status: &str) -> Result<(), String> {
-        self.mark_send(id, send, status)?;
+        mark_send(self, id, send, status)?;
         self.save()
     }
 
@@ -333,7 +333,7 @@ impl Sessions {
             let meta = self.entries[&id].meta.clone();
             if !self.snapshot_session(&meta).pending.is_empty()
                 || !meta.send_queue.is_empty()
-                || self.pending_enter.contains_key(&id)
+                || self.entries[&id].delivery.pending_enter.is_some()
             {
                 continue;
             }
@@ -445,7 +445,7 @@ impl Sessions {
         self.entries.get(id).is_some_and(|e| {
             hand_edits(e.meta.kind)
                 && e.agent_live()
-                && e.input.edited()
+                && e.delivery.input.edited()
                 && !(e.meta.kind == AgentKind::Codex && !e.observer.behind && self.box_empty(id))
         })
     }
@@ -505,10 +505,10 @@ impl Sessions {
             return Err("agent_blocked".into());
         }
         // v1a-15: an interrupt cancels a pending Enter; any other send queues behind it.
-        if interrupt && let Some(enter) = self.pending_enter.remove(id) {
+        if interrupt && let Some(enter) = self.entry(id)?.delivery.pending_enter.take() {
             self.finish_send(id, &enter.send, "canceled")?;
         }
-        let waiting = self.pending_enter.contains_key(id);
+        let waiting = self.entry(id)?.delivery.pending_enter.is_some();
         // Ticket 1121: nor a paste into a box the screen does not read while the core's dropped copy may be in it (the
         // clear would write no Ctrl+U): it waits in the queue for a read box (the delivery walk's guard).
         let unread = submit && !text.is_empty() && self.unread_copy(id);
@@ -582,10 +582,10 @@ impl Sessions {
     /// shortcut: text the user typed into the terminal between the Stop and this send is cleared too; tell it apart
     /// only if that bites.
     pub(super) fn clear_box_first(&mut self, id: &str) -> Result<(), String> {
-        // Ticket 1085: an automatic line left typed after its dropped Enter is the core's own words; words typed by hand
+        // An automatic line left typed after its dropped Enter is the core's own words; words typed by hand
         // since then (`edited`) are the owner's, and nothing is cleared.
-        let left = self.left_typed.remove(id) && !self.entry(id)?.input.edited();
         let entry = self.entry(id)?;
+        let left = std::mem::take(&mut entry.delivery.left_typed) && !entry.delivery.input.edited();
         if !std::mem::take(&mut entry.observer.clear_box) && !left {
             return Ok(());
         }
@@ -594,8 +594,9 @@ impl Sessions {
             return Ok(());
         }
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
-        self.copy_gone(id); // Ticket 1094 r5: a dropped copy left in the box is gone
-        self.entry(id)?.input = Default::default();
+        let entry = self.entry(id)?;
+        entry.delivery.clear_dropped_copy();
+        entry.delivery.input = Default::default();
         Ok(())
     }
     /// The composer's words to an ACP agent, which has no terminal to type into: one prompt through the ACP send path
@@ -610,7 +611,7 @@ impl Sessions {
         }
         let reply = self.send("user", id, words.clone(), vec![], true)?;
         if !plain.ends_with('\r') {
-            self.held_enter.insert(id.to_string());
+            self.entry(id)?.delivery.held_enter = true;
         }
         self.told(id, &words); // ticket 990, as AgentPrompt
         Ok(Some(reply))
@@ -727,14 +728,14 @@ impl Sessions {
         if self.entry(id)?.acp.is_some() {
             return self.acp_send(id, send).map(|()| false); // V2-4a
         }
-        self.submitted.remove(id); // N1: new words or keys (an interrupt) are on their way into the box
+        self.entry(id)?.delivery.submitted = None; // new words or keys (an interrupt) are on their way into the box
         if send.submit && !send.content.is_empty() {
             self.clear_box_first(id)?;
-            self.copy_gone(id); // Ticket 1094 r5: pasted over, an Enter now sends this paste as well
+            self.entry(id)?.delivery.clear_dropped_copy(); // pasted over, an Enter now sends this paste as well
         } else if !send.content.is_empty() {
             // Words typed without Enter join the core's dropped copy: the box is no longer only the core's own, so a
             // later send waits for them (`gap_hold`) and never clears them.
-            self.left_typed.remove(id);
+            self.entry(id)?.delivery.left_typed = false;
         }
         let mut bytes = send.content.as_bytes().to_vec();
         for key in &send.keys {
@@ -768,9 +769,9 @@ impl Sessions {
             Some(at) => suggestion_cleared(&screen, at),
             None => screen,
         };
-        let input = entry.input.prepare(&screen, send, restricted)?;
+        let input = entry.delivery.input.prepare(&screen, send, restricted)?;
         if paste {
-            let typed = entry.input.prepare(
+            let typed = entry.delivery.input.prepare(
                 &screen,
                 &crate::delivery::Send {
                     submit: false,
@@ -784,36 +785,34 @@ impl Sessions {
             if let Err(error) = crate::pty::write_seat_text(pty, id, &bytes) {
                 // A partial write must not leave the agent inside the paste; best effort, the send fails anyway.
                 let _ = crate::pty::write_seat_text(pty, id, b"\x1b[201~");
-                self.entry(id)?.input.mark_uncertain();
+                self.entry(id)?.delivery.input.mark_uncertain();
                 return Err(error);
             }
-            self.entry(id)?.input = typed;
-            self.pending_enter.insert(
-                id.into(),
-                PendingEnter {
-                    send: send.id.clone(),
-                    input,
-                    offset,
-                    written: std::time::Instant::now(),
-                    last: offset,
-                    quiet: std::time::Instant::now(),
-                    held: false,
-                    over_suggestion,
-                },
-            );
+            let delivery = &mut self.entry(id)?.delivery;
+            delivery.input = typed;
+            delivery.pending_enter = Some(PendingEnter {
+                send: send.id.clone(),
+                input,
+                offset,
+                written: std::time::Instant::now(),
+                last: offset,
+                quiet: std::time::Instant::now(),
+                held: false,
+                over_suggestion,
+            });
             return Ok(true);
         }
         if send.submit {
             bytes.push(b'\r');
         }
-        // Ticket 1137: read before the write, whose echo is output too.
+        // Read before the write, whose echo is output too.
         let waiting = self.live(id)?.end() == 0;
         if let Err(error) = crate::pty::write_seat_text(self.live(id)?, id, &bytes) {
-            self.entry(id)?.input.mark_uncertain();
+            self.entry(id)?.delivery.input.mark_uncertain();
             return Err(error);
         }
-        // Ticket 1137: the line waits in the terminal's input (written once, never again); the shell starts now and
-        // reads it. shortcut: a shell that started but has drawn nothing yet keeps an empty `<id>.go` file; harmless.
+        // The line waits in the terminal's input (written once, never again); the shell starts now and
+        // reads it.
         if let Some(go) = self.size_waits.remove(id)
             && waiting
         {
@@ -821,17 +820,19 @@ impl Sessions {
             // a symlink would be followed); anything already there ends the wait the same way.
             let _ = fs::OpenOptions::new().write(true).create_new(true).open(go);
         }
-        self.entry(id)?.input = input;
+        self.entry(id)?.delivery.input = input;
         if send.submit && send.keys.is_empty() {
             self.entered(id, &send.id, &send.content, false);
         }
         if self.entry(id)?.meta.kind != AgentKind::Shell
             && (send.submit || send.keys.iter().any(|k| k.eq_ignore_ascii_case("enter")))
         {
-            self.delivery_inflight
-                .insert(id.into(), self.queue.attention(id).completion_seq);
-            self.inflight_at
-                .insert(id.into(), std::time::Instant::now());
+            let seq = self.queue.attention(id).completion_seq;
+            let entry = self.entry(id)?;
+            let incarnation = deliver::incarnation_of(entry);
+            entry
+                .delivery
+                .mark_inflight(seq, Some(send.id.clone()), incarnation);
         }
         Ok(false)
     }
@@ -1009,4 +1010,362 @@ pub(super) fn suggestion_cleared(screen: &str, at: usize) -> String {
         }
         _ => screen.into(),
     }
+}
+
+/// Owner prompt handler extracted from `Sessions::handle`: queues behind a terminal dialog instead
+/// of refusing with `agent_blocked`.
+pub(super) fn handle_agent_prompt(sessions: &mut Sessions, id: &str, text: String) -> Response {
+    let reply = match sessions.send("user", id, text.clone(), vec![], true) {
+        Err(e)
+            if e == "agent_blocked"
+                && sessions
+                    .queue
+                    .items_of(id)
+                    .iter()
+                    .any(|item| item.kind == queue::Kind::Dialog) =>
+        {
+            Reply::Delivery {
+                send: sessions.begin_send("user", id, text.clone(), vec![], true, "queued")?,
+            }
+        }
+        sent => sent?,
+    };
+    sessions.told(id, &text);
+    Ok(reply)
+}
+
+/// Explicit cancellation of a queued send row.
+pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) -> Response {
+    let row = sessions
+        .entry(id)?
+        .meta
+        .send_queue
+        .iter()
+        .find(|s| s.id == send)
+        .ok_or("send not found")?;
+    if row.status != "queued" {
+        return Err("send is not queued".into());
+    }
+    if (sessions.drops.contains_key(send) || sessions.retried.contains(send))
+        && !sessions.spent.contains(send)
+    {
+        crate::record::count(&sessions.home, false, false, true);
+    }
+    sessions.finish_send(id, send, "canceled")?;
+    Ok(Reply::Ack)
+}
+
+/// Composer-mode gate for `SendText`: handles ACP, dialogs, pending Enters, and gap-rule queuing.
+/// Returns `Ok(Some(reply))` when the text was handled or queued without writing raw PTY bytes.
+fn composer_send_text(
+    sessions: &mut Sessions,
+    id: &str,
+    text: &str,
+    seen: &[String],
+) -> Result<Option<Reply>, String> {
+    sessions.composer_live(id)?;
+    if let Some(reply) = sessions.acp_composer(id, text)? {
+        return Ok(Some(reply));
+    }
+    if sessions.dialog_on_screen(id)? {
+        let stripped = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        crate::delivery::check_text(sessions.entry(id)?.meta.kind, &stripped)?;
+        sessions.begin_send("user", id, stripped, vec![], true, "queued")?;
+        sessions.entry(id)?.delivery.held_enter = true;
+        return Ok(Some(Reply::Ack));
+    }
+    sessions.key_gate(id, seen)?;
+    if sessions.entry(id)?.delivery.pending_enter.is_some() {
+        let stripped = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        crate::delivery::check_text(sessions.entry(id)?.meta.kind, &stripped)?;
+        sessions.begin_send("user", id, stripped, vec![], true, "queued")?;
+        sessions.entry(id)?.delivery.held_enter = true;
+        return Ok(Some(Reply::Ack));
+    }
+    let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+    if !words.trim().is_empty()
+        && (sessions.owner_text(id) || joinable(&words) && sessions.has_attached(id))
+    {
+        crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
+        sessions.begin_send("user", id, words, vec![], true, "queued")?;
+        if !plain.ends_with('\r') {
+            sessions.entry(id)?.delivery.held_enter = true;
+        }
+        return Ok(Some(Reply::Ack));
+    }
+    sessions.entry(id)?.delivery.held_enter = false;
+    sessions.clear_box_first(id)?;
+    Ok(None)
+}
+
+/// Raw terminal / composer `SendText` handler extracted from `Sessions::handle`.
+pub(super) fn handle_send_text(
+    sessions: &mut Sessions,
+    id: String,
+    text: String,
+    seen: Vec<String>,
+    composer: bool,
+) -> Response {
+    if sessions.entry(&id)?.switch.is_some() && text != "\x1b" {
+        return Err("model switch in progress".into());
+    }
+    if sessions.walk_hold(&id) && text != "\x1b" {
+        return Err(MODE_BUSY.into());
+    }
+    sessions.check_send_text_caps(&id, &text)?;
+    sessions.lead_enter(&id, &text)?;
+    if composer && let Some(reply) = composer_send_text(sessions, &id, &text, &seen)? {
+        return Ok(reply);
+    }
+    let report = terminal_report(&text);
+    if report && sessions.report_held(&id, &text)? {
+        return Ok(Reply::Ack);
+    }
+    if !report && !composer && !text.ends_with('\r') {
+        sessions.entry(&id)?.delivery.mark_typing(TYPING_QUIET);
+    }
+    if !report
+        && !composer
+        && let Some(until) = sessions.entry(&id)?.delivery.direct_until.as_mut()
+    {
+        *until = std::time::Instant::now() + DIRECT_QUIET;
+    }
+    if !report && text.ends_with('\r') {
+        sessions.owner_submitted(&id);
+    }
+    let uncertain = !report && hand_edits(sessions.entry(&id)?.meta.kind);
+    if !report {
+        let delivery = &mut sessions.entry(&id)?.delivery;
+        delivery.submitted = None;
+        delivery.left_typed = false;
+        if uncertain {
+            delivery.input.mark_uncertain();
+        }
+        delivery.record_hand_typed(&text);
+    }
+    let taken = if text.ends_with('\r') {
+        sessions.taken_by_hand(&id)
+    } else {
+        vec![]
+    };
+    let before = sessions.queue.attention(&id);
+    crate::pty::write_seat_text(sessions.live(&id)?, &id, text.as_bytes())
+        .map_err(|error| typed_error(error, uncertain))?;
+    if text.ends_with('\r') {
+        let entry = sessions.entry(&id)?;
+        if hand_edits(entry.meta.kind) {
+            entry.delivery.input = Default::default();
+        }
+        entry.delivery.clear_dropped_copy();
+    }
+    for send in taken {
+        sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
+            send_id: send,
+            completion_seq: before.completion_seq,
+            working: before.working,
+            at_ms: queue::now_ms(),
+            at: std::time::Instant::now(),
+        });
+    }
+    if !report {
+        sessions.touch_input(&id);
+    }
+    if composer {
+        sessions.entry(&id)?.delivery.composed =
+            Some(text.replace("\x1b[200~", "").replace("\x1b[201~", ""));
+    }
+    Ok(Reply::Ack)
+}
+
+/// Composer-mode gate for `SendKeys`: returns `Ok(true)` when the follow-up Enter was already held
+/// by a queued send and no raw bytes should be written.
+fn composer_enter_gate(
+    sessions: &mut Sessions,
+    id: &str,
+    data: &[u8],
+    seen: &[String],
+) -> Result<bool, String> {
+    sessions.composer_live(id)?;
+    if data != b"\r" {
+        return Err("composer gate: only a single enter".into());
+    }
+    if std::mem::take(&mut sessions.entry(id)?.delivery.held_enter) {
+        return Ok(true);
+    }
+    if let Err(reason) = sessions.key_gate(id, seen) {
+        let entry = sessions.entry(id)?;
+        if entry.observer.behind || entry.observer.screen.detect(entry.meta.kind).is_some() {
+            return Err(format!(
+                "{reason}; current line not cleared: a dialog is focused or the screen is not current"
+            ));
+        }
+        crate::pty::write_seat_text(sessions.live(id)?, id, b"\x15")
+            .map_err(|error| format!("{reason}; current line could not be cleared: {error}"))?;
+        sessions.entry(id)?.delivery.input.mark_uncertain();
+        return Err(format!("{reason}; current line cleared"));
+    }
+    if sessions.dialog_on_screen(id)? {
+        return Err("agent_blocked: a question is on the screen; answer it first".into());
+    }
+    Ok(false)
+}
+
+/// Raw terminal / composer `SendKeys` handler extracted from `Sessions::handle`.
+pub(super) fn handle_send_keys(
+    sessions: &mut Sessions,
+    id: String,
+    keys: Vec<String>,
+    seen: Vec<String>,
+    composer: bool,
+) -> Response {
+    sessions.touch_input(&id);
+    if let Some(entry) = sessions.entries.get_mut(&id) {
+        entry.delivery.submitted = None;
+    }
+    if keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab")) {
+        return sessions.agent_keys("user", &id, keys, true);
+    }
+    let is_esc = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"));
+    if sessions.entry(&id)?.switch.is_some() && !is_esc {
+        return Err("model switch in progress".into());
+    }
+    if sessions.walk_hold(&id) && !is_esc {
+        return Err(MODE_BUSY.into());
+    }
+    let mut data = Vec::new();
+    for key in &keys {
+        data.extend(key_bytes(key)?);
+    }
+    if has_bare_esc(&keys)? && sessions.entry(&id)?.switch.is_none() {
+        sessions.key_gate(&id, &seen)?;
+    }
+    if composer && composer_enter_gate(sessions, &id, &data, &seen)? {
+        return Ok(Reply::Ack);
+    }
+    let uncertain = hand_edits(sessions.entry(&id)?.meta.kind);
+    if uncertain {
+        sessions.entry(&id)?.delivery.input.mark_uncertain();
+    }
+    if data != b"\r" {
+        sessions.entry(&id)?.delivery.invalidate_hand_typed();
+    }
+    let taken = if data.ends_with(b"\r") {
+        sessions.taken_by_hand(&id)
+    } else {
+        vec![]
+    };
+    let before = sessions.queue.attention(&id);
+    crate::pty::write_seat_text(sessions.live(&id)?, &id, &data)
+        .map_err(|error| typed_error(error, uncertain))?;
+    if interrupt_key(&keys) {
+        sessions.interrupted(&id)?;
+    }
+    if data.ends_with(b"\r") {
+        let entry = sessions.entry(&id)?;
+        if hand_edits(entry.meta.kind) {
+            entry.delivery.input = Default::default();
+        }
+        entry.delivery.clear_dropped_copy();
+    }
+    for send in taken {
+        sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
+            send_id: send,
+            completion_seq: before.completion_seq,
+            working: before.working,
+            at_ms: queue::now_ms(),
+            at: std::time::Instant::now(),
+        });
+    }
+    if data.ends_with(b"\r") {
+        sessions.owner_submitted(&id);
+    }
+    if composer && let Some(text) = sessions.entry(&id)?.delivery.composed.take() {
+        sessions.submitted(&id, &text, true);
+        sessions.told(&id, &text);
+    }
+    Ok(Reply::Ack)
+}
+
+/// `finish_send` without its save, for callers that save once after many rows.
+pub(super) fn mark_send(
+    sessions: &mut Sessions,
+    id: &str,
+    send: &str,
+    status: &str,
+) -> Result<(), String> {
+    if status == "attempting" {
+        sessions.touch_input(id);
+    }
+    let attention = sessions.queue.attention(id);
+    let dropped = sessions.drops.contains_key(send) || sessions.retried.contains(send);
+    let spent = sessions.spent.contains(send);
+    let meta = &mut sessions
+        .entries
+        .get_mut(id)
+        .ok_or("session not found")?
+        .meta;
+    let index = meta
+        .send_queue
+        .iter()
+        .position(|s| s.id == send)
+        .ok_or("send not found")?;
+    if !matches!(status, "queued" | "attempting") {
+        let row = meta.send_queue.remove(index);
+        let agent = row.sender != "user";
+        let owner_sent = !agent && row.submit && status == "delivered";
+        let ended = deliver::Ended::of(&row);
+        retire_send(meta, &mut sessions.widget_hashes, row, status);
+        if agent
+            && status == "delivered"
+            && let Some(room) = sessions.room_project(id)
+            && let Err(e) =
+                crate::room::Log::open(&sessions.home, &room).reached(&[send.to_string()])
+        {
+            eprintln!("delivery time not kept in the room: {e}");
+        }
+        for joined in sessions.joined_rows.remove(send).unwrap_or_default() {
+            if sessions.entries[id]
+                .meta
+                .send_queue
+                .iter()
+                .any(|s| s.id == joined)
+            {
+                mark_send(sessions, id, &joined, status)?;
+            }
+        }
+        if owner_sent {
+            sessions.owner_submitted(id);
+        }
+        sessions.record_end(id, &ended, status, dropped, spent);
+        return Ok(());
+    }
+    let row = &mut meta.send_queue[index];
+    if status == "attempting" {
+        row.completion_seq = attention.completion_seq;
+        row.last_activity = attention.last_activity;
+    }
+    row.status = status.into();
+    Ok(())
+}
+
+/// Cancels an ended session's queued sends in FIFO order through `retire_send`.
+pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), String> {
+    let meta = &mut sessions
+        .entries
+        .get_mut(id)
+        .ok_or("session not found")?
+        .meta;
+    #[cfg(test)]
+    sessions
+        .exit_walked
+        .fetch_add(meta.send_queue.len(), std::sync::atomic::Ordering::SeqCst);
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut meta.send_queue)
+        .into_iter()
+        .partition(|s| s.status == "queued");
+    meta.send_queue = kept;
+    for send in gone {
+        retire_send(meta, &mut sessions.widget_hashes, send, "canceled");
+    }
+    Ok(())
 }

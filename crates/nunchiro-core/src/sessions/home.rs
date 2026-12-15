@@ -71,8 +71,8 @@ impl Sessions {
                 .home_quiet
                 .get(id)
                 .is_none_or(|(_, t)| t.elapsed() < SWITCH_SETTLE)
-            || self.direct_until.get(id).is_some_and(|t| now < *t)
-            || self.typing_until.get(id).is_some_and(|t| now < *t)
+            || e.delivery.direct_active(now)
+            || e.delivery.typing_active(now)
         {
             return None;
         }
@@ -101,8 +101,9 @@ impl Sessions {
                 // because the box still showed them: then the owner emptied it himself.
                 self.homing.remove(id);
                 if filed {
-                    self.entry(id)?.input = Default::default();
-                    self.copy_gone(id);
+                    let entry = self.entry(id)?;
+                    entry.delivery.input = Default::default();
+                    entry.delivery.clear_dropped_copy();
                     let at = self.aside_at(id);
                     self.drafts_home.insert(id.into(), DraftHome { words, at });
                 }
@@ -152,7 +153,7 @@ impl Sessions {
         store::atomic_write(&aside(&self.home, id), &file)?;
         // Two Ctrl+U per row and one more (`clear_box_first`): the line, then the break before it.
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(3))?;
-        self.submitted.remove(id);
+        self.entry(id)?.delivery.submitted = None;
         self.homing.insert(
             id.into(),
             Homing {
@@ -208,7 +209,7 @@ impl Sessions {
         self.current(id)?;
         if !self.entry(id)?.agent_live()
             || !self.box_empty(id)
-            || self.pending_enter.contains_key(id)
+            || self.entry(id)?.delivery.pending_enter.is_some()
         {
             return Err("the agent's box is not empty: nothing was written".into());
         }
@@ -223,7 +224,7 @@ impl Sessions {
             words.into_bytes()
         };
         crate::pty::write_seat_text(self.live(id)?, id, &bytes)?;
-        self.entry(id)?.input.mark_uncertain(); // his words are in the box again
+        self.entry(id)?.delivery.input.mark_uncertain(); // his words are in the box again
         self.touch_input(id);
         Ok(Reply::Ack)
     }
@@ -273,21 +274,21 @@ impl Sessions {
     pub(super) fn taken_back_row(&self, id: &str) -> Option<String> {
         let e = self.entries.get(id)?;
         // His own edit since the paste (a key, words typed) makes the box his: nothing in it is cleared.
-        if e.acp.is_some() || e.observer.behind || e.input.edited() {
+        if e.acp.is_some() || e.observer.behind || e.delivery.input.edited() {
             return None;
         }
         // Every row of the box, and exactly the message's words (not a prefix of them, nothing more).
         let shown = box_text(&e.observer.screen.text(), e.meta.kind)?;
         let rows = &e.meta.send_queue;
         let mine = |s: &crate::delivery::Send| s.sender != "user" && same_words(&shown, &s.content);
-        if let Some(enter) = self.pending_enter.get(id) {
+        if let Some(enter) = &e.delivery.pending_enter {
             return rows
                 .iter()
                 .find(|s| s.id == enter.send && mine(s))
                 .map(|s| s.id.clone());
         }
-        self.left_typed
-            .contains(id)
+        e.delivery
+            .left_typed
             .then(|| rows.iter().find(|s| s.status == "queued" && mine(s)))
             .flatten()
             .map(|s| s.id.clone())
@@ -301,8 +302,14 @@ impl Sessions {
         let send = self
             .taken_back_row(id)
             .ok_or("no message of another sender is waiting in the agent's box")?;
-        if self.pending_enter.get(id).is_some_and(|p| p.send == send) {
-            self.pending_enter.remove(id);
+        if self
+            .entry(id)?
+            .delivery
+            .pending_enter
+            .as_ref()
+            .is_some_and(|p| p.send == send)
+        {
+            self.entry(id)?.delivery.pending_enter = None;
         }
         let entry = self.entry(id)?;
         let screen = entry.observer.screen.text();
@@ -312,10 +319,11 @@ impl Sessions {
         }
         .max(1);
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
-        self.left_typed.remove(id);
-        self.copy_gone(id);
-        self.submitted.remove(id);
-        self.entry(id)?.input = Default::default();
+        let delivery = &mut self.entry(id)?.delivery;
+        delivery.left_typed = false;
+        delivery.clear_dropped_copy();
+        delivery.submitted = None;
+        delivery.input = Default::default();
         self.finish_send(id, &send, "queued")?;
         self.later_rows.insert(send, None);
         Ok(Reply::Ack)

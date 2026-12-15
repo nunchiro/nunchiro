@@ -377,32 +377,22 @@ impl Sessions {
             .then(|| meta.agent_session_id.clone())
             .flatten()
     }
-    /// Ticket 992: text or keys go to this session's input box now (see `touched`).
+    /// Text or keys go to this session's input box now.
     pub(super) fn touch_input(&mut self, id: &str) {
         let a = self.queue.attention(id);
-        self.touched
-            .insert(id.to_string(), a.completion_seq + u64::from(a.working));
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.delivery.touch_input(a.completion_seq, a.working);
+        }
     }
-    /// Ticket 992 rule 4: a seat with no turn running, no question waiting, nothing queued or on its way, and a turn
-    /// finished since the last text or key went to its input box (so no draft and no just-sent task is in it: ending
-    /// the seat would drop them). Only such a seat is ended for a task at another level.
+    /// A seat with no turn running, no question waiting, nothing queued or on its way, and a turn
+    /// finished since the last text or key went to its input box.
     pub(crate) fn seat_idle(&self, id: &str) -> bool {
         let a = self.queue.attention(id);
         !a.working
             && !a.waiting
-            && !self.composed.contains_key(id)
-            && self
-                .delivery_inflight
-                .get(id)
-                .is_none_or(|seq| a.completion_seq > *seq)
-            && self
-                .touched
-                .get(id)
-                .is_some_and(|mark| a.completion_seq > *mark)
-            && self
-                .entries
-                .get(id)
-                .is_some_and(|e| e.meta.send_queue.is_empty() && !e.input.pending())
+            && self.entries.get(id).is_some_and(|e| {
+                e.meta.send_queue.is_empty() && e.delivery.seat_idle(a.completion_seq)
+            })
     }
     /// Ticket 1130 B-L3: a turn runs or waits at a question: "New conversation" stops such a seat at once. One between
     /// turns is not busy (a Lead then hands over first).

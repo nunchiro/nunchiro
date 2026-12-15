@@ -940,7 +940,7 @@ mod tests {
         f.finish_turn(&parent);
         f.core.deliver().unwrap();
         assert!(
-            f.core.pending_enter.contains_key(&parent),
+            f.core.entries[&parent].delivery.pending_enter.is_some(),
             "the Enter waits"
         );
         assert!(
@@ -964,7 +964,7 @@ mod tests {
             )
             .unwrap();
         for _ in 0..40 {
-            if !f.core.pending_enter.contains_key(&parent) {
+            if f.core.entries[&parent].delivery.pending_enter.is_none() {
                 break;
             }
             f.core.flush_enters().unwrap();
@@ -990,7 +990,7 @@ mod tests {
             "{:?}",
             statuses(&f, &parent)
         );
-        assert!(f.core.left_typed.contains(&parent));
+        assert!(f.core.entries[&parent].delivery.left_typed);
         let row = f.core.entries[&parent]
             .meta
             .send_queue
@@ -1001,7 +1001,7 @@ mod tests {
         f.core.finish_send(&parent, &row.id, "attempting").unwrap();
         assert_eq!(f.core.write_send(&parent, &row), Ok(true));
         for _ in 0..40 {
-            if !f.core.pending_enter.contains_key(&parent) {
+            if f.core.entries[&parent].delivery.pending_enter.is_none() {
                 break;
             }
             f.core.flush_enters().unwrap();

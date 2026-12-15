@@ -496,13 +496,10 @@ impl Sessions {
     /// way, a switch or a walk, a start, a turn, or a screen the core waits on. A seat at rest (including one sitting
     /// on a settled permission or question card) has none of these.
     pub(crate) fn in_flight(&self) -> bool {
-        !(self.pending_enter.is_empty()
-            && self.submitted.is_empty()
-            && self.typed_answers.is_empty()
-            && self.folder_grants.is_empty()
-            && self.homing.is_empty())
+        !(self.typed_answers.is_empty() && self.folder_grants.is_empty() && self.homing.is_empty())
             || self.entries.iter().any(|(id, e)| {
-                e.card_due.is_some()
+                e.delivery.in_flight()
+                    || e.card_due.is_some()
                     || e.observer.unredrawn.is_some()
                     || e.agent_live()
                         && (e.switch.is_some()
@@ -529,8 +526,10 @@ impl Sessions {
                 closing.until.saturating_sub(close_clock()),
             ));
         }
-        for (_, _, _, _, at) in self.hand_sent.values() {
-            take((*at + HAND_PROOF).saturating_duration_since(now));
+        for entry in self.entries.values() {
+            if let Some(hand) = &entry.delivery.hand_sent {
+                take((hand.at + HAND_PROOF).saturating_duration_since(now));
+            }
         }
         if let Some(d) = self.next_enter_deadline(now) {
             take(d);
@@ -573,13 +572,13 @@ impl Sessions {
                 take(due.saturating_duration_since(now));
             }
             if !e.meta.send_queue.is_empty() || self.home_ask.contains(id) {
-                if let Some(t) = self.typing_until.get(id)
-                    && *t > now
+                if let Some(t) = e.delivery.typing_until
+                    && t > now
                 {
                     take(t.duration_since(now));
                 }
-                if let Some(t) = self.direct_until.get(id)
-                    && *t > now
+                if let Some(t) = e.delivery.direct_until
+                    && t > now
                 {
                     take(t.duration_since(now));
                 }

@@ -63,7 +63,7 @@ fn a_terminal_report_never_reaches_a_dialog() {
     }
     assert_eq!(got(&f), b"", "a terminal report was typed into the dialog");
     assert!(
-        !f.core.entries[&f.id].input.edited(),
+        !f.core.entries[&f.id].delivery.input.edited(),
         "a report is no key of the owner's"
     );
     report_typed(&mut f, "\x1b[<64;10;5M").unwrap();

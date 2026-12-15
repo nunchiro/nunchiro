@@ -1143,6 +1143,68 @@ fn composer_send_text(
     Ok(None)
 }
 
+const ACP_NO_TERMINAL: &str =
+    "an ACP agent has no terminal: send words, or use send-keys <id> esc to stop its turn";
+
+/// Non-composer `SendText` on an ACP session (§5.6): one `send-text` is one whole prompt,
+/// `\x1b` alone stops a running turn (`Ack` at rest), terminal reports are `Ack` no-ops,
+/// and blank/control text returns a clear error instead of `session is not running`.
+fn acp_send_text(sessions: &mut Sessions, id: &str, text: &str) -> Response {
+    let entry = sessions.entry(id)?;
+    if !entry.agent_live() || entry.acp.is_none() {
+        return Err("agent is not running".into());
+    }
+    if terminal_report(text) {
+        return Ok(Reply::Ack);
+    }
+    if text == "\x1b" {
+        let prompting = entry
+            .acp
+            .as_ref()
+            .is_some_and(crate::acp::Acp::prompting);
+        if !prompting {
+            return Ok(Reply::Ack);
+        }
+        return sessions.send("user", id, String::new(), vec!["esc".into()], false);
+    }
+    let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+    if words.trim().is_empty() || crate::delivery::check_text(AgentKind::Acp, &words).is_err() {
+        return Err(ACP_NO_TERMINAL.into());
+    }
+    let reply = sessions.send("user", id, words.clone(), vec![], true)?;
+    if !plain.ends_with('\r') {
+        sessions.entry(id)?.delivery.held_enter = true;
+    }
+    sessions.told(id, &words);
+    Ok(reply)
+}
+
+/// Non-composer `SendKeys` on an ACP session (§5.6): `esc`/`ctrl+c` stops a running turn,
+/// `enter` alone right after `send-text` consumes `held_enter` (`Ack`), any other key errors clearly.
+fn acp_send_keys(sessions: &mut Sessions, id: &str, keys: &[String]) -> Response {
+    let entry = sessions.entry(id)?;
+    if !entry.agent_live() || entry.acp.is_none() {
+        return Err("agent is not running".into());
+    }
+    if interrupt_key(keys) {
+        let prompting = entry
+            .acp
+            .as_ref()
+            .is_some_and(crate::acp::Acp::prompting);
+        if !prompting {
+            return Ok(Reply::Ack);
+        }
+        return sessions.send("user", id, String::new(), keys.to_vec(), false);
+    }
+    if matches!(keys, [k] if k.eq_ignore_ascii_case("enter"))
+        && std::mem::take(&mut sessions.entry(id)?.delivery.held_enter)
+    {
+        return Ok(Reply::Ack);
+    }
+    Err(ACP_NO_TERMINAL.into())
+}
+
 /// Raw terminal / composer `SendText` handler extracted from `Sessions::handle`.
 pub(super) fn handle_send_text(
     sessions: &mut Sessions,
@@ -1167,6 +1229,9 @@ pub(super) fn handle_send_text(
     sessions.lead_enter(&id, &text)?;
     if composer && let Some(reply) = composer_send_text(sessions, &id, &text, &seen)? {
         return Ok(reply);
+    }
+    if !composer && sessions.entry(&id)?.meta.kind == AgentKind::Acp {
+        return acp_send_text(sessions, &id, &text);
     }
     // Terminal reports (focus, mouse, device/mode answers) are not user input and must not mark
     // the input box as hand-edited (otherwise focus reports block automatic wake lines).
@@ -1300,17 +1365,19 @@ pub(super) fn handle_send_keys(
         return sessions.agent_keys("user", &id, keys, true);
     }
     let is_esc = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"));
-    let composer_held_enter = composer
-        && matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("enter"))
+    let held_enter = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("enter"))
         && sessions.entry(&id)?.delivery.held_enter;
     if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
         && !is_esc
-        && !composer_held_enter
+        && !held_enter
     {
         return Err("model switch in progress".into());
     }
     if sessions.walk_hold(&id) && !is_esc {
         return Err(MODE_BUSY.into());
+    }
+    if !composer && sessions.entry(&id)?.meta.kind == AgentKind::Acp {
+        return acp_send_keys(sessions, &id, &keys);
     }
     let mut data = Vec::new();
     for key in &keys {

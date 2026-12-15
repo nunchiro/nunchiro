@@ -445,3 +445,110 @@ fn acp_steer_close_cancels_the_row() {
     thread::sleep(Duration::from_millis(120));
     assert_eq!(prompt_texts(&core).len(), 1, "no write after close");
 }
+
+#[test]
+fn send_text_reaches_an_acp_agent_as_one_prompt() {
+    let core = Core::new("acpsendtxt", &[]);
+    let id = core.start_acp();
+
+    // Without trailing \r, followed by `send_keys enter` (the "text, then enter" idiom) -> one prompt.
+    let r1 = core.raw(json!({"op":"send_text","id":id,"text":"say:no-cr"}));
+    assert_eq!(r1["Ok"]["type"], "delivery", "{r1}");
+    assert_eq!(r1["Ok"]["send"]["status"], "delivered", "{r1}");
+    let ent = core.raw(json!({"op":"send_keys","id":id,"keys":["enter"]}));
+    assert!(ent["Ok"].is_object(), "follow-up enter must Ack: {ent}");
+    // A second lone enter is refused with the clear ACP error.
+    let ent2 = core.raw(json!({"op":"send_keys","id":id,"keys":["enter"]}));
+    assert!(
+        ent2["Err"]
+            .as_str()
+            .unwrap_or("")
+            .contains("an ACP agent has no terminal"),
+        "{ent2}"
+    );
+    wait_idle(&core, &id, 1);
+
+    // With trailing \r and paste wrappers -> stripped, one prompt, no held_enter.
+    let r2 = core.raw(json!({"op":"send_text","id":id,"text":"\x1b[200~say:with-cr\r\x1b[201~"}));
+    assert_eq!(r2["Ok"]["type"], "delivery", "{r2}");
+    wait_idle(&core, &id, 2);
+
+    // While busy -> queued Delivery reply!
+    let hold = core.raw(json!({"op":"send_text","id":id,"text":"hold"}));
+    assert_eq!(hold["Ok"]["type"], "delivery", "{hold}");
+    wait_working(&core, &id);
+    let busy = core.raw(json!({"op":"send_text","id":id,"text":"say:queued-by-send-text"}));
+    assert_eq!(busy["Ok"]["type"], "delivery", "{busy}");
+    assert_eq!(busy["Ok"]["send"]["status"], "queued", "{busy}");
+
+    // Blank / control text -> clear ACP error.
+    let blank = core.raw(json!({"op":"send_text","id":id,"text":"   "}));
+    assert!(
+        blank["Err"]
+            .as_str()
+            .unwrap_or("")
+            .contains("an ACP agent has no terminal"),
+        "{blank}"
+    );
+    let ctrl = core.raw(json!({"op":"send_text","id":id,"text":"\x07"}));
+    assert!(
+        ctrl["Err"]
+            .as_str()
+            .unwrap_or("")
+            .contains("an ACP agent has no terminal"),
+        "{ctrl}"
+    );
+
+    // Release held turn via send_keys esc -> queued prompt runs once.
+    let esc = core.raw(json!({"op":"send_keys","id":id,"keys":["esc"]}));
+    assert!(esc["Ok"].is_object(), "{esc}");
+    wait_idle(&core, &id, 4);
+    assert_eq!(
+        prompt_texts(&core),
+        vec!["say:no-cr", "say:with-cr", "hold", "say:queued-by-send-text"]
+    );
+}
+
+#[test]
+fn send_text_esc_stops_an_acp_turn() {
+    let core = Core::new("acpesc", &[]);
+    let id = core.start_acp();
+
+    // At rest: `\x1b` alone returns Ack without sending session/cancel.
+    let idle_esc = core.raw(json!({"op":"send_text","id":id,"text":"\x1b"}));
+    assert!(idle_esc["Ok"].is_object(), "idle esc: {idle_esc}");
+    assert!(core.logged("session/cancel").is_empty());
+
+    // While running: `\x1b` alone stops the turn via session/cancel.
+    let p = core.raw(json!({"op":"agent_prompt","id":id,"text":"hold"}));
+    assert!(p["Ok"].is_object(), "{p}");
+    wait_working(&core, &id);
+    let stop = core.raw(json!({"op":"send_text","id":id,"text":"\x1b"}));
+    assert!(stop["Ok"].is_object(), "busy esc: {stop}");
+    wait_idle(&core, &id, 1);
+    assert_eq!(core.logged("session/cancel").len(), 1);
+}
+
+#[test]
+fn focus_report_is_no_acp_prompt() {
+    let core = Core::new("acpfocus", &[]);
+    let id = core.start_acp();
+    for report in ["\x1b[I", "\x1b[O", "\x1b[1;1R"] {
+        let r = core.raw(json!({"op":"send_text","id":id,"text":report}));
+        assert!(r["Ok"].is_object(), "report {report:?}: {r}");
+    }
+    thread::sleep(Duration::from_millis(120));
+    assert!(prompt_texts(&core).is_empty(), "terminal reports must send no prompt");
+}
+
+#[test]
+fn send_text_to_an_ended_acp_agent_says_so() {
+    let core = Core::new("acpended", &[]);
+    let id = core.start_acp();
+    let closed = core.raw(json!({"op":"close","id":id}));
+    assert!(closed["Ok"].is_object(), "{closed}");
+    let r = core.raw(json!({"op":"send_text","id":id,"text":"hello"}));
+    assert_eq!(r["Err"], "agent is not running", "{r}");
+    let k = core.raw(json!({"op":"send_keys","id":id,"keys":["esc"]}));
+    assert_eq!(k["Err"], "agent is not running", "{k}");
+}

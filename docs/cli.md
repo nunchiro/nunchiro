@@ -173,7 +173,7 @@ output was dropped); a session closed or never stopped cleanly has none. That sa
 session printed (a `cat .env`); it is kept until the session is closed.
 
 ### `nunchiro session send-text <id> <text>`
-Writes `<text>` to the session's terminal exactly as given. No Enter is added. Slash commands follow the rule under
+Writes `<text>` to the session's terminal exactly as given. No Enter is added. For an ACP agent, one `send-text` is one whole prompt; no Enter is needed (a lone ESC stops a running turn). Slash commands follow the rule under
 `agent prompt`. While a new agent session is still starting (its input box not drawn yet, when Claude drops typed
 keys) the command waits until it is ready, as the window's composer holds a first message (ticket 1025). A start
 question on its screen (folder trust, imports) is answered with `send-keys`, not with text: `send-text` holds the text
@@ -182,7 +182,7 @@ fails with "not sent: ... start question", and types nothing. A question after t
 prompt) takes the text at once.
 
 ### `nunchiro session send-keys <id> <key>...`
-Sends keys such as `enter`, `esc`, `down`, `up`, or a choice's number `0` to `9` (`send-keys <id> 1 enter`).
+Sends keys such as `enter`, `esc`, `down`, `up`, or a choice's number `0` to `9` (`send-keys <id> 1 enter`). On an ACP agent, `esc` or `ctrl+c` stops a running turn, and `enter` right after `send-text` acknowledges the prompt without sending a second one.
 The owner CLI sends no `seen` ids (`session send-keys` has no `--seen`), so it cannot use the Esc gate to dismiss a dialog; the owner answers the dialog by hand (ticket 123, Owner CLI behaviour).
 
 ### `nunchiro session close <id>`

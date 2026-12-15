@@ -1346,16 +1346,23 @@ fn acp_composer_text_is_one_prompt_and_its_enter_is_taken() {
         ((!got.is_empty()).then_some(got), mark)
     });
     assert_eq!(prompts, [text], "one prompt, the words as typed");
-    // Not from the composer, and an Enter with no words before it: refused as before.
+    // Plain `send_text` on a live ACP agent sends one prompt (UX-MID-01 §5.6); a lone composer Enter is still refused.
     let plain = core.raw(json!({"op":"send_text","id":id,"text":"x"}));
-    assert_eq!(plain["Err"], "session is not running", "{plain}");
+    assert_eq!(plain["Ok"]["type"], "delivery", "{plain}");
+    let after_plain_enter = core.raw(json!({"op":"send_keys","id":id,"keys":["enter"]}));
+    assert!(after_plain_enter["Ok"].is_object(), "{after_plain_enter}");
     let lone =
         core.raw(json!({"op":"send_keys","id":id,"keys":["enter"],"seen":[],"composer":true}));
     assert!(lone["Err"].is_string(), "{lone}");
+    let prompts2 = wait_until("second plain send_text prompt", STALL, || {
+        let n = core.logged("session/prompt").len();
+        ((n >= 2).then_some(n), n.to_string())
+    });
     thread::sleep(Duration::from_millis(300));
+    assert_eq!(prompts2, 2, "plain send_text + enter sent one prompt");
     assert_eq!(
         core.logged("session/prompt").len(),
-        1,
+        2,
         "nothing more reached the agent"
     );
 }

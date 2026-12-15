@@ -35,7 +35,7 @@ export const GROUPS: Record<string, string[]> = {
    
     'ask {} already timed out', 'unknown account "{}" for {}; see nunchiro account list', 'unknown account "{}"; the accounts are: {} (or own)', 'unknown {} account', "this conversation's account is no longer in the account list", 'no agent "{}" in agents.toml',
     'the agent no longer reports this sign-in method', 'no update is running', 'board decision not found', 'board session not found', 'linked board session not found', 'manual card not found', 'waits_on card not found: {}', 'attached session not found: {}',
-    'board column not found', 'board card not found: {}', 'new board card not found', 'integration source not found', 'integration source card not found', 'fork message unavailable',
+    'board column not found', 'board card not found: {}', 'new board card not found', 'fork message unavailable',
     'not a changed file', 'unknown service', 'no such device', 'browser connection revoked or not tracked', 'conversation {} is not in the agents\' folders', 'not a transcript under the agent\'s folder',
     'that library is not pinned', 'remote decision not found', 'retry needs a listed machine alias', 'unknown clone', 'no such schedule', 'session has no log', 'unknown group {}', 'token not found', 'decision not found',
     'message not found in this room', 'ask not found in this room', 'send not found', 'send is not queued', 'worktree not managed or outside grants', 'worktree not managed',
@@ -152,7 +152,7 @@ export const GROUPS: Record<string, string[]> = {
     'memory search unavailable', // chat/recall.rs: the search index's lock (Forget on a bot's Memory tab)
    
     'handoff not sent', 'sha256 does not match the bytes received', 'theme fetcher unavailable', 'update list unavailable', 'sign-in list unavailable', 'account registry unavailable', 'session registry unavailable', 'the entry did not round-trip through agents.toml', 'Stop store unavailable', 'session list unavailable', 'chat store unavailable', 'chat source unavailable', 'transcript source unavailable', 'chat unavailable',
-    'sessions unavailable', 'cache unavailable', 'browser broker unavailable', 'integration source state unavailable', 'clone list unavailable', 'room cache unavailable', 'room pins unavailable', 'token store unavailable', 'widget state unavailable', 'widget act state unavailable', 'version probe thread: {}',
+    'sessions unavailable', 'cache unavailable', 'browser broker unavailable', 'clone list unavailable', 'room cache unavailable', 'room pins unavailable', 'token store unavailable', 'widget state unavailable', 'widget act state unavailable', 'version probe thread: {}',
     "test results unavailable", "plugin runs unavailable", // acp/turn.rs, plugins.rs
     "triggers unavailable", // schedule/triggers.rs
     "plugin installs unavailable", // plugins_online.rs: Browse plugins > Install

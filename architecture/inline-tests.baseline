@@ -34,7 +34,7 @@
 72 crates/nunchiro-core/src/approval/manifest.rs
 199 crates/nunchiro-core/src/auto_pull.rs
 51 crates/nunchiro-core/src/board/config.rs
-80 crates/nunchiro-core/src/board/sources/mod.rs
+75 crates/nunchiro-core/src/board/sources/mod.rs
 378 crates/nunchiro-core/src/browser/mod.rs
 298 crates/nunchiro-core/src/chat/kids.rs
 133 crates/nunchiro-core/src/chat/search.rs

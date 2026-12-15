@@ -30,7 +30,6 @@ pub const BOARD_ALL_OPS: &[&str] = &[
     "board_self",
     "board_source_status",
     "board_source_grant",
-    "board_source_move",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,11 +182,6 @@ pub enum BoardReq {
         level: ApprovalLevel,
         hash: String,
     },
-    BoardSourceMove {
-        name: String,
-        id: String,
-        column: String,
-    },
 }
 
 const OWNER_LOCAL_LOCKED: AccessRow = HUMAN_ONLY;
@@ -249,7 +243,6 @@ impl BoardReq {
             Self::BoardSelf => "board_self",
             Self::BoardSourceStatus { .. } => "board_source_status",
             Self::BoardSourceGrant { .. } => "board_source_grant",
-            Self::BoardSourceMove { .. } => "board_source_move",
         }
     }
 
@@ -271,7 +264,6 @@ impl BoardReq {
             Self::BoardSelf => "BoardSelf",
             Self::BoardSourceStatus { .. } => "BoardSourceStatus",
             Self::BoardSourceGrant { .. } => "BoardSourceGrant",
-            Self::BoardSourceMove { .. } => "BoardSourceMove",
         }
     }
 
@@ -292,8 +284,7 @@ impl BoardReq {
             | Self::BoardColumnsPut { .. }
             | Self::BoardSettingsPut { .. }
             | Self::BoardUndo { .. }
-            | Self::BoardSourceStatus { .. }
-            | Self::BoardSourceMove { .. } => OWNER_FWD_LOCKED,
+            | Self::BoardSourceStatus { .. } => OWNER_FWD_LOCKED,
         }
     }
 
@@ -367,11 +358,6 @@ impl BoardReq {
                 name: take_typed(fields, "name")?,
                 level: take_typed(fields, "level")?,
                 hash: take_typed(fields, "hash")?,
-            }),
-            "board_source_move" => Ok(BoardReq::BoardSourceMove {
-                name: take_typed(fields, "name")?,
-                id: take_typed(fields, "id")?,
-                column: take_typed(fields, "column")?,
             }),
             other => Err(de::Error::unknown_variant(other, BOARD_ALL_OPS)),
         }

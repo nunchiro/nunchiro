@@ -454,7 +454,6 @@ fn board_owner_only_requests_stay_refused() {
         json!({"op": "board_columns_put", "revision": revision, "columns": []}),
         json!({"op": "board_resolve", "identity": id, "updated_at": 0}),
         json!({"op": "board_source_status", "name": "gh"}),
-        json!({"op": "board_source_move", "name": "gh", "id": "1", "column": "done"}),
     ] {
         assert_eq!(
             h.call(&coord_token, request.clone()),

@@ -93,11 +93,6 @@ fn board_corpus() -> Vec<BoardReq> {
             level: ApprovalLevel::Act,
             hash: "h123".into(),
         },
-        BoardReq::BoardSourceMove {
-            name: "gh".into(),
-            id: "i1".into(),
-            column: "done".into(),
-        },
     ]
 }
 

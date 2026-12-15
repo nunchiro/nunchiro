@@ -149,7 +149,6 @@ pub const ALL_OPS: &[&str] = &[
     "window_auth",
     "board_source_status",
     "board_source_grant",
-    "board_source_move",
     "files_list",
     "file_read",
     "file_write",

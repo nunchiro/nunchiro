@@ -19631,31 +19631,6 @@
         },
         {
           "properties": {
-            "column": {
-              "type": "string"
-            },
-            "id": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
-            },
-            "op": {
-              "const": "board_source_move",
-              "type": "string"
-            }
-          },
-          "required": [
-            "op",
-            "name",
-            "id",
-            "column"
-          ],
-          "type": "object",
-          "x-stability": "window"
-        },
-        {
-          "properties": {
             "op": {
               "const": "files_list",
               "type": "string"

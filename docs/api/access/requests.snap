@@ -57,7 +57,6 @@ BoardSelf | owner=any agent=allow_check token=never home_lock=deny browser=deny 
 BoardSettingsPut | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardSnapshot | owner=any agent=allow token=full home_lock=deny browser=watch peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=true holds_active=true
 BoardSourceGrant | owner=any agent=ask_owner token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
-BoardSourceMove | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardSourceStatus | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardTaskPut | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardUndo | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true

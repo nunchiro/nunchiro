@@ -908,8 +908,6 @@ column. `id` is scoped by `source_name`. All new requests are owner-only (V1A-23
   grant for the displayed source/hash; the widget CLI keeps its original meaning.
 - `board_source_grant {name,level,hash}`: grants only the displayed source content, returns the same
   approval view. A stale hash refuses without a grant.
-- `board_source_move {name,id,column}`: `name` is the declaration name; changes only the in-memory
-  drag position after checking the card and column, returns `ack`.
 
 Wire request discriminator: `op`. The board UI and its use of the existing permission-sheet fields
 are ticket 16's handoff, not part of this core lane. No integration queue items or write-back here.

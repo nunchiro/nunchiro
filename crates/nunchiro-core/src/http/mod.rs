@@ -569,7 +569,15 @@ fn connection(
             }
         }
     });
-    let served = result.and_then(|ws| serve(ws, registry, stopping, home, None, lease));
+    let served = result.and_then(|ws| {
+        let queued = registry.lock().ok().is_some_and(|mut reg| {
+            crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut reg)
+        });
+        if queued {
+            crate::pty::wake_windows();
+        }
+        serve(ws, registry, stopping, home, None, lease)
+    });
     if let Ok(closer) = closer {
         let _ = closer.shutdown(std::net::Shutdown::Both);
     }

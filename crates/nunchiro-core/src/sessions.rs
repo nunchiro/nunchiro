@@ -66,7 +66,7 @@ pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for e
 mod screen;
 mod seats;
 mod send;
-mod settings;
+pub(crate) mod settings;
 mod spawn;
 mod start;
 #[cfg(test)]

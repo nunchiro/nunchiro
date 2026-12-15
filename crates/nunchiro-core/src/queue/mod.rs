@@ -425,6 +425,9 @@ pub struct Queue {
     hold_caps: BTreeMap<String, u64>,
     /// Bounded ring of internal Receipts with 24h Undo, persisted in `<home>/receipts.json`.
     receipts: receipt::ReceiptRing,
+    /// Transient flag set at startup for existing installs without `browser.agent_default`,
+    /// flushed on first owner WS connect or first agent browser request for older-CLI compat.
+    pending_seal_agent_browser_ask: bool,
 }
 /// v1b-40 r2: the integer `version` of an over-cap queue file, streamed without keeping the rest; `None` unless the
 /// file is one JSON object (as the in-cap path requires).

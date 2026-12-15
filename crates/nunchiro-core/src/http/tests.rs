@@ -1850,3 +1850,136 @@ fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_p
         serde_json::json!("com.apple.TextEdit")
     );
 }
+
+#[test]
+fn owner_ws_connect_flushes_deferred_seal_agent_browser_once() {
+    use crate::api::{Reply, Request, SessionReq};
+    use crate::queue::OwnerAsk;
+    use crate::sessions::Sessions;
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("ws-defer-seal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    std::fs::write(home.join("core.token"), "existing-v010-token").unwrap();
+
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    // Before any owner WS connects, Request::List snapshot has zero seal_agent_browser cards.
+    match registry
+        .lock()
+        .unwrap()
+        .handle(Request::Session(SessionReq::List))
+        .unwrap()
+    {
+        Reply::Snapshot {
+            owner_decisions, ..
+        } => assert!(owner_decisions.is_empty(), "{owner_decisions:?}"),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (port, token) = super::spawn(&home, registry.clone(), stopping.clone()).unwrap();
+
+    let read_snapshot = |ws: &mut tungstenite::WebSocket<
+        tungstenite::stream::MaybeTlsStream<std::net::TcpStream>,
+    >| {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            if let Ok(Message::Text(text)) = ws.read()
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+                && v["event"] == "snapshot"
+            {
+                return v;
+            }
+        }
+        panic!("timed out waiting for snapshot event");
+    };
+
+    // First owner WS connect flushes and pushes the migration card in the initial snapshot.
+    let mut ws1 = connect(port, &token);
+    let snap1 = read_snapshot(&mut ws1);
+    let owner1 = snap1["owner_decisions"].as_array().unwrap();
+    assert_eq!(owner1.len(), 1, "{snap1}");
+    assert_eq!(owner1[0]["owner"]["type"], "seal_agent_browser");
+    let first_id = owner1[0]["id"].as_str().unwrap().to_string();
+
+    // Second owner WS connect is idempotent: same single card, no duplicate.
+    let mut ws2 = connect(port, &token);
+    let snap2 = read_snapshot(&mut ws2);
+    let owner2 = snap2["owner_decisions"].as_array().unwrap();
+    assert_eq!(owner2.len(), 1, "{snap2}");
+    assert_eq!(owner2[0]["id"].as_str().unwrap(), first_id);
+    assert_eq!(
+        registry
+            .lock()
+            .unwrap()
+            .queue
+            .owner_items()
+            .iter()
+            .filter(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
+            .count(),
+        1
+    );
+
+    let _ = ws1.close(None);
+    let _ = ws2.close(None);
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn owner_ws_connect_skips_seal_agent_browser_when_already_answered() {
+    use crate::api::Request;
+    use crate::sessions::Sessions;
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("ws-defer-seal-answered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    std::fs::write(home.join("settings.json"), r#"{"keep_awake":true}"#).unwrap();
+
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let patch = serde_json::from_value(
+        serde_json::json!({"features": {"browser.agent_default": "sealed"}}),
+    )
+    .unwrap();
+    registry
+        .lock()
+        .unwrap()
+        .handle(Request::QuitSettings { patch })
+        .unwrap();
+
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (port, token) = super::spawn(&home, registry.clone(), stopping.clone()).unwrap();
+    let mut ws = connect(port, &token);
+    let started = Instant::now();
+    let snap = loop {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timed out waiting for snapshot event"
+        );
+        if let Ok(Message::Text(text)) = ws.read()
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+            && v["event"] == "snapshot"
+        {
+            break v;
+        }
+    };
+    assert!(
+        snap["owner_decisions"]
+            .as_array()
+            .is_none_or(|items| items.is_empty()),
+        "already-answered install must not queue seal_agent_browser on WS connect: {snap}"
+    );
+    assert!(registry.lock().unwrap().queue.owner_items().is_empty());
+
+    let _ = ws.close(None);
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+}

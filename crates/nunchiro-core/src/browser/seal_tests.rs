@@ -105,6 +105,9 @@ fn existing_install_keeps_built_in_until_card_is_answered() {
     std::fs::write(home.join("settings.json"), r#"{"keep_awake":true}"#).unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     assert!(read_features(&mut core)["browser.agent_default"].is_null());
+    assert!(core.queue.owner_items().is_empty());
+    assert!(crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
+    assert!(!crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
     let cards = core.queue.owner_items();
     assert_eq!(cards.len(), 1);
     assert_eq!(
@@ -116,6 +119,8 @@ fn existing_install_keeps_built_in_until_card_is_answered() {
     // Restarting before answering keeps built-in and does not duplicate the card.
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     assert!(read_features(&mut core)["browser.agent_default"].is_null());
+    assert_eq!(core.queue.owner_items().len(), 1);
+    assert!(!crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
     assert_eq!(core.queue.owner_items().len(), 1);
     core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card_id,
@@ -129,6 +134,7 @@ fn existing_install_keeps_built_in_until_card_is_answered() {
     // Never repeats after Yes.
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     assert_eq!(read_features(&mut core)["browser.agent_default"], "sealed");
+    assert!(!crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
     assert!(core.queue.owner_items().is_empty());
     drop(core);
     let _ = std::fs::remove_dir_all(home);
@@ -139,6 +145,8 @@ fn existing_install_card_no_writes_built_in_and_never_repeats() {
     let home = temp_home("existing-no");
     std::fs::write(home.join("settings.json"), "{}").unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    assert!(core.queue.owner_items().is_empty());
+    assert!(crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
     let card_id = core.queue.owner_items()[0].id.clone();
     core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
         item: card_id,
@@ -157,11 +165,12 @@ fn existing_install_card_no_writes_built_in_and_never_repeats() {
         read_features(&mut core)["browser.agent_default"],
         "built-in"
     );
+    assert!(!crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
     assert!(core.queue.owner_items().is_empty());
     drop(core);
     let _ = std::fs::remove_dir_all(home);
 
-    // An existing install with sessions.json but no settings.json also keeps built-in + card.
+    // An existing install with sessions.json but no settings.json also keeps built-in + deferred card.
     let home_sessions = temp_home("existing-sessions-only");
     std::fs::write(
         home_sessions.join("sessions.json"),
@@ -170,6 +179,8 @@ fn existing_install_card_no_writes_built_in_and_never_repeats() {
     .unwrap();
     let mut core = crate::sessions::Sessions::open(&home_sessions).unwrap();
     assert!(read_features(&mut core)["browser.agent_default"].is_null());
+    assert!(core.queue.owner_items().is_empty());
+    assert!(crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut core));
     assert_eq!(core.queue.owner_items().len(), 1);
     drop(core);
     let _ = std::fs::remove_dir_all(home_sessions);
@@ -214,6 +225,37 @@ fn session_cannot_write_agent_default() {
             "must refuse invalid browser.agent_default: {bad}"
         );
     }
+    drop(core);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn existing_install_startup_snapshot_omits_seal_agent_browser_for_v010_compat() {
+    let home = temp_home("existing-v010-compat");
+    std::fs::write(home.join("core.token"), "existing-v010-token").unwrap();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    assert!(read_features(&mut core)["browser.agent_default"].is_null());
+    match core
+        .handle(Request::Session(crate::api::SessionReq::List))
+        .unwrap()
+    {
+        Reply::Snapshot {
+            owner_decisions, ..
+        } => {
+            assert!(
+                owner_decisions
+                    .iter()
+                    .all(|d| !matches!(d.owner, Some(crate::queue::OwnerAsk::SealAgentBrowser))),
+                "startup snapshot must omit seal_agent_browser before owner WS or browser action: {owner_decisions:?}"
+            );
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+    let queue_disk = std::fs::read_to_string(home.join("queue.json")).unwrap_or_default();
+    assert!(
+        !queue_disk.contains("seal_agent_browser"),
+        "queue.json must not contain seal_agent_browser at startup: {queue_disk}"
+    );
     drop(core);
     let _ = std::fs::remove_dir_all(home);
 }

@@ -603,3 +603,103 @@ fn truncated_refuse_local_only_and_malformed_wire_domain_line_behave_cleanly() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn first_agent_browser_request_flushes_deferred_seal_agent_browser_once() {
+    use crate::api::SessionReq;
+    use crate::queue::OwnerAsk;
+
+    let home = scratch_home("browser-defer-seal");
+    std::fs::write(home.join("settings.json"), r#"{"keep_awake":true}"#).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let token = "owner-tok";
+
+    // Right after startup, Request::List snapshot omits seal_agent_browser (v0.1.0-compatible).
+    match send_legacy(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        token,
+        token,
+        Request::Session(SessionReq::List),
+    )
+    .unwrap()
+    {
+        Reply::Snapshot {
+            owner_decisions, ..
+        } => assert!(owner_decisions.is_empty(), "{owner_decisions:?}"),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    let (session, agent_token) = {
+        let mut core = sessions.lock().unwrap();
+        start_live_shell(&mut core, &home, "browser-defer")
+    };
+
+    // First agent browser verb flushes the migration card even without a running desktop app.
+    let err1 = send_domain(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        token,
+        &agent_token,
+        BrowserReq::Browser {
+            verb: Verb::Open {
+                url: "https://example.com".into(),
+            },
+            note: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err1.contains("Nunchiro app open"),
+        "expected app-not-open error in headless test, got: {err1}"
+    );
+
+    let first_id = {
+        let reg = sessions.lock().unwrap();
+        let cards: Vec<_> = reg
+            .queue
+            .owner_items()
+            .into_iter()
+            .filter(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
+            .collect();
+        assert_eq!(cards.len(), 1, "first browser verb must queue one card");
+        cards[0].id.clone()
+    };
+
+    // Second agent browser verb is idempotent and does not duplicate the card.
+    let _ = send_domain(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        token,
+        &agent_token,
+        BrowserReq::Browser {
+            verb: Verb::Tabs {},
+            note: None,
+        },
+    );
+    {
+        let reg = sessions.lock().unwrap();
+        let cards: Vec<_> = reg
+            .queue
+            .owner_items()
+            .into_iter()
+            .filter(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
+            .collect();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, first_id);
+    }
+
+    let _ = sessions
+        .lock()
+        .unwrap()
+        .handle(Request::Session(SessionReq::Close { id: session.id }));
+    let _ = std::fs::remove_dir_all(&home);
+}

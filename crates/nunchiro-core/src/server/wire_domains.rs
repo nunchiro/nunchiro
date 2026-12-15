@@ -163,11 +163,18 @@ fn dispatch_browser(
             auth.owner,
             authed.request(),
             || {
-                let reg = sessions
+                let mut reg = sessions
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
                 let caller = reg.agent_caller(&auth.effective)?;
-                reg.authorize_browser_caller(&caller)
+                let authorized = reg.authorize_browser_caller(&caller)?;
+                let queued =
+                    crate::sessions::settings::flush_pending_seal_agent_browser_ask(&mut reg);
+                drop(reg);
+                if queued {
+                    crate::pty::wake_windows();
+                }
+                Ok(authorized)
             },
             raise,
         )

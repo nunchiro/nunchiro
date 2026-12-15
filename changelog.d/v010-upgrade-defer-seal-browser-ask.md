@@ -1,0 +1,1 @@
+- Defer the one-time agent browser sealing prompt until the window connects or an agent opens the browser, so in-app upgrades from v0.1.0 complete cleanly without rolling back on the older CLI's snapshot check.

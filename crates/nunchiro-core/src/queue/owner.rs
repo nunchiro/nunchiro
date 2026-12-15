@@ -808,6 +808,40 @@ impl Queue {
         })?;
         Ok(id)
     }
+    /// Records that an existing install still needs the one-time `SealAgentBrowser` card once an
+    /// owner window attaches or an agent browser verb runs (no-op if already queued on disk).
+    pub(crate) fn defer_seal_agent_browser_ask(&mut self) {
+        if !self
+            .disk
+            .owner
+            .iter()
+            .any(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
+        {
+            self.pending_seal_agent_browser_ask = true;
+        }
+    }
+    pub(crate) fn clear_pending_seal_agent_browser_ask(&mut self) {
+        self.pending_seal_agent_browser_ask = false;
+    }
+    /// Idempotently flushes a deferred `SealAgentBrowser` ask, returning `Ok(true)` iff a new card
+    /// was queued and persisted.
+    pub(crate) fn flush_seal_agent_browser_ask(&mut self, answered: bool) -> Result<bool, String> {
+        if !self.pending_seal_agent_browser_ask {
+            return Ok(false);
+        }
+        self.pending_seal_agent_browser_ask = false;
+        if answered
+            || self
+                .disk
+                .owner
+                .iter()
+                .any(|i| matches!(i.owner, Some(OwnerAsk::SealAgentBrowser)))
+        {
+            return Ok(false);
+        }
+        self.ask_owner("owner", OwnerAsk::SealAgentBrowser)?;
+        Ok(true)
+    }
     /// Ticket 1002 lane 2: drops the owner items `is` matches that were asked more than `max_age` ms before `now`, and
     /// returns them; a card with a yes waiting out its undo stays. Nothing is written when none is that old (the
     /// server's tick calls this each second).

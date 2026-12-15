@@ -407,6 +407,7 @@ impl Sessions {
     fn init_agent_browser_default(&mut self, existing_install: bool) {
         let key = crate::browser::AGENT_DEFAULT_KEY;
         if self.settings.features.contains_key(key) {
+            self.queue.clear_pending_seal_agent_browser_ask();
             let _ = self
                 .queue
                 .answer_owner(|i| matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)));
@@ -420,12 +421,7 @@ impl Sessions {
             self.persist_new_install_agent_default();
             return;
         }
-        if let Err(e) = self
-            .queue
-            .ask_owner("owner", queue::OwnerAsk::SealAgentBrowser)
-        {
-            eprintln!("seal agent browser card not queued: {e}");
-        }
+        self.queue.defer_seal_agent_browser_ask();
     }
     fn persist_new_install_agent_default(&self) {
         let path = self.home.join("settings.json");

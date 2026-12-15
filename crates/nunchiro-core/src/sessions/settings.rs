@@ -354,6 +354,7 @@ impl Sessions {
             .features
             .contains_key(crate::browser::AGENT_DEFAULT_KEY)
         {
+            self.queue.clear_pending_seal_agent_browser_ask();
             self.queue
                 .answer_owner(|i| matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)))?;
         }
@@ -654,5 +655,24 @@ pub(super) fn settings_file(path: &Path) -> Result<serde_json::Value, String> {
             .ok_or_else(|| "invalid settings: expected a JSON object".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
         Err(e) => Err(e.to_string()),
+    }
+}
+/// Flushes a deferred `OwnerAsk::SealAgentBrowser` ask once (idempotently), returning `true` when
+/// a new card was queued so callers can wake connected windows for an immediate snapshot push.
+pub(crate) fn flush_pending_seal_agent_browser_ask(sessions: &mut Sessions) -> bool {
+    let answered = sessions
+        .settings
+        .features
+        .contains_key(crate::browser::AGENT_DEFAULT_KEY);
+    match sessions.queue.flush_seal_agent_browser_ask(answered) {
+        Ok(true) => {
+            sessions.changed();
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            eprintln!("seal agent browser card not queued: {e}");
+            false
+        }
     }
 }

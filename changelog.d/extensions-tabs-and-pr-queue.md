@@ -1,0 +1,6 @@
+- Settings > Skills & hooks is now Settings > Extensions, with four tabs: Skills, Hooks, Agent plugins and MCP. Each row shows which agents get it. The Plugins page is now called Nunchiro plugins.
+- After you add or remove an MCP server, Extensions says so and offers to restart the open session and keep its conversation.
+- The Widget library link and your widgets are now on Settings > Layout.
+- A new Pull requests & merge queue view lists the pull requests of your sessions and projects, with their check state. Open it from the button at the right of the title bar or from the command palette.
+- Claude sessions that are not locked or read-only have /reload-plugins in the composer's / menu.
+- The session that directs a project is now called its Lead (it was Coordinator).

@@ -14,8 +14,8 @@ async function open(app: Page, core: Core) {
 
 const QUERIES = { en: ['api key', 'API keys', 'openrouter'], ko: ['API 키', 'api 키'] } as const;
 const SKILL = {
-  en: { settings: 'Settings', page: 'Skills & hooks', name: 'Nunchiro skill', about: 'How to start, prompt, wait for and read other coding agents' },
-  ko: { settings: '설정', page: '스킬·훅', name: 'Nunchiro 스킬', about: 'nunchiro CLI로 다른 코딩 에이전트를 시작하고' },
+  en: { settings: 'Settings', page: 'Extensions', name: 'Nunchiro skill', about: 'How to start, prompt, wait for and read other coding agents' },
+  ko: { settings: '설정', page: '확장', name: 'Nunchiro 스킬', about: 'nunchiro CLI로 다른 코딩 에이전트를 시작하고' },
 } as const;
 
 for (const [lang, locale] of [['en', 'en-US'], ['ko', 'ko-KR']] as const) {

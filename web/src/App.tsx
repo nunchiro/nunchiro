@@ -58,6 +58,8 @@ import { agentState, type BoardDecision, type Decision, type Session } from './t
 import { DecisionsWidget } from './decisions/DecisionsWidget'; // V2-8e
 import { focusCard } from './chat/DecisionCard'; // ticket 1030
 import { useTitleBar } from './chrome/useTitleBar';
+import { openPrQueue } from './pr/queue';
+import { PrQueueHost } from './pr/PrQueueView';
 import { useReduceTransparency } from './chrome/useReduceTransparency';
 import { answerOnce, withNote } from './queue/answer'; // V2-8e
 import type { OnAnswer } from './tree/DecisionLine'; // V2-8e
@@ -571,6 +573,9 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
             <span className="sp" />
             <span className="kbd">{label(bindings['palette.open']?.[0] ?? '', bindings)}</span>
           </button>
+          <button type="button" className="titleprs" data-hint-skip aria-label={t('prQueue.title')} data-tip={t('prQueue.title')} onClick={openPrQueue}>
+            <Icon name="git-branch" size={14} />
+          </button>
         </header>
       )}
       {editing && (
@@ -655,6 +660,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       )}
       <MigrationToast t={t} update={update} />
       <CoreKept t={t} /><CoreKept t={t} flag="coreForeign" />
+      <PrQueueHost sessions={sessions} t={t} />
       {hint && (
         <div className="titlehint" role="status">
           {t('mw.title.hidden')} · <span className="kbd">{label(bindings['palette.open']?.[0] ?? '', bindings)}</span> → {t('mw.title.show')}

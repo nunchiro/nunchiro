@@ -85,7 +85,7 @@ test('board_coordinator_cli_hint: the header names the coordinator and its child
   for (const n of [1, 2, 3, 4]) await start(core, p, `w${n}`, coord.token);
   const board = await openBoard(app, core);
   const indicator = board.locator('.bcoord');
-  await expect(indicator).toContainText('Coordinator: coord-1031 · 4 child sessions');
+  await expect(indicator).toContainText('Lead: coord-1031 · 4 child sessions');
   const cli = indicator.getByRole('button', { name: 'CLI ▾' });
   await expect(cli).toHaveAttribute('aria-expanded', 'false');
   await expect(board.locator('.bcli')).toHaveCount(0);

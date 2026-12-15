@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { ownerOk } from './acp-fakes';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 // The Folder list shows the home folder as ~ (settings/shell/Row.tsx `tilde`); a checkout under /Users/<name> shows it so.
 const tilde = (p: string) => p.replace(/^\/(Users|home)\/[^/]+/, '~');
@@ -140,7 +140,8 @@ test.describe('existing', () => {
     await expect.poll(ask, { timeout: 15_000 }).toBeFalsy();
     await openWindow(app, {}, core);
     await app.keyboard.press('Meta+Comma');
-    await goPage(app, 'Skills & hooks');
+    await goPage(app, 'Extensions');
+    await extTab(app, 'MCP');
     const own = app.locator('[data-mcp="own"]');
     const command = own.getByRole('textbox', { name: 'Command' });
     await expect(command).toBeVisible(); // a nav click leaves the focus on the page's title, as on every Settings page
@@ -168,7 +169,8 @@ test.describe('existing', () => {
     core.shell(core.project('api-server'), 'term');
     await openWindow(app, {}, core);
     await app.keyboard.press('Meta+Comma');
-    await goPage(app, 'Skills & hooks');
+    await goPage(app, 'Extensions');
+    await extTab(app, 'MCP');
     const own = app.locator('[data-mcp="own"]');
     const command = own.getByRole('textbox', { name: 'Command' });
     await command.fill('codex mcp add docs -- npx docs-mcp');
@@ -191,7 +193,8 @@ test.describe('existing', () => {
     core.hook(live.id, 'UserPromptSubmit'); // a turn in progress, none finished
     await openWindow(app, {}, core);
     await app.keyboard.press('Meta+Comma');
-    await goPage(app, 'Skills & hooks');
+    await goPage(app, 'Extensions');
+    await extTab(app, 'MCP');
     const own = app.locator('[data-mcp="own"]');
     await own.getByRole('textbox', { name: 'Command' }).fill('/bin/echo hi');
     // Enter submits only once Add is pressable (it is off while the page's first read is busy).

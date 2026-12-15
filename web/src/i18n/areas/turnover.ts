@@ -61,14 +61,14 @@ export const en = {
   'turnover.past': "{name} is past its turn budget ({n}): it hands over at its next pause",
   'turnover.keepIt': "Keep it",
   'turnover.startFailed': "Handoff checked, but the fresh session could not start: {reason}",
-  'turnover.startFailedNote': "This session keeps coordinating. Nothing is asked again until you pick.",
+  'turnover.startFailedNote': "This session keeps leading. Nothing is asked again until you pick.",
   'turnover.keepSession': "Keep this session",
   'turnover.retry': "Retry",
   'turnover.handNote': 'It writes its handoff note; a fresh session takes over once the note passes the check.',
   'turnover.err.ended': "{name}'s old session ended before the handoff finished, so no fresh session started.",
   'turnover.err.noSession': '{name} has no open session to hand over.',
   'turnover.err.stopped': 'The handover stopped: the old session ended or the core stopped while memory pressure held the fresh session.',
-  'turnover.err.notStarted': 'The fresh session did not start, so the old session keeps coordinating.',
+  'turnover.err.notStarted': 'The fresh session did not start, so the old session keeps leading.',
 };
 
 export const ko = {
@@ -95,14 +95,14 @@ export const ko = {
   'turnover.past': '{name}이(가) 턴 예산({n})을 넘었습니다: 다음에 멈출 때 인계합니다',
   'turnover.keepIt': '유지',
   'turnover.startFailed': '인계는 확인했지만 새 세션을 시작하지 못했습니다: {reason}',
-  'turnover.startFailedNote': '이 세션이 계속 조정합니다. 내가 고르기 전에는 다시 묻지 않습니다.',
+  'turnover.startFailedNote': '이 세션이 계속 이끕니다. 내가 고르기 전에는 다시 묻지 않습니다.',
   'turnover.keepSession': '이 세션 유지',
   'turnover.retry': '다시 시도',
   'turnover.handNote': '인계 노트를 쓰고, 노트가 확인을 통과하면 새 세션이 이어받습니다.',
   'turnover.err.ended': '인계가 끝나기 전에 {name}의 이전 세션이 끝나 새 세션을 시작하지 않았습니다.',
   'turnover.err.noSession': '{name}에 인계할 열린 세션이 없습니다.',
   'turnover.err.stopped': '인계가 멈췄습니다: 메모리 부족으로 새 세션이 대기하는 동안 이전 세션이 끝나거나 백그라운드 서비스가 멈췄습니다.',
-  'turnover.err.notStarted': '새 세션이 시작하지 않아 이전 세션이 계속 조정합니다.',
+  'turnover.err.notStarted': '새 세션이 시작하지 않아 이전 세션이 계속 이끕니다.',
 };
 
 export const ja = {
@@ -129,14 +129,14 @@ export const ja = {
   'turnover.past': '{name} はターン予算（{n}）を超えました：次の休止時に引き継ぎます',
   'turnover.keepIt': 'そのままにする',
   'turnover.startFailed': 'ハンドオフは確認済みですが、新しいセッションを開始できませんでした：{reason}',
-  'turnover.startFailedNote': 'このセッションがコーディネートを続けます。選ぶまで再び確認されることはありません。',
+  'turnover.startFailedNote': 'このセッションがリーダーを続けます。選ぶまで再び確認されることはありません。',
   'turnover.keepSession': 'このセッションを保持',
   'turnover.retry': '再試行',
   'turnover.handNote': 'ハンドオフメモを書き、メモが確認に通ると新しいセッションが引き継ぎます。',
   'turnover.err.ended': 'ハンドオフが終わる前に {name} の古いセッションが終了したため、新しいセッションは開始しませんでした。',
   'turnover.err.noSession': '{name} には引き継ぐ開いたセッションがありません。',
   'turnover.err.stopped': '引き継ぎが止まりました：メモリ不足で新しいセッションが保留されている間に、古いセッションが終了したかコアが停止しました。',
-  'turnover.err.notStarted': '新しいセッションが開始しなかったため、古いセッションがコーディネートを続けます。',
+  'turnover.err.notStarted': '新しいセッションが開始しなかったため、古いセッションがリーダーを続けます。',
 };
 
 export const zhHans = {
@@ -163,14 +163,14 @@ export const zhHans = {
   'turnover.past': '{name} 已超过轮次预算 ({n})：它会在下次暂停时交接',
   'turnover.keepIt': '保留它',
   'turnover.startFailed': '交接已检查，但新会话无法启动：{reason}',
-  'turnover.startFailedNote': '此会话继续协调。在你选择之前不会再询问。',
+  'turnover.startFailedNote': '此会话继续负责。在你选择之前不会再询问。',
   'turnover.keepSession': '保留此会话',
   'turnover.retry': '重试',
   'turnover.handNote': '它会写交接说明；说明通过检查后由新会话接手。',
   'turnover.err.ended': '{name} 的旧会话在交接完成前结束了，因此没有启动新会话。',
   'turnover.err.noSession': '{name} 没有可交接的打开会话。',
   'turnover.err.stopped': '交接已停止：在内存压力暂缓新会话期间，旧会话已结束或后台服务已停止。',
-  'turnover.err.notStarted': '新会话没有启动，因此旧会话继续协调。',
+  'turnover.err.notStarted': '新会话没有启动，因此旧会话继续负责。',
 };
 
 export const zhHant = {
@@ -197,14 +197,14 @@ export const zhHant = {
   'turnover.past': '{name} 已超過輪數預算（{n}）：會在下次暫停時交接',
   'turnover.keepIt': '保留',
   'turnover.startFailed': '交接已檢查，但新的工作階段無法啟動：{reason}',
-  'turnover.startFailedNote': '此工作階段會繼續協調。你選擇之前不會再詢問。',
+  'turnover.startFailedNote': '此工作階段會繼續負責。你選擇之前不會再詢問。',
   'turnover.keepSession': '保留此工作階段',
   'turnover.retry': '重試',
   'turnover.handNote': '它會寫交接筆記；筆記通過檢查後，由新的工作階段接手。',
   'turnover.err.ended': '{name} 的舊工作階段在交接完成前就結束了，因此沒有啟動新的工作階段。',
   'turnover.err.noSession': '{name} 沒有可交接的開啟中工作階段。',
   'turnover.err.stopped': '交接已停止：記憶體吃緊使新工作階段暫緩期間，舊工作階段結束或背景服務停止了。',
-  'turnover.err.notStarted': '新的工作階段沒有啟動，因此由舊的工作階段繼續協調。',
+  'turnover.err.notStarted': '新的工作階段沒有啟動，因此由舊的工作階段繼續負責。',
 };
 
 export const es = {
@@ -231,14 +231,14 @@ export const es = {
   'turnover.past': '{name} superó su presupuesto de turnos ({n}): hace el traspaso en su próxima pausa',
   'turnover.keepIt': 'Conservarla',
   'turnover.startFailed': 'Traspaso comprobado, pero la sesión nueva no pudo iniciarse: {reason}',
-  'turnover.startFailedNote': 'Esta sesión sigue coordinando. No se vuelve a preguntar nada hasta que elijas.',
+  'turnover.startFailedNote': 'Esta sesión sigue liderando. No se vuelve a preguntar nada hasta que elijas.',
   'turnover.keepSession': 'Conservar esta sesión',
   'turnover.retry': 'Reintentar',
   'turnover.handNote': 'Escribe su nota de traspaso; una sesión nueva toma el relevo cuando la nota pasa la comprobación.',
   'turnover.err.ended': 'La sesión anterior de {name} terminó antes de completarse el traspaso, así que no se inició ninguna sesión nueva.',
   'turnover.err.noSession': '{name} no tiene ninguna sesión abierta que traspasar.',
   'turnover.err.stopped': 'El traspaso se detuvo: la sesión anterior terminó o el núcleo se detuvo mientras la presión de memoria retenía la sesión nueva.',
-  'turnover.err.notStarted': 'La sesión nueva no se inició, así que la sesión anterior sigue coordinando.',
+  'turnover.err.notStarted': 'La sesión nueva no se inició, así que la sesión anterior sigue liderando.',
 };
 
 export const fr = {
@@ -265,14 +265,14 @@ export const fr = {
   'turnover.past': '{name} a dépassé son budget de tours ({n}) : il passe le relais à sa prochaine pause',
   'turnover.keepIt': 'La garder',
   'turnover.startFailed': 'Transfert vérifié, mais la nouvelle session n’a pas pu démarrer : {reason}',
-  'turnover.startFailedNote': 'Cette session continue de coordonner. Rien n’est redemandé avant votre choix.',
+  'turnover.startFailedNote': 'Cette session continue de diriger. Rien n’est redemandé avant votre choix.',
   'turnover.keepSession': 'Garder cette session',
   'turnover.retry': 'Réessayer',
   'turnover.handNote': 'Il écrit sa note de transfert ; une nouvelle session prend le relais une fois la note vérifiée.',
   'turnover.err.ended': 'L’ancienne session de {name} s’est terminée avant la fin du transfert, aucune nouvelle session n’a donc démarré.',
   'turnover.err.noSession': '{name} n’a aucune session ouverte à transférer.',
   'turnover.err.stopped': 'Le transfert s’est arrêté : l’ancienne session s’est terminée ou le cœur s’est arrêté pendant que la saturation de la mémoire retenait la nouvelle session.',
-  'turnover.err.notStarted': 'La nouvelle session n’a pas démarré, l’ancienne session continue donc de coordonner.',
+  'turnover.err.notStarted': 'La nouvelle session n’a pas démarré, l’ancienne session continue donc de diriger.',
 };
 
 export const pt = {
@@ -299,12 +299,12 @@ export const pt = {
   'turnover.past': '{name} passou do orçamento de turnos ({n}): faz a transferência na próxima pausa',
   'turnover.keepIt': 'Manter',
   'turnover.startFailed': 'Transferência verificada, mas a sessão nova não pôde iniciar: {reason}',
-  'turnover.startFailedNote': 'Esta sessão continua coordenando. Nada é perguntado de novo até você escolher.',
+  'turnover.startFailedNote': 'Esta sessão continua liderando. Nada é perguntado de novo até você escolher.',
   'turnover.keepSession': 'Manter esta sessão',
   'turnover.retry': 'Tentar novamente',
   'turnover.handNote': 'Ela escreve a nota de transferência; uma sessão nova assume quando a nota passar na verificação.',
   'turnover.err.ended': 'A sessão antiga de {name} terminou antes de a transferência acabar, então nenhuma sessão nova começou.',
   'turnover.err.noSession': '{name} não tem sessão aberta para transferir.',
   'turnover.err.stopped': 'A transferência parou: a sessão antiga terminou ou o núcleo parou enquanto a pressão de memória retinha a sessão nova.',
-  'turnover.err.notStarted': 'A sessão nova não iniciou, então a sessão antiga continua coordenando.',
+  'turnover.err.notStarted': 'A sessão nova não iniciou, então a sessão antiga continua liderando.',
 };

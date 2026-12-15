@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bom, dir, memoryTab } from './bot-memory-seed';
 import type { Session } from '../src/types';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 const LIST = { dir: '~/.nunchiro/extensions/', items: [], mcp: [], own: [] };
 const WIDGETS = { enabled: true, unavailable: null, web_enabled: true, widgets: [] };
@@ -43,11 +43,12 @@ async function emptyExtensions(app: Page) {
   await stub(app, (r) => answers[r.op]);
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await goPage(app, 'Skills & hooks');
+  await goPage(app, 'Extensions');
 }
 
 test('no_mcp: the empty MCP list offers Add a server, which puts the cursor in the command field (ticket 1123: one field)', async ({ app }) => {
   await emptyExtensions(app);
+  await extTab(app, 'MCP');
   const empty = app.locator('[data-mcp="agents"] .empty');
   await expect(empty).toContainText('No MCP servers configured.');
   await empty.getByRole('button', { name: 'Add a server', exact: true }).click();
@@ -56,7 +57,8 @@ test('no_mcp: the empty MCP list offers Add a server, which puts the cursor in t
 
 test('no_widgets: the empty user-widget line says how one is made and where it is approved', async ({ app }) => {
   await emptyExtensions(app);
-  const line = app.locator('section[data-section="widgets"] .empty');
+  await goPage(app, 'layout');
+  const line = app.locator('section[aria-labelledby="h-widgets"] .empty');
   await expect(line).toContainText('No user widgets yet.');
   await expect(line).toContainText('Ask an agent');
   await expect(line).toContainText('Widget library');
@@ -99,7 +101,7 @@ chatTest('no_project_notes_lines: each empty project-notes card says how its lin
   await page.locator(`[data-notes-row="${s.cwd}"]`).click();
   const card = (name: string) => page.locator(`[data-notes-view="${s.cwd}"] [data-notes-card="${name}"] .nv-empty`);
   await expect(card('decisions')).toHaveText('No decisions yet. A line is written here each time you decide something for this project.');
-  await expect(card('roadmap')).toHaveText('No milestones yet. The coordinator proposes them, and nothing is written before your yes.');
+  await expect(card('roadmap')).toHaveText('No milestones yet. The lead proposes them, and nothing is written before your yes.');
   await expect(card('progress')).toHaveText('Nothing logged yet. A line is added at each handover and each judge pass.');
 });
 

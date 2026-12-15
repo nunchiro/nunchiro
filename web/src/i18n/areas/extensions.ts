@@ -47,7 +47,7 @@ declare module '../index' {
   }
 }
 export const en = {
-  'settings.page.extensions': 'Skills & hooks',
+  'settings.page.extensions': 'Extensions',
   'settings.desc.extensions': 'Skills, hooks and MCP servers for the sessions Nunchiro starts. Nunchiro never writes the agents’ own config folders: a change reaches the next session through its launch flags.',
   'field.extSkills': 'Skills and hooks',
   'settings.extensions.skills': 'Skills and hooks',
@@ -92,7 +92,7 @@ export const en = {
   'settings.extensions.skillAbout': 'How to start, prompt, wait for and read other coding agents with the nunchiro CLI. It comes with Nunchiro and is read only.',
 };
 export const ko = {
-  'settings.page.extensions': "스킬·훅",
+  'settings.page.extensions': '확장',
   'settings.desc.extensions': "Nunchiro가 시작하는 세션의 스킬, 훅, MCP 서버. Nunchiro는 에이전트의 설정 폴더에 아무것도 쓰지 않습니다. 바꾼 내용은 다음 세션의 시작 옵션으로 적용됩니다.",
   'field.extSkills': "스킬과 훅",
   'settings.extensions.skills': "스킬과 훅",
@@ -137,7 +137,7 @@ export const ko = {
   'settings.extensions.mcpAddedHomeOnly': '{name}을(를) 추가했습니다. 이제부터 Home에서 시작하는 세션만 받습니다.',
 };
 export const ja = {
-  'settings.page.extensions': 'スキル・フック',
+  'settings.page.extensions': '拡張機能',
   'settings.desc.extensions': 'Nunchiro が開始するセッションのスキル、フック、MCP サーバー。Nunchiro はエージェント自身の設定フォルダーに書き込みません。変更は次のセッションの起動オプションで反映されます。',
   'field.extSkills': 'スキルとフック',
   'settings.extensions.skills': 'スキルとフック',
@@ -182,7 +182,7 @@ export const ja = {
   'settings.extensions.mcpAddedHomeOnly': '{name} を追加しました。今後ホームで開始するセッションのみで使えます。',
 };
 export const zhHans = {
-  'settings.page.extensions': '技能与钩子',
+  'settings.page.extensions': '扩展',
   'settings.desc.extensions': 'Nunchiro 启动的会话所用的技能、钩子和 MCP 服务器。Nunchiro 从不写入代理自己的配置文件夹：更改通过下一个会话的启动参数生效。',
   'field.extSkills': '技能和钩子',
   'settings.extensions.skills': '技能和钩子',
@@ -227,7 +227,7 @@ export const zhHans = {
   'settings.extensions.mcpAddedHomeOnly': '已添加 {name}。从现在起仅在主页中启动的会话会获得它。',
 };
 export const zhHant = {
-  'settings.page.extensions': '技能與掛鉤',
+  'settings.page.extensions': '擴充功能',
   'settings.desc.extensions': 'Nunchiro 啟動的工作階段所用的技能、掛鉤和 MCP 伺服器。Nunchiro 從不寫入代理自己的設定資料夾：變更透過下一個工作階段的啟動參數生效。',
   'field.extSkills': '技能和掛鉤',
   'settings.extensions.skills': '技能和掛鉤',
@@ -272,7 +272,7 @@ export const zhHant = {
   'settings.extensions.mcpAddedHomeOnly': '已新增 {name}。從現在起僅在首頁中啟動的工作階段會取得它。',
 };
 export const es = {
-  'settings.page.extensions': 'Skills y hooks',
+  'settings.page.extensions': 'Extensiones',
   'settings.desc.extensions': 'Skills, hooks y servidores MCP para las sesiones que inicia Nunchiro. Nunchiro nunca escribe en las carpetas de configuración de los agentes: un cambio llega a la siguiente sesión mediante sus opciones de inicio.',
   'field.extSkills': 'Skills y hooks',
   'settings.extensions.skills': 'Skills y hooks',
@@ -317,7 +317,7 @@ export const es = {
   'settings.extensions.mcpAddedHomeOnly': 'Se añadió {name}. Solo las sesiones en Inicio iniciadas a partir de ahora lo reciben.',
 };
 export const fr = {
-  'settings.page.extensions': 'Skills et hooks',
+  'settings.page.extensions': 'Extensions',
   'settings.desc.extensions': 'Skills, hooks et serveurs MCP des sessions que lance Nunchiro. Nunchiro n’écrit jamais dans les dossiers de configuration des agents : un changement atteint la session suivante par ses options de lancement.',
   'field.extSkills': 'Skills et hooks',
   'settings.extensions.skills': 'Skills et hooks',
@@ -362,7 +362,7 @@ export const fr = {
   'settings.extensions.mcpAddedHomeOnly': '{name} ajouté. Seules les sessions d’Accueil démarrées à partir de maintenant le reçoivent.',
 };
 export const pt = {
-  'settings.page.extensions': 'Skills e hooks',
+  'settings.page.extensions': 'Extensões',
   'settings.desc.extensions': 'Skills, hooks e servidores MCP das sessões que o Nunchiro inicia. O Nunchiro nunca grava nas pastas de configuração dos agentes: uma mudança chega à próxima sessão pelas opções de inicialização.',
   'field.extSkills': 'Skills e hooks',
   'settings.extensions.skills': 'Skills e hooks',

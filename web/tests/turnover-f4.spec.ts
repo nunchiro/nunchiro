@@ -96,7 +96,7 @@ test('turnover_start_failed_card: a fresh start that failed says why and offers 
   await openChat(page, s.id);
   const card = chat(page, s.id).locator('[data-turnover="start_failed"] .to-card');
   await expect(card.locator('.to-hd')).toHaveText('Handoff checked, but the fresh session could not start: claude is not installed');
-  await expect(card.locator('.to-fine')).toHaveText('This session keeps coordinating. Nothing is asked again until you pick.');
+  await expect(card.locator('.to-fine')).toHaveText('This session keeps leading. Nothing is asked again until you pick.');
   await expect(card.getByRole('button')).toHaveText(['Keep this session', 'Retry']);
   await card.getByRole('button', { name: 'Retry' }).click();
   await card.getByRole('button', { name: 'Keep this session' }).click();

@@ -12,7 +12,7 @@ import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
 import { allPageIds, goPage } from './settings-nav';
 
-/** Every Settings page and Skills & hooks, with each closed fold and add form opened; returns the repeats found. */
+/** Every Settings page and Extensions, with each closed fold and add form opened; returns the repeats found. */
 async function walk(app: Page) {
   await openWindow(app);
   await openSettings(app);
@@ -52,7 +52,7 @@ async function walk(app: Page) {
             b.closest('.srow')?.querySelector('.snm, .slab'),
             b.closest('section')?.querySelector(':scope > header h2, :scope > header h3, :scope > h2, :scope > h3, .shd h2, .shd h3'),
             b.closest('.prv-card, .ext-row, [data-row]')?.querySelector('.prv-name, .ext-name, .snm, h3, h4'),
-            // A sub-heading set right above the card (Skills & hooks: "Added for Nunchiro sessions").
+            // A sub-heading set right above the card (Extensions: "Added for Nunchiro sessions").
             ((c) => (c?.previousElementSibling?.matches('h3, h4') ? c.previousElementSibling : null))(b.closest('.scard')),
           ]
             .filter((t): t is Element => !!t && !t.contains(b) && !b.contains(t)) // a button that wraps its row (the machine card) is the row, not a label
@@ -64,6 +64,11 @@ async function walk(app: Page) {
         return out;
       }, id);
     found.push(...(await scanPage()));
+    // Each of Extensions' tabs shows its own buttons.
+    for (const tab of id === 'extensions' ? await app.locator('.settings').getByRole('tab').all() : []) {
+      await tab.click();
+      found.push(...(await scanPage()));
+    }
     if (id === 'providers') {
       const opts = app.locator('#s-accounts [role="listbox"] [role="option"][data-agent]:not([data-agent="__add__"])');
       for (let i = 0; i < (await opts.count()); i++) {
@@ -80,7 +85,7 @@ async function walk(app: Page) {
   return { repeats: [...new Set(found.filter((f) => !f.startsWith('seen ')))], seen };
 }
 
-test('button_label_not_title: no button on the Settings pages or Skills & hooks repeats its row or card title', async ({ app }) => {
+test('button_label_not_title: no button on the Settings pages or Extensions repeats its row or card title', async ({ app }) => {
   test.setTimeout(90_000);
   const { repeats, seen } = await walk(app);
   expect(repeats).toEqual([]);

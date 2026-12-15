@@ -1,5 +1,5 @@
 // V2.5-31 (needs 145): the orchestration switch against a real core. Owner F5 (2026-11-08): a skill card only; no agent limits.
-// Ticket 391: it moved from its own page into Skills & hooks > Nunchiro defaults.
+// It moved from its own page into Extensions > Nunchiro defaults.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
@@ -10,8 +10,8 @@ const stored = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'set
 
 async function open(app: import('@playwright/test').Page) {
   await openSettings(app); // click 1
-  await goPage(app, 'Skills & hooks'); // click 2
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await goPage(app, 'Extensions'); // click 2
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
 }
 
 test('settings_orchestration_skill_card: switch persists, override opens, no limits', async ({ app, core }) => {
@@ -26,11 +26,11 @@ test('settings_orchestration_skill_card: switch persists, override opens, no lim
   const enabled = app.getByRole('switch', { name: 'Orchestration skill for new sessions' });
   await expect(enabled).toBeChecked();
 
-  // The removed controls stay gone: the card holds the hook, Nunchiro skill and orchestration switches only.
+  // The removed controls stay gone: the card holds the hook (Hooks tab), Nunchiro skill and orchestration switches only.
   const page = app.getByRole('region', { name: 'Nunchiro defaults' });
   await expect(page.getByRole('spinbutton')).toHaveCount(0);
   await expect(page.getByRole('radio')).toHaveCount(0);
-  await expect(page.getByRole('switch')).toHaveCount(3);
+  await expect(page.getByRole('switch')).toHaveCount(2); // the Skills tab's; the hook's is on Hooks
   await expect(page.locator('[data-setting]')).toHaveCount(2);
   // Owner 2026-11-16: the row has View beside its switch, as the two rows above; the examples and the override copy open under it.
   await expect(page.getByText('Try asking an agent')).toHaveCount(0);

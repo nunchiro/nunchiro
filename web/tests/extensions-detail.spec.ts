@@ -1,22 +1,23 @@
-// Ticket 455: Settings > Skills & hooks shows what a hook runs and when (Nunchiro's own hooks and a custom hook item), and
+// Settings > Extensions shows what a hook runs and when (Nunchiro's own hooks and a custom hook item), and
 // the three defaults say when they are off their recommended value, with the kit's reset. Real core, the test's own home.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
-  await goPage(app, 'Skills & hooks');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await goPage(app, 'Extensions');
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 
 test('hooks_view: the hooks Nunchiro adds are shown, read only: each event, when it fires and the command', async ({ app, core }) => {
   await open(app, core);
+  await extTab(app, 'Hooks');
   await row(app, 'nunchiro-hooks').getByRole('button', { name: 'View the hooks Nunchiro adds' }).click();
   const view = app.getByRole('group', { name: 'The hooks Nunchiro adds' });
   // One line per event a launch passes (sessions.rs HOOK_EVENTS), with the command Nunchiro runs on it.
@@ -35,6 +36,7 @@ test('own_hook_lines: a custom hook item says when it runs which command, above 
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './check-command.sh' }] }] } }));
   await open(app, core);
+  await extTab(app, 'Hooks');
   await row(app, 'custom:my-hooks').getByRole('button', { name: 'Edit the files of my-hooks' }).click();
   const lines = app.getByRole('group', { name: 'What my-hooks runs' });
   await expect(lines.locator('tbody tr')).toHaveCount(1);
@@ -59,12 +61,21 @@ test('recommended: a default that is off says the recommended value, a row reset
   await skill.getByRole('button', { name: 'Reset Nunchiro skill to default' }).click();
   await expect(skill.getByRole('switch')).toBeChecked();
   await expect(base.getByText('Recommended: on')).toHaveCount(0);
-  // Two off, then the card's reset: both back on.
-  await skill.getByRole('switch').click();
+  // The card's reset puts back the shown tab's switches only: here two skills off, and the hook off on its own tab.
+  await extTab(app, 'Hooks');
   await row(app, 'nunchiro-hooks').getByRole('switch').click();
-  await expect(base.getByText('Recommended: on')).toHaveCount(2);
+  await extTab(app, 'Skills');
+  await skill.getByRole('switch').click();
+  const orch = base.getByRole('switch', { name: 'Orchestration skill for new sessions' });
+  await orch.click();
+  await expect(base.getByText('Recommended: on')).toHaveCount(3);
   await base.getByRole('button', { name: 'Reset Nunchiro defaults to defaults' }).click();
   await expect(skill.getByRole('switch')).toBeChecked();
+  await expect(orch).toBeChecked();
+  await expect(base.getByText('Recommended: on')).toHaveCount(1);
+  await extTab(app, 'Hooks');
+  await expect(row(app, 'nunchiro-hooks').getByRole('switch')).not.toBeChecked();
+  await base.getByRole('button', { name: 'Reset Nunchiro defaults to defaults' }).click();
   await expect(row(app, 'nunchiro-hooks').getByRole('switch')).toBeChecked();
   await expect(base.getByText('Recommended: on')).toHaveCount(0);
 });

@@ -88,7 +88,7 @@ const FEATURE_FIELDS: { file: string; keys: string[]; tail: (k: string) => strin
   { file: 'features/diff-options.tsx', keys: ['diffHideWhitespace', 'diffWrap', 'diffCollapse', 'diffHideList', 'diffColours'], tail: (k) => k },
   { file: 'features/chat-type.tsx', keys: ['uiFont', 'chatFont', 'chatSize', 'chatLine', 'codeFont', 'codeSize', 'composerFont', 'composerSize', 'chatContrast', 'chatMath'], tail: (k) => k },
   { file: 'features/link-routing.tsx', keys: ['linksOpenIn', 'linksShift', 'linksBackground'], tail: (k) => k },
-  { file: 'features/extensions.tsx', keys: ['extSkills', 'extMcp', 'extWidgets'], tail: (k) => k }, // ticket 276
+  { file: 'features/extensions.tsx', keys: ['extSkills', 'extMcp'], tail: (k) => k },
   { file: 'features/browser-profiles.tsx', keys: ['browserProfiles', 'browserAgentDefault', 'browserBotProfiles'], tail: (k) => k },
   { file: 'features/followup-default.tsx', keys: ['followupDefault'], tail: (k) => k }, // ticket 517
   { file: 'features/onboarding.tsx', keys: ['onboarding'], tail: (k) => k }, // ticket 608 (b430fbddd)
@@ -108,7 +108,7 @@ const FEATURE_FIELDS: { file: string; keys: string[]; tail: (k: string) => strin
   { file: 'features/user-env.tsx', keys: ['envInheritShell', 'envNames', 'envStripSecrets', 'envKeepSecrets'], tail: (k) => `field.${k}` }, // ticket 260 (4210e1239); ticket 1008 (bf1143e1b)
   { file: 'features/approvals.tsx', keys: ['allowFullAccess', 'pauseEverything', 'homeChief'], tail: (k) => k }, // Permissions & Approvals; Home chief: ticket 1002 (38ba57d59)
   { file: 'features/wt-files.tsx', keys: ['sharedFiles', 'sparsePreset'], tail: (k) => `field.${k}` }, // ticket 253 (5527d53b6)
-  { file: 'features/builtin.ts', keys: ['barsAutohide', 'autoEnqueueGuard', 'staleRetention'], tail: (k) => k }, // ticket 1047: the Layout page's auto-hide row; SET-PARITY-01: the Git page's two
+  { file: 'features/builtin.ts', keys: ['barsAutohide', 'extWidgets', 'autoEnqueueGuard', 'staleRetention'], tail: (k) => k }, // the Layout page's auto-hide row; the Layout page's widgets; the Git page's two
   { file: 'lead/place.tsx', keys: ['place'], tail: (k) => k }, // ticket 1099 A: PLACE_FIELD, registered by features/team.tsx
   { file: 'features/plugins.tsx', keys: ['plugins'], tail: (k) => k }, // #86: the Settings > Plugins page
 ];

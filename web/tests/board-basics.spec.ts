@@ -117,7 +117,7 @@ test('coordinator_opens_session: the coordinator name is a button named by the s
   await start(core, p, 'w1', coord.token);
   const board = await openBoard(app, core);
   const indicator = board.locator('.bcoord');
-  await expect(indicator).toContainText('Coordinator: coord-1031 · 1 child sessions');
+  await expect(indicator).toContainText('Lead: coord-1031 · 1 child sessions');
   await indicator.getByRole('button', { name: 'coord-1031', exact: true }).click();
   await expect(selected(app)).toHaveAttribute('data-tab', coord.id);
 });

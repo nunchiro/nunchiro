@@ -7,13 +7,13 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { owner } from './acp-fakes';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
-  await goPage(app, 'Skills & hooks');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await goPage(app, 'Extensions');
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 const stored = (core: Core) => () => {
@@ -29,6 +29,7 @@ function hookItem(core: Core) {
 test('ext_on_confirm_456: On shows the commands the item runs, and only Turn on turns it on', async ({ app, core }) => {
   hookItem(core);
   await open(app, core);
+  await extTab(app, 'Hooks');
   await row(app, 'custom:guard').getByRole('switch').click();
   const ask = app.getByRole('alertdialog', { name: 'Turn on guard?' });
   // The whole command, path and all (the page's own list shortens the program to its name).
@@ -48,6 +49,7 @@ test('ext_on_cancel_456: Cancel or Escape leaves the item off and nothing stored
   fs.mkdirSync(path.dirname(skill), { recursive: true });
   fs.writeFileSync(skill, '---\nname: notes\ndescription: Notes.\n---\n');
   await open(app, core);
+  await extTab(app, 'Hooks');
   await row(app, 'custom:guard').getByRole('switch').click();
   const ask = app.getByRole('alertdialog', { name: 'Turn on guard?' });
   await expect(ask.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
@@ -55,6 +57,7 @@ test('ext_on_cancel_456: Cancel or Escape leaves the item off and nothing stored
   await expect(ask).toHaveCount(0);
   await expect(row(app, 'custom:guard').getByRole('switch')).not.toBeChecked();
   // A custom item without hooks.json can still run commands (plugin.json hooks, .mcp.json servers): it asks as well.
+  await extTab(app, 'Skills');
   await row(app, 'custom:notes').getByRole('switch').click();
   const own = app.getByRole('alertdialog', { name: 'Turn on notes?' });
   await expect(own).toContainText('Its files can run commands (plugin hooks, MCP servers).');
@@ -86,6 +89,7 @@ test('ext_on_sheet_width_456: the sheet gives a command its width and wraps it o
     await app.setViewportSize({ width, height: 900 });
     await app.emulateMedia({ colorScheme: scheme });
     await open(app, core);
+    await extTab(app, 'Hooks');
     await row(app, 'custom:guard').getByRole('switch').click();
     const ask = app.getByRole('alertdialog', { name: 'Turn on guard?' });
     const codes = ask.locator('code');
@@ -119,15 +123,19 @@ test('ext_refused_rereads_456: after a refused write the page reads the stored l
   hookItem(core);
   expect(owner(core, { op: 'quit_settings', patch: { features: { 'extensions.enabled': ['nunchiro', 'custom:guard'] }, extensions_confirmed: ['custom:guard'] } }).Ok).toBeTruthy();
   await open(app, core);
+  await extTab(app, 'Hooks');
   await expect(row(app, 'custom:guard').getByRole('switch')).toBeChecked();
   // Turned off elsewhere (the CLI, another window): the page still holds the old list.
   expect(owner(core, { op: 'quit_settings', patch: { features: { 'extensions.enabled': ['nunchiro'] } } }).Ok).toBeTruthy();
   const skill = app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Nunchiro skill' });
+  await extTab(app, 'Skills');
   await skill.click();
   await expect(app.getByText('custom:guard was not turned on').first()).toBeVisible();
   await expect.poll(stored(core)).toEqual(['nunchiro']);
+  await extTab(app, 'Hooks');
   await expect(row(app, 'custom:guard').getByRole('switch')).not.toBeChecked();
   // The next switch starts from the stored list and goes through.
+  await extTab(app, 'Skills');
   await skill.click();
   await expect.poll(stored(core)).toEqual([]);
 });
@@ -137,5 +145,6 @@ test('ext_claude_only_584: the page says custom skills and hooks reach Claude se
   await expect(app.locator('section[aria-labelledby="h-ext-skills"] [data-note="claude-only"]')).toHaveText(
     'Skills and hooks you add here reach Claude sessions only. Codex sessions do not load them.',
   );
+  await extTab(app, 'Hooks');
   await expect(row(app, 'nunchiro-hooks')).toContainText('Codex sessions get them only when your Codex folders hold no hooks or plugins of their own');
 });

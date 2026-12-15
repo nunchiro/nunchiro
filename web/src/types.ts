@@ -233,6 +233,8 @@ export interface Session {
   account_tab?: boolean;
   /** Runs with the Home seat lock (api.rs `home_lock`); absent when not locked. */
   home_lock?: boolean;
+  /** The run started read-only (api.rs `read_only`); absent on a writer. */
+  read_only?: boolean;
   /** Resolved read-only MCP/skill grants snapshot recorded at launch (api.rs `effective_grants`). */
   readonly effective_grants?: {
     readonly mcp_servers: readonly string[];

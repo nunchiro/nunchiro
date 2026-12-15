@@ -44,7 +44,7 @@ test('rails_autohide: off draws the bars; on hides both, edge and focus bring on
   await app.mouse.move(700, 400);
   await expect(bar(app, 'right')).not.toBeInViewport();
 
-  await app.locator('.title .cmd').focus(); // Tab from the title bar's search button lands in the left bar, which comes back
+  await app.locator('.title .titleprs').focus(); // Tab from the title bar's last button lands in the left bar, which comes back
   await app.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab'); // WebKit's Tab skips buttons, as Safari's does
   await expect(bar(app, 'left').locator(':focus')).toHaveCount(1);
   await expect(bar(app, 'left')).toBeInViewport({ ratio: 1 });

@@ -94,7 +94,7 @@ test('settings_kit_retry_after_failed_read: plain words, no endless reading line
     });
     server.onMessage((msg) => ws.send(msg));
   });
-  // Settings opens straight on Skills & hooks (the orchestration switch lives here). Reached through the rail, the
+  // Settings opens straight on Extensions (the orchestration switch lives here). Reached through the rail, the
   // Providers fold of the same section reads the core's settings first and would take the one refused read.
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ settingsPage: 'extensions' })));
   await openWindow(app);

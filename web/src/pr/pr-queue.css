@@ -1,0 +1,157 @@
+/* The PR & Merge Queue view and its button at the end of the title bar. */
+.title {
+  position: relative;
+}
+.title > .titleprs {
+  position: absolute;
+  right: var(--sp-8);
+  top: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-6);
+  color: var(--muted);
+}
+.title > .titleprs:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+
+.prq {
+  /* the reset in styles.css clears every margin, which is what centres a modal dialog */
+  margin: auto;
+  width: min(820px, calc(100vw - 32px));
+  height: min(640px, calc(100vh - 48px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-12);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+.prq::backdrop {
+  background: var(--scrim);
+}
+.prq-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  height: 100%;
+  padding: var(--sp-12) var(--sp-16);
+  font-size: var(--fs-13);
+}
+.prq header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.prq h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-16);
+}
+.prq-config {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-16);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  font-size: var(--fs-12);
+}
+.prq-config dl {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-16);
+  margin: 0;
+}
+.prq-config dl > div {
+  display: flex;
+  gap: var(--sp-6);
+}
+.prq-config dt {
+  color: var(--muted);
+}
+.prq-config dd {
+  margin: 0;
+  font-weight: 600;
+}
+.prq-config p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+}
+.prq-note,
+.prq-note p {
+  margin: 0;
+}
+.prq-filter {
+  display: flex;
+  gap: var(--sp-8);
+}
+.prq-filter input {
+  flex: 1;
+  min-width: 0;
+}
+.prq-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.prq-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.prq-body li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: var(--sp-8) 0;
+  border-bottom: 1px solid var(--line);
+}
+.prq-state {
+  flex: 0 0 7.5em;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+}
+/* Green passes, red is broken, the done tone is merged; orange stays "needs you". */
+.prq li[data-state='checks_pass'] .prq-state,
+.prq li[data-state='approved'] .prq-state {
+  color: var(--ok-text);
+}
+.prq li[data-state='checks_fail'] .prq-state {
+  color: var(--bad-text);
+}
+.prq li[data-state='merged'] .prq-state {
+  color: var(--done);
+}
+.prq-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prq-main > span {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.prq-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-6);
+}
+.prq-empty {
+  margin: var(--sp-24) 0;
+  text-align: center;
+  color: var(--muted);
+}

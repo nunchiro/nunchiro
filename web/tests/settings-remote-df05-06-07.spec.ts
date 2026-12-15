@@ -1,11 +1,11 @@
-// DF-05, DF-06, DF-07: Remote Settings scope isolation regressions (Providers, Skills & hooks, Git, General).
+// DF-05, DF-06, DF-07: Remote Settings scope isolation regressions (Providers, Extensions, Git, General).
 import type { Page } from '@playwright/test';
 import { CoreClient } from '../src/api';
 import { checkOwn, getOwnChecks, LOCAL_SCOPE, resetOwnChecks } from '../src/settings/accounts/ownCheck';
 import { createMachineCore } from '../src/settings/shell/machineCore';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -387,7 +387,7 @@ test('DF-05 UI: viewing signed-in remote provider does not mutate local onboardi
   expect(providerReady).toBe(false);
 });
 
-test('DF-06 UI: Skills & hooks sends zero widget_list RPCs and disables/read-onlys local controls in remote scope', async ({ app }) => {
+test('DF-06 UI: Extensions sends zero widget_list RPCs and disables/read-onlys local controls in remote scope', async ({ app }) => {
   const remoteOps: string[] = [];
 
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -522,8 +522,10 @@ test('DF-06 UI: Skills & hooks sends zero widget_list RPCs and disables/read-onl
 
   // New skill, New hook, and Show folder buttons must be disabled in remote scope.
   await expect(skillsSection.getByRole('button', { name: 'New skill' })).toBeDisabled();
-  await expect(skillsSection.getByRole('button', { name: 'New hook' })).toBeDisabled();
   await expect(skillsSection.getByRole('button', { name: 'Show the extensions folder' })).toBeDisabled();
+  await extTab(app, 'Hooks');
+  await expect(app.locator('.settings section[aria-labelledby="h-ext-hooks"]').getByRole('button', { name: 'New hook' })).toBeDisabled();
+  await extTab(app, 'Skills');
 
   // Custom remote skill opens in read-only View mode with no Save button and readonly textarea.
   const customRow = skillsSection.locator('[data-row="ext:custom:my-skill"]');

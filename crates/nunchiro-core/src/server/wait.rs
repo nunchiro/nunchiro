@@ -5,6 +5,9 @@ use std::time::Duration;
 
 /// How long a caller waits for the core's reply.
 pub(super) const REPLY_WAIT: Duration = Duration::from_secs(15);
+/// Closing or tidying a session may wait out a slow holder stop (`pty::QUICK_WAIT` 2 s + `pty::SLOW_WAIT` 15 s) plus
+/// saving state, so its caller waits longer than the default `REPLY_WAIT`.
+pub(crate) const CLOSE_REPLY_WAIT: Duration = Duration::from_secs(30);
 /// The same for a request that starts an agent, longer than the core's worst case for it, so a caller never gives up on
 /// a start the core then makes (a retry would make a second seat). A `--worktree` Codex start's own bounds add up to
 /// about 75 s: the base-branch reads (`start_worktree::READ`, 10 s each), `git worktree add` (`GIT_WORKTREE`, 10 s),
@@ -17,6 +20,9 @@ const RESTART_REPLY_WAIT: Duration = Duration::from_secs(60);
 pub(crate) fn reply_wait(request: &Request) -> Duration {
     if let Some((inner, extra)) = crate::machines::admission::start_envelope_inner(request) {
         return reply_wait(inner) + extra;
+    }
+    if crate::machines::admission::is_close_request(request) {
+        return CLOSE_REPLY_WAIT;
     }
     match request {
         Request::Machine(crate::api::MachineReq::Remote { request, .. })

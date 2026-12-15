@@ -1,0 +1,1 @@
+- Extended the CLI reply wait for `Close` and `SessionTidy` requests to 30 s (and the remote SSH close limit to 25 s) so slow session shutdowns finish cleanly, and replaced raw OS socket read-timeout errors with a readable timeout message.

@@ -164,7 +164,7 @@ struct Link {
 /// cannot hold the core for long.
 pub(crate) const QUICK_WAIT: Duration = Duration::from_secs(2);
 /// A stop or spawn: it may wait out a group still exiting (about a second) and `ps`.
-const SLOW_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const SLOW_WAIT: Duration = Duration::from_secs(15);
 /// How long an ended agent's last output may take to arrive before the session counts as ended.
 const TAIL_WAIT: Duration = Duration::from_secs(1);
 /// S9 r3: the slowest a live session's holder is asked `alive` when no event said its agent ended. Idle CPU: an end

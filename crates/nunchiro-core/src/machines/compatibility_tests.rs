@@ -175,13 +175,12 @@ fn ssh_limit_extends_only_starts_switches_and_restarts() {
     assert_eq!(ssh_limit(&wrapped_start_anyway), Duration::from_secs(115));
     assert_eq!(ssh_limit(&wrapped_agent), Duration::from_secs(115));
     assert_eq!(ssh_limit(&switch), Duration::from_secs(115));
-    assert_eq!(
-        ssh_limit(&Request::Machine(MachineReq::RemoteService {
-            restart: true
-        })),
-        Duration::from_secs(55)
-    );
-    // Every non-start, non-switch, non-restart request stays at 6 s.
+    let restart = Request::Machine(MachineReq::RemoteService { restart: true });
+    let close = Request::Session(SessionReq::Close { id: "s1".into() });
+    assert_eq!(ssh_limit(&restart), Duration::from_secs(55));
+    assert_eq!(ssh_limit(&close), Duration::from_secs(25));
+    // Close & SessionTidy match CLOSE_REPLY_WAIT - 5 s (25 s);
+    // every other non-start, non-switch, non-restart request stays at 6 s.
     let quick = Duration::from_secs(6);
     for req in [
         Request::Session(SessionReq::List),
@@ -191,7 +190,6 @@ fn ssh_limit_extends_only_starts_switches_and_restarts() {
             label: None,
             retry: false,
         }),
-        Request::Session(SessionReq::Close { id: "s1".into() }),
         Request::Session(SessionReq::Read {
             id: "s1".into(),
             after: 0,

@@ -198,6 +198,98 @@ fn reply_is_read_after_the_core_hung_up() {
     assert_eq!(line, "{\"ok\":true}\n");
 }
 
+#[test]
+fn reply_wait_for_close_exceeds_stop_budget() {
+    let close = Request::Session(crate::api::SessionReq::Close { id: "s1".into() });
+    let tidy = Request::Session(crate::api::SessionReq::SessionTidy {
+        id: "s1".into(),
+        why: "done".into(),
+    });
+    let remote_close = Request::Machine(crate::api::MachineReq::Remote {
+        machine: "other".into(),
+        request: Box::new(close.clone()),
+    });
+    let stop_budget = crate::pty::QUICK_WAIT + crate::pty::SLOW_WAIT;
+
+    assert_eq!(wait::reply_wait(&close), wait::CLOSE_REPLY_WAIT);
+    assert_eq!(wait::reply_wait(&tidy), wait::CLOSE_REPLY_WAIT);
+    assert_eq!(wait::reply_wait(&remote_close), wait::CLOSE_REPLY_WAIT);
+    assert!(
+        wait::reply_wait(&close) > stop_budget,
+        "close reply_wait ({:?}) must exceed QUICK_WAIT + SLOW_WAIT ({:?})",
+        wait::reply_wait(&close),
+        stop_budget
+    );
+
+    let close_ssh = crate::machines::ssh_limit(&close);
+    let tidy_ssh = crate::machines::ssh_limit(&tidy);
+    assert!(
+        close_ssh > stop_budget,
+        "remote close ssh_limit ({close_ssh:?}) must exceed stop budget ({stop_budget:?})"
+    );
+    assert!(
+        close_ssh < wait::CLOSE_REPLY_WAIT,
+        "remote close ssh_limit ({close_ssh:?}) must stay below CLOSE_REPLY_WAIT ({:?}) so the local core answers its caller",
+        wait::CLOSE_REPLY_WAIT
+    );
+    assert_eq!(tidy_ssh, close_ssh);
+}
+
+/// A silent core socket turns read timeouts into readable words instead of leaking raw OS errors,
+/// while stop requests keep their dedicated wording.
+#[test]
+fn silent_socket_timeout_uses_readable_error_without_os_error() {
+    let short_wait = Duration::from_millis(50);
+
+    for request in [
+        Request::Session(crate::api::SessionReq::Close { id: "s1".into() }),
+        Request::Session(crate::api::SessionReq::List),
+    ] {
+        let (client, _silent_core) = UnixStream::pair().unwrap();
+        let err = client::call_on_with_wait(client, "t", request, None, short_wait).unwrap_err();
+        assert_eq!(
+            err,
+            "core did not answer in 0 s; the request may still finish"
+        );
+        assert!(!err.contains("os error"), "{err}");
+        assert!(!err.contains("Resource temporarily unavailable"), "{err}");
+    }
+
+    for request in [
+        Request::Stop,
+        Request::Exit,
+        Request::ExitIfIdle { holder_floor: 0 },
+    ] {
+        let (client, _silent_core) = UnixStream::pair().unwrap();
+        let err = client::call_on_with_wait(client, "t", request, None, short_wait).unwrap_err();
+        assert_eq!(err, "core did not answer stop");
+    }
+
+    for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut] {
+        assert_eq!(
+            client::read_error(std::io::Error::from(kind), false, wait::CLOSE_REPLY_WAIT),
+            "core did not answer in 30 s; the request may still finish"
+        );
+        assert_eq!(
+            client::read_error(std::io::Error::from(kind), false, REPLY_WAIT),
+            "core did not answer in 15 s; the request may still finish"
+        );
+        assert_eq!(
+            client::read_error(std::io::Error::from(kind), true, REPLY_WAIT),
+            "core did not answer stop"
+        );
+    }
+    let broken = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+    assert_eq!(
+        client::read_error(
+            std::io::Error::from(std::io::ErrorKind::BrokenPipe),
+            false,
+            REPLY_WAIT
+        ),
+        broken.to_string()
+    );
+}
+
 /// The second guard on the judge (judge.rs): a process inside a judge run is never the owner. A child of this process
 /// listed as a judge run connects; the owner check refuses it, while the same check outside any run lets the owner by.
 #[test]

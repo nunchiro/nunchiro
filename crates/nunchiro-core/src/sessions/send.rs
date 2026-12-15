@@ -1015,6 +1015,9 @@ pub(super) fn suggestion_cleared(screen: &str, at: usize) -> String {
 /// Owner prompt handler extracted from `Sessions::handle`: queues behind a terminal dialog instead
 /// of refusing with `agent_blocked`.
 pub(super) fn handle_agent_prompt(sessions: &mut Sessions, id: &str, text: String) -> Response {
+    // The owner's words to a session waiting at a terminal start question (e.g. folder trust) are
+    // kept in the queue rather than refused: typing them now would answer the question, so they go
+    // once the dialog is answered. Non-owner prompts are still refused.
     let reply = match sessions.send("user", id, text.clone(), vec![], true) {
         Err(e)
             if e == "agent_blocked"
@@ -1030,6 +1033,7 @@ pub(super) fn handle_agent_prompt(sessions: &mut Sessions, id: &str, text: Strin
         }
         sent => sent?,
     };
+    // A sub-bot's lead learns what the user said to it.
     sessions.told(id, &text);
     Ok(reply)
 }
@@ -1046,6 +1050,7 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
     if row.status != "queued" {
         return Err("send is not queued".into());
     }
+    // A prompt canceled after a dropped Enter needed human intervention (counted once).
     if (sessions.drops.contains_key(send) || sessions.retried.contains(send))
         && !sessions.spent.contains(send)
     {
@@ -1064,17 +1069,23 @@ fn composer_send_text(
     seen: &[String],
 ) -> Result<Option<Reply>, String> {
     sessions.composer_live(id)?;
+    // An ACP agent has no terminal: one prompt path.
     if let Some(reply) = sessions.acp_composer(id, text)? {
         return Ok(Some(reply));
     }
+    // Typed into a start question or pending request, the text's Enter would answer it; hold in
+    // the queue and deliver once the input box is back.
     if sessions.dialog_on_screen(id)? {
         let stripped = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        // Validate size before queueing so an oversized row is never written to sessions.json.
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &stripped)?;
         sessions.begin_send("user", id, stripped, vec![], true, "queued")?;
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
     sessions.key_gate(id, seen)?;
+    // The core already pasted a line here and its Enter is pending: typing now would glue the
+    // owner's words onto that line and submit both as one message, so queue them after it.
     if sessions.entry(id)?.delivery.pending_enter.is_some() {
         let stripped = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &stripped)?;
@@ -1082,6 +1093,8 @@ fn composer_send_text(
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
+    // Gap rule: nothing is typed behind text in the agent's box, and a prompt with attached
+    // messages is joined with them by the delivery walk.
     let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
     let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
     if !words.trim().is_empty()
@@ -1107,9 +1120,11 @@ pub(super) fn handle_send_text(
     seen: Vec<String>,
     composer: bool,
 ) -> Response {
+    // Enter or a letter in an open model picker would save a default model.
     if sessions.entry(&id)?.switch.is_some() && text != "\x1b" {
         return Err("model switch in progress".into());
     }
+    // Nothing is typed while a mode walk passes through modes the owner did not pick.
     if sessions.walk_hold(&id) && text != "\x1b" {
         return Err(MODE_BUSY.into());
     }
@@ -1118,38 +1133,48 @@ pub(super) fn handle_send_text(
     if composer && let Some(reply) = composer_send_text(sessions, &id, &text, &seen)? {
         return Ok(reply);
     }
+    // Terminal reports (focus, mouse, device/mode answers) are not user input and must not mark
+    // the input box as hand-edited (otherwise focus reports block automatic wake lines).
     let report = terminal_report(&text);
     if report && sessions.report_held(&id, &text)? {
         return Ok(Reply::Ack);
     }
     if !report && !composer && !text.ends_with('\r') {
+        // A key in the terminal means the owner is typing there.
         sessions.entry(&id)?.delivery.mark_typing(TYPING_QUIET);
     }
     if !report
         && !composer
         && let Some(until) = sessions.entry(&id)?.delivery.direct_until.as_mut()
     {
+        // Keys in Type-in-terminal mode keep it active.
         *until = std::time::Instant::now() + DIRECT_QUIET;
     }
     if !report && text.ends_with('\r') {
+        // Owner's Enter releases a queued Later after its turn.
         sessions.owner_submitted(&id);
     }
     let uncertain = !report && hand_edits(sessions.entry(&id)?.meta.kind);
     if !report {
         let delivery = &mut sessions.entry(&id)?.delivery;
+        // The box holds the user's own words from here; nothing in it should be cleared as core's.
         delivery.submitted = None;
         delivery.left_typed = false;
         if uncertain {
             delivery.input.mark_uncertain();
         }
+        // Track plain text typed while a dropped copy may sit in the box; non-plain input or
+        // text exceeding `SEND_LIMIT` makes the box unprovable.
         delivery.record_hand_typed(&text);
     }
+    // Read before the owner's Enter goes, while the box still shows what it sends.
     let taken = if text.ends_with('\r') {
         sessions.taken_by_hand(&id)
     } else {
         vec![]
     };
     let before = sessions.queue.attention(&id);
+    // If the write fails after marking uncertain, bytes may have landed partway so the window must not re-type.
     crate::pty::write_seat_text(sessions.live(&id)?, &id, text.as_bytes())
         .map_err(|error| typed_error(error, uncertain))?;
     if text.ends_with('\r') {
@@ -1157,8 +1182,10 @@ pub(super) fn handle_send_text(
         if hand_edits(entry.meta.kind) {
             entry.delivery.input = Default::default();
         }
+        // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
     }
+    // Not delivered yet: only a turn that starts after this Enter proves it went (`settle_hand_sent`).
     for send in taken {
         sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
             send_id: send,
@@ -1172,6 +1199,7 @@ pub(super) fn handle_send_text(
         sessions.touch_input(&id);
     }
     if composer {
+        // Strip bracketed-paste wrappers so the room log records plain composer words.
         sessions.entry(&id)?.delivery.composed =
             Some(text.replace("\x1b[200~", "").replace("\x1b[201~", ""));
     }
@@ -1187,24 +1215,31 @@ fn composer_enter_gate(
     seen: &[String],
 ) -> Result<bool, String> {
     sessions.composer_live(id)?;
+    // The composer's follow-up Enter takes the same gate; the flag never widens past one Enter.
     if data != b"\r" {
         return Err("composer gate: only a single enter".into());
     }
+    // The Enter of a text the core queued goes with it; never let it answer a question.
     if std::mem::take(&mut sessions.entry(id)?.delivery.held_enter) {
         return Ok(true);
     }
     if let Err(reason) = sessions.key_gate(id, seen) {
         let entry = sessions.entry(id)?;
+        // A stale screen cannot prove Ctrl+U will miss a dialog; a hook can also queue a request
+        // before its dialog draws.
         if entry.observer.behind || entry.observer.screen.detect(entry.meta.kind).is_some() {
             return Err(format!(
                 "{reason}; current line not cleared: a dialog is focused or the screen is not current"
             ));
         }
+        // Ctrl+U clears only the cursor line, so earlier pasted lines can remain.
         crate::pty::write_seat_text(sessions.live(id)?, id, b"\x15")
             .map_err(|error| format!("{reason}; current line could not be cleared: {error}"))?;
         sessions.entry(id)?.delivery.input.mark_uncertain();
         return Err(format!("{reason}; current line cleared"));
     }
+    // After the key gate (which clears a line typed before an unseen request): on a permission
+    // prompt this Enter would pick its first option.
     if sessions.dialog_on_screen(id)? {
         return Err("agent_blocked: a question is on the screen; answer it first".into());
     }
@@ -1219,10 +1254,13 @@ pub(super) fn handle_send_keys(
     seen: Vec<String>,
     composer: bool,
 ) -> Response {
+    // Up arrow can recall an old prompt into the box, so mark input touched.
     sessions.touch_input(&id);
     if let Some(entry) = sessions.entries.get_mut(&id) {
+        // A user key (e.g. Stop putting a stopped prompt back in the box) invalidates submit watch.
         entry.delivery.submitted = None;
     }
+    // Shift+Tab changes a mode, so even the owner's raw keys take the one gate.
     if keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab")) {
         return sessions.agent_keys("user", &id, keys, true);
     }
@@ -1237,6 +1275,7 @@ pub(super) fn handle_send_keys(
     for key in &keys {
         data.extend(key_bytes(key)?);
     }
+    // Stop is a lone Esc; one sent before a dialog's snapshot would answer that dialog (deny).
     if has_bare_esc(&keys)? && sessions.entry(&id)?.switch.is_none() {
         sessions.key_gate(&id, &seen)?;
     }
@@ -1247,9 +1286,11 @@ pub(super) fn handle_send_keys(
     if uncertain {
         sessions.entry(&id)?.delivery.input.mark_uncertain();
     }
+    // A key other than Enter (arrow, backspace, etc.) edits the box in ways not followed.
     if data != b"\r" {
         sessions.entry(&id)?.delivery.invalidate_hand_typed();
     }
+    // Read before the owner's Enter goes, while the box still shows what it sends.
     let taken = if data.ends_with(b"\r") {
         sessions.taken_by_hand(&id)
     } else {
@@ -1266,8 +1307,10 @@ pub(super) fn handle_send_keys(
         if hand_edits(entry.meta.kind) {
             entry.delivery.input = Default::default();
         }
+        // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
     }
+    // Not delivered yet: only a turn that starts after this Enter proves it went.
     for send in taken {
         sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
             send_id: send,
@@ -1278,8 +1321,10 @@ pub(super) fn handle_send_keys(
         });
     }
     if data.ends_with(b"\r") {
+        // Owner's Enter releases a queued Later after its turn.
         sessions.owner_submitted(&id);
     }
+    // The composer's Enter sends what it typed: a sub-bot's lead learns it in one line.
     if composer && let Some(text) = sessions.entry(&id)?.delivery.composed.take() {
         sessions.submitted(&id, &text, true);
         sessions.told(&id, &text);
@@ -1295,9 +1340,12 @@ pub(super) fn mark_send(
     status: &str,
 ) -> Result<(), String> {
     if status == "attempting" {
+        // The queued prompt goes into the box now (not at "delivered", when its turn may already run).
         sessions.touch_input(id);
     }
     let attention = sessions.queue.attention(id);
+    // A row whose Enter was dropped before went again by the core's own hand; one the core gave up
+    // on (`spent`) was counted as needing a person then.
     let dropped = sessions.drops.contains_key(send) || sessions.retried.contains(send);
     let spent = sessions.spent.contains(send);
     let meta = &mut sessions
@@ -1316,6 +1364,8 @@ pub(super) fn mark_send(
         let owner_sent = !agent && row.submit && status == "delivered";
         let ended = deliver::Ended::of(&row);
         retire_send(meta, &mut sessions.widget_hashes, row, status);
+        // Record delivery time in the room's cursors.json (never onto the send row, so older cores
+        // do not reject an unknown key).
         if agent
             && status == "delivered"
             && let Some(room) = sessions.room_project(id)
@@ -1324,6 +1374,7 @@ pub(super) fn mark_send(
         {
             eprintln!("delivery time not kept in the room: {e}");
         }
+        // Wake lines joined into this row went, failed, or were canceled with it.
         for joined in sessions.joined_rows.remove(send).unwrap_or_default() {
             if sessions.entries[id]
                 .meta
@@ -1335,6 +1386,7 @@ pub(super) fn mark_send(
             }
         }
         if owner_sent {
+            // A Later waits until after the turn this prompt starts.
             sessions.owner_submitted(id);
         }
         sessions.record_end(id, &ended, status, dropped, spent);

@@ -401,26 +401,35 @@ fn cancel_send_ended_agent_and_restart_cancel_queued_rows() {
     assert_eq!(send_row(&f, &s2.id).status, "canceled");
     assert_eq!(got(&f), b"");
 
-    // Restarting with interrupted queued/attempting rows cancels them instead of replaying.
-    let mut meta = f.core.entries[&f.id].meta.clone();
-    meta.send_queue.push(crate::delivery::Send {
-        id: crate::store::new_id().unwrap(),
-        sender: "user".into(),
-        at: queue::now_ms(),
-        completion_seq: 0,
-        last_activity: 0,
-        content: "never replay".into(),
-        keys: vec![],
-        submit: true,
-        status: "attempting".into(),
-        settle: None,
-        remote: None,
-        replaced: None,
-    });
-    cancel_queue(&mut meta);
-    assert!(meta.send_queue.is_empty());
-    assert_eq!(meta.send_log.last().unwrap().status, "canceled");
-    assert_eq!(meta.send_log.last().unwrap().content, "never replay");
+    // Restarting (`Sessions::open`) with interrupted queued/attempting rows on disk cancels them
+    // instead of replaying, and constructs fresh untouched `EntryDelivery` state.
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .meta
+        .send_queue
+        .push(crate::delivery::Send {
+            id: crate::store::new_id().unwrap(),
+            sender: "user".into(),
+            at: queue::now_ms(),
+            completion_seq: 0,
+            last_activity: 0,
+            content: "never replay".into(),
+            keys: vec![],
+            submit: true,
+            status: "attempting".into(),
+            settle: None,
+            remote: None,
+            replaced: None,
+        });
+    f.core.save().unwrap();
+    let reopened = Sessions::open(&f.home).unwrap();
+    let entry = &reopened.entries[&f.id];
+    assert!(entry.meta.send_queue.is_empty());
+    assert_eq!(entry.meta.send_log.last().unwrap().status, "canceled");
+    assert_eq!(entry.meta.send_log.last().unwrap().content, "never replay");
+    assert!(entry.delivery.is_untouched());
 }
 
 #[test]
@@ -582,10 +591,46 @@ fn close_and_incarnation_change_do_not_leak_inflight_state() {
 
     // Closing the session clears all transient delivery state on the Entry.
     f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
-    if let Some(entry) = f.core.entries.get(&f.id) {
-        assert!(entry.delivery.inflight.is_none());
-        assert!(entry.delivery.pending_enter.is_none());
-        assert!(entry.delivery.submitted.is_none());
-        assert!(entry.delivery.is_untouched());
-    }
+    let entry = &f.core.entries[&f.id];
+    assert!(entry.delivery.inflight.is_none());
+    assert!(entry.delivery.pending_enter.is_none());
+    assert!(entry.delivery.submitted.is_none());
+    assert!(entry.delivery.is_untouched());
+}
+
+#[test]
+fn close_during_pending_enter_cancels_attempting_row_and_clears_exit_blockers() {
+    let mut f = unobserved("char-close-pending-enter", &composer_bytes("", true));
+    f.core.observe().unwrap();
+
+    // Paste-mode prompt yields an `attempting` row with `pending_enter` set.
+    let Reply::Delivery { send } = f
+        .core
+        .handle(Request::AgentPrompt {
+            id: f.id.clone(),
+            text: "in-flight paste before close".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected delivery reply");
+    };
+    assert_eq!(send.status, "attempting");
+    assert!(f.core.entries[&f.id].delivery.pending_enter.is_some());
+    assert_eq!(f.core.exit_blockers(0), 1);
+
+    // Closing the session while Enter is pending must not strand the `attempting` row.
+    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
+    f.core.flush_delivery().unwrap();
+
+    let entry = &f.core.entries[&f.id];
+    assert!(entry.delivery.pending_enter.is_none());
+    assert!(entry.meta.send_queue.is_empty());
+    let logged = entry
+        .meta
+        .send_log
+        .iter()
+        .find(|s| s.id == send.id)
+        .expect("canceled row must be recorded in send_log");
+    assert_eq!(logged.status, "canceled");
+    assert_eq!(f.core.exit_blockers(0), 0);
 }

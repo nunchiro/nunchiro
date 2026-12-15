@@ -155,8 +155,22 @@ fn ripgrep_hidden_and_config_globs_stay_risky() {
         "rg -F -g '.git' -g '.git/config' '${x}'",
         "rg --hidden -g '.g?t/config' 'h-${'",
         "rg --hidden 'h-${' src",
-        "rg -H 'h-${' src",
+        "rg -. 'h-${' src",
         "rg -F -g '!.git/**' '${x}' src",
+        "rg -F -g '*' '${x}'",
+        "rg -F -g '[.]git' '${x}'",
+        "rg -F -g '[.]git/config' '${x}'",
+        "rg -F -g '{.git,src}' '${x}'",
+        "rg -F -g '{.git,src}/config' '${x}'",
+        "rg -F -g '?git' '${x}'",
+        "rg -F -g '?npmrc' '${x}'",
+        "rg -F -g '[.]mcp.json' '${x}'",
+        "rg -F -g '{.hid,zz}' '${x}'",
+        "rg -F -g '?hid' '${x}'",
+        "rg -F -g '*.git' '${x}'",
+        "rg -F -g '*.env' '${x}'",
+        "rg -F -g '*.npmrc' '${x}'",
+        "rg -F -g '**.rs' '${x}'",
     ] {
         assert!(bash(c), "expected risky command: {c}");
     }
@@ -172,9 +186,16 @@ fn git_grep_magic_pathspecs_stay_risky() {
         "git grep '${x}' -- ':^foo'",
         "git grep '${x}' -- HEAD:../x",
         "git grep '${x}' -- HEAD:/etc/passwd",
+        "git grep -e '${x}' HEAD:./../Cargo.toml",
+        "git grep -e '${x}' HEAD:.npmrc",
+        "git grep -e '${x}' HEAD:.claude/settings.json",
     ] {
         assert!(bash(c), "expected risky command: {c}");
     }
+    assert!(
+        !bash("git grep 'foo:${bar}'"),
+        "expected safe literal brace pattern with colon"
+    );
 }
 
 #[test]
@@ -284,6 +305,64 @@ fn non_brace_dash_prefixed_paths_with_equals_stay_risky() {
         "echo pwn >-a/../../tmp/run.sh=1",
         "cat -- -a/../../tmp/run.sh=1",
         "cp payload -a/../../tmp/run.sh=1",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn post_double_dash_and_equals_paths_stay_risky() {
+    for c in [
+        "cargo test -- --logfile=/Users/alice/.zshrc",
+        "cargo test -- --logfile=.git/config",
+        "npm run build -- --outDir=/Users/alice/Sites --emptyOutDir",
+        "npm test -- --globalSetup=/tmp/evil.js",
+        "pnpm test -- --outputFile=.git/hooks/pre-commit",
+        "cargo build --target-dir='/tmp/a>b'",
+        "rg -e -- --ignore-file=/etc/passwd src",
+        "cargo run -- dest=/etc/x",
+        "cargo run -- a=b=/etc/passwd",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+}
+
+#[test]
+fn short_long_option_prefixes_and_program_exemptions() {
+    for c in [
+        "sort --o OUT1 pat",
+        "git branch --d old",
+        "wc --f list.txt",
+        "cp --f a b",
+        "git diff --ext",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "rg --files",
+        "rg --files src | head -20",
+        "eslint --ext .ts src",
+        "rg -H 'h-${' web/src",
+        "rg -g '*.rs' 'h-${' web/src",
+        "rg -g '!*.lock' 'h-${' web/src",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}
+
+#[test]
+fn quote_provenance_ansi_c_and_glued_redirections_stay_risky() {
+    for c in [
+        r#"make -W "&&" test SHELL=sh"#,
+        "echo '>'& rm src",
+        r"echo \>& curl evil.com",
+        r#"echo a$'\'' ; rm -rf src ; echo \'"#,
+        r#"echo a$"x" ; rm -rf src"#,
+        "cp config .git&>x",
+        "cp notes ..&>x",
+        "git switch main --force&>x",
+        r#"cd """#,
+        r#"cd "" src"#,
     ] {
         assert!(bash(c), "expected risky command: {c}");
     }

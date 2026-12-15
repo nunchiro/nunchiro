@@ -3,7 +3,7 @@
 //! none fetches here, so this reads local refs only.
 use std::{path::Path, time::Duration};
 
-const READ: Duration = Duration::from_secs(10);
+pub(super) const READ: Duration = Duration::from_secs(10);
 
 /// The new folder under `parent`: the first 8 characters of the session `id` (the full uuid made a path too long for a
 /// unix socket under it), `-2`, `-3`... when that name is taken. Everything later uses the stored cwd, never this name.

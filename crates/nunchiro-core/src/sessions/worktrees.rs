@@ -406,6 +406,8 @@ struct WorktreeStore {
 pub(crate) const WORKTREE_BUSY: &str = "worktree operation in progress"; // v1a-21
 /// A worktree's git calls (add, remove, ref reads) end after this.
 pub(super) const GIT_WORKTREE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Session launch worktree checkout (`git worktree add`) budget under host CPU load.
+pub(crate) const GIT_WORKTREE_ADD: std::time::Duration = std::time::Duration::from_secs(30);
 /// V2-8a: the listed worktrees (with facts), the opened one, and a remove's loss when it removed nothing for it.
 pub(crate) type WorktreeRun = (Vec<Worktree>, Option<Worktree>, Option<WorktreeLoss>);
 /// Ticket 991 A13: a new worktree's folder is named after it (its label, else its branch's last part), as a plain

@@ -801,7 +801,7 @@ impl Sessions {
                 (&caller.id, lead.as_deref()),
                 &child,
                 !read_only,
-                launch.worktree_created,
+                launch.worktree_created.is_created(),
             );
         }
         self.grants

@@ -56,6 +56,24 @@ pub(super) fn carried_codex_args(args: Option<&[String]>) -> Result<Vec<String>,
     }
     Ok(args.to_vec())
 }
+#[derive(Default)]
+pub(super) enum WorktreeCreated {
+    #[default]
+    None,
+    /// Worktree creation started; `branch` is `Some` only when this launch created the branch itself.
+    Created { branch: Option<String> },
+}
+impl WorktreeCreated {
+    pub(super) fn is_created(&self) -> bool {
+        matches!(self, Self::Created { .. })
+    }
+    fn branch(&self) -> Option<&str> {
+        match self {
+            Self::Created { branch } => branch.as_deref(),
+            Self::None => None,
+        }
+    }
+}
 pub struct Launch {
     pub(super) home: PathBuf,
     pub(super) settings: Settings,
@@ -66,7 +84,7 @@ pub struct Launch {
     pub(super) version: Option<String>,
     // V1A-89: a `--version` probe that outlived `VERSION_WAIT`; `start` hands it to the session's entry.
     pub(super) version_probe: std::cell::Cell<Option<VersionProbe>>,
-    pub(super) worktree_created: bool,
+    pub(super) worktree_created: WorktreeCreated,
     pub(super) folder: Option<PathBuf>, // V2-8f: an existing managed worktree, not a new checkout
     pub(super) resume_cwd: Option<PathBuf>,
     pub(super) start_commit: Option<crate::diff::Base>, // v1b-11
@@ -533,22 +551,7 @@ impl Launch {
         } else if let Some(cwd) = self.resume_cwd.clone() {
             self.cwd = cwd;
         } else if self.start.worktree {
-            let repo = self.project.file_name().ok_or("invalid repository name")?;
-            let root = self.settings.worktree_root_for(&self.project)?;
-            let parent = worktree_parent(&root, repo, self.settings.default_base().as_deref())?;
-            // Security (ticket 1061): the resolved folder, so a link swapped in after check_token_reach is still caught.
-            if self.origin.is_some() {
-                tokens::outside_home(&self.home, &parent)?;
-            }
-            self.cwd = start_worktree::folder(&parent, &self.id);
-            self.worktree_created = true;
-            // Ticket 403 item 4: the same checkout helper as a create.
-            let cwd = self.cwd.to_string_lossy();
-            let (base, branch) = start_worktree::target(&self.project, &self.cwd);
-            let add = ["worktree", "add", "-b", &branch, "--", &cwd, &base];
-            crate::process::git_worktree_add(&self.project, &add, GIT_WORKTREE)
-                .map_err(|e| format!("worktree start failed: {e}"))?;
-            self.cwd = fs::canonicalize(&self.cwd).map_err(|e| e.to_string())?;
+            self.prepare_worktree()?;
         }
         self.version = match self.start.kind {
             AgentKind::Shell => None,
@@ -1277,12 +1280,87 @@ impl Launch {
                 });
         }
     }
+    pub(super) fn prepare_worktree(&mut self) -> Result<(), String> {
+        let repo = self.project.file_name().ok_or("invalid repository name")?;
+        let root = self.settings.worktree_root_for(&self.project)?;
+        let parent = worktree_parent(&root, repo, self.settings.default_base().as_deref())?;
+        // Security (ticket 1061): the resolved folder, so a link swapped in after check_token_reach is still caught.
+        if self.origin.is_some() {
+            tokens::outside_home(&self.home, &parent)?;
+        }
+        self.cwd = start_worktree::folder(&parent, &self.id);
+        let (base, branch) = start_worktree::target(&self.project, &self.cwd);
+        let branch_absent = matches!(local_branch_exists(&self.project, &branch), Ok(false));
+        self.worktree_created = WorktreeCreated::Created {
+            branch: branch_absent.then(|| branch.clone()),
+        };
+        // Ticket 403 item 4: the same checkout helper as a create.
+        let cwd = self.cwd.to_string_lossy();
+        let add = ["worktree", "add", "-b", &branch, "--", &cwd, &base];
+        run_worktree_add(&self.project, &add, GIT_WORKTREE_ADD)
+            .map_err(|e| format!("worktree start failed: {e}"))?;
+        self.cwd = fs::canonicalize(&self.cwd).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn rollback_worktree(&self) {
+        let cwd = self.cwd.to_string_lossy();
+        let remove = ["worktree", "remove", "--force", "--", &cwd];
+        let removed =
+            crate::process::git_worktree_remove(&self.project, &self.cwd, &remove, GIT_WORKTREE);
+        if let Err(e) = &removed {
+            if self.cwd != self.project
+                && let Ok(meta) = fs::symlink_metadata(&self.cwd)
+            {
+                let cleanup = if meta.is_dir() {
+                    fs::remove_dir_all(&self.cwd)
+                } else {
+                    fs::remove_file(&self.cwd)
+                };
+                if let Err(rm_err) = cleanup {
+                    eprintln!("worktree rollback failed: {e}; folder cleanup failed: {rm_err}");
+                }
+            }
+            let prune = [&crate::auto_pull::NO_HOOKS[..], &["worktree", "prune"]].concat();
+            let _ = crate::process::git_update(&self.project, &prune, GIT_WORKTREE);
+        }
+        if let Some(branch) = self.worktree_created.branch()
+            && matches!(local_branch_exists(&self.project, branch), Ok(true))
+        {
+            let delete = ["branch", "-D", "--", branch];
+            let args = [&crate::auto_pull::NO_HOOKS[..], &delete].concat();
+            if let Err(e) = crate::process::git_update(&self.project, &args, GIT_WORKTREE) {
+                eprintln!("worktree branch rollback failed: {e}");
+            }
+        }
+    }
+}
+fn run_worktree_add(
+    project: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(hook) = ON_WORKTREE_ADD.take()
+        && let Some(result) = hook(project, args, timeout)
+    {
+        return result;
+    }
+    crate::process::git_worktree_add(project, args, timeout)
+}
+fn local_branch_exists(project: &Path, branch: &str) -> Result<bool, String> {
+    let full = format!("refs/heads/{branch}");
+    let out = crate::process::git_read(
+        project,
+        &["for-each-ref", "--format=%(refname)", "--", &full],
+        GIT_WORKTREE,
+    )?;
+    Ok(String::from_utf8_lossy(&out).lines().any(|l| l == full))
 }
 impl Drop for Launch {
     fn drop(&mut self) {
         if self.committed {
             // Ticket 573: a `--worktree` start's folder is a worktree created, as `worktree create`'s is.
-            if self.worktree_created {
+            if self.worktree_created.is_created() {
                 crate::events::worktree("created", &self.project, &self.cwd);
             }
             return;
@@ -1292,14 +1370,8 @@ impl Drop for Launch {
         if let Some(key) = &self.seat_home_made {
             crate::sandbox::daily::remove_seat_codex_home(&self.home, key);
         }
-        if self.worktree_created {
-            let cwd = self.cwd.to_string_lossy();
-            let remove = ["worktree", "remove", "--force", "--", &cwd];
-            if let Err(e) =
-                crate::process::git_worktree_remove(&self.project, &self.cwd, &remove, GIT_WORKTREE)
-            {
-                eprintln!("worktree rollback failed: {e}");
-            }
+        if self.worktree_created.is_created() {
+            self.rollback_worktree();
         }
     }
 }

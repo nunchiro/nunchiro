@@ -10,9 +10,10 @@ lands in one queue, so nothing waiting on you gets buried. Nunchiro uses your ow
 sign-ins; it does not call a model itself.
 
 Nunchiro enforces safety boundaries through its central permission queue, fail-closed outward guards, pre-write secret
-checks, and macOS Seatbelt isolation for approved script widgets, board integration sources, and read-only/daily-lock
-probes. Coding agents themselves still run on your Mac using your local CLI installs and sign-ins rather than full
-OS-level container sandboxing.
+checks, and macOS Seatbelt isolation for approved script widgets, board integration sources, and Home Codex and ACP
+seats (which run under a fail-closed Seatbelt daily lock; read-only agent Seatbelt confinement is opt-in via
+`orch.seatbelt`). General coding-agent sessions still run on your Mac using your local CLI installs and sign-ins rather
+than full OS-level container sandboxing.
 
 If you enable everyday-life bots or Mac app control, Nunchiro stages a separate background helper (`Nunchiro Hands.app`)
 that holds its own optional macOS permissions (Calendar, Reminders, Automation for Notes, Accessibility, and Screen

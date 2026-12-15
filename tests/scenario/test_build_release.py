@@ -326,6 +326,27 @@ class FailClosed(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("First pre-release.", r.stdout)
 
+    def test_unfolded_next_section_stops_publish(self):
+        """An unfolded '## Next' heading in CHANGELOG.md refuses --publish and --publish --dry-run."""
+        fx = self.fixture()
+        changelog = os.path.join(fx.repo, "CHANGELOG.md")
+        for heading in ("## Next", "## Next (unreleased)"):
+            put(changelog, f"# Changelog\n\n{heading}\n\n- Pending item.\n\n## 0.1.0\n\n- First pre-release.\n")
+            git(fx.repo, "add", "-A")
+            git(fx.repo, "commit", "-qm", f"add {heading}")
+            for args in (("--publish",), ("--publish", "--dry-run")):
+                r = fx.run(*args)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('unfolded "## Next" section remains in CHANGELOG.md', r.stderr)
+                self.assertEqual(fx.log(), [])
+
+        put(changelog, "# Changelog\n\n## 0.1.0\n\n- First pre-release.\n")
+        git(fx.repo, "add", "-A")
+        git(fx.repo, "commit", "-qm", "fold next section")
+        r = fx.run("--publish", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("First pre-release.", r.stdout)
+
     def test_shellcheck_runs_in_the_lint_job(self):
         """Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean. The gate's Linux runner
         has ShellCheck and its macOS runner, where this suite runs, has none: the check is a lint step, not a test here."""

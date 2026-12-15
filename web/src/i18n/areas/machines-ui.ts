@@ -313,7 +313,7 @@ export const en = {
   'machineUi.capAuto': 'Automatic. Nunchiro does not refuse workers by count. It slows new workers when memory is tight. Room for about {room}.',
   'machineUi.capSet': 'New workers above {n} are refused.',
   'machineUi.ownNever': 'Your own sessions are never refused.',
-  'machineUi.capInterim': 'A project currently allows up to 16 active sessions at once.',
+  'machineUi.capInterim': 'A project can run up to 16 task sessions at once.',
   'machineUi.capMax': 'This machine can hold at most {n}.',
   'machineUi.capReset': 'Reset to Automatic',
   'machineUi.useForNew': 'Use for new work',

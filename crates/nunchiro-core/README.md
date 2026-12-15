@@ -937,7 +937,8 @@ only the widgets/sources namespace and its descendants are traversed with no-fol
 
 The profile denies writes outside the subject cache (a symlink planted in the cache does not lead out), except the
 spike's null/dtracehelper devices; denies reads of `.claude`, `.codex`, `.ssh`, `.nunchiro`, the credential stores
-`.aws`, `.gnupg`, `.config/gh`, `.docker`, `.kube`, `.netrc`, `.git-credentials`, `Library/Keychains` and configured
+`.aws`, `.gnupg`, `.config/gh`, `.docker`, `.kube`, `.netrc`, `.git-credentials`, `Library/Keychains`, `.npmrc`,
+`.cargo/credentials.toml`, `.cargo/credentials`, `.pypirc`, `.gemini`, `.config/gcloud`, and configured
 NUNCHIRO_HOME, except the subject's own cache; every other path stays readable. Network goes only to its private
 loopback CONNECT proxy. The environment is cleared, then only PATH/HOME/TMPDIR/LANG/LC_ALL, `NUNCHIRO_CACHE` and HTTP(S)
 proxy variables are supplied: HOME and TMPDIR are the run's fresh empty directory, `NUNCHIRO_CACHE` the persistent

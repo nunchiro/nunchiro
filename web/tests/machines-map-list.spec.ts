@@ -129,12 +129,12 @@ test('own_sessions_sentence_only_on_this_mac: a capped This Mac says it, a cappe
   await openMachines(app);
   await openNode(app, 'this-mac');
   await expect(detail(app, 'this-mac')).toContainText('New workers above 2 are refused. Your own sessions are never refused.');
-  await expect(detail(app, 'this-mac')).toContainText('A project currently allows up to 16 active sessions at once.');
+  await expect(detail(app, 'this-mac')).toContainText('A project can run up to 16 task sessions at once.');
   await openNode(app, 'macbook');
   await expect(detail(app, 'macbook')).toBeVisible();
   await expect(detail(app, 'macbook')).toContainText('New workers above 3 are refused.');
   await expect(detail(app, 'macbook')).not.toContainText('Your own sessions are never refused.');
-  await expect(detail(app, 'macbook')).toContainText('A project currently allows up to 16 active sessions at once.');
+  await expect(detail(app, 'macbook')).toContainText('A project can run up to 16 task sessions at once.');
 });
 
 test('own_sessions_sentence_only_with_a_cap: an Automatic This Mac has no such sentence (the capped help says it)', async ({ app, core }) => {

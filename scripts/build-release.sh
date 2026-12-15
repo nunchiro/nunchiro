@@ -83,6 +83,9 @@ if [ "$after" = --publish ]; then
     done
     [ -z "$leftover" ] || die "unfolded changelog fragments remain in changelog.d/ ($leftover); fold them first (python3 -B scripts/changelog-fold.py --version $base)"
   fi
+  if grep -Eq '^## Next( |$)' CHANGELOG.md; then
+    die "unfolded \"## Next\" section remains in CHANGELOG.md; fold it first (python3 -B scripts/changelog-fold.py --version $base)"
+  fi
   awk -v v="$base" '/^## /{ if (on) exit; on = ($0 == "## " v || index($0, "## " v " ") == 1); next } on' CHANGELOG.md |
     sed -e '/./,$!d' > "$notes"
   grep -q . "$notes" || die "CHANGELOG.md has no section \"## $base\" with text; fold them in first (python3 -B scripts/changelog-fold.py --version $base, in the version pull request)"

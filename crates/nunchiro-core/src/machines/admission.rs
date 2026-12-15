@@ -410,6 +410,14 @@ pub(crate) fn start_envelope_inner(request: &Request) -> Option<(&Request, Durat
     }
 }
 
+/// True for requests that close or tidy a session and may wait out a slow holder stop plus save.
+pub(crate) fn is_close_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Session(SessionReq::Close { .. } | SessionReq::SessionTidy { .. })
+    )
+}
+
 /// Unwrap explicit local target (`--machine this-mac`), `Admit`, `MachineStart`, and `StartAnyway`.
 pub(crate) fn unwrap_start_envelope(
     registry: &Mutex<Sessions>,

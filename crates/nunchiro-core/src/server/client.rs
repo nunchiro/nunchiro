@@ -155,8 +155,25 @@ fn call_wire_line<Req: serde::Serialize>(
     {
         return Err(e.to_string());
     }
-    read.map_err(|e| e.to_string())?;
+    read.map_err(|e| read_error(e, false, wait))?;
     Ok(line)
+}
+pub(super) fn read_error(e: std::io::Error, stopping: bool, wait: Duration) -> String {
+    if matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ) {
+        if stopping {
+            "core did not answer stop".into()
+        } else {
+            format!(
+                "core did not answer in {} s; the request may still finish",
+                wait.as_secs()
+            )
+        }
+    } else {
+        e.to_string()
+    }
 }
 /// One request and its reply over a connected socket (apart from `connect`, so a test can let the core answer and
 /// close before the first call here).
@@ -169,13 +186,33 @@ pub(super) fn call_on(
     let line = call_line_on(stream, token, request, until)?;
     decode_response(&line)?
 }
+#[cfg(test)]
+pub(super) fn call_on_with_wait(
+    stream: UnixStream,
+    token: &str,
+    request: Request,
+    until: Option<Instant>,
+    wait: Duration,
+) -> Response {
+    let line = call_line_on_with_wait(stream, token, request, until, wait)?;
+    decode_response(&line)?
+}
 fn call_line_on(
-    mut stream: UnixStream,
+    stream: UnixStream,
     token: &str,
     request: Request,
     until: Option<Instant>,
 ) -> Result<String, String> {
     let wait = reply_wait(&request);
+    call_line_on_with_wait(stream, token, request, until, wait)
+}
+fn call_line_on_with_wait(
+    mut stream: UnixStream,
+    token: &str,
+    request: Request,
+    until: Option<Instant>,
+    wait: Duration,
+) -> Result<String, String> {
     // macOS answers EINVAL to a socket timeout once the peer has closed: a core that replied and hung up before this
     // caller ran on (`refuse_stopping`, a busy machine). Its answer is still there to read, and a closed peer cannot
     // make the write or the read wait, so the missing timeout costs nothing.
@@ -231,18 +268,7 @@ fn call_line_on(
     {
         return Err(e.to_string());
     }
-    read.map_err(|e| {
-        if stopping
-            && matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            )
-        {
-            "core did not answer stop".into()
-        } else {
-            e.to_string()
-        }
-    })?;
+    read.map_err(|e| read_error(e, stopping, wait))?;
     Ok(line)
 }
 

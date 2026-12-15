@@ -249,13 +249,10 @@ fn remember(home: &Path, alias: &str) -> Result<(), String> {
 pub fn transport(home: &Path, alias: &str, request: Request) -> Response {
     send(home, alias, request, None)
 }
-/// The bound on one SSH request. A start, model switch, or restart on the other Mac has product bounds far past 6 s
-/// (`server::wait::reply_wait`: `--version`, the Codex start check and the holder's hello for a start; the old core's
-/// wind-down and the next one's startup for a restart). Killing the transport mid-way leaves that work done there while
-/// this Mac reports a failure, and a second try makes a second seat. Those requests get their own bound, less the time
-/// this core needs to answer its own caller, who waits the same `reply_wait`. Every other request keeps 6 s, so a dead
-/// link never holds a snapshot, a status or a read.
-fn ssh_limit(request: &Request) -> Duration {
+/// The bound on one SSH request. Starts, switches, closes, and restarts have bounds past 6 s (`server::wait::reply_wait`),
+/// so killing the transport mid-way would leave remote work done while reporting failure. They get `reply_wait - 5 s`,
+/// leaving this core time to answer its own caller. Every other request keeps 6 s so a dead link never holds reads.
+pub(crate) fn ssh_limit(request: &Request) -> Duration {
     const QUICK: Duration = Duration::from_secs(6);
     const ANSWER: Duration = Duration::from_secs(5);
     match request {
@@ -264,7 +261,12 @@ fn ssh_limit(request: &Request) -> Duration {
         )
         | Request::Session(SessionReq::StartAnyway { start }) => ssh_limit(start),
         Request::Machine(MachineReq::Forwarded { request, .. }) => ssh_limit(request),
-        Request::Session(SessionReq::Start { .. } | SessionReq::SwitchModel { .. })
+        Request::Session(
+            SessionReq::Start { .. }
+            | SessionReq::SwitchModel { .. }
+            | SessionReq::Close { .. }
+            | SessionReq::SessionTidy { .. },
+        )
         | Request::Machine(MachineReq::RemoteService { restart: true }) => {
             crate::server::wait::reply_wait(request)
                 .saturating_sub(ANSWER)

@@ -81,10 +81,10 @@ export function PrChipView({ chip, now, pr, onWatch, onOffer, onOpen, t = tEn }:
       )}
       {pr && !pr.offered && !pr.on && (
         <span className="offer" role="group" aria-label={t('chat.pr.offerGroup')}>
-          {t('chat.pr.offer')}{' '}
+          <span className="q">{t('chat.pr.offer')}</span>
           <button className="btn" onClick={() => onOffer(true)}>
             {t('chat.pr.turnOn')}
-          </button>{' '}
+          </button>
           <button className="btn" onClick={() => onOffer(false)}>
             {t('chat.pr.noThanks')}
           </button>

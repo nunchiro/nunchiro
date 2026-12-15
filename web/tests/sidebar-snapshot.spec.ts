@@ -1,7 +1,7 @@
 // Sidebar snapshot summary fields (children + by_machine), live working activity append (attention.activity),
 // and the read-only project header location popover in single-machine and multi-machine views.
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test } from './fixtures';
+import { type Core, expect, openWindow, test } from './fixtures';
 import { openQuiet } from './tree-seed';
 
 type ChildCounts = { running: number; needs_you: number; failed: number };
@@ -285,6 +285,43 @@ test('location_popover_has_no_edit_control_and_supports_single_and_multi_machine
   await pop.getByRole('button', { name: 'Manage folders (Settings > Projects)' }).click();
   await expect(pop).toHaveCount(0);
   await expect(app.locator('.settings')).toBeVisible();
+});
+
+// The start picker marks a machine "Pinned" only when Runs on pins it: This Mac has no alias, so an unpinned project must
+// not read as pinned to it (null === null).
+async function openStartPicker(app: Page, core: Core, runsOn: string) {
+  openQuiet(core);
+  const p = core.project('loc-pin');
+  core.shell(p, 'main-run');
+  const machines: MachineSpec[] = [
+    { machine: 'macbook', access: 'full-access', online: true, projects: { [p]: '/remote/loc-pin' } },
+    { machine: 'studio', access: 'full-access', online: true, projects: { [p]: '/studio/loc-pin' } },
+  ];
+  await setupHarness(app, { machines, runsOn });
+  await openWindow(app, {}, core);
+  await app.evaluate(() => window.dispatchEvent(new Event('nunchiro:machines-changed')));
+  await expect(app.locator('.mfilter')).toBeVisible();
+  const h = head(app, 'loc-pin');
+  await h.hover({ position: { x: 30, y: 8 } });
+  await h.locator('[data-loc-trigger]').click();
+  const pop = app.locator(`[data-loc-popover="${p}"]`);
+  await expect(pop).toBeVisible();
+  await pop.getByRole('button', { name: '+ New session on…' }).click();
+  return pop.locator('.loc-picker');
+}
+
+test('start_picker_shows_no_pinned_chip_when_nothing_is_pinned', async ({ app, core }) => {
+  const picker = await openStartPicker(app, core, 'this');
+  await expect(picker.locator('[data-start-target="this-mac"]')).toBeVisible();
+  await expect(picker.locator('[data-start-target="macbook"]')).toBeVisible();
+  await expect(picker.getByText('Pinned', { exact: true })).toHaveCount(0);
+});
+
+test('start_picker_marks_only_the_pinned_machine', async ({ app, core }) => {
+  const picker = await openStartPicker(app, core, 'macbook');
+  await expect(picker.locator('[data-start-target="macbook"]').getByText('Pinned', { exact: true })).toHaveCount(1);
+  await expect(picker.locator('[data-start-target="this-mac"]').getByText('Pinned', { exact: true })).toHaveCount(0);
+  await expect(picker.locator('[data-start-target="studio"]').getByText('Pinned', { exact: true })).toHaveCount(0);
 });
 
 test('location_popover_truncates_a_long_machine_name_and_keeps_the_path_column', async ({ app, core }) => {

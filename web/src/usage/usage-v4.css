@@ -436,7 +436,7 @@
   display: inline-block;
   max-width: 100%;
   padding: var(--sp-2) var(--sp-6);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-6);
   background: var(--u-agy-soft);
   color: var(--text);
   font-family: var(--font-mono);
@@ -444,8 +444,8 @@
   font-weight: 500;
   line-height: 1.3;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Wraps instead of cutting: a chip that clips hides the 7d number (a pill radius also looks wrong on two lines). */
+  white-space: normal;
   box-sizing: border-box;
 }
 

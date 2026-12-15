@@ -174,3 +174,17 @@ test('no_home_projects: the Home Team view with no project says where one is add
   await app.locator('.shead [data-team-chip]').click();
   await expect(app.locator('.sbar[data-widget="team"] .teamv .lead-empty').first()).toHaveText('No projects yet. Add one from the sidebar and it shows here.');
 });
+
+test('no_plugins_card_has_room_and_a_code_font', async ({ app }) => {
+  await stub(app, (r) => (r.op === 'plugin' && r.action?.do === 'catalog' ? { type: 'plugin_catalog', catalog: [] } : undefined));
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'plugins');
+  const card = app.locator('.plg-list [data-setting="plugins"]');
+  await expect(card).toHaveClass(/\bsempty-card\b/);
+  const pad = await card.evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+  expect(pad).toBeGreaterThanOrEqual(8);
+  const font = await card.locator('code').evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(font).not.toBe('monospace');
+  expect(font).toMatch(/SF Mono|Menlo/);
+});

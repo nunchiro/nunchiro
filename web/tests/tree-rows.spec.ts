@@ -332,3 +332,12 @@ test('no_axe_violation_on_the_tree: light and dark, and the screenshots of every
     }
   }
 });
+
+test('row_name_cluster_keeps_a_gap_between_the_name_and_its_pill: no row name touches the pill beside it', async ({ app, core }) => {
+  await five(app, core);
+  const cluster = rowsOf(app).first().locator('.n');
+  await expect(cluster).toBeVisible();
+  // Mockup `.rname { gap: 5px }`; 4px is the nearest Design Book step (inside the 2px tolerance).
+  const gap = await cluster.evaluate((el) => parseFloat(getComputedStyle(el).columnGap) || 0);
+  expect(gap).toBeGreaterThanOrEqual(4);
+});

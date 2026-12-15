@@ -1,0 +1,6 @@
+- The start picker no longer shows a "Pinned" chip on This Mac when no machine is pinned. The chip now appears only beside the machine that "Runs on" pins.
+- Antigravity quota chips on the Usage page wrap onto a second line instead of cutting off the 7-day number.
+- The "Applying settings for" strip in Settings spans the whole page in one row, instead of a narrow stacked box.
+- The empty "Your plugins" card now has room around its text and shows the command in the code font.
+- A session name in the sidebar no longer touches the count or machine pill beside it.
+- When the Inspector is open, the "Show live PR status?" question in the chat header keeps its "Turn on" and "No thanks" buttons visible and clickable.

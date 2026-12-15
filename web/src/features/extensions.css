@@ -1,9 +1,81 @@
-/* Ticket 391 part 2 (final.html scene b): the "내 확장" heading over the three own cards, and the kind line under a base row. */
-.settings[role='region'] .ssec-group > h2.ext-mine {
-  margin: var(--sp-8) 0 var(--sp-8);
-  font-size: var(--fs-2);
+/* Settings > Extensions: the four tabs, the tool symbol on each in its own tint (book-tokens.css `--tool-*`), and the
+   dots saying which agents get an item. */
+.settings[role='region'] .ext-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.settings[role='region'] .ext-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-6) var(--sp-12);
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
   font-weight: 600;
+}
+.settings[role='region'] .ext-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--text);
   color: var(--text);
+}
+.settings[role='region'] .ext-tabs .sym {
+  flex: none;
+}
+.settings[role='region'] .ext-tabs .sym-cmd {
+  color: var(--tool-cmd);
+}
+.settings[role='region'] .ext-tabs .sym-skill {
+  color: var(--tool-skill);
+}
+.settings[role='region'] .ext-tabs .sym-plugin {
+  color: var(--tool-plugin);
+}
+.settings[role='region'] .ext-tabs .sym-mcp {
+  color: var(--tool-mcp);
+}
+.settings[role='region'] .ext-legend {
+  margin: var(--sp-8) 0 var(--sp-12);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.settings[role='region'] .ext-reach {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-12);
+  margin-top: var(--sp-4);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.settings[role='region'] .ext-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.settings[role='region'] .ext-agent i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.settings[role='region'] .ext-agent[data-reach='yes'] {
+  color: var(--text);
+}
+.settings[role='region'] .ext-agent[data-reach='yes'] i {
+  background: currentColor;
+}
+.settings[role='region'] .ext-agent[data-reach='part'] i {
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+/* A block of another tab. A Settings search marks what it filtered out (`data-sfilter`) and then shows matches from every
+   tab, so this hides nothing while one is at work. `.sbody` outranks the kit's `section.ssec:has(> .sec-act)` layout. */
+.settings[role='region'] .sbody .ext-page:not(:has([data-sfilter])) .ext-off {
+  display: none;
+}
+.settings[role='region'] .ext-restart {
+  display: block;
+  margin-bottom: var(--sp-4);
 }
 /* The side note sits right after the title, as in the mock. */
 .settings[role='region'] .sbody section.ssec.ext-base > h2 .sr-right {

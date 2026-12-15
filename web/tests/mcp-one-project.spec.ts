@@ -1,15 +1,16 @@
-// An own MCP server for one project (Settings > Skills & hooks): the For select beside the name sends the project folder
+// An own MCP server for one project (Settings > Extensions): the For select beside the name sends the project folder
 // to the core; the row says which project; the same name for all projects is refused in one plain line.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 async function openExtensions(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await goPage(app, 'Skills & hooks');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await goPage(app, 'Extensions');
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
+  await extTab(app, 'MCP');
 }
 
 test('mcp_for_one_project: the For select sends the project, the row names it, and the same name for all projects is refused', async ({ app, core }) => {

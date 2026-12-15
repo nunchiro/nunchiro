@@ -87,6 +87,11 @@ const BUILTIN: Record<string, Item[]> = {
   ],
 };
 
+/** Claude's own reload of its plugins: offered to a Claude seat that is neither Home-locked nor read-only. A locked seat
+ *  starts with a fixed set of tools, so it is not offered one that loads more. */
+const RELOAD = b('reload-plugins', 'composer.cmd.claude.reload-plugins');
+const unlockedClaude = (s: Session) => s.kind === 'claude' && !s.home_lock && !s.read_only;
+
 /** Where the caret sits in a `/…` at the start, or an `@…` or `#…` at the start or after a space; null elsewhere. A space
  *  ends it, so a heading ("# Title") or a PR number followed by a word never stays a menu. */
 export function triggerAt(value: string, caret: number): Open | null {
@@ -231,7 +236,10 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     if (open.kind === 'hash') return sessionItems(sessions, session, open.q, sessionName);
     const want = open.q.toLowerCase();
     const list: Item[] = [];
-    for (const i of [...(BUILTIN[kind ?? ''] ?? []), ...(project && project.id === session.id ? project.items : []), ...(user && user.id === session.id ? user.items : [])]) if (!list.some((x) => x.label === i.label)) list.push(i); // built-in wins, then project, then user
+    const reload = unlockedClaude(session);
+    for (const i of [...(BUILTIN[kind ?? ''] ?? []), ...(reload ? [RELOAD] : []), ...(project && project.id === session.id ? project.items : []), ...(user && user.id === session.id ? user.items : [])])
+      // A project or user file of the same name must not put the command back on a seat that may not have it.
+      if (!list.some((x) => x.label === i.label) && (reload || i.label !== RELOAD.label)) list.push(i); // built-in wins, then project, then user
     // Name from its start, name anywhere, then description (ticket 371); 3 is no match.
     const rank = (i: Item) => {
       const at = i.label.slice(1).toLowerCase().indexOf(want);

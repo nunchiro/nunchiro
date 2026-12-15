@@ -7,8 +7,8 @@ import { goPage } from './settings-nav';
 import { SMALL_ROWS_FIELDS } from '../src/features/small-rows-values';
 const DIFF_OPTION_KEYS = ['diffHideWhitespace', 'diffWrap', 'diffCollapse', 'diffHideList', 'diffColours']; // ticket 261, pinned by name for the same reason
 // v25-fix-settings: 9 pages; the kept ids alerts and keys show as Notifications and Keyboard.
-// needs 192 (ticket 250): the final draft's pages; ticket 391 moved Advanced and Orchestration into Skills & hooks.
-const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'Machines', browser: 'Phone & web access', libraries: 'Artifact libraries' };
+// The final draft's pages; Advanced and Orchestration are in Extensions.
+const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Extensions', machines: 'Machines', browser: 'Phone & web access', libraries: 'Artifact libraries' };
 const title = (page: string) => TITLES[page] ?? page;
 
 import { expect, openWindow, test } from './fixtures';
@@ -216,9 +216,9 @@ test('settings_search_theme_427: "theme" lists the theme settings only; font, no
   await expect(app.locator('[data-setting="themeImport"]')).toBeVisible();
   // Ranking: an own-label hit comes before a hit on the page's keyword ("Sessions and startup", General's old page name).
   await search.fill('sessions');
-  // Ticket 608: the notification level row's label says "new sessions" too, and Notifications is listed before Skills & hooks.
+  // The notification level row's label says "new sessions" too, and Notifications is listed before Extensions.
   await expect(found.first()).toHaveText('Notification level for new sessions · Notifications');
-  await expect(found.nth(1)).toHaveText('Add Nunchiro hooks to new sessions · Skills & hooks');
+  await expect(found.nth(1)).toHaveText('Add Nunchiro hooks to new sessions · Extensions');
   await expect(found.last()).toHaveText(/· General$/);
 });
 

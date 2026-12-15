@@ -1173,6 +1173,14 @@ export class CoreClient {
   prLive(req: { op: 'pr_live'; url?: string } | { op: 'pr_live_set'; on?: boolean; offered?: boolean } | { op: 'pr_watch'; url: string; on: boolean } | { op: 'pr_front'; front: boolean }) {
     return this.request(req) as Promise<PrLive>;
   }
+  /** The live PR status as the core holds it (no gh run); with `url`, that PR's last polled state. */
+  prStatus(url?: string) {
+    return this.prLive({ op: 'pr_live', url });
+  }
+  /** The last PR a session's own `gh` calls left in its transcript (no network); null when there is none. */
+  prChipOf(id: string) {
+    return (this.request({ op: 'pr_chip', id }) as Promise<{ chip?: { url: string; state: string } | null }>).then((r) => r.chip ?? null);
+  }
   // V2.5-8/9: the PR view, list and merge (the core runs the user's gh; window only). A merge carries the head commit
   // the confirm step showed.
   prView(url: string) {

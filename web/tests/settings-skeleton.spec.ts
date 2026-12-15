@@ -89,7 +89,7 @@ test('advanced_sections_one_scale: the Advanced-family sections are h2 18px on o
   const heads: { text: string; size: number; left: number }[] = [];
   const h3s: number[] = [];
   await open(app, 'extensions');
-  for (const id of ['extensions', 'browser', 'machines']) { // ticket 391: Advanced and Orchestration are in Skills & hooks; ticket 993: Schedules is a widget
+  for (const id of ['extensions', 'browser', 'machines']) { // Advanced and Orchestration are in Extensions; Schedules is a widget
     await open(app, id);
     await expect(app.locator('.sbody section h2').first(), id).toBeAttached();
     heads.push(...(await facts(app)).filter((f) => f.h2 !== null).map((f) => ({ text: f.id, size: f.h2!, left: f.left })));

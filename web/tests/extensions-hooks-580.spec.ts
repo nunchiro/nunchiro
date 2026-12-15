@@ -1,25 +1,26 @@
-// Ticket 580 (scorecard F8): the hook half of Settings > Skills & hooks as a new user does it: make a hook, read what it
+// The hook half of Settings > Extensions as a new user does it: make a hook, read what it
 // runs, change its file, switch it on and off. Real core, the test's own home; nothing under a real user folder is touched.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
-  await goPage(app, 'Skills & hooks');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await goPage(app, 'Extensions');
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 const stored = (core: Core) => () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features?.['extensions.enabled'];
 
 test('hook_make_and_switch_580: New hook makes a hook item that says what it runs and stays off until switched on', async ({ app, core }) => {
   await open(app, core);
-  const section = app.locator('section[aria-labelledby="h-ext-skills"]');
-  // The section's head offers both makers, so a new user finds the hook one without reading docs.
+  await extTab(app, 'Hooks');
+  const section = app.locator('section[aria-labelledby="h-ext-hooks"]');
+  // The tab's head offers its maker, so a new user finds the hook one without reading docs.
   await expect(section.locator('.ext-empty')).toBeVisible();
   await section.getByRole('button', { name: 'New hook' }).click();
   const form = app.getByRole('form', { name: 'New hook' });
@@ -51,6 +52,7 @@ test("hook_edit_580: a hook item's file is changed and saved in the window, and 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './check.sh' }] }] } }));
   await open(app, core);
+  await extTab(app, 'Hooks');
   await row(app, 'custom:my-hooks').getByRole('button', { name: 'Edit the files of my-hooks' }).click();
   const lines = app.getByRole('group', { name: 'What my-hooks runs' });
   // The cell shows the short command; its tooltip keeps the whole one (shortCommand, extension-files.tsx).
@@ -74,5 +76,9 @@ test('kind_tags_580: a folder with only skills reads Skill, only hooks Hook, bot
   fs.writeFileSync(path.join(ext, 'both/hooks/hooks.json'), '{"hooks":{}}');
   await open(app, core);
   await expect(row(app, 'custom:only-skill').locator('.tag')).toHaveText('Skill');
+  await expect(row(app, 'custom:only-skill')).toBeVisible();
+  await extTab(app, 'Agent plugins');
   await expect(row(app, 'custom:both').locator('.tag')).toHaveText('Plugin');
+  await expect(row(app, 'custom:both')).toBeVisible();
+  await expect(row(app, 'custom:only-skill')).toBeHidden();
 });

@@ -76,7 +76,7 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   ),
   appearance: ({ t, core, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="interface" />,
   terminal: ({ core, t, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="terminal" />,
-  layout: ({ t, core, settings, update }) => <LayoutPage t={t} core={core} settings={settings} update={update} />,
+  layout: ({ t, core, settings, update, commands, closeSettings }) => <LayoutPage t={t} core={core} settings={settings} update={update} commands={commands} closeSettings={closeSettings} />,
   alerts: ({ core, t, settings, update }) => <AlertsPage core={core} t={t} settings={settings} update={update} />,
   keys: ({ t, settings, commands, update }) => <KeysPage t={t} settings={settings} commands={commands} update={update} />,
   // Ticket 391: Agents and Accounts as one page.
@@ -115,7 +115,7 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',
   'inapp-browser': 'In-app browser 앱 안 브라우저',
   libraries: 'Libraries Extensions',
-  extensions: 'Hooks Orchestration Advanced Agent extensions',
+  extensions: 'Skills & hooks Agent plugins MCP Orchestration Advanced Agent extensions',
 };
 
 /** A13: the last deep link an open took (App keeps the last one in its state, so a link seen before is not this open's). */

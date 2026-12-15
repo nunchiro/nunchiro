@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 import { openRow } from './machines-mock';
 
 test.beforeEach(({ core }) => stripOnTop(core));
@@ -110,7 +110,8 @@ test('machine_one_line: an SSH machine is one line in the List view (state dot, 
 test('mcp_add_empty: Add with empty boxes stays pressable, turns the empty box red and says a name and command are needed', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
-  await page(app, 'Skills & hooks');
+  await page(app, 'Extensions');
+  await extTab(app, 'MCP');
   const own = app.locator('[data-mcp="own"]');
   const name = own.getByRole('textbox', { name: 'Server name' });
   const command = own.getByRole('textbox', { name: 'Command' });
@@ -156,8 +157,8 @@ test('where_it_applies: Providers and Connected services say the accounts are on
   await expect(app.locator('.settings .phd')).toContainText('for this Mac here; an SSH machine has its own accounts.'); // plain wording since d4294e012 // two-line lede (accounts-head-414)
   await page(app, 'Git & worktrees');
   await expect(app.locator('#h-providers').locator('..')).toContainText(line);
-  // Orchestration now sits in Skills & hooks' Nunchiro defaults card (ticket 391).
-  await page(app, 'Skills & hooks');
+  // Orchestration now sits in Extensions' Nunchiro defaults card.
+  await page(app, 'Extensions');
   await expect(app.getByRole('region', { name: 'Nunchiro defaults' })).toContainText('Orchestration');
   await expect(app.locator('.settings .spage')).not.toContainText(/\bcore\b/i);
 });

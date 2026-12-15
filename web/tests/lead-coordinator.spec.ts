@@ -42,20 +42,20 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await openSession(app, a.id);
   let menu = await headMenu(app);
   const item = menu.locator('[data-command="session.coordinate"]');
-  await expect(item.locator('.mt')).toHaveText('Coordinate from this session');
+  await expect(item.locator('.mt')).toHaveText('Lead from this session');
   await expect(item.locator('.mnote')).toHaveText("It plans, starts sessions, staffs tasks and merges for nunchiro, under this project's rules.");
   await item.click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
   expect(fs.existsSync(path.join(project, '.nunchiro')), 'naming a coordinator writes nothing in the project').toBe(false);
-  await expect(app.locator('.shead [data-coordinator]')).toHaveText('Coordinator');
+  await expect(app.locator('.shead [data-coordinator]')).toHaveText('Lead');
   await expect(app.locator('.shead b').first()).toHaveText('Settings search'); // the name stays the user's
   await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toBeVisible();
-  await expect(app.locator('.coord-line')).toContainText('This session now coordinates nunchiro. Rules: How this place works.');
+  await expect(app.locator('.coord-line')).toContainText('This session now leads nunchiro. Rules: How this place works.');
   await expect(app.locator('.coord-offer')).toContainText('Give it a bot?');
   // The other session's menu says ahead of time who stops coordinating; the click moves the role, Undo brings it back.
   await openSession(app, b.id);
   menu = await headMenu(app);
-  await expect(menu.locator('[data-command="session.coordinate"] .mnote')).toHaveText('Settings search stops coordinating. Its tasks stay.');
+  await expect(menu.locator('[data-command="session.coordinate"] .mnote')).toHaveText('Settings search stops leading. Its tasks stay.');
   await menu.locator('[data-command="session.coordinate"]').click();
   await expect.poll(() => place(core, project).coordinator).toBe(b.id);
   await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toHaveCount(0);
@@ -70,8 +70,8 @@ test('coordinator_nudge_and_time: with no coordinator the tree offers one; with 
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
   const nudge = app.locator('[data-lead-suggest]');
-  await expect(nudge.getByRole('button')).toHaveText(['Coordinate from a session', 'Add a leader', '']);
-  await nudge.getByRole('button', { name: 'Coordinate from a session' }).click();
+  await expect(nudge.getByRole('button')).toHaveText(['Lead from a session', 'Add a leader', '']);
+  await nudge.getByRole('button', { name: 'Lead from a session' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
   await expect(nudge).toHaveCount(0);
   // A narrow tree: the flagged row's time stays whole; its name gives way.
@@ -87,9 +87,9 @@ test('coordinator_closed: the place says no session coordinates it now and offer
   owner(core, { op: 'task', operation: 'coordinator', project, text: a.id });
   core.cli('session', 'close', a.id);
   const line = app.locator('[data-coordinator-gone]');
-  await expect(line).toContainText('No session coordinates nunchiro now.');
+  await expect(line).toContainText('No session leads nunchiro now.');
   await expect(app.locator('[data-lead-suggest]:not([data-coordinator-gone])')).toHaveCount(0);
-  await line.getByRole('button', { name: 'Coordinate from…' }).click();
+  await line.getByRole('button', { name: 'Lead from…' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(b.id);
   await expect(line).toHaveCount(0);
 });
@@ -127,7 +127,7 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   const sec = app.locator('.settings .place-sec');
   await sec.locator('.place-pick button').first().click();
   await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Session health', 'Running at once'], { ignoreCase: true });
-  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Coordinator turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
+  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Lead turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
   await expect(sec).not.toContainText('Outward card');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).');

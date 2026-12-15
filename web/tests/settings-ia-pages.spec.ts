@@ -13,12 +13,13 @@ import { en as settingsBase } from '../src/i18n/areas/settings-base'; // ticket 
 import { en as settingsRows } from '../src/i18n/areas/settings-rows';
 import { en as shellChrome } from '../src/i18n/areas/shell-chrome'; // ticket 1047's field
 import { en as digestArea } from '../src/i18n/areas/digest'; // D3: Reporting (Card vs Digest) fields on Team
+import { en as extensionsArea } from '../src/i18n/areas/extensions'; // the Layout page's widgets field
 
 // The node runner loads no area files by glob: the field labels come from the areas that hold them (autoPull: settings-git,
 // confirmCloseRunning: close-ask).
-const LABELS: Record<string, string> = { ...settingsBase, ...settingsRows, ...common, ...settingsArea, ...gitArea, ...closeAsk, ...boardWords, ...shellChrome, ...digestArea };
+const LABELS: Record<string, string> = { ...settingsBase, ...settingsRows, ...common, ...settingsArea, ...gitArea, ...closeAsk, ...boardWords, ...shellChrome, ...digestArea, ...extensionsArea };
 import { expect, openWindow, test, stripOnTop } from './fixtures';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -69,7 +70,7 @@ test('an old stored page id opens its new home (theme -> Appearance, lifetime ->
   expect(parse(JSON.stringify({ settingsPage: 'theme' })).settings.settingsPage).toBe('appearance');
   expect(parse(JSON.stringify({ settingsPage: 'lifetime' })).settings.settingsPage).toBe('general');
   expect(parse(JSON.stringify({ settingsPage: 'history' })).settings.settingsPage).toBe('terminal');
-  // Ticket 391: Advanced (the hook switch) and Orchestration are in Skills & hooks (`extensions`) now.
+  // Advanced (the hook switch) and Orchestration are in Extensions (`extensions`) now.
   expect(parse(JSON.stringify({ settingsPage: 'orchestration' })).settings.settingsPage).toBe('extensions');
   expect(parse(JSON.stringify({ settingsPage: 'advanced' })).settings.settingsPage).toBe('extensions');
   expect(parse(JSON.stringify({ settingsPage: 'usage' })).settings.settingsPage).toBe('usage'); // F18: Usage is its own page
@@ -77,7 +78,7 @@ test('an old stored page id opens its new home (theme -> Appearance, lifetime ->
 
 // Ticket 391: a window last left on a removed page opens its new home, and the old page's name still finds the switch.
 for (const old of ['advanced', 'orchestration']) {
-  test(`old_page_opens_skills_hooks: a window stored on ${old} opens Skills & hooks; Hooks + Enter focuses the hook switch`, async ({ app, core }) => {
+  test(`old_page_opens_skills_hooks: a window stored on ${old} opens Extensions; Hooks + Enter focuses the hook switch`, async ({ app, core }) => {
     core.shell(core.project('demo'), 'alpha');
     await app.addInitScript(
       ([page, version]) => {
@@ -91,7 +92,7 @@ for (const old of ['advanced', 'orchestration']) {
     await openWindow(app);
     await openSettings(app);
     await expect(app.locator('.settings > nav button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings .phd h1')).toHaveText('Skills & hooks');
+    await expect(app.locator('.settings .phd h1')).toHaveText('Extensions');
     await expect(app.locator(`.settings > nav button[data-page="${old}"]`)).toHaveCount(0);
     const search = app.getByRole('searchbox', { name: 'Search settings' });
     await search.fill('Hooks');
@@ -163,7 +164,7 @@ test('keys_page_ten_rows: at 1440x900 each Keyboard area section is whole (no in
   await expect(app.locator('.keys-page > :last-child')).toBeInViewport(); // needs 192 (ticket 250): the hints part ends the page
 });
 
-test('General: Language is one collapsed picker, System by default; hooks read as the positive choice in Skills & hooks', async ({ app, core }) => {
+test('General: Language is one collapsed picker, System by default; hooks read as the positive choice in Extensions', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
@@ -171,7 +172,8 @@ test('General: Language is one collapsed picker, System by default; hooks read a
   const lang = app.getByRole('combobox', { name: /Language/ });
   await expect(lang).toHaveValue('system');
   await expect(app.locator('input[name="language"]')).toHaveCount(0);
-  await goPage(app, 'Skills & hooks');
+  await goPage(app, 'Extensions');
+  await extTab(app, 'Hooks');
   const hooks = app.getByRole('switch', { name: 'Add Nunchiro hooks to new sessions' });
   await expect(hooks).toBeChecked(); // disable_hook_injection is false by default
   await hooks.uncheck();

@@ -105,8 +105,8 @@ test("frame_1043: the body does not move when a page's summary arrives", async (
   }
 });
 
-// Review w111 M1: Skills & hooks counts every switch it shows, and follows one switched off.
-test("frame_1043: Skills & hooks summary counts the page's switches", async ({ app }) => {
+// Review w111 M1: Extensions counts every switch it shows, and follows one switched off.
+test("frame_1043: Extensions summary counts the page's switches", async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
   await go(app, 'extensions');

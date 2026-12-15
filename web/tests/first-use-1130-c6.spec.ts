@@ -88,7 +88,7 @@ test('t10_paste_in_composer_two_steps: paste shows the offer with the whole comm
   expect(ownerOk(core, { op: 'extensions_list' }).own).toEqual([expect.objectContaining({ name: 'github', command: ['npx', '-y', '@modelcontextprotocol/server-github'] })]);
   await expect.poll(() => sessions(core).filter((s) => s.state === 'running' && s.kind === 'claude').map((s) => [s.id === live.id, s.agent_session_id]), { timeout: 15_000 }).toEqual([[false, live.agent_session_id]]);
   await expect(box(app)).toHaveValue('');
-  await expect(app.getByRole('status').filter({ hasText: 'The conversation is kept. Listed in Settings > Skills & hooks, where you can remove it.' })).toBeVisible();
+  await expect(app.getByRole('status').filter({ hasText: 'The conversation is kept. Listed in Settings > Extensions, where you can remove it.' })).toBeVisible();
   await expect(offer(app).getByText('Sealed')).toBeVisible();
   await box(app).click();
   await shot(app, '2-added', browserName);

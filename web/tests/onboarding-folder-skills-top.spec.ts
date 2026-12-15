@@ -1,10 +1,10 @@
 // Onboarding's "Add a project without starting" adds the folder picked above it (it opened the generic Add project
-// dialog instead), and Settings > Skills & hooks opens at its top with the MCP command field focused but not scrolled to.
+// dialog instead), and Settings > Extensions opens at its top, with no field scrolled to.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 /** Claude's own history: one conversation per folder, the file's time as its last use. */
 function history(core: Core, folders: [string, number][]) {
@@ -39,24 +39,14 @@ test.describe('first run', () => {
   });
 });
 
-test('skills_page_opens_at_top: with no MCP server of your own, the page stays at its top', async ({ app, core }) => {
+test('skills_page_opens_at_top: the page opens on Skills at its top; the MCP tab, with no server of your own, on its command field', async ({ app, core }) => {
   await openWindow(app, {}, core);
   await app.keyboard.press('Meta+Comma');
-  await goPage(app, 'Skills & hooks');
-  const command = app.locator('[data-mcp="own"]').getByRole('textbox', { name: 'Command' });
-  await expect(command).toBeVisible(); // the list loaded; a nav click leaves the focus on the page's title
-  await app.waitForTimeout(200);
-  await expect(app.locator('#h-ext-skills')).toBeInViewport();
-  // The page sits in a fold of its section: the scrolling box is at that fold's top (its header is shown), never past it.
+  await goPage(app, 'Extensions');
+  await expect(app.locator('#h-ext-skills')).toBeVisible(); // the list loaded; a nav click leaves the focus on the page's title
+  await expect(app.locator('.settings .phd h1')).toBeInViewport({ ratio: 1 });
+  await expect(app.locator('.settings').getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true');
   await expect(app.locator('#snav-extensions')).toBeInViewport({ ratio: 1 });
-  const past = await command.evaluate((el) => {
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      if (p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY !== 'visible') {
-        const head = document.querySelector('#snav-extensions')!.getBoundingClientRect().top - p.getBoundingClientRect().top;
-        return head < 0;
-      }
-    }
-    return false;
-  });
-  expect(past).toBe(false);
+  await extTab(app, 'MCP');
+  await expect(app.locator('[data-mcp="own"]').getByRole('textbox', { name: 'Command' })).toBeFocused();
 });

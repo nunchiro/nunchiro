@@ -95,6 +95,7 @@ export const BUILTIN_FIELDS: Field[] = [
   { page: 'layout', key: 'newSplit', at: 'input[name="newsplit"]' }, // SPLITNEW
   { page: 'layout', key: 'barsAutohide', at: '[data-setting="barsAutohide"]' }, // ticket 1047
   { page: 'layout', key: 'scriptWidgets', at: '[data-setting="scriptWidgets"]' }, // ticket 872
+  { page: 'layout', key: 'extWidgets', at: 'section[aria-labelledby="h-widgets"] button' },
   { page: 'appearance', key: 'themeMode', at: 'input[name="theme-mode"]' },
   { page: 'appearance', key: 'themes', at: '[data-setting="themes"]' },
   { page: 'appearance', key: 'themeBrowse', at: '[data-setting="themeBrowse"]' },

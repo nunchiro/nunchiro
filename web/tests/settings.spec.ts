@@ -113,14 +113,14 @@ test('grouped rail: shows one page at a time, is keyboard-operable and marks the
   await expect(region.getByRole('heading', { level: 1 })).toBeFocused();
   await goPage(app, 'alerts');
   await expect(region.locator('#h-alert-machines')).toHaveText('Machines');
-  await goPage(app, 'Skills & hooks'); // ticket 391: Advanced is gone; its hook switch heads Skills & hooks
+  await goPage(app, 'Extensions'); // Advanced is gone; its hook switch heads Extensions
   await expect(region.locator('.sbody[data-page-host="extensions"]').getByRole('heading', { level: 2 }).first()).toHaveText(/^Nunchiro defaults/);
   // The last page is remembered in this window: it opens again after reload.
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible(); // v25f: the reload keeps the modal open
   await expect(nav.locator('button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
-  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Skills & hooks');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Extensions');
 });
 
 test('terminal font size and family change the open terminal at once and survive a reload', async ({ app, core }) => {

@@ -1,6 +1,6 @@
 // Ticket 1130 B-L4 (C6, owner Q2 yes 11-25; mockup docs/design/first-use-b-1130/mockup.html #c6): which pasted composer
 // text gets the "Add MCP server" offer row. Only one stdio `claude mcp add NAME -- COMMAND` line does; everything else
-// stays an ordinary prompt with no offer. The words come from the same parser Settings > Skills & hooks uses.
+// stays an ordinary prompt with no offer. The words come from the same parser Settings > Extensions uses.
 import { expect, test } from '@playwright/test';
 import { composerOffer, withoutEnvValues } from '../src/features/pasted-server';
 

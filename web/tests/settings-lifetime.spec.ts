@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { extTab, goPage } from './settings-nav';
 
 const settingsFile = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'));
 
@@ -13,7 +13,8 @@ test('lifetime defaults to keep running; start at login is off; hook injection i
   await goPage(app, 'General');
   await expect(app.getByRole('radio', { name: /Keep agents running/ })).toBeChecked();
   await expect(app.getByRole('switch', { name: /Start at login/ })).not.toBeChecked();
-  await goPage(app, 'Skills & hooks'); // ticket 391: the hook switch is in Skills & hooks > Nunchiro defaults
+  await goPage(app, 'Extensions'); // the hook switch is in Extensions > Nunchiro defaults
+  await extTab(app, 'Hooks');
   await expect(app.getByRole('switch', { name: /Add Nunchiro hooks/ })).toBeChecked();
   await expect(app.getByText('Off: waiting is read from the transcript and screen instead')).toBeVisible();
 });
@@ -24,7 +25,8 @@ test('the three settings are stored by the core and survive a core restart', asy
   await openSettings(app);
   await goPage(app, 'General');
   await app.getByRole('radio', { name: /Stop agents when I quit/ }).check();
-  await goPage(app, 'Skills & hooks');
+  await goPage(app, 'Extensions');
+  await extTab(app, 'Hooks');
   await app.getByRole('switch', { name: /Add Nunchiro hooks/ }).uncheck();
   await expect.poll(() => settingsFile(core.home)).toMatchObject({ session_lifetime: 'end_with_app', disable_hook_injection: true });
   // Only the patched keys are written.
@@ -36,7 +38,8 @@ test('the three settings are stored by the core and survive a core restart', asy
   await openSettings(app);
   await goPage(app, 'General');
   await expect(app.getByRole('radio', { name: /Stop agents when I quit/ })).toBeChecked();
-  await goPage(app, 'Skills & hooks');
+  await goPage(app, 'Extensions');
+  await extTab(app, 'Hooks');
   await expect(app.getByRole('switch', { name: /Add Nunchiro hooks/ })).not.toBeChecked();
 });
 

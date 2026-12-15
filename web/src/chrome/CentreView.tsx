@@ -30,6 +30,7 @@ import { dotOfStatus } from '../stateDot';
 import { noCheckout, shownStatus, statusKey, type Session } from '../types';
 import { NotifyLevel, useNotifications } from '../queue/notify';
 import { Landing } from '../firstrun/Landing';
+import { useInterviewSeen } from '../firstrun/interview';
 import { chain, tabStatus } from '../chat/conversation';
 import { askNew } from '../NewSession';
 import { openDiff } from '../diff/Diff';
@@ -189,6 +190,7 @@ const openerHolds = (el: Element | null) =>
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
 export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, chatComposer, chatStrip, composer, pinned }: Props) {
+  useInterviewSeen(sessions.length); // the setup offer is closed for good once any session exists
   // Ticket 571: the shown project's Room tab. The room is polled while the project is shown, so the tab's badge counts what
   // came for the person since the Room was last open.
   // Ticket 990: a lead's seat and the sessions of its team; with no lead teammate nothing below draws.

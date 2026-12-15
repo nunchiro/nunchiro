@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { closeSettings } from './settings-modal';
+import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
+import { REPO, expect, openWindow, test, type Core } from './fixtures';
 
 const agent = (loggedIn: boolean | null) => `#!/bin/sh
 case "$1 $2" in "--version ") echo '2.1.311 (Claude Code)'; exit 0;; "auth status") ${loggedIn === null ? 'exit 2' : `echo '{"loggedIn": ${loggedIn}}'; exit ${loggedIn ? 0 : 1}`};; esac
@@ -13,7 +15,7 @@ exec /bin/cat
 `;
 const install = (core: Core, loggedIn: boolean | null) => fs.writeFileSync(path.join(core.home, 'bin/claude'), agent(loggedIn), { mode: 0o700 });
 
-type Req = { op: string; text?: string; session?: { kind: string; project: string }; start?: Req };
+type Req = { op: string; text?: string; session?: { kind: string; project: string; args?: string[] }; start?: Req };
 /** Every start and first prompt the window sends; all of it goes on to the core. */
 async function watch(app: Page) {
   const sent: Req[] = [];
@@ -102,4 +104,77 @@ test('interview_skip_only_puts_the_offer_away: no session, the Landing stays, th
   await app.reload();
   await expect(landing(app).locator('.landing-mark')).toBeVisible();
   await expect(setUp(app)).toHaveCount(0);
+});
+
+/** An approved, signed-in ACP agent `name` (the sign-in fixture: its state file exists, so the check says signed in). */
+function signedInAcp(core: Core, name: string) {
+  const state = path.join(core.home, `${name}.state`);
+  const cmd = path.join(core.home, `bin/${name}-fake`);
+  fs.writeFileSync(state, '');
+  fs.writeFileSync(cmd, `#!/bin/sh\n[ "$1" = --version ] && { echo '${name} 1.5.21'; exit 0; }\nexec /usr/bin/python3 ${path.join(REPO, 'crates/nunchiro-core/tests/fixtures/acp/signin_agent.py')} ${state} methods:google "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(agentsToml(core), tomlEntry(name, cmd));
+  ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
+}
+const stored = (app: Page) => app.evaluate(() => localStorage.getItem('nunchiro.firstrun.interview'));
+
+test('interview_offer_covers_acp_only: a signed-in Antigravity alone gets the offer and starts an acp session in Home', async ({ app, core }) => {
+  signedInAcp(core, 'antigravity');
+  const sent = await watch(app);
+  await openWindow(app);
+  await leaveSettings(app);
+  await expect(setUp(app)).toBeVisible({ timeout: 20_000 });
+  await setUp(app).click();
+  await expect.poll(() => sent.find((r) => r.op === 'start')?.session?.kind, { timeout: 15_000 }).toBe('acp');
+  const start = sent.find((r) => r.op === 'start')!;
+  expect(start.session!.args).toEqual(['antigravity']);
+  expect(start.session!.project).toMatch(/\/team\/home$/);
+});
+
+test('interview_never_comes_for_an_existing_user: a session seen once closes the offer for good, even when every tab closes', async ({ app, core }) => {
+  install(core, true);
+  const s = ownerOk(core, { op: 'start', session: { kind: 'shell', project: core.project('old'), label: 'old', model: null, effort: null, resume: null } }).session as { id: string };
+  await openWindow(app);
+  await closeSettings(app);
+  await expect.poll(() => stored(app)).toBe('done');
+  ownerOk(core, { op: 'close', id: s.id });
+  await expect(landing(app).locator('.landing-mark')).toBeVisible({ timeout: 15_000 });
+  await expect(setUp(app)).toHaveCount(0);
+  await app.waitForTimeout(1500); // the sign-in reads have come back by now
+  await expect(setUp(app)).toHaveCount(0);
+});
+
+test('interview_failed_start_keeps_the_offer: the error shows, nothing is marked done, and Skip can still be pressed', async ({ app, core }) => {
+  install(core, true);
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      // The core refuses the start (a held start comes back this way); the window must say so and keep the offer.
+      if ((msg?.request?.start ?? msg?.request)?.op === 'start') return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'start refused for the test' } }));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await leaveSettings(app);
+  await expect(setUp(app)).toBeVisible({ timeout: 15_000 });
+  await setUp(app).click();
+  await expect(landing(app).getByRole('alert')).toBeVisible({ timeout: 15_000 });
+  await expect(setUp(app)).toBeVisible();
+  await expect(setUp(app)).toBeEnabled();
+  expect(await stored(app)).not.toBe('done');
+});
+
+test('interview_skip_by_keyboard: the focus lands on the Landing action, and both buttons are plain buttons', async ({ app, core }) => {
+  install(core, true);
+  await openWindow(app);
+  await leaveSettings(app);
+  await expect(setUp(app)).toBeVisible({ timeout: 15_000 });
+  await expect(setUp(app)).toHaveAttribute('type', 'button');
+  await expect(skip(app)).toHaveAttribute('type', 'button');
+  await expect(skip(app)).toHaveClass(/\bq\b/);
+  await skip(app).focus();
+  await app.keyboard.press('Enter');
+  await expect(skip(app)).toHaveCount(0);
+  await expect(landing(app).getByRole('button', { name: 'Add project' })).toBeFocused();
 });

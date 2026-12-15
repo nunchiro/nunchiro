@@ -16,3 +16,6 @@ export const markStarted = () => {
     // Private window or blocked storage: the page opens on every launch.
   }
 };
+
+/** Fired when Settings closes, so the Landing's setup offer reads the sign-ins the user just made there. */
+export const SETTINGS_CLOSED = 'nunchiro:settings-closed';

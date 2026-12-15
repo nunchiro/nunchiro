@@ -18,7 +18,7 @@ const CHECK_TRIES = 10;
 const CHECK_WAIT_MS = 700;
 
 /** `stale`: the last read of the agent's state failed, so `check` is what was known before it. */
-type Live = { check?: AcpCheck; run?: AcpSignIn; stale?: boolean };
+type Live = { check?: AcpCheck; run?: AcpSignIn; stale?: boolean; /** The agent answered a check with no sign-in state at all (no auth probe). */ unprobed?: boolean };
 const live = new Map<string, Live>();
 const listeners = new Set<() => void>();
 const update = (name: string, change: Live) => {
@@ -48,7 +48,7 @@ async function readCheck(core: CoreClient, row: AcpRow, afterSignIn = false) {
       const check = await core.acpCheck(entry);
       if (check.sign_in) attach(core, row, check.sign_in);
       // No answer on the login (a timeout, an agent that failed): what was known stays, and the row says it could not read.
-      if (check.signed_in === null) return unread();
+      if (check.signed_in === null) return (update(row.name, { unprobed: true }), unread());
       return update(row.name, { check, stale: false });
     } catch (e) {
       if (!rawError(e).includes(BUSY)) return unread();
@@ -105,6 +105,14 @@ export const ensureCheck = (core: CoreClient, row: AcpRow) => void (live.get(row
 
 /** What the last check of agent `name` said about its sign-in: undefined while nothing is known (the default picker reads it). */
 export const useAcpSigned = (name: string) => useLive(name).check?.signed_in;
+
+/** The sign-in state of several agents at once: true, false, null (the agent has no sign-in probe) or undefined (not known yet). */
+export function useAcpSigns(names: string[]): Record<string, boolean | null | undefined> {
+  const word = useSyncExternalStore(subscribe, () => names.map((n) => { const l = live.get(n); return l?.check ? String(l.check.signed_in) : l?.unprobed ? 'null' : ''; }).join('|'));
+  const out: Record<string, boolean | null | undefined> = {};
+  word.split('|').forEach((w, i) => { if (names[i] !== undefined && w) out[names[i]] = w === 'null' ? null : w === 'true'; });
+  return out;
+}
 
 /** The row's status while the agent's sign-in is known: it takes the place of 승인됨 (`.upd-st` hides the chip after it). */
 export function AcpLoginChip({ t, name, bad }: { t: T; name: string; bad: boolean }) {

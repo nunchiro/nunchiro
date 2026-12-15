@@ -409,3 +409,193 @@ fn never_cancels_attempting_joined_core_memory_or_user_rows() {
     assert!(!f.core.row_gone(&parent, &w2_row));
     assert!(f.core.entries[&parent].meta.send_log.is_empty());
 }
+
+#[test]
+fn blocked_permission_resumed_then_blocked_again_same_seq_requeues_wake() {
+    let (mut f, parent, child) = busy_pair("reblock-same-seq");
+    let first = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Permission, "run step 1".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    // Permission answered and child resumes working: eager stale cancel drops the wake.
+    f.core.queue.remove(&first).unwrap();
+    f.core.queue.acp_turn(&child, true).unwrap();
+    f.core.wake_parents();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+
+    // Child blocks on another permission at the SAME completion_seq (0): wake must be re-queued.
+    let _second = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Permission, "run step 2".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w1 blocked (permission)"
+    );
+}
+
+#[test]
+fn done_replaced_by_blocked_then_back_to_done_same_seq_requeues_done_wake() {
+    let (mut f, parent, child) = busy_pair("done-blocked-done");
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w1 ended a turn (no report yet)"
+    );
+
+    // Child enters BlockedPermission at the SAME completion_seq (1): replaces the queued Done wake.
+    let perm = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Permission, "allow edit".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w1 blocked (permission)"
+    );
+
+    // Permission resolved and child returns to Done at the SAME completion_seq (1): Done wake must re-queue.
+    f.core.queue.remove(&perm).unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w1 ended a turn (no report yet)"
+    );
+}
+
+#[test]
+fn deliver_row_gone_cancel_untells_wake_so_same_seq_reblock_requeues() {
+    let (mut f, parent, w1) = busy_pair("deliver-row-gone-untell");
+    let w2 = f.session("w2", &f.home.join("w2"));
+    f.core.grants.parents.insert(w2.clone(), parent.clone());
+
+    // Path 1: head row canceled via deliver() -> row_gone (deliver.rs head check).
+    let p1 = f
+        .core
+        .queue
+        .acp_ask(&w1, queue::Kind::Permission, "w1 step 1".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+
+    f.core.queue.remove(&p1).unwrap();
+    f.core.queue.acp_turn(&w1, true).unwrap();
+    // Parent becomes idle and deliver() runs BEFORE wake_parents(): cancels w1's head wake via row_gone.
+    f.core.queue.acp_turn(&parent, false).unwrap();
+    f.finish_turn(&parent);
+    f.core.deliver().unwrap();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+
+    // Parent is busy again and w1 re-blocks at the SAME completion_seq (0): wake must re-queue.
+    f.core.queue.acp_turn(&parent, true).unwrap();
+    let _p2 = f
+        .core
+        .queue
+        .acp_ask(&w1, queue::Kind::Permission, "w1 step 2".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w1 blocked (permission)"
+    );
+
+    // Path 2: secondary row canceled via deliver() -> row_gone in the batching `rest` loop.
+    let w2_p1 = f
+        .core
+        .queue
+        .acp_ask(&w2, queue::Kind::Permission, "w2 step 1".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 2);
+
+    // w1 remains blocked (head row delivered), while w2 resumes working (rest row canceled via row_gone).
+    f.core.queue.remove(&w2_p1).unwrap();
+    f.core.queue.acp_turn(&w2, true).unwrap();
+    f.core.queue.acp_turn(&parent, false).unwrap();
+    f.finish_turn(&parent);
+    f.core.deliver().unwrap();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+
+    // Parent is busy again and w2 re-blocks at the SAME completion_seq (0): wake must re-queue.
+    f.core.queue.acp_turn(&parent, true).unwrap();
+    let _w2_p2 = f
+        .core
+        .queue
+        .acp_ask(&w2, queue::Kind::Permission, "w2 step 2".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    assert_eq!(
+        f.core.entries[&parent].meta.send_queue[0].content,
+        "worker w2 blocked (permission)"
+    );
+}
+
+#[test]
+fn manual_cancel_does_not_requeue_wake() {
+    let (mut f, parent, child) = busy_pair("manual-cancel-no-requeue");
+    let _perm = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Permission, "run cmd".into())
+        .unwrap();
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    let send_id = f.core.entries[&parent].meta.send_queue[0].id.clone();
+
+    // Owner manually cancels the queued wake: must NOT untell wakes or re-queue on the next tick.
+    f.core
+        .handle(Request::CancelSend {
+            id: parent.clone(),
+            send: send_id,
+        })
+        .unwrap();
+    f.core.wake_parents();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+}
+
+#[test]
+fn requeued_single_wake_after_dropped_enter_is_cancelable_and_replaceable() {
+    let (mut f, parent, child) = busy_pair("requeued-empty-joined");
+    let perm = f
+        .core
+        .queue
+        .acp_ask(&child, queue::Kind::Permission, "run cmd".into())
+        .unwrap();
+    f.core.wake_parents();
+    let first_id = f.core.entries[&parent].meta.send_queue[0].id.clone();
+
+    // Simulate deliver() inserting an empty joined_rows entry for a single wake that was re-queued
+    // after a dropped Enter.
+    f.core.joined_rows.insert(first_id.clone(), Vec::new());
+
+    // Newer wake must still replace the re-queued single wake.
+    f.core.queue.remove(&perm).unwrap();
+    f.finish_turn(&child);
+    f.core.wake_parents();
+    assert_eq!(f.core.entries[&parent].meta.send_queue.len(), 1);
+    let second_id = f.core.entries[&parent].meta.send_queue[0].id.clone();
+    assert_ne!(first_id, second_id);
+
+    // Empty joined_rows entry on the new single wake must also remain eligible for stale/gone cancel.
+    f.core.joined_rows.insert(second_id.clone(), Vec::new());
+    f.core.queue.acp_turn(&child, true).unwrap();
+    let row = f.core.entries[&parent].meta.send_queue[0].clone();
+    assert!(wake_stale(&f.core, &parent, &row));
+    assert!(f.core.row_gone(&parent, &row));
+    f.core.wake_parents();
+    assert!(f.core.entries[&parent].meta.send_queue.is_empty());
+}

@@ -1,1 +1,1 @@
-- Queued parent wake notifications whose worker has already resumed, started a new turn, or closed are now canceled automatically instead of being delivered once the parent finishes its turn.
+- Queued worker updates are now canceled automatically when the worker resumes, starts a new turn, or closes, instead of being delivered after the lead finishes its turn.

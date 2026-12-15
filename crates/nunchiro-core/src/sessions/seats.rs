@@ -626,12 +626,7 @@ impl Sessions {
         if self.core_rows.contains(&row.id) {
             return self.core_may(id).is_err();
         }
-        if self.joined_rows.contains_key(&row.id)
-            || self
-                .joined_rows
-                .values()
-                .any(|joined| joined.iter().any(|j| j == &row.id))
-        {
+        if wake::is_joined_batch_row(self, &row.id) {
             return false;
         }
         self.wake_gone(&row.sender) || wake::wake_stale(self, id, row)

@@ -1731,13 +1731,16 @@ pub(crate) fn read_handoff(
         .lock()
         .map_err(|_| "session registry unavailable")?
         .handoff_meta(id)?;
-    let (events, older_cut) =
+    let (mut events, older_cut) =
         crate::chat::handoff::collect_through(through, |before, generation| {
             match read_chat(registry, id, before, None, generation)? {
                 Reply::ChatPage { page, .. } => Ok(page),
                 _ => Err("chat unavailable".into()),
             }
         })?;
+    if kind == AgentKind::Acp {
+        crate::chat::handoff::promote_assistant_messages(&mut events);
+    }
     let name = match kind {
         AgentKind::Claude => "Claude",
         AgentKind::Codex => "Codex",

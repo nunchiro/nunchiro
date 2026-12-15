@@ -539,6 +539,9 @@ impl Sessions {
     /// for launch-only modes on local owner sessions. Enforces `Allow Full access` core lock and seat ceilings.
     fn set_acp_mode(&mut self, id: &str, meta: &Session, mode: &str, from_relay: bool) -> Response {
         use crate::api::CanonicalMode;
+        if meta.side_chat {
+            return Err("this session keeps the settings it started with".into());
+        }
         let canonical = crate::caps::canonical::from_native(AgentKind::Acp, mode)
             .ok_or_else(|| format!("unknown mode: {mode}"))?;
         let allow_full = super::settings::allow_full_access(&self.settings, &self.home);

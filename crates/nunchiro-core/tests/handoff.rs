@@ -1079,3 +1079,272 @@ fn outgoing_redacts_an_ansi_coloured_secret() {
     assert!(!outgoing.contains('\x1b'));
     assert_eq!(handoff::outgoing(&outgoing), outgoing);
 }
+
+impl Core {
+    fn approve_fake_acp(&self, name: &str, extra_modes: &[&str]) -> PathBuf {
+        let log = self.home.join(format!("{name}.log"));
+        let script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+        let mut args = vec![script.display().to_string(), log.display().to_string()];
+        args.extend(extra_modes.iter().map(|s| (*s).to_string()));
+        let toml = format!(
+            "[[agent]]\nname = {name:?}\ncommand = \"/usr/bin/python3\"\nargs = {args:?}\nenv = []\n"
+        );
+        fs::write(self.home.join("agents.toml"), toml).unwrap();
+        let view = match call(&self.home, Request::AcpAgentStatus { name: name.into() }).unwrap() {
+            Reply::AcpAgent { view } => view,
+            other => panic!("unexpected status reply: {other:?}"),
+        };
+        call(
+            &self.home,
+            Request::AcpAgentGrant {
+                name: name.into(),
+                hash: view.hash,
+            },
+        )
+        .unwrap();
+        log
+    }
+    fn start_acp_project(&self, project: PathBuf, args: Vec<String>) -> Result<Session, String> {
+        match call(
+            &self.home,
+            Request::Start {
+                receipt: None,
+                env: Default::default(),
+                folder: None,
+                session: StartSession {
+                    account: None,
+                    kind: AgentKind::Acp,
+                    project,
+                    worktree: false,
+                    label: "acp-handoff".into(),
+                    args,
+                    model: None,
+                    effort: None,
+                    resume: None,
+                },
+            },
+        )? {
+            Reply::Started { session, .. } => Ok(session),
+            other => panic!("unexpected start reply: {other:?}"),
+        }
+    }
+    fn wait_acp_completions(&self, id: &str, want: u64) {
+        home::wait_for(
+            &format!("ACP session {id} completion_seq >= {want}"),
+            Duration::from_secs(20),
+            || {
+                let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot)
+                else {
+                    return false;
+                };
+                sessions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .is_some_and(|s| s.completion_seq >= want && !s.attention.working)
+            },
+        );
+    }
+    fn send_acp_prompt(&self, id: &str, text: &str, expected_seq: u64) {
+        call(
+            &self.home,
+            Request::AgentPrompt {
+                id: id.into(),
+                text: text.into(),
+            },
+        )
+        .unwrap();
+        self.wait_acp_completions(id, expected_seq);
+    }
+}
+
+#[test]
+fn acp_fork_handoff_stops_at_message_and_fails_closed() {
+    let core = Core::new();
+    let project = home::short("acp-fork-proj");
+    core.approve_fake_acp("fakeacp", &["modes:request-review,plan"]);
+    let s = core
+        .start_acp_project(project, vec!["fakeacp".into()])
+        .unwrap();
+    core.send_acp_prompt(&s.id, "say:alpha-reply", 1);
+    core.send_acp_prompt(&s.id, "say:beta-reply", 2);
+    core.send_acp_prompt(&s.id, "say:gamma-reply", 3);
+
+    let page = core.window(json!({"op":"chat_page","id":s.id}));
+    let events = page["Ok"]["page"]["events"].as_array().unwrap();
+    let generation = page["Ok"]["page"]["generation"].as_u64().unwrap();
+    let beta_cursor = events
+        .iter()
+        .find(|e| e["data"]["kind"] == "message" && e["data"]["text"] == "beta-reply")
+        .expect("beta-reply in ACP feed")["cursor"]
+        .as_u64()
+        .unwrap();
+    let turn_cursor = events
+        .iter()
+        .find(|e| e["data"]["kind"] == "turn")
+        .expect("turn event in ACP feed")["cursor"]
+        .as_u64()
+        .unwrap();
+
+    // Fork cutoff at beta-reply includes alpha + beta (user & assistant) and excludes gamma.
+    let cut = core.window(json!({
+        "op": "handoff_preview",
+        "id": s.id,
+        "through": format!("{generation}:{beta_cursor}")
+    }));
+    let cut_text = cut["Ok"]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected Ok fork preview: {cut}"));
+    for wanted in [
+        "1. say:alpha-reply",
+        "2. say:beta-reply",
+        "## Results",
+        "- alpha-reply",
+        "- beta-reply",
+    ] {
+        assert!(
+            cut_text.contains(wanted),
+            "missing {wanted} in:\n{cut_text}"
+        );
+    }
+    for excluded in ["say:gamma-reply", "- gamma-reply"] {
+        assert!(
+            !cut_text.contains(excluded),
+            "unexpected {excluded} in:\n{cut_text}"
+        );
+    }
+
+    // SideChat / full handoff preview (without `through`) also carries ACP assistant replies.
+    let side = core.window(json!({
+        "op": "handoff_preview",
+        "id": s.id,
+        "last_five": true
+    }));
+    let side_text = side["Ok"]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected Ok side preview: {side}"));
+    for wanted in [
+        "1. say:alpha-reply",
+        "3. say:gamma-reply",
+        "## Results",
+        "- alpha-reply",
+        "- gamma-reply",
+    ] {
+        assert!(
+            side_text.contains(wanted),
+            "side preview missing {wanted} in:\n{side_text}"
+        );
+    }
+
+    // Fail-closed cursor checks: missing cursor, non-message cursor, and changed generation.
+    for (label, through) in [
+        ("missing", format!("{generation}:999999")),
+        ("non-message", format!("{generation}:{turn_cursor}")),
+        ("changed-gen", format!("{}:{beta_cursor}", generation + 1)),
+    ] {
+        let resp = core.window(json!({
+            "op": "handoff_preview",
+            "id": s.id,
+            "through": through
+        }));
+        assert!(
+            resp["Err"].is_string(),
+            "expected Err for {label} ({through}), got {resp}"
+        );
+    }
+}
+
+#[test]
+fn acp_side_chat_enforces_readonly_and_parent_lifecycle() {
+    let core = Core::new();
+    let project = home::short("acp-side-proj");
+    core.approve_fake_acp("fakeacp", &["modes:request-review,plan,accept-edits"]);
+    let parent = core
+        .start_acp_project(project.clone(), vec!["fakeacp".into()])
+        .unwrap();
+    core.send_acp_prompt(&parent.id, "say:parent-answer", 1);
+
+    // Side chat WITHOUT READ_ONLY_ARG must be refused.
+    let no_ro = core
+        .start_acp_project(
+            project.clone(),
+            vec!["fakeacp".into(), SIDE_CHAT_ARG.into(), parent.id.clone()],
+        )
+        .unwrap_err();
+    assert!(
+        no_ro.contains("invalid temporary Side chat launch"),
+        "unexpected refusal without READ_ONLY_ARG: {no_ro}"
+    );
+
+    // Valid read-only ACP SideChat launches and carries side_chat + read_only + side_parent.
+    let side = core
+        .start_acp_project(
+            project.clone(),
+            vec![
+                "fakeacp".into(),
+                READ_ONLY_ARG.into(),
+                SIDE_CHAT_ARG.into(),
+                parent.id.clone(),
+                "slot-1".into(),
+            ],
+        )
+        .unwrap();
+    assert!(side.side_chat, "expected side_chat=true");
+    assert!(side.read_only, "expected read_only=true");
+    assert_eq!(side.side_parent.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(side.acp_agent.as_deref(), Some("fakeacp"));
+
+    // Read-only enforcement: fs/write_text_file from ACP SideChat must not write to disk.
+    let target = project.join("blocked-side-write.txt");
+    core.send_acp_prompt(&side.id, &format!("write:{}", target.display()), 1);
+    assert!(
+        !target.exists(),
+        "read-only ACP SideChat must not write files"
+    );
+
+    // Mode switching on ACP SideChat is locked.
+    let mode_err = core.window(json!({"op":"set_mode","id":side.id,"mode":"accept-edits"}));
+    assert!(
+        mode_err["Err"].is_string(),
+        "expected set_mode refusal on ACP SideChat, got {mode_err}"
+    );
+
+    // Ending the parent closes the ACP SideChat and refuses opening a new one for it.
+    call(
+        &core.home,
+        Request::Close {
+            id: parent.id.clone(),
+        },
+    )
+    .unwrap();
+    home::wait_for(
+        "ACP SideChat closes with ended parent",
+        Duration::from_secs(10),
+        || {
+            let Ok(Reply::Snapshot { sessions, .. }) = call(&core.home, Request::Snapshot) else {
+                return false;
+            };
+            sessions
+                .iter()
+                .find(|s| s.id == side.id)
+                .is_none_or(|s| s.state == SessionState::Closed)
+        },
+    );
+
+    let ended_err = core
+        .start_acp_project(
+            project,
+            vec![
+                "fakeacp".into(),
+                READ_ONLY_ARG.into(),
+                SIDE_CHAT_ARG.into(),
+                parent.id.clone(),
+                "slot-2".into(),
+            ],
+        )
+        .unwrap_err();
+    assert!(
+        ended_err.contains("parent is not running"),
+        "expected ended parent refusal, got: {ended_err}"
+    );
+}

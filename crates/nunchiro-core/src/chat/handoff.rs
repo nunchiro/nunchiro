@@ -342,6 +342,15 @@ pub fn outgoing(text: &str) -> String {
     text
 }
 
+/// ACP feeds emit assistant replies as `message` (`role: "assistant"`) without a separate Stop `final_text`.
+pub fn promote_assistant_messages(events: &mut [Value]) {
+    for data in events {
+        if data["kind"] == "message" && data["role"] == "assistant" {
+            data["kind"] = Value::from("final_text");
+        }
+    }
+}
+
 /// Reads pages newest first (`read(before, generation)`) back to the last switch or the chat's start.
 /// Returns the events oldest first and whether the page cap stopped the walk short of both.
 /// A reset between pages restarts the walk once on the new generation; a second one is an error.

@@ -1,5 +1,9 @@
 //! The per-tick refresh: which sessions still run, and an ended agent's marker and card.
 use super::*;
+
+fn side_parent_attached(entry: &Entry) -> bool {
+    entry.agent_live() && (entry.meta.kind != AgentKind::Acp || entry.acp.is_some())
+}
 impl Sessions {
     /// Computes `(allow_full, per-session ceiling, parsed ledger snapshot)` once per tick for live ACP entries.
     fn acp_pump_caps(
@@ -249,7 +253,7 @@ impl Sessions {
                 e.meta.side_chat
                     && e.meta.state != SessionState::Closed
                     && e.meta.side_parent.as_ref().is_some_and(|parent| {
-                        !self.entries.get(parent).is_some_and(Entry::agent_live) // ticket 286: a side chat ends with its parent's agent
+                        !self.entries.get(parent).is_some_and(side_parent_attached) // ticket 286: a side chat ends with its parent's agent
                     })
             })
             .map(|e| e.meta.id.clone())

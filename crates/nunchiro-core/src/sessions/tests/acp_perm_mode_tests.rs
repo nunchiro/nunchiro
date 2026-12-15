@@ -1060,3 +1060,42 @@ fn acp_startup_accept_edits_applies_live_at_ready_and_outward_pay_mac_grants_sta
         snap.pending
     );
 }
+
+#[test]
+fn acp_side_chat_refused_for_unattached_parent() {
+    let (home, project) = acp_home("side-unattached");
+    let log = home.join("agent.log");
+    approve_fake_acp(&home, "antigravity", &log, &["modes:request-review,plan"]);
+    let mut core = Sessions::open(&home).unwrap();
+    let parent_id = start_acp(&mut core, &project, "antigravity");
+    // Drop live ACP handle while keeping Running state (simulating an unattached ACP row).
+    if let Some(mut acp) = core.entries.get_mut(&parent_id).unwrap().acp.take() {
+        acp.stop();
+    }
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: project.clone(),
+            worktree: false,
+            label: "Side chat".into(),
+            args: vec![
+                "antigravity".into(),
+                crate::api::READ_ONLY_ARG.into(),
+                SIDE_CHAT_ARG.into(),
+                parent_id,
+                "slot-1".into(),
+            ],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let err = core.start(&launch).unwrap_err();
+    assert!(
+        err.contains("parent is not running"),
+        "unattached ACP parent must be refused for SideChat, got: {err}"
+    );
+}

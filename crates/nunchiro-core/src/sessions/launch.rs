@@ -360,15 +360,30 @@ impl Launch {
     /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
     fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
-            let expected = match self.start.kind {
-                AgentKind::Claude => ["--permission-mode", "plan", SIDE_CHAT_ARG],
-                AgentKind::Codex => ["--sandbox", "read-only", SIDE_CHAT_ARG],
-                _ => return Err("Side chat requires Claude or Codex".into()),
+            if self.start.resume.is_some() {
+                return Err("invalid temporary Side chat launch".into());
+            }
+            let valid = match self.start.kind {
+                AgentKind::Claude => {
+                    matches!(self.start.args.len(), 3..=5)
+                        && self.start.args[..3] == ["--permission-mode", "plan", SIDE_CHAT_ARG]
+                }
+                AgentKind::Codex => {
+                    matches!(self.start.args.len(), 3..=5)
+                        && self.start.args[..3] == ["--sandbox", "read-only", SIDE_CHAT_ARG]
+                }
+                AgentKind::Acp => {
+                    self.read_only
+                        && matches!(self.start.args.len(), 2..=4)
+                        && !self.start.args[0].is_empty()
+                        && !self.start.args[0].starts_with('-')
+                        && self.start.args[1] == SIDE_CHAT_ARG
+                }
+                AgentKind::Shell => {
+                    return Err("Side chat requires Claude, Codex, or an ACP agent".into());
+                }
             };
-            if self.start.resume.is_some()
-                || !matches!(self.start.args.len(), 3..=5)
-                || self.start.args[..3] != expected
-            {
+            if !valid {
                 return Err("invalid temporary Side chat launch".into());
             }
         }

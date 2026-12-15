@@ -55,7 +55,7 @@
 77 crates/nunchiro-core/src/holder/mod.rs
 485 crates/nunchiro-core/src/home_lock.rs
 158 crates/nunchiro-core/src/http/deadline.rs
-373 crates/nunchiro-core/src/http/layout.rs
+367 crates/nunchiro-core/src/http/layout.rs
 174 crates/nunchiro-core/src/http/pair.rs
 380 crates/nunchiro-core/src/judge.rs
 92 crates/nunchiro-core/src/keep_awake.rs

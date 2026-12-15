@@ -38,7 +38,6 @@
 155 app/src-tauri/src/browser/agent.rs::handle
 143 crates/nunchiro-core/src/ledger/view.rs::views
 136 crates/nunchiro-core/src/widgets/act.rs::handle
-130 crates/nunchiro-core/src/sessions/handoff_acp.rs::Sessions::spawn_acp
 140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/holder/mod.rs::serve
 139 crates/nunchiro-core/src/sandbox/proxy.rs::connect

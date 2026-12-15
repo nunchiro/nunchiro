@@ -256,6 +256,13 @@
   margin-right: var(--sp-6);
   color: var(--muted);
 }
+.insp-placed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--fs-1);
+}
 .insp-path {
   color: var(--muted);
   overflow-wrap: anywhere;

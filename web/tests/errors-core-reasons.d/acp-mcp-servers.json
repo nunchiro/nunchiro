@@ -1,0 +1,5 @@
+{
+  "invalid ACP MCP server name \"{}\"": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed with a warning log; never returned to window requests",
+  "invalid ACP MCP stdio command": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed with a warning log; never returned to window requests",
+  "invalid ACP MCP stdio args": "internal: AcpMcpServer::validate runs inside resolve_for_launch and drops invalid specs fail-closed with a warning log; never returned to window requests"
+}

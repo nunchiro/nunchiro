@@ -1647,10 +1647,10 @@ id = "tree"
 widgets = ["tree"]
 
 [[root.children.children]]
-id = "agents"
+id = "inspector"
 size = 190
-widgets = ["agents", "terminal@v1a-03"]   # two tabs; the second is pinned to session v1a-03
-active = 1                                 # the tab shown first (0-based)
+widgets = ["inspector", "terminal@v1a-03"]  # two tabs; the second is pinned to session v1a-03
+active = 1                                  # the tab shown first (0-based)
 ```
 
 ## Window-only APIs

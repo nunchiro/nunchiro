@@ -102,6 +102,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         browser_epoch: None,
         strict_mcp: false,
         effective_grants: None,
+        placed_by: None,
         home_mode: None,
         permission_mode: None,
         canonical_mode: None,

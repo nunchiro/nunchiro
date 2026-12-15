@@ -11533,6 +11533,26 @@
       ],
       "type": "object"
     },
+    "PlacedBy": {
+      "description": "Concise placement provenance captured when a session is placed by a non-default rule.\nOmitted when absent or on the single-machine default local path.",
+      "properties": {
+        "reason": {
+          "description": "Optional concise placement reason (never includes secrets).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "Placement rule identifier (`balanced`, `project_pinned`, `named`, `continues`, `local_only`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "type": "object"
+    },
     "PlacedReply": {
       "description": "Placement summary attached to every start reply (`placed` object in §5.11.6).",
       "properties": {
@@ -23741,6 +23761,17 @@
             "integer",
             "null"
           ]
+        },
+        "placed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlacedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Concise placement provenance when placed by a non-default rule; omitted when absent."
         },
         "prior_agent_session_ids": {
           "description": "Prior agent conversation ids detached by in-session `/clear` or `/compact` adoption, kept so\nresuming an earlier conversation preserves this session's taint, clamps, and token origin.",

@@ -136,6 +136,7 @@ impl Client {
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
+        mcp_servers: Vec<Value>,
     ) -> Result<Self, String> {
         let home_lock = daily_sandbox.is_some();
         let daily_tmpdir =
@@ -204,6 +205,7 @@ impl Client {
             home_lock,
             daily_read_allow,
             daily_write_allow,
+            mcp_servers,
         };
         out.send(initialize_request(read_only))
             .map_err(|e| e.to_string())?;
@@ -387,6 +389,7 @@ struct Reader {
     home_lock: bool,
     daily_read_allow: Vec<PathBuf>,
     daily_write_allow: Option<Vec<PathBuf>>,
+    mcp_servers: Vec<Value>,
 }
 impl Reader {
     fn run(mut self, stdout: std::process::ChildStdout) {
@@ -472,9 +475,9 @@ impl Reader {
                         return self.fail("the agent cannot load a session".into());
                     }
                     Some(id) => json!({"jsonrpc":"2.0","id":OPEN,"method":"session/load",
-                        "params":{"sessionId":id,"cwd":root,"mcpServers":[]}}),
+                        "params":{"sessionId":id,"cwd":root,"mcpServers":self.mcp_servers}}),
                     None => json!({"jsonrpc":"2.0","id":OPEN,"method":"session/new",
-                        "params":{"cwd":root,"mcpServers":[]}}),
+                        "params":{"cwd":root,"mcpServers":self.mcp_servers}}),
                 };
                 // Updates replayed by `session/load` belong to this session already.
                 self.session = self.resume.clone();
@@ -1836,7 +1839,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
-
     /// A reader with an open session "s" whose queued events come back on the receiver.
     fn open_reader() -> (Reader, Receiver<Event>) {
         let (out, _outgoing) = mpsc::sync_channel(8);
@@ -1868,6 +1870,7 @@ mod tests {
             home_lock: false,
             daily_read_allow: Vec::new(),
             daily_write_allow: None,
+            mcp_servers: Vec::new(),
         };
         (reader, events)
     }

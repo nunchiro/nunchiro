@@ -48,12 +48,10 @@ const KEEP = new Set(
     'Source', 'Pro', 'IBM', 'Plex', 'D2Coding', 'Meslo', 'LGS', 'FiraCode', 'CaskaydiaCove', 'SauceCodePro', 'BlexMono', 'JetBrainsMono',
     'D2CodingLigature', 'MesloLGS',
     // theme names
-    'Light', 'Dark', 'Catppuccin', 'Latte', 'Solarized', 'Color', 'Schemes', 'Stone', 'Warm', 'Charcoal',
+    'Light', 'Dark', 'Catppuccin', 'Latte', 'Solarized', 'Color', 'Schemes',
     // macOS sound names
     'Glass', 'Ping', 'Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Hero', 'Morse', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink',
     'SOUL', // a product concept name (the bot's SOUL file)
-    'Hands', // Nunchiro's desktop-control feature name
-    'Normal', // cognate identical in French ("Normal") and English
     'WebKit', // the browser engine's product name
     'Web', // ja and zh write Web in Latin (スマートフォンと Web)
     'Issue', // GitHub's feature name, kept in Latin elsewhere in the ja and zh-Hant catalogues
@@ -87,6 +85,16 @@ async function texts(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 
+// Exact multi-word names and commands that stay in Latin; stripped whole so their common words stay English elsewhere.
+const KEEP_PHRASES = /Agent Client Protocol|claude mcp add|Nunchiro Hands|打开 Hands|開啟 Hands|Stone Light|Warm Charcoal/g;
+// Cognates identical to English in specific Latin-script locales (`chatType.normal`, `machines.placement.normal`),
+// scoped so an untranslated "Normal" in CJK (ja, zh-Hans, zh-Hant) is still caught.
+const KEEP_BY_LANG: Partial<Record<L, Set<string>>> = {
+  es: new Set(['normal']),
+  fr: new Set(['normal']),
+  pt: new Set(['normal']),
+};
+
 /** The English words (and raw keys) in one view, as `word (text)`. */
 function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
@@ -96,18 +104,17 @@ function english(lang: L, lines: string[]): string[] {
   for (const line of lines) {
     const trimmed = line.trim();
     const from = trimmed.slice(0, 60);
-    // Exact names and commands that stay in Latin; stripped whole so their common words (Agent, add) stay English elsewhere.
-    const text = line.replace(/Agent Client Protocol|claude mcp add/g, ' ');
+    const text = line.replace(KEEP_PHRASES, ' ');
     for (const tok of text.split(/\s+/)) {
       const k = tok.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
       if (KEYS.has(k)) out.push(`${k} (${from})`);
     }
-    const remaining = stripUntranslatedFallback(trimmed, fallbacks).replace(/Agent Client Protocol|claude mcp add/g, ' ');
+    const remaining = stripUntranslatedFallback(trimmed, fallbacks).replace(KEEP_PHRASES, ' ');
     // A path, a file name or a variable is code, the same in every language.
     const plain = remaining.replace(/\S*[/.~$=#_@]\S*/g, ' ');
     for (const w of plain.match(/\p{L}+/gu) ?? []) {
       const lw = w.toLowerCase();
-      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || (latin && mine.has(lw))) continue;
+      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || KEEP_BY_LANG[lang]?.has(lw) || (latin && mine.has(lw))) continue;
       if (latin && !EN_WORDS.has(lw)) continue;
       out.push(`${w} (${from})`);
     }

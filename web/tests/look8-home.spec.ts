@@ -31,10 +31,26 @@ test('failed_run_card (v8 Home S2-B): a failed scheduled run records as a Digest
   await expect(icon).toHaveAccessibleName('Team');
   await expect(app.locator('#icon-schedules .wdot[data-failed]')).toBeVisible();
   await app.locator('#icon-decisions').click();
-  await expect(app.locator('.dw [data-schedule-card="failed"]')).toHaveCount(0);
-  // The Schedules widget still shows the failed run and its reason.
+  await expect(app.locator('.dw')).toContainText('Nothing waiting');
+  // Open Digest and verify the failed-schedule receipt row and its two actions (Run again / Pause schedule).
+  await app.locator('[data-digest-row]').click();
+  const receipt = app.locator('.dgv [data-receipts-section] [data-kind="schedule_failed"]');
+  await expect(receipt).toBeVisible();
+  await expect(receipt).toContainText('Lister is no longer a teammate');
+  const runAgain = receipt.locator('button[type="button"][data-act="run-again"]');
+  const pauseBtn = receipt.locator('button[type="button"][data-act="pause"]');
+  await expect(runAgain).toHaveText('Run again');
+  await expect(pauseBtn).toHaveText('Pause schedule');
+  // Run again re-invokes schedule_run_now against the core and surfaces the refusal error.
+  await runAgain.click();
+  await expect(app.locator('.dgv .dc-hint.err')).toContainText('Lister is no longer a teammate');
+  // Pause schedule pauses the entry via schedule_pause and clears the receipt row.
+  await pauseBtn.click();
+  await expect(receipt).toHaveCount(0);
+  // The Schedules widget reflects the paused state and keeps the failure reason.
   await openWidget(app);
   await expect(row(app, lister.id)).toBeVisible();
+  await expect(row(app, lister.id).locator('.sched-next')).toHaveText('paused');
   await row(app, lister.id).locator('.sched-go').click();
   await expect(row(app, lister.id).locator('.sched-last')).toContainText('failed: Lister is no longer a teammate');
 });

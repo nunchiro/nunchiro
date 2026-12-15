@@ -13,7 +13,11 @@ test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to i
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
-      const r = msg.request as { op: string; id?: string; item?: string } | undefined;
+      const r = msg.request as { op: string; id?: string; item?: string; label?: string } | undefined;
+      if (r?.op === 'machine_status' && !r.label) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: 'macbook', channel: { state: 'up' } }], local: { label: 'This Mac', active_workers: 0, max_workers: null } } } }));
+        return;
+      }
       if (msg.watch === 'remote-1' || msg.chat === 'remote-1' || r?.id === 'remote-1' || r?.item === ASK.id) {
         frames.push(msg);
         if (msg.chat) return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'unsupported_version: macbook runs an older Nunchiro without remote chat support' } }));
@@ -41,8 +45,9 @@ test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to i
   await openWindow(app);
   // A local change makes the core push a snapshot, which carries the machine's row.
   core.shell(core.project('local'), 'beta');
-  const machine = app.getByRole('navigation', { name: 'Projects' });
-  await machine.getByRole('button', { name: /^remote agent,/ }).click();
+  const projects = app.getByRole('navigation', { name: 'Projects' });
+  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await projects.getByRole('button', { name: /^remote agent,/ }).click();
   const term = app.locator('.xterm-rows');
   await expect(term.filter({ hasText: 'remote$ hello' })).toHaveCount(1);
   // Older-protocol remote asked once for chat, then fell back cleanly to PTY without retrying.

@@ -63,8 +63,8 @@ jobs:
       # glass layers would draw without their blur. The specs expect a Mac's default, as on a developer's machine.
       - run: defaults write com.apple.universalaccess reduceTransparency -bool false || echo "::warning::could not turn Reduce transparency off"
       # --retries=1 as the gate and the old nightly: a test that passes on its retry counts as flaky, not passed.
-      # --global-timeout 75 min, about twice a shard's measured run (26 to 39 min with 2 workers): a run that hangs or
-      # slows stops itself and names the tests it interrupted, before the 90-min job limit cancels it with no report.
+      # --global-timeout 75 min, well above a 6-shard run (~18 to 26 min with 2 workers, down from 26 to 39 min at 4 shards):
+      # a run that hangs or slows stops itself and names the tests it interrupted, before the 90-min job limit cancels it with no report.
       - name: playwright test (${{ matrix.project }} ${{ matrix.shard }}/${{ env.WEB_SHARDS }})
         working-directory: web
         env:

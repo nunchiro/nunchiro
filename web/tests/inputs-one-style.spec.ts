@@ -384,7 +384,7 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'history/HistoryView.tsx': { count: 1, by: 'exception: the project filter pill (EXCEPTIONS); tests/history-rail-1029.spec.ts history_filter_row picks from it' },
   'pairing/BrowserApp.tsx': { count: 1, by: 'inputs_one_style_unopened: phone reply box' },
   'lead/goal.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the done lines box of the goal card opens on Edit; named by its aria-label)' },
-  'pages/PromptBar.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (inline prompt bar textarea)' },
+  'pages/PromptBar.tsx': { count: 1, by: 'the shared :where(textarea) rule (pages.css:20); not walked (inline prompt bar textarea)' },
   'pane/browser/annotate/Annotate.tsx': { count: 1, by: 'inputs_one_style_browser: annotation note' },
   'pane/browser/view/BrowserView.tsx': { count: 2, by: 'inputs_one_style_browser: the space picker; inputs_one_style_unopened: the profile picker' },
   'pr/PrQueueView.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the State filter of the PR & Merge Queue view; named by its aria-label; tests/pr-queue.spec.ts picks from it)' },

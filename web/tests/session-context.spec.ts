@@ -59,7 +59,8 @@ test('ring_hidden_when_unknown', async ({ page, chatCore }) => {
   f.state(b.id, { machine: 'remote' }); await expect(ring(page)).toHaveCount(0);
   await page.locator(`.tab[data-tab="${a.id}"]`).click();
   await expect(ring(page)).toBeVisible(); // remote sessions keep the context ring enabled (only unknown / olderRemote hides it)
-  f.state(a.id, { machine: 'remote' });
+  f.state(a.id, { machine: 'remote', label: 'first-remote' });
+  await expect(page.locator('.shead')).toContainText('first-remote');
   await expect(ring(page)).toBeVisible();
 });
 test('ring_refresh_cadence', async ({ page, chatCore }) => {

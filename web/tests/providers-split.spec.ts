@@ -114,7 +114,8 @@ test('providers_split_core_invariants: T-10 assertions at 1440x900 with 4 agents
   await expect(detail.getByRole('textbox').first()).toBeVisible();
 
   // 8. Fixed-height split card keeps #s-accounts (New sessions + Agents split) <= 900px,
-  // total page height bounded (header + #s-accounts + Environment and cache <= 1500px vs ~2700px pre-redesign),
+  // total page height bounded (header + #s-accounts + Environment and cache <= 1550px vs ~2700px pre-redesign;
+  // #578 added the `providers.auto_update_idle` row inside .psplit, bringing measured scrollHeight to 1517px),
   // and strictly constant across agent selections.
   await listbox.locator('[role="option"][data-agent="claude"]').click();
   await expect(detail.locator('[data-agent-detail="claude"]')).toBeVisible();

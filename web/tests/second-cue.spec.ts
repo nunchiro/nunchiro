@@ -83,7 +83,7 @@ for (const pick of [undefined, ...PICKS]) {
     expect(r.h).toBe(y.h);
   });
 
-  test(`second_cue_board_card: a your-turn task card shows a hand and a solid edge bar, a broken one an x-circle and a dashed edge bar (ticket 1041: the bar, not a border)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
+  test(`second_cue_board_card: a your-turn task card shows a 12px hand glyph, a broken one a 12px x-circle, and calm keeps a 4px dot (BRD-1: no left edge bar)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
     await setup(app, core, pick);
     await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click();
     const board = app.locator('.board');

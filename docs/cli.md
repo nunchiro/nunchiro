@@ -280,7 +280,7 @@ Whether the core checks a new Claude Code or Codex version with one short turn o
 
 ## Agents
 
-An `<agent>` is a session id or label. A label that matches two sessions is refused as ambiguous; use the id.
+An `<agent>` is a full session id, a label, or a unique `>= 6`-char hex id prefix. A label or prefix that matches more than one session (or collides between a label and an id prefix) is refused as ambiguous; use a longer prefix or the full session id. `nunchiro session close` still requires the exact full session id.
 The status values are `working`, `idle`, `done` (a turn finished since start), `blocked` (an open dialog or question),
 `failed` and `exited`. As in the tree and `session list`, an agent that failed (it ended with a why-it-ended card, such
 as Claude's exit code 3) is `failed`, and one that quit is `exited`, also while the shell it left still runs. `completion_seq` increases by one per finished turn.

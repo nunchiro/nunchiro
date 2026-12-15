@@ -54,7 +54,7 @@ fn until(v: &Value, args: &mut Vec<String>) {
 fn schema(required: &[&str], properties: Value) -> Value {
     json!({"type": "object", "properties": properties, "required": required})
 }
-const AGENT: &str = "session id or label";
+const AGENT: &str = "full session id, label, or unique >= 6-char hex id prefix";
 const PROJECT: &str = "project folder (the room is this project's; default the server's folder)";
 
 fn agent_start() -> Tool {
@@ -265,7 +265,7 @@ fn tools() -> Vec<Tool> {
             schema: || {
                 schema(
                     &["body"],
-                    json!({"body": {"type": "string"}, "to": {"type": "string", "description": "session id or label, or person"},
+                    json!({"body": {"type": "string"}, "to": {"type": "string", "description": "full session id, label, unique >= 6-char hex id prefix, or person"},
                         "thread": {"type": "string"}, "project": {"type": "string", "description": PROJECT}}),
                 )
             },

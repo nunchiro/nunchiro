@@ -392,7 +392,8 @@ fn tokenize_brace_command(command: &str) -> Option<Vec<BraceSegment>> {
             (None, '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>' | '*' | '?' | '[' | ']') => {
                 return None;
             }
-            (None, '#' | '=') if !cur.in_word => return None,
+            (None, '#') if !cur.in_word => return None,
+            (None, '=') if cur.text.is_empty() => return None,
             (None, '\'' | '"') => {
                 (quote, cur.in_word, cur.quoted, prev_sq_dollar) = (Some(c), true, true, false);
             }
@@ -1051,7 +1052,7 @@ struct GitGrepState {
 
 impl GitGrepState {
     fn is_pattern_word(&mut self, word: &str) -> bool {
-        if !self.after_dd && word == "--" {
+        if !self.after_dd && matches!(word, "--" | "--end-of-options") {
             self.after_dd = true;
             return false;
         }
@@ -1205,6 +1206,21 @@ fn command_risky(command: &str, cwd: &Path) -> bool {
     words.is_empty() || start || sub.is_some() || cd == Some(0)
 }
 
+fn is_zsh_num_glob(chars: impl Iterator<Item = char>) -> bool {
+    let mut after_dash = false;
+    for c in chars {
+        if c.is_ascii_digit() {
+            continue;
+        }
+        if c == '-' && !after_dash {
+            after_dash = true;
+            continue;
+        }
+        return after_dash && c == '>';
+    }
+    false
+}
+
 /// Shell words with quote provenance; unquoted separators and redirection operators are their own words.
 /// Fails closed (`None`) on unclosed quotes, trailing escapes, unescaped `$` outside single quotes,
 /// word-initial `#` comments or `=` zsh command expansions, non-space/tab whitespace or control
@@ -1227,7 +1243,8 @@ fn words(command: &str) -> Option<Vec<Word>> {
             }
             (Some(_), c) => cur.push(c, true),
             (None, '*' | '?' | '[' | ']' | '$') => return None,
-            (None, '#' | '=') if !cur.in_word => return None,
+            (None, '#') if !cur.in_word => return None,
+            (None, '=') if cur.text.is_empty() => return None,
             (None, '\'' | '"') => {
                 quote = Some(c);
                 cur.in_word = true;
@@ -1249,6 +1266,9 @@ fn words(command: &str) -> Option<Vec<Word>> {
             // own word so target paths (including digit-prefixed paths like `>1/../../...`) are checked intact.
             // Fail closed on clobber redirections (`>|`, `>!`).
             (None, '<' | '>') => {
+                if c == '<' && is_zsh_num_glob(chars.clone()) {
+                    return None;
+                }
                 let keep_prefix = !cur.quoted
                     && ((c == '>' && cur.text == "&")
                         || (!cur.text.is_empty() && cur.text.bytes().all(|b| b.is_ascii_digit())));

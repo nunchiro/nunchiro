@@ -564,3 +564,70 @@ fn git_grep_first_positional_colon_pattern_is_safe_but_rev_paths_stay_risky() {
         assert!(bash(c), "expected risky command: {c}");
     }
 }
+
+#[test]
+fn git_grep_end_of_options_terminates_option_parsing() {
+    for c in [
+        "git grep --end-of-options -n HEAD:../Cargo.toml",
+        "git grep --end-of-options -n HEAD:.claude/settings.json",
+        "git grep -- --end-of-options HEAD:../Cargo.toml",
+        "git grep --end-of-options -- HEAD:../Cargo.toml",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "git grep -n --end-of-options 'Path::new' src",
+        "git grep --end-of-options 'Path::new' src",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}
+
+#[test]
+fn zsh_empty_quote_prefixed_equals_expansion_stays_risky() {
+    for c in [
+        "cp src/x ''=rg",
+        r#"echo x >""=cargo"#,
+        "cat ''=git",
+        r#"head < ""=ls"#,
+        "rg 'h-${' ''=ls",
+        r#"grep '${x}' ""=rg"#,
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "echo a=b",
+        r#"echo "a"=b"#,
+        "rg --color=never foo src",
+        "echo '=rg'",
+        r#"echo "=rg""#,
+        r"echo \=rg",
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}
+
+#[test]
+fn zsh_numeric_range_globs_stay_risky_while_ordinary_redirections_stay_intact() {
+    for c in [
+        "git grep -<->'Osh run' a",
+        "echo x <0-9>",
+        "echo x <0->",
+        "echo x <-9>",
+        "cat <->",
+        "echo x <12-345>",
+    ] {
+        assert!(bash(c), "expected risky command: {c}");
+    }
+    for c in [
+        "cat < Cargo.toml",
+        "cat <> Cargo.toml",
+        "echo hi 2>/dev/null",
+        "cat <<EOF",
+        "cat <<<hello",
+        "echo '<->'",
+        r#"echo "<0-9>""#,
+    ] {
+        assert!(!bash(c), "expected safe command: {c}");
+    }
+}

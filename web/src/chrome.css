@@ -336,6 +336,11 @@ a[href],
     row-gap: 4px;
     min-width: 0;
   }
+  /* A model name wider than the whole box takes the ellipsis instead of leaving it. */
+  .composer .pk-anchor {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 .plus {
   position: relative;

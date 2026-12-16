@@ -41,6 +41,7 @@
   justify-content: center;
   align-items: center;
   padding: 0 40px;
+  container: chatempty / inline-size; /* the headline asks the pane's width (below) */
 }
 /* The read-only sentence of an ended session: the plain line the empty state used to be. */
 .cscroll > .empty.ro {
@@ -56,6 +57,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
+  max-width: 100%; /* a project name is one long word: without this the block grows past both sides of the pane */
   text-align: center;
 }
 .cscroll > .empty h3 {
@@ -64,6 +66,14 @@
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--text);
+  overflow-wrap: anywhere;
+}
+/* A pane of 440px or less (the Side chat split), less the 40px padding on each side: at 30px the headline takes so many
+   lines that it reaches the notice above it. */
+@container chatempty (max-width: 360px) {
+  .cscroll > .empty h3 {
+    font-size: var(--fs-22);
+  }
 }
 .cscroll > .empty .ehead p {
   font-size: var(--fs-15);

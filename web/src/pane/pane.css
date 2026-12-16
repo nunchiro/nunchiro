@@ -69,9 +69,10 @@
 .body:has(> .sbar [data-side-pane][data-max]) > .sbar:has([data-side-pane][data-max]) > .sdiv {
   display: none;
 }
-/* Keep the composer's chip row single-line while the side slot hosts Terminal/Browser/Preview so opening it never changes composer height. */
-.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .cbox .chips,
-.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk {
+/* Keep the composer's chip row single-line while the side slot hosts Terminal/Browser/Preview so opening it never changes composer height.
+   A pending switch is the exception: its sentence has to wrap (picker.css), so the row may grow while it shows. */
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .cbox .chips:not(:has(.pk-pend)),
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk:not(:has(.pk-pend)) {
   flex-wrap: nowrap;
 }
 .body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk,

@@ -445,13 +445,9 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           </button>
         )}
         {boardLevel && board.length > 0 && <NotifyLevel t={tEn} session={BOARD_LEVEL} label={t('rest.shell.strip.boardDecisions')} level={boardLevel.level} onChange={(_, l) => boardLevel.set(l)} />}
-        {shown.length > 0 && (
-          <>
-            <span className="kbd">{hint}</span>
-            <span>{t('rest.shell.strip.toCard')}</span>
-          </>
-        )}
+        {shown.length > 0 && <span className="kbd">{hint}</span>}
       </div>
+      {shown.length > 0 && <span className="qto">{t('rest.shell.strip.toCard')}</span>}
       {shown.length > 0 && <div className="qcards">{cards}</div>}
       {/* v1a-23: outside the cards, so keys typed in the sheet never reach a card's answer keys. */}
       {sheet && <PermissionSheet core={core} name={sheet.name} subject={sheet.subject} onClose={() => setSheet(null)} onGranted={() => setSheet(null)} />}

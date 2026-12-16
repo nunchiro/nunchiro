@@ -66,6 +66,7 @@
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--text);
+  word-break: keep-all; /* Korean breaks between words, not between any two syllables */
   overflow-wrap: anywhere;
 }
 /* A pane of 440px or less (the Side chat split), less the 40px padding on each side: at 30px the headline takes so many
@@ -115,7 +116,7 @@
 .steer-tag {
   display: block;
   font-size: var(--fs-11, 11px);
-  color: var(--dim);
+  color: var(--muted);
   margin-bottom: 2px;
 }
 /* A message a plugin's check changed names the plugin, under the words (also in the Room, room.css). */
@@ -463,7 +464,7 @@
   flex: none;
   padding: 6px 12px;
   background: var(--tint-1);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: var(--fs-12);
 }
@@ -770,6 +771,16 @@ button.wline.ready:focus-visible {
 .wline.ready svg {
   color: var(--muted);
 }
+/* The one part that waits for the user; the chevron says that the line opens the list. */
+.wline.ready .ready-need {
+  color: var(--you-text);
+  font-weight: 500;
+}
+.wline.ready .ready-go {
+  flex: none;
+  display: inline-flex;
+  margin-left: calc(-1 * var(--sp-4));
+}
 
 /* v25-design-chat: under a shown chat the composer sits on the chat's own background, as the claude-feel-2 .dock
    does, so no band splits the pane from its composer. Ticket 1041: the box is one tint step with no border and no
@@ -793,7 +804,7 @@ button.wline.ready:focus-visible {
   line-height: 14px;
 }
 :root:has(.chat:not([data-off])) .composer:not([data-pinned]) .cbox textarea {
-  min-height: 46px;
+  min-height: var(--placeholder-h, 46px);
 }
 /* With no band under it, the transcript fades out over its last 18px (the list's own bottom padding at rest), so text
    scrolled up to the composer does not stop on a hard cut. */
@@ -997,7 +1008,7 @@ button.wline.ready:focus-visible {
   padding: 5px 12px;
   font: inherit;
   font-size: var(--fs-12);
-  color: var(--dim);
+  color: var(--muted);
   text-align: left;
 }
 .chcard .more:hover {
@@ -1040,7 +1051,7 @@ button.wline.ready:focus-visible {
 /* Ticket 990: a worker's wake line in a lead's chat: one quiet centred line, not a bubble. */
 .msg.wake {
   align-self: center;
-  color: var(--dim);
+  color: var(--muted);
   font-size: var(--fs-12);
   text-align: center;
 }

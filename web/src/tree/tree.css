@@ -387,6 +387,7 @@
 .row.wt2 .n > .pre {
   flex: none;
   white-space: pre;
+  margin-right: calc(-1 * var(--sp-4)); /* it ends in its own " · ": the cluster's gap on top put twice the space after the dot */
 }
 .row.wt2 .n > .nm {
   flex: 0 1 auto;
@@ -513,13 +514,23 @@
 }
 /* Ticket 1115 step 1: the lead row's "N working" tag gives way before the lead's name (ticket 995: the name wins), after
    the time and before the model pair (below: the real model stays whole). The name's one-line word clamp cuts it at any
-   shortfall (lead.css .lvl-mark), so the weight is a large one, between the time's 1e12 and the pair's 1e8. */
+   shortfall (lead.css .lvl-mark), so the weight is a large one, between the time's 1e12 and the pair's 1e8.
+   The tag is whole or gone, never half a word: this box is one line high, and a pill that no longer fits beside the
+   empty first item wraps below the line, out of sight (a screen reader still reads it). */
 .tree .row.wt2 .lead-tag {
   flex: 0 10000000000 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-self: center;
+  height: var(--sp-16);
+  line-height: var(--sp-16);
   min-width: 0;
+  padding: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.tree .row.wt2 .lead-tag::before {
+  content: '';
+  height: 100%;
 }
 .needyou {
   flex: none;
@@ -1530,12 +1541,15 @@
 }
 /* The row's ⋯ lands on its elapsed time: while the ⋯ shows, the time steps aside in place (no row moves, needs 49), as
    t3code swaps a row's time for its actions on hover. Touch always shows the ⋯, so the time keeps clear of it there. */
-.wtwrap:has(> .wtmore):is(:hover, :has(:focus-visible), :has(> .wtmore:focus)) > .row.wt2 :is(.tm, .sw) {
+.wtwrap:has(> .wtmore):is(:hover, :has(:focus-visible), :has(> .wtmore:focus)) > .row.wt2 :is(.tm, .sw, .rslot-t) {
   opacity: 0; /* not visibility: a screen reader still reads the time; ticket 1041: and the state word, which sits there now */
 }
 @media (hover: none) {
   .wtwrap:has(> .wtmore) > .row.wt2 :is(.tm, .sw):last-of-type {
     margin-right: 22px;
+  }
+  .wtwrap:has(> .wtmore) > .row.wt2 .rslot-t {
+    margin-right: calc(var(--hit) + var(--sp-3));
   }
 }
 /* A pointer passing over the tree no longer flashes a tooltip over the row below: hover waits 400 ms, then fades in.
@@ -1922,6 +1936,10 @@
 }
 .tree .row .lead-tag {
   border: 0;
+}
+.tree .row .lead-tag > span {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-4);
   background: var(--tint-2);
   color: var(--muted); /* N058: purple is not "Lead" */
 }

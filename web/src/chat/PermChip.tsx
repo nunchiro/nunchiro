@@ -54,7 +54,7 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
   if (sideChat && session)
     return (
       <>
-        <button type="button" className="ch perm" aria-label={t('chat.perm.label')} title={t('chat.side.locked')} aria-describedby={why} disabled>
+        <button type="button" className="ch perm ro" aria-label={t('chat.perm.label')} title={t('chat.side.locked')} aria-describedby={why} disabled>
           {session.kind === 'claude' ? name('plan') : t('chat.side.readOnly')}
         </button>
         <span id={why} hidden>

@@ -220,6 +220,10 @@ a[href],
   overflow: hidden;
   white-space: nowrap;
 }
+/* While the one-time question waits for an answer, a long name (the tab shows it too) leaves the room to the two buttons. */
+.shead:has(> .prchip .offer) > b {
+  max-width: 15%;
+}
 .shead .prchip > :first-child {
   flex: none;
 }
@@ -287,9 +291,22 @@ a[href],
 .cbox textarea {
   box-shadow: none;
   height: auto;
-  min-height: 38px;
+  min-height: var(--placeholder-h, 38px);
   max-height: 220px;
   font-size: var(--fs-145); /* round 3: the mockup's .cmp textarea */
+}
+/* The empty box's hint wraps to three lines in a narrow Side chat, four in the narrowest, and lost its last ones. The box
+   keeps that height with text in it too, so the first key does not move the chat. (field-sizing: content leaves the
+   padding out of a hint's height in WebKit.) */
+@container cbox (max-width: 340px) {
+  .cbox textarea {
+    --placeholder-h: calc(3 * 1.45em + var(--sp-12));
+  }
+}
+@container cbox (max-width: 228px) {
+  .cbox textarea {
+    --placeholder-h: calc(4 * 1.45em + var(--sp-12));
+  }
 }
 .cbox .chips {
   gap: 4px;
@@ -411,6 +428,15 @@ a[href],
 .cbox .queued.held {
   max-height: 8.5em;
   overflow-y: auto;
+  /* Why it waits, then its words under it, and Cancel beside both, at the typed text's own left edge. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-2) var(--sp-8);
+  padding-left: var(--sp-8);
+}
+.cbox .queued.held > :is(b, .queued-text) {
+  grid-column: 1;
+  overflow-wrap: anywhere;
 }
 .composer .queued b {
   color: var(--text);
@@ -425,6 +451,15 @@ a[href],
   border-radius: var(--r-4);
   padding: 1px 6px;
   cursor: pointer;
+}
+.cbox .queued.held > .steer {
+  grid-area: 1 / 2 / span 2;
+  align-self: start;
+  position: sticky; /* a long message scrolls; its Cancel stays in view */
+  top: 0;
+  min-height: var(--hit);
+  margin-left: 0;
+  padding: 0 var(--sp-8);
 }
 .cbox .queued .steer:hover {
   color: var(--text);

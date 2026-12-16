@@ -48,7 +48,7 @@ test('limit_band_resume_and_row_state: a live limited session shows its band and
   await expect(row).toHaveAttribute('data-mark', 'need');
   await expect(row).toHaveAttribute('aria-label', new RegExp(`Usage limit · resets ${resets}`));
   await expect(app.locator(`.tab[data-tab="${session.id}"] .tdot`)).toHaveAttribute('data-s', 'limited');
-  await expect(app.locator('.shead .dim').first()).toContainText('claude · limited');
+  await expect(app.locator('.shead .dim').first()).toHaveText(/^limited · .* · claude$/);
   await expect(app.locator('.status .flimit')).toHaveCount(0); // ticket 1031: no limit chip; the band and the usage block say it
   await app.locator('.pane, .centre').first().screenshot({ path: path.join(out, `band-${info.project.name}.png`) }).catch(() => {});
   await app.screenshot({ path: path.join(out, `window-${info.project.name}.png`) });

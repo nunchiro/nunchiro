@@ -2,10 +2,13 @@
 import type { T } from '../i18n';
 import type { Session } from '../types';
 
-/** One-line ready summary for a session at rest with active descendants (`attention.waiting_for_children`).
+/** One part of the ready line; `need`: the part that waits for the user. */
+export type ReadyPart = { text: string; need?: boolean };
+
+/** The ready summary of a session at rest with active descendants (`attention.waiting_for_children`), part by part.
  *  Every part comes from `Session.children`, so their sum matches the sidebar pill (`childTotal`). */
-export function readyLine(t: T, s: Pick<Session, 'children'>, lead: boolean): string {
-  const parts: string[] = [t(lead ? 'mw.ready.lead' : 'mw.ready.self')];
+export function readyParts(t: T, s: Pick<Session, 'children'>, lead: boolean): ReadyPart[] {
+  const parts: ReadyPart[] = [{ text: t(lead ? 'mw.ready.lead' : 'mw.ready.self') }];
   const c = s.children;
   if (c) {
     if (c.running > 0) {
@@ -16,14 +19,20 @@ export function readyLine(t: T, s: Pick<Session, 'children'>, lead: boolean): st
         : c.running === 1
           ? 'mw.ready.agent.one'
           : 'mw.ready.agent.other';
-      parts.push(t(key, { n: c.running }));
+      parts.push({ text: t(key, { n: c.running }) });
     }
     if (c.needs_you > 0) {
-      parts.push(t(c.needs_you === 1 ? 'mw.ready.needs.one' : 'mw.ready.needs.other', { n: c.needs_you }));
+      parts.push({ text: t(c.needs_you === 1 ? 'mw.ready.needs.one' : 'mw.ready.needs.other', { n: c.needs_you }), need: true });
     }
     if (c.failed > 0) {
-      parts.push(t('mw.ready.failed', { n: c.failed }));
+      parts.push({ text: t('mw.ready.failed', { n: c.failed }) });
     }
   }
-  return parts.join(' · ');
+  return parts;
 }
+
+/** The same summary as one line. */
+export const readyLine = (t: T, s: Pick<Session, 'children'>, lead: boolean): string =>
+  readyParts(t, s, lead)
+    .map((p) => p.text)
+    .join(' · ');

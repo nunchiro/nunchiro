@@ -169,7 +169,7 @@ test('no_main_for_a_plain_folder: a folder under no repository shows no "main" i
   const head = app.locator('.shead').first();
   await tab(app, a.id).click();
   await showComposer(app);
-  await expect(head.locator('.dim').first()).toHaveText(/^withgit \/ main( ·|$)/);
+  await expect(head.locator('.dim').first()).toHaveText(/^[^·]+ · withgit \/ main( ·|$)/);
   await expect(composer(app).locator('.chips .chip').first()).toContainText('withgit / main');
   await expect(app.locator('.grp[data-project="withgit"] .head > .d')).toHaveText('main');
   // The other project's session: opened by name from the palette (the tab strip holds the first project's tabs).
@@ -178,7 +178,7 @@ test('no_main_for_a_plain_folder: a folder under no repository shows no "main" i
   await app.locator(`[data-command="session.open.${b.id}"]`).click();
   await expect(tab(app, b.id)).toHaveAttribute('aria-selected', 'true');
   await showComposer(app);
-  await expect(head.locator('.dim').first()).toHaveText(/^plain-folder( ·|$)/);
+  await expect(head.locator('.dim').first()).toHaveText(/^[^·]+ · plain-folder( ·|$)/);
   await expect(head).not.toContainText('main');
   await expect(composer(app).locator('.chips .chip').first()).toHaveText('plain-folder');
   await expect(app.locator('.grp[data-project="plain-folder"] .head .n')).toHaveText('plain-folder');
@@ -198,11 +198,11 @@ test('header_no_uuid: the header reads "<name> · <project> / <worktree or branc
   await showComposer(app); // V2.5-34: a shell shows its terminal; its composer is asked for
   const head = app.locator('.shead').first();
   await expect(head).toContainText('ux-fix-2');
-  await expect(head.locator('.dim').first()).toHaveText(/^nunchiro \/ main( ·|$)/);
+  await expect(head.locator('.dim').first()).toHaveText(/^[^·]+ · nunchiro \/ main( ·|$)/);
   await expect(head).not.toContainText(uuid);
   await expect(composer(app).locator('.chips')).not.toContainText(uuid);
   await tab(app, tree.id).click();
-  await expect(head.locator('.dim').first()).toHaveText(/^nunchiro \/ tree-work( ·|$)/);
+  await expect(head.locator('.dim').first()).toHaveText(/^[^·]+ · nunchiro \/ tree-work( ·|$)/);
   await expect(head).not.toContainText(uuid);
   await expect(composer(app).locator('.chips')).toContainText('nunchiro / tree-work');
   // The project part appears once, and the name is not repeated: "ux-fix-2 ux-fix-2 · main" is not this shape.
@@ -215,14 +215,14 @@ test('header_no_uuid: the header reads "<name> · <project> / <worktree or branc
   const onBranch = core.cli('session', 'start', '--kind', 'shell', '--project', w.path, '--label', 'inner').session as { id: string };
   await goTab(app, core, onBranch.id); // ticket 570: a session started in the worktree's folder is in a project of its own
   await showComposer(app);
-  await expect(head.locator('.dim').first()).toHaveText(/^nunchiro \/ herdr-layout-b( ·|$)/);
+  await expect(head.locator('.dim').first()).toHaveText(/^[^·]+ · nunchiro \/ herdr-layout-b( ·|$)/);
   await expect(head).not.toContainText(uuid);
   await expect(composer(app).locator('.chips')).toContainText('nunchiro / herdr-layout-b');
   // Q6 C13: the header writes the checkout as the tree does, in the window's language (ko: 기본).
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
   await app.reload();
   await tab(app, main.id).click();
-  await expect(head.locator('.dim').first()).toHaveText(/^nunchiro \/ main( ·|$)/);
+  await expect(head.locator('.dim').first()).toHaveText(/^[^·]+ · nunchiro \/ main( ·|$)/);
 });
 
 // 5

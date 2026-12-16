@@ -279,7 +279,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           {name}
           {state.pr !== undefined && <i className="prn"> #{state.pr}</i>}
         </span>
-        {tag && <span className="lead-tag">{tag}</span>}
+        {tag && <span className="lead-tag"><span>{tag}</span></span>}
         {pill && pill.n > 0 && (
           <span className="cpill" ref={cp} data-tone={pill.tone} aria-hidden>
             · {pill.n}

@@ -38,8 +38,8 @@ const BEFORE: Record<string, string> = {
   // CF5: owner-approved Side chat copy extends the catalogue without changing earlier English strings.
   'chat.side.title': 'Side chat',
   'chat.side.starting': 'Starting Side chat…',
-  'chat.side.mode': '(plan / read-only mode)',
-  'chat.side.notice': "This is the agent's read-only mode, not a sandbox.",
+  'chat.side.mode': 'Plan / read-only mode',
+  'chat.side.notice': 'The agent enforces this itself; it is not a sandbox.',
   'chat.side.handoff': 'handoff: last 5 turns',
   'chat.side.send': 'sent only on Enter',
   'chat.side.readOnly': 'Read-only',

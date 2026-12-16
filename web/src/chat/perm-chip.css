@@ -29,6 +29,10 @@
   opacity: 0.6;
   cursor: default;
 }
+/* A Side chat's "Read-only" states a fact; it is not a control that is off for now, so its words are not faded. */
+.ch.perm.ro:disabled {
+  opacity: 1;
+}
 .ch.perm:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;

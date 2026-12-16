@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, us
 import { parseRefusalCode, type Boot } from '../api';
 import { Tr, type T } from '../i18n';
 import { ErrorDetails, plainError, rawError } from '../errors';
-import { agentState, status as stateOf, type Session } from '../types';
+import { agentState, shownStatus, status as stateOf, type Session } from '../types';
 
 /** Agent sessions have a transcript (local or remote over the owner's SSH relay): a running one has a live chat and side pane, an ended or closed one shows its chat read-only (V1A-59, REMOTE-CHAT-01). */
 export const hasTranscript = (s: Session | null | undefined): boolean => !!s && s.kind !== 'shell';
@@ -28,7 +28,9 @@ import { blocked, show as paneShow } from '../pane/store';
 import { trustYes } from '../queue/answer';
 import { doneJump, useJump } from '../search/jump'; // v2-7
 import { agentName, chain, handOff, type Member } from './conversation'; // v2-3b
-import { RowIcon } from '../tree/RowIcon'; // v25-design-chat: the tree's working arc
+import { RowIcon, StatusMark } from '../tree/RowIcon'; // v25-design-chat: the tree's working arc
+import { openInspector } from '../inspector/open';
+import { readyLine } from './readyLine';
 import './chat.css';
 import './handoff.css'; // v2-3b
 import { keyText } from '../keys';
@@ -151,13 +153,23 @@ function Compacting({ t }: { t: T }) {
   );
 }
 
+/** Static ready-to-chat strip above the composer while active descendants work or wait on a person; no timer. */
+function ReadyStrip({ text, onOpen }: { text: string; onOpen: () => void }) {
+  return (
+    <button type="button" className="wline ready" onClick={onOpen}>
+      <StatusMark state="idle" />
+      <span>{text}</span>
+    </button>
+  );
+}
+
 /** Pixels from the end that still count as "at the bottom" (rounding and sub-pixel scroll positions). */
 const BOTTOM = 8;
 /** Quiet time after the last tool result before the PR chip is fetched again. */
 const PR_CHIP_DELAY = 2000;
 
 // v1b-12: `boot` and the session's decisions, for the diff cards' Accept/Reject.
-function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; head?: ReactNode; main?: boolean }) {
+function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, onSelect, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; head?: ReactNode; main?: boolean; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
@@ -220,6 +232,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
   // Look 1117 v13 B N13-S3-1: a turn blocked in `agent ask --wait` waits for an answer, as the tab and header say: no timer either.
   const working = main && !readOnly && session.attention.working && !session.attention.asking && session.state === 'running' && !asks;
   const compacting = main && !readOnly && !!session.attention.compacting && session.state === 'running';
+  const ready = main && !readOnly && shownStatus(session) === 'ready' ? readyLine(t, session, !!isLead?.(session)) : null;
   const pending = useMemo(() => ({ session, boot, matched: matches(built, session.pending) }), [session, boot, built]);
   const was = kept.get(session.id);
   const follow = useRef(was?.follow ?? true);
@@ -497,8 +510,17 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       {main && !readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
-        {compacting ? <Compacting t={t} /> : working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} activity={session.attention.activity} />}
+        {compacting ? <Compacting t={t} /> : working && !emptyChat ? <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} activity={session.attention.activity} /> : null}
       </div>
+      {!compacting && !(working && !emptyChat) && ready && (
+        <ReadyStrip
+          text={ready}
+          onOpen={() => {
+            onSelect?.(session.id);
+            openInspector('lineage');
+          }}
+        />
+      )}
       {notranscript && (
         <div className="wline notrans" role="status">
           {t('chat.noTranscript', { reason: state.noTranscript! })}
@@ -518,7 +540,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
 
 /** Mounted per open agent tab: its chat (kept, hidden, for 30 s after it was shown, then dropped; pages, expanded rows and place are kept in `kept`). An
  * ended session has no terminal: its chat is all there is, read-only, and App disables the composer with a reason (V1A-59). */
-function ChatPane({ boot, session, active, all, t }: { t: T; boot: Boot; session: Session; active: boolean; all: Session[] }) {
+function ChatPane({ boot, session, active, all, isLead, onSelect, t }: { t: T; boot: Boot; session: Session; active: boolean; all: Session[]; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
   const olderRemote = useOlderRemoteChat(session.id);
   const live = isLive(session);
   const warm = useWarm(active && !olderRemote);
@@ -569,13 +591,13 @@ function ChatPane({ boot, session, active, all, t }: { t: T; boot: Boot; session
   );
   return (
     <>
-      {warm && <ChatList boot={boot} feed={chatFeed(boot)} session={session} shown={shown} readOnly={!live} head={head} main t={t} />}
+      {warm && <ChatList boot={boot} feed={chatFeed(boot)} session={session} shown={shown} readOnly={!live} head={head} main isLead={isLead} onSelect={onSelect} t={t} />}
     </>
   );
 }
 
 /** One ChatPane per open tab whose session has a transcript (07a's pane mounts this beside its terminals). */
-export function ChatPanes({ boot, sessions, active, all = [], t }: { t: T; boot: Boot; sessions: (Session | undefined)[]; active: string | null; all?: Session[] }) {
-  return sessions.filter((s): s is Session => hasTranscript(s)).map((s) => <ChatPane key={s.id} boot={boot} session={s} active={active === s.id} all={all} t={t} />);
+export function ChatPanes({ boot, sessions, active, all = [], isLead, onSelect, t }: { t: T; boot: Boot; sessions: (Session | undefined)[]; active: string | null; all?: Session[]; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
+  return sessions.filter((s): s is Session => hasTranscript(s)).map((s) => <ChatPane key={s.id} boot={boot} session={s} active={active === s.id} all={all} isLead={isLead} onSelect={onSelect} t={t} />);
 }
 

@@ -6,7 +6,8 @@ import type { RowState } from '../tree';
 import { enT, type T } from './state';
 import { isLevel, LevelMark, pairShort, seatText, type Pair } from '../lead/level';
 import { useReported } from '../chat/ContextRing';
-import type { Session } from '../types';
+import { shownStatus, type Session } from '../types';
+import { readyLine } from '../chat/readyLine';
 import { isCut } from '../Tooltip';
 import { CacheTimer } from './CacheTimer'; // ticket 257
 import type { Key } from '../i18n';
@@ -145,6 +146,8 @@ export interface WtRowProps {
   machine?: ReactNode;
   /** A Lead drawn in a machine's block for its workers there: its name is muted and the tip says why. */
   pinned?: string;
+  /** Optional custom tooltip and accessible name for `RowSlot` (e.g. a ready-to-chat summary). */
+  slotLabel?: string;
   t?: T;
 }
 
@@ -175,7 +178,7 @@ export function Provider({ s }: { s?: Session }) {
 /** One sidebar row in the shared grammar (docs/design/tree-and-permissions.md): a left status bar or a Lead's face and ring,
  *  the provider mark, the name with its count and machine pills, then the static `[time] [mark]` slot. The tooltip and the
  *  label keep the whole words. */
-export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, pill, machine, pinned, t = enT }: WtRowProps) {
+export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, pill, machine, pinned, slotLabel, t = enT }: WtRowProps) {
   const [tap, setTap] = useState(false); // touch has no hover or focus ring: a tap shows the tooltip until the next tap elsewhere
   const [off, setOff] = useState(false); // Escape hides it until the pointer or focus comes back
   const [hot, setHot] = useState(false); // pointer or focus is on the row: Escape is listened for on the window, as the app's tooltip does
@@ -227,6 +230,8 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const live = sessions ?? (seat ? [seat] : undefined);
   const liveActivity = live?.find((s) => s.attention.working && s.attention.activity)?.attention.activity;
   const slot: Slot = live ? rowSlot(live, Date.now()) : { mark: state.tone === 'you' ? 'need' : state.tone === 'bad' ? 'fail' : state.tone === 'run' ? 'work' : 'old', ms: state.at ? Date.now() - state.at : since !== undefined ? Date.now() - since : undefined, asks: count ?? 0 };
+  const readySession = slot.ready && live ? live.find((s) => shownStatus(s) === 'ready') : undefined;
+  const resolvedSlotLabel = slot.ready ? (slotLabel ?? (readySession ? readyLine(t, readySession, !!lead || !!flag) : undefined)) : undefined;
   return (
     <>
     <button
@@ -309,7 +314,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           {jumpKey}
         </kbd>
       )}
-      {!sub && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} t={t} />}
+      {!sub && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} t={t} />}
       <span className="tip glass" aria-hidden="true">
         {/* needs 72: the whole name leads the tip when (and only when) the row cuts it; the state lines stay below it */}
         {cut && (
@@ -392,9 +397,9 @@ const MARK_WORD: Record<MarkState, Key> = { need: 'rowMark.need', fail: 'rowMark
 
 /** The tabular right column `[time] [mark]`, with one label ("Needs you · 12m"). `asks` of 2 or more shows in place of the
  *  time (`2 [A2]`); `ms` absent (a time the core never sent) leaves the time empty and the label the state word. */
-export function RowSlot({ state, ms, asks = 0, t = enT }: { state: MarkState; ms?: number; asks?: number; t?: T }) {
+export function RowSlot({ state, ms, asks = 0, label: customLabel, t = enT }: { state: MarkState; ms?: number; asks?: number; label?: string; t?: T }) {
   const time = asks >= 2 && state === 'need' ? String(asks) : ms === undefined ? '' : slotTime(ms, state);
-  const label = asks >= 2 && state === 'need' ? t('rowMark.needAsks', { n: asks }) : t(MARK_WORD[state], { time: time || '—' });
+  const label = customLabel ?? (asks >= 2 && state === 'need' ? t('rowMark.needAsks', { n: asks }) : t(MARK_WORD[state], { time: time || '—' }));
   return (
     <span className="rslot" data-mark={state} role="img" aria-label={label} title={label}>
       <span className="rslot-t">{time}</span>

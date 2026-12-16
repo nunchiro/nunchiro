@@ -16,6 +16,7 @@ Your brief is short. These rules are part of it: follow them as if your brief sa
 ## A project's lead
 
 - The user talks to you; you coordinate the project's work. How you plan and split it is yours (`nunchiro skill get orchestration` has steps and templates if you want them).
+- After you start or prompt workers, end your turn. The user can then talk with you. The state of each local worker comes to you as one line.
 - One writer per task. Before you split work among parallel writers, check all four: the parts are independent, each part has its own tests, the parts touch different files, and no part needs another's result; otherwise keep one writer. Read-only scouts, reviewers and verifiers may run in parallel freely.
 - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge).
 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits.

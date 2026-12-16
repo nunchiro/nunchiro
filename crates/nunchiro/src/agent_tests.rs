@@ -416,3 +416,78 @@ fn fresh_queued_delivery_skips_stale_notice_when_already_delivered() {
         format!("nunchiro agent cancel {id} send-9")
     );
 }
+
+#[test]
+fn wait_own_local_child_excludes_shell_parent_teammate_other_parent_and_remote() {
+    let done = vec!["done".to_string()];
+    let working = vec!["working".to_string()];
+    let mut child = fixture_session("s1", "one", "running");
+    child.parent = Some("lead-1".into());
+
+    // Own local child of an agent parent -> true.
+    assert!(wait_own_local_child(
+        true,
+        Some("lead-1"),
+        Some(AgentKind::Claude),
+        &child,
+        &done
+    ));
+
+    // Shell parent -> false (wake.rs never wakes a Shell parent).
+    assert!(!wait_own_local_child(
+        true,
+        Some("lead-1"),
+        Some(AgentKind::Shell),
+        &child,
+        &done
+    ));
+
+    // Bot/teammate seat -> false (wake.rs suppresses first-turn wakes for teammates).
+    let mut mate = child.clone();
+    mate.teammate = Some("bot-1".into());
+    assert!(!wait_own_local_child(
+        true,
+        Some("lead-1"),
+        Some(AgentKind::Claude),
+        &mate,
+        &done
+    ));
+
+    // Another session's child -> false.
+    assert!(!wait_own_local_child(
+        true,
+        Some("other-lead"),
+        Some(AgentKind::Claude),
+        &child,
+        &done
+    ));
+
+    // Remote child -> false.
+    let mut remote = child.clone();
+    remote.machine = Some("studio".into());
+    assert!(!wait_own_local_child(
+        true,
+        Some("lead-1"),
+        Some(AgentKind::Claude),
+        &remote,
+        &done
+    ));
+    let mut remote_flag = child.clone();
+    remote_flag.remote_worker = true;
+    assert!(!wait_own_local_child(
+        true,
+        Some("lead-1"),
+        Some(AgentKind::Claude),
+        &remote_flag,
+        &done
+    ));
+
+    // --until working -> false.
+    assert!(!wait_own_local_child(
+        true,
+        Some("lead-1"),
+        Some(AgentKind::Claude),
+        &child,
+        &working
+    ));
+}

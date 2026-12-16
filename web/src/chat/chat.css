@@ -739,6 +739,27 @@
   white-space: nowrap;
   color: var(--muted);
 }
+button.wline.ready {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+button.wline.ready:hover {
+  color: var(--ink);
+}
+button.wline.ready:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-4);
+}
+.wline.ready svg {
+  color: var(--muted);
+}
 
 /* v25-design-chat: under a shown chat the composer sits on the chat's own background, as the claude-feel-2 .dock
    does, so no band splits the pane from its composer. Ticket 1041: the box is one tint step with no border and no

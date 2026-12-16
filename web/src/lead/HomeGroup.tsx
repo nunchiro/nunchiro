@@ -14,7 +14,8 @@ import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { sessionName } from '../sessionNames';
 import { rowState, type RowState } from '../tree';
-import { status } from '../types';
+import { shownStatus, status } from '../types';
+import { readyLine } from '../chat/readyLine';
 import { WtRow } from '../tree/RowIcon';
 import type { Session } from '../types';
 import { nameAssistant } from '../settings/agents/open';
@@ -39,7 +40,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
   // Each other session of the Home folder under the seat that started it; one with no seat to sit under goes under the first row.
   // A session with no parent matched no seat (an absent seat's id and an absent parent were both undefined, so it sat under every row).
   const under = (i: number) => here.filter((s) => !mates.some((m) => m.id === s.teammate) && (seats.some((x) => !!x && x.id === s.parent) ? !!seats[i] && s.parent === seats[i]!.id : i === 0));
-  const stateOf = (list: Session[]): RowState => rowState({ path: '', name: '', sessions: list }, list, undefined, Date.now(), undefined, t);
+  const stateOf = (list: Session[], lead = false): RowState => rowState({ path: '', name: '', sessions: list }, list, undefined, Date.now(), undefined, t, lead);
   const quiet = (id: string): RowState => ({ kind: 'new', tone: 'idle', tip: [t(restKey(sessions, id))] });
   const name = t('assistants.title');
   const hasLead = mates.some((m) => m.lead);
@@ -78,7 +79,8 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
                   note={seat ? undefined : t(restKey(sessions, m.id))}
                   seat={seat ?? undefined}
                   cacheIds={seat ? [seat.id] : undefined}
-                  state={seat ? stateOf([seat]) : quiet(m.id)}
+                  state={seat ? stateOf([seat], !!m.lead) : quiet(m.id)}
+                  slotLabel={seat && shownStatus(seat) === 'ready' ? readyLine(t, seat, !!m.lead) : undefined}
                   sessionId={seat?.id}
                   selected={!!seat && seat.id === current}
                   onOpen={() => (seat ? onOpen(seat.id) : void openSeat(core, m.id).then(({ session }) => onOpen(session.id), () => {}))}

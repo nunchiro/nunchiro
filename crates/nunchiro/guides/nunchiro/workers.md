@@ -2,18 +2,23 @@
 
 ## Start several workers
 
-Start every worker first. A prompt without `--wait` returns once delivered, so the workers run in parallel. Then wait on each:
+Start every worker, prompt every worker, tell the user in one line what you started, then end your turn. Nunchiro sends you one line when a worker ends a turn, asks, fails or exits. Read that worker then.
 
 ```bash
 nunchiro agent start w1 --kind claude --project "$PWD" --model haiku
 nunchiro agent start w2 --kind claude --project "$PWD" --model haiku
 nunchiro agent prompt w1 "Task for one"
 nunchiro agent prompt w2 "Task for two"
-nunchiro agent wait w1 --until done --timeout 300000
-nunchiro agent wait w2 --until done --timeout 300000
+```
+
+When a wake line arrives, read that worker's result:
+
+```bash
 nunchiro agent read w1 --lines 40
 nunchiro agent read w2 --lines 40
 ```
+
+`agent wait` is for a script or for a check that takes seconds.
 
 ## Busy workers and the send queue
 
@@ -40,7 +45,7 @@ activity within 5 seconds: read the worker and decide.
 and close your own remote workers, with `--project` set to the remote folder the user mapped for your project (any other
 folder is refused). Nothing else is reachable remotely: no other sessions, no `serve` commands. Dialogs and slash
 commands follow the same rules as local workers. After a timeout the remote action may still have happened; read the
-worker before repeating a prompt.
+worker before repeating a prompt. A remote worker does not wake you. Check it with `agent get`.
 
 ## Commands outside this guide
 

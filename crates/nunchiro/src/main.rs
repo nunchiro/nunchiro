@@ -17,6 +17,7 @@ mod machine; // v1a-06
 mod machines_cli;
 mod mcp; // ticket 573
 mod memory;
+mod next_hint;
 mod outbox; // ticket 1002 lane 2
 mod page;
 mod place;

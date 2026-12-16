@@ -15,7 +15,7 @@ export function chain(s: Session, all: Session[]): Session[] {
   return [...earlier.sort((a, b) => a.attention.last_activity - b.attention.last_activity), s];
 }
 
-const URGENT: Shown[] = ['waiting', 'limited', 'failed', 'stale', 'working', 'asked', 'idle', 'done'];
+const URGENT: Shown[] = ['waiting', 'limited', 'failed', 'stale', 'working', 'asked', 'ready', 'idle', 'done'];
 /** A conversation tab's dot: its most urgent session, so an earlier session still working or waiting shows there. */
 export const tabStatus = (sessions: Session[]): Shown => URGENT[Math.min(...sessions.map((x) => URGENT.indexOf(shownStatus(x))))];
 

@@ -5,6 +5,7 @@ import { askTitle, asks } from './tree/decisions';
 import { askedOn, promptPart } from './decisions/readable';
 import { summary as askSummary } from './queue/answer';
 import { leadSeatMate, seatOf, workingFor, type Team } from './lead/lead';
+import { readyLine } from './chat/readyLine';
 
 export interface Worktree {
   path: string;
@@ -290,15 +291,15 @@ export function questionText(text: string): string {
  * title for an agent's own terminal dialog (queue kind `dialog`): a prompt to answer there, as its decision card says, not a permission.
  * `t` gives the tips' words (ticket 701); a caller that only reads `kind` may leave it out.
  */
-export function rowState(w: Worktree, sessions: Session[], fact?: WorktreeFact, now = Date.now(), unread?: string, t: T = tEn): RowState {
-  const base = baseRowState(w, sessions, fact, now, t);
+export function rowState(w: Worktree, sessions: Session[], fact?: WorktreeFact, now = Date.now(), unread?: string, t: T = tEn, lead = false): RowState {
+  const base = baseRowState(w, sessions, fact, now, t, lead);
   // Ticket 991: a Codex session started in full access (`permission_mode` full-access, perm-chip.ts) wears the mark too, under its own words.
   const skip = sessions.find((s) => s.state === 'running' && (s.permission_mode === 'bypass permissions' || s.canonical_mode === 'full-access' || (s.kind === 'codex' && s.permission_mode === 'full-access')));
   const r: RowState = skip ? { ...base, skip: t(skip.kind === 'codex' ? 'agents.new.permYolo' : 'mode.rowSkip') } : base;
   return unread && !r.tip[1] && ['idle', 'stale', 'pr'].includes(r.kind) ? { ...r, tip: [r.tip[0], unread] } : r;
 }
 
-function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | undefined, now: number, t: T): RowState {
+function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | undefined, now: number, t: T, lead: boolean): RowState {
   void w;
   const span = (ms: number) => age(t, ms);
   const by = (st: Status) => sessions.find((s) => status(s) === st);
@@ -342,9 +343,12 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   if (fact?.pr && fact.pr.state !== 'closed') return { kind: 'pr', tone: 'ok', tip: [t('walk8.tip.prOpen', { n: fact.pr.number })] };
   if (!sessions.length) return { kind: 'new', tone: 'idle', tip: [t('walk8.tip.new')] };
   // A restarted session joins its finished one on the row: the live one names the row (verify look, ticket 991 A7).
-  const s = sessions.find((x) => agentState(x) === 'running') ?? sessions[0];
+  // Match `rowSlot` priority: a ready session takes precedence over a plain idle session in the same row.
+  const ready = sessions.find((x) => agentState(x) === 'running' && shownStatus(x) === 'ready');
+  const s = ready ?? sessions.find((x) => agentState(x) === 'running') ?? sessions[0];
   const running = agentState(s) === 'running';
   const ago = running ? s.attention.last_activity : (s.ended_at ?? s.closed_at ?? s.attention.last_activity);
+  if (ready) return { kind: 'idle', tone: 'idle', tip: [readyLine(t, ready, lead)], ago };
   return { kind: 'idle', tone: 'idle', ...(running ? {} : { rest: true as const }), tip: [said(running ? 'idle' : s.state === 'resumable' ? 'resumable' : 'done', who(s))], ago }; // look 1117 v4: a resumable row says so
 }
 

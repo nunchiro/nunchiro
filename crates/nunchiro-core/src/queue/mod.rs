@@ -35,6 +35,7 @@ use std::{
 
 pub(crate) mod activity;
 pub(crate) mod child_counts;
+mod child_waits;
 mod commands;
 mod hooks;
 pub mod journal;
@@ -243,6 +244,10 @@ pub struct Attention {
     /// (`Sessions::asks_waiting`). Set per snapshot, never stored; left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asking: bool,
+    /// At rest while a descendant works or waits for a person (`child_waits.rs`). Made per snapshot,
+    /// never stored. How many: `Session::children`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_children: bool,
     /// v19-Q9-cx: the agent does not read its terminal: the last write was refused (`Pty::input_blocked`). Set per
     /// snapshot, never stored; left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

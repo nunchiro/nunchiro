@@ -10,7 +10,7 @@ import type { MarkState } from './RowIcon';
 /** A finished row keeps its green check this long, then reads as quiet history. */
 export const FRESH_MS = 10 * 60_000;
 
-export type Slot = { mark: MarkState; ms?: number; asks: number };
+export type Slot = { mark: MarkState; ms?: number; asks: number; ready?: boolean };
 
 const since = (at: number | undefined, now: number) => (at ? now - at : undefined);
 
@@ -29,6 +29,7 @@ export function sessionSlot(s: Session, now: number): Slot {
     return { mark: end !== undefined && now - end <= FRESH_MS ? 'done' : 'old', ms, asks: 0 };
   }
   if (shownStatus(s) === 'working') return { mark: 'work', ms: since(s.attention.working_since || s.started_at, now), asks: 0 };
+  if (shownStatus(s) === 'ready') return { mark: 'idle', ms: since(s.attention.last_activity, now), asks: 0, ready: true };
   return { mark: 'idle', ms: since(s.attention.last_activity, now), asks: 0 };
 }
 
@@ -36,7 +37,7 @@ const RANK: Record<MarkState, number> = { need: 0, fail: 1, work: 2, idle: 3, do
 /** A row of several sessions shows its most urgent one; a row with none (a bare worktree) is quiet history. */
 export function rowSlot(sessions: Session[], now: number): Slot {
   const slots = sessions.map((s) => sessionSlot(s, now));
-  return slots.sort((a, b) => RANK[a.mark] - RANK[b.mark])[0] ?? { mark: 'old', asks: 0 };
+  return slots.sort((a, b) => RANK[a.mark] - RANK[b.mark] || Number(!!b.ready) - Number(!!a.ready))[0] ?? { mark: 'old', asks: 0 };
 }
 
 /**

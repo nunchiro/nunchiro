@@ -17,6 +17,7 @@ import { askTemplates, freeFace, onNewBot, onTemplates, openBots, type BotFace }
 import { Face } from './Face';
 import { Gallery } from './Gallery';
 import './bots.css';
+import { imeKey } from '../keys';
 
 /** The six starting-note sets (m5 F2: notes to begin its SOUL.md with, not a job title); `seat` is the seat the first
  *  chat then asks about. */
@@ -102,7 +103,7 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
     );
   };
   const key = (e: KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Tab' ? e.nativeEvent.isComposing : imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
     if (e.key === 'Escape') return (e.preventDefault(), e.stopPropagation(), onClose());
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return (e.preventDefault(), void submit());
     if (e.key !== 'Tab') return;
@@ -123,7 +124,7 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
             <Face t={t} face={face} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
           </button>
           <div>
-            <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing && (e.preventDefault(), sentence.current?.focus())} />
+            <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !imeKey(e) && (e.preventDefault(), sentence.current?.focus())} />
             <div className="nb-hint">{t('bots.new.faceHint')}</div>
           </div>
         </div>

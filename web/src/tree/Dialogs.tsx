@@ -17,6 +17,7 @@ import { ErrorDetails, plainError, rawError } from '../errors';
 import { enT, plural, type ProjectTree, type T } from './state';
 import './tree.css';
 import './remove.css';
+import { useTrap } from '../useTrap';
 
 /** The core allows 64 characters; the field counts what the user sees (a Korean syllable or an emoji is one), so a cut never splits one. */
 const NAME_MAX = 64;
@@ -48,20 +49,16 @@ function ListDialog({ t, label, placeholder, rows, search, onPick, onClose }: { 
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const back = useRef<Element | null>(document.activeElement);
+  const trap = useTrap();
   const list = rows.filter((r) => !q || search(r).toLowerCase().includes(q.toLowerCase()));
-  useEffect(() => {
-    input.current?.focus();
-    const prev = back.current;
-    return () => (prev as HTMLElement | null)?.focus?.();
-  }, []);
+  useEffect(() => input.current?.focus(), []);
   const pick = (r?: Row) => {
     if (!r) return;
     onClose();
     setTimeout(() => onPick(r), 0); // after focus returns, so a follow-up dialog keeps it
   };
   return (
-    <div className="palette tpick" role="dialog" aria-modal="true" aria-label={label}>
+    <div ref={trap.ref} className="palette tpick" role="dialog" aria-modal="true" aria-label={label} onKeyDown={trap.onKeyDown}>
       <input {...PLAIN}
         ref={input}
         role="combobox"
@@ -105,12 +102,10 @@ function NameDialog({ t, title, initial, label, hint, blank, onSubmit, onClose }
   // Ticket 534: a refusal shows plain words (a known core sentence has its own line), its raw text under a closed Details.
   const [err, setErr] = useState<{ text: string; details?: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const back = useRef<Element | null>(document.activeElement);
+  const trap = useTrap();
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
-    const prev = back.current;
-    return () => (prev as HTMLElement | null)?.focus?.();
   }, []);
   const busy = useRef(false);
   const commit = async () => {
@@ -124,7 +119,7 @@ function NameDialog({ t, title, initial, label, hint, blank, onSubmit, onClose }
     else onClose();
   };
   return (
-    <div className="palette gname" role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={trap.ref} className="palette gname" role="dialog" aria-modal="true" aria-label={title} onKeyDown={trap.onKeyDown}>
       <input {...PLAIN}
         ref={input}
         aria-label={label ?? t('tree.group.name')}

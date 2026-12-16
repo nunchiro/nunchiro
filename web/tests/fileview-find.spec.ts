@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, openWindow, test } from './fixtures';
+import { expect, openWindow, test, imeKeydown } from './fixtures';
 import { openFile, setup, view } from './fixtures/files/harness';
 
 // 300 lines; "needle" sits on lines 5, 150 and 290, so stepping between them has to scroll.
@@ -196,4 +196,19 @@ test('fileview_find_key_follows_focus', async ({ app, core }) => {
   await app.locator(`.term[data-session="${s.id}"]`).click();
   await app.keyboard.press('Meta+KeyF');
   await expect(app.getByRole('search', { name: 'Find in terminal' }).getByRole('searchbox')).toBeFocused();
+});
+
+test('ime_fileview_find: a composing Enter does not step and a composing Escape keeps the panel', async ({ app, core }) => {
+  await setup(app, core, { extra });
+  await openFile(app, 'long.txt');
+  await view(app, 'long.txt').locator('.cm-line').first().click();
+  await app.keyboard.press('Meta+KeyF');
+  await field(app).fill('needle');
+  await expect(status(app)).toHaveText('1 of 3');
+  await imeKeydown(field(app), 'Enter');
+  await imeKeydown(field(app), 'Escape');
+  await app.waitForTimeout(300);
+  await expect(status(app)).toHaveText('1 of 3');
+  await field(app).press('Enter');
+  await expect(status(app)).toHaveText('2 of 3');
 });

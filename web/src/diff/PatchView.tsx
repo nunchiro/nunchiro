@@ -11,6 +11,7 @@ import { Icon } from '../icons/Icon';
 import { mergeFullFileWithPatch } from './fullFile';
 import { collapseUnchanged, hideWhitespace, parsePatch, splitRows, type DiffLine } from './patch';
 import { ErrorDetails, plainError } from '../errors';
+import { imeKey } from '../keys';
 
 // Carriage returns stay visible, so a CRLF line ending reads as a change.
 const show = (t: string) => t.replace(/\r/g, '␍');
@@ -204,7 +205,7 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
  *  MIT): focused on open; Enter or Cmd/Ctrl+Enter adds a non-empty note, Esc cancels. */
 function NoteField({ label, hint, onAdd, onCancel }: { label: string; hint: string; onAdd: (body: string) => void; onCancel: () => void }) {
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return; // a Korean or Japanese syllable still being composed
+    if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation()); // a Korean or Japanese syllable still being composed
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();

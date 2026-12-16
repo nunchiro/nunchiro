@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { ISearchOptions, SearchAddon } from '@xterm/addon-search';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
+import { imeKey } from '../keys';
 
 export const FIND_EVENT = 'nunchiro:terminal.find';
 /** Opens (or refocuses) the find bar of session `id`'s terminal. */
@@ -71,7 +72,7 @@ export function FindBar({ term, search, nonce, onClose }: { term: Terminal; sear
           else find('');
         }}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
           if (e.key === 'Enter') (e.preventDefault(), find(query, e.shiftKey));
           else if (e.key === 'Escape') (e.preventDefault(), close());
         }}

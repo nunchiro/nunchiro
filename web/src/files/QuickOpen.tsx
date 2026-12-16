@@ -8,6 +8,7 @@ import type { Key } from '../i18n';
 import { pageFocus } from '../pane/browser/view/bridge';
 import { searchFileNames } from './api';
 import { baseName, openFileAt } from './open';
+import { trapTab } from '../useTrap';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 type Ask = { root: string; machine?: string; q: string };
@@ -92,7 +93,7 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
   const searchKey = bindings['search.open']?.[0];
   const empty = !root ? t('quickOpen.noFolder') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
   return (
-    <div ref={box} className="palette glass" role="dialog" aria-modal="true" aria-label={t('settings.kbd.cmd.files.quickOpen')}>
+    <div ref={box} className="palette glass" role="dialog" aria-modal="true" aria-label={t('settings.kbd.cmd.files.quickOpen')} onKeyDown={(e) => trapTab(e.currentTarget, e)}>
       <input {...PLAIN}
         ref={input}
         role="combobox"

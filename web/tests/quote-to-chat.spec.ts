@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ChatCore, expect, openChat, test } from './fixtures/chat/harness';
-import { REPO } from './fixtures';
+import { imeKeydown, REPO } from './fixtures';
 import { addRef, refsOf, withRefs } from '../src/chat/contextRefs';
 import { quoteTarget } from '../src/chat/quoteTarget';
 import type { Session } from '../src/types';
@@ -517,4 +517,21 @@ test('markdown_source_and_draft: the Source view quotes, and the draft is still 
   await expect(page.locator('.cbox .cchip[data-ref="file:notes.md:3"]')).toBeVisible();
   await expect(composer(page)).toHaveValue('half a sentence');
   await expect(composer(page)).toBeFocused();
+});
+
+test('ime_diff_note: the Enter and Escape that commit a syllable leave the note field as it is', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  await openChat(page, s.id);
+  const diff = await openDiff(page);
+  await diffLine(diff, 2).hover();
+  await diff.locator('tr.add').first().locator('.dplus').click();
+  const note = diff.locator('.dnotebox input');
+  await note.fill('이 줄 확인');
+  await imeKeydown(note, 'Enter');
+  await imeKeydown(note, 'Escape');
+  await expect(note).toHaveValue('이 줄 확인');
+  await expect(composer(page)).not.toHaveValue(/이 줄 확인/);
+  await note.press('Enter');
+  await expect(note).toHaveCount(0);
+  await expect(composer(page)).toHaveValue(/이 줄 확인/);
 });

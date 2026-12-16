@@ -18,7 +18,7 @@ const choices = (t: T): { id: Choice; icon: string; title: string; note: string 
   { id: 'claude', icon: 'agents', title: 'Claude', note: t('rest.st.noteAgent') },
   { id: 'codex', icon: 'agents', title: 'Codex', note: t('rest.st.noteAgent') },
   { id: 'shell', icon: 'terminal', title: t('rest.st.terminal'), note: t('rest.st.noteShell') },
-  { id: PTY, icon: 'terminal', title: 'Agent terminal (PTY)', note: 'this session’s own terminal' },
+  { id: PTY, icon: 'terminal', title: t('rest.st.agentTerminal'), note: 'this session’s own terminal' },
   ...ENTRIES.filter((e) => e.kind !== 'terminal').map((e) => ({ id: e.kind, icon: e.kind, ...widgetText(t, e) })),
 ];
 

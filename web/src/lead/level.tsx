@@ -17,6 +17,7 @@ import { CLAUDE_MODELS, CODEX_MODELS, efforts, modelsRead, readCodexModels, repo
 import { cleanCustomModels, CUSTOM_MODELS, type CustomModels } from '../settings/agents/newDefaults';
 import type { AgentKind, Session } from '../types';
 import { setTeam, useTeam, type Team, type Teammate } from './lead';
+import { imeKey } from '../keys';
 
 export type Level = 'light' | 'standard' | 'deep';
 export const LEVELS: Level[] = ['light', 'standard', 'deep'];
@@ -359,7 +360,7 @@ function LevelMenu({ t, core, team, table, mate, session, level, text, short }: 
           ) : (
             <>
               <p className="lvl-ask">{t('level.noteAsk')}</p>
-              <input {...PLAIN} className="sinp" autoFocus aria-label={t('level.noteText')} value={offer} maxLength={300} onChange={(e) => setOffer(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void keep()} />
+              <input {...PLAIN} className="sinp" autoFocus aria-label={t('level.noteText')} value={offer} maxLength={300} onChange={(e) => setOffer(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !imeKey(e) && void keep()} />
               <div className="lvl-acts">
                 <button type="button" className="btn p" disabled={!offer.trim()} onClick={() => void keep()}>
                   {t('level.noteKeep')}

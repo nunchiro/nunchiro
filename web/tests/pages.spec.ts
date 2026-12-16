@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { expect, openWindow, test, type Core, imeKeydown } from './fixtures';
 import { mates, owner, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -158,4 +158,16 @@ test('pages open from the bot detail and show each of the six templates', async 
   view = await openFromBot(app, 'fleet');
   await expect(view.locator('[data-page-fleet]')).toBeAttached();
   await expect(app.locator('[data-page-tab]')).toHaveCount(1);
+});
+
+test('ime_page_ask: the Enter that commits a syllable sends nothing; the next Enter sends', async ({ app, core }) => {
+  seedPage(core, 'morning', 'brief', 'Morning', { summary: 'Quiet night.', items: [{ key: 'a', title: 'Deploy went out' }] });
+  const asks = await scene(app, core);
+  const bar = (await openFromBot(app, 'morning')).locator('[data-page-ask] textarea');
+  await bar.fill('무엇이 바뀌었나');
+  await imeKeydown(bar, 'Enter');
+  await app.waitForTimeout(400);
+  expect(asks).toHaveLength(0);
+  await bar.press('Enter');
+  await expect.poll(() => asks.length).toBe(1);
 });

@@ -1,5 +1,5 @@
 // Declarative bot template gallery: lists shipped pure-data templates by category and opens InstallSheet.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
@@ -9,6 +9,7 @@ import { InstallSheet } from './InstallSheet';
 import { bundledAvatarFor } from './s01Avatars';
 import './bots.css';
 import './templates.css';
+import { useTrap } from '../useTrap';
 
 type Filter = 'all' | TemplateGroup;
 const FILTERS: readonly Filter[] = ['all', 'meta', 'coding', 'daily', 'research'];
@@ -28,12 +29,7 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
   const [error, setError] = useState<unknown>('');
   const [filter, setFilter] = useState<Filter>('all');
   const [picked, setPicked] = useState<TemplateInfo | null>(null);
-  const back = useRef<Element | null>(document.activeElement);
-
-  useEffect(() => {
-    const prev = back.current;
-    return () => (prev as HTMLElement | null)?.focus?.();
-  }, []);
+  const trap = useTrap();
 
   useEffect(() => {
     let cancelled = false;
@@ -73,12 +69,14 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
       }}
     >
       <div
+        ref={trap.ref}
+        tabIndex={-1}
         className="newbot tpl-modal"
         data-templates-gallery
         role="dialog"
         aria-modal="true"
         aria-label={t('templates.title')}
-        onKeyDown={onKeyDown}
+        onKeyDown={(e) => (onKeyDown(e), trap.onKeyDown(e))}
       >
         {picked ? (
           <InstallSheet

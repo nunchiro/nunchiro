@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import { type Core, expect, openWindow, test } from './fixtures';
+import { type Core, expect, openWindow, test, imeKeydown } from './fixtures';
 import { asSeat, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
 import { closeModal, openLevels, openSettings } from './settings-modal';
 import { openWidget } from './schedules-seed';
@@ -327,4 +327,28 @@ test('assistants_row_one_line: a long teammate name is cut on one line beside th
   await expect(app.locator('#app-tip')).toHaveText(long);
   await row('mate-short').locator('.lead-go > b').hover();
   await expect(app.locator('#app-tip')).toBeHidden();
+});
+
+test('ime_level_note: the Enter that commits a syllable does not keep the note', async ({ app, core }) => {
+  tokenClaude(core);
+  core.shell(core.project('alpha'), 'a1');
+  mates(core, [
+    { id: 'mate-chief', name: 'Chief', lead: true },
+    { id: 'mate-inbox', name: 'Inbox' },
+  ]);
+  await openWindow(app, {}, core);
+  const token = await tokenOf(core, await openSeat(app, core, 'Chief'));
+  const inbox = asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light');
+  await app.getByRole('button', { name: /resting/ }).click();
+  await app.locator(`.row.wt2[data-hint-session="${inbox.session.id}"]`).click();
+  await app.locator('.shead button.lvl-chip').click();
+  await app.getByRole('menuitemradio', { name: /Opus/ }).click();
+  const offer = app.getByRole('group', { name: /Keep this as a note/ });
+  const note = offer.getByRole('textbox');
+  await note.fill('받은 편지함은 Opus');
+  await imeKeydown(note, 'Enter');
+  await app.waitForTimeout(400);
+  expect(notes(core)).toHaveLength(0);
+  await note.press('Enter');
+  await expect.poll(() => notes(core).map((n) => n.text)).toEqual(['받은 편지함은 Opus']);
 });

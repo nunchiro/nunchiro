@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { type Core, expect, nunchiro, openWindow, REPO, test } from './fixtures';
+import { type Core, expect, nunchiro, openWindow, REPO, test, imeKeydown, tabStaysIn } from './fixtures';
 import { mates, openSeat, repo, sessions, tokenClaude, tokenOf } from './leader-990';
 import { openSettings } from './settings-modal';
 import { patchSnapshots } from './tree-mock-states';
@@ -272,4 +272,29 @@ test('bots_new_shots @shots: the one-step dialog, the first chat cards, the offe
     await hand.screenshot({ path: shot('hand-dialog', scheme) });
     await hand.getByRole('button', { name: 'Cancel' }).click();
   }
+});
+
+test('ime_new_bot: a composing Enter keeps the name field and a composing Escape keeps the dialog', async ({ app, core }) => {
+  await office(app, core);
+  const dlg = await newBot(app);
+  const name = dlg.locator('.nb-name');
+  await name.fill('새 봇');
+  await imeKeydown(name, 'Enter');
+  await imeKeydown(name, 'Escape');
+  await expect(name).toBeFocused();
+  await name.press('Enter');
+  await expect(dlg.locator('textarea.nb-job')).toBeFocused();
+});
+
+test('modal_focus_hand_bot: Tab stays in the hand-over dialog', async ({ app, core }) => {
+  const { project } = await office(app, core);
+  const wt = (core.cli('worktree', 'create', '--project', project, '--branch', 'tab-strip', '--no-focus').worktrees as { path: string; branch: string }[]).find((w) => w.branch === 'tab-strip')!;
+  await app.reload();
+  await app.locator(`.tree [data-wt="${wt.path}"] [data-menu="worktree"]`).first().click({ button: 'right' });
+  await app.getByRole('menuitem', { name: 'Hand to a bot…' }).click();
+  const dlg = app.getByRole('dialog', { name: 'Hand tab-strip to a bot' });
+  await expect(dlg.locator('[data-hand-to]')).toHaveCount(2);
+  await tabStaysIn(app, dlg);
+  await app.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
 });

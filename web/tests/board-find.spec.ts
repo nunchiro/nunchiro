@@ -294,3 +294,17 @@ test('board_new_strings_8_languages: the six keys of this lane exist in all eigh
   expect(Object.keys(langs)).toHaveLength(8);
   for (const [lang, table] of Object.entries(langs)) for (const k of KEYS) expect(table[k]?.trim(), `${lang} ${k}`).toBeTruthy();
 });
+
+test('board_search_muted_tokens: the clear button of the board search is muted, not the full text colour', async ({ app, core }) => {
+  seed(core, FOUR);
+  const board = await openBoard(app, core);
+  await board.locator('.bsearch input').fill('re');
+  const [clear, text] = await board.locator('.bsclear').evaluate((el) => {
+    const probe = el.parentElement!.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--text)';
+    const out = [getComputedStyle(el).color, getComputedStyle(probe).color];
+    probe.remove();
+    return out;
+  });
+  expect(clear).not.toBe(text);
+});

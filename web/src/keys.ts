@@ -378,6 +378,11 @@ export const isModifier = (code: string) => /^(Control|Alt|Shift|Meta|OS)(Left|R
  */
 export const composing = (e: KeyboardEvent) => e.isComposing;
 
+/** For Enter and Escape in a text field only, never for a binding (see `composing`): WebKit sends the Enter that commits
+ *  a syllable with `isComposing` false and keyCode 229. */
+export const imeKey = (e: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }) =>
+  Boolean((e.nativeEvent ?? e).isComposing || e.keyCode === 229 || e.nativeEvent?.keyCode === 229);
+
 /** Ticket 516: the pairs that may share a key because they never fire together: the Settings search (only while Settings
  *  is open) and the terminal's find (shut behind it). Any other key a Settings-only command takes is a clash as usual. */
 const SHARED: [string, string][] = [['settings.search', 'terminal.find']];

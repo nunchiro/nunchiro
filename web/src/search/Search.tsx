@@ -15,6 +15,7 @@ import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import './search.css';
 import { lineError, rawError } from '../errors';
 import { defineSetting, useFeatureSetting } from '../settings/useFeatureSetting';
+import { imeKey } from '../keys';
 
 /** The scope used last: Search opens on it. */
 const SCOPE = defineSetting<'files' | 'sessions'>('search.scope', 'files', (v) => (v === 'files' || v === 'sessions' ? v : undefined));
@@ -172,8 +173,8 @@ export function Search({
     list.current?.querySelector<HTMLElement>(`[data-index="${n}"]`)?.focus();
   };
   const onFieldKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    // Enter that commits a Hangul syllable is the IME's.
-    if (e.nativeEvent.isComposing || composing.current) return;
+    // Enter that commits a Hangul syllable is the IME's. Enter only: a Korean input source may report 229 for the arrows too.
+    if (e.nativeEvent.isComposing || composing.current || (e.key === 'Enter' && imeKey(e))) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       run(e.currentTarget.value);

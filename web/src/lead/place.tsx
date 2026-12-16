@@ -20,6 +20,7 @@ import type { Session } from '../types';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
 import { PLAIN } from '../plainText';
+import { imeKey } from '../keys';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits', 'auto'] as const;
@@ -471,7 +472,11 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={add}
-          onKeyDown={(e) => (e.key === 'Enter' ? add() : e.key === 'Escape' && (e.stopPropagation(), setText(''), setAdding(false)))}
+          onKeyDown={(e) => {
+            if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
+            if (e.key === 'Enter') add();
+            else if (e.key === 'Escape') (e.stopPropagation(), setText(''), setAdding(false));
+          }}
         />
       ) : (
         <button type="button" className="btn sm" disabled={disabled} onClick={() => setAdding(true)}>
@@ -497,7 +502,11 @@ function JudgeField({ t, start, done }: { t: T; start: string; done: (text: stri
       onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))}
       // Leaving the field as it opened (Custom… picked, nothing typed) changes nothing, as Esc: it is no new judge.
       onBlur={() => done(text.trim() === start.trim() ? null : text)}
-      onKeyDown={(e) => (e.key === 'Enter' ? done(text.trim() === start.trim() ? null : text) : e.key === 'Escape' && (e.stopPropagation(), done(null)))}
+      onKeyDown={(e) => {
+        if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
+        if (e.key === 'Enter') done(text.trim() === start.trim() ? null : text);
+        else if (e.key === 'Escape') (e.stopPropagation(), done(null));
+      }}
     />
   );
 }

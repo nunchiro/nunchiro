@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
 import { owner, repo } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -288,4 +288,33 @@ test('lead_structure_shots @shots: F1 before and after the click, F2 the switchb
     await app.screenshot({ path: path.join(shots, `ls1-f2-bottom-${scheme}.png`) });
     await app.keyboard.press('Escape');
   }
+});
+
+test('ime_place_rules: a composing Enter or Escape keeps the path and judge fields open and stores nothing', async ({ app, core }) => {
+  const { project, a } = await scene(app, core);
+  await openSession(app, a.id);
+  await openSettings(app);
+  await goPage(app, 'team');
+  const sec = app.locator('.settings .place-sec');
+  await sec.locator('.place-pick button').first().click();
+
+  await sec.getByRole('button', { name: 'Add path' }).click();
+  const dir = sec.getByRole('textbox', { name: 'Path inside the project' });
+  await dir.fill('문서/검토');
+  await imeKeydown(dir, 'Enter');
+  await imeKeydown(dir, 'Escape');
+  await expect(dir).toHaveValue('문서/검토');
+  expect(place(core, project).review_paths ?? []).toEqual([]);
+  await dir.press('Enter');
+  await expect.poll(() => place(core, project).review_paths).toEqual(['문서/검토']);
+
+  await sec.getByRole('combobox', { name: 'Judge' }).selectOption('type');
+  const judge = sec.getByRole('textbox', { name: 'Judge' });
+  await judge.fill('make 검사');
+  await imeKeydown(judge, 'Enter');
+  await imeKeydown(judge, 'Escape');
+  await expect(judge).toHaveValue('make 검사');
+  expect(place(core, project).judge).not.toBe('make 검사');
+  await judge.press('Enter');
+  await expect.poll(() => place(core, project).judge).toBe('make 검사');
 });

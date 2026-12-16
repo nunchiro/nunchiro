@@ -1,0 +1,3 @@
+{
+  "probes stopped": "internal: background account status probe aborted when core shutdown calls stop_probes(); never returned to a window request"
+}

@@ -26,6 +26,7 @@ const EXCEPTIONS: { selector: string; reason: string; skip?: string[] }[] = [
   { selector: '.wtdlg .wtfld input, .wtdlg textarea', skip: ['size'], reason: 'the New worktree dialog keeps the approved WTDIALOGS mockup field size (12 px, pixel-tested in fidelity-worktree); every other property is compared' },
   { selector: '.palette.glass > input', reason: 'the command palette\'s search line (ticket 1041 lane 6, polish-1121 mockup `.pal`): a borderless 15 px line on the glass, the palette\'s own designed input' },
   { selector: '.newbot .nb-name, .newbot .nb-job', reason: 'the New bot and Hand to a bot dialogs keep the fields of the approved mockup docs/design/bots-1166.html (panel 3 `.bare`, `.area`): a bare 20 px name and a borderless box one tint step up' },
+  { selector: '.usage4 .u5-sel', reason: 'Usage header filter selects (machine, scope, account) use the compact Usage bar style (usage-v4.css .u5-sel)' },
   { selector: '.xterm-helper-textarea', reason: 'the terminal library\'s off-screen keyboard sink: it takes the keys, it is never a field the user sees' },
 ];
 

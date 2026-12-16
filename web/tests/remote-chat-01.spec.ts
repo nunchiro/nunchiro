@@ -21,7 +21,7 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
-      const r = msg.request as { op?: string; id?: string; session?: string; machine?: string; request?: { op?: string; session?: string; root?: string; path?: string } } | undefined;
+      const r = msg.request as { op?: string; id?: string; session?: string; machine?: string; label?: string; request?: { op?: string; session?: string; root?: string; path?: string } } | undefined;
       if (msg.layout_feed) feedSocket = ws;
 
       if (msg.chat === 'remote-1') {

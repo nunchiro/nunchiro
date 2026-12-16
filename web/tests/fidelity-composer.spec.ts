@@ -345,20 +345,43 @@ test('model_chip_names_reported_model: a Default start shows the model the trans
 test('picker_hint_does_not_squeeze_chips: the not-idle hint leaves the chips readable and goes when the turn ends (B8)', async ({ app, core }) => {
   fakeClaude(core);
   const s = core.agent(core.project('p'), 'alpha', 'opus');
+  // Since mid-turn pending switches allow picking while `working`, drive a `stale` snapshot to exercise the not-idle hint.
+  let stale = false;
+  const replays: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      if (typeof m !== 'string') return ws.send(m);
+      const f = JSON.parse(m) as { event?: string; sessions?: { id: string; attention?: Record<string, unknown> }[] };
+      if (f.event !== 'snapshot') return ws.send(m);
+      const send = () => {
+        const copy = JSON.parse(m) as { event?: string; sessions?: { id: string; attention?: Record<string, unknown> }[] };
+        const hit = copy.sessions?.find((x) => x.id === s.id);
+        if (hit?.attention) hit.attention = { ...hit.attention, stale };
+        ws.send(JSON.stringify(copy));
+      };
+      replays.push(send);
+      send();
+    });
+  });
   await openWindow(app);
   await tab(app, s.id).click();
   const model = composer(app).locator('.pk-chip[data-picker="model"]');
   const effort = composer(app).locator('.pk-chip[data-picker="effort"]');
   const before = (await model.boundingBox())!.width;
-  await working(app, core, s.id);
-  await model.click({ force: true }); // aria-disabled while working: the click shows why
+  stale = true;
+  replays.forEach((go) => go());
+  await expect(model).toHaveAttribute('aria-disabled', 'true');
+  await model.click({ force: true }); // aria-disabled while stale: the click shows why
   const hint = composer(app).locator('.pk-msg');
   await expect(hint).toContainText('switch when the agent is idle');
   const [m, h] = [(await model.boundingBox())!, (await hint.boundingBox())!];
   expect(Math.abs(m.width - before)).toBeLessThan(2); // the chip keeps its width
   expect(h.y + h.height).toBeLessThanOrEqual(m.y + 1); // the hint sits above the row, not in it
   expect((await effort.boundingBox())!.width).toBeGreaterThanOrEqual(63);
-  hook(core, s.id, 'Stop');
+  stale = false;
+  replays.forEach((go) => go());
   await expect(hint).toHaveCount(0);
 });
 

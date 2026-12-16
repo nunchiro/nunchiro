@@ -60,6 +60,13 @@ impl OutboxBridge for NoopOutbox {
     fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
         Err("unused in verb test".into())
     }
+    fn ask_hands_step(
+        &self,
+        ask: crate::queue::OwnerAsk,
+        _step: step::NewStep,
+    ) -> Result<String, String> {
+        self.ask_hands_card(ask)
+    }
     fn ask_hands_card(&self, _ask: crate::queue::OwnerAsk) -> Result<String, String> {
         Err("unused in verb test".into())
     }
@@ -342,7 +349,7 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected apps job");
@@ -364,7 +371,7 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected windows job");
@@ -382,7 +389,7 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");

@@ -1,5 +1,6 @@
 //! Pre-check fact extraction, witness PNG ingestion, app filtering, and step-log recording
 //! for Layer 2 `HandVerb` execution.
+use crate::hands::lease::OpEnd;
 use crate::hands::log::{NewStepLog, StepLogStatus};
 use crate::hands::witness::ElementRing;
 use crate::hands::{HandsCaller, lease, live, log, step, witness};
@@ -173,17 +174,18 @@ fn default_button_commit_flags(default_button: &str) -> (bool, bool) {
 }
 
 pub(super) fn control_facts<'a>(
+    kind: HandsVerbKind,
     verb: &'a HandVerb,
     witness: &'a step::LiveElementWitness,
     menu_refs: &'a [&'a str],
 ) -> HandsControlFacts<'a> {
-    let (kind, value_text, option) = match verb {
-        HandVerb::Press { .. } => (HandsVerbKind::Press, None, None),
-        HandVerb::SetValue { text, .. } => (HandsVerbKind::SetValue, Some(text.as_str()), None),
-        HandVerb::Select { option, .. } => (HandsVerbKind::Select, None, Some(option.as_str())),
-        HandVerb::Menu { .. } => (HandsVerbKind::Menu, None, None),
-        HandVerb::Scroll { .. } => (HandsVerbKind::Scroll, None, None),
-        _ => (HandsVerbKind::Press, None, None),
+    let value_text = match verb {
+        HandVerb::SetValue { text, .. } => Some(text.as_str()),
+        _ => None,
+    };
+    let option = match verb {
+        HandVerb::Select { option, .. } => Some(option.as_str()),
+        _ => None,
     };
     let option_attrs = [
         witness.option_title.as_str(),
@@ -416,12 +418,11 @@ pub(super) fn record_verb_outcome(
                     .get("reason")
                     .and_then(Value::as_str)
                     .unwrap_or("handoff");
-                (
-                    StepLogStatus::Handoff,
-                    format!("handoff: {reason}"),
-                    png_id,
-                    ring,
-                )
+                let status = match OpEnd::of_data(data) {
+                    OpEnd::MayHaveRun => StepLogStatus::MayHaveRun,
+                    OpEnd::Ran | OpEnd::NotStarted => StepLogStatus::Handoff,
+                };
+                (status, format!("handoff: {reason}"), png_id, ring)
             } else if data.get("step").and_then(Value::as_bool) == Some(true) {
                 (
                     StepLogStatus::Handoff,

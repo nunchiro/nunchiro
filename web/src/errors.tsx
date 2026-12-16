@@ -300,7 +300,13 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^this card's No takes no words: press its No, then tell the bot in its chat$/, 'step.err.noText'],
   [/^step_stale: /, 'step.err.stale'],
   [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
+  // hands/latch.rs: a Yes, or anything else for the helper, while the owner's stop holds.
+  [/^(?:hands_app_denied: )?hands_stopped: /, 'step.err.handsStopped'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
+  // sessions/hands.rs, server/hands.rs: a Yes of this Mac's window that could not run its action.
+  [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],
+  [/^step_superseded: /, 'step.err.handsSuperseded'],
+  [/^the approved action did not start, so nothing ran: /, 'step.err.handsNotStarted'],
   // Older remote cores return this wording when refusing a Side chat on an unsupported agent kind.
   [/^Side chat requires Claude or Codex$/, 'err.h.notFor'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).
@@ -352,7 +358,6 @@ export const CODE_MAP: Partial<Record<KnownRefusalCode, [Key, Key?]>> = {
   caps_escalation_denied: ['err.c.capsCeiling'],
   step_stale: ['step.err.stale'],
   hands_app_not_allowed: ['step.err.handsAppNotAllowed'],
-  hands_app_denied: ['step.err.handsAppDenied'],
   trust_window_only: ['machinesAccess.err.trustWindowOnly'],
   core_stopping: ['settings.err.core'],
   core_quitting: ['settings.err.core'],

@@ -45,6 +45,7 @@ pub(crate) mod failover; // ORCH-2 §2.6: agent failover (account carry / model 
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 pub(crate) mod hands;
+pub(crate) mod hands_steer;
 mod home;
 mod launch;
 mod mac; // the Mac's line for heavy work
@@ -563,19 +564,17 @@ impl Sessions {
             Request::Approval(ApprovalReq::SetupStatus { .. } | ApprovalReq::SetupGrant { .. }) => {
                 Err("setup requests run off the registry lock".into()) // ticket 259: `worktree_setup::serve`
             }
-            Request::Session(SessionReq::AgentSend { id, text }) => self.send("user", &id, text, vec![], false),
+            Request::Session(SessionReq::AgentSend { id, text }) => hands_steer::owner_types(self, &id, text),
             Request::Session(SessionReq::FolderOffer { .. } | SessionReq::FolderRemove { .. }) => {
                 Err("folder access is given and removed in the Nunchiro window only".into())
             }
-            Request::Session(SessionReq::AgentPrompt { id, text }) => {
-                send::handle_agent_prompt(self, &id, text)
-            }
+            Request::Session(SessionReq::AgentPrompt { id, text }) => hands_steer::owner_prompts(self, &id, text),
             Request::Chat(ChatReq::SteerNow { id, text, seen }) => {
-                let reply = self.steer_now("user", &id, text.clone(), &seen)?;
+                let reply = hands_steer::owner_steers(self, &id, text.clone(), &seen)?;
                 self.told(&id, &text); // ticket 990, as AgentPrompt
                 Ok(reply)
             }
-            Request::Session(SessionReq::AgentKeys { id, keys }) => self.agent_keys("user", &id, keys, true),
+            Request::Session(SessionReq::AgentKeys { id, keys }) => hands_steer::owner_keys(self, &id, keys),
             Request::Session(SessionReq::Events { .. }) => Err("events require socket dispatch".into()), // ticket 573
             Request::Session(SessionReq::AgentGet { id }) => {
                 let meta = self.entry(&id)?.meta.clone();
@@ -687,13 +686,13 @@ impl Sessions {
                 seen,
                 composer,
                 unheard: _,
-            }) => send::handle_send_text(self, id, text, seen, composer),
+            }) => hands_steer::window_text(self, id, text, seen, composer),
             Request::Chat(ChatReq::SendKeys {
                 id,
                 keys,
                 seen,
                 composer,
-            }) => send::handle_send_keys(self, id, keys, seen, composer),
+            }) => hands_steer::window_keys(self, id, keys, seen, composer),
             Request::Session(SessionReq::Resize { id, cols, rows }) => {
                 self.resize_pty(&id, cols, rows)?;
                 // Ticket 991 A11: the next PTY opens at it. aS2-1: kept on disk, so a shell the CLI starts before
@@ -774,7 +773,7 @@ impl Sessions {
                 item,
                 answer,
                 confirmed,
-            }) => self.answer(&item, answer, confirmed),
+            }) => hands_steer::owner_answers(self, &item, answer, confirmed),
             Request::Stop => {
                 self.stop()?;
                 Ok(Reply::Ack)

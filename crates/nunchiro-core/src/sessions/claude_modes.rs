@@ -965,6 +965,8 @@ impl Sessions {
         entry.meta.pid = None;
         entry.meta.state = SessionState::Exited;
         let version_probe = entry.version_probe.take(); // V1A-89: the restart's row gets the version
+        // The new agent is another session: the old one keeps no app.
+        super::hands_steer::release(&mut self.queue, id);
         self.queue.close(id, false)?;
         self.save()?;
         let carried = next_switch::take(self, id);

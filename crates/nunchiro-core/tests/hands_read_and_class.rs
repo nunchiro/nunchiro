@@ -2,7 +2,9 @@
 //! downgrade-safe outer `snapshot_id` enforcement, and protocol v3 broker routing.
 use nunchiro_core::caps::Reach;
 use nunchiro_core::hands::allowlist::AllowlistStore;
-use nunchiro_core::hands::{self, HandsCaller, OutboxBridge, OutboxStageTx, broker, lease, step};
+use nunchiro_core::hands::{
+    self, HandsCaller, OutboxBridge, OutboxStageTx, broker, lease, steer, step,
+};
 use nunchiro_core::queue::OwnerAsk;
 use nunchiro_safety::{
     AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, ScopeRead,
@@ -58,6 +60,13 @@ impl OutboxBridge for CaptureOutbox {
         Err("not used".into())
     }
 
+    fn ask_hands_step(
+        &self,
+        ask: OwnerAsk,
+        _step: nunchiro_core::hands::step::NewStep,
+    ) -> Result<String, String> {
+        self.ask_hands_card(ask)
+    }
     fn ask_hands_card(&self, ask: OwnerAsk) -> Result<String, String> {
         let mut g = self.cards.lock().unwrap();
         g.push(ask);
@@ -162,7 +171,7 @@ fn snapshot_without_lease_is_refused() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected snapshot job");
@@ -552,7 +561,7 @@ fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
         b.next_with_protocol(
             Some("0.3.0".into()),
             vec![],
-            Some(3),
+            Some(4),
             Duration::from_millis(5)
         )
         .is_none()
@@ -570,7 +579,7 @@ fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
         .next_with_protocol(
             Some("0.3.0".into()),
             vec![],
-            Some(3),
+            Some(4),
             Duration::from_secs(2),
         )
         .expect("v3 helper must dequeue min_protocol=3 job");
@@ -638,7 +647,7 @@ fn fix1_apps_verb_is_lease_scoped_for_sessions_and_skips_helper_when_unleased() 
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected apps job for leased session A");
@@ -691,6 +700,12 @@ fn fix1_unconditional_min_protocol_3_blocks_v2_helper_on_snapshot_and_precheck()
             nunchiro_core::queue::now_ms(),
         )
         .unwrap();
+    steer::note_snapshot(
+        &home.0,
+        "sess-v3",
+        "snap-1",
+        &steer::stamp(&home.0, "sess-v3"),
+    );
 
     // Attach a v2 helper ONLY; handle_request for Snapshot and Press MUST refuse with UnsupportedOp!
     let b = broker::for_home(&home.0);
@@ -869,7 +884,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected windows job");
@@ -886,7 +901,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");
@@ -904,7 +919,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected precheck job");
@@ -1350,6 +1365,12 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             nunchiro_core::queue::now_ms(),
         )
         .unwrap();
+    steer::note_snapshot(
+        &home.0,
+        "sess-esr",
+        "snap-1",
+        &steer::stamp(&home.0, "sess-esr"),
+    );
 
     let tok = format!("sk-proj-{}", "e5f6".repeat(8));
     let leak_prefix = format!("sk-proj-{}", "e5f6".repeat(4));
@@ -1362,7 +1383,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected precheck job");
@@ -1397,7 +1418,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected press execute job");
@@ -1417,7 +1438,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected scroll job");

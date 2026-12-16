@@ -4,7 +4,7 @@
 use super::labels::{
     CANCEL_CJK, CANCEL_COMMITMENT_CJK, CANCEL_COMMITMENT_NOUNS, CANCEL_WORDS, LOCAL_COMMIT_CJK,
     LOCAL_COMMIT_WORDS, ascii_words, compact_cjk_spaces, contains_homoglyph_confusable_script,
-    has_ascii_phrase, normalize_for_risk,
+    contains_not_followed_by, has_ascii_phrase, normalize_for_risk,
 };
 use super::{HandsControlFacts, HandsVerbKind, url_query_acts};
 use alloc::{string::String, vec::Vec};
@@ -511,7 +511,15 @@ pub fn is_wallet_button_text(text: &str) -> bool {
         "微信支付",
         "支付宝",
     ];
-    if WALLET_CJK.iter().any(|s| cjk.contains(s)) {
+    // "페이지" is a page ("네이버 페이지"), and "페이" before 지갑, 지불 or 지급 is still the wallet.
+    if WALLET_CJK.iter().any(|tok| {
+        contains_not_followed_by(&cjk, tok, &['지'])
+            || cjk.match_indices(tok).any(|(at, _)| {
+                ["지갑", "지불", "지급"]
+                    .iter()
+                    .any(|pay| cjk[at + tok.len()..].starts_with(pay))
+            })
+    }) {
         return true;
     }
     let words = ascii_words(&norm);

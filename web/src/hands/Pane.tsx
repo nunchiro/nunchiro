@@ -74,6 +74,8 @@ export interface HandsPaneStateReply {
   type: 'hands_pane_state';
   available: boolean;
   kill_switch_ready: boolean;
+  /** The owner stopped Hands, or one chat or app of it, and has not resumed it; absent from an older core. */
+  stopped?: boolean;
   hotkey: string;
   leases: HandsLeaseView[];
   ax_outline?: LatestAxOutline | null;
@@ -211,6 +213,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const [state, setState] = useState<HandsPaneStateReply | null>(null);
   const [tab, setTab] = useState<'log' | 'outline'>('log');
   const [stopping, setStopping] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [pickingBundle, setPickingBundle] = useState<string | null>(null);
   const [pickedBundles, setPickedBundles] = useState<Record<string, boolean>>({});
   const [liveBundle, setLiveBundle] = useState<string | null>(null);
@@ -333,6 +336,19 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     }
   };
 
+  const onResume = async () => {
+    setResuming(true);
+    setError('');
+    try {
+      await sendHands(core, 'hands_resume');
+      await refresh();
+    } catch (e) {
+      setError(rawError(e));
+    } finally {
+      setResuming(false);
+    }
+  };
+
   const onWitnessPick = async (bundleId: string) => {
     setPickingBundle(bundleId);
     setError('');
@@ -430,6 +446,22 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
           </span>
           <kbd className="hp-kbd">{hotkey}</kbd>
         </div>
+        {state?.stopped && (
+          <div className="hp-meta-row" data-hands-stopped>
+            <span className="hp-pill" data-tone="warn">
+              {t('hands.pane.stopped')}
+            </span>
+            <button
+              type="button"
+              className="hp-pick"
+              data-act="hands-resume"
+              disabled={resuming}
+              onClick={() => void onResume()}
+            >
+              {t('hands.pane.resume')}
+            </button>
+          </div>
+        )}
         {error && (
           <p className="hp-err" role="alert">
             {error}

@@ -264,8 +264,19 @@ impl AllowlistStore {
     }
 
     /// Revokes ALL case-insensitive matches for `bundle_id` on disk BEFORE committing in-memory
-    /// state so future AX verbs against it fail closed.
+    /// state so future AX verbs against it fail closed. Then ends what any session had of the app.
     pub fn revoke(&mut self, bundle_id: &str, now_ms: u64) -> Result<bool, String> {
+        self.revoke_and_cut(bundle_id, now_ms)
+            .map(|lost| lost.is_some())
+    }
+
+    /// `revoke` that returns what `lease::cut_bundle` does, for a caller that can close cards; `None` when the app was
+    /// not on the list.
+    pub(super) fn revoke_and_cut(
+        &mut self,
+        bundle_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<super::lease::Lost>, String> {
         let target = bundle_id.trim();
         let mut next = self.entries.clone();
         let mut matched = false;
@@ -277,15 +288,13 @@ impl AllowlistStore {
             }
         }
         if !matched {
-            return Ok(false);
+            return Ok(None);
         }
         Self::write_entries(&self.path, &next)?;
         self.entries = next;
-        if let Some(home) = self.path.parent() {
-            super::lease::for_home(home).revoke_bundle(target);
-            super::step::revoke_bundle(home, target);
-        }
-        Ok(true)
+        let home = self.path.parent();
+        let lost = home.map(|home| super::lease::cut_bundle(home, target));
+        Ok(Some(lost.unwrap_or_default()))
     }
 
     /// Enforces immutable hard denylist FIRST, then resolves an active allowlist record for

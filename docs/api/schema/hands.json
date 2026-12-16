@@ -502,6 +502,10 @@
               "items": true,
               "type": "array"
             },
+            "stopped": {
+              "default": false,
+              "type": "boolean"
+            },
             "type": {
               "const": "hands_pane_state",
               "type": "string"
@@ -1279,6 +1283,78 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_resume",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_takeover",
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session_id",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_hand_back",
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session_id",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "caller_key": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_owner_stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "caller_key"
           ],
           "type": "object"
         },

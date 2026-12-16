@@ -926,7 +926,9 @@ impl Sessions {
         answer: &crate::queue::Answer,
         confirmed: bool,
     ) -> Response {
-        let target = self.queue.decision(item)?.session_id;
+        let asked = self.queue.decision(item)?;
+        let writes = super::hands_steer::writes(&asked, answer);
+        let target = asked.session_id;
         let send = self.begin_send(
             &caller.id,
             &target,
@@ -948,6 +950,9 @@ impl Sessions {
                 "failed"
             },
         )?;
+        if writes {
+            return super::hands_steer::agent_wrote(self, &target, result);
+        }
         result
     }
 
@@ -966,14 +971,17 @@ impl Sessions {
             }
             Request::Session(SessionReq::AgentSend { id, text })
             | Request::Chat(ChatReq::SendText { id, text, .. }) => {
-                return self.send(&caller.id, id, text.clone(), vec![], false);
+                let reply = self.send(&caller.id, id, text.clone(), vec![], false);
+                return super::hands_steer::agent_wrote(self, id, reply);
             }
             Request::Session(SessionReq::AgentPrompt { id, text }) => {
-                return self.agent_prompt(&caller.id, id, text.clone());
+                let reply = self.agent_prompt(&caller.id, id, text.clone());
+                return super::hands_steer::agent_wrote(self, id, reply);
             }
             // v25-sendkeys: a session caller's steer takes the same checks as its own Esc and prompt.
             Request::Chat(ChatReq::SteerNow { id, text, seen }) => {
-                return self.steer_now(&caller.id, id, text.clone(), seen);
+                let reply = self.steer_now(&caller.id, id, text.clone(), seen);
+                return super::hands_steer::agent_wrote(self, id, reply);
             }
             Request::Chat(ChatReq::SendKeys { id, keys, .. })
             | Request::Session(SessionReq::AgentKeys { id, keys }) => {
@@ -982,7 +990,8 @@ impl Sessions {
                 let enabled = self.answers_on(id)
                     && (!self.grants.remote.contains(&caller.id)
                         || self.settings.agent_answers_exact(&caller.project));
-                return self.agent_keys(&caller.id, id, keys.clone(), enabled);
+                let reply = self.agent_keys(&caller.id, id, keys.clone(), enabled);
+                return super::hands_steer::agent_wrote(self, id, reply);
             }
             Request::Approval(ApprovalReq::Answer {
                 item,

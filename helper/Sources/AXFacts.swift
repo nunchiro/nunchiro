@@ -1840,6 +1840,32 @@ extension AXEngine {
             throw HelperError.message("AXEngine self-test failed: bot-b per-caller cap/evicted tracking broken")
         }
 
+        // The snapshot behind an open card outlives 24 newer ones of the same caller and 64 of others, and is an
+        // ordinary one again after the card closed.
+        var pinned = SnapshotLRUCache<Int>(maxPerCaller: 4, maxTotal: 32)
+        pinned.insert(id: "card-snap", callerKey: "bot-a", value: 0)
+        let held = pinned.pin(id: "card-snap", callerKey: "bot-a", cardId: "card-1", now: 0)
+        let foreign = pinned.pin(id: "card-snap", callerKey: "bot-b", cardId: "card-2", now: 0)
+        for i in 1...24 { pinned.insert(id: "a-\(i)", callerKey: "bot-a", value: i) }
+        for i in 1...64 { pinned.insert(id: "c-\(i)", callerKey: "bot-c-\(i)", value: i) }
+        guard held, !foreign,
+              pinned.lookup(id: "card-snap", callerKey: "bot-a") == 0,
+              !pinned.wasEvicted(id: "card-snap", callerKey: "bot-a"),
+              pinned.wasEvicted(id: "a-1", callerKey: "bot-a"),
+              pinned.hasPins(now: 30 * 60)
+        else {
+            throw HelperError.message("AXEngine self-test failed: an open card's snapshot must not be evicted")
+        }
+        let freed = pinned.unpin(cardId: "card-1")
+        guard freed == [0], pinned.wasEvicted(id: "card-snap", callerKey: "bot-a"), !pinned.hasPins(now: 0) else {
+            throw HelperError.message("AXEngine self-test failed: a closed card must let its snapshot go")
+        }
+        pinned.insert(id: "lost", callerKey: "bot-a", value: 7)
+        pinned.pin(id: "lost", callerKey: "bot-a", cardId: "card-3", now: 0)
+        guard !pinned.hasPins(now: 32 * 60) else {
+            throw HelperError.message("AXEngine self-test failed: the pin of a forgotten card must end by itself")
+        }
+
         // 2. JSON AXNode fixture tests.
         guard let fixturesDir = resolveFixturesDirectory(explicitPath: explicitDir) else {
             throw HelperError.message("AXEngine self-test failed: helper/Fixtures directory not found")

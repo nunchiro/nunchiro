@@ -986,3 +986,18 @@ test('hands_pane_live_cursor_flips_near_edges_and_captions_keep_the_full_sha', a
     cursor.evaluate((el) => el.querySelector('.hp-cursor-tag')!.getBoundingClientRect().right - el.closest('.hp-live-canvas')!.getBoundingClientRect().right);
   await expect.poll(spill, { message: 'the label leaves the frame' }).toBeLessThanOrEqual(0.5);
 });
+
+test('hands_pane_shows_the_stop_until_resume_hands_clears_it', async ({ app, core }) => {
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), handsZoneLayout());
+  // The real core holds the stop: nothing is answered by the test.
+  await openWindow(app);
+  const pane = app.locator('[data-hands-pane]');
+  await expect(pane).toBeVisible();
+  await expect(pane.locator('[data-hands-stopped]')).toHaveCount(0);
+  await pane.locator('[data-act="kill-switch"]').click();
+  await expect(pane.locator('[data-hands-stopped]')).toContainText('You stopped Hands');
+  await app.reload();
+  await expect(pane.locator('[data-hands-stopped]')).toBeVisible();
+  await pane.locator('[data-act="hands-resume"]').click();
+  await expect(pane.locator('[data-hands-stopped]')).toHaveCount(0);
+});

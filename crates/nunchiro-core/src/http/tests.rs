@@ -1057,7 +1057,7 @@ fn http_handoff_refused_while_stopping() {
         .join(format!("http-handoff-stopping-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let registry = Mutex::new(Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let frame = serde_json::from_value(serde_json::json!({
         "id": 7,
         "request": {"op": "handoff_send", "from": "a-session", "to": "codex", "text": "go on"},
@@ -1097,7 +1097,7 @@ fn snapshot_answered_while_stalled(
 ) -> (
     bool,
     serde_json::Value,
-    std::sync::Mutex<crate::sessions::Sessions>,
+    std::sync::Arc<std::sync::Mutex<crate::sessions::Sessions>>,
     std::path::PathBuf,
 ) {
     use std::sync::{Mutex, atomic::AtomicBool, mpsc};
@@ -1107,7 +1107,7 @@ fn snapshot_answered_while_stalled(
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
     let (stalled, in_read) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
     let (answered, out) = thread::scope(|s| {
@@ -1199,7 +1199,7 @@ fn session_close_folder_check_holds_no_registry_lock() {
     std::fs::create_dir_all(&project).unwrap();
     let home = home.canonicalize().unwrap();
     let project = project.canonicalize().unwrap();
-    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
     let start = crate::api::StartSession {
         account: None,
         kind: crate::api::AgentKind::Shell,
@@ -1307,7 +1307,8 @@ fn codex_start_sandbox_read_holds_no_registry_lock() {
     );
     assert!(answered, "a snapshot waited on the Codex sandbox read");
     assert_eq!(out["response"]["Ok"]["type"], "started", "{out}");
-    let _ = registry
+    let _ = std::sync::Arc::into_inner(registry)
+        .unwrap()
         .into_inner()
         .unwrap()
         .handle(crate::api::Request::Stop);
@@ -1325,7 +1326,7 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
     let start = crate::api::StartSession {
         account: None,
         kind: crate::api::AgentKind::Shell,
@@ -2154,5 +2155,75 @@ fn unix_list_omits_seal_agent_browser_even_after_owner_ws_connects() {
 
     let _ = ws.close(None);
     stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The window on this Mac is the one door for a Hands Yes: its own socket grants the lease, the side socket of the
+/// chat feed does not.
+#[test]
+fn only_the_window_socket_takes_a_hands_yes() {
+    use crate::sessions::Sessions;
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("hands-window-yes-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let leases = crate::hands::lease::for_home(&home);
+    leases.set_kill_switch_ready(true);
+    let mut sessions = Sessions::open(&home).unwrap();
+    let card = sessions
+        .queue
+        .ask_owner(
+            "sess-ws-yes",
+            crate::hands::step::build_lease_card(
+                "sess-ws-yes",
+                "com.apple.TextEdit",
+                "APPLE",
+                None,
+                None,
+            ),
+        )
+        .unwrap();
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (port, token) =
+        super::spawn(&home, Arc::new(Mutex::new(sessions)), stopping.clone()).unwrap();
+    let yes = serde_json::json!({"op": "answer", "item": card, "answer": {"type": "allow_once"}, "confirmed": true});
+    let mut feed = connect(port, &token);
+    let ask = |ws: &mut tungstenite::WebSocket<_>, id: u64, frame: serde_json::Value| {
+        let _: &tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>> =
+            ws;
+        ws.send(Message::Text(frame.to_string().into())).unwrap();
+        loop {
+            if let Message::Text(text) = ws.read().unwrap()
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+                && v["id"] == id
+            {
+                return v["response"].clone();
+            }
+        }
+    };
+    ask(
+        &mut feed,
+        1,
+        serde_json::json!({"id": 1, "layout_feed": true}),
+    );
+    let refused = ask(&mut feed, 2, serde_json::json!({"id": 2, "request": yes}));
+    assert!(
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("hands_permission_denied: ")),
+        "{refused}"
+    );
+    assert!(leases.list(None, crate::queue::now_ms()).is_empty());
+    let mut ws = connect(port, &token);
+    let granted = ask(&mut ws, 3, serde_json::json!({"id": 3, "request": yes}));
+    assert!(granted.get("Ok").is_some(), "{granted}");
+    assert_eq!(leases.list(None, crate::queue::now_ms()).len(), 1);
+    stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = std::fs::remove_dir_all(&home);
 }

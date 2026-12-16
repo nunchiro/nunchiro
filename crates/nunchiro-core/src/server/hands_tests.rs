@@ -89,7 +89,7 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
     let next = authorize_verified_helper_request(HandsReq::HelperNext {
         helper_version: Some("0.1.0".into()),
         granted_apps: vec![],
-        protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        protocol_version: Some(4),
         kill_switch_ready: None,
         control_only: false,
     })
@@ -394,7 +394,7 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
         let _ = b_helper.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -402,7 +402,7 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected kill_switch_arm job");
@@ -414,9 +414,10 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
     });
     ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
-    let reply = answer_owner_off_lock(
+    let reply = answer_with_origin(
         &sessions,
         &stopping,
+        AnswerOrigin::LocalWindow,
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id,
             answer: crate::queue::Answer::AllowOnce,
@@ -557,7 +558,7 @@ fn witness_pick_owner_window_acl_active_lease_picker_flag_and_png_store() {
         let _ = b_h.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(4),
             std::time::Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -565,7 +566,7 @@ fn witness_pick_owner_window_acl_active_lease_picker_flag_and_png_store() {
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(4),
                 std::time::Duration::from_secs(5),
             )
             .expect("expected witness_pick job");
@@ -672,7 +673,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             HandsReq::HelperNext {
                 helper_version: Some("0.2.0".into()),
                 granted_apps: vec!["accessibility".into()],
-                protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                protocol_version: Some(4),
                 kill_switch_ready: Some(false),
                 control_only: false,
             },
@@ -698,9 +699,10 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             .is_some(),
         "pending Lease card must survive idle unarmed HelperNext"
     );
-    let reply_1 = answer_owner_off_lock(
+    let reply_1 = answer_with_origin(
         &sessions,
         &stopping,
+        AnswerOrigin::LocalWindow,
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_1,
             answer: crate::queue::Answer::AllowOnce,
@@ -724,23 +726,37 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             label: "Send".into(),
             ..Default::default()
         };
+        let verb = nunchiro_wire::HandVerb::Press { index: 1 };
         let card = crate::hands::step::build_step_card(
             "sess-unarmed-rearm",
             "com.apple.TextEdit",
             "APPLE",
             Some("snap-1".into()),
-            &nunchiro_wire::HandVerb::Press { index: 1 },
+            &verb,
             &witness,
             "a".repeat(64),
             None,
         );
-        reg.queue.ask_owner("sess-unarmed-rearm", card).unwrap()
+        let step = crate::hands::step::NewStep {
+            session_id: "sess-unarmed-rearm".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            snapshot_id: "snap-1".into(),
+            verb,
+            state_hash: "a".repeat(64),
+            stamp: crate::hands::steer::stamp(&home, "sess-unarmed-rearm"),
+        };
+        let now = crate::queue::now_ms();
+        crate::hands::step::raise(&mut reg.queue, "sess-unarmed-rearm", card, step, now).unwrap()
     };
 
     // Expire the active lease naturally and trigger disarm_if_idle.
-    let future_ms = crate::queue::now_ms() + crate::hands::lease::LEASE_MS + 5_000;
-    let _ = crate::hands::lease::for_home(&home).list_at(None, Instant::now(), future_ms);
-    crate::hands::lease::refresh_kill_switch_from_broker_at(&home, future_ms);
+    let now_ms = crate::queue::now_ms();
+    let after_lease = Instant::now()
+        .checked_add(Duration::from_millis(crate::hands::lease::LEASE_MS))
+        .unwrap();
+    let _ = crate::hands::lease::for_home(&home).list_at(None, after_lease, now_ms);
+    crate::hands::lease::refresh_kill_switch_from_broker_at(&home, now_ms);
     assert!(!crate::hands::lease::for_home(&home).is_kill_switch_ready());
 
     // Fake helper receives kill_switch_disarm (while still reporting armed=true), disarms itself,
@@ -761,7 +777,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             HandsReq::HelperNext {
                 helper_version: Some("0.2.0".into()),
                 granted_apps: vec!["accessibility".into()],
-                protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                protocol_version: Some(4),
                 kill_switch_ready: Some(true),
                 control_only: false,
             },
@@ -774,6 +790,8 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             }
             other => panic!("expected kill_switch_disarm, got {other:?}"),
         }
+        let pin = b_h2.next_with_options(None, vec![], Some(2), true, Duration::from_millis(50));
+        assert_eq!(pin.unwrap().op, "snapshot_pin");
         disarmed_tx.send(()).unwrap();
         // Helper obeys disarm and now polls with kill_switch_ready=Some(false)!
         let arm_reply = crate::hands::handle_request(
@@ -782,7 +800,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             HandsReq::HelperNext {
                 helper_version: Some("0.2.0".into()),
                 granted_apps: vec!["accessibility".into()],
-                protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                protocol_version: Some(4),
                 kill_switch_ready: Some(false),
                 control_only: false,
             },
@@ -808,9 +826,10 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             .is_some(),
         "open Hands Step card must NOT be retired when helper obeys kill_switch_disarm and polls unarmed"
     );
-    let reply_2 = answer_owner_off_lock(
+    let reply_2 = answer_with_origin(
         &sessions,
         &stopping,
+        AnswerOrigin::LocalWindow,
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: step_card,
             answer: crate::queue::Answer::AllowOnce,
@@ -1094,7 +1113,7 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
         let _ = b_h.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1102,7 +1121,7 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected witness_pick job");
@@ -1164,5 +1183,341 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
         crate::hands::witness::read_png_b64(&home, &sha, crate::queue::now_ms()).is_err(),
         "no witness PNG may remain readable after lease ended during witness_pick"
     );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+fn lease_and_step_cards(sessions: &mut Sessions, seat: &str) -> (String, String) {
+    let lease =
+        crate::hands::step::build_lease_card(seat, "com.apple.TextEdit", "APPLE", None, None);
+    let witness = crate::hands::step::LiveElementWitness {
+        app_name: Some("TextEdit".into()),
+        window_title: "Draft".into(),
+        role: "AXButton".into(),
+        title: "Send".into(),
+        label: "Send".into(),
+        ..Default::default()
+    };
+    let step = crate::hands::step::build_step_card(
+        seat,
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1".into()),
+        &nunchiro_wire::HandVerb::Press { index: 1 },
+        &witness,
+        "a".repeat(64),
+        None,
+    );
+    (
+        sessions.queue.ask_owner(seat, lease).unwrap(),
+        sessions.queue.ask_owner(seat, step).unwrap(),
+    )
+}
+
+/// Only the window on this Mac may approve a Hands card. The owner socket and a verified SSH relay are refused in
+/// both request shapes, before the relay's `WindowAnswer` becomes a plain `Answer`; a No is taken from anywhere.
+#[test]
+fn hands_yes_on_core_sock_or_from_ssh_relay_is_refused_and_deny_is_allowed() {
+    use crate::api::ApprovalReq;
+    use crate::queue::Answer;
+    let home = scratch_home("yes-window-only");
+    let mut s = Sessions::open(&home).unwrap();
+    let (lease, step) = lease_and_step_cards(&mut s, "sess-sock");
+    let plain = |item: &str, answer: Answer| {
+        Request::Approval(ApprovalReq::Answer {
+            item: item.into(),
+            answer,
+            confirmed: true,
+        })
+    };
+    let window = |item: &str, answer: Answer| {
+        Request::Approval(ApprovalReq::WindowAnswer {
+            item: item.into(),
+            answer,
+            confirmed: true,
+        })
+    };
+    for item in [&lease, &step] {
+        for relay in [false, true] {
+            for answer in [Answer::AllowOnce, Answer::Choose { index: 0 }] {
+                for mut req in [plain(item, answer.clone()), window(item, answer.clone())] {
+                    let before = req.clone();
+                    let err =
+                        crate::server::peer::check_window_only(&s, &mut req, relay).unwrap_err();
+                    assert_eq!(
+                        HandsRefusalCode::parse(&err),
+                        Some(HandsRefusalCode::PermissionDenied),
+                        "{before:?} relay={relay}: {err}"
+                    );
+                    assert_eq!(
+                        format!("{req:?}"),
+                        format!("{before:?}"),
+                        "refused before the relay rewrite"
+                    );
+                }
+            }
+        }
+        for deny in [Answer::Deny, Answer::DenyWith { text: "no".into() }] {
+            crate::server::peer::check_window_only(&s, &mut plain(item, deny.clone()), false)
+                .expect("a No is allowed on the socket");
+            crate::server::peer::check_window_only(&s, &mut window(item, deny), true)
+                .expect("a No is allowed from a verified relay");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The second check, at the claim: a Yes that did not come from the window is refused even when nothing in front
+/// of it looked, and the card stays.
+#[test]
+fn hands_yes_without_window_origin_is_refused_at_claim_time() {
+    use crate::api::ApprovalReq;
+    let home = scratch_home("yes-claim-origin");
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    crate::hands::lease::for_home(&home).set_kill_switch_ready(true);
+    let mut s = Sessions::open(&home).unwrap();
+    let (lease, step) = lease_and_step_cards(&mut s, "sess-claim");
+    for item in [&lease, &step] {
+        let err = s
+            .handle(Request::Approval(ApprovalReq::Answer {
+                item: item.clone(),
+                answer: crate::queue::Answer::AllowOnce,
+                confirmed: true,
+            }))
+            .unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::PermissionDenied),
+            "{err}"
+        );
+        assert!(s.queue.owner_decision(item).is_some(), "the card stays");
+    }
+    assert!(
+        crate::hands::lease::for_home(&home)
+            .list(None, crate::queue::now_ms())
+            .is_empty(),
+        "no lease came from a socket Yes"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+fn seat_caller(id: &str) -> HandsCaller {
+    HandsCaller {
+        owner: false,
+        owner_window: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: Some(id.into()),
+        reach: Some(Reach {
+            private: false,
+            web: WebReach::None,
+            hands: true,
+        }),
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    }
+}
+
+fn helper_caller() -> HandsCaller {
+    HandsCaller {
+        owner: true,
+        session_id: None,
+        reach: None,
+        peer_sig_ok: true,
+        ..seat_caller("")
+    }
+}
+
+/// The stop of one app for one chat, the stop of everything, and a stop the core learned only from the helper's
+/// marker: after each one a chat's own request starts no hotkey, also when the core starts again.
+#[test]
+fn kill_switch_then_bot_command_does_not_rearm() {
+    use std::time::Duration;
+    let home = scratch_home("latch-no-rearm");
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let sessions = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let outbox = RegistryOutbox {
+        sessions: &sessions,
+        caller_key: "sess-bot".into(),
+    };
+    let broker = crate::hands::broker::for_home(&home);
+    let leases = crate::hands::lease::for_home(&home);
+    let seat = seat_caller("sess-bot");
+    let attach = || {
+        let _ = broker.next_with_protocol(None, vec![], Some(4), Duration::from_millis(5));
+    };
+    let ask = || {
+        crate::hands::handle_request(
+            &home,
+            &seat,
+            HandsReq::LeaseRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                note: None,
+            },
+            &outbox,
+        )
+    };
+    let refused_verb = || {
+        let reply = crate::hands::handle_request(
+            &home,
+            &seat,
+            HandsReq::Verb {
+                target: Some("com.apple.TextEdit".into()),
+                snapshot_id: Some("s1".into()),
+                verb: nunchiro_wire::HandVerb::Scroll { down: true },
+            },
+            &outbox,
+        );
+        let held = matches!(&reply, Ok(HandsReply::VerbResult { data, .. }) if data["reason"] == json!("owner_stopped"));
+        assert!(held || reply.is_err(), "{reply:?}");
+    };
+    let stays_cold = |why: &str| {
+        attach();
+        match ask() {
+            Ok(HandsReply::LeaseRequested { .. }) => {}
+            other => panic!("{why}: the request is still a card, got {other:?}"),
+        }
+        refused_verb();
+        assert!(
+            !leases.is_kill_switch_ready(),
+            "{why}: nothing armed the helper"
+        );
+        assert!(
+            !broker.wait_for_queued_job_for_test(1, Duration::from_millis(20)),
+            "{why}: no job waits for the helper"
+        );
+    };
+
+    // Stop from the window's pane.
+    attach();
+    leases.set_kill_switch_ready(true);
+    leases
+        .grant("sess-bot", "com.apple.TextEdit", "APPLE", 1_000)
+        .unwrap();
+    handle_owner_window_hands(&sessions, &home, HandsReq::KillSwitch { reason: None }).unwrap();
+    assert!(leases.list(None, 2_000).is_empty());
+    stays_cold("after Stop");
+    assert!(crate::hands::latch::all_stopped(&home));
+
+    // A chat, the owner socket and the helper cannot resume; the window can.
+    let mut owner_socket = helper_caller();
+    owner_socket.peer_sig_ok = false;
+    for caller in [&seat, &owner_socket, &helper_caller()] {
+        let err =
+            crate::hands::handle_request(&home, caller, HandsReq::Resume, &outbox).unwrap_err();
+        assert_eq!(
+            HandsRefusalCode::parse(&err),
+            Some(HandsRefusalCode::PermissionDenied)
+        );
+    }
+    assert!(crate::hands::latch::all_stopped(&home));
+    match handle_owner_window_hands(&sessions, &home, HandsReq::PaneState).unwrap() {
+        HandsReply::PaneState { stopped, .. } => assert!(stopped),
+        other => panic!("{other:?}"),
+    }
+    handle_owner_window_hands(&sessions, &home, HandsReq::Resume).unwrap();
+    match handle_owner_window_hands(&sessions, &home, HandsReq::PaneState).unwrap() {
+        HandsReply::PaneState { stopped, .. } => assert!(!stopped),
+        other => panic!("{other:?}"),
+    }
+
+    // Revoking one lease stops its chat and its app.
+    attach();
+    leases.set_kill_switch_ready(true);
+    let now = crate::queue::now_ms();
+    let lease = leases
+        .grant("sess-bot", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    crate::hands::handle_request(
+        &home,
+        &owner_socket,
+        HandsReq::LeaseRevoke {
+            lease_id: Some(lease.lease_id),
+        },
+        &outbox,
+    )
+    .unwrap();
+    let _ = broker.next_with_options(None, vec![], Some(4), true, Duration::from_millis(5));
+    stays_cold("after one revoke");
+    assert!(!crate::hands::latch::all_stopped(&home));
+    handle_owner_window_hands(&sessions, &home, HandsReq::Resume).unwrap();
+
+    // The helper stopped and exited; the core never heard it and finds the marker.
+    attach();
+    leases.set_kill_switch_ready(true);
+    leases
+        .grant("sess-bot", "com.apple.TextEdit", "APPLE", now)
+        .unwrap();
+    std::fs::write(home.join(crate::hands::latch::MARKER_FILE), b"hotkey\n").unwrap();
+    refused_verb();
+    assert!(
+        leases.list(None, now).is_empty(),
+        "the marker ended the lease"
+    );
+    stays_cold("after a marker");
+    assert!(crate::hands::latch::all_stopped(&home));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// While everything is stopped, the owner's Yes in the window grants that one lease and leaves the Stop set.
+#[test]
+fn a_window_yes_under_a_stop_grants_one_lease_and_leaves_the_stop() {
+    use std::time::Duration;
+    let home = scratch_home("latch-yes");
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    crate::hands::latch::set(&home, &[crate::hands::latch::LatchScope::All]);
+    let sessions = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let (lease, _) = lease_and_step_cards(&mut sessions.lock().unwrap(), "sess-yes");
+    let broker = crate::hands::broker::for_home(&home);
+    let _ = broker.next_with_protocol(None, vec![], Some(4), Duration::from_millis(5));
+    let b = broker.clone();
+    let helper = std::thread::spawn(move || {
+        let job = b
+            .next_with_protocol(None, vec![], Some(4), Duration::from_secs(5))
+            .expect("the Yes arms the hotkey");
+        assert_eq!(job.op, "kill_switch_arm");
+        b.done(job.id, Ok(json!({ "armed": true }))).unwrap();
+    });
+    let yes = |origin| {
+        answer_with_origin(
+            &sessions,
+            &std::sync::atomic::AtomicBool::new(false),
+            origin,
+            Request::Approval(crate::api::ApprovalReq::Answer {
+                item: lease.clone(),
+                answer: crate::queue::Answer::AllowOnce,
+                confirmed: true,
+            }),
+        )
+    };
+    let err = yes(AnswerOrigin::Other).unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::PermissionDenied)
+    );
+    assert!(
+        !broker.wait_for_queued_job_for_test(1, Duration::from_millis(20)),
+        "a refused Yes arms nothing"
+    );
+    yes(AnswerOrigin::LocalWindow).unwrap();
+    helper.join().unwrap();
+    assert_eq!(
+        crate::hands::lease::for_home(&home)
+            .list(Some("sess-yes"), crate::queue::now_ms())
+            .len(),
+        1
+    );
+    assert!(crate::hands::latch::all_stopped(&home));
     let _ = std::fs::remove_dir_all(&home);
 }

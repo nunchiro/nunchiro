@@ -32,6 +32,92 @@ extension AXEngine {
         return (cancelBtns, closeBtns)
     }
 
+    /// The one door of a verb's AX write: the job's last checks, then the cursor over its target, then the write.
+    private func writeOnce(in pid: pid_t, _ write: () -> AXError) throws -> ActGate.WriteResult {
+        try ensureNotKilled()
+        return ActGate.shared.writeOnce(currentJob, owner: { checkOwnerActivityYield(targetPid: pid) }) {
+            if let cursor, let job = currentJob {
+                DispatchQueue.main.async {
+                    guard !self.isKilled, !ActGate.shared.isStopped(job) else { return }
+                    BotCursorOverlay.shared.show(
+                        screenPointQuartz: cursor.point,
+                        windowID: cursor.windowID,
+                        verb: job.verb,
+                        label: cursor.label
+                    )
+                }
+            }
+            return write()
+        }
+    }
+
+    /// Whether the error of a write proves that the app was asked to do nothing: it has no such action or attribute, or
+    /// Accessibility is off. `OpEnd::of_data` in the core reads the same codes.
+    static func nothingRan(_ err: AXError) -> Bool {
+        switch err {
+        case .illegalArgument, .attributeUnsupported, .actionUnsupported, .notImplemented, .apiDisabled: return true
+        default: return false
+        }
+    }
+
+    /// Whether a combo box may get its value set after the press on its option came back with `err`. A press that may
+    /// have picked the option is not followed by a second write.
+    static func maySetAfterPress(role: String, _ err: AXError) -> Bool {
+        role == "AXComboBox" && nothingRan(err)
+    }
+
+    /// The reply to a write that came back with an error. An app can do what it was asked and answer too late, so only
+    /// `nothingRan` says that nothing happened.
+    static func writeFailed(_ err: AXError, _ about: [String: Any] = [:]) -> [String: Any] {
+        var out = about
+        out["handoff"] = true
+        out["ax_error"] = Int(err.rawValue)
+        if nothingRan(err) {
+            out["reason"] = "needs_front"
+        } else {
+            out["reason"] = "may_have_run"
+            out["detail"] = "The app did not answer clearly, so this may have run. Do not repeat it. Take a fresh snapshot and look first."
+        }
+        return out
+    }
+
+    static func runWriteFailedSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("AXAct self-test failed: \(what)") }
+        }
+        // cannot_complete_may_have_run
+        for (err, reason) in [
+            (AXError.cannotComplete, "may_have_run"),
+            (.failure, "may_have_run"),
+            (.invalidUIElement, "may_have_run"),
+            (.actionUnsupported, "needs_front"),
+            (.attributeUnsupported, "needs_front"),
+            (.apiDisabled, "needs_front"),
+        ] {
+            let out = writeFailed(err, ["index": 3])
+            try check(out["reason"] as? String == reason, "\(err.rawValue) must say \(reason)")
+            try check(out["ax_error"] as? Int == Int(err.rawValue) && out["index"] as? Int == 3, "it keeps the code and the place")
+            // combo_box_press_that_may_have_run_is_not_followed_by_a_set
+            try check(maySetAfterPress(role: "AXComboBox", err) == (reason == "needs_front"), "combo box after \(err.rawValue)")
+            try check(!maySetAfterPress(role: "AXPopUpButton", err), "only a combo box takes a value")
+        }
+    }
+
+    /// Finds where the cursor goes. Before the last look at the target and not at its write, so that asking the app
+    /// for a place on the screen puts no time between the two.
+    private func aimCursor(at target: AXUIElement, in window: AXUIElement, pid: pid_t) {
+        guard currentJob?.badge == true,
+              let frame = axFrame(target),
+              let (windowID, _) = resolveWindowID(
+                  pid: pid,
+                  windowElement: window,
+                  windowTitle: axString(window, kAXTitleAttribute) ?? ""
+              )
+        else { return }
+        let label = Self.cleanAndRedactText(axString(target, kAXTitleAttribute) ?? "", maxLen: 40)
+        cursor = (CGPoint(x: frame.midX, y: frame.midY), windowID, label)
+    }
+
     func checkElementPreconditions(
         stored: StoredSnapshot,
         item: IndexedElement,
@@ -177,6 +263,7 @@ extension AXEngine {
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
+        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
 
         // Tight check ordering: verifyLiveProcess FIRST, then preconditions + startStamp right before action.
         _ = try HandsPolicy.verifyLiveProcess(
@@ -209,15 +296,13 @@ extension AXEngine {
                 scopedCtx: scopedCtx
             )
         }
-        try ensureNotKilled()
-        let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+        let err: AXError
+        switch try writeOnce(in: proc.pid, { AXUIElementPerformAction(item.element, kAXPressAction as CFString) }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
-            return [
-                "handoff": true,
-                "reason": "needs_front",
-                "ax_error": Int(err.rawValue),
-                "index": Int(index),
-            ]
+            return Self.writeFailed(err, ["index": Int(index)])
         }
         var out: [String: Any] = [
             "ok": true,
@@ -261,6 +346,7 @@ extension AXEngine {
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
+        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
 
         // Tight check ordering: verifyLiveProcess FIRST, then preconditions + secure input + startStamp right before write.
         _ = try HandsPolicy.verifyLiveProcess(
@@ -296,19 +382,19 @@ extension AXEngine {
                 scopedCtx: scopedCtx
             )
         }
-        try ensureNotKilled()
-        let err = AXUIElementSetAttributeValue(
-            item.element,
-            kAXValueAttribute as CFString,
-            text as CFString
-        )
+        let err: AXError
+        switch try writeOnce(in: proc.pid, {
+            AXUIElementSetAttributeValue(
+                item.element,
+                kAXValueAttribute as CFString,
+                text as CFString
+            )
+        }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
-            return [
-                "handoff": true,
-                "reason": "needs_front",
-                "ax_error": Int(err.rawValue),
-                "index": Int(index),
-            ]
+            return Self.writeFailed(err, ["index": Int(index)])
         }
         var out: [String: Any] = [
             "ok": true,
@@ -356,6 +442,7 @@ extension AXEngine {
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
+        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
 
         // Tight check ordering: verifyLiveProcess FIRST, then resolve matching child option BEFORE
         // preconditions/precheck so non-AXComboBox options are witnessed and secure children fail closed early.
@@ -430,8 +517,11 @@ extension AXEngine {
                   HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
-            try ensureNotKilled()
-            let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
+            let pressErr: AXError
+            switch try writeOnce(in: proc.pid, { AXUIElementPerformAction(child, kAXPressAction as CFString) }) {
+            case .refused(let why): return why
+            case .wrote(let result): pressErr = result
+            }
             if pressErr == .success {
                 var out: [String: Any] = [
                     "ok": true,
@@ -443,14 +533,8 @@ extension AXEngine {
                 attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
                 return out
             }
-            if item.witness.role != "AXComboBox" {
-                return [
-                    "handoff": true,
-                    "reason": "needs_front",
-                    "ax_error": Int(pressErr.rawValue),
-                    "index": Int(index),
-                    "option": option,
-                ]
+            if !Self.maySetAfterPress(role: item.witness.role, pressErr) {
+                return Self.writeFailed(pressErr, ["index": Int(index), "option": option])
             }
         }
         // Only AXComboBox permits a direct value set (guarded by secure-input check); never fall back on arbitrary roles.
@@ -461,12 +545,17 @@ extension AXEngine {
             guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
-            try ensureNotKilled()
-            let setErr = AXUIElementSetAttributeValue(
-                item.element,
-                kAXValueAttribute as CFString,
-                option as CFString
-            )
+            let setErr: AXError
+            switch try writeOnce(in: proc.pid, {
+                AXUIElementSetAttributeValue(
+                    item.element,
+                    kAXValueAttribute as CFString,
+                    option as CFString
+                )
+            }) {
+            case .refused(let why): return why
+            case .wrote(let result): setErr = result
+            }
             if setErr == .success {
                 var out: [String: Any] = [
                     "ok": true,
@@ -478,13 +567,7 @@ extension AXEngine {
                 attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
                 return out
             }
-            return [
-                "handoff": true,
-                "reason": "needs_front",
-                "ax_error": Int(setErr.rawValue),
-                "index": Int(index),
-                "option": option,
-            ]
+            return Self.writeFailed(setErr, ["index": Int(index), "option": option])
         }
         return [
             "handoff": true,
@@ -745,15 +828,13 @@ extension AXEngine {
         ) {
             return stale
         }
-        try ensureNotKilled()
-        let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
+        let err: AXError
+        switch try writeOnce(in: proc.pid, { AXUIElementPerformAction(targetItem, kAXPressAction as CFString) }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
-            return [
-                "handoff": true,
-                "reason": "needs_front",
-                "ax_error": Int(err.rawValue),
-                "path": path,
-            ]
+            return Self.writeFailed(err, ["path": path])
         }
         var out: [String: Any] = ["ok": true, "path": path, "bundle_id": proc.bundleId, "window_title": cleanWindowTitle]
         attachWitnessWindowHint(&out, pid: proc.pid, windowElement: targetWindow, windowTitle: liveWindowTitle)
@@ -818,15 +899,14 @@ extension AXEngine {
               HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale"]
         }
-        try ensureNotKilled()
         let action = (down ? kAXIncrementAction : kAXDecrementAction) as CFString
-        let err = AXUIElementPerformAction(scrollBar, action)
+        let err: AXError
+        switch try writeOnce(in: proc.pid, { AXUIElementPerformAction(scrollBar, action) }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
-            return [
-                "handoff": true,
-                "reason": "needs_front",
-                "ax_error": Int(err.rawValue),
-            ]
+            return Self.writeFailed(err)
         }
         let winTitle = axString(targetWindow, kAXTitleAttribute) ?? ""
         let cleanWinTitle = Self.cleanAndRedactText(winTitle, maxLen: 200)

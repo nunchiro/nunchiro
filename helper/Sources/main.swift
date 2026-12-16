@@ -53,6 +53,12 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        ActGate.shared.watchOwnerLeavingApps()
+        EscapeWatch.shared.onStop = { job in
+            DispatchQueue.main.async { BotCursorOverlay.shared.hide() }
+            Self.reportOwnerStop(job.callerKey, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
+        }
+
         Task.detached {
             await self.pollLoop(
                 homePath: homePath,
@@ -94,6 +100,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         notifyCore: Bool
     ) {
         AXEngine.shared.markKilled()
+        // `notifyCore` is the owner's own stop here (hotkey, menu bar). A stop the core sent is on its disk already,
+        // and a plain SIGTERM (logout, an update) is no Stop.
+        if notifyCore {
+            StopMarker.write(homePath: homePath, reason: reason)
+        }
         let group = DispatchGroup()
 
         if notifyCore {
@@ -134,6 +145,23 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 
         _ = group.wait(timeout: .now() + 1.5)
         Darwin._exit(0)
+    }
+
+    /// Tells the core that the owner pressed Esc. The job is stopped here already, so a core that cannot be reached
+    /// changes nothing for it.
+    private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            for _ in 0..<3 {
+                do {
+                    try verifySecureHomeDirectory(homePath)
+                    let client = CoreClient(socketPath: socketPath, token: try readSecureToken(at: tokenPath))
+                    _ = try client.send(request: ["op": "hands_owner_stop", "caller_key": callerKey], timeoutSeconds: 2)
+                    return
+                } catch {
+                    logError("hands_owner_stop: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     #if NUNCHIRO_HANDS_TEST_OVERRIDE
@@ -351,6 +379,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                    let op = job["op"] as? String
                 {
                     let jobArgs = job["args"] as? [String: Any] ?? [:]
+                    if AXEngine.shared.control(op: op, args: jobArgs) {
+                        continue
+                    }
                     if op == "kill_switch_exit" {
                         Self.performEmergencyKillSwitchExit(
                             homePath: homePath,
@@ -402,8 +433,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             let (killSwitchReady, streamActive) = await MainActor.run {
                 (KillSwitch.shared.isArmed, LiveStream.shared.isActive)
             }
-            // Never idle-exit while the global kill-switch is armed or a live stream is active.
-            if !killSwitchReady && !streamActive && Date().timeIntervalSince(lastActivity) >= idleSeconds {
+            // Never idle-exit while the global kill-switch is armed, a live stream is active, or an open card still
+            // needs its snapshot.
+            if !killSwitchReady && !streamActive && Date().timeIntervalSince(lastActivity) >= idleSeconds
+                && !AXEngine.shared.hasPinnedSnapshot()
+            {
                 return
             }
             let token: String
@@ -444,6 +478,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                         )
                     }
                     let jobArgs = job["args"] as? [String: Any] ?? [:]
+                    if AXEngine.shared.control(op: op, args: jobArgs) {
+                        continue
+                    }
                     let controlWatcher: Task<Void, Never>? = (op != "kill_switch_arm"
                         && op != "kill_switch_disarm"
                         && op != "witness_evict"
@@ -586,17 +623,33 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The core's job ids use 63 bits. One bit lost in JSON, and the reply belongs to no job.
+private func testJobIdRoundTrip() throws {
+    let id: UInt64 = 0x7FFF_FFFF_0000_0001
+    let wire = Data("{\"id\":\(id)}".utf8)
+    let read = try JSONSerialization.jsonObject(with: wire) as? [String: Any]
+    let back = try JSONSerialization.data(withJSONObject: ["id": read?["id"] as? UInt64 ?? 0])
+    guard back == wire else {
+        throw HelperError.message("job id round trip self-test failed: \(String(decoding: back, as: UTF8.self))")
+    }
+}
+
 if CommandLine.arguments.contains("--self-test") {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let fixturesDir: String?
-    if let idx = CommandLine.arguments.firstIndex(of: "--fixtures"), idx + 1 < CommandLine.arguments.count {
+    if let idx = CommandLine.arguments.firstIndex(where: { $0 == "--fixtures" || $0 == "--fixtures-dir" }), idx + 1 < CommandLine.arguments.count {
         fixturesDir = CommandLine.arguments[idx + 1]
     } else {
         fixturesDir = nil
     }
     do {
         try MainActor.assumeIsolated {
+            try StopMarker.runSelfTest()
+            try ActGate.runSelfTest()
+            try AXEngine.runWriteFailedSelfTest()
+            try EscapeWatch.runSelfTest()
+            try testJobIdRoundTrip()
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

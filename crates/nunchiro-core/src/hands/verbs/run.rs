@@ -3,28 +3,80 @@ use super::facts::{
     control_facts, ingest_witness_png, is_valid_witness_hash, parse_precheck_witness,
     redact_json_reply, redact_snapshot_reply, update_live_cursor,
 };
-use super::{is_mutating_verb, mint_target_permit};
-use crate::hands::{HandsCaller, OutboxBridge, broker, lease, live, log, stage, step, witness};
-use nunchiro_safety::{HandsAppPermit, StepDecision, classify_hands_action, decide_hands_step};
+use super::{mint_target_permit, verb_act};
+use crate::hands::lease::{OpEnd, OpHold};
+use crate::hands::{HandsCaller, OutboxBridge, broker, latch, lease, stage, steer, step, witness};
+use nunchiro_safety::{
+    HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
+};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-/// Protocol version required unconditionally for all Layer 2 AX verbs (`Snapshot`, `Windows`,
-/// `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). Floor `HANDS_PROTOCOL_VERSION = 2`
-/// remains for KillSwitch and Layer 1 bridges only.
-pub const HANDS_FACTS_V3_PROTOCOL: u32 = 3;
+/// Protocol version required unconditionally for arming the kill-switch and for all Layer 2 AX verbs (`Snapshot`,
+/// `Windows`, `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). An older helper does not know
+/// `hands_cancel`, the owner's Esc and the epoch check before a write, so a stop would not stop its act. Floor
+/// `HANDS_PROTOCOL_VERSION = 2` remains for KillSwitch, pixel witnesses and Layer 1 bridges only.
+pub const HANDS_ACT_PROTOCOL: u32 = 4;
 
-#[derive(Default)]
+/// The time one request has in the core, launches and checks included: the CLI gives up after 70 s, and an answer the
+/// core still has must reach it first.
+const CALL_BUDGET: Duration = Duration::from_secs(60);
+/// An act that starts with less time than this could lose its answer, so it does not start.
+const ACT_MIN: Duration = Duration::from_secs(5);
+
+/// One deadline for every wait of a request.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Deadline(Instant);
+
+impl Deadline {
+    pub(super) fn start() -> Self {
+        Self(Instant::now())
+    }
+
+    /// What is left for the next helper wait.
+    pub(super) fn left(self) -> Duration {
+        CALL_BUDGET
+            .saturating_sub(self.0.elapsed())
+            .min(broker::BRIDGE_WAIT)
+    }
+}
+
 struct HelperVerbOpts<'a> {
     snapshot_id: Option<&'a str>,
     precheck: bool,
-    expected_witness_hash: Option<&'a str>,
+    /// Set on the one job that acts: it shows the badge, names its epoch and carries the hash of what was decided on.
+    run: Option<RunOpts<'a>>,
+    steering_epoch: u64,
     min_protocol: u32,
     allow_picker: Option<bool>,
     read_text: Option<bool>,
+    deadline: Deadline,
 }
 
+struct RunOpts<'a> {
+    expected_witness_hash: Option<&'a str>,
+    /// The owner said Yes to exactly this: that they left the app for the card a moment ago is no reason to wait.
+    approved: bool,
+}
+
+impl HelperVerbOpts<'_> {
+    fn new(deadline: Deadline) -> Self {
+        Self {
+            snapshot_id: None,
+            precheck: false,
+            run: None,
+            steering_epoch: 0,
+            min_protocol: HANDS_ACT_PROTOCOL,
+            allow_picker: None,
+            read_text: None,
+            deadline,
+        }
+    }
+}
+
+/// Runs one verb job. `false`: the helper never saw it, so nothing ran.
 fn run_helper_verb(
     home: &Path,
     caller: &HandsCaller,
@@ -32,8 +84,11 @@ fn run_helper_verb(
     allow_browser: bool,
     verb: &HandVerb,
     opts: HelperVerbOpts<'_>,
-) -> Result<Value, String> {
-    let verb_json = serde_json::to_value(verb).map_err(|e| e.to_string())?;
+) -> (bool, Result<Value, String>) {
+    let verb_json = match serde_json::to_value(verb) {
+        Ok(v) => v,
+        Err(e) => return (false, Err(e.to_string())),
+    };
     let mut payload = json!({
         "expected_bundle_id": permit.bundle_id(),
         "expected_team_id": permit.team_id(),
@@ -41,13 +96,18 @@ fn run_helper_verb(
         "allow_browser": allow_browser,
         "caller_key": caller.caller_key(),
         "snapshot_id": opts.snapshot_id,
+        "steering_epoch": opts.steering_epoch,
         "verb": verb_json,
     });
     if opts.precheck {
         payload["precheck"] = json!(true);
     }
-    if let Some(wh) = opts.expected_witness_hash {
-        payload["expected_witness_hash"] = json!(wh);
+    if let Some(run) = &opts.run {
+        payload["badge"] = json!("run");
+        payload["approved"] = json!(run.approved);
+        if let Some(wh) = run.expected_witness_hash {
+            payload["expected_witness_hash"] = json!(wh);
+        }
     }
     if let Some(ap) = opts.allow_picker {
         payload["allow_picker"] = json!(ap);
@@ -55,14 +115,56 @@ fn run_helper_verb(
     if let Some(rt) = opts.read_text {
         payload["read_text"] = json!(rt);
     }
+    if let Err(e) = may_launch(home, caller, permit.bundle_id(), opts.steering_epoch) {
+        return (false, Err(e));
+    }
     drop(permit);
     stage::ensure_helper_running(home);
-    broker::for_home(home).run_with_min_protocol(
-        "hands_verb",
-        payload,
-        opts.min_protocol,
-        broker::BRIDGE_WAIT,
-    )
+    broker::for_home(home).run_verb(payload, opts.min_protocol, opts.deadline.left())
+}
+
+/// Whether a verb may still start the helper: not after the session moved on from `epoch` (0: a read, which belongs to
+/// none), and not after the owner stopped everything. Under such a stop only the app of a lease the owner gave since
+/// then works.
+fn may_launch(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+    epoch: u64,
+) -> Result<(), String> {
+    let Some(sid) = caller.session_id.as_deref() else {
+        return latch::refuse_all_stopped(home);
+    };
+    if epoch != 0 && epoch != steer::stamp(home, sid).epoch {
+        return Err(step::superseded());
+    }
+    let has_app = || {
+        lease::for_home(home)
+            .holders(bundle_id, crate::queue::now_ms())
+            .iter()
+            .any(|holder| holder == sid)
+    };
+    if latch::marker_waits(home) || (latch::all_stopped(home) && !has_app()) {
+        return Err(latch::stopped());
+    }
+    Ok(())
+}
+
+/// A verb that does not run now, in the shape of the helper's own hand-offs.
+fn held_reply(verb: &HandVerb, held: steer::Held) -> HandsReply {
+    HandsReply::VerbResult {
+        verb: verb.verb_name().to_string(),
+        data: json!({ "handoff": true, "reason": held.reason, "detail": held.detail }),
+    }
+}
+
+/// How an act ended: `started` is whether the helper ever took it.
+fn op_end(started: bool, reply: &Result<Value, String>) -> OpEnd {
+    if started {
+        OpEnd::of_reply(reply)
+    } else {
+        OpEnd::NotStarted
+    }
 }
 
 pub(super) fn dispatch_targeted_verb(
@@ -71,10 +173,21 @@ pub(super) fn dispatch_targeted_verb(
     bundle_id: &str,
     snapshot_id: Option<String>,
     verb: &HandVerb,
+    deadline: Deadline,
 ) -> Result<HandsReply, String> {
     let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
+    // The epoch from before the helper looks: a message that arrives meanwhile makes this snapshot an old one.
+    let stamp = caller
+        .session_id
+        .as_deref()
+        .map(|sid| (sid, steer::stamp(home, sid)));
+    if stamp.is_some()
+        && let Err(held) = steer::check_read(home, &verified_bundle)
+    {
+        return Ok(held_reply(verb, held));
+    }
     let is_session_read = caller.session_id.is_some()
         && matches!(verb, HandVerb::Snapshot { .. } | HandVerb::Windows { .. });
     if is_session_read && let Some(sid) = caller.session_id.as_deref() {
@@ -101,8 +214,7 @@ pub(super) fn dispatch_targeted_verb(
     } else {
         None
     };
-    let min_protocol = HANDS_FACTS_V3_PROTOCOL;
-    let mut data = run_helper_verb(
+    let (_, data) = run_helper_verb(
         home,
         caller,
         permit,
@@ -110,11 +222,11 @@ pub(super) fn dispatch_targeted_verb(
         verb,
         HelperVerbOpts {
             snapshot_id: snapshot_id.as_deref(),
-            min_protocol,
             read_text,
-            ..Default::default()
+            ..HelperVerbOpts::new(deadline)
         },
-    )?;
+    );
+    let mut data = data?;
     // Strip any raw `png_b64` unconditionally so pixel payloads never leak to agent/caller replies.
     let _ = ingest_witness_png(
         home,
@@ -123,6 +235,18 @@ pub(super) fn dispatch_targeted_verb(
         None,
         crate::queue::now_ms(),
     );
+    if let Some((sid, stamp)) = &stamp {
+        // What the helper read while the owner took the app over is the owner's own work: it goes nowhere.
+        if let Err(held) = steer::check_read(home, &verified_bundle) {
+            return Ok(held_reply(verb, held));
+        }
+        if matches!(verb, HandVerb::Snapshot { .. })
+            && let Some(id) = data.get("snapshot_id").and_then(Value::as_str)
+        {
+            steer::note_snapshot(home, sid, id, stamp);
+            data["steering_epoch"] = json!(stamp.epoch);
+        }
+    }
     if matches!(verb, HandVerb::Snapshot { .. }) {
         redact_snapshot_reply(&mut data);
     } else {
@@ -146,23 +270,19 @@ fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
     }
 }
 
-/// Evicts witness PNGs/outline/helper filter when the exhausted op was the last lease for
-/// `verified_bundle` (or disarms if idle). Returns `true` when `verified_bundle`'s PNGs were evicted.
-fn cleanup_after_lease_exhaustion(home: &Path, verified_bundle: &str) -> bool {
-    let now_ms = crate::queue::now_ms();
-    let evicted = !lease::for_home(home).has_any_lease_for_bundle(verified_bundle, now_ms);
-    if evicted {
-        witness::clear_bundle(home, verified_bundle);
-        let had_live = live::for_home(home).clear_bundle(verified_bundle);
-        log::for_home(home).clear_outline_for_bundle(verified_bundle);
-        let broker = broker::for_home(home);
-        broker.request_witness_evict(verified_bundle);
-        if had_live {
-            broker.request_live_stream_stop(Some(verified_bundle));
-        }
+/// A session takes a picture only under its own live lease, with the kill-switch armed.
+fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<(), String> {
+    lease::refresh_kill_switch_from_broker(home);
+    let leases = lease::for_home(home);
+    if !leases.is_kill_switch_ready()
+        && leases.has_live_lease(sid, bundle, team, crate::queue::now_ms())
+    {
+        stage::ensure_helper_running(home);
+        lease::ensure_kill_switch_armed(home)?;
     }
-    lease::disarm_if_idle(home);
-    evicted
+    leases
+        .check_active(sid, bundle, team, crate::queue::now_ms())
+        .map(drop)
 }
 
 pub(super) fn handle_screenshot(
@@ -170,6 +290,7 @@ pub(super) fn handle_screenshot(
     caller: &HandsCaller,
     target: Option<&str>,
     window: &str,
+    deadline: Deadline,
 ) -> Result<HandsReply, String> {
     let Some(t) = target.filter(|s| !s.trim().is_empty()) else {
         return Ok(screenshot_handoff(
@@ -180,22 +301,14 @@ pub(super) fn handle_screenshot(
     let (permit, allow_browser) = mint_target_permit(home, t)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
+    let verb = HandVerb::Screenshot {
+        window: window.to_string(),
+    };
     if let Some(sid) = caller.session_id.as_deref() {
-        lease::refresh_kill_switch_from_broker(home);
-        let now_ms = crate::queue::now_ms();
-        let leases = lease::for_home(home);
-        if !leases.is_kill_switch_ready()
-            && leases.has_live_lease(sid, &verified_bundle, &verified_team, now_ms)
-        {
-            stage::ensure_helper_running(home);
-            lease::ensure_kill_switch_armed(home)?;
+        if let Err(held) = steer::check_read(home, &verified_bundle) {
+            return Ok(held_reply(&verb, held));
         }
-        leases.check_active(
-            sid,
-            &verified_bundle,
-            &verified_team,
-            crate::queue::now_ms(),
-        )?;
+        picture_allowed(home, sid, &verified_bundle, &verified_team)?;
     }
     if !broker::for_home(home).status().available {
         drop(permit);
@@ -205,24 +318,25 @@ pub(super) fn handle_screenshot(
             "Nunchiro Hands helper is offline; pixel witness unavailable",
         ));
     }
-    let verb = HandVerb::Screenshot {
-        window: window.to_string(),
-    };
-    let mut data = match run_helper_verb(
+    let (_, shot) = run_helper_verb(
         home,
         caller,
         permit,
         allow_browser,
         &verb,
         HelperVerbOpts {
-            snapshot_id: None,
-            precheck: false,
-            expected_witness_hash: None,
             min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
             allow_picker: Some(false),
-            read_text: None,
+            ..HelperVerbOpts::new(deadline)
         },
-    ) {
+    );
+    // A picture of the app from a Takeover is dropped before it is stored or sent.
+    if caller.session_id.is_some()
+        && let Err(held) = steer::check_read(home, &verified_bundle)
+    {
+        return Ok(held_reply(&verb, held));
+    }
+    let mut data = match shot {
         Ok(d) => d,
         Err(e)
             if nunchiro_wire::CoreRefusalCode::parse(&e)
@@ -272,247 +386,263 @@ pub(super) fn handle_screenshot(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn execute_witnessed_verb(
-    home: &Path,
-    caller: &HandsCaller,
-    session_id: &str,
-    verified_bundle: &str,
-    verified_team: &str,
-    snapshot_id: Option<&str>,
-    verb: &HandVerb,
-    witness: &step::LiveElementWitness,
-    approved: bool,
-) -> Result<HandsReply, String> {
-    let expected_hash = witness
-        .helper_witness_hash
-        .as_deref()
-        .filter(|h| is_valid_witness_hash(h))
-        .ok_or_else(|| {
-            HandsRefusalCode::EffectBlocked.format(
-                "helper precheck witness_hash missing or invalid; mutating verb refused fail-closed",
-            )
-        })?;
-    lease::refresh_kill_switch_from_broker(home);
-    let exec_now = crate::queue::now_ms();
-    let leases = lease::for_home(home);
-    let (exec_permit, exec_allow_browser) = mint_target_permit(home, verified_bundle)?;
-    if exec_permit.team_id() != verified_team {
-        return Err(HandsRefusalCode::AppNotAllowed
-            .format("app team_id changed between precheck and execution; refused fail-closed"));
+/// One acting verb on its way to the app: who asked, what, and the moment it was decided in.
+struct Act<'a> {
+    home: &'a Path,
+    caller: &'a HandsCaller,
+    session_id: &'a str,
+    bundle: String,
+    team: String,
+    snapshot_id: &'a str,
+    kind: HandsVerbKind,
+    verb: &'a HandVerb,
+    stamp: steer::Stamp,
+    deadline: Deadline,
+}
+
+/// What the read-only check found.
+enum Checked {
+    /// The helper handed off, or the check failed: nothing ran.
+    Off(Value),
+    Decided(Box<(step::LiveElementWitness, StepDecision)>),
+}
+
+impl Act<'_> {
+    fn reply(&self, data: Value) -> HandsReply {
+        HandsReply::VerbResult {
+            verb: self.verb.verb_name().to_string(),
+            data,
+        }
     }
-    let exhausted = if !approved {
-        leases
-            .consume_op(session_id, verified_bundle, verified_team, exec_now)?
-            .ops_left
-            == 0
-    } else {
-        // Approved single-use Step within STEP_SPEND_MS executes with live permit +
-        // kill-switch ready even if the 10-min non-commit lease or 20-op budget elapsed
-        // while waiting on the owner's Yes.
-        leases.check_kill_switch_ready()?;
-        false
-    };
-    if let Some(ref el_ring) = witness.element_ring {
-        update_live_cursor(
-            home,
-            caller,
-            verified_bundle,
-            el_ring,
-            Some(witness.label.as_str()),
-            verb,
-            exec_now,
+
+    fn opts(&self) -> HelperVerbOpts<'_> {
+        HelperVerbOpts {
+            snapshot_id: Some(self.snapshot_id),
+            steering_epoch: self.stamp.epoch,
+            ..HelperVerbOpts::new(self.deadline)
+        }
+    }
+
+    fn permit(&self) -> Result<(HandsAppPermit, bool), String> {
+        let (permit, allow_browser) = mint_target_permit(self.home, &self.bundle)?;
+        if permit.team_id() != self.team {
+            return Err(HandsRefusalCode::AppNotAllowed.format(
+                "app team_id changed between precheck and execution; refused fail-closed",
+            ));
+        }
+        Ok((permit, allow_browser))
+    }
+
+    /// Read-only helper check BEFORE a verb runs (never execute first), requiring `HANDS_ACT_PROTOCOL` so an older
+    /// helper cannot bypass scoped facts or a stop. `approved`: the state the owner said Yes to.
+    fn check(&self, approved: Option<&str>) -> Result<Checked, String> {
+        let (permit, allow_browser) = self.permit()?;
+        let (_, inspect) = run_helper_verb(
+            self.home,
+            self.caller,
+            permit,
+            allow_browser,
+            self.verb,
+            HelperVerbOpts {
+                precheck: true,
+                ..self.opts()
+            },
         );
-    }
-    let res = run_helper_verb(
-        home,
-        caller,
-        exec_permit,
-        exec_allow_browser,
-        verb,
-        HelperVerbOpts {
-            snapshot_id,
-            precheck: false,
-            expected_witness_hash: Some(expected_hash),
-            min_protocol: HANDS_FACTS_V3_PROTOCOL,
-            allow_picker: None,
-            read_text: None,
-        },
-    );
-    let mut data = match res {
-        Ok(d) => d,
-        Err(e) => {
-            if exhausted {
-                cleanup_after_lease_exhaustion(home, verified_bundle);
-            }
-            return Err(e);
+        let mut inspect = match inspect {
+            // A check only reads, so its lost reply is no lost action.
+            Err(e) if e == broker::MAY_HAVE_RUN => return Err(broker::NOT_STARTED.into()),
+            other => other?,
+        };
+        if inspect.get("handoff").and_then(Value::as_bool) == Some(true) {
+            let now_ms = crate::queue::now_ms();
+            let _ = ingest_witness_png(self.home, &self.bundle, &mut inspect, None, now_ms);
+            redact_json_reply(&mut inspect);
+            return Ok(Checked::Off(inspect));
         }
-    };
-    // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
-    let _ = ingest_witness_png(
-        home,
-        verified_bundle,
-        &mut data,
-        None,
-        crate::queue::now_ms(),
-    );
-    if exhausted
-        && cleanup_after_lease_exhaustion(home, verified_bundle)
-        && let Some(obj) = data.as_object_mut()
-    {
-        obj.remove("png_sha256");
+        let witness = parse_precheck_witness(self.home, &self.bundle, inspect)?;
+        let menu_refs: Vec<&str> = match self.verb {
+            HandVerb::Menu { path } => path.iter().map(String::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let facts = control_facts(self.kind, self.verb, &witness, &menu_refs);
+        let state_hash = step::witness_state_hash_for_class(
+            &self.bundle,
+            &self.team,
+            self.verb,
+            &witness,
+            Some(classify_hands_action(&facts)),
+        );
+        let decision = decide_hands_step(&facts, &state_hash, approved);
+        Ok(Checked::Decided(Box::new((witness, decision))))
     }
-    redact_json_reply(&mut data);
-    Ok(HandsReply::VerbResult {
-        verb: verb.verb_name().to_string(),
-        data,
-    })
-}
 
-#[allow(clippy::too_many_arguments)]
-fn apply_step_decision(
-    home: &Path,
-    caller: &HandsCaller,
-    session_id: &str,
-    verified_bundle: &str,
-    verified_team: &str,
-    snapshot_id: Option<String>,
-    verb: &HandVerb,
-    witness: &step::LiveElementWitness,
-    decision: StepDecision,
-    approved: bool,
-    outbox: &impl OutboxBridge,
-) -> Result<HandsReply, String> {
-    match decision {
-        StepDecision::Pay => {
-            let fallback = match verb {
-                HandVerb::Menu { path } => path.join(" ▸ "),
-                HandVerb::Select { option, .. } => option.clone(),
-                _ => verb.verb_name().to_string(),
-            };
-            let card = step::build_pay_handoff_card(
-                session_id,
-                verified_bundle,
-                verified_team,
-                witness,
-                &fallback,
-            );
-            let card_id = outbox.ask_hands_card(card)?;
-            let app = witness.app_name.as_deref().unwrap_or(verified_bundle);
-            Ok(HandsReply::VerbResult {
-                verb: verb.verb_name().to_string(),
-                data: json!({
-                    "handoff": true,
-                    "reason": "pay",
-                    "card": card_id,
-                    "waiting": step::told_pay(app),
-                }),
-            })
+    /// Runs the verb under its held op, once, and settles the op. The steering epoch, the lease and the app lock are
+    /// checked here for the last time in the core; the helper checks the epoch again right before its write.
+    fn run(
+        &self,
+        hold: OpHold,
+        witness: Option<&step::LiveElementWitness>,
+        approved: bool,
+    ) -> (OpEnd, Result<Value, String>) {
+        let leases = lease::for_home(self.home);
+        let (started, mut res) = match self.ready(&hold, witness) {
+            Ok((permit, allow_browser)) => {
+                if let Some(w) = witness
+                    && let Some(ring) = &w.element_ring
+                {
+                    update_live_cursor(
+                        self.home,
+                        self.caller,
+                        &self.bundle,
+                        ring,
+                        Some(w.label.as_str()),
+                        self.verb,
+                        crate::queue::now_ms(),
+                    );
+                }
+                run_helper_verb(
+                    self.home,
+                    self.caller,
+                    permit,
+                    allow_browser,
+                    self.verb,
+                    HelperVerbOpts {
+                        run: Some(RunOpts {
+                            expected_witness_hash: witness
+                                .and_then(|w| w.helper_witness_hash.as_deref()),
+                            approved,
+                        }),
+                        ..self.opts()
+                    },
+                )
+            }
+            Err(e) => (false, Err(e)),
+        };
+        let end = op_end(started, &res);
+        let ended = leases.settle_op(hold, end);
+        if let Ok(data) = &mut res {
+            // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
+            let now_ms = crate::queue::now_ms();
+            let _ = ingest_witness_png(self.home, &self.bundle, data, None, now_ms);
         }
-        StepDecision::Step(state) => {
-            let card = step::build_step_card(
-                session_id,
-                verified_bundle,
-                verified_team,
-                snapshot_id,
-                verb,
-                witness,
-                state.clone(),
-                None,
-            );
-            let summary = match &card {
-                crate::queue::OwnerAsk::Step { hands: Some(h), .. } => h.verb_summary.clone(),
-                _ => verb.verb_name().to_string(),
-            };
-            let card_id = outbox.ask_hands_card(card)?;
-            Ok(HandsReply::VerbResult {
-                verb: verb.verb_name().to_string(),
-                data: json!({
-                    "waiting": step::told_step(&summary, verified_bundle, &card_id),
-                    "card": card_id,
-                    "step": true,
-                    "state": state,
-                }),
-            })
+        if ended
+            && lease::end_if_unused(self.home, &self.bundle)
+            && let Ok(Value::Object(obj)) = &mut res
+        {
+            obj.remove("png_sha256");
         }
-        StepDecision::Refuse(detail) => Ok(HandsReply::VerbResult {
-            verb: verb.verb_name().to_string(),
-            data: json!({
-                "handoff": true,
-                "reason": "ref_stale",
-                "detail": detail,
-            }),
-        }),
-        StepDecision::Press(_) => execute_witnessed_verb(
-            home,
-            caller,
-            session_id,
-            verified_bundle,
-            verified_team,
-            snapshot_id.as_deref(),
-            verb,
+        if let Ok(data) = &mut res {
+            redact_json_reply(data);
+        }
+        (end, res)
+    }
+
+    fn ready(
+        &self,
+        hold: &OpHold,
+        witness: Option<&step::LiveElementWitness>,
+    ) -> Result<(HandsAppPermit, bool), String> {
+        if witness.is_some_and(|w| {
+            !w.helper_witness_hash
+                .as_deref()
+                .is_some_and(is_valid_witness_hash)
+        }) {
+            return Err(HandsRefusalCode::EffectBlocked.format(
+                "helper precheck witness_hash missing or invalid; mutating verb refused fail-closed",
+            ));
+        }
+        lease::refresh_kill_switch_from_broker(self.home);
+        let permit = self.permit()?;
+        // The owner can have taken the app over from any session since the check.
+        steer::check_read(self.home, &self.bundle).map_err(|held| {
+            HandsRefusalCode::Handoff.format(&format!("{}: {}", held.reason, held.detail))
+        })?;
+        if !steer::current(self.home, self.session_id, &self.stamp) {
+            return Err(step::superseded());
+        }
+        if self.deadline.left() < ACT_MIN {
+            return Err(broker::NOT_STARTED.into());
+        }
+        lease::for_home(self.home)
+            .start_op(hold, crate::queue::now_ms())
+            .map_err(|e| e.told())?;
+        Ok(permit)
+    }
+
+    fn pay_handoff(
+        &self,
+        witness: &step::LiveElementWitness,
+        outbox: &impl OutboxBridge,
+    ) -> Result<(String, String), String> {
+        let fallback = match self.verb {
+            HandVerb::Menu { path } => path.join(" ▸ "),
+            HandVerb::Select { option, .. } => option.clone(),
+            _ => self.verb.verb_name().to_string(),
+        };
+        let card = step::build_pay_handoff_card(
+            self.session_id,
+            &self.bundle,
+            &self.team,
             witness,
-            approved,
-        ),
+            &fallback,
+        );
+        let card_id = outbox.ask_hands_card(card)?;
+        let app = witness.app_name.as_deref().unwrap_or(&self.bundle);
+        Ok((card_id, step::told_pay(app)))
+    }
+
+    fn reserve(&self) -> Result<OpHold, String> {
+        lease::for_home(self.home).reserve_op(
+            self.session_id,
+            &self.bundle,
+            &self.team,
+            crate::queue::now_ms(),
+        )
+    }
+
+    fn ask_step(
+        &self,
+        witness: &step::LiveElementWitness,
+        state: String,
+        outbox: &impl OutboxBridge,
+    ) -> Result<HandsReply, String> {
+        let card = step::build_step_card(
+            self.session_id,
+            &self.bundle,
+            &self.team,
+            Some(self.snapshot_id.to_string()),
+            self.verb,
+            witness,
+            state.clone(),
+            None,
+        );
+        let summary = match &card {
+            crate::queue::OwnerAsk::Step { hands: Some(h), .. } => h.verb_summary.clone(),
+            _ => self.verb.verb_name().to_string(),
+        };
+        let card_id = outbox.ask_hands_step(
+            card,
+            step::NewStep {
+                session_id: self.session_id.to_string(),
+                bundle_id: self.bundle.clone(),
+                team_id: self.team.clone(),
+                snapshot_id: self.snapshot_id.to_string(),
+                verb: self.verb.clone(),
+                state_hash: state.clone(),
+                stamp: self.stamp.clone(),
+            },
+        )?;
+        Ok(self.reply(json!({
+            "waiting": step::told_step(&summary, &self.bundle, &card_id),
+            "card": card_id,
+            "step": true,
+            "state": state,
+        })))
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn dispatch_scroll_verb(
-    home: &Path,
-    caller: &HandsCaller,
-    session_id: &str,
-    permit: HandsAppPermit,
-    allow_browser: bool,
-    snapshot_id: Option<&str>,
-    verb: &HandVerb,
-    now_ms: u64,
-) -> Result<HandsReply, String> {
-    let verified_bundle = permit.bundle_id().to_string();
-    let verified_team = permit.team_id().to_string();
-    let exhausted = lease::for_home(home)
-        .consume_op(session_id, &verified_bundle, &verified_team, now_ms)?
-        .ops_left
-        == 0;
-    let res = run_helper_verb(
-        home,
-        caller,
-        permit,
-        allow_browser,
-        verb,
-        HelperVerbOpts {
-            snapshot_id,
-            min_protocol: HANDS_FACTS_V3_PROTOCOL,
-            ..Default::default()
-        },
-    );
-    let mut data = match res {
-        Ok(d) => d,
-        Err(e) => {
-            if exhausted {
-                cleanup_after_lease_exhaustion(home, &verified_bundle);
-            }
-            return Err(e);
-        }
-    };
-    let _ = ingest_witness_png(
-        home,
-        &verified_bundle,
-        &mut data,
-        None,
-        crate::queue::now_ms(),
-    );
-    if exhausted
-        && cleanup_after_lease_exhaustion(home, &verified_bundle)
-        && let Some(obj) = data.as_object_mut()
-    {
-        obj.remove("png_sha256");
-    }
-    redact_json_reply(&mut data);
-    Ok(HandsReply::VerbResult {
-        verb: verb.verb_name().to_string(),
-        data,
-    })
+fn ref_stale(detail: &str) -> Value {
+    json!({ "handoff": true, "reason": "ref_stale", "detail": detail })
 }
 
 fn ensure_kill_switch_for_session_action(
@@ -520,127 +650,159 @@ fn ensure_kill_switch_for_session_action(
     session_id: &str,
     verified_bundle: &str,
     verified_team: &str,
-) -> Result<u64, String> {
+) -> Result<(), String> {
     lease::refresh_kill_switch_from_broker(home);
     let now_ms = crate::queue::now_ms();
     let leases = lease::for_home(home);
-    if !leases.is_kill_switch_ready() {
-        let has_live_lease =
-            leases.has_live_lease(session_id, verified_bundle, verified_team, now_ms);
-        let has_step =
-            step::has_live_approval(home, session_id, verified_bundle, verified_team, now_ms);
-        if has_live_lease || has_step {
-            stage::ensure_helper_running(home);
-            lease::ensure_kill_switch_armed(home)?;
-        }
+    if !leases.is_kill_switch_ready()
+        && leases.has_live_lease(session_id, verified_bundle, verified_team, now_ms)
+    {
+        stage::ensure_helper_running(home);
+        lease::ensure_kill_switch_armed(home)?;
     }
-    leases.check_kill_switch_ready()?;
-    Ok(crate::queue::now_ms())
+    leases.check_kill_switch_ready()
 }
 
 fn dispatch_agent_mutating_verb(
-    home: &Path,
-    caller: &HandsCaller,
-    session_id: &str,
-    bundle_id: &str,
-    snapshot_id: Option<String>,
-    verb: &HandVerb,
+    act: Act<'_>,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
-    let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
-    let verified_bundle = permit.bundle_id().to_string();
-    let verified_team = permit.team_id().to_string();
-    let now_ms =
-        ensure_kill_switch_for_session_action(home, session_id, &verified_bundle, &verified_team)?;
-    let leases = lease::for_home(home);
-
-    if matches!(verb, HandVerb::Scroll { .. }) {
-        return dispatch_scroll_verb(
-            home,
-            caller,
-            session_id,
-            permit,
-            allow_browser,
-            snapshot_id.as_deref(),
-            verb,
-            now_ms,
-        );
+    let held = steer::check_act(act.home, act.session_id, &act.bundle, act.snapshot_id).err();
+    // The owner's stop comes before anything that could arm the helper; a missing lease is told before an old snapshot.
+    if let Some(held) = held.filter(|h| *h != steer::STALE) {
+        return Ok(held_reply(act.verb, held));
     }
-
-    // Consume any matching single-use Step approval AND invalidate all other unspent approvals for
-    // (session_id, verified_bundle) on any intervening mutating verb.
-    let approved_state = step::take_approval(
-        home,
-        session_id,
-        &verified_bundle,
-        &verified_team,
-        snapshot_id.as_deref(),
-        verb,
-        now_ms,
-    );
-    if approved_state.is_none() {
-        leases.check_active(session_id, &verified_bundle, &verified_team, now_ms)?;
-    }
-
-    // Phase 1: read-only helper pre-check BEFORE any mutating verb runs (never execute first),
-    // requiring protocol v3 unconditionally so v2 helpers cannot bypass scoped facts or LRU.
-    let mut inspect = run_helper_verb(
-        home,
-        caller,
-        permit,
-        allow_browser,
-        verb,
-        HelperVerbOpts {
-            snapshot_id: snapshot_id.as_deref(),
-            precheck: true,
-            expected_witness_hash: None,
-            min_protocol: HANDS_FACTS_V3_PROTOCOL,
-            allow_picker: None,
-            read_text: None,
-        },
+    ensure_kill_switch_for_session_action(act.home, act.session_id, &act.bundle, &act.team)?;
+    lease::for_home(act.home).check_active(
+        act.session_id,
+        &act.bundle,
+        &act.team,
+        crate::queue::now_ms(),
     )?;
-    if inspect.get("handoff").and_then(Value::as_bool) == Some(true) {
-        let _ = ingest_witness_png(
-            home,
-            &verified_bundle,
-            &mut inspect,
-            None,
-            crate::queue::now_ms(),
-        );
-        redact_json_reply(&mut inspect);
-        return Ok(HandsReply::VerbResult {
-            verb: verb.verb_name().to_string(),
-            data: inspect,
-        });
+    if let Some(held) = held {
+        return Ok(held_reply(act.verb, held));
     }
-    let witness = parse_precheck_witness(home, &verified_bundle, inspect)?;
-    let menu_refs: Vec<&str> = match verb {
-        HandVerb::Menu { path } => path.iter().map(String::as_str).collect(),
-        _ => Vec::new(),
+    if matches!(act.kind, HandsVerbKind::Scroll) {
+        let (_, res) = act.run(act.reserve()?, None, false);
+        return Ok(act.reply(res?));
+    }
+    let (witness, decision) = match act.check(None)? {
+        Checked::Off(data) => return Ok(act.reply(data)),
+        Checked::Decided(decided) => *decided,
     };
-    let facts = control_facts(verb, &witness, &menu_refs);
-    let class = classify_hands_action(&facts);
-    let state_hash = step::witness_state_hash_for_class(
-        &verified_bundle,
-        &verified_team,
-        verb,
-        &witness,
-        Some(class),
-    );
-    let decision = decide_hands_step(&facts, &state_hash, approved_state.as_deref());
-    apply_step_decision(
+    match decision {
+        StepDecision::Pay => {
+            let (card_id, told) = act.pay_handoff(&witness, outbox)?;
+            Ok(act.reply(json!({
+                "handoff": true,
+                "reason": "pay",
+                "card": card_id,
+                "waiting": told,
+            })))
+        }
+        StepDecision::Step(state) => act.ask_step(&witness, state, outbox),
+        StepDecision::Refuse(detail) => Ok(act.reply(ref_stale(&detail))),
+        StepDecision::Press(_) => {
+            let (_, res) = act.run(act.reserve()?, Some(&witness), false);
+            Ok(act.reply(res?))
+        }
+    }
+}
+
+/// The owner said Yes: the core runs the stored verb itself, once, off the registry lock, with every check done again.
+/// There is no second try. Returns the one line the session hears.
+pub(crate) fn run_approved(
+    home: &Path,
+    open: step::OpenStep,
+    summary: &str,
+    app: &str,
+    outbox: &impl OutboxBridge,
+) -> String {
+    let step::OpenStep { step: s, hold } = open;
+    let caller = HandsCaller::for_session(&s.session_id);
+    let Some(kind) = verb_act(&s.verb) else {
+        lease::for_home(home).settle_op(hold, OpEnd::NotStarted);
+        return format!("Your Hands Step ({summary}) in {app} is not an action. Nothing ran.");
+    };
+    let act = Act {
         home,
-        caller,
-        session_id,
-        &verified_bundle,
-        &verified_team,
-        snapshot_id,
-        verb,
-        &witness,
-        decision,
-        approved_state.is_some(),
-        outbox,
-    )
+        caller: &caller,
+        session_id: &s.session_id,
+        bundle: s.bundle_id.clone(),
+        team: s.team_id.clone(),
+        snapshot_id: &s.snapshot_id,
+        kind,
+        verb: &s.verb,
+        stamp: s.stamp.clone(),
+        deadline: Deadline::start(),
+    };
+    let (end, res) = act.run_checked(hold, &s.state_hash, outbox);
+    let reply = res.map(|data| act.reply(data));
+    super::record_verb_outcome(home, &caller, &s.bundle_id, &s.verb, &reply, None);
+    let yes = format!("The owner said yes to your Hands Step ({summary}) in {app}");
+    let why = || match &reply {
+        Ok(HandsReply::VerbResult { data, .. }) => ["waiting", "detail", "reason"]
+            .iter()
+            .find_map(|k| data.get(*k).and_then(Value::as_str))
+            .unwrap_or("the app did not take it")
+            .to_string(),
+        Ok(_) => String::new(),
+        Err(e) => e.clone(),
+    };
+    match (end, reply.is_ok()) {
+        (OpEnd::Ran, true) => format!(
+            "{yes}, and Nunchiro ran it once. Do not run it again. Take a fresh snapshot to see the result."
+        ),
+        (OpEnd::NotStarted, _) => format!(
+            "{yes}, but it did not run: {}. Nothing was done in the app. Take a fresh snapshot and ask again if it is still needed.",
+            why()
+        ),
+        (OpEnd::Ran | OpEnd::MayHaveRun, _) => format!(
+            "{yes}, and Nunchiro tried it once. It may have run: {}. Do not run it again. Take a fresh snapshot and look first.",
+            why()
+        ),
+    }
+}
+
+impl Act<'_> {
+    fn run_checked(
+        &self,
+        hold: OpHold,
+        approved_state: &str,
+        outbox: &impl OutboxBridge,
+    ) -> (OpEnd, Result<Value, String>) {
+        let nothing = |hold: OpHold, res: Result<Value, String>| {
+            if lease::for_home(self.home).settle_op(hold, OpEnd::NotStarted) {
+                lease::end_if_unused(self.home, &self.bundle);
+            }
+            (OpEnd::NotStarted, res)
+        };
+        if let Err(held) = steer::check_read(self.home, &self.bundle) {
+            return nothing(
+                hold,
+                Ok(json!({ "handoff": true, "reason": held.reason, "detail": held.detail })),
+            );
+        }
+        let (witness, decision) = match self.check(Some(approved_state)) {
+            Ok(Checked::Decided(decided)) => *decided,
+            Ok(Checked::Off(data)) => return nothing(hold, Ok(data)),
+            Err(e) => return nothing(hold, Err(e)),
+        };
+        match decision {
+            StepDecision::Press(_) => self.run(hold, Some(&witness), true),
+            // The control can move money now: a Yes given before that is worth nothing.
+            StepDecision::Pay => {
+                let told = self.pay_handoff(&witness, outbox).map(|(card_id, told)| {
+                    json!({ "handoff": true, "reason": "pay", "card": card_id, "waiting": told })
+                });
+                nothing(hold, told)
+            }
+            StepDecision::Refuse(detail) => nothing(hold, Ok(ref_stale(&detail))),
+            StepDecision::Step(_) => {
+                nothing(hold, Ok(ref_stale("the window changed since the card")))
+            }
+        }
+    }
 }
 
 pub(super) fn dispatch_for_caller(
@@ -649,23 +811,32 @@ pub(super) fn dispatch_for_caller(
     bundle_id: &str,
     snapshot_id: Option<String>,
     verb: &HandVerb,
+    deadline: Deadline,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
-    if is_mutating_verb(verb) {
-        let Some(sid) = caller.session_id.as_deref() else {
-            return Err(HandsRefusalCode::PermissionDenied.format(
-                "mutating Hands verbs require a session caller so precheck and safety classification always run",
-            ));
-        };
-        return dispatch_agent_mutating_verb(
+    let Some(kind) = verb_act(verb) else {
+        return dispatch_targeted_verb(home, caller, bundle_id, snapshot_id, verb, deadline);
+    };
+    let Some(session_id) = caller.session_id.as_deref() else {
+        return Err(HandsRefusalCode::PermissionDenied.format(
+            "mutating Hands verbs require a session caller so precheck and safety classification always run",
+        ));
+    };
+    let stamp = steer::stamp(home, session_id);
+    let (permit, _) = mint_target_permit(home, bundle_id)?;
+    dispatch_agent_mutating_verb(
+        Act {
             home,
             caller,
-            sid,
-            bundle_id,
-            snapshot_id,
+            session_id,
+            bundle: permit.bundle_id().to_string(),
+            team: permit.team_id().to_string(),
+            snapshot_id: snapshot_id.as_deref().unwrap_or_default(),
+            kind,
             verb,
-            outbox,
-        );
-    }
-    dispatch_targeted_verb(home, caller, bundle_id, snapshot_id, verb)
+            stamp,
+            deadline,
+        },
+        outbox,
+    )
 }

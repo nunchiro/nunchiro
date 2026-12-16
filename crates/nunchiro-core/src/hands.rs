@@ -8,12 +8,14 @@
 //! - Shortcut owner allowlist + SHA-256 content-hash pinning with automatic revocation (`shortcuts`).
 pub mod allowlist;
 pub mod broker;
+pub mod latch;
 pub mod lease;
 pub mod live;
 pub mod log;
 pub mod peer_sig;
 pub mod shortcuts;
 pub mod stage;
+pub mod steer;
 pub mod step;
 pub mod verbs;
 pub mod witness;
@@ -36,6 +38,9 @@ pub enum Channel {
     Rc,
 }
 
+/// `HandsCaller::caller_key` of the owner: no session has this id.
+const OWNER_KEY: &str = "owner";
+
 /// Caller identity resolved at the Unix socket transport before entering the hands handler.
 #[derive(Debug, Clone)]
 pub struct HandsCaller {
@@ -53,8 +58,25 @@ pub struct HandsCaller {
 }
 
 impl HandsCaller {
+    /// The session itself, for a verb its owner approved and the core now runs for it.
+    fn for_session(session_id: &str) -> Self {
+        Self {
+            owner: false,
+            owner_window: false,
+            under_holder: false,
+            core_under_holder: false,
+            session_id: Some(session_id.to_string()),
+            reach: None,
+            binding_epoch: 1,
+            outside_token: false,
+            peer_sig_ok: false,
+            peer_sig_err: None,
+            peer_pid: None,
+        }
+    }
+
     pub fn caller_key(&self) -> &str {
-        self.session_id.as_deref().unwrap_or("owner")
+        self.session_id.as_deref().unwrap_or(OWNER_KEY)
     }
 }
 
@@ -98,6 +120,16 @@ pub trait OutboxBridge {
     fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String>;
     /// Raises a Hands `OwnerAsk::{Lease, Step, Handoff}` card in the owner queue and returns its id.
     fn ask_hands_card(&self, ask: crate::queue::OwnerAsk) -> Result<String, String>;
+    /// Raises the card of a witnessed Step and sets its op aside in one step (`step::raise`).
+    fn ask_hands_step(
+        &self,
+        ask: crate::queue::OwnerAsk,
+        step: step::NewStep,
+    ) -> Result<String, String>;
+    /// Closes the cards that `steer::advance` ended.
+    fn close_steps(&self, _cards: &[String]) {}
+    /// Sends one line of the core's own to a session.
+    fn tell_session(&self, _session_id: &str, _text: String) {}
     /// Retires any open Hands owner cards targeting `bundle_id` (called on `AppRevoke`).
     fn retire_hands_cards_for_bundle(&self, _bundle_id: &str) {}
     /// Retires open Hands owner cards for `(session_id, bundle_id)` (called on targeted `LeaseRevoke`).
@@ -297,6 +329,7 @@ fn execute_staged_effect_inner(
         );
     }
     crate::outbox::check(op, args)?;
+    latch::refuse_all_stopped(home)?;
     if op == "shortcut_run" {
         shortcut_preflight(home, args)?;
     }
@@ -438,6 +471,7 @@ fn sync_shortcut_list_hashes(home: &Path, data: &Value) {
 }
 
 fn run_bridge_read(home: &Path, op: &str, args: Value) -> Result<HandsReply, String> {
+    latch::refuse_all_stopped(home)?;
     stage::ensure_helper_running(home);
     let data = broker::for_home(home).run(op, args, broker::BRIDGE_WAIT)?;
     if op == "shortcut_list" {
@@ -546,6 +580,8 @@ fn handle_bridge_write(
                     .format(&format!("not a Layer 1 write op: {op}")));
             }
             crate::outbox::check(&op, &args)?;
+            // Before the card is spent: the owner's approval still counts after Resume.
+            latch::refuse_all_stopped(home)?;
             if op == "shortcut_run" {
                 shortcut_preflight(home, &args)?;
             }
@@ -623,12 +659,23 @@ fn handle_lease_request(
             "hands_lease_request must be called from an agent session; the owner does not need a lease",
         ));
     };
-    // Fail-closed "No kill-switch, no lease" gate before raising any lease request.
-    lease::ensure_kill_switch_armed(home)?;
+    // The moment of the asking: a stop from here on ends the card.
+    let stamp = steer::stamp(home, session_id);
+    // Fail-closed "No kill-switch, no lease" gate before raising any lease request. After an owner Stop the helper is
+    // not started for a request: the owner's Yes on the card arms it.
+    if !latch::covers(home, session_id, &bundle_id) {
+        lease::ensure_kill_switch_armed(home)?;
+    }
     let (permit, _) = verbs::mint_target_permit(home, &bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
     drop(permit);
+    if lease::for_home(home)
+        .held_by_other(session_id, &verified_bundle, crate::queue::now_ms())
+        .is_some()
+    {
+        return Err(lease::busy());
+    }
     let card = step::build_lease_card(
         session_id,
         &verified_bundle,
@@ -637,6 +684,10 @@ fn handle_lease_request(
         note.as_deref(),
     );
     let card_id = outbox.ask_hands_card(card)?;
+    if !steer::note_lease_card(home, session_id, &card_id, &stamp) {
+        outbox.close_steps(&[card_id]);
+        return Err(step::superseded());
+    }
     let waiting = step::told_lease(&verified_bundle, &card_id);
     Ok(HandsReply::LeaseRequested {
         card_id,
@@ -655,8 +706,22 @@ fn handle_lease_revoke(
     let now_ms = crate::queue::now_ms();
     let leases = lease::for_home(home);
     let revoked = leases.revoke(lease_id.as_deref());
+    // The revoked chat and app stay stopped: only the owner's Yes on a new card starts Hands for them again.
+    let stops: Vec<latch::LatchScope> = revoked
+        .iter()
+        .flat_map(|(sid, bid)| {
+            [
+                latch::LatchScope::Session(sid.clone()),
+                latch::LatchScope::App(bid.clone()),
+            ]
+        })
+        .collect();
+    if !stops.is_empty() {
+        latch::set(home, &stops);
+    }
     if lease_id.is_none() {
         step::revoke_all(home);
+        steer::stop_all(home);
         let _ = outbox.retire_all_hands_cards("lease_revoked");
         witness::clear_all(home);
         if live::for_home(home).clear_all() {
@@ -666,7 +731,15 @@ fn handle_lease_revoke(
     } else {
         for (sid, bid) in revoked {
             step::invalidate_for(home, &sid, &bid);
+            // A verb of this session that already left for the helper must not land after the revoke.
+            let others = steer::advance(home, &sid, steer::Steer::Moved);
             let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
+            close_others(
+                outbox,
+                &sid,
+                &others,
+                &format!("Your Hands lease for {bid} was revoked"),
+            );
             if !leases.has_any_lease_for_bundle(&bid, now_ms) {
                 witness::clear_bundle(home, &bid);
                 let had_live = live::for_home(home).clear_bundle(&bid);
@@ -678,6 +751,49 @@ fn handle_lease_revoke(
                 }
             }
         }
+    }
+    lease::disarm_if_idle(home);
+    Ok(HandsReply::Ack)
+}
+
+/// Closes the cards of a session's Steps that ended with its epoch, although nobody answered them, and tells it once.
+fn close_others(outbox: &impl OutboxBridge, session_id: &str, cards: &[String], why: &str) {
+    if cards.is_empty() {
+        return;
+    }
+    outbox.close_steps(cards);
+    outbox.tell_session(
+        session_id,
+        format!("{why}, so your open Hands Step cards closed and nothing ran. Take a fresh snapshot and ask again if they are still needed."),
+    );
+}
+
+fn handle_app_revoke(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    check_owner_not_under_holder(caller)?;
+    let mut lost = allowlist::AllowlistStore::with_lock(home, |store| {
+        store.revoke_and_cut(bundle_id, crate::queue::now_ms())
+    })?
+    .unwrap_or_default();
+    // Also when the app was not on the list: nothing of it may stay.
+    lost.extend(lease::cut_bundle(home, bundle_id));
+    latch::forget_app(home, bundle_id);
+    outbox.retire_hands_cards_for_bundle(bundle_id);
+    for (sid, others) in lost {
+        let why = format!("Access to {bundle_id} was revoked");
+        close_others(outbox, &sid, &others, &why);
+    }
+    witness::clear_bundle(home, bundle_id);
+    let had_live = live::for_home(home).clear_bundle(bundle_id);
+    log::for_home(home).clear_outline_for_bundle(bundle_id);
+    let broker = broker::for_home(home);
+    broker.request_witness_evict(bundle_id);
+    if had_live {
+        broker.request_live_stream_stop(Some(bundle_id));
     }
     lease::disarm_if_idle(home);
     Ok(HandsReply::Ack)
@@ -715,25 +831,7 @@ fn handle_verb_or_allowlist(
             })?;
             Ok(HandsReply::Ack)
         }
-        HandsReq::AppRevoke { bundle_id } => {
-            check_owner_not_under_holder(caller)?;
-            allowlist::AllowlistStore::with_lock(home, |store| {
-                store.revoke(&bundle_id, crate::queue::now_ms()).map(|_| ())
-            })?;
-            lease::for_home(home).revoke_bundle(&bundle_id);
-            step::revoke_bundle(home, &bundle_id);
-            outbox.retire_hands_cards_for_bundle(&bundle_id);
-            witness::clear_bundle(home, &bundle_id);
-            let had_live = live::for_home(home).clear_bundle(&bundle_id);
-            log::for_home(home).clear_outline_for_bundle(&bundle_id);
-            let broker = broker::for_home(home);
-            broker.request_witness_evict(&bundle_id);
-            if had_live {
-                broker.request_live_stream_stop(Some(&bundle_id));
-            }
-            lease::disarm_if_idle(home);
-            Ok(HandsReply::Ack)
-        }
+        HandsReq::AppRevoke { bundle_id } => handle_app_revoke(home, caller, &bundle_id, outbox),
         HandsReq::AppAllowlist => {
             check_owner_not_under_holder(caller)?;
             let entries = allowlist::AllowlistStore::with_lock(home, |store| {
@@ -762,6 +860,10 @@ fn handle_verb_or_allowlist(
         HandsReq::LeaseRevoke { lease_id } => handle_lease_revoke(home, caller, lease_id, outbox),
         HandsReq::PaneState => handle_pane_state(home, caller),
         HandsReq::KillSwitch { reason } => handle_kill_switch(home, caller, reason, outbox),
+        req @ (HandsReq::Resume
+        | HandsReq::Takeover { .. }
+        | HandsReq::HandBack { .. }
+        | HandsReq::OwnerStop { .. }) => handle_steer_req(home, caller, req, outbox),
         HandsReq::WitnessShot { sha } => {
             check_owner_not_under_holder(caller)?;
             let png_b64 = witness::read_png_b64(home, &sha, crate::queue::now_ms())?;
@@ -776,6 +878,59 @@ fn handle_verb_or_allowlist(
         } => handle_witness_pick(home, caller, bundle_id, window_id),
         other => live::handle_live_req(home, caller, other),
     }
+}
+
+/// The owner takes the wheel or gives it back: Resume, Takeover and HandBack from the window on this Mac, and Esc from
+/// the helper.
+fn handle_steer_req(
+    home: &Path,
+    caller: &HandsCaller,
+    req: HandsReq,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    if let HandsReq::OwnerStop { caller_key } = &req {
+        check_verified_helper(caller)?;
+        if caller_key != OWNER_KEY {
+            outbox.close_steps(&steer::advance(home, caller_key, steer::Steer::OwnerStop));
+        }
+        return Ok(HandsReply::Ack);
+    }
+    check_owner_not_under_holder(caller)?;
+    if !caller.owner_window {
+        return Err(HandsRefusalCode::PermissionDenied.format(
+            "Hands is resumed, taken over and handed back in the Nunchiro window on this Mac only",
+        ));
+    }
+    match req {
+        HandsReq::Takeover {
+            session_id,
+            bundle_id,
+        } => {
+            let now_ms = crate::queue::now_ms();
+            outbox.close_steps(&steer::take_over(home, &session_id, &bundle_id, now_ms));
+            // The app can be another session's: its acts there end too, and it is not stopped.
+            for sid in lease::for_home(home).holders(&bundle_id, now_ms) {
+                if sid != session_id {
+                    let cards = steer::advance(home, &sid, steer::Steer::Moved);
+                    let why = format!("The owner works in {bundle_id} now");
+                    close_others(outbox, &sid, &cards, &why);
+                }
+            }
+        }
+        HandsReq::HandBack {
+            session_id,
+            bundle_id,
+        } => {
+            if steer::hand_back(home, &session_id, &bundle_id) {
+                outbox.tell_session(
+                    &session_id,
+                    format!("The owner handed {bundle_id} back to you. Take a fresh snapshot before you go on: the app may look different now."),
+                );
+            }
+        }
+        _ => latch::resume(home)?,
+    }
+    Ok(HandsReply::Ack)
 }
 
 fn handle_witness_pick(
@@ -972,6 +1127,7 @@ fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, St
     Ok(HandsReply::PaneState {
         available: st.available,
         kill_switch_ready: leases.is_kill_switch_ready(),
+        stopped: !latch::scopes(home).is_empty(),
         hotkey: lease::KILL_SWITCH_HOTKEY.to_string(),
         leases: active_leases,
         ax_outline,
@@ -992,24 +1148,42 @@ fn handle_kill_switch(
         check_owner_not_under_holder(caller)?;
     }
     let from_helper = caller.peer_sig_ok;
+    let why = reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
+    let (leases_ended, jobs_aborted, cards_retired) = stop_all(home, from_helper, why, outbox);
+    Ok(HandsReply::KillSwitch {
+        leases_ended,
+        jobs_aborted,
+        cards_retired,
+    })
+}
+
+/// Ends every lease, approval, job and card, and sets the durable latch. Returns the counts of ended leases, aborted
+/// jobs and retired cards.
+fn stop_all(
+    home: &Path,
+    from_helper: bool,
+    why: &str,
+    outbox: &impl OutboxBridge,
+) -> (u32, u32, u32) {
     // Revoke leases and disarm kill-switch, then preempt helper jobs + SIGTERM FIRST before
     // acquiring the Sessions registry lock.
     let leases = lease::for_home(home);
-    let leases_ended = leases.revoke(None).len() as u32;
     leases.disarm_kill_switch();
+    let leases_ended = leases.revoke(None).len() as u32;
+    latch::set(home, &[latch::LatchScope::All]);
     let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);
+    steer::stop_all(home);
     witness::clear_all(home);
     live::for_home(home).clear_all();
     let step_log = log::for_home(home);
     step_log.clear_all();
     let cards_retired = outbox.retire_all_hands_cards("kill_switch");
     let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
-    let why = reason
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
     step_log.record(log::NewStepLog {
         ts_ms: crate::queue::now_ms(),
         session_id: None,
@@ -1026,11 +1200,14 @@ fn handle_kill_switch(
         ring_png_id: None,
         ring: None,
     });
-    Ok(HandsReply::KillSwitch {
-        leases_ended,
-        jobs_aborted,
-        cards_retired,
-    })
+    (leases_ended, jobs_aborted, cards_retired)
+}
+
+/// A helper that stopped and exited without reaching the core left a marker: the stop it stands for happens now.
+pub fn absorb_helper_stop(home: &Path, outbox: &impl OutboxBridge) {
+    if latch::take_marker(home) {
+        stop_all(home, true, "helper_stop", outbox);
+    }
 }
 
 fn handle_bridge_op(
@@ -1148,6 +1325,7 @@ pub fn handle_request(
     req: HandsReq,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
+    absorb_helper_stop(home, outbox);
     match req {
         HandsReq::Ping => {
             check_owner_not_under_holder(caller)?;
@@ -1229,7 +1407,11 @@ pub fn handle_request(
             } else {
                 Err(error.unwrap_or_else(|| "helper reported failure".into()))
             };
-            broker::for_home(home).done(id, outcome)?;
+            if let Some(late) = broker::for_home(home).done(id, outcome)?
+                && late.caller_key != OWNER_KEY
+            {
+                outbox.tell_session(&late.caller_key, late.line());
+            }
             Ok(HandsReply::Ack)
         }
         other => handle_bridge_op(home, caller, other, outbox),

@@ -27,6 +27,8 @@ pub(super) fn started_ms(line: &str) -> Option<u64> {
 }
 
 /// Ticket 1002 lane 2, Ticket 1190, & DF-02: answers that only the owner's window may send on `core.sock`.
+/// - A Hands card takes only a No on `core.sock`, from a verified relay too: its Yes lets an agent act in a Mac app,
+///   so it is the click in the window on this Mac. Judged before the relay rewrite below.
 /// - Outbox cards are ALWAYS refused on `core.sock` (both `Answer` and `WindowAnswer`, even for a verified relay).
 /// - `WindowAnswer` is accepted ONLY for a verified SSH relay (`owner && caller.is_none() && peer::is_relay`),
 ///   unwrapped to `Answer` so `past_busy_worktree`, `confirmed`, and screen proof run identically.
@@ -42,6 +44,7 @@ pub(super) fn check_window_only(
     {
         return Err("an Outbox card is answered in the Nunchiro window only".into());
     }
+    crate::sessions::hands::refuse_yes_off_window(sessions, request)?;
     if let crate::api::Request::Approval(crate::api::ApprovalReq::WindowAnswer {
         item,
         answer,

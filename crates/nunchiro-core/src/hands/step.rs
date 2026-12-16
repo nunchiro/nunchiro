@@ -10,29 +10,39 @@ pub use witness::{
     witness_state_hash_for_class,
 };
 
-use crate::browser::step::{FIELDS_MAX, Field, HandoffReason, STEP_EXPIRE_MS, STEP_SPEND_MS};
-use crate::queue::OwnerAsk;
-use nunchiro_wire::HandVerb;
+use super::broker;
+use super::lease::{self, OpEnd, OpHold, StartRefused};
+use super::steer::{self, Stamp};
+use crate::browser::step::{FIELDS_MAX, Field, HandoffReason, STEP_EXPIRE_MS};
+use crate::queue::{Asked, AskedHow, OwnerAsk, Queue};
+use nunchiro_wire::{HandVerb, HandsRefusalCode};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use witness::TEXT_MAX;
 
+/// One witnessed Step as its card was raised: what a Yes runs, and the moment it was decided in.
 #[derive(Debug, Clone)]
-struct ApprovedStep {
-    session_id: String,
-    bundle_id: String,
-    team_id: String,
-    verb: HandVerb,
-    state_hash: String,
-    until_ms: u64,
+pub struct NewStep {
+    pub session_id: String,
+    pub bundle_id: String,
+    pub team_id: String,
+    pub snapshot_id: String,
+    pub verb: HandVerb,
+    pub state_hash: String,
+    pub stamp: Stamp,
 }
 
-#[derive(Default)]
-struct StepBook {
-    last_wall_ms: u64,
-    approvals: Vec<ApprovedStep>,
+/// A Step whose card waits for the owner. It holds the one op its Yes runs.
+#[derive(Debug)]
+pub struct OpenStep {
+    pub step: NewStep,
+    pub hold: OpHold,
 }
+
+/// The open Steps of a home, by card id. In memory only: after a core restart a card's Yes finds nothing here and is
+/// refused, so nothing runs on what an earlier core saw.
+type StepBook = HashMap<String, OpenStep>;
 
 fn book(home: &Path) -> Arc<Mutex<StepBook>> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<StepBook>>>>> = OnceLock::new();
@@ -44,123 +54,177 @@ fn book(home: &Path) -> Arc<Mutex<StepBook>> {
     all.entry(key).or_default().clone()
 }
 
-fn purge_book(b: &mut StepBook, now_ms: u64) {
-    if now_ms < b.last_wall_ms {
-        b.approvals.clear();
-        b.last_wall_ms = now_ms;
-        return;
+fn with_book<T>(home: &Path, f: impl FnOnce(&mut StepBook) -> T) -> T {
+    let arc = book(home);
+    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut b)
+}
+
+/// Raises the card of a Step and sets its op aside. The same question asked again keeps its card and its one op; a
+/// card it takes the place of gives its op back first. Runs under the registry lock that owns `queue`, so no Yes can
+/// come between the card and its op.
+pub(crate) fn raise(
+    queue: &mut Queue,
+    asker: &str,
+    ask: OwnerAsk,
+    step: NewStep,
+    now_ms: u64,
+) -> Result<String, String> {
+    let home = queue.home().to_path_buf();
+    if !steer::current(&home, &step.session_id, &step.stamp) {
+        return Err(superseded());
     }
-    b.last_wall_ms = now_ms;
-    b.approvals.retain(|a| now_ms < a.until_ms);
+    let Asked { id, how } = queue.ask_owner_as(asker, ask)?;
+    match how {
+        AskedHow::Created => {}
+        AskedHow::Reused => {
+            if with_book(&home, |b| {
+                b.get(&id).is_some_and(|o| o.step.stamp == step.stamp)
+            }) {
+                return Ok(id);
+            }
+            close(&home, &id);
+        }
+        AskedHow::Replaced(old) => old.iter().for_each(|card| close(&home, card)),
+    }
+    let hold = match lease::for_home(&home).reserve_op(
+        &step.session_id,
+        &step.bundle_id,
+        &step.team_id,
+        now_ms,
+    ) {
+        Ok(hold) => hold,
+        Err(e) => {
+            queue.answer_owner(|i| i.id == id)?;
+            return Err(e);
+        }
+    };
+    broker::for_home(&home).pin_snapshot(&step.session_id, &step.snapshot_id, &id);
+    with_book(&home, |b| b.insert(id.clone(), OpenStep { step, hold }));
+    Ok(id)
 }
 
-/// Records a single-use owner approval for one witnessed Mac-app commit Step (expires in
-/// `STEP_SPEND_MS`, in-memory only so a core restart clears it fail-closed).
-#[allow(clippy::too_many_arguments)]
-pub fn approve_step(
-    home: &Path,
-    session_id: &str,
-    bundle_id: &str,
-    team_id: &str,
-    _snapshot_id: Option<&str>,
-    verb: &HandVerb,
-    state_hash: &str,
-    now_ms: u64,
-) {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    purge_book(&mut b, now_ms);
-    b.approvals
-        .retain(|a| !(a.session_id == session_id && a.bundle_id.eq_ignore_ascii_case(bundle_id)));
-    b.approvals.push(ApprovedStep {
-        session_id: session_id.to_string(),
-        bundle_id: bundle_id.to_string(),
-        team_id: team_id.to_string(),
-        verb: verb.clone(),
-        state_hash: state_hash.to_string(),
-        until_ms: now_ms.saturating_add(STEP_SPEND_MS),
-    });
+/// The refusal of a Step from before the session was steered.
+pub(crate) fn superseded() -> String {
+    HandsRefusalCode::Handoff.format(
+        "step_superseded: the owner or a new message moved this session on, so nothing ran; take a fresh snapshot and decide again",
+    )
 }
 
-/// Atomically consumes a matching single-use Step approval for `(session_id, bundle_id, team_id,
-/// snapshot_id, verb)` AND invalidates any other unspent approval for `(session_id, bundle_id)`
-/// (mirroring `browser::step::grant` so any intervening mutating verb voids prior approvals).
-pub fn take_approval(
-    home: &Path,
-    session_id: &str,
-    bundle_id: &str,
-    team_id: &str,
-    _snapshot_id: Option<&str>,
-    verb: &HandVerb,
-    now_ms: u64,
-) -> Option<String> {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    purge_book(&mut b, now_ms);
-    let matched = b
-        .approvals
-        .iter()
-        .position(|a| {
-            a.session_id == session_id
-                && a.bundle_id.eq_ignore_ascii_case(bundle_id)
-                && a.team_id == team_id
-                && a.verb == *verb
-        })
-        .map(|pos| b.approvals.remove(pos).state_hash);
-    // Invalidate all remaining unspent approvals for (session_id, bundle_id).
-    b.approvals
-        .retain(|a| !(a.session_id == session_id && a.bundle_id.eq_ignore_ascii_case(bundle_id)));
-    matched
+/// Why a Yes cannot run its Step now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotNow {
+    /// The session moved on, the lease was revoked, or the core restarted: the card has nothing left to run.
+    Superseded,
+    /// Another session has the app (its id is for the owner only). The card stays.
+    Busy(String),
+    /// The kill-switch is not armed. The card stays.
+    NotReady,
 }
 
-/// Returns `true` when `(session_id, bundle_id, team_id)` currently holds a non-expired
-/// single-use Step approval (used before off-lock kill-switch re-arming).
-pub fn has_live_approval(
-    home: &Path,
-    session_id: &str,
-    bundle_id: &str,
-    team_id: &str,
-    now_ms: u64,
-) -> bool {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    purge_book(&mut b, now_ms);
-    b.approvals.iter().any(|a| {
-        a.session_id == session_id
-            && a.bundle_id.eq_ignore_ascii_case(bundle_id)
-            && a.team_id == team_id
+/// Takes the Step of a card for its one run. Checks under the book's lock that the session was not steered since, and
+/// takes the app for this op. On `Busy` and `NotReady` the Step stays open.
+pub fn claim(home: &Path, card_id: &str, now_ms: u64) -> Result<OpenStep, NotNow> {
+    with_book(home, |b| {
+        let open = b.get(card_id).ok_or(NotNow::Superseded)?;
+        if !steer::current(home, &open.step.session_id, &open.step.stamp) {
+            return Err(NotNow::Superseded);
+        }
+        lease::for_home(home)
+            .start_op(&open.hold, now_ms)
+            .map_err(|e| match e {
+                StartRefused::Busy(other) => NotNow::Busy(other),
+                StartRefused::Revoked => NotNow::Superseded,
+                StartRefused::NotReady => NotNow::NotReady,
+            })?;
+        b.remove(card_id).ok_or(NotNow::Superseded)
     })
 }
 
-/// Immediately invalidates all unspent Step approvals for `(session_id, bundle_id)`.
-pub fn invalidate_for(home: &Path, session_id: &str, bundle_id: &str) {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    b.approvals.retain(|a| {
-        !(a.session_id == session_id && a.bundle_id.eq_ignore_ascii_case(bundle_id.trim()))
+/// Whether the card still has a Step that a Yes could run.
+pub(crate) fn is_open(home: &Path, card_id: &str) -> bool {
+    with_book(home, |b| b.contains_key(card_id))
+}
+
+/// The Hands Step cards of `queue` that have no open Step: a Yes on them runs nothing. A helper that went away and a
+/// core restart leave such cards. Asked under the registry lock, where a card and its Step come and go together.
+pub(crate) fn dead_cards(queue: &Queue) -> Vec<String> {
+    let home = queue.home();
+    queue
+        .owner_items()
+        .into_iter()
+        .filter(|i| matches!(i.owner, Some(OwnerAsk::Step { hands: Some(_), .. })))
+        .map(|i| i.id)
+        .filter(|card| !is_open(home, card))
+        .collect()
+}
+
+/// The card is gone without a run: its op goes back to the lease and its snapshot is no longer kept.
+pub fn close(home: &Path, card_id: &str) {
+    if let Some(open) = with_book(home, |b| b.remove(card_id)) {
+        give_back(home, card_id, open);
+    }
+}
+
+/// Ends a Step that did not run.
+pub(crate) fn give_back(home: &Path, card_id: &str, open: OpenStep) {
+    broker::for_home(home).unpin_snapshot(card_id);
+    if lease::for_home(home).settle_op(open.hold, OpEnd::NotStarted) {
+        lease::end_if_unused(home, &open.step.bundle_id);
+    }
+}
+
+/// Closes every open Step `hit` picks and returns their card ids.
+fn close_where(home: &Path, hit: impl Fn(&str, &NewStep) -> bool) -> Vec<String> {
+    let gone: Vec<(String, OpenStep)> = with_book(home, |b| {
+        let ids: Vec<String> = b
+            .iter()
+            .filter(|(card, open)| hit(card, &open.step))
+            .map(|(card, _)| card.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|card| b.remove_entry(&card))
+            .collect()
     });
+    gone.into_iter()
+        .map(|(card, open)| {
+            give_back(home, &card, open);
+            card
+        })
+        .collect()
 }
 
-/// Clears any unspent Step approvals for `session_id` (called on session close).
-pub fn end_session(home: &Path, session_id: &str) {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    b.approvals.retain(|a| a.session_id != session_id);
+/// Closes the open Steps of `session_id`.
+pub fn end_session(home: &Path, session_id: &str) -> Vec<String> {
+    close_where(home, |_, s| s.session_id == session_id)
 }
 
-/// Clears any unspent Step approvals targeting `bundle_id` (called on `AppRevoke`).
-pub fn revoke_bundle(home: &Path, bundle_id: &str) {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    b.approvals
-        .retain(|a| !a.bundle_id.eq_ignore_ascii_case(bundle_id.trim()));
+/// Closes the open Steps of `(session_id, bundle_id)`.
+pub fn invalidate_for(home: &Path, session_id: &str, bundle_id: &str) -> Vec<String> {
+    close_where(home, |_, s| {
+        s.session_id == session_id && s.bundle_id.eq_ignore_ascii_case(bundle_id.trim())
+    })
 }
 
-/// Clears all unspent Step approvals (called on global `LeaseRevoke { lease_id: None }`).
-pub fn revoke_all(home: &Path) {
-    let arc = book(home);
-    let mut b = arc.lock().unwrap_or_else(|e| e.into_inner());
-    b.approvals.clear();
+/// Closes the open Steps in `bundle_id` (called on `AppRevoke`).
+pub fn revoke_bundle(home: &Path, bundle_id: &str) -> Vec<String> {
+    close_where(home, |_, s| {
+        s.bundle_id.eq_ignore_ascii_case(bundle_id.trim())
+    })
+}
+
+/// Closes every open Step (called on global `LeaseRevoke { lease_id: None }`).
+pub fn revoke_all(home: &Path) -> Vec<String> {
+    close_where(home, |_, _| true)
+}
+
+/// Closes the Steps whose card left the queue by a path that did not say so.
+pub(crate) fn sweep(queue: &Queue) {
+    let home = queue.home();
+    if with_book(home, |b| b.is_empty()) {
+        return;
+    }
+    close_where(home, |card, _| queue.owner_decision(card).is_none());
 }
 
 /// Builds a Mac-only `OwnerAsk::Lease` card for `bundle_id`.
@@ -223,7 +287,7 @@ fn format_selected_rows_display(rows: &[String], total_count: Option<usize>) -> 
     // Not even the first name fits: cut that one name and still count the others.
     line.unwrap_or_else(|| {
         let suffix = more(1);
-        let cut = clean_line(&rows[0], TEXT_MAX - suffix.chars().count());
+        let cut = clean_line(&rows[0], TEXT_MAX.saturating_sub(suffix.chars().count()));
         format!("{}{suffix}", cut.trim_end())
     })
 }
@@ -460,7 +524,7 @@ pub fn told_lease(bundle_id: &str, card_id: &str) -> String {
 /// Agent-facing waiting text returned when a witnessed Hands commit Step card is raised.
 pub fn told_step(verb_summary: &str, bundle_id: &str, card_id: &str) -> String {
     format!(
-        "OWNER_ASKED: {verb_summary} in {bundle_id} commits, so it was not executed. The owner has a witnessed Step card ({card_id}). End your turn now and do not trigger it another way; a message brings the answer within {} minutes. After a yes, run the same verb once while the UI is unchanged.",
+        "OWNER_ASKED: {verb_summary} in {bundle_id} commits, so it was not executed. The owner has a witnessed Step card ({card_id}). End your turn now and do not trigger it another way; a message brings the answer within {} minutes. On a yes Nunchiro runs it once itself and tells you how it went, so do not run it again.",
         STEP_EXPIRE_MS / 60_000
     )
 }

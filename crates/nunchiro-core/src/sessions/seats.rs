@@ -1192,11 +1192,7 @@ impl Sessions {
     }
     /// Look v9 B N-S3-6: the level a role's seat on a task opened at (`task staff`), as a teammate's seat has it. A
     /// teammate's own seat keeps the level its teammate opened it at.
-    pub(crate) fn role_seat_level(
-        &mut self,
-        id: &str,
-        level: crate::team::Level,
-    ) -> Result<(), String> {
+    fn role_seat_level(&mut self, id: &str, level: crate::team::Level) -> Result<(), String> {
         let meta = &mut self.entry(id)?.meta;
         if meta.teammate.is_some() || meta.level == Some(level) {
             return Ok(());
@@ -1292,6 +1288,17 @@ impl Sessions {
             }
             sent => sent.map(|_| ()),
         }
+    }
+    /// `prompt_as_user` for words of the owner or of another agent: what the seat knew of a Mac app is from before them.
+    pub(crate) fn prompt_and_steer(
+        &mut self,
+        id: &str,
+        text: String,
+        why: crate::hands::steer::Steer,
+    ) -> Result<(), String> {
+        self.prompt_as_user(id, text)?;
+        super::hands_steer::steered(self, id, why);
+        Ok(())
     }
     /// Ticket 1034: a renamed teammate's seats (open, or resumable) take the new name as their label, which the tab,
     /// the header and the room read. A seat whose tab the user renamed no longer carries the old name and keeps its own.

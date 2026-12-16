@@ -2210,6 +2210,37 @@ fn lead_and_worker(s: &Seats) -> (crate::api::Session, crate::api::Session) {
     (lead, worker)
 }
 
+/// A task for a seat that is already open moves it on as any message does: the owner's ends their stop of its Mac-app
+/// actions, a Lead's does not.
+#[test]
+fn a_task_for_an_open_seat_starts_a_new_hands_epoch() {
+    use crate::hands::steer::{self, Steer};
+    let s = Seats::new();
+    ticking(&s.reg, || {
+        let (lead, worker) = lead_and_worker(&s);
+        let caller = crate::grants::Caller {
+            id: lead.id.clone(),
+            project: s.proj.clone(),
+        };
+        for (opener, lifts) in [(Opener::Lead(&caller), false), (Opener::Window, true)] {
+            steer::advance(&s.home, &worker.id, Steer::OwnerStop);
+            let before = steer::stamp(&s.home, &worker.id);
+            let seat = open_seat(&s.reg, &s.helper, Some("and this"), None, opener).unwrap();
+            assert_eq!(seat.session.id, worker.id, "the open seat takes it");
+            assert!(
+                !steer::current(&s.home, &worker.id, &before),
+                "owner {lifts}"
+            );
+            let now = steer::stamp(&s.home, &worker.id);
+            steer::note_snapshot(&s.home, &worker.id, "look", &now);
+            let free = steer::check_act(&s.home, &worker.id, "com.apple.TextEdit", "look").is_ok();
+            assert_eq!(free, lifts);
+            s.idle(&worker.id);
+        }
+    });
+    s.end();
+}
+
 /// Ticket 1130 B-L3 round 2, finding 3: a worker its Lead opened keeps that Lead as its parent through "New
 /// conversation" and through its Undo, so its wake lines still reach the Lead.
 #[test]

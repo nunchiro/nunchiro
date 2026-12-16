@@ -7,6 +7,8 @@ declare module '../index' {
     'hands.pane.title': true;
     'hands.pane.stopAll': true;
     'hands.pane.stopping': true;
+    'hands.pane.stopped': true;
+    'hands.pane.resume': true;
     'hands.pane.killSwitchReady': true;
     'hands.pane.killSwitchOff': true;
     'hands.pane.helperOnline': true;
@@ -47,6 +49,9 @@ export const en = {
   'hands.pane.title': 'Hands',
   'hands.pane.stopAll': 'Stop all',
   'hands.pane.stopping': 'Stopping…',
+  // English only until the translation pass: another language shows these until then.
+  'hands.pane.stopped': 'You stopped Hands',
+  'hands.pane.resume': 'Resume Hands',
   'hands.pane.killSwitchReady': 'Kill-switch armed',
   'hands.pane.killSwitchOff': 'Kill-switch disarmed',
   'hands.pane.helperOnline': 'Helper online',

@@ -413,7 +413,8 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
     };
   }, [session.id]);
 
-  // The box changes height (the answer strip appears or goes, V1A-60b): a chat that follows stays at the bottom.
+  // The box changes height (the answer strip appears or goes, V1A-60b) or width (the lines under the rows wrap taller, and
+  // the rows' total does not say so): a chat that follows stays at the bottom.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -421,10 +422,14 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
     // its own frames, so that layout applies the waiting ones and resizes other observed boxes in the same pass: WebKit then
     // reports a ResizeObserver loop. The first report carries no change (the chat is already placed), so it reads nothing.
     let height = el.offsetHeight;
+    let width = el.offsetWidth;
     const ro = new ResizeObserver(([entry]) => {
-      const next = entry.borderBoxSize[0].blockSize;
-      if (Math.abs(next - height) < 1) return;
-      height = next;
+      const box = entry.borderBoxSize[0];
+      const nextHeight = box?.blockSize ?? el.offsetHeight;
+      const nextWidth = box?.inlineSize ?? el.offsetWidth;
+      if (Math.abs(nextHeight - height) < 1 && Math.abs(nextWidth - width) < 1) return;
+      height = nextHeight;
+      width = nextWidth;
       if (!follow.current) return;
       el.scrollTop = el.scrollHeight;
       lastTop.current = el.scrollTop;

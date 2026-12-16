@@ -516,8 +516,9 @@
    the time and before the model pair (below: the real model stays whole). The name's one-line word clamp cuts it at any
    shortfall (lead.css .lvl-mark), so the weight is a large one, between the time's 1e12 and the pair's 1e8.
    The tag is whole or gone, never half a word: this box is one line high, and a pill that no longer fits beside the
-   empty first item wraps below the line, out of sight (a screen reader still reads it). */
-.tree .row.wt2 .lead-tag {
+   empty first item wraps below the line, out of sight (a screen reader still reads it).
+   :where() keeps this weak: a heavier rule would beat the narrow sidebar's rule that drops the tag (tp2.css). */
+:where(.tree) .row.wt2 .lead-tag {
   flex: 0 10000000000 auto;
   display: inline-flex;
   flex-wrap: wrap;

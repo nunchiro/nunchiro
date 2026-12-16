@@ -15,6 +15,7 @@ import { lowContrast } from './contrast-scan';
 import type { Core } from './fixtures';
 import { append, type ChatCore, expect, rec, test } from './fixtures/chat/harness';
 import { makeT } from './i18n-tables';
+import { mates } from './leader-990';
 
 const LANGS = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const;
 type Lang = (typeof LANGS)[number];
@@ -193,6 +194,19 @@ test('tree_row_role_tag_is_whole_or_gone', async ({ page }) => {
   }
   expect(seen.whole).toBeGreaterThan(0);
   expect(seen.gone).toBeGreaterThan(0);
+});
+
+// The component's own rules must not beat the narrow sidebar's rule that drops the role words: the built window, so the
+// real stylesheet order decides.
+test('tree_row_role_tag_takes_no_room_in_the_narrowest_sidebar', async ({ page, chatCore }) => {
+  mates(chatCore, [{ id: 'mate-chief', name: 'Chief of staff', lead: true }]);
+  const s = chatCore.chat('web');
+  await open(page, s.id);
+  const tag = page.locator('.tree .home-mate[data-mate="mate-chief"] .lead-tag');
+  await expect(tag).toBeVisible();
+  await page.locator('.dock.l').evaluate((e) => ((e as HTMLElement).style.width = '208px'));
+  await expect.poll(async () => (await box(page.locator('.tree'))).width).toBeLessThanOrEqual(211);
+  await expect(tag).toHaveCSS('display', 'none');
 });
 
 // ---------- the session header
@@ -430,6 +444,28 @@ test('tray_card_keeps_its_name_and_button_in_a_narrow_split', async ({ page, cha
       expect(b.height).toBeLessThanOrEqual(strip.height);
     expect(await over(page.locator('.qstrip'))).toBeLessThanOrEqual(0);
   }
+});
+
+test('chat_stays_at_the_bottom_when_only_its_width_shrinks', async ({ page, chatCore }) => {
+  const s = chatCore.chat('lead');
+  for (let i = 0; i < 40; i++) append(s.file, rec.user(`go ${i}`), rec.assistant('Ok.'), rec.end());
+  const w = await wire(page);
+  w.patches = { lead: { ready: COUNTS } };
+  await open(page, s.id);
+  const list = page.locator(`.chat[data-session="${s.id}"] .cscroll`);
+  const strip = list.locator('button.wline.ready');
+  await expect(strip).toBeVisible();
+  const gap = () => list.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
+  await expect.poll(gap).toBeLessThanOrEqual(2);
+  const sizes = () => Promise.all([box(list), box(strip), box(list.locator('.clist'))]);
+  const [listWas, stripWas, rowsWas] = await sizes();
+  await list.evaluate((e) => ((e as HTMLElement).style.maxWidth = '220px'));
+  const [listNow, stripNow, rowsNow] = await sizes();
+  // Only the line under the rows grows: the box keeps its height and the rows theirs, so nothing else moves the chat.
+  expect(listNow.height).toBe(listWas.height);
+  expect(rowsNow.height).toBe(rowsWas.height);
+  expect(stripNow.height).toBeGreaterThan(stripWas.height + 2);
+  await expect.poll(gap).toBeLessThanOrEqual(2);
 });
 
 // WebKit holds style changes back while a lazy stylesheet loads; a layout forced inside a ResizeObserver callback then

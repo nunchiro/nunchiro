@@ -24,7 +24,7 @@ esac
 class Soak(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.scratch = os.path.join(ROOT, ".scratch", "soak-test-" + uuid.uuid4().hex[:6])
+        self.scratch = os.path.join(ROOT, ".scratch", "s" + uuid.uuid4().hex[:4])
         os.makedirs(self.scratch)
 
     def tearDown(self):

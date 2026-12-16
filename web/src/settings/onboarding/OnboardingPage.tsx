@@ -29,7 +29,7 @@ import { checkOnOpen, checkOwn, ownLogin, useOwnChecks, withOwnChecks } from '..
 import type { Session } from '../../types';
 import { basename, openSession, TREE_SET } from '../../tree';
 import { openAgents } from '../agents/open';
-import { label, merge } from '../../keys';
+import { imeKey, label, merge } from '../../keys';
 import { DEFAULTS, heights } from '../../settings';
 import { Reset, Row, Select, tilde } from '../shell/Row';
 import { PageSummary } from '../shell/PageActions';
@@ -435,7 +435,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
           <h3 id="ob-quick-title">{t('onboarding.quick.title')}</h3>
           <p>{lead ? t('firstUse.quick.body', { name: NAMES[lead] }) : t('onboarding.quick.bodyNoAgent')}</p>
           {lead && (
-            <form className="ob-start" onSubmit={(e) => (e.preventDefault(), void go())}>
+            <form className="ob-start" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())} onSubmit={(e) => (e.preventDefault(), void go())}>
               <div className="ob-fld">
                 <span>{t('firstUse.folder')}</span>
                 <div>
@@ -557,6 +557,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
               <p>{t(TITLE[shown.id][1])}</p>
             </div>
             <span className="ob-pill" data-done={shown.done}>
+              {shown.done && !shown.skipped && <Icon name="check" size={12} />}
               {status}
             </span>
           </div>
@@ -690,7 +691,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
             </>
           )}
           {shown.id === 'assistant' && !assistant && (
-            <form onSubmit={(e) => (e.preventDefault(), nameChief())}>
+            <form onSubmit={(e) => (e.preventDefault(), nameChief())} onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())}>
               {noClaude ? (
                 <p className="ob-why" role="status">
                   {t('onboarding.assistant.noClaude')}

@@ -71,8 +71,9 @@ test('permissions_rows_show_status_from_probe_and_refresh_rereads', async ({ app
   await expect(chip('perm.fullDisk')).toHaveClass(/\berr\b/);
   await expect(chip('perm.volumes')).toHaveText('Not needed'); // the home is not on an external volume
   await expect(chip('perm.volumes')).not.toHaveClass(/\b(err|warn)\b/);
-  await expect(chip('perm.network')).toHaveText('Unknown'); // macOS does not report it
-  await expect(chip('perm.network')).not.toHaveClass(/\b(err|warn)\b/);
+  await expect(chip('perm.network')).toHaveCount(0); // macOS reports no status for it
+  // The chip sits beside the name, so the button's description is the name alone.
+  await expect(row(app, 'perm.fullDisk').getByRole('button')).toHaveAccessibleDescription('Full Disk Access');
   await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
   await expect(chip('perm.fullDisk')).toHaveClass(/\bok\b/);

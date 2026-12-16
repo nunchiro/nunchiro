@@ -18,6 +18,7 @@ import { useCoreFeature } from '../useFeatureSetting';
 import { RefreshIcon } from './logos';
 import { MergeQueueRows } from './MergeQueueRows';
 import { installUrl, Providers, useProviders, type Verb } from './Providers';
+import { imeKey } from '../../keys';
 
 type Reply = { settings: { auto_clean_worktrees?: boolean; worktrees_dir?: string | null } };
 
@@ -145,7 +146,7 @@ function BranchPrefix({ t }: { t: T }) {
           value={draft ?? prefix}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={save}
-          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && e.currentTarget.blur())}
         />
       }
     />
@@ -189,7 +190,7 @@ export function WorktreeRoot({ core, t }: { core: CoreClient; t: T }) {
               defaultValue={dir}
               key={dir}
               onBlur={(e) => void save(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+              onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && e.currentTarget.blur())}
             />
             {!isRemote && (
               <button type="button" className="btn flat" onClick={() => void browse()}>

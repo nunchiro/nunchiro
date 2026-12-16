@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ErrorLine, rawError } from '../errors';
 import { Icon } from '../icons/Icon';
 import { TABLES } from '../i18n';
+import { imeKey } from '../keys';
 import { noteOp, scopeWords, sourceWords, type Note, type Scope, type ScopeKind } from '../notes/notes';
 import '../notes/notes.css';
 import { Row, Sec, Seg, Select } from '../settings/shell/Row';
@@ -63,7 +64,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
   const ready = draft && draft.text.trim() && (draft.kind !== 'project' || draft.project) && (draft.kind !== 'role' || draft.role.trim());
 
   const form = (d: Draft) => (
-    <form className="notes-form" role="group" aria-label={t('notes.form')} onSubmit={(e) => void save(e)}>
+    <form className="notes-form" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())} role="group" aria-label={t('notes.form')} onSubmit={(e) => void save(e)}>
       <input {...PLAIN} className="sinp" aria-label={t('notes.words')} placeholder={t('notes.wordsPh')} value={d.text} maxLength={300} autoFocus autoComplete="off" onChange={(e) => setDraft({ ...d, text: e.target.value })} />
       <div className="notes-scope">
         <Seg
@@ -102,7 +103,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
   return (
     <div className="ssec-group">
       <PageSummary parts={[[t('summary.notes'), list?.length]]} />
-      <ErrorLine t={t} error={error ? rawError(error) : ''} />
+      <ErrorLine t={t} error={error ? rawError(error) : ''} retry={list === null ? () => void act({ operation: 'list' }) : undefined} />
       <Sec
         id="h-notes"
         className="notes-list"
@@ -117,6 +118,11 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
           )
         }
       >
+        {list === null && !error && (
+          <p className="sds notes-none" role="status">
+            {t('settings.row.reading')}
+          </p>
+        )}
         {list && list.length === 0 && !draft && <p className="sds notes-none">{t('notes.none')}</p>}
         {draft && !draft.id && form(draft)}
         {sorted.map((n) =>

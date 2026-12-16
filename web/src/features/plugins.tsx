@@ -11,6 +11,7 @@ import '../plugins/plugins.css';
 import { Row, Sec, Select, Switch, Why } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { registerSettingsPage, type PageContext } from './registry';
+import { imeKey } from '../keys';
 
 const PAGE = 'plugins';
 
@@ -61,7 +62,7 @@ function SettingControl({ s, value, label, save }: { s: PluginSetting; value: un
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => e.key === 'Enter' && commit()}
+      onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && commit())}
     />
   );
 }
@@ -158,6 +159,9 @@ function PluginsPage({ core, t }: Pick<PageContext, 'core' | 't'>) {
           <div className="sempty-card" data-setting="plugins">
             <p>
               {t('plugins.none')} <code>nunchiro plugin new &lt;id&gt;</code>
+            </p>
+            <p>
+              {t('plugins.dir')} <code>~/.nunchiro/plugins</code>
             </p>
           </div>
         )}

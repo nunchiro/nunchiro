@@ -1569,12 +1569,12 @@
   color: var(--text);
 }
 .settings[role='region'] .sbar-pill-warn {
-  background: var(--warn-bg);
-  color: var(--warn);
+  background: color-mix(in srgb, var(--light-limited) 14%, transparent);
+  color: var(--warn-text);
 }
 .settings[role='region'] .sbar-pill-bad {
-  background: var(--err-bg);
-  color: var(--err);
+  background: color-mix(in srgb, var(--light-bad) 14%, transparent);
+  color: var(--bad-text);
 }
 .settings[role='region'] .sbar-local-tag {
   display: inline-flex;
@@ -1587,4 +1587,31 @@
   color: var(--muted);
   font-size: var(--fs-11);
   font-weight: 500;
+}
+/* Settings > In-app browser: a site's line and the add form. */
+.settings[role='region'] .bprefs-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-top: var(--sp-8);
+}
+/* A site permission that is on reads as selected, one that is off as quiet: the check mark alone was easy to miss. */
+.settings[role='region'] .bprefs-line .btn[aria-pressed='false'] {
+  background: var(--tint-1);
+  color: var(--muted);
+}
+.settings[role='region'] .bprefs-line .btn[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+  font-weight: 600;
+}
+/* The custom terminal font list and the shell variable lists are long: they take the row's width. */
+.settings[role='region'] .font-row input.sinp {
+  flex: 1;
+  min-width: 200px;
+  font-family: var(--font-code);
+}
+.settings[role='region'] :is([data-setting='envNames'], [data-setting='envKeepSecrets']) {
+  width: 100%;
 }

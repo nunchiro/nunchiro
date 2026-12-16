@@ -239,7 +239,7 @@ function TermFont({ t, value, update, preview }: { t: T; value: string; update: 
             {showCustom && (
         <>
           <input {...PLAIN}
-            className="search"
+            className="sinp"
             aria-label={t('settings.appearance.customList')}
             value={draft}
             spellCheck={false}

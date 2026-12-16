@@ -17,6 +17,7 @@ import { inApp } from '../settings/lifetime/tauri';
 import { reveal } from '../files/open';
 import { openExternal } from '../sandbox/link';
 import { autoCheck, checkForUpdate, checkNow, rcUpdates, releaseDetails, type ReleaseInfo, updateSource, useInstall } from '../chrome/rcUpdate';
+import { imeKey } from '../keys';
 
 type T = PageContext['t'];
 type Info = { app: string; core: string | null; macos: string | null; resources?: string | null };
@@ -210,7 +211,7 @@ function Updates({ t }: { t: T }) {
                   {notes && (
                     <>
                       <strong>{t('about.updates.notes')}</strong>
-                      <div data-update-notes style={{ whiteSpace: 'pre-wrap' }}>
+                      <div data-update-notes style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                         {notes}
                       </div>
                     </>
@@ -233,7 +234,7 @@ function Updates({ t }: { t: T }) {
               )}
               <label className="sds" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
                 {t('selfUpdate.folderDesc')}
-                <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
+                <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())} />
               </label>
             </div>
           )

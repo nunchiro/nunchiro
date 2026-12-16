@@ -64,13 +64,13 @@
 .notes-list .srow .notes-pill {
   font-size: var(--fs-11);
   color: var(--muted);
-  border-radius: var(--r-10);
+  border-radius: var(--r-round);
   background: var(--tint-1); /* ticket 1041 A: a tint pill, no outline */
   padding: 1px 8px;
   white-space: nowrap;
 }
 .notes-list .notes-missing {
-  color: color-mix(in srgb, var(--warn) 70%, var(--text)); /* the plain colour is too light for text on the card */
+  color: var(--warn-text);
 }
 .notes-list .notes-form {
   display: flex;

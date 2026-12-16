@@ -22,13 +22,12 @@
   font-size: var(--fs-11);
   font-weight: 600;
   color: var(--muted);
-  text-transform: uppercase;
 }
 .ob-step {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-8);
   width: 100%;
-  padding: 7px var(--sp-8);
+  padding: var(--sp-6) var(--sp-8);
   border: 0;
   border-radius: var(--r-6);
   background: none;
@@ -58,9 +57,7 @@
   color: var(--muted);
 }
 .ob-step[data-done='true'] .ob-n {
-  background: var(--ok);
-  border-color: var(--ok);
-  color: var(--on-status);
+  color: var(--text); /* the check in ink: Settings draws no green */
 }
 .ob-step[data-done='true'] .ob-lbl {
   color: var(--muted);
@@ -74,7 +71,7 @@
   color: var(--select-text); /* muted read 4.3:1 on the select step over the list's tint */
 }
 .ob-panel {
-  padding: 22px 26px;
+  padding: var(--sp-20);
   min-width: 0;
   background: var(--panel);
 }
@@ -96,15 +93,18 @@
 .ob-pill {
   margin-left: auto;
   flex: none;
-  padding: 1px 9px;
+  padding: var(--sp-2) var(--sp-8);
   border-radius: var(--r-pill);
   background: var(--tint-1); /* ticket 1041 A: a tint pill, the word carries the state */
   font-size: var(--fs-12);
   color: var(--muted);
 }
 .ob-pill[data-done='true'] {
-  background: color-mix(in srgb, var(--ok) 12%, transparent);
-  color: var(--ok-text);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  background: var(--tint-2);
+  color: var(--text);
   font-weight: 600;
 }
 /* Ticket 391 part 2 (scene d): the provider cards, the notify rows, the buttons and the recheck line inside a step. */
@@ -158,7 +158,7 @@
 }
 .ob-skp {
   margin-left: var(--sp-4);
-  padding: 0 6px;
+  padding: 0 var(--sp-6);
   border-radius: var(--r-pill);
   background: var(--tint-2);
   font-size: var(--fs-11);
@@ -167,7 +167,7 @@
 .ob-import {
   margin-top: var(--sp-16);
 }
-@media (max-width: 760px) {
+@container settings (max-width: 760px) {
   .ob {
     grid-template-columns: 1fr;
   }

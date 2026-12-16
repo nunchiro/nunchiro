@@ -12,6 +12,7 @@ import { StrokeIcon } from '../shell/NavIcon';
 import { diskFree, diskLow, memTight, PLACEMENTS, stateWord, countText, type Placement } from './Overview';
 import { Diagnostics, NewSessionForm, type Machine, type RowActs, type T } from './MachineRow';
 import { ruleAction } from '../../machines/wire';
+import { imeKey } from '../../keys';
 
 /** The core's worker cap range (`meta::validate_max_workers`). */
 const CAP_MAX = 64;
@@ -85,7 +86,7 @@ function Labels({ t, m, busy, acts }: { t: T; m: FleetMachine; busy: boolean; ac
       {adding === null ? (
         <button type="button" className="machine-btn" aria-label={t('machineUi.labelAdd')} disabled={busy} onClick={() => setAdding('')}>+</button>
       ) : (
-        <input {...PLAIN} className="sinp" autoFocus maxLength={32} aria-label={t('machineUi.labelNew')} placeholder={t('machineUi.labelExample')} value={adding} onChange={(e) => setAdding(e.target.value)} onBlur={add} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), add())} />
+        <input {...PLAIN} className="sinp" autoFocus maxLength={32} aria-label={t('machineUi.labelNew')} placeholder={t('machineUi.labelExample')} value={adding} onChange={(e) => setAdding(e.target.value)} onBlur={add} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && (e.preventDefault(), add()))} />
       )}
     </div>
   );
@@ -315,10 +316,11 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
             value={nameDraft ?? savedDisplayName}
             onChange={(e) => { setNameDraft(e.target.value); setRenameError(''); }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
+              if (e.key === 'Enter') {
                 e.preventDefault();
                 void commitRename(nameDraft ?? savedDisplayName);
-              } else if (e.key === 'Escape' && !e.nativeEvent.isComposing && nameDraft !== null) {
+              } else if (e.key === 'Escape' && nameDraft !== null) {
                 e.preventDefault();
                 e.stopPropagation();
                 setNameDraft(null);
@@ -371,7 +373,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
           <div className="mach-frow"><span>{t('machineUi.labels')}</span><Labels t={t} m={m} busy={busy} acts={acts} /></div>
           <div className="mach-frow">
             <label htmlFor={`role-${m.id}`}>{t('machines.roleNote')}</label>
-            <input {...PLAIN} id={`role-${m.id}`} className="sinp" maxLength={80} placeholder={t('machineUi.rolePlaceholder')} disabled={busy} value={role ?? m.policy?.role_note ?? ''} onChange={(e) => setRole(e.target.value)} onBlur={() => { if (role !== null && role.trim() !== (m.policy?.role_note ?? '')) void acts.set(m, { role_note: role.trim() || null }); setRole(null); }} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()} />
+            <input {...PLAIN} id={`role-${m.id}`} className="sinp" maxLength={80} placeholder={t('machineUi.rolePlaceholder')} disabled={busy} value={role ?? m.policy?.role_note ?? ''} onChange={(e) => setRole(e.target.value)} onBlur={() => { if (role !== null && role.trim() !== (m.policy?.role_note ?? '')) void acts.set(m, { role_note: role.trim() || null }); setRole(null); }} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && e.currentTarget.blur())} />
           </div>
           <p className="mach-help">{t('machineUi.leadReads')}</p>
         </section>

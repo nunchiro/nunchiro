@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { plainError } from '../errors';
 import type { T } from '../i18n';
+import { imeKey } from '../keys';
 import { PLAIN } from '../plainText';
 import { Reset, Row, Sec, Switch, Why } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
@@ -65,14 +66,14 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
           extra={
             <input
               {...PLAIN}
-              className="search mono"
+              className="sinp mono"
               aria-label={t('field.envNames')}
               data-setting="envNames"
               placeholder="AWS_PROFILE NODE_OPTIONS"
               disabled={isRemote}
               value={draft ?? shown}
               onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+              onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && e.currentTarget.blur())}
               onBlur={() => {
                 const next = names(draft ?? shown);
                 if (next.join(' ') !== shown) void setList(next.length ? next : null);
@@ -115,7 +116,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
           extra={
             <input
               {...PLAIN}
-              className="search mono"
+              className="sinp mono"
               aria-label={t('field.envKeepSecrets')}
               data-setting="envKeepSecrets"
               placeholder="ANTHROPIC_API_KEY"
@@ -123,7 +124,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
               aria-describedby={strip ? undefined : 'why-env-keep'}
               value={keepDraft ?? keptShown}
               onChange={(e) => setKeepDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+              onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && e.currentTarget.blur())}
               onBlur={() => {
                 const next = names(keepDraft ?? keptShown);
                 if (next.join(' ') !== keptShown) void setKeep(next.length ? next : null);

@@ -28,6 +28,7 @@ import type { TreeState } from '../types';
 import { registerSettingsPage, registerSettingsSection, type PageContext } from './registry';
 import { SetupScripts } from './setup-scripts';
 import { SharedFiles } from './wt-files';
+import { imeKey } from '../keys';
 import './projects.css';
 
 /** The core's word for a project's folder (tree.rs `FolderState`); a project the core has not answered for reads `ok`. */
@@ -266,7 +267,7 @@ function Name({ t, value, folderName, save }: { t: T; value: string; folderName:
   };
   return (
     <>
-      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && commit()} />
+      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && commit())} />
       <ErrorLine t={t} error={error} className="err" />
     </>
   );

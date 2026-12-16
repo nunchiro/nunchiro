@@ -135,7 +135,7 @@ test('no_plugins: the empty plugin list says how one gets there, and an empty ca
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'plugins');
-  await expect(app.locator('.plg-list [data-setting="plugins"]')).toHaveText('No plugins yet. Copy a plugin folder into ~/.nunchiro/plugins, or make one with nunchiro plugin new <id>');
+  await expect(app.locator('.plg-list [data-setting="plugins"] p')).toHaveText(['No plugins yet. Copy a plugin folder into the plugins folder, or make one with nunchiro plugin new <id>', 'Plugins folder: ~/.nunchiro/plugins']);
   await app.getByRole('button', { name: 'Browse plugins' }).click();
   await expect(app.locator('.plg-browse').getByText("No plugins in the catalogue yet. It lists the plugins published in Nunchiro's repository on GitHub.", { exact: true })).toBeVisible();
 });
@@ -184,7 +184,10 @@ test('no_plugins_card_has_room_and_a_code_font', async ({ app }) => {
   await expect(card).toHaveClass(/\bsempty-card\b/);
   const pad = await card.evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
   expect(pad).toBeGreaterThanOrEqual(8);
-  const font = await card.locator('code').evaluate((el) => getComputedStyle(el).fontFamily);
-  expect(font).not.toBe('monospace');
-  expect(font).toMatch(/SF Mono|Menlo/);
+  const fonts = await card.locator('code').evaluateAll((els) => els.map((el) => getComputedStyle(el).fontFamily));
+  expect(fonts).toHaveLength(2); // the command and the plugins folder
+  for (const font of fonts) {
+    expect(font).not.toBe('monospace');
+    expect(font).toMatch(/SF Mono|Menlo/);
+  }
 });

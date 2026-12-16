@@ -402,9 +402,9 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
         let next_job = || {
             b_helper
                 .next_with_protocol(
-                    Some("0.1.0".into()),
+                    Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Some(3),
                     Duration::from_secs(5),
                 )
                 .expect("expected hands_verb job")
@@ -1026,9 +1026,9 @@ fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
         let next_job = || {
             b_helper
                 .next_with_protocol(
-                    Some("0.2.0".into()),
+                    Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Some(3),
                     Duration::from_secs(5),
                 )
                 .expect("expected hands_verb job")
@@ -1211,9 +1211,9 @@ fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
         let next_job = || {
             b_helper
                 .next_with_protocol(
-                    Some("0.2.0".into()),
+                    Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Some(3),
                     Duration::from_secs(5),
                 )
                 .expect("expected job")
@@ -1461,12 +1461,12 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
     let v2_thread = std::thread::spawn(move || {
         let next_v2 = || {
             b_v2.next_with_protocol(
-                Some("0.2.0".into()),
+                Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(3),
                 Duration::from_secs(5),
             )
-            .expect("expected v2 job")
+            .expect("expected v3 job")
         };
         // Reply A: missing inspect=true
         let ja = next_v2();
@@ -1487,8 +1487,8 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
         .unwrap();
     });
     assert!(b.wait_until_attached(Duration::from_secs(2)));
-    // Wait until helper_protocol_version updates to 2.
-    while b.helper_protocol_version() < nunchiro_wire::HANDS_PROTOCOL_VERSION {
+    // Wait until helper_protocol_version updates to 3.
+    while b.helper_protocol_version() < 3 {
         std::thread::sleep(Duration::from_millis(5));
     }
     let err_a = hands::handle_request(
@@ -1571,9 +1571,9 @@ fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
         for _ in 0..3 {
             let j = b_helper
                 .next_with_protocol(
-                    Some("0.2.0".into()),
+                    Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Some(3),
                     Duration::from_secs(5),
                 )
                 .expect("expected job");
@@ -1753,9 +1753,9 @@ fn lease_revoke_purges_step_book_and_12_min_approved_step_spends_after_lease_exp
         let next_v2 = || {
             b_helper
                 .next_with_protocol(
-                    Some("0.2.0".into()),
+                    Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                    Some(3),
                     Duration::from_secs(5),
                 )
                 .expect("expected job")
@@ -2053,9 +2053,9 @@ const VALID_1PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAA
 
 fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
     b.next_with_protocol(
-        Some("0.1.0".into()),
+        Some("0.3.0".into()),
         vec!["accessibility".into()],
-        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Some(3),
         Duration::from_secs(5),
     )
     .expect("expected hands broker job")
@@ -2081,9 +2081,9 @@ fn lease_refused_when_hotkey_registration_fails() {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let helper = std::thread::spawn(move || {
         let _ = b_helper.next_with_protocol(
-            Some("0.1.0".into()),
+            Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(3),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -2162,9 +2162,9 @@ fn stuck_verb_does_not_block_kill_switch() {
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let helper = std::thread::spawn(move || {
         let _ = b_helper.next_with_protocol(
-            Some("0.1.0".into()),
+            Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(3),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -3679,9 +3679,9 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let helper = std::thread::spawn(move || {
         let _ = b_h.next_with_protocol(
-            Some("0.2.0".into()),
+            Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(3),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();

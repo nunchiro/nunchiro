@@ -337,10 +337,12 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
     let b_helper = b.clone();
     let helper_thread = std::thread::spawn(move || {
         // Job 1: Apps (simulate a buggy helper returning both allowed TextEdit and denied Terminal).
+        // Job 1: Owner Apps -> returns 1 allowlisted + 1 hard-denied + 1 non-allowlisted; core MUST filter!
         let j1 = b_helper
-            .next(
-                Some("0.1.0".into()),
+            .next_with_protocol(
+                Some("0.3.0".into()),
                 vec!["accessibility".into()],
+                Some(3),
                 Duration::from_secs(3),
             )
             .expect("expected apps job");
@@ -357,11 +359,12 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
                 })),
             )
             .unwrap();
-        // Job 2: Windows from `with_hands` agent session -> verifies caller_key propagation.
+        // Job 2: Windows from `with_hands` agent session -> verifies caller_key propagation & v3 protocol.
         let j2 = b_helper
-            .next(
-                Some("0.1.0".into()),
+            .next_with_protocol(
+                Some("0.3.0".into()),
                 vec!["accessibility".into()],
+                Some(3),
                 Duration::from_secs(3),
             )
             .expect("expected windows job");
@@ -374,12 +377,12 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
                 Ok(json!({"bundle_id": "com.apple.TextEdit", "windows": []})),
             )
             .unwrap();
-        // Job 3: Snapshot from `with_hands` agent session -> allowed read-only verb.
+        // Job 3: Snapshot from `with_hands` agent session -> allowed read-only verb (v3).
         let j3 = b_helper
             .next_with_protocol(
-                Some("0.2.0".into()),
+                Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(HANDS_PROTOCOL_VERSION),
+                Some(3),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");
@@ -390,30 +393,32 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
                 Ok(json!({"snapshot_id": "snap-agent-1", "elements": []})),
             )
             .unwrap();
-        // Job 4: Owner Press -> returns ref_stale handoff and carries caller_key = "owner".
-        let j4 = b_helper
-            .next_with_protocol(
-                Some("0.2.0".into()),
-                vec!["accessibility".into()],
-                Some(HANDS_PROTOCOL_VERSION),
-                Duration::from_secs(3),
-            )
-            .expect("expected press job");
-        assert_eq!(j4.args["expected_bundle_id"], json!("com.apple.TextEdit"));
-        assert_eq!(j4.args["expected_team_id"], json!("APPLE"));
-        assert_eq!(j4.args["caller_key"], json!("owner"));
-        b_helper
-            .done(
-                j4.id,
-                Ok(json!({"handoff": true, "reason": "ref_stale", "index": 0})),
-            )
-            .unwrap();
     });
     assert!(b.wait_until_attached(Duration::from_secs(2)));
 
-    let apps_reply = handle_request(
+    // Unleased session Apps returns empty without hitting helper; owner Apps lists allowlisted apps.
+    let unleased_apps = handle_request(
         &dir,
         &with_hands,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Apps,
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    match unleased_apps {
+        HandsReply::VerbResult { verb, data } => {
+            assert_eq!(verb, "apps");
+            assert_eq!(data["apps"], json!([]));
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+
+    let apps_reply = handle_request(
+        &dir,
+        &owner,
         HandsReq::Verb {
             target: None,
             snapshot_id: None,
@@ -478,7 +483,8 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
         lease::LEASE_OPS
     );
 
-    let press_reply = handle_request(
+    // Sessionless owner mutating Press is refused fail-closed (single pipeline requires session).
+    let owner_press_err = handle_request(
         &dir,
         &owner,
         HandsReq::Verb {
@@ -488,14 +494,11 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
         },
         &NoopOutbox,
     )
-    .unwrap();
-    match press_reply {
-        HandsReply::VerbResult { verb, data } => {
-            assert_eq!(verb, "press");
-            assert_eq!(data["reason"], json!("ref_stale"));
-        }
-        other => panic!("expected VerbResult, got {other:?}"),
-    }
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&owner_press_err),
+        Some(HandsRefusalCode::PermissionDenied)
+    );
     helper_thread.join().unwrap();
 
     // 8. Revoking TextEdit immediately refuses subsequent verbs.

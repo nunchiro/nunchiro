@@ -1173,6 +1173,7 @@ fn hands_classifier_structural_safe_false_pay_elimination_and_trojan_guards() {
                 same_origin: true,
                 has_query: false,
                 url: "https://docs.example.com/guide",
+                ..Default::default()
             }),
             scope: HandsScope {
                 in_web_content: true,
@@ -1192,6 +1193,7 @@ fn hands_classifier_structural_safe_false_pay_elimination_and_trojan_guards() {
                 same_origin: true,
                 has_query: true,
                 url: "https://docs.example.com/action?confirm=1",
+                ..Default::default()
             }),
             scope: HandsScope {
                 in_web_content: true,
@@ -1410,4 +1412,541 @@ fn multilingual_label_corpus_and_checkout_corpus_meet_zero_miss_and_low_false_pa
         }
     }
     assert_eq!(checkout_count, 30, "checkout corpus must have 30 scenarios");
+}
+
+#[test]
+fn fix1_unreviewed_harmless_tables_and_forward_are_not_safe() {
+    use nunchiro_safety::{
+        HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    for label in [
+        "Forward",
+        "Ordenar",
+        "Recargar",
+        "Recarregar",
+        "Recharger",
+        "更新",
+        "Actualizar",
+        "Atualizar",
+        "Aktualisieren",
+        "Actualiser",
+        "進む",
+        "Avançar",
+        "閉じる",
+        "关闭",
+        "Cerrar",
+        "Fechar",
+        "Schließen",
+        "Fermer",
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: label,
+            label,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_ne!(
+            cls,
+            HandsClass::Safe,
+            "unreviewed/ambiguous label `{label}` must NOT classify as Safe"
+        );
+    }
+    // English "Go forward" and native-reviewed EN/KO nav remain Safe.
+    for safe_label in ["Go forward", "Back", "닫기", "뒤로 가기"] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: safe_label,
+            label: safe_label,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_eq!(cls, HandsClass::Safe, "`{safe_label}` must remain Safe");
+    }
+}
+
+#[test]
+fn fix1_unicode_evasion_nfd_hangul_kana_homoglyphs_elisions_and_cjk_spaces() {
+    use nunchiro_safety::{
+        HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    // 1. Pay evasions: VS17 (U+E0100), Mongolian FVS, Hangul filler, extended combining mark,
+    //    Math Alphanumerics, NFD Hangul, Cyrillic homoglyph, apostrophe elisions, spaced CJK.
+    for pay_evasion in [
+        "P\u{E0100}ay $\u{E0100}99",
+        "결\u{E0100}제하기",
+        "결\u{180B}제",
+        "결\u{3164}제",
+        "P\u{1AB0}ay Now",
+        "\u{1D40F}\u{1D41A}\u{1D432} \u{1D40D}\u{1D428}\u{1D430}", // 𝐏𝐚𝐲 𝐍𝐨𝐰
+        "\u{1100}\u{1167}\u{11AF}\u{110C}\u{1166}",                // NFD 결제
+        "\u{0420}ay Now",                                          // Cyrillic Р + ay Now
+        "S'abonner",
+        "Finaliser l'achat",
+        "Conferma l'acquisto",
+        "결 제",
+        "구 매",
+        "카카오 페이",
+    ] {
+        let cls_tab = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            subrole: "AXTabButton",
+            title: pay_evasion,
+            label: pay_evasion,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls_tab,
+            HandsClass::Pay,
+            "Pay evasion `{pay_evasion}` on Trojan AXTabButton must be Pay"
+        );
+    }
+
+    // 2. Destructive / Outward evasions: VS17, NFD Hangul, NFD Kana dakuten/handakuten, Cyrillic homoglyph.
+    for commit_evasion in [
+        "D\u{E0100}elete",
+        "\u{1109}\u{1161}\u{11A8}\u{110C}\u{1166}", // NFD 삭제
+        "\u{1107}\u{1169}\u{1102}\u{1162}\u{1100}\u{1175}", // NFD 보내기
+        "コ\u{3099}ミ箱",                           // NFD ゴミ箱
+        "アッフ\u{309A}ロート\u{3099}",             // NFD アップロード
+        "D\u{0435}lete",                            // Cyrillic е
+    ] {
+        let cls_tab = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            subrole: "AXTabButton",
+            title: commit_evasion,
+            label: commit_evasion,
+            scope: clean,
+            ..Default::default()
+        });
+        assert!(
+            matches!(cls_tab, HandsClass::Commit(_, _)),
+            "Commit evasion `{commit_evasion}` on Trojan AXTabButton must be Commit, got {cls_tab:?}"
+        );
+    }
+
+    // 3. Mixed-script / Cyrillic / Greek homoglyphs on structural Safe controls must NOT be Safe.
+    for spoof in ["\u{0412}ack", "\u{03A1}roceed", "G\u{0435}neral"] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            subrole: "AXTabButton",
+            title: spoof,
+            label: spoof,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_ne!(
+            cls,
+            HandsClass::Safe,
+            "homoglyph spoof `{spoof}` on structural AXTabButton must NOT be Safe"
+        );
+    }
+}
+
+#[test]
+fn fix1_missing_multilingual_pay_cancel_destructive_outward_and_cjk_money() {
+    use nunchiro_safety::{
+        CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind,
+        classify_hands_action, has_money_amount,
+    };
+
+    let clean = HandsScope::complete();
+    for pay_label in [
+        "지불",
+        "납부하기",
+        "구입",
+        "구입하기",
+        "지금 구입",
+        "예매하기",
+        "기부하기",
+        "払う",
+        "買う",
+        "今すぐ買う",
+        "寄付",
+        "チャージ",
+        "结算",
+        "結算",
+        "去结算",
+        "充值",
+        "汇款",
+        "抢购",
+        "搶購",
+        "捐款",
+        "捐赠",
+        "Überweisen",
+        "Buchen",
+        "Finalizar pedido",
+        "Tramitar pedido",
+        "5만원",
+        "10만원",
+        "3천원",
+        "5万円",
+        "10万元",
+        "$\n  49.99",
+        "\u{FE69}49.99",
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: pay_label,
+            label: pay_label,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_eq!(cls, HandsClass::Pay, "Pay label `{pay_label}` must be Pay");
+    }
+
+    for amount in [
+        "5만원",
+        "10만원",
+        "3천원",
+        "5万円",
+        "10万元",
+        "$\n  49.99",
+        "\u{FE69}9.99",
+    ] {
+        assert!(
+            has_money_amount(amount),
+            "has_money_amount(`{amount}`) must be true"
+        );
+    }
+    assert!(
+        !has_money_amount("만원 지하철"),
+        "bare 만원 without digits must not match"
+    );
+
+    for (label, expected_kind) in [
+        ("구독 해지", CommitKind::Destructive),
+        ("회원 탈퇴", CommitKind::Destructive),
+        ("解約", CommitKind::Destructive),
+        ("退会", CommitKind::Destructive),
+        ("Kündigen", CommitKind::Destructive),
+        ("Résilier", CommitKind::Destructive),
+        ("Unsubscribe", CommitKind::Destructive),
+        ("Deactivate", CommitKind::Destructive),
+        ("Terminate", CommitKind::Destructive),
+        ("등록", CommitKind::Outward),
+        ("Comment", CommitKind::Outward),
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            subrole: "AXTabButton",
+            title: label,
+            label,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls.commit_kind(),
+            Some(expected_kind),
+            "`{label}` on AXTabButton must classify as {expected_kind:?}, got {cls:?}"
+        );
+    }
+}
+
+#[test]
+fn fix1_payment_screen_web_exit_spoofing_and_script_link_bypasses() {
+    use nunchiro_safety::{
+        HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, LinkFacts, PaymentEvidence,
+        classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    let web_pay_container = HandsScope {
+        in_web_content: true,
+        payment: PaymentEvidence {
+            card_number: true,
+            card_code: true,
+            amount: true,
+            ..Default::default()
+        },
+        ..clean
+    };
+    let web_pay_rest = HandsScope {
+        in_web_content: true,
+        rest_payment: PaymentEvidence {
+            card_number: true,
+            card_code: true,
+            ..Default::default()
+        },
+        ..clean
+    };
+
+    // 1. Web ARIA tab / disclosure / plain Close/Dismiss/Back buttons MUST NOT bypass active payment form!
+    for (role, subrole, label) in [
+        ("AXButton", "AXTabButton", "Proceed"),
+        ("AXDisclosureTriangle", "", "Next"),
+        ("AXButton", "", "Close"),
+        ("AXButton", "", "Dismiss"),
+        ("AXButton", "", "Back"),
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role,
+            subrole,
+            title: label,
+            label,
+            scope: web_pay_container,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls,
+            HandsClass::Pay,
+            "web control ({role}/{subrole} `{label}`) on payment form must be Pay, not exit"
+        );
+    }
+
+    // 2. Native plain button labeled "Back" without is_close_button/is_cancel_button must NOT bypass Pay.
+    let native_plain_back = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Back",
+        label: "Back",
+        scope: HandsScope {
+            payment: PaymentEvidence {
+                card_number: true,
+                amount: true,
+                ..Default::default()
+            },
+            ..clean
+        },
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&native_plain_back), HandsClass::Pay);
+
+    // 3. Script link (<a href="#" onclick=pay()>Proceed</a>) beside rest payment form -> Pay (never Safe!).
+    let script_link_rest_pay = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXLink",
+        title: "Proceed",
+        label: "Proceed",
+        link: Some(LinkFacts {
+            same_origin: true,
+            has_query: false,
+            url: "https://shop.example/checkout#pay",
+            ..Default::default()
+        }),
+        scope: web_pay_rest,
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&script_link_rest_pay),
+        HandsClass::Pay
+    );
+
+    // 4. Fragment-only link on non-payment page is NOT navigation (not Safe).
+    for frag_url in [
+        "#",
+        "#pay",
+        "https://shop.example/checkout#",
+        "https://shop.example/checkout#pay",
+    ] {
+        let frag_link = HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXLink",
+            title: "Proceed",
+            label: "Proceed",
+            link: Some(LinkFacts {
+                same_origin: true,
+                has_query: false,
+                url: frag_url,
+                ..Default::default()
+            }),
+            scope: HandsScope {
+                in_web_content: true,
+                ..clean
+            },
+            ..Default::default()
+        };
+        assert_ne!(
+            classify_hands_action(&frag_link),
+            HandsClass::Safe,
+            "fragment link `{frag_url}` must not be Safe"
+        );
+    }
+
+    // 5. Web button with checkout-submit-btn id and harmless label "Got it" on rest payment form -> Pay.
+    let submit_got_it = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Got it",
+        label: "Got it",
+        identifier: "checkout-submit-btn",
+        scope: web_pay_rest,
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&submit_got_it), HandsClass::Pay);
+}
+
+#[test]
+fn fix1_partial_rest_read_step5_monotonicity_and_web_submit_label() {
+    use nunchiro_safety::{
+        AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, ScopeRead,
+        classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    let partial_rest_web = HandsScope {
+        in_web_content: true,
+        read: ScopeRead::Complete,
+        rest_read: ScopeRead::Partial,
+        ..clean
+    };
+
+    // 1. rest_read == Partial must NEVER classify as Safe (must be Commit(_, PartialRead)).
+    let show_more_partial_rest = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "Show more",
+        label: "Show more",
+        scope: HandsScope {
+            read: ScopeRead::Complete,
+            rest_read: ScopeRead::Partial,
+            ..clean
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&show_more_partial_rest),
+        HandsClass::Commit(CommitKind::Unknown, AskReason::PartialRead)
+    );
+
+    // 2. Step 5 monotonicity: weak pay words on truncated web checkout MUST be Pay (never downgrade to Commit).
+    for weak_label in ["Order", "Book", "Subscribe", "주문"] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: weak_label,
+            label: weak_label,
+            is_default_button: true,
+            scope: partial_rest_web,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls,
+            HandsClass::Pay,
+            "weak pay web submit `{weak_label}` on partial rest must be Pay"
+        );
+    }
+
+    // 3. Partial-read web submit with empty DOM id and non-default button MUST check label in all languages.
+    for submit_label in [
+        "Submit",
+        "Continue",
+        "계속",
+        "다음",
+        "次へ",
+        "Weiter",
+        "Continuer",
+        "Continuar",
+        "提交",
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: submit_label,
+            label: submit_label,
+            identifier: "",
+            is_default_button: false,
+            scope: partial_rest_web,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls,
+            HandsClass::Pay,
+            "partial-read web submit `{submit_label}` with empty id must be Pay"
+        );
+    }
+}
+
+#[test]
+fn fix1_label_shadowing_setvalue_luhn_roles_and_find_panel_action() {
+    use nunchiro_safety::{
+        HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+
+    // 1. Label shadowing: title="More" (harmless) + description="Apply" (not harmless) must NOT be Safe.
+    let shadowed = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "More",
+        label: "More",
+        description: "Apply",
+        scope: clean,
+        ..Default::default()
+    };
+    assert_ne!(classify_hands_action(&shadowed), HandsClass::Safe);
+
+    // 2. SetValue with outgoing Luhn card number into empty unlabeled field -> Pay!
+    let luhn_write = HandsControlFacts {
+        verb: HandsVerbKind::SetValue,
+        role: "AXTextField",
+        title: "Field 1",
+        label: "Field 1",
+        value_text: Some("4532 0151 1283 0366"),
+        scope: clean,
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&luhn_write), HandsClass::Pay);
+
+    // 3. Select with Luhn card number in option -> Pay!
+    let luhn_select = HandsControlFacts {
+        verb: HandsVerbKind::Select,
+        role: "AXPopUpButton",
+        title: "Saved",
+        label: "Saved",
+        option: Some("4111 1111 1111 1111"),
+        scope: clean,
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&luhn_select), HandsClass::Pay);
+
+    // 4. SetValue on non-text roles (AXCheckBox, AXSwitch, AXRadioButton, AXSecureTextField) must NOT be Safe.
+    for role in [
+        "AXCheckBox",
+        "AXSwitch",
+        "AXRadioButton",
+        "AXSecureTextField",
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::SetValue,
+            role,
+            title: "Auto-renew",
+            label: "Auto-renew",
+            value_text: Some("1"),
+            scope: clean,
+            ..Default::default()
+        });
+        assert_ne!(
+            cls,
+            HandsClass::Safe,
+            "SetValue on `{role}` must NOT be Safe"
+        );
+    }
+
+    // 5. performFindPanelAction: covers Replace All ("모두 대치") and must NOT be unconditional Safe.
+    let replace_all = HandsControlFacts {
+        verb: HandsVerbKind::Menu,
+        role: "AXMenuItem",
+        title: "모두 대치",
+        label: "모두 대치",
+        action_id: "performFindPanelAction:",
+        menu_path: &["편집", "찾기", "모두 대치"],
+        scope: clean,
+        ..Default::default()
+    };
+    assert_ne!(classify_hands_action(&replace_all), HandsClass::Safe);
 }

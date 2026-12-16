@@ -83,7 +83,7 @@ extension AXEngine {
                 "index": Int(item.index),
             ])
         }
-        if item.isSecure || isSecureElementOrDescendant(item.element) {
+        if item.isSecure || isSecureElementOrDescendant(item.element, expectedPid: stored.pid) {
             return .refusal([
                 "handoff": true,
                 "reason": "secure_text_field_blocked",
@@ -111,7 +111,7 @@ extension AXEngine {
             defaultButtons: defButtons,
             cancelButtons: cancelBtns,
             closeButtons: closeBtns,
-            pageOrigin: !scopedCtx.originInner.isEmpty ? scopedCtx.originInner : scopedCtx.originOuter,
+            pageOrigin: scopedCtx.pageUrl,
             expectedPid: stored.pid,
             checkValueLuhn: true
         )
@@ -224,7 +224,7 @@ extension AXEngine {
             "index": Int(index),
             "action": "AXPress",
             "bundle_id": proc.bundleId,
-            "window_title": liveWindowTitle,
+            "window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
         ]
         attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
         return out
@@ -314,7 +314,7 @@ extension AXEngine {
             "ok": true,
             "index": Int(index),
             "bundle_id": proc.bundleId,
-            "window_title": liveWindowTitle,
+            "window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
         ]
         attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
         return out
@@ -376,7 +376,7 @@ extension AXEngine {
                 setAXTimeout(child)
                 let title = axString(child, kAXTitleAttribute) ?? ""
                 if title == option {
-                    if isSecureElementOrDescendant(child) {
+                    if isSecureElementOrDescendant(child, expectedPid: proc.pid) {
                         return [
                             "handoff": true,
                             "reason": "secure_text_field_blocked",
@@ -385,7 +385,7 @@ extension AXEngine {
                         ]
                     }
                     matchedChild = child
-                    matchedChildWitness = computeWitness(for: child)
+                    matchedChildWitness = computeWitness(for: child, expectedPid: proc.pid)
                     break
                 }
             }
@@ -426,7 +426,7 @@ extension AXEngine {
         }
         if let child = matchedChild {
             guard elementBelongsToPid(child, proc.pid),
-                  !isSecureElementOrDescendant(child),
+                  !isSecureElementOrDescendant(child, expectedPid: proc.pid),
                   HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
@@ -438,7 +438,7 @@ extension AXEngine {
                     "index": Int(index),
                     "option": option,
                     "bundle_id": proc.bundleId,
-                    "window_title": liveWindowTitle,
+                    "window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
                 ]
                 attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
                 return out
@@ -473,7 +473,7 @@ extension AXEngine {
                     "index": Int(index),
                     "option": option,
                     "bundle_id": proc.bundleId,
-                    "window_title": liveWindowTitle,
+                    "window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
                 ]
                 attachWitnessWindowHint(&out, pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle)
                 return out
@@ -496,6 +496,8 @@ extension AXEngine {
 
     func runMenu(
         spec: AllowlistSpec,
+        callerKey: String,
+        snapshotId: String?,
         path: [String],
         precheck: Bool,
         expectedWitnessHash: String?
@@ -504,12 +506,16 @@ extension AXEngine {
         try Self.validateMenuPath(path)
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
-        let proc = try HandsPolicy.findAndVerifyApp(
-            bundleId: spec.bundleId,
-            expectedTeamId: spec.teamId,
-            electronHint: spec.electron,
-            allowBrowser: spec.allowBrowser
-        )
+        let stored: StoredSnapshot
+        let proc: VerifiedTargetProcess
+        switch try resolveSnapshot(spec: spec, callerKey: callerKey, snapshotId: snapshotId) {
+        case .ok(let s, let p):
+            stored = s; proc = p
+        case .evicted:
+            return ["handoff": true, "reason": "snapshot_evicted", "path": path]
+        case .stale:
+            return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
         if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
@@ -519,16 +525,29 @@ extension AXEngine {
         }
         defer { releaseManualAXIfUnused(for: procKey) }
 
-        let windows = axWindows(of: appEl, expectedPid: proc.pid)
-        if !windows.isEmpty && windows.allSatisfy({ isWindowMinimizedFailClosed($0) }) {
+        let targetWindow = stored.windowElement
+        guard elementBelongsToPid(targetWindow, proc.pid) else {
+            return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
+        setAXTimeout(targetWindow)
+        guard axString(targetWindow, kAXRoleAttribute) != nil else {
+            return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
+        if isWindowMinimizedFailClosed(targetWindow) {
             return ["handoff": true, "reason": "window_minimized", "path": path]
         }
-        let activeWindow = focusedOrMainWindow(
-            of: appEl,
-            expectedPid: proc.pid,
-            fallbackWindows: windows
-        )
-        let liveWindowTitle = activeWindow.flatMap { axString($0, kAXTitleAttribute) } ?? ""
+        let liveWindowTitle = axString(targetWindow, kAXTitleAttribute) ?? ""
+        if liveWindowTitle != stored.windowTitle {
+            return [
+                "handoff": true,
+                "reason": "ref_stale",
+                "path": path,
+                "expected_window_title": Self.cleanAndRedactText(stored.windowTitle, maxLen: 200),
+                "actual_window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
+            ]
+        }
+        let cleanWindowTitle = Self.cleanAndRedactText(liveWindowTitle, maxLen: 200)
+        let activeWindow: AXUIElement? = targetWindow
         let scopedCtx: ScopedContextSummary
         if let win = activeWindow {
             scopedCtx = inspectScopedContext(
@@ -538,27 +557,32 @@ extension AXEngine {
                 expectedPid: proc.pid
             )
         } else {
+            // Unreadable window fails closed as unread + edited (never complete).
             scopedCtx = ScopedContextSummary(
                 containerRole: "",
                 containerSubrole: "",
                 containerTitle: "",
                 containerPath: [],
-                containerRead: "complete",
+                targetAncestors: [],
+                containerRead: "unread",
                 containerButtons: [],
                 containerDefaultButton: "",
                 containerFieldHints: [],
                 containerTexts: [],
                 containerEditableValues: [],
-                restRead: "complete",
+                restRead: "unread",
                 restFieldHints: [],
                 windowInputs: [],
+                windowInputsDigest: Self.sha256Hex("unread"),
+                windowInputsComplete: false,
                 selectedRows: [],
                 originOuter: "",
                 originInner: "",
+                pageUrl: "",
                 inWebContent: false,
-                windowEdited: false,
+                windowEdited: true,
                 fields: [],
-                windowStateHash: Self.sha256Hex("ax-window-state-v3\0\(liveWindowTitle)")
+                windowStateHash: Self.sha256Hex("ax-window-state-v3\0unread\0\(cleanWindowTitle)")
             )
         }
         guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
@@ -679,7 +703,8 @@ extension AXEngine {
                 "bundle_id": proc.bundleId,
                 "team_id": proc.teamId,
                 "app_name": proc.localizedName,
-                "window_title": liveWindowTitle,
+                "window_title": cleanWindowTitle,
+                "snapshot_id": stored.snapshotId,
                 "path": path,
                 "role": witness.role,
                 "title": witness.title,
@@ -710,7 +735,7 @@ extension AXEngine {
                 "path": path,
             ]
         }
-        var out: [String: Any] = ["ok": true, "path": path, "bundle_id": proc.bundleId, "window_title": liveWindowTitle]
+        var out: [String: Any] = ["ok": true, "path": path, "bundle_id": proc.bundleId, "window_title": cleanWindowTitle]
         if let win = activeWindow {
             attachWitnessWindowHint(&out, pid: proc.pid, windowElement: win, windowTitle: liveWindowTitle)
         }
@@ -725,44 +750,17 @@ extension AXEngine {
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
+        let stored: StoredSnapshot
         let proc: VerifiedTargetProcess
-        let targetWindow: AXUIElement
-        if let sid = snapshotId, !sid.isEmpty {
-            guard !callerKey.isEmpty,
-                  let stored = snapshotCache.lookup(id: sid, callerKey: callerKey) else {
-                if !callerKey.isEmpty && snapshotCache.wasEvicted(id: sid, callerKey: callerKey) {
-                    return ["handoff": true, "reason": "snapshot_evicted"]
-                }
-                return ["handoff": true, "reason": "ref_stale"]
-            }
-            snapshotCache.touch(id: sid)
-            guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
-                  stored.teamId == spec.teamId else {
-                throw HelperError.message("hands_app_not_allowed: snapshot belongs to a different app identity")
-            }
-            proc = try HandsPolicy.verifyLiveProcess(
-                pid: stored.pid,
-                expectedBundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: spec.electron || stored.electron,
-                allowBrowser: spec.allowBrowser,
-                expectedStartStamp: stored.startStamp
-            )
-            targetWindow = stored.windowElement
-        } else {
-            proc = try HandsPolicy.findAndVerifyApp(
-                bundleId: spec.bundleId,
-                expectedTeamId: spec.teamId,
-                electronHint: spec.electron,
-                allowBrowser: spec.allowBrowser
-            )
-            let appEl = AXUIElementCreateApplication(proc.pid)
-            setAXTimeout(appEl)
-            guard let (win, _) = findWindow(appElement: appEl, expectedPid: proc.pid, query: "") else {
-                return ["handoff": true, "reason": "window_not_found"]
-            }
-            targetWindow = win
+        switch try resolveSnapshot(spec: spec, callerKey: callerKey, snapshotId: snapshotId) {
+        case .ok(let s, let p):
+            stored = s; proc = p
+        case .evicted:
+            return ["handoff": true, "reason": "snapshot_evicted"]
+        case .stale:
+            return ["handoff": true, "reason": "ref_stale"]
         }
+        let targetWindow = stored.windowElement
 
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)

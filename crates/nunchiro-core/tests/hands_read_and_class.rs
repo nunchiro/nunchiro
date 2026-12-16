@@ -591,3 +591,591 @@ fn screen_state_facts_parsed_into_live_element_witness() {
     assert_eq!(w.screen_on_console, Some(true));
     assert_eq!(w.screen_locked, Some(true));
 }
+
+#[test]
+fn fix1_apps_verb_is_lease_scoped_for_sessions_and_skips_helper_when_unleased() {
+    let home = TestHome::new("apps-scoped");
+    allow_textedit(&home.0);
+    let sess_a = agent_caller("sess-a");
+    let sess_b = agent_caller("sess-b");
+    let outbox = CaptureOutbox::default();
+
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    lease::for_home(&home.0)
+        .grant(
+            "sess-a",
+            "com.apple.TextEdit",
+            "APPLE",
+            nunchiro_core::queue::now_ms(),
+        )
+        .unwrap();
+
+    // Session B has ZERO leases -> must immediately return {"apps": []} without hitting broker/helper!
+    let reply_b = hands::handle_request(
+        &home.0,
+        &sess_b,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Apps,
+        },
+        &outbox,
+    )
+    .expect("unleased session Apps must return empty list without spawning helper");
+    match reply_b {
+        nunchiro_wire::HandsReply::VerbResult { verb, data } => {
+            assert_eq!(verb, "apps");
+            assert_eq!(data["apps"], json!([]));
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+
+    // Session A holds a live TextEdit lease -> broker only receives TextEdit in allowlist.
+    let b = broker::for_home(&home.0);
+    let b_h = b.clone();
+    let helper = std::thread::spawn(move || {
+        let job = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected apps job for leased session A");
+        let allowlist = job.args["allowlist"].as_array().unwrap();
+        assert_eq!(allowlist.len(), 1);
+        assert_eq!(allowlist[0]["bundle_id"], json!("com.apple.TextEdit"));
+        b_h.done(
+            job.id,
+            Ok(json!({
+                "apps": [
+                    {"bundle_id": "com.apple.TextEdit", "team_id": "APPLE", "is_apple_platform": true, "name": "TextEdit"}
+                ]
+            })),
+        )
+        .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+    let reply_a = hands::handle_request(
+        &home.0,
+        &sess_a,
+        HandsReq::Verb {
+            target: None,
+            snapshot_id: None,
+            verb: HandVerb::Apps,
+        },
+        &outbox,
+    )
+    .unwrap();
+    helper.join().unwrap();
+    match reply_a {
+        nunchiro_wire::HandsReply::VerbResult { data, .. } => {
+            assert_eq!(data["apps"].as_array().unwrap().len(), 1);
+        }
+        other => panic!("expected VerbResult, got {other:?}"),
+    }
+}
+
+#[test]
+fn fix1_unconditional_min_protocol_3_blocks_v2_helper_on_snapshot_and_precheck() {
+    let home = TestHome::new("uncond-v3");
+    allow_textedit(&home.0);
+    let caller = agent_caller("sess-v3");
+    let outbox = CaptureOutbox::default();
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    lease::for_home(&home.0)
+        .grant(
+            "sess-v3",
+            "com.apple.TextEdit",
+            "APPLE",
+            nunchiro_core::queue::now_ms(),
+        )
+        .unwrap();
+
+    // Attach a v2 helper ONLY; handle_request for Snapshot and Press MUST refuse with UnsupportedOp!
+    let b = broker::for_home(&home.0);
+    let b_v2 = Arc::clone(&b);
+    let v2_poller = std::thread::spawn(move || {
+        b_v2.next_with_protocol(
+            Some("0.2.0".into()),
+            vec![],
+            Some(2),
+            Duration::from_millis(400),
+        )
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    let snap_err = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: "Doc".into(),
+                tree: false,
+            },
+        },
+        &outbox,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&snap_err),
+        Some(HandsRefusalCode::UnsupportedOp),
+        "Snapshot must unconditionally require min_protocol=3 against v2 helper: {snap_err}"
+    );
+
+    let press_err = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        &outbox,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&press_err),
+        Some(HandsRefusalCode::UnsupportedOp),
+        "Press precheck must unconditionally require min_protocol=3 against v2 helper: {press_err}"
+    );
+    assert!(
+        v2_poller.join().unwrap().is_none(),
+        "v2 helper must never receive a v3 job"
+    );
+}
+
+#[test]
+fn fix1_missing_texts_buttons_booleans_and_shortcut_mods_fail_closed() {
+    // 1. Missing `texts` or `buttons` in v3 container degrades container_read to Unread.
+    let missing_texts = json!({
+        "inspect": true,
+        "role": "AXButton",
+        "title": "Show more",
+        "label": "Show more",
+        "is_default_button": false,
+        "window_edited": false,
+        "in_web_content": false,
+        "target_value_luhn": false,
+        "container": { "role": "AXGroup", "read": "complete", "field_hints": [], "buttons": [] },
+        "rest": { "read": "complete", "field_hints": [] },
+        "witness_hash": hex64('a')
+    });
+    let wt = step::LiveElementWitness::from_helper_json(&missing_texts);
+    assert_eq!(wt.container_read, ScopeRead::Unread);
+
+    let missing_buttons = json!({
+        "inspect": true,
+        "role": "AXButton",
+        "title": "Show more",
+        "label": "Show more",
+        "is_default_button": false,
+        "window_edited": false,
+        "in_web_content": false,
+        "target_value_luhn": false,
+        "container": { "role": "AXGroup", "read": "complete", "field_hints": [], "texts": [] },
+        "rest": { "read": "complete", "field_hints": [] },
+        "witness_hash": hex64('b')
+    });
+    let wb = step::LiveElementWitness::from_helper_json(&missing_buttons);
+    assert_eq!(wb.container_read, ScopeRead::Unread);
+
+    // 2. Missing boolean facts in v3 degrade to Partial and fail-closed `window_edited = true`.
+    let missing_bools = json!({
+        "inspect": true,
+        "role": "AXButton",
+        "subrole": "AXCloseButton",
+        "title": "Close",
+        "label": "Close",
+        "is_close_button": true,
+        "container": { "role": "AXGroup", "read": "complete", "field_hints": [], "texts": [], "buttons": [] },
+        "rest": { "read": "complete", "field_hints": [] },
+        "witness_hash": hex64('c')
+    });
+    let wbool = step::LiveElementWitness::from_helper_json(&missing_bools);
+    assert!(
+        wbool.window_edited,
+        "missing window_edited must fail closed to true"
+    );
+    assert_ne!(wbool.container_read, ScopeRead::Complete);
+
+    // 3. Rolling-update compat: v3 payload with legacy `pay_context: true, truncated: true`
+    //    AND complete `container`/`rest` MUST use v3 scopes (Complete, no fake card_number).
+    let rolling_v3 = json!({
+        "inspect": true,
+        "pay_context": true,
+        "truncated": true,
+        "role": "AXButton",
+        "title": "Show more",
+        "label": "Show more",
+        "is_default_button": false,
+        "window_edited": false,
+        "in_web_content": false,
+        "target_value_luhn": false,
+        "container": { "role": "AXGroup", "read": "complete", "field_hints": [], "texts": [], "buttons": ["Show more"] },
+        "rest": { "read": "complete", "field_hints": [] },
+        "witness_hash": hex64('d')
+    });
+    let wr = step::LiveElementWitness::from_helper_json(&rolling_v3);
+    assert_eq!(wr.container_read, ScopeRead::Complete);
+    assert_eq!(wr.rest_read, ScopeRead::Complete);
+    assert!(!wr.container_payment.card_number);
+
+    // 4. Shortcut with missing `mods` must NOT default to 0 (Command-only ⌘F Safe).
+    let missing_mods = json!({
+        "inspect": true,
+        "role": "AXMenuItem",
+        "title": "Find & Replace",
+        "label": "Find & Replace",
+        "shortcut": { "char": "F" },
+        "is_default_button": false,
+        "window_edited": false,
+        "in_web_content": false,
+        "target_value_luhn": false,
+        "container": { "role": "AXWindow", "read": "complete", "field_hints": [], "texts": [], "buttons": [] },
+        "rest": { "read": "complete", "field_hints": [] },
+        "witness_hash": hex64('e')
+    });
+    let wm = step::LiveElementWitness::from_helper_json(&missing_mods);
+    assert_eq!(wm.shortcut_mods, None);
+}
+
+#[test]
+fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
+    let home = TestHome::new("redact-all");
+    allow_textedit(&home.0);
+    let caller = agent_caller("sess-red");
+    let outbox = CaptureOutbox::default();
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    lease::for_home(&home.0)
+        .grant(
+            "sess-red",
+            "com.apple.TextEdit",
+            "APPLE",
+            nunchiro_core::queue::now_ms(),
+        )
+        .unwrap();
+
+    let tok = format!("sk-proj-{}", "c3d4".repeat(8));
+    let leak_prefix = format!("sk-proj-{}", "c3d4".repeat(4));
+    let b = broker::for_home(&home.0);
+    let b_h = b.clone();
+    let tok_h = tok.clone();
+    let helper = std::thread::spawn(move || {
+        // 1. Windows reply carrying secret token in title
+        let j1 = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected windows job");
+        b_h.done(
+            j1.id,
+            Ok(json!({
+                "bundle_id": "com.apple.TextEdit",
+                "windows": [{"index": 0, "title": format!("Secret Bearer {tok_h}")}]
+            })),
+        )
+        .unwrap();
+        // 2. Snapshot reply carrying secret token in `identifier`
+        let j2 = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected snapshot job");
+        b_h.done(
+            j2.id,
+            Ok(json!({
+                "snapshot_id": "snap-id-red",
+                "window_title": "Clean",
+                "elements": [{"index": 0, "role": "AXButton", "title": "OK", "identifier": format!("api_key={tok_h}")}]
+            })),
+        )
+        .unwrap();
+        // 3. Precheck handoff carrying secret token in window_title
+        let j3 = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected precheck job");
+        b_h.done(
+            j3.id,
+            Ok(json!({
+                "handoff": true,
+                "reason": "ref_stale",
+                "actual_window_title": format!("Draft {tok_h}")
+            })),
+        )
+        .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    let win_reply = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Windows {
+                app: "com.apple.TextEdit".into(),
+            },
+        },
+        &outbox,
+    )
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&win_reply)
+            .unwrap()
+            .contains(&leak_prefix)
+    );
+
+    let snap_reply = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: None,
+            verb: HandVerb::Snapshot {
+                window: "Clean".into(),
+                tree: false,
+            },
+        },
+        &outbox,
+    )
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&snap_reply)
+            .unwrap()
+            .contains(&leak_prefix)
+    );
+
+    let handoff_reply = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-id-red".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        &outbox,
+    )
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&handoff_reply)
+            .unwrap()
+            .contains(&leak_prefix)
+    );
+    helper.join().unwrap();
+
+    // 4. Plaintext CVV with id="cvc" and empty label must NOT reach OwnerAsk::Step.fields.
+    let cvv_json = json!({
+        "inspect": true,
+        "role": "AXButton",
+        "title": "Submit",
+        "label": "Submit",
+        "fields": [{"label": "", "id": "cvc", "value": "123"}],
+        "window_inputs": [{"role": "AXTextField", "label": "", "id": "cvc", "value": "123"}],
+        "witness_hash": hex64('f')
+    });
+    let w_cvv = step::LiveElementWitness::from_helper_json(&cvv_json);
+    let card = step::build_step_card(
+        "sess-red",
+        "com.apple.TextEdit",
+        "APPLE",
+        Some("snap-1".into()),
+        &HandVerb::Press { index: 0 },
+        &w_cvv,
+        hex64('1'),
+        None,
+    );
+    let card_str = serde_json::to_string(&card).unwrap();
+    assert!(
+        !card_str.contains("\"123\""),
+        "plaintext CVV leaked onto card: {card_str}"
+    );
+}
+
+#[test]
+fn fix1_row_shift_tail_tamper_uncapped_inputs_and_card_priority() {
+    let verb = HandVerb::Press { index: 12 };
+    let outward = Some(HandsClass::Commit(CommitKind::Outward, AskReason::Outward));
+    let destructive = Some(HandsClass::Commit(
+        CommitKind::Destructive,
+        AskReason::Destructive,
+    ));
+
+    let make_w = |row_text: &str, val_sha: &str, all_inputs_sha: &str, rest_read: &str| {
+        let mut checkbox_fields = Vec::new();
+        for i in 0..25 {
+            checkbox_fields.push(json!({"label": format!("Flag {i}"), "value": "off"}));
+        }
+        step::LiveElementWitness::from_helper_json(&json!({
+            "inspect": true,
+            "pid_start_stamp": "1700000000.1",
+            "window_title": "Mail",
+            "role": "AXButton",
+            "title": "Delete",
+            "label": "Delete",
+            "identifier": "del-btn",
+            "is_default_button": false,
+            "window_edited": false,
+            "in_web_content": false,
+            "target_value_luhn": false,
+            "container": {
+                "role": "AXWindow",
+                "read": "complete",
+                "buttons": ["Delete"],
+                "field_hints": [],
+                "texts": [],
+                "editable_values": [
+                    {"role": "AXTextArea", "label": "Body", "id": "body", "value": "same-200-prefix", "value_sha256": val_sha}
+                ]
+            },
+            "rest": { "read": rest_read, "field_hints": [] },
+            "target_ancestors": [{"role": "AXRow", "identifier": "r1", "text": row_text}],
+            "fields": checkbox_fields,
+            "window_inputs": [
+                {"role": "AXTextField", "label": "To", "id": "to", "value": "alice@example.com", "value_sha256": val_sha}
+            ],
+            "window_inputs_sha256": all_inputs_sha,
+            "window_inputs_complete": rest_read == "complete",
+            "selected_rows": ["TaxReturn.pdf"],
+            "witness_hash": hex64('a')
+        }))
+    };
+
+    let w_base = make_w("Draft.txt", &hex64('1'), &hex64('2'), "complete");
+    let w_row_shift = make_w("TaxReturn.pdf", &hex64('1'), &hex64('2'), "complete");
+    let w_tail_tamper = make_w("Draft.txt", &hex64('9'), &hex64('2'), "complete");
+    let w_41st_input = make_w("Draft.txt", &hex64('1'), &hex64('8'), "complete");
+    let w_partial_rest = make_w("Draft.txt", &hex64('1'), &hex64('2'), "partial");
+
+    let h_base =
+        step::witness_state_hash_for_class("com.apple.mail", "APPLE", &verb, &w_base, destructive);
+    let h_shift = step::witness_state_hash_for_class(
+        "com.apple.mail",
+        "APPLE",
+        &verb,
+        &w_row_shift,
+        destructive,
+    );
+    let h_tail = step::witness_state_hash_for_class(
+        "com.apple.mail",
+        "APPLE",
+        &verb,
+        &w_tail_tamper,
+        outward,
+    );
+    let h_base_out =
+        step::witness_state_hash_for_class("com.apple.mail", "APPLE", &verb, &w_base, outward);
+    let h_41 = step::witness_state_hash_for_class(
+        "com.apple.mail",
+        "APPLE",
+        &verb,
+        &w_41st_input,
+        outward,
+    );
+    let h_part = step::witness_state_hash_for_class(
+        "com.apple.mail",
+        "APPLE",
+        &verb,
+        &w_partial_rest,
+        outward,
+    );
+
+    assert_ne!(
+        h_base, h_shift,
+        "row shift must change Destructive witness hash"
+    );
+    assert_ne!(
+        h_base_out, h_tail,
+        "tail tamper past char 200 (value_sha256) must change hash"
+    );
+    assert_ne!(
+        h_base_out, h_41,
+        "41st input change (window_inputs_sha256) must change hash"
+    );
+    assert_ne!(
+        h_base_out, h_part,
+        "rest_read completeness must be bound in hash"
+    );
+
+    // Card must prioritize Row, Selected, and To ahead of 25 container checkbox fields!
+    let card = step::build_step_card(
+        "sess-w",
+        "com.apple.mail",
+        "APPLE",
+        Some("snap-1".into()),
+        &verb,
+        &w_base,
+        h_base,
+        None,
+    );
+    let OwnerAsk::Step { fields, .. } = card else {
+        panic!("expected Step card");
+    };
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.label == "Row" && f.value == "Draft.txt"),
+        "missing Row: {fields:?}"
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.label == "Selected" && f.value == "TaxReturn.pdf"),
+        "missing Selected: {fields:?}"
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.label == "To" && f.value == "alice@example.com"),
+        "missing To: {fields:?}"
+    );
+}
+
+#[test]
+fn fix1_sessionless_owner_mutating_verb_is_refused() {
+    let home = TestHome::new("owner-no-mut");
+    allow_textedit(&home.0);
+    let owner = HandsCaller {
+        owner: true,
+        owner_window: true,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        binding_epoch: 0,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    let outbox = CaptureOutbox::default();
+    let err = hands::handle_request(
+        &home.0,
+        &owner,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        &outbox,
+    )
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::PermissionDenied),
+        "sessionless owner mutating verb must be refused: {err}"
+    );
+}

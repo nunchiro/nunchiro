@@ -24,7 +24,7 @@ mod facts;
 mod run;
 
 use super::allowlist::{AllowlistStore, format_policy_refusal};
-use super::{HandsCaller, OutboxBridge, broker, stage};
+use super::{HandsCaller, OutboxBridge, broker, lease, stage};
 use facts::{filter_apps_reply, record_verb_outcome};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, check_hard_denylist,
@@ -120,8 +120,23 @@ fn require_snapshot_id(snapshot_id: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn dispatch_apps_verb(home: &Path) -> Result<HandsReply, String> {
-    let active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
+fn dispatch_apps_verb(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
+    let mut active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
+    if let Some(sid) = caller.session_id.as_deref() {
+        lease::refresh_kill_switch_from_broker(home);
+        let session_leases = lease::for_home(home).list(Some(sid), crate::queue::now_ms());
+        active.retain(|entry| {
+            session_leases.iter().any(|l| {
+                l.bundle_id.eq_ignore_ascii_case(&entry.bundle_id) && l.team_id == entry.team_id
+            })
+        });
+        if active.is_empty() {
+            return Ok(HandsReply::VerbResult {
+                verb: "apps".to_string(),
+                data: json!({ "apps": [] }),
+            });
+        }
+    }
     let allowlist_json: Vec<Value> = active
         .iter()
         .map(|e| {
@@ -185,7 +200,7 @@ pub fn handle_verb(
         HandVerb::Screenshot { window } => {
             handle_screenshot(home, caller, target.as_deref(), window)
         }
-        HandVerb::Apps => dispatch_apps_verb(home),
+        HandVerb::Apps => dispatch_apps_verb(home, caller),
         HandVerb::Windows { app } => {
             if let Some(t) = target.as_deref()
                 && !t.eq_ignore_ascii_case(app)

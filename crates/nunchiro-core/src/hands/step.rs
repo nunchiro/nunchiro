@@ -186,40 +186,91 @@ pub fn build_lease_card(
     }
 }
 
+fn is_text_input_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" | "AXDateField"
+    )
+}
+
 fn append_witness_card_fields(fields: &mut Vec<Field>, witness: &LiveElementWitness) {
-    for f in &witness.fields {
-        if fields.len() >= FIELDS_MAX {
-            break;
-        }
-        if nunchiro_safety::step::has_payment_field_hint(&f.label) {
-            continue;
-        }
-        fields.push(f.clone());
+    // 1. Show enclosing row/ancestor context first (row-shift protection on Destructive/Outward).
+    if fields.len() < FIELDS_MAX
+        && let Some(row_txt) = witness
+            .target_ancestors
+            .iter()
+            .map(|(_, _, txt)| txt.as_str())
+            .find(|t| !t.is_empty())
+        && !nunchiro_safety::step::contains_luhn_card_number(row_txt)
+    {
+        fields.push(Field {
+            label: "Row".into(),
+            value: clean_line(row_txt, TEXT_MAX),
+        });
     }
-    for wi in &witness.window_inputs {
-        if fields.len() >= FIELDS_MAX {
-            break;
-        }
-        if wi.value.is_empty() || nunchiro_safety::step::has_payment_field_hint(&wi.label) {
-            continue;
-        }
-        let lbl = if wi.label.is_empty() {
-            wi.role.clone()
-        } else {
-            wi.label.clone()
-        };
-        if !fields.iter().any(|f| f.label == lbl && f.value == wi.value) {
-            fields.push(Field {
-                label: lbl,
-                value: wi.value.clone(),
-            });
-        }
-    }
+    // 2. Always preserve Selected rows ahead of noisy container fields.
     if !witness.selected_rows.is_empty() && fields.len() < FIELDS_MAX {
         fields.push(Field {
             label: "Selected".into(),
             value: clean_line(&witness.selected_rows.join(", "), TEXT_MAX),
         });
+    }
+    // 3. Warn when whole-window scan was incomplete.
+    if (witness.rest_read.is_incomplete() || witness.window_inputs_complete == Some(false))
+        && fields.len() < FIELDS_MAX
+    {
+        fields.push(Field {
+            label: "Scan".into(),
+            value: "incomplete window read".into(),
+        });
+    }
+    // 4. Prioritize non-empty whole-window text inputs (To/BCC/Subject/Body) ahead of container checkboxes.
+    for pass_text_only in [true, false] {
+        for wi in &witness.window_inputs {
+            if fields.len() >= FIELDS_MAX {
+                break;
+            }
+            if is_text_input_role(&wi.role) != pass_text_only {
+                continue;
+            }
+            if wi.value.is_empty()
+                || (!pass_text_only && wi.value.eq_ignore_ascii_case("off"))
+                || nunchiro_safety::classify_field_hint(&wi.label, &wi.id, "", false)
+                    != nunchiro_safety::FieldPaymentKind::None
+                || nunchiro_safety::step::contains_luhn_card_number(&wi.value)
+            {
+                continue;
+            }
+            let lbl = if wi.label.is_empty() {
+                wi.role.clone()
+            } else {
+                wi.label.clone()
+            };
+            if !fields.iter().any(|f| f.label == lbl && f.value == wi.value) {
+                fields.push(Field {
+                    label: lbl,
+                    value: wi.value.clone(),
+                });
+            }
+        }
+    }
+    // 5. Fill remaining slots with container fields (scrubbing payment hints & Luhn values).
+    for f in &witness.fields {
+        if fields.len() >= FIELDS_MAX {
+            break;
+        }
+        if f.value.eq_ignore_ascii_case("off")
+            || nunchiro_safety::step::has_payment_field_hint(&f.label)
+            || nunchiro_safety::step::contains_luhn_card_number(&f.value)
+        {
+            continue;
+        }
+        if !fields
+            .iter()
+            .any(|existing| existing.label == f.label && existing.value == f.value)
+        {
+            fields.push(f.clone());
+        }
     }
 }
 

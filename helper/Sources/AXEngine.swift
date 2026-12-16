@@ -25,6 +25,8 @@ struct ElementWitness: Equatable {
     let linkSameOrigin: Bool?
     let linkHasQuery: Bool?
     let linkUrl: String?
+    let linkIsFragmentOnly: Bool?
+    let linkPageUrl: String?
     let targetValueLuhn: Bool
 
     init(
@@ -47,6 +49,8 @@ struct ElementWitness: Equatable {
         linkSameOrigin: Bool? = nil,
         linkHasQuery: Bool? = nil,
         linkUrl: String? = nil,
+        linkIsFragmentOnly: Bool? = nil,
+        linkPageUrl: String? = nil,
         targetValueLuhn: Bool = false
     ) {
         self.role = role
@@ -68,6 +72,8 @@ struct ElementWitness: Equatable {
         self.linkSameOrigin = linkSameOrigin
         self.linkHasQuery = linkHasQuery
         self.linkUrl = linkUrl
+        self.linkIsFragmentOnly = linkIsFragmentOnly
+        self.linkPageUrl = linkPageUrl
         self.targetValueLuhn = targetValueLuhn
     }
 
@@ -139,6 +145,7 @@ struct ScopedContextSummary: Equatable {
     let containerSubrole: String
     let containerTitle: String
     let containerPath: [[String: String]]
+    let targetAncestors: [[String: String]]
     let containerRead: String
     let containerButtons: [String]
     let containerDefaultButton: String
@@ -148,9 +155,12 @@ struct ScopedContextSummary: Equatable {
     let restRead: String
     let restFieldHints: [FieldHintFact]
     let windowInputs: [[String: String]]
+    let windowInputsDigest: String
+    let windowInputsComplete: Bool
     let selectedRows: [String]
     let originOuter: String
     let originInner: String
+    let pageUrl: String
     let inWebContent: Bool
     let windowEdited: Bool
     let fields: [[String: String]]
@@ -192,6 +202,12 @@ struct StoredSnapshot {
 
 enum SnapshotResolveResult {
     case ok(StoredSnapshot, IndexedElement, VerifiedTargetProcess)
+    case evicted
+    case stale
+}
+
+enum SnapshotWindowResolveResult {
+    case ok(StoredSnapshot, VerifiedTargetProcess)
     case evicted
     case stale
 }
@@ -242,9 +258,11 @@ struct SnapshotLRUCache<Value> {
             }
         }
 
-        // 2. Enforce global total cap by evicting the globally oldest entry.
+        // 2. Enforce global total cap: evict the inserting caller's own oldest entry first
+        // before touching another caller's entries.
         while order.count > maxTotal {
-            let evictedId = order.removeFirst()
+            let evictIdx = order.firstIndex(where: { $0 != id && entries[$0]?.callerKey == callerKey }) ?? 0
+            let evictedId = order.remove(at: evictIdx)
             if let removed = entries.removeValue(forKey: evictedId) {
                 recordEvicted(id: evictedId, callerKey: removed.callerKey)
                 evicted.append(removed.value)
@@ -1034,8 +1052,11 @@ final class AXEngine: @unchecked Sendable {
                 guard let path = verbObj["path"] as? [String], !path.isEmpty else {
                     throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
                 }
+                let snapshotId = args["snapshot_id"] as? String
                 return try runMenu(
                     spec: spec,
+                    callerKey: callerKey,
+                    snapshotId: snapshotId,
                     path: path,
                     precheck: precheck,
                     expectedWitnessHash: expectedWitnessHash
@@ -1157,9 +1178,15 @@ final class AXEngine: @unchecked Sendable {
         if alreadyEnabled {
             return nil
         }
-        let wasEnabled = axBool(appElement, "AXManualAccessibility") ?? false
-        if wasEnabled {
-            // Already enabled by VoiceOver / another assistive tool: never track or turn off.
+        let (rawManual, manualErr) = axAttributeWithStatus(appElement, "AXManualAccessibility")
+        if manualErr == .success {
+            let wasEnabled = (rawManual as? Bool) ?? (rawManual as? NSNumber)?.boolValue ?? true
+            if wasEnabled {
+                // Already enabled by VoiceOver / another assistive tool: never track or turn off.
+                return nil
+            }
+        } else if manualErr != .noValue && manualErr != .attributeUnsupported {
+            // Read error: fail closed (do not assume false or later turn off another tool's flag).
             return nil
         }
         if let yield = checkOwnerActivityYield(targetPid: proc.pid) {
@@ -1227,12 +1254,17 @@ final class AXEngine: @unchecked Sendable {
         spec: AllowlistSpec,
         callerKey: String,
         snapshotId: String?
-    ) throws -> (StoredSnapshot, VerifiedTargetProcess)? {
+    ) throws -> SnapshotWindowResolveResult {
         guard !callerKey.isEmpty,
               let sid = snapshotId,
-              !sid.isEmpty,
-              let stored = snapshotCache.lookup(id: sid, callerKey: callerKey) else {
-            return nil
+              !sid.isEmpty else {
+            return .stale
+        }
+        guard let stored = snapshotCache.lookup(id: sid, callerKey: callerKey) else {
+            if snapshotCache.wasEvicted(id: sid, callerKey: callerKey) {
+                return .evicted
+            }
+            return .stale
         }
         snapshotCache.touch(id: sid)
         guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
@@ -1247,7 +1279,7 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: stored.startStamp
         )
-        return (stored, proc)
+        return .ok(stored, proc)
     }
 
     func resolveVerifiedElement(

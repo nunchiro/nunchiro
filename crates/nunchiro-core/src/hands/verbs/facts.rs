@@ -61,6 +61,7 @@ pub(super) fn redact_snapshot_reply(data: &mut Value) {
         if let Some(obj) = node.as_object_mut() {
             redact_str_field(obj, "title");
             redact_str_field(obj, "text");
+            redact_str_field(obj, "identifier");
             if let Some(children) = obj.get_mut("children").and_then(Value::as_array_mut) {
                 for child in children {
                     redact_tree_node(child);
@@ -81,6 +82,7 @@ pub(super) fn redact_snapshot_reply(data: &mut Value) {
                     "label",
                     "label_from",
                     "description",
+                    "identifier",
                     "placeholder",
                     "text",
                     "value",
@@ -101,6 +103,67 @@ pub(super) fn redact_snapshot_reply(data: &mut Value) {
     if let Some(tree) = obj.get_mut("tree") {
         redact_tree_node(tree);
     }
+}
+
+/// Recursively redacts secrets from all non-identifier/hash strings in a helper JSON reply
+/// (used for `Windows` replies and raw `inspect` handoffs).
+pub(super) fn redact_json_reply(value: &mut Value) {
+    fn walk(val: &mut Value, key: Option<&str>) {
+        match val {
+            Value::String(s) => {
+                let skip = matches!(
+                    key,
+                    Some(
+                        "snapshot_id"
+                            | "witness_hash"
+                            | "window_state_hash"
+                            | "frame_hash"
+                            | "png_sha256"
+                            | "value_sha256"
+                            | "window_inputs_sha256"
+                            | "state"
+                            | "bundle_id"
+                            | "team_id"
+                            | "pid_start_stamp"
+                            | "reason"
+                    )
+                );
+                if !skip {
+                    *s = crate::ledger::redact::redact_secrets(s);
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    walk(item, None);
+                }
+            }
+            Value::Object(map) => {
+                for (k, v) in map.iter_mut() {
+                    walk(v, Some(k.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(value, None);
+}
+
+fn default_button_commit_flags(default_button: &str) -> (bool, bool) {
+    if default_button.is_empty() {
+        return (false, false);
+    }
+    let def_cls = classify_hands_action(&HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: default_button,
+        label: default_button,
+        scope: HandsScope::complete(),
+        ..Default::default()
+    });
+    (
+        matches!(def_cls.commit_kind(), Some(CommitKind::Outward)),
+        matches!(def_cls.commit_kind(), Some(CommitKind::Destructive)),
+    )
 }
 
 pub(super) fn control_facts<'a>(
@@ -137,32 +200,22 @@ pub(super) fn control_facts<'a>(
     if option_pay {
         payment.card_number = true;
     }
-    let shortcut = (!witness.shortcut_char.is_empty()).then_some(ShortcutFacts {
-        key: witness.shortcut_char.as_str(),
-        modifiers: witness.shortcut_mods.unwrap_or(0),
-    });
+    let shortcut = (!witness.shortcut_char.is_empty())
+        .then_some(witness.shortcut_mods)
+        .flatten()
+        .map(|modifiers| ShortcutFacts {
+            key: witness.shortcut_char.as_str(),
+            modifiers,
+        });
     let link = witness.link_url.as_deref().map(|url| LinkFacts {
         same_origin: witness.link_same_origin.unwrap_or(false),
         has_query: witness.link_has_query.unwrap_or(true),
         url,
+        is_fragment_only: witness.link_is_fragment_only.unwrap_or(false),
+        page_url: witness.link_page_url.as_deref().unwrap_or(""),
     });
     let (has_outward_default, has_destructive_default) =
-        if !witness.container_default_button.is_empty() {
-            let def_cls = classify_hands_action(&HandsControlFacts {
-                verb: HandsVerbKind::Press,
-                role: "AXButton",
-                title: witness.container_default_button.as_str(),
-                label: witness.container_default_button.as_str(),
-                scope: HandsScope::complete(),
-                ..Default::default()
-            });
-            (
-                matches!(def_cls.commit_kind(), Some(CommitKind::Outward)),
-                matches!(def_cls.commit_kind(), Some(CommitKind::Destructive)),
-            )
-        } else {
-            (false, false)
-        };
+        default_button_commit_flags(&witness.container_default_button);
     HandsControlFacts {
         verb: kind,
         role: &witness.role,
@@ -179,7 +232,9 @@ pub(super) fn control_facts<'a>(
         is_cancel_button: witness.is_cancel_button,
         is_close_button: witness.is_close_button,
         target_is_payment_field: false,
-        target_value_luhn: witness.target_value_luhn,
+        target_value_luhn: witness.target_value_luhn
+            || value_text.is_some_and(nunchiro_safety::step::contains_luhn_card_number)
+            || option.is_some_and(nunchiro_safety::step::contains_luhn_card_number),
         parent_role: &witness.parent_role,
         parent_subrole: &witness.parent_subrole,
         link,

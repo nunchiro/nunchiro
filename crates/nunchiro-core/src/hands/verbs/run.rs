@@ -1,7 +1,7 @@
 //! Helper verb dispatch, precheck/classify/execute pipeline, screenshot handling, and lease cleanup.
 use super::facts::{
     control_facts, ingest_witness_png, is_valid_witness_hash, parse_precheck_witness,
-    redact_snapshot_reply, update_live_cursor,
+    redact_json_reply, redact_snapshot_reply, update_live_cursor,
 };
 use super::{is_mutating_verb, mint_target_permit};
 use crate::hands::{HandsCaller, OutboxBridge, broker, lease, live, log, stage, step, witness};
@@ -10,7 +10,9 @@ use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// Protocol version required for v3 scoped facts / readable snapshot v2 jobs (floor remains `HANDS_PROTOCOL_VERSION = 2`).
+/// Protocol version required unconditionally for all Layer 2 AX verbs (`Snapshot`, `Windows`,
+/// `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). Floor `HANDS_PROTOCOL_VERSION = 2`
+/// remains for KillSwitch and Layer 1 bridges only.
 pub const HANDS_FACTS_V3_PROTOCOL: u32 = 3;
 
 #[derive(Default)]
@@ -21,14 +23,6 @@ struct HelperVerbOpts<'a> {
     min_protocol: u32,
     allow_picker: Option<bool>,
     read_text: Option<bool>,
-}
-
-fn effective_v3_or_floor_protocol(home: &Path) -> u32 {
-    if broker::for_home(home).helper_protocol_version() >= HANDS_FACTS_V3_PROTOCOL {
-        HANDS_FACTS_V3_PROTOCOL
-    } else {
-        nunchiro_wire::HANDS_PROTOCOL_VERSION
-    }
 }
 
 fn run_helper_verb(
@@ -103,19 +97,11 @@ pub(super) fn dispatch_targeted_verb(
     }
     let read_text = if matches!(verb, HandVerb::Snapshot { .. }) {
         // Force read_text = false for all session callers until lease-scoped consent lands.
-        Some(false)
+        caller.session_id.is_some().then_some(false)
     } else {
         None
     };
-    let min_protocol = if is_mutating_verb(verb) {
-        nunchiro_wire::HANDS_PROTOCOL_VERSION
-    } else if matches!(verb, HandVerb::Snapshot { .. })
-        && broker::for_home(home).helper_protocol_version() >= HANDS_FACTS_V3_PROTOCOL
-    {
-        HANDS_FACTS_V3_PROTOCOL
-    } else {
-        0
-    };
+    let min_protocol = HANDS_FACTS_V3_PROTOCOL;
     let mut data = run_helper_verb(
         home,
         caller,
@@ -139,6 +125,8 @@ pub(super) fn dispatch_targeted_verb(
     );
     if matches!(verb, HandVerb::Snapshot { .. }) {
         redact_snapshot_reply(&mut data);
+    } else if matches!(verb, HandVerb::Windows { .. }) {
+        redact_json_reply(&mut data);
     }
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
@@ -344,7 +332,7 @@ fn execute_witnessed_verb(
             snapshot_id,
             precheck: false,
             expected_witness_hash: Some(expected_hash),
-            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            min_protocol: HANDS_FACTS_V3_PROTOCOL,
             allow_picker: None,
             read_text: None,
         },
@@ -491,7 +479,7 @@ fn dispatch_scroll_verb(
         verb,
         HelperVerbOpts {
             snapshot_id,
-            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            min_protocol: HANDS_FACTS_V3_PROTOCOL,
             ..Default::default()
         },
     );
@@ -523,6 +511,29 @@ fn dispatch_scroll_verb(
     })
 }
 
+fn ensure_kill_switch_for_session_action(
+    home: &Path,
+    session_id: &str,
+    verified_bundle: &str,
+    verified_team: &str,
+) -> Result<u64, String> {
+    lease::refresh_kill_switch_from_broker(home);
+    let now_ms = crate::queue::now_ms();
+    let leases = lease::for_home(home);
+    if !leases.is_kill_switch_ready() {
+        let has_live_lease =
+            leases.has_live_lease(session_id, verified_bundle, verified_team, now_ms);
+        let has_step =
+            step::has_live_approval(home, session_id, verified_bundle, verified_team, now_ms);
+        if has_live_lease || has_step {
+            stage::ensure_helper_running(home);
+            lease::ensure_kill_switch_armed(home)?;
+        }
+    }
+    leases.check_kill_switch_ready()?;
+    Ok(crate::queue::now_ms())
+}
+
 fn dispatch_agent_mutating_verb(
     home: &Path,
     caller: &HandsCaller,
@@ -535,21 +546,9 @@ fn dispatch_agent_mutating_verb(
     let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
-    lease::refresh_kill_switch_from_broker(home);
-    let now_ms = crate::queue::now_ms();
+    let now_ms =
+        ensure_kill_switch_for_session_action(home, session_id, &verified_bundle, &verified_team)?;
     let leases = lease::for_home(home);
-    if !leases.is_kill_switch_ready() {
-        let has_live_lease =
-            leases.has_live_lease(session_id, &verified_bundle, &verified_team, now_ms);
-        let has_step =
-            step::has_live_approval(home, session_id, &verified_bundle, &verified_team, now_ms);
-        if has_live_lease || has_step {
-            stage::ensure_helper_running(home);
-            lease::ensure_kill_switch_armed(home)?;
-        }
-    }
-    leases.check_kill_switch_ready()?;
-    let now_ms = crate::queue::now_ms();
 
     if matches!(verb, HandVerb::Scroll { .. }) {
         return dispatch_scroll_verb(
@@ -580,7 +579,7 @@ fn dispatch_agent_mutating_verb(
     }
 
     // Phase 1: read-only helper pre-check BEFORE any mutating verb runs (never execute first),
-    // pinning min_protocol to v3 when connected to a v3 helper (and keeping v2 as floor).
+    // requiring protocol v3 unconditionally so v2 helpers cannot bypass scoped facts or LRU.
     let mut inspect = run_helper_verb(
         home,
         caller,
@@ -591,7 +590,7 @@ fn dispatch_agent_mutating_verb(
             snapshot_id: snapshot_id.as_deref(),
             precheck: true,
             expected_witness_hash: None,
-            min_protocol: effective_v3_or_floor_protocol(home),
+            min_protocol: HANDS_FACTS_V3_PROTOCOL,
             allow_picker: None,
             read_text: None,
         },
@@ -604,6 +603,7 @@ fn dispatch_agent_mutating_verb(
             None,
             crate::queue::now_ms(),
         );
+        redact_json_reply(&mut inspect);
         return Ok(HandsReply::VerbResult {
             verb: verb.verb_name().to_string(),
             data: inspect,
@@ -647,9 +647,12 @@ pub(super) fn dispatch_for_caller(
     verb: &HandVerb,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
-    if is_mutating_verb(verb)
-        && let Some(sid) = caller.session_id.as_deref()
-    {
+    if is_mutating_verb(verb) {
+        let Some(sid) = caller.session_id.as_deref() else {
+            return Err(HandsRefusalCode::PermissionDenied.format(
+                "mutating Hands verbs require a session caller so precheck and safety classification always run",
+            ));
+        };
         return dispatch_agent_mutating_verb(
             home,
             caller,

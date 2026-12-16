@@ -5,22 +5,278 @@
 //! commit rules have passed.
 use alloc::{string::String, vec::Vec};
 
-/// Invisible, format, bidi, and combining diacritic codepoints stripped during normalization.
+/// Invisible, format, bidi, filler, and combining diacritic codepoints stripped during normalization.
 pub(crate) fn is_invisible_or_format(ch: char) -> bool {
     matches!(
         ch,
         '\u{00AD}'
             | '\u{034F}'
             | '\u{061C}'
-            | '\u{180E}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
             | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}'
             | '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
     )
+}
+
+fn fold_math_alphanumeric(ch: char) -> Option<char> {
+    let v = ch as u32;
+    if (0x1D400..=0x1D6A3).contains(&v) {
+        let idx = (v - 0x1D400) % 26;
+        return char::from_u32(b'a' as u32 + idx);
+    }
+    if (0x1D7CE..=0x1D7FF).contains(&v) {
+        let idx = (v - 0x1D7CE) % 10;
+        return char::from_u32(b'0' as u32 + idx);
+    }
+    match ch {
+        '\u{1D6A4}' => Some('i'),
+        '\u{1D6A5}' => Some('j'),
+        '\u{2102}' | '\u{212D}' => Some('c'),
+        '\u{210A}' => Some('g'),
+        '\u{210B}' | '\u{210C}' | '\u{210D}' | '\u{210E}' => Some('h'),
+        '\u{2110}' | '\u{2111}' => Some('i'),
+        '\u{2112}' => Some('l'),
+        '\u{2115}' => Some('n'),
+        '\u{2119}' => Some('p'),
+        '\u{211A}' => Some('q'),
+        '\u{211B}' | '\u{211C}' | '\u{211D}' => Some('r'),
+        '\u{2124}' | '\u{2128}' => Some('z'),
+        '\u{212C}' => Some('b'),
+        '\u{212F}' | '\u{2130}' => Some('e'),
+        '\u{2131}' => Some('f'),
+        '\u{2133}' => Some('m'),
+        '\u{2134}' => Some('o'),
+        _ => None,
+    }
+}
+
+fn compose_kana_dakuten(base: char) -> Option<char> {
+    match base {
+        'か' | 'き' | 'く' | 'け' | 'こ' | 'さ' | 'し' | 'す' | 'せ' | 'そ' | 'た' | 'ち'
+        | 'つ' | 'て' | 'と' | 'は' | 'ひ' | 'ふ' | 'へ' | 'ほ' | 'カ' | 'キ' | 'ク' | 'ケ'
+        | 'コ' | 'サ' | 'シ' | 'ス' | 'セ' | 'ソ' | 'タ' | 'チ' | 'ツ' | 'テ' | 'ト' | 'ハ'
+        | 'ヒ' | 'フ' | 'ヘ' | 'ホ' | 'ゝ' | 'ヽ' => char::from_u32(base as u32 + 1),
+        'う' => Some('ゔ'),
+        'ウ' => Some('ヴ'),
+        'ワ' => Some('ヷ'),
+        'ヰ' => Some('ヸ'),
+        'ヱ' => Some('ヹ'),
+        'ヲ' => Some('ヺ'),
+        _ => None,
+    }
+}
+
+fn compose_kana_handakuten(base: char) -> Option<char> {
+    match base {
+        'は' | 'ひ' | 'ふ' | 'へ' | 'ほ' | 'ハ' | 'ヒ' | 'フ' | 'ヘ' | 'ホ' => {
+            char::from_u32(base as u32 + 2)
+        }
+        _ => None,
+    }
+}
+
+/// Strips invisible/format chars and composes macOS NFD Hangul (`L+V(+T)`) and NFD Kana
+/// dakuten/handakuten (`U+3099`/`U+309A`).
+fn strip_and_compose_nfd(text: &str) -> Vec<char> {
+    let filtered: Vec<char> = text
+        .chars()
+        .filter(|&c| !is_invisible_or_format(c))
+        .collect();
+    let mut out = Vec::with_capacity(filtered.len());
+    let mut i = 0;
+    while i < filtered.len() {
+        let ch = filtered[i];
+        let v = ch as u32;
+        if (0x1100..=0x1112).contains(&v)
+            && let Some(&next) = filtered.get(i + 1)
+            && (0x1161..=0x1175).contains(&(next as u32))
+        {
+            let l_idx = v - 0x1100;
+            let v_idx = next as u32 - 0x1161;
+            let mut t_idx = 0u32;
+            let mut advance = 2;
+            if let Some(&third) = filtered.get(i + 2)
+                && (0x11A8..=0x11C2).contains(&(third as u32))
+            {
+                t_idx = third as u32 - 0x11A7;
+                advance = 3;
+            }
+            if let Some(syllable) = char::from_u32(0xAC00 + l_idx * 588 + v_idx * 28 + t_idx) {
+                out.push(syllable);
+                i += advance;
+                continue;
+            }
+        }
+        if (0x11A8..=0x11C2).contains(&v)
+            && let Some(&prev) = out.last()
+            && (0xAC00..=0xD7A3).contains(&(prev as u32))
+            && (prev as u32 - 0xAC00).is_multiple_of(28)
+            && let Some(syllable) = char::from_u32(prev as u32 + (v - 0x11A7))
+        {
+            *out.last_mut().unwrap() = syllable;
+            i += 1;
+            continue;
+        }
+        if ch == '\u{3099}' {
+            if let Some(&prev) = out.last()
+                && let Some(voiced) = compose_kana_dakuten(prev)
+            {
+                *out.last_mut().unwrap() = voiced;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\u{309A}' {
+            if let Some(&prev) = out.last()
+                && let Some(semi) = compose_kana_handakuten(prev)
+            {
+                *out.last_mut().unwrap() = semi;
+            }
+            i += 1;
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+/// Folds Cyrillic and Greek Latin-lookalike homoglyphs to ASCII for risk-raising matching ONLY.
+fn fold_confusable_for_risk(ch: char) -> char {
+    match ch {
+        // Uppercase Cyrillic lookalikes
+        '\u{0410}' => 'a', // А
+        '\u{0412}' => 'b', // В
+        '\u{0421}' => 'c', // С
+        '\u{0415}' => 'e', // Е
+        '\u{041D}' => 'h', // Н
+        '\u{0406}' => 'i', // І
+        '\u{0408}' => 'j', // Ј
+        '\u{041A}' => 'k', // К
+        '\u{041C}' => 'm', // М
+        '\u{041E}' => 'o', // О
+        '\u{0420}' => 'p', // Р
+        '\u{0405}' => 's', // Ѕ
+        '\u{0422}' => 't', // Т
+        '\u{0425}' => 'x', // Х
+        '\u{04AE}' => 'y', // Ү
+        // Lowercase Cyrillic lookalikes
+        '\u{0430}' => 'a',                           // а
+        '\u{0432}' => 'b',                           // в
+        '\u{0441}' => 'c',                           // с
+        '\u{0501}' => 'd',                           // ԁ
+        '\u{0435}' | '\u{0451}' | '\u{0454}' => 'e', // е, ё, є
+        '\u{04BB}' | '\u{043D}' => 'h',              // һ, н
+        '\u{0456}' | '\u{0457}' => 'i',              // і, ї
+        '\u{0458}' => 'j',                           // ј
+        '\u{043A}' | '\u{049B}' => 'k',              // к, қ
+        '\u{04CF}' => 'l',                           // ӏ
+        '\u{043C}' => 'm',                           // м
+        '\u{043E}' => 'o',                           // о
+        '\u{0440}' => 'p',                           // р
+        '\u{0455}' => 's',                           // ѕ
+        '\u{0442}' => 't',                           // т
+        '\u{0443}' | '\u{04AF}' => 'y',              // у, ү
+        '\u{0445}' => 'x',                           // х
+        '\u{0475}' => 'v',                           // ѵ
+        '\u{051D}' => 'w',                           // ԝ
+        // Uppercase Greek lookalikes
+        '\u{0391}' => 'a', // Α
+        '\u{0392}' => 'b', // Β
+        '\u{0395}' => 'e', // Ε
+        '\u{0396}' => 'z', // Ζ
+        '\u{0397}' => 'h', // Η
+        '\u{0399}' => 'i', // Ι
+        '\u{039A}' => 'k', // Κ
+        '\u{039C}' => 'm', // Μ
+        '\u{039D}' => 'n', // Ν
+        '\u{039F}' => 'o', // Ο
+        '\u{03A1}' => 'p', // Ρ
+        '\u{03A4}' => 't', // Τ
+        '\u{03A5}' => 'y', // Υ
+        '\u{03A7}' => 'x', // Χ
+        // Lowercase Greek lookalikes
+        '\u{03B1}' => 'a',              // α
+        '\u{03B2}' => 'b',              // β
+        '\u{03B5}' => 'e',              // ε
+        '\u{03B9}' => 'i',              // ι
+        '\u{03BA}' => 'k',              // κ
+        '\u{03BC}' => 'm',              // μ
+        '\u{03BD}' => 'v',              // ν
+        '\u{03BF}' => 'o',              // ο
+        '\u{03C1}' => 'p',              // ρ
+        '\u{03C2}' | '\u{03C3}' => 's', // ς, σ
+        '\u{03C4}' => 't',              // τ
+        '\u{03C5}' => 'u',              // υ
+        '\u{03C7}' => 'x',              // χ
+        other => other,
+    }
+}
+
+/// Returns `true` when `text` contains Cyrillic, Greek, or Mathematical Alphanumeric characters
+/// that can spoof Latin labels or evade structural Safe checks (fail-closed for Safe).
+pub(crate) fn contains_homoglyph_confusable_script(text: &str) -> bool {
+    text.chars().any(|ch| {
+        let v = ch as u32;
+        (0x0370..=0x03FF).contains(&v)
+            || (0x0400..=0x052F).contains(&v)
+            || (0x1D400..=0x1D7FF).contains(&v)
+            || fold_math_alphanumeric(ch).is_some()
+    })
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    let v = ch as u32;
+    (0x1100..=0x11FF).contains(&v)
+        || (0x3040..=0x30FF).contains(&v)
+        || (0x3130..=0x318F).contains(&v)
+        || (0x31F0..=0x31FF).contains(&v)
+        || (0x3400..=0x4DBF).contains(&v)
+        || (0x4E00..=0x9FFF).contains(&v)
+        || (0xAC00..=0xD7AF).contains(&v)
+        || (0xF900..=0xFAFF).contains(&v)
+        || (0xFF65..=0xFF9F).contains(&v)
+}
+
+/// Removes internal whitespace between adjacent CJK/Hangul/Kana characters so spaced evasions
+/// such as `"결 제"`, `"구 매"`, and `"카카오 페이"` still match CJK substrings.
+pub(crate) fn compact_cjk_spaces(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            let start = i;
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+            let prev_cjk = out.chars().last().is_some_and(is_cjk_char);
+            let next_cjk = chars.get(i).copied().is_some_and(is_cjk_char);
+            if !(prev_cjk && next_cjk) {
+                for &ws in &chars[start..i] {
+                    out.push(ws);
+                }
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 fn fold_latin_diacritic(ch: char, out: &mut String) {
@@ -47,22 +303,27 @@ fn fold_latin_diacritic(ch: char, out: &mut String) {
     }
 }
 
-/// Normalizes text before classification: strips invisible/format/combining marks, folds
-/// fullwidth ASCII and fullwidth currency symbols, lowercases, and folds common Latin diacritics.
-pub(crate) fn normalize_text(text: &str) -> String {
+/// Normalizes text for risk-raising matching: strips invisible/format/combining marks, composes
+/// macOS NFD Hangul and Kana, folds Cyrillic/Greek homoglyphs, Math Alphanumerics, fullwidth
+/// ASCII/currency, small dollar, lowercases, and folds Latin diacritics.
+pub(crate) fn normalize_for_risk(text: &str) -> String {
+    let composed = strip_and_compose_nfd(text);
     let mut out = String::with_capacity(text.len());
-    for raw in text.chars() {
-        if is_invisible_or_format(raw) {
-            continue;
-        }
-        let folded_width = match raw {
-            '\u{FF01}'..='\u{FF5E}' => char::from_u32(raw as u32 - 0xFEE0).unwrap_or(raw),
-            '\u{3000}' => ' ',
-            '￥' => '¥',
-            '￦' => '₩',
-            '￡' => '£',
-            '￠' => '¢',
-            other => other,
+    for raw in composed {
+        let mapped = fold_confusable_for_risk(raw);
+        let folded_width = if let Some(math_ascii) = fold_math_alphanumeric(mapped) {
+            math_ascii
+        } else {
+            match mapped {
+                '\u{FF01}'..='\u{FF5E}' => char::from_u32(mapped as u32 - 0xFEE0).unwrap_or(mapped),
+                '\u{3000}' => ' ',
+                '\u{FE69}' => '$',
+                '￥' => '¥',
+                '￦' => '₩',
+                '￡' => '£',
+                '￠' => '¢',
+                other => other,
+            }
         };
         for lc in folded_width.to_lowercase() {
             fold_latin_diacritic(lc, &mut out);
@@ -71,9 +332,21 @@ pub(crate) fn normalize_text(text: &str) -> String {
     out
 }
 
-/// Normalizes a label for exact whole-label table lookup (collapses whitespace, trims punctuation).
+/// Normalizes a label for exact whole-label table lookup (collapses whitespace, trims punctuation,
+/// preserves Latin diacritics so accented non-English words never alias English Safe labels).
 pub(crate) fn normalize_whole_label(text: &str) -> String {
-    let norm = normalize_text(text);
+    let composed = strip_and_compose_nfd(text);
+    let mut norm = String::with_capacity(text.len());
+    for raw in composed {
+        let folded_width = match raw {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(raw as u32 - 0xFEE0).unwrap_or(raw),
+            '\u{3000}' => ' ',
+            other => other,
+        };
+        for lc in folded_width.to_lowercase() {
+            norm.push(lc);
+        }
+    }
     let trimmed = norm
         .trim()
         .trim_end_matches(['…', '.', ':', '›', '»', '‹', '«'])
@@ -100,15 +373,9 @@ pub(crate) fn normalize_whole_label(text: &str) -> String {
 pub(crate) fn ascii_words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut cur = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &ch) in chars.iter().enumerate() {
+    for ch in text.chars() {
         if ch.is_ascii_alphanumeric() {
             cur.push(ch.to_ascii_lowercase());
-        } else if matches!(ch, '\'' | '\u{2019}')
-            && !cur.is_empty()
-            && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic)
-        {
-            continue;
         } else if !cur.is_empty() {
             words.push(core::mem::take(&mut cur));
         }
@@ -216,6 +483,9 @@ pub(crate) const STRONG_PAY_WORDS: &[&str] = &[
     "bestelle",
     "bestellung",
     "abonnieren",
+    "uberweisen",
+    "uberweisung",
+    "buchen",
     // Dutch / Italian
     "betalen",
     "betaal",
@@ -256,6 +526,8 @@ pub(crate) const STRONG_PAY_PHRASES: &[&[&str]] = &[
     &["valider", "commande"],
     &["realizar", "pedido"],
     &["finalizar", "compra"],
+    &["finalizar", "pedido"],
+    &["tramitar", "pedido"],
     &["confirmar", "compra"],
     &["confirmar", "pedido"],
 ];
@@ -274,7 +546,12 @@ pub(crate) const GERMAN_COMPOUND_PAY: &[&str] = &[
 pub(crate) const CJK_STRONG_PAY: &[&str] = &[
     // Korean
     "결제",
+    "지불",
+    "납부",
     "구매",
+    "구입",
+    "예매",
+    "기부",
     "송금",
     "이체",
     "주문하기",
@@ -296,11 +573,15 @@ pub(crate) const CJK_STRONG_PAY: &[&str] = &[
     "바로구매",
     // Japanese
     "支払",
+    "払う",
     "購入",
+    "買う",
     "決済",
     "送金",
     "振込",
     "課金",
+    "寄付",
+    "チャージ",
     "チェックアウト",
     "注文を確定",
     "注文確定",
@@ -314,6 +595,16 @@ pub(crate) const CJK_STRONG_PAY: &[&str] = &[
     "購買",
     "结账",
     "結帳",
+    "结算",
+    "結算",
+    "充值",
+    "汇款",
+    "匯款",
+    "抢购",
+    "搶購",
+    "捐款",
+    "捐赠",
+    "捐贈",
     "下单",
     "下單",
     "转账",
@@ -422,6 +713,15 @@ pub(crate) const DESTRUCTIVE_WORDS: &[&str] = &[
     "restart",
     "logout",
     "signout",
+    "unsubscribe",
+    "unsubscribes",
+    "unsubscribed",
+    "deactivate",
+    "deactivates",
+    "deactivated",
+    "terminate",
+    "terminates",
+    "terminated",
     // DE / FR / ES / PT
     "loschen",
     "entfernen",
@@ -431,6 +731,7 @@ pub(crate) const DESTRUCTIVE_WORDS: &[&str] = &[
     "abmelden",
     "verwerfen",
     "papierkorb",
+    "kundigen",
     "supprimer",
     "effacer",
     "reinitialiser",
@@ -438,6 +739,7 @@ pub(crate) const DESTRUCTIVE_WORDS: &[&str] = &[
     "quitter",
     "deconnecter",
     "corbeille",
+    "resilier",
     "eliminar",
     "borrar",
     "suprimir",
@@ -463,6 +765,7 @@ pub(crate) const DESTRUCTIVE_PHRASES: &[&[&str]] = &[
     &["clear", "history"],
     &["close", "all"],
     &["dont", "save"],
+    &["don", "t", "save"],
     &["do", "not", "save"],
     &["without", "saving"],
     &["cerrar", "sesion"],
@@ -478,6 +781,8 @@ pub(crate) const DESTRUCTIVE_CJK: &[&str] = &[
     "영구",
     "종료",
     "로그아웃",
+    "해지",
+    "탈퇴",
     "削除",
     "消去",
     "破棄",
@@ -486,6 +791,8 @@ pub(crate) const DESTRUCTIVE_CJK: &[&str] = &[
     "終了",
     "ログアウト",
     "アンインストール",
+    "解約",
+    "退会",
     "删除",
     "刪除",
     "移除",
@@ -550,6 +857,8 @@ pub(crate) const OUTWARD_WORDS: &[&str] = &[
     "allow",
     "print",
     "prints",
+    "comment",
+    "comments",
     // DE / FR / ES / PT
     "senden",
     "abschicken",
@@ -603,6 +912,7 @@ pub(crate) const OUTWARD_CJK: &[&str] = &[
     "승인",
     "허용",
     "발행",
+    "등록",
     "送信",
     "投稿",
     "公開",
@@ -769,20 +1079,18 @@ pub(crate) const LOCAL_COMMIT_CJK: &[&str] = &[
     "重做",
 ];
 
-/// Closed whole-label harmless view/navigation table across 8 UI languages.
+/// Closed whole-label harmless view/navigation table (native-reviewed locales ONLY).
 ///
 /// Rules:
 /// - Matched ONLY by exact whole normalized label (never substring/partial, so `"닫고 삭제"`,
 ///   `"保存して送信"`, and `"Schließen und löschen"` can never match).
-/// - Excludes `"save"`, `"add"`, `"start"`, `"open"`, `"next"`, `"ok"`, `"continue"`, `"done"`,
-///   `"reply"`, `"new"`, `"edit"`, and localized equivalents (`"열기"`, `"다음"`, `"開く"`, `"次へ"`).
-/// - English and Korean tables are native-reviewed; other locales contain only conservative
-///   pure view/navigation labels.
+/// - Excludes `"save"`, `"add"`, `"start"`, `"open"`, `"next"`, `"forward"`, `"ok"`, `"continue"`,
+///   `"done"`, `"reply"`, `"new"`, `"edit"`, and localized equivalents (`"열기"`, `"다음"`, `"開く"`, `"次へ"`).
+/// - Only English and Korean are native-reviewed; all other locale tables stay empty fail-closed.
 const HARMLESS_WHOLE_LABELS: &[&str] = &[
-    // English (reviewed)
+    // English (reviewed; excludes "forward" which collides with Mail/Chat Forward)
     "back",
     "go back",
-    "forward",
     "go forward",
     "previous",
     "prev",
@@ -888,184 +1196,29 @@ const HARMLESS_WHOLE_LABELS: &[&str] = &[
     "상세 정보",
     "정보",
     "전체 화면",
-    // Japanese (conservative pure view/nav; excludes 開く/次へ/保存/送信)
-    "閉じる",
-    "検索",
-    "前へ",
-    "戻る",
-    "進む",
-    "更新",
-    "再読み込み",
-    "もっと見る",
-    "折りたたむ",
-    "展開",
-    "フィルター",
-    "フィルタ",
-    "並び替え",
-    "表示",
-    "プレビュー",
-    "コピー",
-    "ヘルプ",
-    "拡大",
-    "縮小",
-    "実際のサイズ",
-    "最小化",
-    "隠す",
-    "詳細",
-    "情報",
-    "サイドバー",
-    // Chinese Simplified & Traditional (conservative pure view/nav)
-    "关闭",
-    "關閉",
-    "搜索",
-    "搜尋",
-    "查找",
-    "上一页",
-    "上一頁",
-    "返回",
-    "前进",
-    "前進",
-    "刷新",
-    "重新整理",
-    "查看更多",
-    "显示更多",
-    "顯示更多",
-    "收起",
-    "展开",
-    "展開",
-    "筛选",
-    "篩選",
-    "排序",
-    "查看",
-    "檢視",
-    "预览",
-    "預覽",
-    "复制",
-    "複製",
-    "帮助",
-    "幫助",
-    "放大",
-    "缩小",
-    "縮小",
-    "详情",
-    "詳情",
-    "侧边栏",
-    "側邊欄",
-    // Spanish (conservative pure view/nav)
-    "atras",
-    "volver",
-    "adelante",
-    "anterior",
-    "cerrar",
-    "buscar",
-    "filtrar",
-    "ordenar",
-    "actualizar",
-    "recargar",
-    "ver mas",
-    "mostrar mas",
-    "mostrar menos",
-    "expandir",
-    "contraer",
-    "detalles",
-    "vista previa",
-    "copiar",
-    "ayuda",
-    "acercar",
-    "alejar",
-    "minimizar",
-    "ocultar",
-    // Portuguese (conservative pure view/nav)
-    "voltar",
-    "avancar",
-    "fechar",
-    "pesquisar",
-    "atualizar",
-    "recarregar",
-    "ver mais",
-    "mostrar mais",
-    "mostrar menos",
-    "recolher",
-    "detalhes",
-    "visualizar",
-    "pre-visualizar",
-    "ajuda",
-    "ampliar",
-    "reduzir",
-    // German (conservative pure view/nav)
-    "zuruck",
-    "vorwarts",
-    "vorherige",
-    "schliessen",
-    "suchen",
-    "filtern",
-    "sortieren",
-    "aktualisieren",
-    "neu laden",
-    "mehr anzeigen",
-    "weniger anzeigen",
-    "erweitern",
-    "einklappen",
-    "vorschau",
-    "kopieren",
-    "hilfe",
-    "vergrossern",
-    "verkleinern",
-    "minimieren",
-    "ausblenden",
-    "seitenleiste",
-    // French (conservative pure view/nav; excludes suivant/ouvrir/enregistrer)
-    "retour",
-    "precedent",
-    "fermer",
-    "rechercher",
-    "chercher",
-    "filtrer",
-    "trier",
-    "actualiser",
-    "recharger",
-    "voir plus",
-    "afficher plus",
-    "afficher moins",
-    "developper",
-    "reduire",
-    "apercu",
-    "copier",
-    "aide",
-    "zoom avant",
-    "zoom arriere",
-    "masquer",
-    "barre laterale",
+    // Non-EN/KO locale tables intentionally stay empty (fail-closed) until native-reviewed.
 ];
 
-/// Closed set of pure exit/dismiss whole labels allowed even to leave a payment form.
+/// Closed set of close/dismiss whole labels used to reject `"Close"`/`"닫기"` on unsaved (`edited`) windows.
 const SAFE_PAY_EXIT_LABELS: &[&str] = &[
-    "back",
-    "go back",
     "close",
     "dismiss",
     "닫기",
-    "뒤로",
-    "뒤로 가기",
     "閉じる",
-    "戻る",
     "关闭",
     "關閉",
-    "返回",
-    "atras",
-    "volver",
     "cerrar",
-    "voltar",
     "fechar",
-    "zuruck",
     "schliessen",
-    "retour",
     "fermer",
 ];
 
 /// Returns `true` ONLY when the entire normalized label matches an entry in the closed
-/// multilingual harmless view/navigation table (never substring match).
+/// native-reviewed harmless view/navigation table (never substring match, never homoglyph scripts).
 pub fn is_harmless_whole_label(text: &str) -> bool {
+    if contains_homoglyph_confusable_script(text) {
+        return false;
+    }
     let norm = normalize_whole_label(text);
     if norm.is_empty() {
         return false;

@@ -46,16 +46,16 @@ protocol AXNode {
     func readBatchedAttrs() -> BatchedNodeAttrs
     func stringAttributeWithStatus(_ attr: String) -> (String?, AXAttrStatus)
     func displayValueWithStatus(role: String, maxLen: Int) -> (String?, AXAttrStatus)
-    func secureFieldIsFilled() -> Bool
+    func secureFieldIsFilled() -> Bool?
     func frame() -> CGRect?
     func childrenWithStatus() -> ([any AXNode], AXAttrStatus)
     func visibleOrAllChildrenWithStatus() -> ([any AXNode], AXAttrStatus)
     func parentNode() -> (any AXNode)?
-    func linkedLabelText(expectedPid: pid_t) -> String?
+    func linkedLabelTextWithStatus(expectedPid: pid_t) -> (String?, AXAttrStatus)
     func defaultButton() -> (any AXNode)?
     func cancelButton() -> (any AXNode)?
     func closeButton() -> (any AXNode)?
-    func isEdited() -> Bool
+    func isEditedWithStatus() -> (Bool, AXAttrStatus)
     func isEqualNode(_ other: any AXNode) -> Bool
 }
 
@@ -66,6 +66,14 @@ extension AXNode {
 
     func displayValueWithStatus(role: String) -> (String?, AXAttrStatus) {
         displayValueWithStatus(role: role, maxLen: 500)
+    }
+
+    func linkedLabelText(expectedPid: pid_t) -> String? {
+        linkedLabelTextWithStatus(expectedPid: expectedPid).0
+    }
+
+    func isEdited() -> Bool {
+        isEditedWithStatus().0
     }
 }
 
@@ -201,8 +209,17 @@ struct RealAXNode: AXNode {
         let url = Self.decodeString(arr[13])
         let cmdChar = Self.decodeString(arr[14])
         let cmdModifiers = Self.decodeInt(arr[15])
-        let anyErr = role.status == .error || subrole.status == .error || title.status == .error
-            || description.status == .error || identifier.status == .error
+        let anyErr = role.status == .error
+            || subrole.status == .error
+            || title.status == .error
+            || description.status == .error
+            || help.status == .error
+            || identifier.status == .error
+            || placeholder.status == .error
+            || selected.status == .error
+            || url.status == .error
+            || cmdChar.status == .error
+            || cmdModifiers.status == .error
         return BatchedNodeAttrs(
             role: role,
             subrole: subrole,
@@ -258,9 +275,9 @@ struct RealAXNode: AXNode {
         return (nil, status)
     }
 
-    /// Checks whether a secure field is non-empty without exposing its value or length.
-    /// Prefers `kAXNumberOfCharactersAttribute` so password bytes are never copied across Mach IPC.
-    func secureFieldIsFilled() -> Bool {
+    /// Checks whether a secure field is non-empty without EVER requesting `kAXValueAttribute`.
+    /// Returns `nil` when `kAXNumberOfCharactersAttribute` is unavailable (filled state unknown).
+    func secureFieldIsFilled() -> Bool? {
         AXUIElementSetMessagingTimeout(element, timeoutSeconds)
         var countRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success,
@@ -268,13 +285,7 @@ struct RealAXNode: AXNode {
         {
             return n.intValue > 0
         }
-        var rawRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &rawRef) == .success,
-           let s = rawRef as? String
-        {
-            return !s.isEmpty
-        }
-        return false
+        return nil
     }
 
     func frame() -> CGRect? {
@@ -329,57 +340,83 @@ struct RealAXNode: AXNode {
         return RealAXNode(element: p as! AXUIElement, timeoutSeconds: timeoutSeconds)
     }
 
-    /// Resolves linked label text strictly from `AXTitleUIElement` then `AXLabelUIElements`.
-    func linkedLabelText(expectedPid: pid_t) -> String? {
+    /// Resolves linked label text strictly from `AXTitleUIElement` then `AXLabelUIElements`,
+    /// propagating AX read errors instead of silently returning nil.
+    func linkedLabelTextWithStatus(expectedPid: pid_t) -> (String?, AXAttrStatus) {
         AXUIElementSetMessagingTimeout(element, timeoutSeconds)
+        var sawError = false
         var titleElRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXTitleUIElementAttribute as CFString, &titleElRef) == .success,
-           let el = titleElRef,
-           CFGetTypeID(el) == AXUIElementGetTypeID()
+        let titleErr = AXUIElementCopyAttributeValue(element, kAXTitleUIElementAttribute as CFString, &titleElRef)
+        let titleStatus = Self.mapStatus(titleErr)
+        if titleStatus == .error {
+            sawError = true
+        } else if titleErr == .success,
+                  let el = titleElRef,
+                  CFGetTypeID(el) == AXUIElementGetTypeID()
         {
             let node = RealAXNode(element: el as! AXUIElement, timeoutSeconds: timeoutSeconds)
-            if node.belongsToPid(expectedPid), let text = Self.extractLabelFromNode(node), !text.isEmpty {
-                return text
+            if !node.belongsToPid(expectedPid) {
+                sawError = true
+            } else {
+                let (text, st) = Self.extractLabelFromNode(node)
+                if st == .error { sawError = true }
+                if let text, !text.isEmpty {
+                    return (text, sawError ? .error : .ok)
+                }
             }
         }
         var labelElsRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, "AXLabelUIElements" as CFString, &labelElsRef) == .success,
-           let list = labelElsRef as? [AXUIElement]
+        let labelErr = AXUIElementCopyAttributeValue(element, "AXLabelUIElements" as CFString, &labelElsRef)
+        let labelStatus = Self.mapStatus(labelErr)
+        if labelStatus == .error {
+            sawError = true
+        } else if labelErr == .success,
+                  let list = labelElsRef as? [AXUIElement]
         {
             var parts: [String] = []
             for el in list.prefix(4) {
                 let node = RealAXNode(element: el, timeoutSeconds: timeoutSeconds)
-                if node.belongsToPid(expectedPid), let text = Self.extractLabelFromNode(node), !text.isEmpty {
+                if !node.belongsToPid(expectedPid) {
+                    sawError = true
+                    continue
+                }
+                let (text, st) = Self.extractLabelFromNode(node)
+                if st == .error { sawError = true }
+                if let text, !text.isEmpty {
                     parts.append(text)
                 }
             }
             if !parts.isEmpty {
-                return parts.joined(separator: " ")
+                return (parts.joined(separator: " "), sawError ? .error : .ok)
             }
         }
-        return nil
+        return (nil, sawError ? .error : .absent)
     }
 
-    private static func extractLabelFromNode(_ node: RealAXNode) -> String? {
+    private static func extractLabelFromNode(_ node: RealAXNode) -> (String?, AXAttrStatus) {
         let attrs = node.readBatchedAttrs()
+        if attrs.hasReadError {
+            return (nil, .error)
+        }
         let lowRole = HandsPolicy.asciiLower(attrs.role.value ?? "")
         let lowSub = HandsPolicy.asciiLower(attrs.subrole.value ?? "")
         if AXEngine.secureRoleTokens.contains(lowRole) || AXEngine.secureRoleTokens.contains(lowSub) {
-            return nil
+            return (nil, .absent)
         }
         if let t = attrs.title.value, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return AXEngine.cleanDisplayText(t, maxLen: 200)
+            return (AXEngine.cleanAndRedactText(t, maxLen: 200), .ok)
         }
         if let d = attrs.description.value, !d.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return AXEngine.cleanDisplayText(d, maxLen: 200)
+            return (AXEngine.cleanAndRedactText(d, maxLen: 200), .ok)
         }
-        if AXEngine.staticTextRoles.contains(attrs.role.value ?? ""),
-           let v = node.displayValueWithStatus(role: attrs.role.value ?? "", maxLen: 200).0,
-           !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            return AXEngine.cleanDisplayText(v, maxLen: 200)
+        if AXEngine.staticTextRoles.contains(attrs.role.value ?? "") {
+            let (v, st) = node.displayValueWithStatus(role: attrs.role.value ?? "", maxLen: 4096)
+            if st == .error { return (nil, .error) }
+            if let v, !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return (AXEngine.cleanAndRedactText(v, maxLen: 200), .ok)
+            }
         }
-        return nil
+        return (nil, .absent)
     }
 
     func defaultButton() -> (any AXNode)? {
@@ -415,16 +452,21 @@ struct RealAXNode: AXNode {
         return RealAXNode(element: btn as! AXUIElement, timeoutSeconds: timeoutSeconds)
     }
 
-    func isEdited() -> Bool {
+    func isEditedWithStatus() -> (Bool, AXAttrStatus) {
         AXUIElementSetMessagingTimeout(element, timeoutSeconds)
         var raw: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, "AXEdited" as CFString, &raw) == .success,
-              let val = raw else {
-            return false
+        let err = AXUIElementCopyAttributeValue(element, "AXEdited" as CFString, &raw)
+        let status = Self.mapStatus(err)
+        if status == .error {
+            // Fail closed on AX read error: treat window as edited so Close cannot be Safe.
+            return (true, .error)
         }
-        if let b = val as? Bool { return b }
-        if let n = val as? NSNumber { return n.boolValue }
-        return false
+        guard status == .ok, let val = raw else {
+            return (false, .absent)
+        }
+        if let b = val as? Bool { return (b, .ok) }
+        if let n = val as? NSNumber { return (n.boolValue, .ok) }
+        return (true, .error)
     }
 
     func isEqualNode(_ other: any AXNode) -> Bool {
@@ -476,6 +518,7 @@ struct JSONAXNodeData: Decodable {
     let titleUIElementId: String?
     let labelUIElementIds: [String]?
     let axError: Bool?
+    let attrErrors: [String]?
     let children: [JSONAXNodeData]?
     let visibleChildren: [JSONAXNodeData]?
 
@@ -490,7 +533,48 @@ struct JSONAXNodeData: Decodable {
         case titleUIElementId = "title_ui_element_id"
         case labelUIElementIds = "label_ui_element_ids"
         case axError = "ax_error"
+        case attrErrors = "attr_errors"
         case visibleChildren = "visible_children"
+    }
+
+    init(
+        id: String?, pid: Int32?, role: String, subrole: String?, title: String?,
+        description: String?, help: String?, identifier: String?, placeholder: String?,
+        value: String?, url: String?, enabled: Bool?, selected: Bool?, expanded: Bool?,
+        focused: Bool?, edited: Bool?, cmdChar: String?, cmdModifiers: Int?,
+        frame: [Double]?, defaultButtonId: String?, cancelButtonId: String?,
+        closeButtonId: String?, titleUIElementId: String?, labelUIElementIds: [String]?,
+        axError: Bool?, attrErrors: [String]? = nil, children: [JSONAXNodeData]?,
+        visibleChildren: [JSONAXNodeData]?
+    ) {
+        self.id = id
+        self.pid = pid
+        self.role = role
+        self.subrole = subrole
+        self.title = title
+        self.description = description
+        self.help = help
+        self.identifier = identifier
+        self.placeholder = placeholder
+        self.value = value
+        self.url = url
+        self.enabled = enabled
+        self.selected = selected
+        self.expanded = expanded
+        self.focused = focused
+        self.edited = edited
+        self.cmdChar = cmdChar
+        self.cmdModifiers = cmdModifiers
+        self.frame = frame
+        self.defaultButtonId = defaultButtonId
+        self.cancelButtonId = cancelButtonId
+        self.closeButtonId = closeButtonId
+        self.titleUIElementId = titleUIElementId
+        self.labelUIElementIds = labelUIElementIds
+        self.axError = axError
+        self.attrErrors = attrErrors
+        self.children = children
+        self.visibleChildren = visibleChildren
     }
 }
 
@@ -521,6 +605,7 @@ final class JSONAXNode: AXNode {
     let titleUIElementId: String?
     let labelUIElementIds: [String]
     let axError: Bool
+    let attrErrors: Set<String>
     private var _children: [JSONAXNode] = []
     private var _visibleChildren: [JSONAXNode]?
     weak var parent: JSONAXNode?
@@ -559,6 +644,7 @@ final class JSONAXNode: AXNode {
         self.titleUIElementId = data.titleUIElementId
         self.labelUIElementIds = data.labelUIElementIds ?? []
         self.axError = data.axError ?? false
+        self.attrErrors = Set(data.attrErrors ?? [])
         self.parent = parent
         let effectiveRoot = rootRef ?? self
         self.rootRef = effectiveRoot
@@ -601,32 +687,53 @@ final class JSONAXNode: AXNode {
                 hasReadError: true
             )
         }
-        func optStr(_ v: String?) -> AXAttrResult<String> {
-            v.map { AXAttrResult(value: $0, status: .ok) } ?? .absent
+        func optStr(_ key: String, _ v: String?) -> AXAttrResult<String> {
+            if attrErrors.contains(key) { return .error }
+            return v.map { AXAttrResult(value: $0, status: .ok) } ?? .absent
         }
-        func optBool(_ v: Bool?) -> AXAttrResult<Bool> {
-            v.map { AXAttrResult(value: $0, status: .ok) } ?? .absent
+        func optBool(_ key: String, _ v: Bool?) -> AXAttrResult<Bool> {
+            if attrErrors.contains(key) { return .error }
+            return v.map { AXAttrResult(value: $0, status: .ok) } ?? .absent
         }
-        func optInt(_ v: Int?) -> AXAttrResult<Int> {
-            v.map { AXAttrResult(value: $0, status: .ok) } ?? .absent
+        func optInt(_ key: String, _ v: Int?) -> AXAttrResult<Int> {
+            if attrErrors.contains(key) { return .error }
+            return v.map { AXAttrResult(value: $0, status: .ok) } ?? .absent
         }
+        let roleRes = attrErrors.contains("role") ? AXAttrResult<String>.error : AXAttrResult(value: role, status: .ok)
+        let subroleRes = optStr("subrole", subrole)
+        let titleRes = optStr("title", title)
+        let descRes = optStr("description", axDescription)
+        let helpRes = optStr("help", help)
+        let identRes = optStr("identifier", identifier)
+        let phRes = optStr("placeholder", placeholder)
+        let enRes = optBool("enabled", enabled)
+        let selRes = optBool("selected", selected)
+        let expRes = optBool("expanded", expanded)
+        let focRes = optBool("focused", focused)
+        let urlRes = optStr("url", url)
+        let cmdRes = optStr("cmd_char", cmdChar)
+        let modRes = optInt("cmd_modifiers", cmdModifiers)
+        let anyErr = roleRes.status == .error || subroleRes.status == .error || titleRes.status == .error
+            || descRes.status == .error || helpRes.status == .error || identRes.status == .error
+            || phRes.status == .error || selRes.status == .error || urlRes.status == .error
+            || cmdRes.status == .error || modRes.status == .error
         return BatchedNodeAttrs(
-            role: AXAttrResult(value: role, status: .ok),
-            subrole: optStr(subrole),
-            title: optStr(title),
-            description: optStr(axDescription),
-            help: optStr(help),
-            identifier: optStr(identifier),
-            placeholder: optStr(placeholder),
-            enabled: optBool(enabled),
-            selected: optBool(selected),
-            expanded: optBool(expanded),
-            focused: optBool(focused),
+            role: roleRes,
+            subrole: subroleRes,
+            title: titleRes,
+            description: descRes,
+            help: helpRes,
+            identifier: identRes,
+            placeholder: phRes,
+            enabled: enRes,
+            selected: selRes,
+            expanded: expRes,
+            focused: focRes,
             frame: rect,
-            url: optStr(url),
-            cmdChar: optStr(cmdChar),
-            cmdModifiers: optInt(cmdModifiers),
-            hasReadError: false
+            url: urlRes,
+            cmdChar: cmdRes,
+            cmdModifiers: modRes,
+            hasReadError: anyErr
         )
     }
 
@@ -655,8 +762,9 @@ final class JSONAXNode: AXNode {
         return (String(v.prefix(maxLen)), .ok)
     }
 
-    func secureFieldIsFilled() -> Bool {
-        !(value ?? "").isEmpty
+    func secureFieldIsFilled() -> Bool? {
+        if axError { return nil }
+        return !(value ?? "").isEmpty
     }
 
     func frame() -> CGRect? {
@@ -664,12 +772,12 @@ final class JSONAXNode: AXNode {
     }
 
     func childrenWithStatus() -> ([any AXNode], AXAttrStatus) {
-        if axError { return ([], .error) }
+        if axError || attrErrors.contains("children") { return ([], .error) }
         return (_children, .ok)
     }
 
     func visibleOrAllChildrenWithStatus() -> ([any AXNode], AXAttrStatus) {
-        if axError { return ([], .error) }
+        if axError || attrErrors.contains("children") { return ([], .error) }
         if let vis = _visibleChildren, !vis.isEmpty {
             return (vis, .ok)
         }
@@ -677,36 +785,55 @@ final class JSONAXNode: AXNode {
     }
 
     func parentNode() -> (any AXNode)? {
-        parent
+        if attrErrors.contains("parent") { return nil }
+        return parent
     }
 
-    func linkedLabelText(expectedPid: pid_t) -> String? {
+    private static func isSecureJSONNode(_ node: JSONAXNode) -> Bool {
+        let lowRole = HandsPolicy.asciiLower(node.role)
+        let lowSub = HandsPolicy.asciiLower(node.subrole ?? "")
+        return AXEngine.secureRoleTokens.contains(lowRole) || AXEngine.secureRoleTokens.contains(lowSub)
+    }
+
+    func linkedLabelTextWithStatus(expectedPid: pid_t) -> (String?, AXAttrStatus) {
+        if axError || attrErrors.contains("linked_label") {
+            return (nil, .error)
+        }
         let searchRoot = rootRef ?? self
+        var sawError = false
         if let tid = titleUIElementId,
-           let node = searchRoot.findNode(byId: tid),
-           node.belongsToPid(expectedPid)
+           let node = searchRoot.findNode(byId: tid)
         {
-            let text = node.title ?? node.value ?? node.axDescription
-            if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return AXEngine.cleanDisplayText(text, maxLen: 200)
+            if !node.belongsToPid(expectedPid) || node.axError {
+                sawError = true
+            } else if !Self.isSecureJSONNode(node) {
+                let text = node.title ?? node.value ?? node.axDescription
+                if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return (AXEngine.cleanAndRedactText(text, maxLen: 200), .ok)
+                }
             }
         }
         if !labelUIElementIds.isEmpty {
             var parts: [String] = []
             for lid in labelUIElementIds.prefix(4) {
-                if let node = searchRoot.findNode(byId: lid),
-                   node.belongsToPid(expectedPid),
-                   let text = node.title ?? node.value ?? node.axDescription,
-                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                {
-                    parts.append(AXEngine.cleanDisplayText(text, maxLen: 200))
+                if let node = searchRoot.findNode(byId: lid) {
+                    if !node.belongsToPid(expectedPid) || node.axError {
+                        sawError = true
+                        continue
+                    }
+                    if Self.isSecureJSONNode(node) { continue }
+                    if let text = node.title ?? node.value ?? node.axDescription,
+                       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    {
+                        parts.append(AXEngine.cleanAndRedactText(text, maxLen: 200))
+                    }
                 }
             }
             if !parts.isEmpty {
-                return parts.joined(separator: " ")
+                return (parts.joined(separator: " "), sawError ? .error : .ok)
             }
         }
-        return nil
+        return (nil, sawError ? .error : .absent)
     }
 
     func defaultButton() -> (any AXNode)? {
@@ -724,8 +851,11 @@ final class JSONAXNode: AXNode {
         return findNode(byId: targetId)
     }
 
-    func isEdited() -> Bool {
-        edited
+    func isEditedWithStatus() -> (Bool, AXAttrStatus) {
+        if axError || attrErrors.contains("edited") {
+            return (true, .error)
+        }
+        return (edited, .ok)
     }
 
     func isEqualNode(_ other: any AXNode) -> Bool {
@@ -812,6 +942,9 @@ extension AXEngine {
     }
 
     static func isSecureAttrs(_ attrs: BatchedNodeAttrs) -> Bool {
+        if attrs.role.status == .error || attrs.subrole.status == .error {
+            return true
+        }
         let role = HandsPolicy.asciiLower(attrs.role.value ?? "")
         if secureRoleTokens.contains(role) { return true }
         let subrole = HandsPolicy.asciiLower(attrs.subrole.value ?? "")
@@ -827,45 +960,74 @@ extension AXEngine {
         isSingleSecureNode(RealAXNode(element: element, timeoutSeconds: axTimeoutSeconds))
     }
 
-    func containsSecureChildNode(_ node: any AXNode, remainingDepth: Int) -> Bool {
+    func containsSecureChildNode(_ node: any AXNode, expectedPid: pid_t? = nil, remainingDepth: Int) -> Bool {
         guard remainingDepth > 0 else { return false }
-        let (children, _) = node.childrenWithStatus()
-        for child in children.prefix(64) {
+        if let pid = expectedPid, !node.belongsToPid(pid) {
+            return true
+        }
+        let (children, status) = node.childrenWithStatus()
+        if status == .error {
+            return true
+        }
+        if children.count > 256 {
+            return true
+        }
+        for child in children {
+            if let pid = expectedPid, !child.belongsToPid(pid) {
+                return true
+            }
             if isSingleSecureNode(child) {
                 return true
             }
-            if remainingDepth > 1 && containsSecureChildNode(child, remainingDepth: remainingDepth - 1) {
+            if remainingDepth > 1 && containsSecureChildNode(child, expectedPid: expectedPid, remainingDepth: remainingDepth - 1) {
                 return true
             }
         }
         return false
     }
 
-    func containsSecureChild(_ element: AXUIElement, remainingDepth: Int) -> Bool {
+    func containsSecureChild(_ element: AXUIElement, expectedPid: pid_t? = nil, remainingDepth: Int) -> Bool {
         containsSecureChildNode(
             RealAXNode(element: element, timeoutSeconds: axTimeoutSeconds),
+            expectedPid: expectedPid,
             remainingDepth: remainingDepth
         )
     }
 
     /// Returns `true` if `element` itself, any ancestor up to `maxTreeDepth + 4` levels, or
-    /// (for container roles) any direct child/grandchild is an `AXSecureTextField` / password input.
-    func isSecureElementOrDescendant(_ element: AXUIElement) -> Bool {
+    /// (for container roles) any descendant is an `AXSecureTextField` / password input,
+    /// OR on any cross-PID crossing or AX read error (fail-closed).
+    func isSecureElementOrDescendant(_ element: AXUIElement, expectedPid: pid_t) -> Bool {
         var current: AXUIElement? = element
         for _ in 0..<(maxTreeDepth + 4) {
             guard let el = current else { break }
+            guard elementBelongsToPid(el, expectedPid) else {
+                return true
+            }
             setAXTimeout(el)
             if isSingleSecureElement(el) {
                 return true
             }
-            guard let parent = axAttribute(el, kAXParentAttribute),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else {
+            let (parentRaw, parentErr) = axAttributeWithStatus(el, kAXParentAttribute)
+            if parentErr == .noValue || parentErr == .attributeUnsupported {
+                break
+            }
+            if parentErr != .success {
+                return true
+            }
+            guard let parent = parentRaw, CFGetTypeID(parent) == AXUIElementGetTypeID() else {
                 break
             }
             current = (parent as! AXUIElement)
         }
-        let role = axString(element, kAXRoleAttribute) ?? ""
-        if Self.secureContainerRoles.contains(role) && containsSecureChild(element, remainingDepth: 2) {
+        let (roleRaw, roleErr) = axAttributeWithStatus(element, kAXRoleAttribute)
+        if roleErr != .success && roleErr != .noValue && roleErr != .attributeUnsupported {
+            return true
+        }
+        let role = (roleRaw as? String) ?? ""
+        if Self.secureContainerRoles.contains(role)
+            && containsSecureChild(element, expectedPid: expectedPid, remainingDepth: 2)
+        {
             return true
         }
         return false
@@ -1071,7 +1233,7 @@ extension AXEngine {
             setAXTimeout(w)
             var row: [String: Any] = [
                 "index": idx,
-                "title": axString(w, kAXTitleAttribute) ?? "",
+                "title": Self.cleanAndRedactText(axString(w, kAXTitleAttribute) ?? "", maxLen: 200),
                 "minimized": isWindowMinimizedFailClosed(w),
                 "main": axBool(w, kAXMainAttribute) ?? false,
             ]
@@ -1129,8 +1291,10 @@ extension AXEngine {
         var elementsJson: [[String: Any]] = []
         var textsJson: [[String: Any]] = []
         var truncatedReasons: Set<String> = []
+        let cleanWindowTitle = Self.cleanAndRedactText(windowTitle, maxLen: 200)
         var focusedIndex: Int?
         var estimatedBytes = 512
+        var replySizeExceeded = false
 
         var initialDefaultButtons: [any AXNode] = []
         if let winBtn = root.defaultButton(), winBtn.belongsToPid(expectedPid) {
@@ -1144,6 +1308,11 @@ extension AXEngine {
             activeDefaults: [any AXNode],
             precedingStaticText: String?
         ) -> (tree: [String: Any]?, staticText: String?) {
+            if replySizeExceeded || estimatedBytes >= replyCap {
+                replySizeExceeded = true
+                truncatedReasons.insert("reply_size")
+                return (nil, nil)
+            }
             if Date() >= deadline {
                 truncatedReasons.insert("time")
                 return (nil, nil)
@@ -1156,10 +1325,6 @@ extension AXEngine {
                 truncatedReasons.insert("nodes")
                 return (nil, nil)
             }
-            if estimatedBytes >= replyCap {
-                truncatedReasons.insert("reply_size")
-                return (nil, nil)
-            }
             // Refuse out-of-process XPC (`NSRemoteView` / `AXRemoteUIElement`) nodes.
             guard node.belongsToPid(expectedPid) else {
                 truncatedReasons.insert("other_process")
@@ -1170,39 +1335,52 @@ extension AXEngine {
             let attrs = node.readBatchedAttrs()
             if attrs.hasReadError {
                 truncatedReasons.insert("ax_error")
+                // Never index or read kAXValueAttribute when role or subrole could not be read
+                // (e.g. a web password field whose AXSecureTextField subrole failed).
+                if attrs.role.status == .error || attrs.subrole.status == .error {
+                    return (nil, nil)
+                }
             }
             let role = attrs.role.value ?? ""
             let subrole = attrs.subrole.value ?? ""
 
-            // Secure field stub: index + label + filled: bool ONLY (ZERO value, ZERO length, never descend).
+            // Secure field stub: index + label + optional filled: bool ONLY (ZERO value, ZERO length, never descend).
             if Self.isSecureAttrs(attrs) {
                 guard nextIdx < UInt32(maxIndexedElements) else {
                     truncatedReasons.insert("nodes")
                     return (nil, nil)
                 }
-                let linked = node.linkedLabelText(expectedPid: expectedPid) ?? ""
+                let (linkedOpt, linkedSt) = node.linkedLabelTextWithStatus(expectedPid: expectedPid)
+                if linkedSt == .error { truncatedReasons.insert("ax_error") }
+                let linked = linkedOpt ?? ""
                 let rawTitle = attrs.title.value ?? ""
                 let desc = attrs.description.value ?? ""
                 let help = attrs.help.value ?? ""
                 let ident = attrs.identifier.value ?? ""
-                let labelFrom = !linked.isEmpty ? linked : (precedingStaticText ?? "")
+                let labelFrom = !linked.isEmpty ? linked : (readText ? (precedingStaticText ?? "") : "")
                 let resolvedLabel = !rawTitle.isEmpty ? rawTitle
                     : (!desc.isEmpty ? desc
                         : (!linked.isEmpty ? linked
                             : (!help.isEmpty ? help : (!labelFrom.isEmpty ? labelFrom : ident))))
-                let cleanLabel = Self.cleanDisplayText(resolvedLabel, maxLen: 200)
+                let cleanLabel = Self.cleanAndRedactText(resolvedLabel, maxLen: 200)
+                let cleanIdent = Self.cleanAndRedactText(ident, maxLen: 120)
                 let filled = node.secureFieldIsFilled()
                 let idx = nextIdx
-                let stub: [String: Any] = [
+                var stub: [String: Any] = [
                     "index": Int(idx),
                     "role": role.isEmpty ? "AXSecureTextField" : role,
                     "subrole": subrole,
                     "label": cleanLabel,
                     "secure": true,
-                    "filled": filled,
                 ]
-                let cost = Self.approxDictBytes(stub)
+                if let filled {
+                    stub["filled"] = filled
+                }
+                let treeStub: [String: Any]? = includeTree ? ["role": role, "index": Int(idx), "secure": true] : nil
+                let treeCost = treeStub.map { Self.approxDictBytes($0) } ?? 0
+                let cost = Self.approxDictBytes(stub) + treeCost
                 if estimatedBytes + cost > replyCap {
+                    replySizeExceeded = true
                     truncatedReasons.insert("reply_size")
                     return (nil, nil)
                 }
@@ -1215,7 +1393,7 @@ extension AXEngine {
                     label: cleanLabel,
                     linkedLabel: linked,
                     description: "",
-                    identifier: ident,
+                    identifier: cleanIdent,
                     frameHash: Self.frameHash(for: attrs.frame),
                     isDefaultButton: false
                 )
@@ -1231,7 +1409,7 @@ extension AXEngine {
                     focusedIndex = Int(idx)
                 }
                 elementsJson.append(stub)
-                return (includeTree ? ["role": role, "index": Int(idx), "secure": true] : nil, nil)
+                return (treeStub, nil)
             }
 
             var nextDefaults = activeDefaults
@@ -1242,42 +1420,82 @@ extension AXEngine {
                 nextDefaults.append(sheetBtn)
             }
 
-            let linked = node.linkedLabelText(expectedPid: expectedPid) ?? ""
-            let labelFrom = !linked.isEmpty ? linked : (precedingStaticText ?? "")
+            let (linkedOpt, linkedSt) = node.linkedLabelTextWithStatus(expectedPid: expectedPid)
+            if linkedSt == .error { truncatedReasons.insert("ax_error") }
+            let linked = linkedOpt ?? ""
+            let isInputRole = Self.valueFieldRoles.contains(role)
+            // In labels_only (readText == false), NEVER leak preceding static chat prose onto controls;
+            // only emit explicit AXTitleUIElement/AXLabelUIElements linked labels.
+            let labelFrom: String
+            if !linked.isEmpty {
+                labelFrom = linked
+            } else if readText && isInputRole {
+                labelFrom = precedingStaticText ?? ""
+            } else {
+                labelFrom = ""
+            }
             let witness = computeWitnessFromBatched(
                 node: node,
                 attrs: attrs,
                 linkedLabel: linked,
-                defaultButtons: nextDefaults
+                defaultButtons: nextDefaults,
+                expectedPid: expectedPid
             )
 
-            // Emit readable static text when `readText == true` (Luhn redacted, 2,000 char cap).
+            // Reserve tree node bytes BEFORE emitting element/children so `tree: true` never exceeds replyCap.
+            let treeBaseCost: Int
+            if includeTree {
+                let shell: [String: Any] = [
+                    "role": witness.role,
+                    "title": witness.title,
+                    "index": 0,
+                    "children": [],
+                ]
+                treeBaseCost = Self.approxDictBytes(shell)
+                if estimatedBytes + treeBaseCost > replyCap {
+                    replySizeExceeded = true
+                    truncatedReasons.insert("reply_size")
+                    return (nil, nil)
+                }
+                estimatedBytes += treeBaseCost
+            } else {
+                treeBaseCost = 0
+            }
+            _ = treeBaseCost
+
+            // Emit readable static text ONLY when `readText == true` (redact BEFORE truncating).
             var ownStaticText: String?
-            if Self.staticTextRoles.contains(role) {
-                let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: readText ? 2000 : 200)
-                if valSt == .error {
-                    truncatedReasons.insert("ax_error")
+            if readText && Self.staticTextRoles.contains(role) {
+                let valRaw: String?
+                if !attrs.hasReadError {
+                    let (v, valSt) = node.displayValueWithStatus(role: role, maxLen: 65536)
+                    if valSt == .error {
+                        truncatedReasons.insert("ax_error")
+                    }
+                    valRaw = v
+                } else {
+                    valRaw = nil
                 }
                 let rawText = (valRaw?.isEmpty == false) ? valRaw! : (attrs.title.value ?? "")
-                let cleaned = Self.redactLuhnCardNumbers(Self.cleanDisplayText(rawText, maxLen: readText ? 2000 : 200))
+                let cleaned = Self.cleanAndRedactText(rawText, maxLen: 2000)
                 if !cleaned.isEmpty {
                     ownStaticText = String(cleaned.prefix(200))
-                    if readText {
-                        let row: [String: Any] = ["role": role, "text": cleaned]
-                        let cost = Self.approxDictBytes(row)
-                        if estimatedBytes + cost > replyCap {
-                            truncatedReasons.insert("reply_size")
-                        } else {
-                            estimatedBytes += cost
-                            textsJson.append(row)
-                        }
+                    let row: [String: Any] = ["role": role, "text": cleaned]
+                    let cost = Self.approxDictBytes(row)
+                    if estimatedBytes + cost > replyCap {
+                        replySizeExceeded = true
+                        truncatedReasons.insert("reply_size")
+                        return (nil, nil)
                     }
+                    estimatedBytes += cost
+                    textsJson.append(row)
                 }
             }
 
             var assignedIndex: UInt32?
             if Self.interactiveRoles.contains(witness.role),
-               !(Self.secureContainerRoles.contains(witness.role) && containsSecureChildNode(node, remainingDepth: 2))
+               !(Self.secureContainerRoles.contains(witness.role)
+                   && containsSecureChildNode(node, expectedPid: expectedPid, remainingDepth: 2))
             {
                 if nextIdx >= UInt32(maxIndexedElements) {
                     truncatedReasons.insert("nodes")
@@ -1286,7 +1504,7 @@ extension AXEngine {
                     let wh = witness.witnessHash(
                         bundleId: bundleId,
                         teamId: teamId,
-                        windowTitle: windowTitle
+                        windowTitle: cleanWindowTitle
                     )
                     var elDict: [String: Any] = [
                         "index": Int(idx),
@@ -1298,14 +1516,14 @@ extension AXEngine {
                         "identifier": witness.identifier,
                         "frame_hash": witness.frameHash,
                         "is_default_button": witness.isDefaultButton,
-                        "window_title": windowTitle,
+                        "window_title": cleanWindowTitle,
                         "witness_hash": wh,
                     ]
                     if !labelFrom.isEmpty {
-                        elDict["label_from"] = Self.cleanDisplayText(labelFrom, maxLen: 200)
+                        elDict["label_from"] = Self.cleanAndRedactText(labelFrom, maxLen: 200)
                     }
                     if let ph = attrs.placeholder.value, !ph.isEmpty {
-                        elDict["placeholder"] = Self.cleanDisplayText(ph, maxLen: 200)
+                        elDict["placeholder"] = Self.cleanAndRedactText(ph, maxLen: 200)
                     }
                     var stateDict: [String: Bool] = [:]
                     if attrs.enabled.value == true { stateDict["enabled"] = true }
@@ -1318,19 +1536,21 @@ extension AXEngine {
                     if !stateDict.isEmpty {
                         elDict["state"] = stateDict
                     }
-                    if readText && Self.valueFieldRoles.contains(witness.role) {
-                        let (valRaw, valSt) = node.displayValueWithStatus(role: witness.role, maxLen: 500)
+                    if readText && !attrs.hasReadError && Self.valueFieldRoles.contains(witness.role) {
+                        let (valRaw, valSt) = node.displayValueWithStatus(role: witness.role, maxLen: 65536)
                         if valSt == .error {
                             truncatedReasons.insert("ax_error")
                         }
                         if let v = valRaw, !v.isEmpty {
-                            let redacted = Self.redactLuhnCardNumbers(Self.cleanDisplayText(v, maxLen: 500))
+                            let redacted = Self.cleanAndRedactText(v, maxLen: 500)
                             elDict["value"] = redacted
                         }
                     }
                     let cost = Self.approxDictBytes(elDict)
                     if estimatedBytes + cost > replyCap {
+                        replySizeExceeded = true
                         truncatedReasons.insert("reply_size")
+                        return (nil, nil)
                     } else {
                         nextIdx += 1
                         assignedIndex = idx
@@ -1357,16 +1577,17 @@ extension AXEngine {
             let nextSemanticDepth = wrapper ? semanticDepth : semanticDepth + 1
             var lastStaticInGroup: String?
             for child in children {
+                if replySizeExceeded || estimatedBytes >= replyCap {
+                    replySizeExceeded = true
+                    truncatedReasons.insert("reply_size")
+                    break
+                }
                 if Date() >= deadline {
                     truncatedReasons.insert("time")
                     break
                 }
                 if visited >= maxVisitedNodes {
                     truncatedReasons.insert("nodes")
-                    break
-                }
-                if estimatedBytes >= replyCap {
-                    truncatedReasons.insert("reply_size")
                     break
                 }
                 let childRes = walk(
@@ -1378,9 +1599,14 @@ extension AXEngine {
                 )
                 if let st = childRes.staticText {
                     lastStaticInGroup = st
+                } else {
+                    lastStaticInGroup = nil
                 }
                 if let treeChild = childRes.tree, includeTree {
                     childNodes.append(treeChild)
+                }
+                if replySizeExceeded {
+                    break
                 }
             }
             guard includeTree else { return (nil, ownStaticText) }
@@ -1493,12 +1719,13 @@ extension AXEngine {
         storeSnapshot(stored)
         keptSnapshot = true
 
+        let cleanTitle = Self.cleanAndRedactText(windowTitle, maxLen: 200)
         var out: [String: Any] = [
             "snapshot_id": snapId,
             "bundle_id": proc.bundleId,
             "app_name": proc.localizedName,
-            "window": windowTitle,
-            "window_title": windowTitle,
+            "window": cleanTitle,
+            "window_title": cleanTitle,
             "elements": walked.elementsJson,
             "read": walked.readMode,
             "truncated": walked.truncated,

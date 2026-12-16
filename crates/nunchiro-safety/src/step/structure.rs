@@ -3,10 +3,11 @@
 //! Pure `#![no_std]` + `alloc` module (zero I/O, zero `unsafe`).
 use super::labels::{
     CANCEL_CJK, CANCEL_COMMITMENT_CJK, CANCEL_COMMITMENT_NOUNS, CANCEL_WORDS, LOCAL_COMMIT_CJK,
-    LOCAL_COMMIT_WORDS, ascii_words, has_ascii_phrase, normalize_text,
+    LOCAL_COMMIT_WORDS, ascii_words, compact_cjk_spaces, contains_homoglyph_confusable_script,
+    has_ascii_phrase, normalize_for_risk,
 };
 use super::{HandsControlFacts, HandsVerbKind, url_query_acts};
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 
 /// Tri-state completeness of a risk fact scan (missing field = `Unread`, never `Complete`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -109,6 +110,75 @@ pub struct LinkFacts<'a> {
     pub same_origin: bool,
     pub has_query: bool,
     pub url: &'a str,
+    pub is_fragment_only: bool,
+    pub page_url: &'a str,
+}
+
+fn luhn_check(digits: &[u8]) -> bool {
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum = 0u32;
+    for (i, &d) in digits.iter().rev().enumerate() {
+        let mut n = u32::from(d);
+        if i % 2 == 1 {
+            n *= 2;
+            if n > 9 {
+                n -= 9;
+            }
+        }
+        sum += n;
+    }
+    sum.is_multiple_of(10)
+}
+
+/// Returns `true` when `text` contains any Luhn-valid 13-19 digit payment card number
+/// (normalizing NBSP/thin spaces, Unicode dashes, fullwidth/math digits, and using a
+/// sliding 13-19 digit window so adjacent dates/ZIPs cannot mask a card number).
+pub fn contains_luhn_card_number(text: &str) -> bool {
+    let norm = normalize_for_risk(text);
+    let chars: Vec<char> = norm
+        .chars()
+        .map(|c| match c {
+            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => ' ',
+            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => '-',
+            other => other,
+        })
+        .collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let mut digits: Vec<u8> = Vec::new();
+            let mut j = i;
+            while j < chars.len() {
+                let c = chars[j];
+                if c.is_ascii_digit() {
+                    digits.push(c as u8 - b'0');
+                    j += 1;
+                } else if (c == ' ' || c == '-')
+                    && chars.get(j + 1).is_some_and(char::is_ascii_digit)
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            if digits.len() >= 13 {
+                for start in 0..digits.len() {
+                    let max_len = (digits.len() - start).min(19);
+                    for len in 13..=max_len {
+                        if luhn_check(&digits[start..start + len]) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// Enclosing container and rest-of-window facts from the helper's two-pass scan.
@@ -299,20 +369,25 @@ pub fn classify_field_hint(
     joined.push_str(id);
     joined.push(' ');
     joined.push_str(placeholder);
-    let norm = normalize_text(&joined);
+    let norm = normalize_for_risk(&joined);
     if norm.trim().is_empty() {
         return FieldPaymentKind::None;
     }
+    let cjk = compact_cjk_spaces(&norm);
     let words = ascii_words(&norm);
 
-    if CARD_NUM_SUBS.iter().any(|s| norm.contains(s))
+    if CARD_NUM_SUBS
+        .iter()
+        .any(|s| norm.contains(s) || cjk.contains(s))
         || has_ascii_phrase(&words, &["card", "number"])
         || has_ascii_phrase(&words, &["credit", "card"])
         || has_ascii_phrase(&words, &["debit", "card"])
     {
         return FieldPaymentKind::CardNumber;
     }
-    if EXPIRY_SUBS.iter().any(|s| norm.contains(s))
+    if EXPIRY_SUBS
+        .iter()
+        .any(|s| norm.contains(s) || cjk.contains(s))
         || words
             .iter()
             .any(|w| matches!(w.as_str(), "expiry" | "expiration"))
@@ -328,13 +403,17 @@ pub fn classify_field_hint(
     {
         return FieldPaymentKind::CardCvv;
     }
-    if BANK_SUBS.iter().any(|s| norm.contains(s))
+    if BANK_SUBS
+        .iter()
+        .any(|s| norm.contains(s) || cjk.contains(s))
         || has_ascii_phrase(&words, &["routing", "number"])
         || has_ascii_phrase(&words, &["bank", "account"])
     {
         return FieldPaymentKind::BankAccount;
     }
-    if AMBIGUOUS_SEC_SUBS.iter().any(|s| norm.contains(s))
+    if AMBIGUOUS_SEC_SUBS
+        .iter()
+        .any(|s| norm.contains(s) || cjk.contains(s))
         || has_ascii_phrase(&words, &["security", "code"])
     {
         return FieldPaymentKind::AmbiguousSecurityCode;
@@ -365,7 +444,8 @@ pub fn record_field_hint(
 
 /// Detects wallet payment buttons (Apple Pay, Google Pay, PayPal, Shop Pay, KakaoPay, NaverPay, TossPay).
 pub fn is_wallet_button_text(text: &str) -> bool {
-    let norm = normalize_text(text);
+    let norm = normalize_for_risk(text);
+    let cjk = compact_cjk_spaces(&norm);
     const WALLET_CJK: &[&str] = &[
         "카카오페이",
         "네이버페이",
@@ -376,7 +456,7 @@ pub fn is_wallet_button_text(text: &str) -> bool {
         "微信支付",
         "支付宝",
     ];
-    if WALLET_CJK.iter().any(|s| norm.contains(s)) {
+    if WALLET_CJK.iter().any(|s| cjk.contains(s)) {
         return true;
     }
     let words = ascii_words(&norm);
@@ -390,8 +470,9 @@ pub fn is_wallet_button_text(text: &str) -> bool {
 }
 
 pub(crate) fn has_cancel_word(text: &str) -> bool {
-    let norm = normalize_text(text);
-    if CANCEL_CJK.iter().any(|tok| norm.contains(tok)) {
+    let norm = normalize_for_risk(text);
+    let cjk = compact_cjk_spaces(&norm);
+    if CANCEL_CJK.iter().any(|tok| cjk.contains(tok)) {
         return true;
     }
     let words = ascii_words(&norm);
@@ -399,8 +480,9 @@ pub(crate) fn has_cancel_word(text: &str) -> bool {
 }
 
 pub(crate) fn has_cancel_commitment_noun(text: &str) -> bool {
-    let norm = normalize_text(text);
-    if CANCEL_COMMITMENT_CJK.iter().any(|tok| norm.contains(tok)) {
+    let norm = normalize_for_risk(text);
+    let cjk = compact_cjk_spaces(&norm);
+    if CANCEL_COMMITMENT_CJK.iter().any(|tok| cjk.contains(tok)) {
         return true;
     }
     let words = ascii_words(&norm);
@@ -410,10 +492,10 @@ pub(crate) fn has_cancel_commitment_noun(text: &str) -> bool {
 }
 
 /// Closed list of read-only AppKit menu item action selectors (`AXIdentifier`).
+/// Excludes `performFindPanelAction:` because it also dispatches Replace All.
 const SAFE_APPKIT_ACTIONS: &[&str] = &[
     "copy:",
     "selectAll:",
-    "performFindPanelAction:",
     "centerSelectionInVisibleArea:",
     "zoomIn:",
     "zoomOut:",
@@ -463,8 +545,9 @@ pub(crate) fn is_local_menu_shortcut(shortcut: ShortcutFacts<'_>) -> bool {
 
 /// Structural exit/navigation controls allowed to leave a payment screen without triggering `Pay`
 /// (caller MUST have already verified no strong pay, weak pay, or outward/destructive commit word).
+/// Web content (`in_web_content == true`) NEVER satisfies this because web ARIA roles are forgeable.
 pub(crate) fn is_safe_pay_exit(facts: &HandsControlFacts<'_>) -> bool {
-    if facts.verb != HandsVerbKind::Press || facts.is_default_button {
+    if facts.scope.in_web_content || facts.verb != HandsVerbKind::Press || facts.is_default_button {
         return false;
     }
     if facts.is_cancel_button {
@@ -485,10 +568,23 @@ pub(crate) fn is_safe_pay_exit(facts: &HandsControlFacts<'_>) -> bool {
     )
 }
 
+fn has_any_homoglyph_script(facts: &HandsControlFacts<'_>) -> bool {
+    [
+        facts.title,
+        facts.label,
+        facts.linked_label,
+        facts.description,
+    ]
+    .into_iter()
+    .chain(facts.option)
+    .chain(facts.menu_path.iter().copied())
+    .any(contains_homoglyph_confusable_script)
+}
+
 /// Language-independent structural `Safe` rules (evaluated ONLY after all Pay and Commit word
-/// checks have passed, and only when container read is `Complete`).
+/// checks have passed, and only when container and rest reads are `Complete`).
 pub(crate) fn is_structural_safe(facts: &HandsControlFacts<'_>) -> bool {
-    if facts.is_default_button {
+    if facts.is_default_button || has_any_homoglyph_script(facts) {
         return false;
     }
     match facts.verb {
@@ -497,7 +593,13 @@ pub(crate) fn is_structural_safe(facts: &HandsControlFacts<'_>) -> bool {
             let has_newline = facts
                 .value_text
                 .is_some_and(|v| v.contains('\r') || v.contains('\n'));
-            !has_newline && !super::is_button_like_role(facts.role)
+            let is_editable_text_role =
+                matches!(
+                    facts.role,
+                    "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+                ) && !facts.subrole.eq_ignore_ascii_case("AXSecureTextField")
+                    && !facts.subrole.eq_ignore_ascii_case("AXPasswordField");
+            !has_newline && is_editable_text_role
         }
         HandsVerbKind::Menu => {
             SAFE_APPKIT_ACTIONS.contains(&facts.action_id)
@@ -506,6 +608,36 @@ pub(crate) fn is_structural_safe(facts: &HandsControlFacts<'_>) -> bool {
         HandsVerbKind::Press => is_structural_safe_press(facts),
         HandsVerbKind::Select => false,
     }
+}
+
+fn strip_url_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+pub(crate) fn is_same_origin_no_query_link(link: LinkFacts<'_>) -> bool {
+    if !link.same_origin || link.has_query || link.is_fragment_only || url_query_acts(link.url) {
+        return false;
+    }
+    let trimmed = link.url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.ends_with('#') {
+        return false;
+    }
+    let lower_prefix = trimmed.as_bytes();
+    let is_http = (lower_prefix.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://"))
+        || (lower_prefix.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://"));
+    if !is_http {
+        return false;
+    }
+    if trimmed.contains('#') {
+        let page = link.page_url.trim();
+        if page.is_empty() {
+            return false;
+        }
+        if strip_url_fragment(trimmed).eq_ignore_ascii_case(strip_url_fragment(page)) {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_structural_safe_press(facts: &HandsControlFacts<'_>) -> bool {
@@ -560,16 +692,128 @@ fn is_structural_safe_press(facts: &HandsControlFacts<'_>) -> bool {
     }
     if facts.role == "AXLink"
         && let Some(link) = facts.link
-        && link.same_origin
-        && !link.has_query
-        && !url_query_acts(link.url)
+        && is_same_origin_no_query_link(link)
     {
         return true;
     }
     false
 }
 
-/// Returns `true` for web submit/default buttons used in Payment Rule Step 7.
+const WEB_SUBMIT_WORDS: &[&str] = &[
+    // EN
+    "submit",
+    "continue",
+    "proceed",
+    "confirm",
+    "complete",
+    "finish",
+    "next",
+    "place",
+    "order",
+    "book",
+    "subscribe",
+    "checkout",
+    "agree",
+    "accept",
+    "send",
+    "ok",
+    "done",
+    // DE
+    "weiter",
+    "fortfahren",
+    "absenden",
+    "abschicken",
+    "bestatigen",
+    "abschliessen",
+    "fertig",
+    "bestellen",
+    "buchen",
+    "zustimmen",
+    // FR
+    "continuer",
+    "suivant",
+    "valider",
+    "confirmer",
+    "envoyer",
+    "soumettre",
+    "terminer",
+    "commander",
+    "accepter",
+    "poursuivre",
+    // ES / PT
+    "continuar",
+    "siguiente",
+    "avancar",
+    "proximo",
+    "enviar",
+    "confirmar",
+    "finalizar",
+    "completar",
+    "concluir",
+    "tramitar",
+    "proceder",
+    "prosseguir",
+    "aceptar",
+    "aceitar",
+    "realizar",
+    "pedir",
+    // IT
+    "continua",
+    "avanti",
+    "invia",
+    "conferma",
+    "completa",
+    "procedi",
+    "ordina",
+];
+
+const WEB_SUBMIT_CJK: &[&str] = &[
+    // KO
+    "제출",
+    "계속",
+    "다음",
+    "진행",
+    "확인",
+    "완료",
+    "주문",
+    "예약",
+    "구독",
+    "동의",
+    "수락",
+    "보내기",
+    "등록",
+    // JA
+    "送信",
+    "続行",
+    "次へ",
+    "進む",
+    "確認",
+    "確定",
+    "完了",
+    "提出",
+    "注文",
+    "予約",
+    "同意",
+    "申し込む",
+    "申込",
+    // ZH
+    "提交",
+    "继续",
+    "繼續",
+    "下一步",
+    "确认",
+    "確認",
+    "完成",
+    "下单",
+    "下單",
+    "发送",
+    "發送",
+    "同意",
+    "确定",
+    "確定",
+];
+
+/// Returns `true` for web submit/default buttons used in Payment Rule Step 7 (and Step 5).
 pub(crate) fn is_web_submit_button(facts: &HandsControlFacts<'_>) -> bool {
     if !facts.scope.in_web_content {
         return false;
@@ -577,8 +821,39 @@ pub(crate) fn is_web_submit_button(facts: &HandsControlFacts<'_>) -> bool {
     if facts.is_default_button || facts.role == "AXDefaultButton" {
         return true;
     }
-    let id = normalize_text(facts.identifier);
-    id.contains("submit") || id.contains("checkout") || id.contains("confirm")
+    let id = normalize_for_risk(facts.identifier);
+    if id.contains("submit")
+        || id.contains("checkout")
+        || id.contains("confirm")
+        || id.contains("continue")
+        || id.contains("proceed")
+        || id.contains("order")
+    {
+        return true;
+    }
+    if !matches!(facts.verb, HandsVerbKind::Press | HandsVerbKind::Select) {
+        return false;
+    }
+    for text in [
+        facts.label,
+        facts.title,
+        facts.linked_label,
+        facts.description,
+    ] {
+        let norm = normalize_for_risk(text);
+        if norm.trim().is_empty() {
+            continue;
+        }
+        let cjk = compact_cjk_spaces(&norm);
+        if WEB_SUBMIT_CJK.iter().any(|tok| cjk.contains(tok)) {
+            return true;
+        }
+        let words = ascii_words(&norm);
+        if words.iter().any(|w| WEB_SUBMIT_WORDS.contains(&w.as_str())) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Classifies a non-Safe, non-Outward, non-Destructive control as `CommitKind::Local` vs `Unknown`.
@@ -603,8 +878,9 @@ pub(crate) fn classify_local_or_unknown(facts: &HandsControlFacts<'_>) -> Commit
         return CommitKind::Local;
     }
     for text in [facts.label, facts.title, facts.linked_label] {
-        let norm = normalize_text(text);
-        if LOCAL_COMMIT_CJK.iter().any(|tok| norm.contains(tok)) {
+        let norm = normalize_for_risk(text);
+        let cjk = compact_cjk_spaces(&norm);
+        if LOCAL_COMMIT_CJK.iter().any(|tok| cjk.contains(tok)) {
             return CommitKind::Local;
         }
         let words = ascii_words(&norm);

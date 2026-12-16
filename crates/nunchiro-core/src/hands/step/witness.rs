@@ -1,9 +1,8 @@
 //! Witness types, pre-check JSON parsing, and canonical v3 state hashing for Mac-app Hands cards.
 use crate::browser::step::{FIELDS_MAX, Field};
-use nunchiro_safety::step::has_payment_field_hint;
 use nunchiro_safety::{
-    CommitKind, HandsClass, PaymentEvidence, ScopeRead, has_money_amount, is_wallet_button_text,
-    record_field_hint,
+    CommitKind, FieldPaymentKind, HandsClass, PaymentEvidence, ScopeRead, classify_field_hint,
+    has_money_amount, is_wallet_button_text, record_field_hint, step::contains_luhn_card_number,
 };
 use nunchiro_wire::HandVerb;
 use serde::{Deserialize, Serialize};
@@ -75,6 +74,7 @@ pub struct EditableFieldValue {
     pub label: String,
     pub id: String,
     pub value: String,
+    pub value_sha256: String,
 }
 
 /// Live element/menu witness returned by the helper's read-only pre-check before execution.
@@ -105,6 +105,8 @@ pub struct LiveElementWitness {
     pub link_same_origin: Option<bool>,
     pub link_has_query: Option<bool>,
     pub link_url: Option<String>,
+    pub link_is_fragment_only: Option<bool>,
+    pub link_page_url: Option<String>,
     pub origin_outer: String,
     pub origin_inner: String,
     pub screen_on_console: Option<bool>,
@@ -113,6 +115,7 @@ pub struct LiveElementWitness {
     pub container_subrole: String,
     pub container_title: String,
     pub container_path: Vec<(String, String)>,
+    pub target_ancestors: Vec<(String, String, String)>,
     pub container_read: ScopeRead,
     pub container_payment: PaymentEvidence,
     pub container_buttons: Vec<String>,
@@ -121,6 +124,8 @@ pub struct LiveElementWitness {
     pub rest_read: ScopeRead,
     pub rest_payment: PaymentEvidence,
     pub window_inputs: Vec<EditableFieldValue>,
+    pub window_inputs_sha256: String,
+    pub window_inputs_complete: Option<bool>,
     pub selected_rows: Vec<String>,
     pub window_state_hash: String,
     pub fields: Vec<Field>,
@@ -161,6 +166,8 @@ impl Default for LiveElementWitness {
             link_same_origin: None,
             link_has_query: None,
             link_url: None,
+            link_is_fragment_only: None,
+            link_page_url: None,
             origin_outer: String::new(),
             origin_inner: String::new(),
             screen_on_console: None,
@@ -169,6 +176,7 @@ impl Default for LiveElementWitness {
             container_subrole: String::new(),
             container_title: String::new(),
             container_path: Vec::new(),
+            target_ancestors: Vec::new(),
             container_read: ScopeRead::Unread,
             container_payment: PaymentEvidence::default(),
             container_buttons: Vec::new(),
@@ -177,6 +185,8 @@ impl Default for LiveElementWitness {
             rest_read: ScopeRead::Unread,
             rest_payment: PaymentEvidence::default(),
             window_inputs: Vec::new(),
+            window_inputs_sha256: String::new(),
+            window_inputs_complete: None,
             selected_rows: Vec::new(),
             window_state_hash: String::new(),
             fields: Vec::new(),
@@ -232,6 +242,11 @@ fn parse_editable_values(arr: &[Value]) -> Vec<EditableFieldValue> {
                 .get("value")
                 .and_then(Value::as_str)
                 .map(|v| clean_line(v, TEXT_MAX))
+                .unwrap_or_default(),
+            value_sha256: row
+                .get("value_sha256")
+                .and_then(Value::as_str)
+                .map(|v| clean_line(v, 128))
                 .unwrap_or_default(),
         })
         .collect()
@@ -294,6 +309,9 @@ fn parse_v3_container(
                 witness.container_payment.wallet_button = true;
             }
         }
+    } else {
+        // Missing `texts` risk fact degrades container read to Unread (fail-closed).
+        witness.container_read = ScopeRead::Unread;
     }
     if let Some(btns) = container.get("buttons").and_then(Value::as_array) {
         witness.container_buttons = btns
@@ -310,6 +328,9 @@ fn parse_v3_container(
                 witness.container_payment.wallet_button = true;
             }
         }
+    } else {
+        // Missing `buttons` risk fact degrades container read to Unread (fail-closed).
+        witness.container_read = ScopeRead::Unread;
     }
     witness.container_default_button = container
         .get("default_button")
@@ -324,6 +345,24 @@ fn parse_v3_container(
 fn parse_v3_scopes(data: &Value, witness: &mut LiveElementWitness) {
     if let Some(container) = data.get("container").and_then(Value::as_object) {
         parse_v3_container(container, witness);
+        // Critical top-level boolean risk facts MUST be explicitly present in v3 payloads;
+        // omitting any of them degrades Complete -> Partial and fails closed on `window_edited`.
+        let opt_bool = |k: &str| data.get(k).and_then(Value::as_bool);
+        let edited_opt = opt_bool("window_edited");
+        let default_opt = opt_bool("is_default_button");
+        let web_opt = opt_bool("in_web_content");
+        let luhn_opt = opt_bool("target_value_luhn");
+        if edited_opt.is_none() {
+            witness.window_edited = true;
+        }
+        if (edited_opt.is_none()
+            || default_opt.is_none()
+            || web_opt.is_none()
+            || luhn_opt.is_none())
+            && witness.container_read == ScopeRead::Complete
+        {
+            witness.container_read = ScopeRead::Partial;
+        }
         if let Some(rest) = data.get("rest").and_then(Value::as_object) {
             witness.rest_read = parse_scope_read(rest.get("read").and_then(Value::as_str));
             if let Some(hints) = rest.get("field_hints").and_then(Value::as_array) {
@@ -382,6 +421,11 @@ fn populate_structured_meta(data: &Value, witness: &mut LiveElementWitness) {
             .get("url")
             .and_then(Value::as_str)
             .map(|v| clean_line(v, 500));
+        witness.link_is_fragment_only = lk.get("is_fragment_only").and_then(Value::as_bool);
+        witness.link_page_url = lk
+            .get("page_url")
+            .and_then(Value::as_str)
+            .map(|v| clean_line(v, 500));
     }
     if let Some(orig) = data.get("origin").and_then(Value::as_object) {
         witness.origin_outer = orig
@@ -399,9 +443,37 @@ fn populate_structured_meta(data: &Value, witness: &mut LiveElementWitness) {
         witness.screen_on_console = ss.get("on_console").and_then(Value::as_bool);
         witness.screen_locked = ss.get("screen_locked").and_then(Value::as_bool);
     }
+    if let Some(arr) = data.get("target_ancestors").and_then(Value::as_array) {
+        witness.target_ancestors = arr
+            .iter()
+            .take(32)
+            .map(|row| {
+                let r = row
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .map(|v| clean_line(v, 80))
+                    .unwrap_or_default();
+                let id = row
+                    .get("identifier")
+                    .and_then(Value::as_str)
+                    .map(|v| clean_line(v, 120))
+                    .unwrap_or_default();
+                let txt = row
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(|v| clean_line(v, TEXT_MAX))
+                    .unwrap_or_default();
+                (r, id, txt)
+            })
+            .collect();
+    }
     if let Some(arr) = data.get("window_inputs").and_then(Value::as_array) {
         witness.window_inputs = parse_editable_values(arr);
     }
+    if let Some(sha) = data.get("window_inputs_sha256").and_then(Value::as_str) {
+        witness.window_inputs_sha256 = clean_line(sha, 128);
+    }
+    witness.window_inputs_complete = data.get("window_inputs_complete").and_then(Value::as_bool);
     if let Some(arr) = data.get("selected_rows").and_then(Value::as_array) {
         witness.selected_rows = arr
             .iter()
@@ -506,6 +578,16 @@ fn parse_display_fields(data: &Value) -> Vec<Field> {
                         .and_then(Value::as_str)
                         .map(|v| clean_line(v, TEXT_MAX))
                         .unwrap_or_default();
+                    let id = row
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(|v| clean_line(v, 120))
+                        .unwrap_or_default();
+                    let ph = row
+                        .get("placeholder")
+                        .and_then(Value::as_str)
+                        .map(|v| clean_line(v, TEXT_MAX))
+                        .unwrap_or_default();
                     let val = row
                         .get("value")
                         .and_then(Value::as_str)
@@ -514,7 +596,9 @@ fn parse_display_fields(data: &Value) -> Vec<Field> {
                     if lbl.is_empty() && val.is_empty() {
                         return None;
                     }
-                    if has_payment_field_hint(&lbl) {
+                    if classify_field_hint(&lbl, &id, &ph, false) != FieldPaymentKind::None
+                        || contains_luhn_card_number(&val)
+                    {
                         return None;
                     }
                     Some(Field {
@@ -618,6 +702,44 @@ fn update_part(h: &mut Sha256, part: &str) {
     h.update([0]);
 }
 
+fn hash_whole_window_parts(h: &mut Sha256, witness: &LiveElementWitness) {
+    let rest_tag = match witness.rest_read {
+        ScopeRead::Complete => "complete",
+        ScopeRead::Partial => "partial",
+        ScopeRead::Unread => "unread",
+    };
+    update_part(h, "rr");
+    update_part(h, rest_tag);
+    if let Some(done) = witness.window_inputs_complete {
+        update_part(h, if done { "wic:1" } else { "wic:0" });
+    }
+    if !witness.window_inputs_sha256.is_empty() {
+        update_part(h, "wis");
+        update_part(h, &witness.window_inputs_sha256);
+    }
+    for (r, id, txt) in &witness.target_ancestors {
+        update_part(h, "ta");
+        update_part(h, r);
+        update_part(h, id);
+        update_part(h, txt);
+    }
+    for wi in &witness.window_inputs {
+        update_part(h, "wi");
+        update_part(h, &wi.id);
+        update_part(h, &wi.label);
+        let val_binding = if !wi.value_sha256.is_empty() {
+            wi.value_sha256.as_str()
+        } else {
+            wi.value.as_str()
+        };
+        update_part(h, val_binding);
+    }
+    for sr in &witness.selected_rows {
+        update_part(h, "sr");
+        update_part(h, sr);
+    }
+}
+
 /// Computes the canonical 64-hex SHA-256 `hands-step-v3\0` witness state hash.
 ///
 /// Binds app identity + PID start stamp, verb + args, control metadata, container path + editable
@@ -671,7 +793,12 @@ pub fn witness_state_hash_for_class(
         update_part(&mut h, &ev.role);
         update_part(&mut h, &ev.id);
         update_part(&mut h, &ev.label);
-        update_part(&mut h, &ev.value);
+        let val_binding = if !ev.value_sha256.is_empty() {
+            ev.value_sha256.as_str()
+        } else {
+            ev.value.as_str()
+        };
+        update_part(&mut h, val_binding);
     }
     for btn in &witness.container_buttons {
         update_part(&mut h, "cb");
@@ -692,16 +819,7 @@ pub fn witness_state_hash_for_class(
         None => true,
     };
     if cover_whole_window {
-        for wi in &witness.window_inputs {
-            update_part(&mut h, "wi");
-            update_part(&mut h, &wi.id);
-            update_part(&mut h, &wi.label);
-            update_part(&mut h, &wi.value);
-        }
-        for sr in &witness.selected_rows {
-            update_part(&mut h, "sr");
-            update_part(&mut h, sr);
-        }
+        hash_whole_window_parts(&mut h, witness);
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }

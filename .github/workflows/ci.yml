@@ -426,6 +426,9 @@ jobs:
             rc=0
             scripts/check-app.sh --needed "origin/$BASE" || rc=$?
             case $rc in 0) ;; 1) needed=false ;; *) echo "check-app.sh --needed exited $rc" >&2; exit 1 ;; esac
+            if [ "$needed" = false ] && ! git diff --quiet "origin/$BASE...HEAD" -- helper; then
+              needed=true
+            fi
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:
@@ -498,6 +501,12 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and self-test Nunchiro Hands.app Swift helper
+        run: |
+          helper_out="$RUNNER_TEMP/hands-helper"
+          sh helper/build-helper.sh --out "$helper_out" --channel dev
+          codesign --force --deep --sign - "$helper_out/Nunchiro Hands.app"
+          "$helper_out/Nunchiro Hands.app/Contents/MacOS/Nunchiro Hands" --self-test --fixtures helper/Fixtures
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

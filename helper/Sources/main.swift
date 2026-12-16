@@ -589,6 +589,12 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 if CommandLine.arguments.contains("--self-test") {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    let fixturesDir: String?
+    if let idx = CommandLine.arguments.firstIndex(of: "--fixtures"), idx + 1 < CommandLine.arguments.count {
+        fixturesDir = CommandLine.arguments[idx + 1]
+    } else {
+        fixturesDir = nil
+    }
     do {
         try MainActor.assumeIsolated {
             try LiveStream.runSelfTest()
@@ -607,6 +613,7 @@ if CommandLine.arguments.contains("--self-test") {
                 throw HelperError.message("WitnessCapture.contentRectMatchesWindowFrame self-test failed")
             }
         }
+        try AXEngine.runSelfTest(fixturesDir: fixturesDir)
         print("nunchiro-hands self-test: ok")
         exit(0)
     } catch {

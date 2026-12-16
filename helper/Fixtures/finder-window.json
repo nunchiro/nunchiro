@@ -1,0 +1,120 @@
+{
+  "bundle_id": "com.apple.finder",
+  "team_id": "APPLE",
+  "window_title": "Documents",
+  "pid": 4201,
+  "root": {
+    "id": "win-1",
+    "role": "AXWindow",
+    "title": "Documents",
+    "frame": [100, 100, 960, 640],
+    "minimized": false,
+    "children": [
+      {
+        "id": "toolbar-1",
+        "role": "AXToolbar",
+        "title": "Toolbar",
+        "frame": [100, 100, 960, 44],
+        "children": [
+          {
+            "id": "btn-back",
+            "role": "AXButton",
+            "title": "Back",
+            "identifier": "toolbar-back",
+            "frame": [112, 108, 32, 28]
+          },
+          {
+            "id": "btn-forward",
+            "role": "AXButton",
+            "title": "Forward",
+            "identifier": "toolbar-forward",
+            "frame": [148, 108, 32, 28]
+          },
+          {
+            "id": "btn-compress",
+            "role": "AXButton",
+            "title": "Compress",
+            "identifier": "action-compress",
+            "frame": [220, 108, 88, 28]
+          },
+          {
+            "id": "search-field",
+            "role": "AXTextField",
+            "subrole": "AXSearchField",
+            "title": "Search",
+            "identifier": "toolbar-search",
+            "value": "quarterly",
+            "frame": [760, 108, 180, 28]
+          }
+        ]
+      },
+      {
+        "id": "split-1",
+        "role": "AXSplitGroup",
+        "frame": [100, 144, 960, 468],
+        "children": [
+          {
+            "id": "sidebar",
+            "role": "AXOutline",
+            "title": "Sidebar",
+            "frame": [100, 144, 200, 468],
+            "children": [
+              {
+                "id": "sidebar-docs",
+                "role": "AXOutlineRow",
+                "title": "Documents",
+                "identifier": "sidebar-documents",
+                "frame": [104, 152, 192, 24]
+              }
+            ]
+          },
+          {
+            "id": "file-table",
+            "role": "AXTable",
+            "title": "Files",
+            "frame": [300, 144, 760, 468],
+            "children": [
+              {
+                "id": "row-report",
+                "role": "AXRow",
+                "title": "Report.pdf",
+                "identifier": "row-0",
+                "frame": [304, 152, 752, 24]
+              },
+              {
+                "id": "row-notes",
+                "role": "AXRow",
+                "title": "Notes.txt",
+                "identifier": "row-1",
+                "frame": [304, 178, 752, 24]
+              },
+              {
+                "id": "secure-hidden",
+                "role": "AXSecureTextField",
+                "title": "Vault Passcode",
+                "identifier": "vault-passcode",
+                "value": "fixture-secret-sentinel",
+                "frame": [304, 204, 200, 24]
+              },
+              {
+                "id": "remote-xpc",
+                "pid": 99999,
+                "role": "AXButton",
+                "title": "Remote Spy Button",
+                "identifier": "remote-xpc-btn",
+                "frame": [304, 232, 140, 24]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "status-bar",
+        "role": "AXStaticText",
+        "title": "2 items, 48 GB available",
+        "value": "2 items, 48 GB available",
+        "frame": [100, 612, 960, 28]
+      }
+    ]
+  }
+}

@@ -7,7 +7,7 @@ Nunchiro is a local-first macOS workspace for running coding agents in parallel.
 - **Headless core (`crates/nunchiro-core`):** owns sessions, per-session PTY holders (`nunchiro hold`), transcript/screen observers, decision queues, domain stores, and access gates.
 - **CLI & MCP (`crates/nunchiro`):** same binary as the daemon; talks to `nunchiro serve` over a local Unix socket (`one request -> one reply`).
 - **Desktop shell (`app/src-tauri`):** thin Tauri 2 window (separate Cargo workspace) hosting the React/Vite UI (`web/`) over loopback HTTP/WebSocket with a per-start token and strict `Origin` checks.
-- **Local helper (`helper/`, planned):** thin desktop helper consuming the shared vocabulary and wire crates via path dependencies.
+- **Local helper (`helper/`, `Nunchiro Hands.app`):** isolated macOS Swift helper bundle (`LSUIElement`) executing verified Layer 1 structured bridges and Layer 2 Accessibility verbs over the local Unix socket with mutual code-signature checks and a dedicated kill switch.
 
 ## Target Crate DAG & Internal Layers
 
@@ -83,3 +83,5 @@ Generated surfaces (never hand-edited once generated):
   - [ADR 0003: Workspace crate admission](docs/adr/0003-workspace-crate-admission.md)
   - [ADR 0004: Single wire contract, no DTO layer](docs/adr/0004-single-wire-contract-no-dto.md)
   - [ADR 0005: Test layout and ratchets](docs/adr/0005-test-layout-and-ratchets.md)
+  - [ADR 0006: Hands vault and zero-knowledge login (Proposed)](docs/adr/0006-hands-vault-and-login.md)
+  - [ADR 0007: Hands structural classification and steering epoch (Proposed)](docs/adr/0007-hands-classification-and-steering.md)

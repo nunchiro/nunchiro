@@ -89,6 +89,7 @@ export function Search({
   const [at, setAt] = useState(0);
   // Ticket 493: the words handed to the Sessions scope on a switch (n counts the hand-overs) and its words now.
   const [seed, setSeed] = useState({ text: '', n: 0 });
+  const [wantFocus, setWantFocus] = useState<{ scope: 'files' | 'sessions'; n: number } | null>(null);
   const sessionsText = useRef('');
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -219,6 +220,12 @@ export function Search({
   const none = !busy && !!result && 'matches' in result && !result.truncated && !matches.length;
   const skipped = result && 'matches' in result ? (result.skipped_ignore_files ?? []) : [];
   let index = 0;
+  useEffect(() => {
+    if (!wantFocus || wantFocus.scope !== scope) return;
+    setWantFocus(null);
+    if (scope === 'files') input.current?.focus();
+    else document.querySelector<HTMLInputElement>(`#${CSS.escape(listId)}-sessions input[type="search"]`)?.focus();
+  }, [wantFocus, scope, listId]);
   // v2-7: Files | Sessions, under each scope's own field (draft 06 A).
   const pick = (to: 'files' | 'sessions') => {
     // Ticket 493: the words go with the switch; an empty field does not wipe the other scope's.
@@ -229,7 +236,9 @@ export function Search({
       run(back);
     }
     setScope(to);
-    requestAnimationFrame(() => document.querySelector<HTMLInputElement>(`#${CSS.escape(listId)}-${to} input[type="search"]`)?.focus());
+    // Focus after the target scope commits and mounts its input (useFeatureSetting updates via App's effect,
+    // which can land after a single requestAnimationFrame on WebKit).
+    setWantFocus((w) => ({ scope: to, n: (w?.n ?? 0) + 1 }));
   };
   useEffect(() => {
     if (sessionsAsk?.n) pick('sessions');

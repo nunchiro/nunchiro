@@ -13,7 +13,7 @@ import { lineError } from '../errors';
 import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { noteOp } from '../notes/notes';
-import { CLAUDE_MODELS, CODEX_MODELS, efforts, reportedLabel } from '../picker/catalog';
+import { CLAUDE_MODELS, CODEX_MODELS, efforts, modelsRead, readCodexModels, reportedLabel, retainCodexWatch, subscribeModels } from '../picker/catalog';
 import { cleanCustomModels, CUSTOM_MODELS, type CustomModels } from '../settings/agents/newDefaults';
 import type { AgentKind, Session } from '../types';
 import { setTeam, useTeam, type Team, type Teammate } from './lead';
@@ -60,8 +60,11 @@ export const setLevelTable = (table: LevelTable) => publish({ table });
 export function useLevels(core: CoreClient, acp: boolean | 'fresh' = false): Known {
   useEffect(() => {
     if (readFor !== core) readTable(core);
+    readCodexModels(core);
+    return retainCodexWatch(core);
   }, [core]);
   useEffect(() => readAgents(core, acp), [core, acp]);
+  useSyncExternalStore(subscribeModels, modelsRead);
   return useSyncExternalStore(subscribe, () => known);
 }
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
@@ -74,6 +77,8 @@ function readTable(core: CoreClient, tried = 0) {
     (r) => {
       const features = (r as { settings: { features?: Record<string, unknown> } }).settings.features ?? {};
       publish({ table: isTable(features[LEVELS_KEY]) ? features[LEVELS_KEY] : {}, custom: cleanCustomModels(features[CUSTOM_MODELS]) });
+      // Retry agent_models once core answers if the mount-time read raced ahead of the socket connection (no-op if already loaded).
+      readCodexModels(core);
     },
     () => {
       if (readFor !== core) return;

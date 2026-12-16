@@ -446,14 +446,6 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             }),
         ),
         (
-            "BoardSourceMove",
-            Request::Board(BoardReq::BoardSourceMove {
-                name: "src1".into(),
-                id: "c1".into(),
-                column: "done".into(),
-            }),
-        ),
-        (
             "BoardSourceStatus",
             Request::Board(BoardReq::BoardSourceStatus {
                 name: "src1".into(),
@@ -1863,7 +1855,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
     //    wildcard arm, so adding a variant fails to compile until classified.
     // 2. The loop above verifies every `canonical_corpus` entry maps to a unique `variant_name`.
     // 3. `seen.len()` must match both the generated JSON Schema `Request.oneOf` count and the
-    //    pinned 233 legacy variant count so no variant can silently slip out of corpus and schema.
+    //    pinned 232 legacy variant count so no variant can silently slip out of corpus and schema.
     let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/api/nunchiro-api.schema.json"
@@ -1879,7 +1871,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         "corpus variant count ({}) must equal schema Request.oneOf count ({schema_variants})",
         seen.len()
     );
-    assert_eq!(seen.len(), 233, "expected 233 legacy Request variants");
+    assert_eq!(seen.len(), 232, "expected 232 legacy Request variants");
 
     // Verify dynamic sub-cases are sorted and round-trip cleanly too.
     let mut prev_dyn: Option<&str> = None;

@@ -109,7 +109,6 @@ struct Runtime {
     proof_hash: Option<String>,
     last_check: Option<std::time::Instant>,
     interval: Option<std::time::Duration>,
-    moved: BTreeMap<String, String>,
     cards: Vec<serde_json::Value>,
     error: Option<String>,
     stamp: Option<(i64, i64, u64, u64, i64, i64)>,
@@ -129,8 +128,8 @@ static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 pub(crate) fn revision() -> u64 {
     REVISION.load(std::sync::atomic::Ordering::SeqCst)
 }
-/// S9 r3: what the board's cards read of each source and the board files' stamps, cheaply: a file's stamp, a command's last run, errors, the card
-/// count and local moves (new cards come with a new stamp or a new run).
+/// S9 r3: what the board's cards read of each source and the board files' stamps, cheaply: a file's stamp, a command's last run, errors, and the card
+/// count (new cards come with a new stamp or a new run).
 fn fingerprint(home: &Path, state: &Home) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -150,7 +149,6 @@ fn fingerprint(home: &Path, state: &Home) -> u64 {
                 r.cards.len(),
                 r.last_run,
                 r.command.is_some(),
-                &r.moved,
             )
                 .hash(&mut h);
         }
@@ -299,7 +297,6 @@ fn merge_inner(
                         r.checked = None;
                         r.proof_hash = None;
                         r.interval = None;
-                        r.moved.clear();
                     }
                 }
                 state
@@ -324,9 +321,6 @@ fn merge_inner(
                 if next.as_ref().ok() != runtime.stamp.as_ref() || next.is_err() {
                     match read(path).and_then(|b| parse(&b)) {
                         Ok(c) => {
-                            runtime
-                                .moved
-                                .retain(|id, _| c.iter().any(|card| card["id"] == *id));
                             runtime.cards = c;
                             runtime.error = None;
                         }
@@ -340,9 +334,6 @@ fn merge_inner(
         // S9 r3: the background pass only reads; its cards would be dropped.
         for c in runtime.cards.iter().filter(|_| !background) {
             let mut c = c.clone();
-            if let Some(column) = runtime.moved.get(c["id"].as_str().unwrap_or("")) {
-                c["column"] = column.clone().into();
-            }
             c["source"] = "integration".into();
             c["source_name"] = d.name.clone().into();
             if !columns.iter().any(|column| c["column"] == column.id) {
@@ -494,26 +485,6 @@ fn check_command(home: &Path, subject: &str, due: bool) -> CommandResult {
     outcome
 }
 
-/// Local position only; the source file and approved command inputs remain read-only.
-pub fn move_card(home: &Path, name: &str, id: &str, column: &str) -> Result<(), String> {
-    let disk = super::persistence::Disk::load(home)?;
-    super::require_column(&disk.columns, column)?;
-    let mut homes = HOMES
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|_| "integration source state unavailable")?;
-    let state = homes.get_mut(home).ok_or("integration source not found")?;
-    let source = state
-        .sources
-        .get_mut(name)
-        .ok_or("integration source not found")?;
-    if !source.cards.iter().any(|c| c["id"] == id) {
-        return Err("integration source card not found".into());
-    }
-    source.moved.insert(id.into(), column.into());
-    Ok(())
-}
-
 /// The timer's 100 ms pass: only with a declared source to read, shortly after agent output.
 fn fast_pass(declared: bool, output_lately: bool) -> bool {
     declared && output_lately
@@ -607,7 +578,7 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
     #[test]
-    fn board_sources_session_authority_cannot_status_grant_or_move() {
+    fn board_sources_session_authority_cannot_status_or_grant() {
         let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.scratch")
             .join(format!(
@@ -629,11 +600,6 @@ mod tests {
                 name: "demo".into(),
                 level: crate::approval::Level::Read,
                 hash: "a".repeat(64),
-            },
-            crate::api::BoardReq::BoardSourceMove {
-                name: "demo".into(),
-                id: "card".into(),
-                column: "done".into(),
             },
         ] {
             assert_eq!(

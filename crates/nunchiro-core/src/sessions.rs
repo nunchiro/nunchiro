@@ -613,10 +613,6 @@ impl Sessions {
                 BoardReq::BoardSourceGrant { name, level, hash } => {
                     self.approve(crate::approval::SubjectKind::Source, &name, level, &hash)
                 }
-                BoardReq::BoardSourceMove { name, id, column } => {
-                    crate::board::sources::move_card(&self.home, &name, &id, &column)?;
-                    Ok(Reply::Ack)
-                }
                 other => self.board(crate::board::rights::Writer::Owner, Request::Board(other)),
             },
             // v2-9a: one write per edit, on disk before the reply; a refused edit changes nothing.

@@ -26,7 +26,6 @@ const FILES = [
   'settings/theme/ImportTheme.tsx',
   'settings/theme/ThemeLicences.tsx',
   'settings/lifetime/QuitDialog.tsx',
-  'settings/lifetime/ResumeOffer.tsx',
   'settings/lifetime/LivePrStatus.tsx',
 ];
 
@@ -79,7 +78,6 @@ const LATER_KEYS = new Set([
   'settings.keys.options', 'settings.keys.optionsOf', // ticket 250: the hints row's Options link and the hints part heading
   'settings.accounts.closeRemove', 'settings.accounts.inUseByTab', 'settings.accounts.tabOpen', // 539d0772 (ticket 178)
   'settings.accounts.tabResumable', // 3484a3fc (ticket 178 r2)
-  'settings.lifetime.resumeDismiss', // a17d5e46 (rc2b-fb 1, merged in 58084cbc)
   'settings.theme.moreThemes', 'settings.theme.fewer', // 6a167914
   'settings.theme.backTo', // D-20261108-12 (F17)
   'settings.theme.previewLoading', 'settings.theme.previewNotLoaded', // ticket 991 C18: an online card's preview not here yet
@@ -504,10 +502,6 @@ const BEFORE: [string, Record<string, string | number> | undefined, string][] = 
   ["settings.lifetime.quitAsk", undefined, "Quit and stop all agents?"],
   ["settings.lifetime.quitEnds.one", { n: 2 }, "This ends the 2 running agent below and the background service. Nunchiro offers to resume each session next time."],
   ["settings.lifetime.quitEnds.other", { n: 2 }, "This ends the 2 running agents below and the background service. Nunchiro offers to resume each session next time."],
-  ["settings.lifetime.resume", undefined, "Resume"],
-  ["settings.lifetime.resumeOne", { name: "NAME" }, "Resume NAME"],
-  ["settings.lifetime.resumeRegion", undefined, "Sessions to resume"],
-  ["settings.lifetime.resumeTitle", undefined, "Resume where you left off"],
   ["settings.lifetime.running", { n: 2 }, "Running agents (2)"],
   ["settings.lifetime.stopping", undefined, "Stopping…"],
   ["settings.theme.browseNote", undefined, "The list loads when this page opens. Theme files load only for the cards on screen. Everything comes from GitHub (iTerm2-Color-Schemes)."],

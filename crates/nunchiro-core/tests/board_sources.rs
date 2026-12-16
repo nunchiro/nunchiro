@@ -160,7 +160,7 @@ fn board_sources_schema_round_trip_newer_and_unknown_refused_untouched() {
     }
 }
 #[test]
-fn board_sources_command_feeds_cards_and_move_is_read_only() {
+fn board_sources_command_feeds_cards_and_stays_read_only() {
     use nunchiro_core::approval::{self, Level};
     let h = Home::new();
     let d = h.0.join("sources/demo");
@@ -193,8 +193,6 @@ fn board_sources_command_feeds_cards_and_move_is_read_only() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert_eq!(board["cards"][0]["title"], "명령 카드");
-    board::sources::move_card(&h.0, "command", "cmd", "done").unwrap();
-    assert_eq!(h.snapshot()["cards"][0]["column"], "done");
     assert_eq!(fs::read_to_string(d.join("run.sh")).unwrap(), script);
     fs::write(
         d.join("run.sh"),

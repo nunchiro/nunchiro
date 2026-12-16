@@ -23,7 +23,7 @@ const TAKES_T = [
   'CloseNotice', 'ColumnEditor', 'ColumnView', 'ComposerMenu', 'DecisionCard', 'DecisionsWidget', 'HandoffChip',
   'HintPreview', 'HintsSection', 'ImportTheme', 'KeysPage', 'LanguagePage', 'LayoutPage', 'LibsPage', 'LibsPanel',
   'LifetimeSection', 'LivePrStatus', 'LivePrStatusView', 'Palette', 'PermChip', 'PermissionSheet', 'PrChip', 'PrChipView',
-  'ProblemCard', 'ProjectDialogs', 'QuitDialog', 'RenameField', 'ResumeOffer', 'SessionFacts', 'SubViews', 'ThemeCard',
+  'ProblemCard', 'ProjectDialogs', 'QuitDialog', 'RenameField', 'SessionFacts', 'SubViews', 'ThemeCard',
   'ThemeLicences', 'ThemePage', 'Tree', 'WorktreeLayer',
 ];
 

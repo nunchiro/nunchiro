@@ -2,10 +2,13 @@
 import type { T } from '../i18n';
 import { askAddProject } from '../NewSession';
 import { PREFIX_SYMBOL } from '../keys';
+import { InterviewOffer, useInterviewOffer, type Interview } from './interview';
 import './firstrun.css';
 
 // Ticket 469: with a project known, the one action is a new session (the palette's session.new), not another project.
-export function Landing({ t, line, keys, onKeySheet, onNewSession, other }: { t: T; line: string; keys: { prefix: string; palette: string; hints: string }; onKeySheet: () => void; onNewSession?: () => void; /** Look 1117 v12 C-V8: a project whose tabs are hidden, and showing it. */ other?: { name: string; show: () => void } }) {
+export function Landing({ t, line, keys, onKeySheet, onNewSession, other, interview }: { t: T; interview: Interview; line: string; keys: { prefix: string; palette: string; hints: string }; onKeySheet: () => void; onNewSession?: () => void; /** Look 1117 v12 C-V8: a project whose tabs are hidden, and showing it. */ other?: { name: string; show: () => void } }) {
+  // The offer is the one warm primary of the view while it shows; the existing action is then a plain button.
+  const offer = useInterviewOffer(interview);
   return (
     <div className="landing">
       <svg className="landing-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="Nunchiro">
@@ -14,7 +17,8 @@ export function Landing({ t, line, keys, onKeySheet, onNewSession, other }: { t:
         <circle cx="5" cy="5.25" r="2.5" fill="currentColor" stroke="none" />
       </svg>
       <p>{line}</p>
-      <button className="btn p" onClick={onNewSession ?? (() => askAddProject())}>
+      {offer && <InterviewOffer t={t} offer={offer} />}
+      <button className={offer ? 'btn' : 'btn p'} onClick={onNewSession ?? (() => askAddProject())}>
         {t(onNewSession ? 'empty.startSession' : 'landing.addProject')}
       </button>
       {other && (

@@ -13,6 +13,14 @@
 .landing p {
   margin: 0;
 }
+.landing-setup {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-6);
+}
+.landing-setup-hint {
+  font-size: var(--fs-12);
+}
 .landing-keys {
   font-size: var(--fs-12);
 }

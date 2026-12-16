@@ -15,6 +15,10 @@ declare module '../index' {
     "firstrun.foundUnknown": true;
     "firstrun.hintsEverywhere": true;
     "firstrun.install": true;
+    "firstrun.interview.group": true;
+    "firstrun.interview.hint": true;
+    "firstrun.interview.skip": true;
+    "firstrun.interview.start": true;
     "firstrun.keySheet": true;
     "firstrun.keys": true;
     "firstrun.listsCommands": true;
@@ -244,6 +248,10 @@ export const en = {
   "firstrun.hintsEverywhere": "shows hints everywhere.",
   "firstrun.install": "Install page ↗",
   "firstrun.keySheet": "Show key sheet",
+  "firstrun.interview.group": "Set up Nunchiro with AI",
+  "firstrun.interview.hint": "Answer 4 quick questions to tailor folders, workflows, and optional bots.",
+  "firstrun.interview.skip": "Skip and start",
+  "firstrun.interview.start": "Set up with AI (2 min)",
   "firstrun.keys": "Keys",
   "firstrun.listsCommands": "lists all commands.",
   "firstrun.login": "Sign in",
@@ -382,6 +390,10 @@ export const ko = {
   "firstrun.hintsEverywhere": "키를 누르면 모든 곳에 힌트가 보입니다.",
   "firstrun.install": "설치 페이지 ↗",
   "firstrun.keySheet": "키 안내 표시",
+  "firstrun.interview.group": "AI로 Nunchiro 설정",
+  "firstrun.interview.hint": "빠른 질문 4개에 답하면 폴더, 워크플로, 선택 비서를 맞춰 드립니다.",
+  "firstrun.interview.skip": "건너뛰고 시작",
+  "firstrun.interview.start": "AI로 설정하기 (2분)",
   "firstrun.keys": "키",
   "firstrun.listsCommands": "키를 누르면 모든 명령이 보입니다.",
   "firstrun.login": "로그인",
@@ -520,6 +532,10 @@ export const ja = {
   "firstrun.hintsEverywhere": "で、押せる所すべてにヒントを表示します。",
   "firstrun.install": "インストールページ ↗",
   "firstrun.keySheet": "キーシートを表示",
+  "firstrun.interview.group": "AIでNunchiroを設定",
+  "firstrun.interview.hint": "4つの簡単な質問に答えて、フォルダー、ワークフロー、任意のアシスタントを整えます。",
+  "firstrun.interview.skip": "スキップして開始",
+  "firstrun.interview.start": "AIでセットアップ(2分)",
   "firstrun.keys": "キー",
   "firstrun.listsCommands": "で、すべてのコマンドを一覧表示します。",
   "firstrun.login": "ログイン",
@@ -658,6 +674,10 @@ export const zhHans = {
   "firstrun.hintsEverywhere": "在各处显示提示。",
   "firstrun.install": "安装页面 ↗",
   "firstrun.keySheet": "显示按键表",
+  "firstrun.interview.group": "用 AI 设置 Nunchiro",
+  "firstrun.interview.hint": "回答 4 个简短问题，即可定制文件夹、工作流和可选助理。",
+  "firstrun.interview.skip": "跳过并开始",
+  "firstrun.interview.start": "用 AI 设置（2 分钟）",
   "firstrun.keys": "按键",
   "firstrun.listsCommands": "列出所有命令。",
   "firstrun.login": "登录",
@@ -796,6 +816,10 @@ export const zhHant = {
   "firstrun.hintsEverywhere": "會在各處顯示提示。",
   "firstrun.install": "安裝頁面 ↗",
   "firstrun.keySheet": "顯示按鍵表",
+  "firstrun.interview.group": "用 AI 設定 Nunchiro",
+  "firstrun.interview.hint": "回答 4 個簡短問題，即可客製化資料夾、工作流程和選用助理。",
+  "firstrun.interview.skip": "略過並開始",
+  "firstrun.interview.start": "用 AI 設定（2 分鐘）",
   "firstrun.keys": "按鍵",
   "firstrun.listsCommands": "列出所有指令。",
   "firstrun.login": "登入",
@@ -934,6 +958,10 @@ export const es = {
   "firstrun.hintsEverywhere": "muestra pistas por todas partes.",
   "firstrun.install": "Página de instalación ↗",
   "firstrun.keySheet": "Mostrar hoja de teclas",
+  "firstrun.interview.group": "Configurar Nunchiro con IA",
+  "firstrun.interview.hint": "Responde 4 preguntas rápidas para ajustar carpetas, flujos de trabajo y asistentes opcionales.",
+  "firstrun.interview.skip": "Omitir y empezar",
+  "firstrun.interview.start": "Configurar con IA (2 min)",
   "firstrun.keys": "Teclas",
   "firstrun.listsCommands": "enumera todos los comandos.",
   "firstrun.login": "Iniciar sesión",
@@ -1072,6 +1100,10 @@ export const fr = {
   "firstrun.hintsEverywhere": "affiche des astuces partout.",
   "firstrun.install": "Page d’installation ↗",
   "firstrun.keySheet": "Afficher la fiche des touches",
+  "firstrun.interview.group": "Configurer Nunchiro avec l'IA",
+  "firstrun.interview.hint": "Répondez à 4 questions rapides pour adapter les dossiers, les flux de travail et les assistants facultatifs.",
+  "firstrun.interview.skip": "Passer et commencer",
+  "firstrun.interview.start": "Configurer avec l'IA (2 min)",
   "firstrun.keys": "Touches",
   "firstrun.listsCommands": "répertorie toutes les commandes.",
   "firstrun.login": "Se connecter",
@@ -1210,6 +1242,10 @@ export const pt = {
   "firstrun.hintsEverywhere": "mostra dicas em todos os lugares.",
   "firstrun.install": "Página de instalação ↗",
   "firstrun.keySheet": "Mostrar tabela de teclas",
+  "firstrun.interview.group": "Configurar o Nunchiro com IA",
+  "firstrun.interview.hint": "Responda a 4 perguntas rápidas para ajustar pastas, fluxos de trabalho e assistentes opcionais.",
+  "firstrun.interview.skip": "Pular e começar",
+  "firstrun.interview.start": "Configurar com IA (2 min)",
   "firstrun.keys": "Teclas",
   "firstrun.listsCommands": "lista todos os comandos.",
   "firstrun.login": "Entrar",

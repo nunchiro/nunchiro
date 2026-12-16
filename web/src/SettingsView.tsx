@@ -1,6 +1,7 @@
 // Settings tab (FINAL-SPEC §3-§4: 1-click grouped 248px rail, 48px top bar with breadcrumb, page actions and close,
 // centred 760px / 920px reading column, one page shown at a time).
 import { PLAIN } from './plainText';
+import { SETTINGS_CLOSED } from './firstrun/ever';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { merge, type Command } from './keys';
 import { KeyChip } from './KeyChip';
@@ -123,6 +124,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const page = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : rawPage;
   const t = makeT(settings.language, navigator.language); // V2-14a
   useRegistry(); // a page registered after this drew joins the nav
+  useEffect(() => () => void window.dispatchEvent(new Event(SETTINGS_CLOSED)), []); // the Landing's setup offer reads the sign-ins made here
   // A registered page with `settings.page.<id>` / `settings.desc.<id>` in its area file shows them in the window's language
   // (ticket 262: About); else its English title and own description.
   const own = (p: SettingsPage, k: 'page' | 'desc') => !registeredPage(p) || Object.hasOwn(EN, `settings.${k}.${p}`);

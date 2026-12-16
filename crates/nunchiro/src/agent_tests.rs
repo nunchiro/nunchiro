@@ -229,3 +229,190 @@ fn resolve_prefers_running_session_for_duplicate_label_and_refuses_two_running()
     assert!(msg.contains("b2c3d4e5 (twin)"), "{msg}");
     assert!(msg.contains("c3d4e5f6 (twin)"), "{msg}");
 }
+
+#[test]
+fn sanitize_label_and_ambiguity_error_strip_controls_and_hidden_chars() {
+    let dirty = "bad\x1b[31m\u{9b}2J\u{202E}name\u{200B}";
+    assert_eq!(sanitize_label(dirty), "bad[31m2Jname");
+
+    let a = fixture_session("a1b2c3d4-1111-4000-8000-000000000001", dirty, "running");
+    let b = fixture_session("b2c3d4e5-2222-4000-8000-000000000002", dirty, "running");
+    let err = resolve_in_snapshot(vec![a, b], dirty).unwrap_err();
+    let ResolveMiss::Ambiguous(msg) = err else {
+        panic!("expected Ambiguous label, got {err:?}");
+    };
+    for forbidden in ['\x1b', '\u{9b}', '\u{202E}', '\u{200B}'] {
+        assert!(!msg.contains(forbidden), "leaked {forbidden:?} in {msg:?}");
+    }
+    assert!(
+        msg.contains("ambiguous agent label \"bad[31m2Jname\""),
+        "{msg}"
+    );
+    assert!(msg.contains("a1b2c3d4 (bad[31m2Jname)"), "{msg}");
+    assert!(msg.contains("b2c3d4e5 (bad[31m2Jname)"), "{msg}");
+}
+
+#[test]
+fn queued_notice_and_delivery_json_state_active_turn_and_exact_cancel_command() {
+    let mut s = fixture_session("a1b2c3d4-1111-4000-8000-000000000001", "worker", "running");
+    s.attention.working = true;
+    let send = nunchiro_core::delivery::Send {
+        id: "send-42".into(),
+        sender: "user".into(),
+        at: 1,
+        completion_seq: 0,
+        last_activity: 0,
+        content: "follow up".into(),
+        keys: vec![],
+        submit: true,
+        status: "queued".into(),
+        settle: None,
+        remote: None,
+        replaced: None,
+    };
+
+    let notice = queued_notice(&s, &send.id, None);
+    assert!(notice.contains("waiting behind an active turn"), "{notice}");
+    assert!(notice.contains("not yet delivered"), "{notice}");
+    assert!(
+        notice.contains("nunchiro agent cancel a1b2c3d4-1111-4000-8000-000000000001 send-42"),
+        "{notice}"
+    );
+
+    let json = queued_delivery_value(&s, &send, None).unwrap();
+    assert_eq!(json["type"], "delivery");
+    assert_eq!(json["send"]["id"], "send-42");
+    assert_eq!(json["send"]["status"], "queued");
+    assert_eq!(json["note"], notice);
+    assert_eq!(
+        json["cancel_command"],
+        "nunchiro agent cancel a1b2c3d4-1111-4000-8000-000000000001 send-42"
+    );
+
+    let remote_notice = queued_notice(&s, &send.id, Some("macbook"));
+    assert!(
+        remote_notice.contains(
+            "nunchiro --machine macbook agent cancel a1b2c3d4-1111-4000-8000-000000000001 send-42"
+        ),
+        "{remote_notice}"
+    );
+}
+
+fn fixture_send(id: &str, status: &str) -> nunchiro_core::delivery::Send {
+    nunchiro_core::delivery::Send {
+        id: id.into(),
+        sender: "user".into(),
+        at: 1,
+        completion_seq: 0,
+        last_activity: 0,
+        content: "follow up".into(),
+        keys: vec![],
+        submit: true,
+        status: status.into(),
+        settle: None,
+        remote: None,
+        replaced: None,
+    }
+}
+
+fn fixture_pending(session_id: &str, kind: &str) -> nunchiro_core::queue::Decision {
+    serde_json::from_value(serde_json::json!({
+        "id": "dec-1",
+        "session_id": session_id,
+        "scope": "session",
+        "kind": kind,
+        "text": "Allow command?",
+        "choices": [],
+        "sources": [],
+        "observed_at": 1,
+        "actionable": true,
+        "reconciled": false,
+        "hook_event_id": null
+    }))
+    .expect("pending fixture")
+}
+
+#[test]
+fn queued_notice_distinguishes_blocked_and_non_working_states() {
+    let id = "a1b2c3d4-1111-4000-8000-000000000001";
+    let expected_cancel = format!("nunchiro agent cancel {id} send-7");
+
+    // Blocked on a pending permission or question -> blocked wording.
+    for kind in ["permission", "question"] {
+        let mut blocked = fixture_session(id, "worker", "running");
+        blocked.pending.push(fixture_pending(id, kind));
+        assert_eq!(status(&blocked), "blocked");
+        let notice = queued_notice(&blocked, "send-7", None);
+        assert!(
+            notice.contains("queued: prompt is waiting while agent is blocked (not yet delivered)")
+                && notice.contains(&expected_cancel)
+                && !notice.contains("behind an active turn"),
+            "kind={kind}: {notice}"
+        );
+        let json = queued_delivery_value(&blocked, &fixture_send("send-7", "queued"), None)
+            .expect("queued json");
+        assert_eq!(json["note"], notice);
+        assert_eq!(json["cancel_command"], expected_cancel);
+    }
+
+    // Non-working, non-blocked states (idle startup, done, exited) -> neutral wording, never "behind an active turn".
+    let idle = fixture_session(id, "worker", "running");
+    assert_eq!(status(&idle), "idle");
+    let mut done = fixture_session(id, "worker", "running");
+    done.completion_seq = 2;
+    assert_eq!(status(&done), "done");
+    let exited = fixture_session(id, "worker", "closed");
+    assert_eq!(status(&exited), "exited");
+    for s in [&idle, &done, &exited] {
+        let notice = queued_notice(s, "send-7", None);
+        assert!(
+            notice.contains(
+                "queued: prompt is waiting until the agent is ready for input (not yet delivered)"
+            ) && notice.contains(&expected_cancel)
+                && !notice.contains("behind an active turn")
+                && !notice.contains("while agent is blocked"),
+            "status={}: {notice}",
+            status(s)
+        );
+        let json =
+            queued_delivery_value(s, &fixture_send("send-7", "queued"), None).expect("queued json");
+        assert_eq!(json["note"], notice);
+        assert_eq!(json["cancel_command"], expected_cancel);
+    }
+}
+
+#[test]
+fn fresh_queued_delivery_skips_stale_notice_when_already_delivered() {
+    let id = "a1b2c3d4-1111-4000-8000-000000000001";
+    let queued = fixture_send("send-9", "queued");
+
+    let mut delivered_session = fixture_session(id, "worker", "running");
+    delivered_session.attention.working = true;
+    delivered_session
+        .send_log
+        .push(fixture_send("send-9", "delivered"));
+
+    let (notice, value) = fresh_queued_delivery(&delivered_session, &queued, None).unwrap();
+    assert!(notice.is_none(), "stale notice emitted: {notice:?}");
+    assert_eq!(value["type"], "delivery");
+    assert_eq!(value["send"]["id"], "send-9");
+    assert_eq!(value["send"]["status"], "delivered");
+    assert!(value.get("note").is_none(), "{value}");
+    assert!(value.get("cancel_command").is_none(), "{value}");
+
+    let mut still_queued = fixture_session(id, "worker", "running");
+    still_queued.attention.working = true;
+    still_queued.send_queue.push(queued.clone());
+    let (notice, value) = fresh_queued_delivery(&still_queued, &queued, None).unwrap();
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|n| n.contains("waiting behind an active turn")),
+        "{notice:?}"
+    );
+    assert_eq!(value["send"]["status"], "queued");
+    assert_eq!(
+        value["cancel_command"],
+        format!("nunchiro agent cancel {id} send-9")
+    );
+}

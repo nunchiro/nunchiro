@@ -1776,3 +1776,38 @@ fn mcp_agent_start_accepts_machine_and_needs() {
         "agent_start machine=local must carry placed.rule=named: {local_res}"
     );
 }
+
+#[test]
+fn mcp_tool_descriptions_clarify_queued_cancel_and_exact_stop_id() {
+    let h = Harness::new();
+    let owner = h.owner_token();
+    let mut mcp = Mcp::new(&h, &owner);
+    let listed = mcp.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let find = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing from tools/list"))
+    };
+
+    for name in ["agent_prompt", "agent_send"] {
+        let desc = find(name)["description"].as_str().unwrap();
+        assert!(
+            desc.contains("is queued (not yet delivered)")
+                && desc.contains("nunchiro agent cancel"),
+            "{name} description missing queued/cancel clarity: {desc}"
+        );
+    }
+
+    let stop = find("agent_stop");
+    let stop_desc = stop["description"].as_str().unwrap();
+    let stop_id_desc = stop["inputSchema"]["properties"]["id"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        stop_desc.contains("full session id (exact; no label or prefix)"),
+        "agent_stop description: {stop_desc}"
+    );
+    assert_eq!(stop_id_desc, "full session id (exact; no label or prefix)");
+}

@@ -3669,3 +3669,115 @@ fn unreachable_session_prefix_matches_missing_prefix_byte_for_byte() {
         assert!(!err.contains("grants"), "{err}");
     }
 }
+
+#[test]
+fn queued_prompt_and_send_print_active_turn_notice_and_cancel_command_while_delivered_stays_quiet()
+{
+    let h = Harness::new();
+    let c = h.start();
+    let token = h.token(c["id"].as_str().unwrap());
+
+    // 1. Busy worker: both `agent prompt` and `agent send` (including via short prefix) queue behind the active turn,
+    // emit the clear stderr notice + exact cancel command, preserve the JSON delivery shape with `note` and
+    // `cancel_command`, and the printed cancel command cancels the queued send cleanly.
+    let busy_id = h.worker(&token, &["--fixture-busy"]);
+    home::wait_for("busy worker working", Duration::from_secs(5), || {
+        h.snapshot(&token, &busy_id)["attention"]["working"] == true
+    });
+    let short_prefix = &busy_id[..8];
+    for (verb, target) in [("prompt", busy_id.as_str()), ("send", short_prefix)] {
+        let out = h.cli_within(
+            Duration::from_secs(30),
+            Some(&token),
+            &["agent", verb, target, "queued follow-up"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{verb}: {stderr}");
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["type"], "delivery", "{reply}");
+        assert_eq!(reply["send"]["status"], "queued", "{reply}");
+        let send_id = reply["send"]["id"].as_str().unwrap();
+        let expected_cancel = format!("nunchiro agent cancel {busy_id} {send_id}");
+        assert!(
+            stderr.contains("waiting behind an active turn")
+                && stderr.contains("not yet delivered")
+                && stderr.contains(&expected_cancel),
+            "{verb} stderr missing queued/cancel hint: {stderr:?}"
+        );
+        assert_eq!(reply["cancel_command"], expected_cancel, "{reply}");
+        assert!(
+            reply["note"].as_str().is_some_and(
+                |n| n.contains("waiting behind an active turn") && n.contains(&expected_cancel)
+            ),
+            "{reply}"
+        );
+
+        let canceled = h.cli(Some(&token), &["agent", "cancel", &busy_id, send_id]);
+        assert!(
+            canceled.status.success(),
+            "{verb} cancel failed: {}",
+            String::from_utf8_lossy(&canceled.stderr)
+        );
+    }
+
+    // 2. Idle/ready workers: delivered `agent prompt` and `agent send` stay concise with no queued/cancel warning.
+    // Use a separate ready worker per verb so `agent send`'s in-flight turn cannot race with `agent prompt`.
+    for verb in ["send", "prompt"] {
+        let idle_id = h.worker(&token, &[]);
+        h.await_ready(&token, &idle_id);
+        let out = h.cli_within(
+            Duration::from_secs(30),
+            Some(&token),
+            &["agent", verb, &idle_id, "hello delivered"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{verb}: {stderr}");
+        assert!(
+            !stderr.contains("waiting behind an active turn")
+                && !stderr.contains("waiting until the agent is ready for input")
+                && !stderr.contains("agent cancel"),
+            "delivered {verb} unexpectedly printed queued/cancel notice: {stderr:?}"
+        );
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["id"], idle_id.as_str(), "{reply}");
+        assert!(reply.get("cancel_command").is_none(), "{reply}");
+        assert!(reply.get("note").is_none(), "{reply}");
+    }
+
+    // 3. Not-yet-ready worker (no active turn): queued notice uses neutral wording rather than "behind an active turn".
+    let unknown_id = h.worker(&token, &["--fixture-unknown"]);
+    let out = h.cli_within(
+        Duration::from_secs(30),
+        Some(&token),
+        &["agent", "prompt", &unknown_id, "wait for input box"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "unknown prompt: {stderr}");
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["type"], "delivery", "{reply}");
+    assert_eq!(reply["send"]["status"], "queued", "{reply}");
+    let send_id = reply["send"]["id"].as_str().unwrap();
+    let expected_cancel = format!("nunchiro agent cancel {unknown_id} {send_id}");
+    assert!(
+        stderr.contains("waiting until the agent is ready for input")
+            && stderr.contains("not yet delivered")
+            && stderr.contains(&expected_cancel)
+            && !stderr.contains("behind an active turn"),
+        "unknown worker stderr must use neutral wording: {stderr:?}"
+    );
+    assert_eq!(reply["cancel_command"], expected_cancel, "{reply}");
+    assert!(
+        reply["note"].as_str().is_some_and(|n| {
+            n.contains("waiting until the agent is ready for input")
+                && n.contains(&expected_cancel)
+                && !n.contains("behind an active turn")
+        }),
+        "{reply}"
+    );
+    let canceled = h.cli(Some(&token), &["agent", "cancel", &unknown_id, send_id]);
+    assert!(
+        canceled.status.success(),
+        "unknown cancel failed: {}",
+        String::from_utf8_lossy(&canceled.stderr)
+    );
+}

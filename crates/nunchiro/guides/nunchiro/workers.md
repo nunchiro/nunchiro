@@ -17,9 +17,12 @@ nunchiro agent read w2 --lines 40
 
 ## Busy workers and the send queue
 
-A prompt sent to a working agent waits in its visible "send when ready" queue and is delivered once when it is ready.
-It shows in `nunchiro agent get <name> --json` under `send_queue`. Remove it with
-`nunchiro agent cancel <name> <send-id>`. Prompts that fail with `agent_prompt_stalled` reached an agent that showed no
+A prompt sent to an agent that is not yet ready for input waits in its visible "send when ready" queue and is delivered
+once when it is ready. When queued, `agent prompt` and `agent send` exit 0 with a stderr notice (and JSON `note` /
+`cancel_command`) stating that the prompt is waiting (behind an active turn, while blocked, or until ready for input;
+not yet delivered) and printing the exact `nunchiro agent cancel <id> <send-id>` command. It also shows in
+`nunchiro agent get <name> --json` under
+`send_queue`. Prompts that fail with `agent_prompt_stalled` reached an agent that showed no
 activity within 5 seconds: read the worker and decide.
 
 ## Read results

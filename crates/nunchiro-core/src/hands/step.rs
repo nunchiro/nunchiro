@@ -203,15 +203,29 @@ fn format_selected_rows_display(rows: &[String], total_count: Option<usize>) -> 
             String::new()
         };
     }
-    let extra = total.saturating_sub(rows.len());
-    let joined = clean_line(&rows.join(", "), TEXT_MAX);
-    if extra == 0 {
-        return joined;
+    let more = |shown: usize| match total.saturating_sub(shown) {
+        0 => String::new(),
+        n => format!(" (+{n} more)"),
+    };
+    // Show the most whole names that fit, so the count covers every name that is not on the line.
+    let mut names = String::new();
+    let mut line = None;
+    for (i, name) in rows.iter().enumerate() {
+        if i > 0 {
+            names.push_str(", ");
+        }
+        names.push_str(name);
+        let candidate = format!("{names}{}", more(i + 1));
+        if candidate.chars().count() <= TEXT_MAX {
+            line = Some(candidate);
+        }
     }
-    let suffix = format!(" (+{extra} more)");
-    let budget = TEXT_MAX.saturating_sub(suffix.chars().count());
-    let prefix: String = joined.chars().take(budget).collect();
-    format!("{}{suffix}", prefix.trim_end_matches([',', ' ']))
+    // Not even the first name fits: cut that one name and still count the others.
+    line.unwrap_or_else(|| {
+        let suffix = more(1);
+        let cut = clean_line(&rows[0], TEXT_MAX - suffix.chars().count());
+        format!("{}{suffix}", cut.trim_end())
+    })
 }
 
 fn append_witness_card_fields(fields: &mut Vec<Field>, witness: &LiveElementWitness) {

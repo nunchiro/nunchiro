@@ -2218,3 +2218,50 @@ fn fix2_luhn_classification_rejects_phone_numbers_and_utf8_link_does_not_panic()
     };
     assert_ne!(classify_hands_action(&utf8_link), HandsClass::Safe);
 }
+
+#[test]
+fn spaced_korean_pay_verbs_and_wallets_are_pay_and_absenden_invia_are_outward() {
+    use nunchiro_safety::{
+        AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind,
+        classify_hands_action, is_wallet_button_text,
+    };
+
+    let classify = |label: &str| {
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: label,
+            label,
+            scope: HandsScope::complete(),
+            ..Default::default()
+        })
+    };
+    for stem in [
+        "주문", "구독", "청구", "결제", "구매", "구입", "송금", "입금", "충전",
+    ] {
+        for label in [format!("{stem}하기"), format!("{stem} 하기")] {
+            assert_eq!(classify(&label), HandsClass::Pay, "`{label}` must be Pay");
+        }
+    }
+    for wallet in [
+        "애플 페이",
+        "삼성 페이",
+        "카카오 페이",
+        "네이버 페이",
+        "토스 페이",
+        "アップル ペイ",
+    ] {
+        assert!(
+            is_wallet_button_text(wallet),
+            "`{wallet}` must be a wallet name"
+        );
+        assert_eq!(classify(wallet), HandsClass::Pay, "`{wallet}` must be Pay");
+    }
+    for label in ["Absenden", "Invia"] {
+        assert_eq!(
+            classify(label),
+            HandsClass::Commit(CommitKind::Outward, AskReason::Outward),
+            "`{label}` must be Outward"
+        );
+    }
+}

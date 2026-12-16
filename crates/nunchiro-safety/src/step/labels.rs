@@ -589,11 +589,13 @@ pub(crate) const CJK_STRONG_PAY: &[&str] = &[
     "송금",
     "이체",
     "주문하기",
+    "주문 하기",
     "주문 완료",
     "주문완료",
     "주문 확정",
     "주문확정",
     "구독하기",
+    "구독 하기",
     "구독 시작",
     "구독시작",
     "유료 구독",
@@ -603,6 +605,9 @@ pub(crate) const CJK_STRONG_PAY: &[&str] = &[
     "후원",
     "충전",
     "청구하기",
+    "청구 하기",
+    "입금하기",
+    "입금 하기",
     "바로 구매",
     "바로구매",
     // Japanese
@@ -896,6 +901,7 @@ pub(crate) const OUTWARD_WORDS: &[&str] = &[
     // DE / FR / ES / PT
     "senden",
     "abschicken",
+    "absenden",
     "posten",
     "veroffentlichen",
     "teilen",
@@ -929,6 +935,8 @@ pub(crate) const OUTWARD_WORDS: &[&str] = &[
     "partilhar",
     "convidar",
     "aprovar",
+    // Italian
+    "invia",
 ];
 
 pub(crate) const OUTWARD_CJK: &[&str] = &[

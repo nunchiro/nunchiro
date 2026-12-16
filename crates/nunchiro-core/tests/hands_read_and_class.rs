@@ -1300,7 +1300,7 @@ fn fix2_witness_binds_uncapped_container_values_selected_rows_and_raw_row_digest
         "selected row #41 change (selected_rows_sha256) must change Destructive hash"
     );
 
-    // 3. Step card shows (+5 more) when 45 rows selected and 40 sent.
+    // 3. Step card counts every selected row that it does not name (45 selected, 40 sent, 15 named).
     let card = step::build_step_card(
         "sess-sel",
         "com.example.app",
@@ -1319,8 +1319,8 @@ fn fix2_witness_binds_uncapped_container_values_selected_rows_and_raw_row_digest
         .find(|f| f.label == "Selected")
         .expect("missing Selected field");
     assert!(
-        sel_field.value.contains("(+5 more)"),
-        "Selected field must show (+5 more) when truncated, got: {}",
+        sel_field.value.ends_with(", File-15.txt (+30 more)"),
+        "Selected field must count the 30 rows that it does not name, got: {}",
         sel_field.value
     );
 
@@ -1468,4 +1468,127 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
         "Scroll reply leaked secret token: {scroll_json}"
     );
     helper.join().unwrap();
+}
+
+/// The `Selected` line of a Step card for `rows` sent out of `total` selected.
+fn selected_line(rows: &[String], total: usize) -> String {
+    let witness = step::LiveElementWitness::from_helper_json(&json!({
+        "inspect": true,
+        "role": "AXButton",
+        "title": "Delete",
+        "label": "Delete",
+        "selected_rows": rows,
+        "selected_rows_count": total,
+        "witness_hash": hex64('a')
+    }));
+    let card = step::build_step_card(
+        "sess-count",
+        "com.example.app",
+        "3HTF267XHK",
+        Some("snap-1".into()),
+        &HandVerb::Press { index: 1 },
+        &witness,
+        hex64('b'),
+        None,
+    );
+    let OwnerAsk::Step { fields, .. } = card else {
+        panic!("expected Step card");
+    };
+    fields
+        .into_iter()
+        .find(|f| f.label == "Selected")
+        .expect("missing Selected field")
+        .value
+}
+
+#[test]
+fn selected_line_counts_every_row_that_it_does_not_name() {
+    let names = |count: usize, tail: &str| -> Vec<String> {
+        (1..=count).map(|i| format!("Row-{i:02}-{tail}")).collect()
+    };
+    // (rows sent, rows selected): 45 selected with the helper's cap of 40, and 30 long names.
+    for (rows, total) in [
+        (names(40, "invoice-2026"), 45),
+        (names(30, &"long-name-".repeat(5)), 30),
+        (names(12, "invoice-2026"), 12),
+    ] {
+        let line = selected_line(&rows, total);
+        assert!(line.chars().count() <= 200, "over budget: {line}");
+        let (shown, more) = line.rsplit_once(" (+").expect("missing `(+N more)`");
+        let more: usize = more.strip_suffix(" more)").unwrap().parse().unwrap();
+        let shown: Vec<&str> = shown.split(", ").collect();
+        assert_eq!(
+            shown,
+            rows[..shown.len()],
+            "only whole names may be shown: {line}"
+        );
+        assert_eq!(
+            more,
+            total - shown.len(),
+            "wrong count of hidden rows: {line}"
+        );
+    }
+
+    // Every name fits: no suffix.
+    assert_eq!(
+        selected_line(&names(3, "a"), 3),
+        "Row-01-a, Row-02-a, Row-03-a"
+    );
+    // One name longer than the line is cut, and the other rows are still counted.
+    let long = vec!["x".repeat(195), "second".to_string()];
+    let line = selected_line(&long, 30);
+    assert_eq!(line, format!("{} (+29 more)", "x".repeat(189)));
+    // Names that the helper could not send are counted too.
+    assert_eq!(selected_line(&[], 7), "7 selected");
+}
+
+#[test]
+fn delete_in_a_deep_web_row_with_a_price_is_destructive_not_pay() {
+    // The facts that the helper self-test proves for a web row 12 wrappers deep.
+    let classify = |read: &str| {
+        let w = step::LiveElementWitness::from_helper_json(&json!({
+            "inspect": true,
+            "role": "AXButton",
+            "title": "Delete",
+            "label": "Delete",
+            "is_default_button": false,
+            "window_edited": false,
+            "in_web_content": true,
+            "target_value_luhn": false,
+            "container": {
+                "role": "AXWebArea",
+                "read": read,
+                "buttons": ["Delete"],
+                "field_hints": [],
+                "texts": ["$50"]
+            },
+            "rest": { "read": "complete", "field_hints": [] },
+            "target_ancestors": [
+                { "role": "AXRow", "identifier": "", "text": "$50", "text_sha256": hex64('c') }
+            ],
+            "witness_hash": hex64('a')
+        }));
+        classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: &w.role,
+            title: &w.title,
+            label: &w.label,
+            scope: HandsScope {
+                role: &w.container_role,
+                read: w.container_read,
+                payment: w.container_payment,
+                rest_payment: w.rest_payment,
+                rest_read: w.rest_read,
+                in_web_content: true,
+                ..HandsScope::complete()
+            },
+            ..Default::default()
+        })
+    };
+    assert_eq!(
+        classify("complete"),
+        HandsClass::Commit(CommitKind::Destructive, AskReason::Destructive)
+    );
+    // A partial read of the same page is Pay, so the helper must not report partial for depth alone.
+    assert_eq!(classify("partial"), HandsClass::Pay);
 }

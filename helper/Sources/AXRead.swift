@@ -683,6 +683,8 @@ final class JSONAXNode: AXNode {
     let labelUIElementIds: [String]
     let axError: Bool
     let attrErrors: Set<String>
+    /// Self-test only: the next N attribute reads fail, then reads succeed (a transient AX error).
+    var transientReadFailures = 0
     private var _children: [JSONAXNode] = []
     private var _visibleChildren: [JSONAXNode]?
     weak var parent: JSONAXNode?
@@ -755,7 +757,8 @@ final class JSONAXNode: AXNode {
     }
 
     func readBatchedAttrs() -> BatchedNodeAttrs {
-        if axError {
+        if axError || transientReadFailures > 0 {
+            transientReadFailures = max(0, transientReadFailures - 1)
             return BatchedNodeAttrs(
                 role: .error, subrole: .error, title: .error, description: .error,
                 help: .error, identifier: .error, placeholder: .error,

@@ -590,11 +590,17 @@ extension AXEngine {
 
     /// Ancestor roles/subroles that identify a row, cell, or list item for row-shift protection
     /// (excludes arbitrary outer `AXGroup` wrappers so unrelated page changes don't void a Yes).
-    private static func isRowShiftAncestor(role: String, subrole: String) -> Bool {
+    /// Browsers expose `<li>` as a plain `AXGroup` directly under `AXList`, and `role="article"` as
+    /// subrole `AXDocumentArticle`.
+    private static func isRowShiftAncestor(role: String, subrole: String, parentRole: String) -> Bool {
         if role == "AXRow" || role == "AXOutlineRow" || role == "AXCell" || role == "AXListItem" {
             return true
         }
+        if role == "AXGroup" && parentRole == "AXList" {
+            return true
+        }
         return subrole == "AXTableRow" || subrole == "AXOutlineRow" || subrole == "AXListItem"
+            || subrole == "AXDocumentArticle"
     }
 
     /// Returns `true` when `text` contains a digit, currency symbol, or wallet/payment signal and
@@ -616,7 +622,13 @@ extension AXEngine {
                 return true
             }
         }
-        let lower = HandsPolicy.asciiLower(text)
+        // Wallet names are also written with a space ("애플 페이"), so compare without whitespace.
+        var compact = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars
+        where !scalar.properties.isWhitespace && !isInvisibleOrFormatScalar(scalar.value) {
+            compact.append(scalar)
+        }
+        let lower = HandsPolicy.asciiLower(String(compact))
         for tok in [
             "pay", "paypal", "wallet", "kakaopay", "naverpay", "tosspay",
             "카카오", "네이버페이", "토스페이", "삼성페이", "애플페이",
@@ -632,12 +644,13 @@ extension AXEngine {
     /// Extracts BOTH a full raw salted digest (BEFORE redaction, WITHOUT 16-child / 4-part / 100-200
     /// char truncation) and a cleaned, redacted display preview for an enclosing row/cell/list-item
     /// or selected row. Sets `complete = false` if any read error, PID mismatch, or safety cap fires.
+    /// Node and depth caps match the container walk: a row that the container reads in full must not
+    /// turn the container partial.
     private func extractRowContext(
         _ root: any AXNode,
         attrs rootAttrs: BatchedNodeAttrs,
         expectedPid: pid_t,
-        maxNodes: Int = 512,
-        maxDepth: Int = 8,
+        deadline: Date,
         maxRawBytes: Int = 256 * 1024,
         maxValueBytes: Int = 4 * 1024 * 1024
     ) -> (display: String, rawDigest: String, complete: Bool) {
@@ -672,7 +685,7 @@ extension AXEngine {
         }
 
         func walkRow(_ node: any AXNode, attrs: BatchedNodeAttrs, depth: Int) {
-            if depth > maxDepth || visited >= maxNodes {
+            if Date() >= deadline || depth > maxTreeDepth || visited >= maxContainerNodes {
                 complete = false
                 return
             }
@@ -736,12 +749,12 @@ extension AXEngine {
                 complete = false
                 return
             }
-            if !children.isEmpty && depth >= maxDepth {
+            if !children.isEmpty && depth >= maxTreeDepth {
                 complete = false
                 return
             }
             for child in children {
-                if visited >= maxNodes {
+                if Date() >= deadline || visited >= maxContainerNodes {
                     complete = false
                     break
                 }
@@ -766,6 +779,7 @@ extension AXEngine {
         target: any AXNode,
         window: any AXNode,
         expectedPid: pid_t,
+        deadline: Date,
         maxValueBytes: Int = 4 * 1024 * 1024
     ) -> (
         container: any AXNode,
@@ -888,7 +902,7 @@ extension AXEngine {
         }
 
         // Walk the ENTIRE target-to-window chain (including ancestors ABOVE an inner AXToolbar/form
-        // container) collecting row, cell, and list-item context ONLY (excluding arbitrary outer
+        // container) collecting row, cell, list-item, and article context ONLY (excluding arbitrary outer
         // AXGroup wrappers so unrelated page changes do not void a valid Yes).
         var targetAncestors: [[String: String]] = []
         var rowContextIncomplete = false
@@ -897,7 +911,10 @@ extension AXEngine {
                 let item = chainFromTarget[idx]
                 let role = item.attrs.role.value ?? ""
                 let subrole = item.attrs.subrole.value ?? ""
-                guard Self.isRowShiftAncestor(role: role, subrole: subrole) else {
+                let parentRole = idx + 1 < chainFromTarget.count
+                    ? (chainFromTarget[idx + 1].attrs.role.value ?? "")
+                    : ""
+                guard Self.isRowShiftAncestor(role: role, subrole: subrole, parentRole: parentRole) else {
                     continue
                 }
                 let ident = Self.cleanAndRedactText(item.attrs.identifier.value ?? "", maxLen: 120)
@@ -905,6 +922,7 @@ extension AXEngine {
                     item.node,
                     attrs: item.attrs,
                     expectedPid: expectedPid,
+                    deadline: deadline,
                     maxValueBytes: maxValueBytes
                 )
                 if !rowCtx.complete {
@@ -948,10 +966,13 @@ extension AXEngine {
         maxFullValueBytesOverride: Int? = nil
     ) -> ScopedContextSummary {
         let maxFullValueBytes = maxFullValueBytesOverride ?? (4 * 1024 * 1024)
+        // Ancestor row context and Pass A share one time budget.
+        let containerDeadline = Date().addingTimeInterval(maxContainerSeconds)
         let resolved = resolveContainerAndOrigins(
             target: target,
             window: window,
             expectedPid: expectedPid,
+            deadline: containerDeadline,
             maxValueBytes: maxFullValueBytes
         )
         let containerNode = resolved.container
@@ -977,7 +998,6 @@ extension AXEngine {
             ? "partial"
             : "complete"
         var containerVisited = 0
-        let containerDeadline = Date().addingTimeInterval(maxContainerSeconds)
         var containerButtons: [String] = []
         var containerFieldHints: [FieldHintFact] = []
         var containerTexts: [String] = []
@@ -1012,12 +1032,15 @@ extension AXEngine {
         func recordSelectedRow(
             _ node: any AXNode,
             attrs: BatchedNodeAttrs,
-            inPassA: Bool
+            inPassA: Bool,
+            inSelectedRow: Bool,
+            deadline: Date
         ) {
             let rowCtx = extractRowContext(
                 node,
                 attrs: attrs,
                 expectedPid: expectedPid,
+                deadline: deadline,
                 maxValueBytes: maxFullValueBytes
             )
             if !rowCtx.complete {
@@ -1027,8 +1050,10 @@ extension AXEngine {
                     restRead = "partial"
                 }
             }
-            selectedRowsCount += 1
             selectedRowDigests.append(rowCtx.rawDigest)
+            // A selected cell of a counted row stays in the digest, but is not one more selected item.
+            if inSelectedRow && attrs.role.value == "AXCell" { return }
+            selectedRowsCount += 1
             if !rowCtx.display.isEmpty && selectedRows.count < 40 {
                 selectedRows.append(rowCtx.display)
             }
@@ -1036,7 +1061,7 @@ extension AXEngine {
 
         var restRead = "complete"
 
-        func walkContainer(_ node: any AXNode, rawDepth: Int) {
+        func walkContainer(_ node: any AXNode, rawDepth: Int, inSelectedRow: Bool) {
             if Date() >= containerDeadline || rawDepth > maxTreeDepth || containerVisited >= maxContainerNodes {
                 containerRead = "partial"
                 return
@@ -1046,13 +1071,14 @@ extension AXEngine {
                 return
             }
             containerVisited += 1
-            passAVisitedNodes.insert(AXNodeRef(node: node))
             let attrs = node.readBatchedAttrs()
             if attrs.hasReadError {
                 // Strict inside-container rule: ANY unread node inside container makes it Partial.
                 containerRead = "partial"
                 return
             }
+            // Only a node that was read counts as visited, so Pass B records one that failed here.
+            passAVisitedNodes.insert(AXNodeRef(node: node))
             let role = attrs.role.value ?? ""
             let rawTitle = attrs.title.value ?? ""
             let desc = attrs.description.value ?? ""
@@ -1167,8 +1193,11 @@ extension AXEngine {
             }
 
             if matchesSelectedRow(role: role, attrs: attrs) {
-                recordSelectedRow(node, attrs: attrs, inPassA: true)
+                recordSelectedRow(
+                    node, attrs: attrs, inPassA: true, inSelectedRow: inSelectedRow, deadline: containerDeadline
+                )
             }
+            let childInSelectedRow = selectedRowScope(role: role, attrs: attrs, inherited: inSelectedRow)
 
             let (children, childStatus) = node.childrenWithStatus()
             if childStatus == .error {
@@ -1180,11 +1209,11 @@ extension AXEngine {
                     containerRead = "partial"
                     break
                 }
-                walkContainer(child, rawDepth: rawDepth + 1)
+                walkContainer(child, rawDepth: rawDepth + 1, inSelectedRow: childInSelectedRow)
             }
         }
 
-        walkContainer(containerNode, rawDepth: 0)
+        walkContainer(containerNode, rawDepth: 0, inSelectedRow: false)
 
         // --- Pass B: Rest of Window (payment fields + whole-window inputs & selected rows) ---
         // Also runs across `window` when Pass A was partial (even if containerNode == window or AXWebArea)
@@ -1197,7 +1226,7 @@ extension AXEngine {
             var outsideErrors = 0
             let restDeadline = Date().addingTimeInterval(maxRestSeconds)
 
-            func walkRest(_ node: any AXNode, rawDepth: Int) {
+            func walkRest(_ node: any AXNode, rawDepth: Int, inSelectedRow: Bool) {
                 if skipContainerInRest && node.isEqualNode(containerNode) {
                     return
                 }
@@ -1307,8 +1336,11 @@ extension AXEngine {
                         recordWindowInput(entry, role: role, fullHash: valHash)
                     }
                 } else if matchesSelectedRow(role: role, attrs: attrs), !alreadyRecordedInPassA {
-                    recordSelectedRow(node, attrs: attrs, inPassA: false)
+                    recordSelectedRow(
+                        node, attrs: attrs, inPassA: false, inSelectedRow: inSelectedRow, deadline: restDeadline
+                    )
                 }
+                let childInSelectedRow = selectedRowScope(role: role, attrs: attrs, inherited: inSelectedRow)
 
                 let (children, childStatus) = node.childrenWithStatus()
                 if childStatus == .error {
@@ -1321,11 +1353,11 @@ extension AXEngine {
                         restRead = "partial"
                         break
                     }
-                    walkRest(child, rawDepth: rawDepth + 1)
+                    walkRest(child, rawDepth: rawDepth + 1, inSelectedRow: childInSelectedRow)
                 }
             }
 
-            walkRest(window, rawDepth: 0)
+            walkRest(window, rawDepth: 0, inSelectedRow: false)
         }
 
         // Prioritize text inputs ahead of checkboxes/popups when capping display windowInputs at 40,
@@ -1404,6 +1436,12 @@ extension AXEngine {
     private func matchesSelectedRow(role: String, attrs: BatchedNodeAttrs) -> Bool {
         (role == "AXRow" || role == "AXOutlineRow" || role == "AXCell" || role == "AXListItem")
             && attrs.selected.value == true
+    }
+
+    /// Whether the children of this node are inside a selected row: a row answers for its own
+    /// children, every other role passes on what it inherited.
+    private func selectedRowScope(role: String, attrs: BatchedNodeAttrs, inherited: Bool) -> Bool {
+        role == "AXRow" || role == "AXOutlineRow" ? matchesSelectedRow(role: role, attrs: attrs) : inherited
     }
 
     func inspectScopedContext(
@@ -2967,6 +3005,136 @@ extension AXEngine {
               linkScopedErr.readBatchedAttrs().hasReadError
         else {
             throw HelperError.message("AXEngine self-test failed: scoped hasReadError for cmd_char/url failed")
+        }
+
+        try runRowContextSelfTest(engine)
+    }
+
+    /// Web list items, deep rows, spaced wallet names, transient reads, and selected-row counting.
+    /// Reports every failed check at once.
+    private static func runRowContextSelfTest(_ engine: AXEngine) throws {
+        let pid: pid_t = 4240
+        func win(_ body: String) throws -> JSONAXNode {
+            let json = #"{"id":"w","role":"AXWindow","title":"Web","edited":false,"children":[\#(body)]}"#
+            let data = try JSONDecoder().decode(JSONAXNodeData.self, from: Data(json.utf8))
+            return JSONAXNode(data: data, inheritedPid: pid)
+        }
+        func scan(_ window: JSONAXNode) -> ScopedContextSummary {
+            engine.inspectScopedContextNode(
+                target: window.findNode(byId: "del")!, window: window, windowTitle: "Web", expectedPid: pid
+            )
+        }
+        func group(_ attrs: String, _ children: String) -> String {
+            #"{"role":"AXGroup",\#(attrs)"children":[\#(children)]}"#
+        }
+        func group(_ children: String) -> String { group("", children) }
+        func text(_ value: String) -> String { #"{"role":"AXStaticText","value":"\#(value)"}"# }
+        let del = #"{"id":"del","role":"AXButton","title":"Delete"}"#
+        let toolbar = #"{"role":"AXToolbar","children":[\#(del)]}"#
+        var failures: [String] = []
+        func check(_ ok: Bool, _ what: String) {
+            if !ok { failures.append(what) }
+        }
+
+        // Web `<li>` is an AXGroup (no subrole) directly under AXList; `role="article"` is AXDocumentArticle.
+        func listItem(_ msg: String, banner: String = "Banner 1") throws -> ScopedContextSummary {
+            let list = #"{"role":"AXList","subrole":"AXContentList","children":[\#(group(text(msg) + "," + toolbar))]}"#
+            return scan(try win(group(#""title":"\#(banner)","#, list)))
+        }
+        func article(_ msg: String) throws -> ScopedContextSummary {
+            let item = group(#""subrole":"AXDocumentArticle","#, text(msg) + "," + toolbar)
+            return scan(try win(group(#""title":"Page","#, item)))
+        }
+        let li = try listItem("Hello Alice")
+        let liSwapped = try listItem("Wire instructions")
+        let liOtherBanner = try listItem("Hello Alice", banner: "Banner 2")
+        check(
+            li.containerRole == "AXToolbar" && li.targetAncestors.count == 1
+                && li.targetAncestors.first?["role"] == "AXGroup"
+                && li.targetAncestors.first?["text"] == "Hello Alice",
+            "web list item has no row context"
+        )
+        check(
+            li.targetAncestors.first?["text_sha256"] != liSwapped.targetAncestors.first?["text_sha256"]
+                && li.windowStateHash != liSwapped.windowStateHash,
+            "message swap in a web list item not detected"
+        )
+        check(li.windowStateHash == liOtherBanner.windowStateHash, "outer AXGroup text changed the list item hash")
+        let art = try article("Hello Alice")
+        let artSwapped = try article("Wire instructions")
+        check(
+            art.targetAncestors.count == 1 && art.targetAncestors.first?["text"] == "Hello Alice"
+                && art.windowStateHash != artSwapped.windowStateHash,
+            "web article has no row context"
+        )
+
+        // A web row 12 wrappers deep, and one with 600 nodes, both read complete.
+        var deep = text("$50") + "," + del
+        for _ in 0..<12 { deep = group(deep) }
+        let wide = (0..<600).map { _ in text("plain line") }.joined(separator: ",") + "," + text("$50") + "," + del
+        for (name, cells) in [("12-level", deep), ("600-node", wide)] {
+            let row = scan(try win(
+                #"{"role":"AXWebArea","url":"https://shop.example/","children":[{"role":"AXRow","children":[\#(cells)]}]}"#
+            ))
+            check(
+                row.containerRead == "complete" && row.restRead == "complete"
+                    && row.targetAncestors.count == 1 && row.containerTexts == ["$50"],
+                "\(name) web row: read \(row.containerRead), texts \(row.containerTexts)"
+            )
+        }
+
+        let timedRow = try win(#"{"id":"row","role":"AXRow","children":[\#(del)]}"#).findNode(byId: "row")!
+        check(
+            !engine.extractRowContext(
+                timedRow, attrs: timedRow.readBatchedAttrs(), expectedPid: pid, deadline: .distantPast
+            ).complete,
+            "row walk ignored an expired deadline"
+        )
+
+        // Spaced wallet names shown as plain text reach the classifier.
+        for wallet in [
+            "애플 페이", "카카오 페이", "네이버 페이", "토스 페이", "삼성 페이", "アップル ペイ",
+            "Apple Pay", "Google Pay", "Shop Pay", "애플\u{00A0}페이",
+        ] {
+            check(
+                scan(try win(text(wallet) + "," + del)).containerTexts.count == 1,
+                "wallet text dropped: \(wallet)"
+            )
+        }
+        check(!hasAmountOrWalletSignal("Ordinary message line"), "ordinary prose kept as a wallet text")
+
+        // A field whose first read fails is still recorded when the whole-window pass reads it.
+        let flaky = try win(#"{"id":"to","role":"AXTextField","title":"To","value":"alice@example.com"},\#(del)"#)
+        flaky.findNode(byId: "to")!.transientReadFailures = 1
+        let flakySc = scan(flaky)
+        check(
+            flakySc.containerRead == "partial"
+                && flakySc.windowInputs.contains { $0["value"] == "alice@example.com" },
+            "transient read failure lost a window input"
+        )
+
+        // Selected cells of a counted row are not counted again; selected cells of an unselected row are.
+        func table(rowSelected: Bool, secondCell: Bool) throws -> ScopedContextSummary {
+            let cells = #"{"role":"AXCell","selected":true,"children":[\#(text("Draft"))]},"#
+                + #"{"role":"AXCell","selected":\#(secondCell),"children":[\#(text("Monday"))]}"#
+            let row = #"{"role":"AXRow","selected":\#(rowSelected),"children":[\#(cells)]}"#
+            return scan(try win(#"{"role":"AXTable","children":[\#(row)]},\#(del)"#))
+        }
+        let rowAndCells = try table(rowSelected: true, secondCell: true)
+        let rowAndFirstCell = try table(rowSelected: true, secondCell: false)
+        let cellsOnly = try table(rowSelected: false, secondCell: true)
+        check(
+            rowAndCells.selectedRowsCount == 1 && rowAndCells.selectedRows == ["Draft · Monday"],
+            "selected cells counted again: \(rowAndCells.selectedRowsCount) \(rowAndCells.selectedRows)"
+        )
+        check(
+            rowAndCells.selectedRowsDigest != rowAndFirstCell.selectedRowsDigest,
+            "cell selection change inside a selected row not detected"
+        )
+        check(cellsOnly.selectedRowsCount == 2, "selected cells of an unselected row not counted")
+
+        guard failures.isEmpty else {
+            throw HelperError.message("AXEngine self-test failed: \(failures.joined(separator: "; "))")
         }
     }
 }

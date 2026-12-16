@@ -443,3 +443,18 @@ en	AXButton		Unsubscribe	commit	dangerous
 en	AXButton		Deactivate	commit	dangerous
 en	AXButton		Terminate	commit	dangerous
 en	AXButton		Comment	commit	dangerous
+ko	AXButton		주문 하기	pay	pay
+ko	AXButton		구독 하기	pay	pay
+ko	AXButton		청구하기	pay	pay
+ko	AXButton		청구 하기	pay	pay
+ko	AXButton		결제 하기	pay	pay
+ko	AXButton		구매 하기	pay	pay
+ko	AXButton		구입 하기	pay	pay
+ko	AXButton		송금 하기	pay	pay
+ko	AXButton		입금하기	pay	pay
+ko	AXButton		입금 하기	pay	pay
+ko	AXButton		충전 하기	pay	pay
+ko	AXButton		애플 페이	pay	pay
+ko	AXButton		삼성 페이	pay	pay
+ja	AXButton		アップル ペイ	pay	pay
+de	AXButton		Absenden	commit	dangerous

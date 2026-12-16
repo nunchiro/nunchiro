@@ -329,7 +329,7 @@ test('assistants_row_one_line: a long teammate name is cut on one line beside th
   await expect(app.locator('#app-tip')).toBeHidden();
 });
 
-test('ime_level_note: the Enter that commits a syllable does not keep the note', async ({ app, core }) => {
+test('ime_level_note: the Enter that commits a syllable does not keep the note, and its Escape does not close it', async ({ app, core }) => {
   tokenClaude(core);
   core.shell(core.project('alpha'), 'a1');
   mates(core, [
@@ -349,6 +349,11 @@ test('ime_level_note: the Enter that commits a syllable does not keep the note',
   await imeKeydown(note, 'Enter');
   await app.waitForTimeout(400);
   expect(notes(core)).toHaveLength(0);
+  await imeKeydown(note, 'Escape');
+  await app.waitForTimeout(200);
+  await expect(note).toHaveValue('받은 편지함은 Opus');
   await note.press('Enter');
   await expect.poll(() => notes(core).map((n) => n.text)).toEqual(['받은 편지함은 Opus']);
+  await app.keyboard.press('Escape');
+  await expect(app.locator('.lvl-offer')).toHaveCount(0);
 });

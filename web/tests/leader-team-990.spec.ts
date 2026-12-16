@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
 import { mates, roster } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -188,4 +188,20 @@ test('add_leader_name_taken_says_so_by_the_name', async ({ app, core }) => {
   await expect(dialog).toContainText('There is already a bot named Lead here. Pick another name.');
   await expect(dialog).not.toContainText('A value you gave is not allowed here');
   await expect(name).toHaveAttribute('aria-invalid', 'true');
+});
+
+test('ime_add_leader: the composing Enter in the name field does not submit, a plain Enter does', async ({ app, core }) => {
+  fake(core);
+  const project = core.project('demo');
+  core.shell(project, 'alpha');
+  await openWindow(app);
+  await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
+  await app.getByRole('menuitem', { name: 'Add a leader to this project…' }).click();
+  const dialog = app.getByRole('dialog', { name: 'Add a leader to demo' });
+  const name = dialog.getByLabel('Name', { exact: true });
+  await name.fill('팀장');
+  expect(await imeKeydown(name, 'Enter'), 'the browser would submit the form').toBe(true);
+  await name.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => stored(core).map((m) => m.name)).toEqual(['팀장']);
 });

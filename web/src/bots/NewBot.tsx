@@ -124,7 +124,12 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
             <Face t={t} face={face} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
           </button>
           <div>
-            <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !imeKey(e) && (e.preventDefault(), sentence.current?.focus())} />
+            <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => {
+              // preventDefault for an IME's Enter too: WebKit's (keyCode 229) would submit the form.
+              if (e.key !== 'Enter' || (!imeKey(e) && (e.metaKey || e.ctrlKey))) return;
+              e.preventDefault();
+              if (!imeKey(e)) sentence.current?.focus();
+            }} />
             <div className="nb-hint">{t('bots.new.faceHint')}</div>
           </div>
         </div>

@@ -218,7 +218,7 @@ function AddLeader({ core, t, project, onClose }: { core: CoreClient; t: T; proj
         <p className="rmmuted">{t('lead.addNote', { project: basename(project) })}</p>
         <label>
           <span>{t('team.name')}</span>
-          <input {...PLAIN} aria-label={t('team.name')} aria-invalid={nameTaken || undefined} aria-describedby={nameTaken ? nameWhy : undefined} value={draft.name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => (setDraft({ ...draft, name: e.target.value }), nameTaken && setError(''))} />
+          <input {...PLAIN} aria-label={t('team.name')} aria-invalid={nameTaken || undefined} aria-describedby={nameTaken ? nameWhy : undefined} value={draft.name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => (setDraft({ ...draft, name: e.target.value }), nameTaken && setError(''))} onKeyDown={(e) => e.key === 'Enter' && imeKey(e) && e.preventDefault()} />
         </label>
         {/* Home N-A (look 1117 v4f): a name already taken here is said by the name field, in plain words. */}
         {nameTaken && <div id={nameWhy}><ErrorLine t={t} error={rawError(error)} /></div>}

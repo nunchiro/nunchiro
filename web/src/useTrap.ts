@@ -9,8 +9,12 @@ export function trapTab(box: HTMLElement | null, e: Pick<KeyboardEvent, 'key' | 
   if (!box || e.key !== 'Tab' || e.defaultPrevented) return; // an inner control already took it
   e.preventDefault();
   // Only the checked radio of a group takes Tab.
-  const skipped = (x: HTMLElement) => x instanceof HTMLInputElement && x.type === 'radio' && !x.checked && !!x.name && !!box.querySelector(`input[type='radio'][name='${CSS.escape(x.name)}']:checked`);
-  const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.tabIndex >= 0 && x.checkVisibility() && !skipped(x));
+  const skipped = (x: HTMLElement) => x instanceof HTMLInputElement && x.type === 'radio' && !x.checked && !!x.name && !!box.querySelector(`input[type='radio'][name='${CSS.escape(x.name)}']:checked:not(:disabled)`);
+  // One control here that refuses focus() would hold Tab for good, since the step is ours: hidden, inert or disabled
+  // (a tabindex brings a disabled control past the selector).
+  const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (x) => x.tabIndex >= 0 && x.checkVisibility({ visibilityProperty: true }) && !x.closest('[inert]') && !x.matches(':disabled') && !skipped(x),
+  );
   const at = document.activeElement ?? document.body;
   const side = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   const ahead = all.filter((x) => x !== at && at.compareDocumentPosition(x) & side);
@@ -31,7 +35,7 @@ export function useTrap<E extends HTMLElement = HTMLDivElement>() {
     return () => {
       window.removeEventListener('keydown', stray);
       // Focus that something else took while the dialog closed stays there.
-      if (!document.activeElement || document.activeElement === document.body) prev?.focus?.();
+      if ((!document.activeElement || document.activeElement === document.body) && prev?.isConnected) prev.focus();
     };
   }, []);
   // A view that replaced the focused control leaves the focus nowhere, and the dialog's own Escape would not hear.

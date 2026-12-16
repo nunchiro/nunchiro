@@ -14,6 +14,7 @@ import { Face } from './Face';
 import { PLAIN } from '../plainText';
 import './bots.css';
 import { useTrap } from '../useTrap';
+import { imeKey } from '../keys';
 
 type Props = { core: CoreClient; t: T; list: ListedWorktree[]; sessions: Session[]; team: (path: string, lead: string) => Promise<unknown>; open: (id: string) => void };
 
@@ -55,7 +56,7 @@ function Dialog({ core, t, sessions, team: join, open, worktree, onClose }: Prop
     }
   };
   const key = (e: KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Tab' ? e.nativeEvent.isComposing : imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
     if (e.key === 'Escape') return (e.preventDefault(), e.stopPropagation(), onClose());
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return (e.preventDefault(), box.current?.requestSubmit());
   };

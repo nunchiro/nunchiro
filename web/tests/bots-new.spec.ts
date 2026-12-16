@@ -287,6 +287,12 @@ test('ime_new_bot: a composing Enter keeps the name field and a composing Escape
 });
 
 test('modal_focus_hand_bot: Tab stays in the hand-over dialog', async ({ app, core }) => {
+  const dlg = await handOver(app, core);
+  await tabStaysIn(app, dlg);
+  await app.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+});
+async function handOver(app: Page, core: Core) {
   const { project } = await office(app, core);
   const wt = (core.cli('worktree', 'create', '--project', project, '--branch', 'tab-strip', '--no-focus').worktrees as { path: string; branch: string }[]).find((w) => w.branch === 'tab-strip')!;
   await app.reload();
@@ -294,7 +300,55 @@ test('modal_focus_hand_bot: Tab stays in the hand-over dialog', async ({ app, co
   await app.getByRole('menuitem', { name: 'Hand to a bot…' }).click();
   const dlg = app.getByRole('dialog', { name: 'Hand tab-strip to a bot' });
   await expect(dlg.locator('[data-hand-to]')).toHaveCount(2);
-  await tabStaysIn(app, dlg);
-  await app.keyboard.press('Escape');
+  return dlg;
+}
+
+test('modal_focus_dead_controls: a control that cannot take the focus never holds Tab', async ({ app, core }) => {
+  const dlg = await handOver(app, core);
+  // Each trap sits first in the dialog, so Tab from the last control and Shift+Tab from the first both meet it.
+  const traps = {
+    hidden: '<button type="button" style="visibility: hidden">x</button>',
+    inert: '<div inert><button type="button">x</button></div>',
+    disabled: '<button type="button" tabindex="0" disabled>x</button>',
+    disabledRadio: '<input type="radio" name="trap" checked disabled><input type="radio" name="trap" data-must-reach aria-label="x">',
+  };
+  for (const [kind, html] of Object.entries(traps)) {
+    await dlg.evaluate((d, html) => d.insertAdjacentHTML('afterbegin', `<span data-trap>${html}</span>`), html);
+    const wanted = [dlg.locator('textarea.nb-job'), dlg.getByRole('button', { name: 'Cancel' }), dlg.locator('[data-hand-go]')];
+    if (kind === 'disabledRadio') wanted.push(dlg.locator('[data-must-reach]'));
+    for (const key of ['Tab', 'Shift+Tab']) {
+      await dlg.locator('input[name="hand-bot"]:checked').focus();
+      const reached = new Set<number>();
+      for (let i = 0; i < 12; i++) {
+        await app.keyboard.press(key);
+        for (const [n, w] of wanted.entries()) if (await w.evaluate((e) => e === document.activeElement)) reached.add(n);
+      }
+      expect.soft(reached.size, `${kind}: ${key} reaches every live control`).toBe(wanted.length);
+    }
+    await dlg.locator('[data-trap]').evaluate((e) => e.remove());
+  }
+});
+
+test('ime_hand_bot: a composing Escape in the goal keeps the dialog, a plain Escape closes it', async ({ app, core }) => {
+  const dlg = await handOver(app, core);
+  const goal = dlg.locator('textarea.nb-job');
+  await goal.fill('테스트 고치기');
+  await imeKeydown(goal, 'Escape');
+  await app.waitForTimeout(200);
+  await expect(dlg).toBeVisible();
+  await expect(goal).toHaveValue('테스트 고치기');
+  await goal.press('Escape');
   await expect(dlg).toHaveCount(0);
+});
+
+test('ime_new_bot_submit: the composing Enter in the name field does not submit a ready form', async ({ app, core }) => {
+  await office(app, core);
+  const dlg = await newBot(app);
+  const name = dlg.locator('.nb-name');
+  await name.fill('새 봇');
+  await dlg.locator('textarea.nb-job').fill(NOTES);
+  await expect(dlg.locator('[data-new-create]')).toBeEnabled();
+  expect(await imeKeydown(name, 'Enter'), 'the browser would submit the form').toBe(true);
+  await name.press('Enter');
+  await expect(dlg.locator('textarea.nb-job')).toBeFocused();
 });

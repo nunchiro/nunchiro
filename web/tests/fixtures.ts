@@ -608,9 +608,10 @@ export async function showComposer(page: Page, { focus = true } = {}) {
 }
 
 
-/** The key press that commits a Korean or Japanese syllable as WebKit sends it: keyCode 229 with `isComposing` false. */
+/** The key press that commits a Korean or Japanese syllable as WebKit sends it: keyCode 229 with `isComposing` false.
+ *  True when the page stopped the browser's own action. */
 export const imeKeydown = (field: Locator, key: 'Enter' | 'Escape') =>
-  field.evaluate((e, key) => void e.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode: 229, bubbles: true, cancelable: true })), key);
+  field.evaluate((e, key) => !e.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, keyCode: 229, bubbles: true, cancelable: true })), key);
 
 /** Tab and Shift+Tab never take the focus out of a modal. */
 export async function tabStaysIn(page: Page, dialog: Locator, times = 30) {

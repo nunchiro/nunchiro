@@ -249,6 +249,7 @@ impl Sessions {
         crate::machines::meta::LocalMachine {
             label: crate::machines::meta::local_label(),
             display_name: None,
+            local_name: None,
             role_note: meta_file.this_mac.role_note.clone(),
             max_workers: meta_file.this_mac.max_workers,
             active_workers: self.local_active_workers(),
@@ -398,11 +399,13 @@ impl Sessions {
             },
         );
         let reply = self.save_machines(&path, file, machines)?;
-        if host_changed
-            && self.remote.routes.invalidate_machine(&alias_key)
-            && let Err(e) = self.remote.routes.save(&self.home)
-        {
-            eprintln!("remote routes invalidation not saved: {e}");
+        if host_changed {
+            self.remote.transports.remove(&alias_key);
+            if self.remote.routes.invalidate_machine(&alias_key)
+                && let Err(e) = self.remote.routes.save(&self.home)
+            {
+                eprintln!("remote routes invalidation not saved: {e}");
+            }
         }
         Ok(reply)
     }
@@ -572,6 +575,7 @@ impl Sessions {
         self.remote.unseen_starts.remove(key);
         self.remote.answered.remove(key);
         self.remote.health.remove(key);
+        self.remote.transports.remove(key);
         self.remote
             .children
             .retain(|(machine, _), _| machine != key);
@@ -674,6 +678,7 @@ impl Sessions {
         self.remote.unseen_starts.remove(alias);
         self.remote.answered.remove(alias);
         self.remote.health.remove(alias);
+        self.remote.transports.remove(alias);
         self.remote
             .children
             .retain(|(machine, _), _| machine != alias);

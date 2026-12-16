@@ -17,6 +17,7 @@ export interface FleetMachine {
   alias: string | null;
   local: boolean;
   name: string;
+  defaultName?: string | null;
   online: boolean;
   readOnly: boolean;
   access?: LinkAccess;
@@ -50,7 +51,7 @@ type StatusRow = {
 };
 export type StatusReply = {
   machines: StatusRow[];
-  local?: { label: string; display_name?: string | null; role_note?: string | null; max_workers?: number | null; active_workers?: number } | null;
+  local?: { label: string; display_name?: string | null; local_name?: string | null; role_note?: string | null; max_workers?: number | null; active_workers?: number } | null;
   health?: HealthSnapshot | null;
   fleet?: { runs_on?: 'this' | 'any' } | null;
 };
@@ -66,13 +67,54 @@ const LEVELS: readonly string[] = ['read-only', 'approval-required', 'auto-accep
 /** A missing or unknown access value reads as `Manual`: it fails closed, as the core reads it. */
 const knownAccess = (a: string | null | undefined): LinkAccess => (a && LEVELS.includes(a) ? (a as LinkAccess) : 'approval-required');
 
+/** True when `host` is a `*.ts.net` MagicDNS name or a Tailscale IPv4 (`100.64.0.0/10`) / IPv6 (`fd7a:115c:a1e0::/48`) address. */
+export function isTailscaleHost(host?: string | null): boolean {
+  if (!host) return false;
+  const raw = host.trim().replace(/\.+$/, '');
+  const h = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  const lower = h.toLowerCase();
+  if (lower.length > '.ts.net'.length && lower.endsWith('.ts.net')) return true;
+  if (lower.startsWith('fd7a:115c:a1e0:')) return true;
+  const m = lower.match(/^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return b >= 64 && b <= 127 && c <= 255 && d <= 255;
+}
+
+/** True when a transport string indicates Tailscale (`tailscale` or `ssh+tailscale`). */
+export function isTailscaleTransport(transport?: string | null): boolean {
+  if (!transport) return false;
+  const t = transport.trim().toLowerCase();
+  return t === 'tailscale' || t === 'ssh+tailscale';
+}
+
+/** Classify whether a machine uses Tailscale. Checks `alias` ONLY when neither `host` nor `savedHost` is set. */
+export function isTailscaleMachine(opts: {
+  transport?: string | null;
+  linkTransport?: string | null;
+  host?: string | null;
+  savedHost?: string | null;
+  alias?: string | null;
+}): boolean {
+  if (isTailscaleTransport(opts.linkTransport) || isTailscaleTransport(opts.transport)) return true;
+  const effectiveHost = opts.host?.trim() || opts.savedHost?.trim() || opts.alias?.trim();
+  return isTailscaleHost(effectiveHost);
+}
+
+const cleanLocalHost = (s?: string | null) => {
+  const trimmed = s?.trim();
+  return trimmed && trimmed.toLowerCase() !== 'unknown' ? trimmed : null;
+};
+
 export function fleetFrom(r: StatusReply, thisMac = 'This Mac'): Fleet {
   const localDisplayName = r.local?.display_name?.trim() || null;
+  const localDefaultName = cleanLocalHost(r.local?.local_name) || cleanLocalHost(r.health?.machine?.name) || thisMac;
   const local: FleetMachine = {
     id: THIS_MAC,
     alias: null,
     local: true,
-    name: localDisplayName || thisMac,
+    name: localDisplayName || localDefaultName,
+    defaultName: localDefaultName,
     online: true,
     readOnly: false,
     updating: false,

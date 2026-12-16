@@ -231,6 +231,7 @@ fn probe_all_machines(
             home,
             Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: m.machine.clone(),
+                user: None,
                 request: Box::new(Request::Machine(
                     nunchiro_core::api::MachineReq::FolderProbe {
                         repos: repos.clone(),

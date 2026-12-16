@@ -434,6 +434,7 @@ fn machine_forwarding_allows_owner_usage_reads() {
             &core.home,
             Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "elsewhere".into(),
+                user: None,
                 request: Box::new(req),
             }),
         )

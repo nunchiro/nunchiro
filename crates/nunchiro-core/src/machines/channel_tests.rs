@@ -1,6 +1,223 @@
-use super::clean;
-use crate::api::Session;
+use super::{Stop, accept, clean};
+use crate::api::{MachineReq, Request, Session};
+use crate::machines::policy::{Action, LinkAccess};
 use crate::queue::Attention;
+use crate::sessions::{Sessions, machine_links};
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+#[test]
+fn probing_unlisted_fqdn_before_linking_short_alias_leaves_no_ghost_rows_or_routes() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("mf2-probe-{}", crate::store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+
+    let stub_ssh = home.join("stub-ssh");
+    let health_json = serde_json::json!({
+        "Ok": {
+            "type": "health",
+            "health": {
+                "v": 1,
+                "at_ms": 1,
+                "machine": {
+                    "id": "peer-uuid",
+                    "name": "travel-air",
+                    "form": "laptop",
+                    "os": "macos",
+                    "os_version": "15.4",
+                    "arch": "arm64",
+                    "nunchiro": "0.1.0",
+                    "protocol": 2
+                },
+                "hw": { "cores": 8, "ram_gb": 16 },
+                "capacity": { "limit": 64, "limit_reason": "pty", "suggested": 12, "active": 0, "starting": 0, "held": 0 },
+                "heavy": { "slots": 2, "source": "auto", "running": 0, "waiting": 0 },
+                "health": {
+                    "memory": { "level": "normal" },
+                    "cpu": {},
+                    "disk": [],
+                    "signals": {}
+                },
+                "provides": [],
+                "accepts": { "new_workers": true, "reasons": [] }
+            }
+        }
+    })
+    .to_string();
+    let stream_sessions = serde_json::json!({
+        "type": "sessions",
+        "sessions": [{
+            "id": "peer-sess-1",
+            "kind": "claude",
+            "project": "/tmp/demo",
+            "cwd": "/tmp/demo",
+            "label": "Remote Worker",
+            "state": "running",
+            "agent_session_id": null,
+            "agent_version": null,
+            "untested": false,
+            "pid": null,
+            "pending": []
+        }],
+        "ssh_login": false
+    })
+    .to_string();
+    fs::write(
+        &stub_ssh,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *\"--stream\"*)\n    printf '%s\\n' '{{\"type\":\"hello\",\"protocol\":2,\"version\":\"0.1.0\",\"capabilities\":[\"remote_chat\"]}}'\n    printf '%s\\n' '{stream_sessions}'\n    sleep 0.3\n    ;;\n  *)\n    cat >/dev/null\n    printf '%s\\n' '{health_json}'\n    ;;\nesac\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&stub_ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    unsafe { std::env::set_var("NUNCHIRO_SSH", &stub_ssh) };
+
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let fqdn = "travel-air.tail1234.ts.net";
+
+    // Probe the unlisted Tailscale FQDN (as LinkModal does before clicking Link).
+    crate::machines::dispatch_owner(
+        &registry,
+        &home,
+        "",
+        fqdn.into(),
+        None,
+        Request::Machine(MachineReq::Health),
+        &stopping,
+    )
+    .expect("health probe should succeed");
+
+    // Also test accept() directly against an unlisted FQDN.
+    let stop = Stop {
+        core: stopping.clone(),
+        machine: Arc::default(),
+        retry: Arc::default(),
+        pinned: Arc::new(AtomicBool::new(false)),
+        last_used: Arc::new(AtomicU64::new(crate::queue::now_ms())),
+    };
+    accept(&registry, fqdn, &stop, stream_sessions.as_bytes());
+
+    // Give any spuriously spawned background channel a moment to push if buggy.
+    std::thread::sleep(std::time::Duration::from_millis(120));
+
+    {
+        let s = registry.lock().unwrap();
+        assert!(
+            !s.remote.channels.contains_key(fqdn),
+            "unlisted probe FQDN must not spawn a background channel"
+        );
+        assert!(
+            !s.remote.cache.contains_key(fqdn),
+            "unlisted probe FQDN must not store ghost session rows"
+        );
+        assert!(
+            !s.remote.health.contains_key(fqdn),
+            "unlisted probe FQDN must not store ghost health"
+        );
+        assert_eq!(
+            s.remote.routes.machine_for("peer-sess-1"),
+            None,
+            "unlisted probe FQDN must not record sticky routes"
+        );
+    }
+
+    // Now link the peer under its short alias `travel-air` with host = FQDN.
+    machine_links::dispatch_policy(
+        &home,
+        true,
+        "",
+        Action::Link {
+            from: None,
+            to: "travel-air".into(),
+            access: LinkAccess::Manual,
+            host: Some(fqdn.into()),
+            user: None,
+            port: None,
+            transport: Some("ssh+tailscale".into()),
+            preview_folders: BTreeMap::new(),
+        },
+        || registry.lock().map_err(|_| "lock".into()),
+    )
+    .expect("link under short alias should succeed");
+
+    // Pushed sessions for the linked short alias must attach cleanly under `travel-air`.
+    accept(&registry, "travel-air", &stop, stream_sessions.as_bytes());
+    {
+        let s = registry.lock().unwrap();
+        assert_eq!(
+            s.remote.routes.machine_for("peer-sess-1"),
+            Some("travel-air"),
+            "linked short alias must own peer session route"
+        );
+        let rows = s
+            .remote
+            .cache
+            .get("travel-air")
+            .expect("linked short alias must hold pushed session rows");
+        assert!(
+            rows.iter().any(|r| r.id == "peer-sess-1"),
+            "peer-sess-1 must be attached under travel-air"
+        );
+        assert!(!s.remote.cache.contains_key(fqdn));
+    }
+
+    stopping.store(true, Ordering::SeqCst);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn remote_user_override_passes_user_for_read_only_probe_and_refuses_mutations() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("s3-user-probe-{}", crate::store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+
+    let argv =
+        super::remote_argv_with_user(&home, "travel-air.tail1234.ts.net", Some("devuser"), None)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect::<Vec<_>>();
+    assert!(
+        argv.windows(2).any(|w| w == ["-o", "User=devuser"]),
+        "expected -o User=devuser in argv: {argv:?}"
+    );
+    assert!(
+        argv.windows(2)
+            .any(|w| w == ["-o", "StrictHostKeyChecking=yes"]),
+        "StrictHostKeyChecking=yes must remain pinned"
+    );
+    assert!(
+        argv.windows(2).any(|w| w == ["-o", "BatchMode=yes"]),
+        "BatchMode=yes must remain pinned"
+    );
+
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let err = crate::machines::dispatch_owner(
+        &registry,
+        &home,
+        "",
+        "travel-air.tail1234.ts.net".into(),
+        Some("devuser".into()),
+        Request::Session(crate::api::SessionReq::List),
+        &stopping,
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("remote transport operation not permitted"),
+        "non-probe remote user override must be refused: {err}"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
 
 #[test]
 fn clean_sanitizes_and_bounds_peer_activity() {

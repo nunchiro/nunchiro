@@ -8,6 +8,7 @@ pub(crate) fn remote_from_owner(
     home: &Path,
     token: &str,
     machine: String,
+    user: Option<String>,
     request: Request,
     stopping: &Arc<AtomicBool>,
 ) -> Response {
@@ -20,8 +21,15 @@ pub(crate) fn remote_from_owner(
             .map_err(|_| "session registry unavailable".to_string())?;
         crate::sessions::placement::check_start_may_remote(&guard, home, None, start)?;
     }
-    let reply =
-        crate::machines::dispatch_owner(sessions, home, token, machine.clone(), request, stopping);
+    let reply = crate::machines::dispatch_owner(
+        sessions,
+        home,
+        token,
+        machine.clone(),
+        user,
+        request,
+        stopping,
+    );
     with_named_placed(reply, machine)
 }
 
@@ -88,7 +96,7 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
     request: Request,
     admit_cap: Option<u32>,
     lock: impl Fn() -> Result<std::sync::MutexGuard<'a, Sessions>, String>,
-    on_owner_remote: impl FnOnce(String, Request) -> Response,
+    on_owner_remote: impl FnOnce(String, Option<String>, Request) -> Response,
     on_status: impl FnOnce(Option<String>, bool) -> Response,
     on_forwarded: impl FnOnce(crate::machines::Caller, Request, Option<u32>) -> Response,
 ) -> std::ops::ControlFlow<Response, Request> {
@@ -153,6 +161,7 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
         }
         PreLockRoute::OwnerRemote {
             machine,
+            user,
             request,
             check_mismatch,
         } => {
@@ -163,7 +172,7 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
                     return ControlFlow::Break(Err(e));
                 }
             }
-            ControlFlow::Break(on_owner_remote(machine, request))
+            ControlFlow::Break(on_owner_remote(machine, user, request))
         }
         PreLockRoute::MachineStatus { label, retry } => ControlFlow::Break(on_status(label, retry)),
         PreLockRoute::Forwarded {

@@ -207,6 +207,7 @@ fn reply_wait_for_close_exceeds_stop_budget() {
     });
     let remote_close = Request::Machine(crate::api::MachineReq::Remote {
         machine: "other".into(),
+        user: None,
         request: Box::new(close.clone()),
     });
     let stop_budget = crate::pty::QUICK_WAIT + crate::pty::SLOW_WAIT;

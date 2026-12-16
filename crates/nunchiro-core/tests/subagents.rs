@@ -81,6 +81,7 @@ fn subagents_is_window_only() {
         &core.home,
         Request::Machine(MachineReq::Remote {
             machine: "nowhere".into(),
+            user: None,
             request: Box::new(Request::Chat(ChatReq::Subagents {
                 id: s.id,
                 open: None,
@@ -602,6 +603,7 @@ fn subagent_open_is_window_only() {
         &core.home,
         Request::Machine(MachineReq::Remote {
             machine: "nowhere".into(),
+            user: None,
             request: Box::new(ask()),
         }),
     );

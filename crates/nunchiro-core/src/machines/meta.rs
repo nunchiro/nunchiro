@@ -86,6 +86,8 @@ pub struct LocalMachine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_workers: Option<u32>,
@@ -138,6 +140,13 @@ where
 
 pub fn local_label() -> String {
     "This Mac".into()
+}
+
+/// Populate `local.local_name` off the registry lock using the cached OS machine name.
+pub fn populate_local_name(local: &mut Option<LocalMachine>) {
+    if let Some(l) = local {
+        l.local_name = crate::probe::local_machine_name();
+    }
 }
 
 pub fn validate_max_workers(cap: u32) -> Result<u32, String> {

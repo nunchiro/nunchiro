@@ -199,16 +199,7 @@ pub(crate) fn candidates(interfaces: &[(String, IpAddr)]) -> Vec<IpAddr> {
 
 /// `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
 fn tailscale(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            o[0] == 100 && (o[1] & 0xc0) == 64
-        }
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
-        }
-    }
+    crate::machines::tailscale::is_tailscale_ip(ip)
 }
 
 /// The second check after accept: loopback or a Tailscale range, else closed before any byte is read.

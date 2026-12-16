@@ -357,6 +357,7 @@ fn images_put_over_the_socket_needs_a_known_session_and_the_owner() {
     // Remote forwarding is refused: owner-local only.
     let remote = Request::Machine(MachineReq::Remote {
         machine: "m".into(),
+        user: None,
         request: Box::new(req(&session.id)),
     });
     assert!(

@@ -42,7 +42,8 @@ pub(super) fn read_text(path: &Path) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Ticket 1068: an alias with the `HostName` and `User` its config Host block names (first value wins, as in ssh).
+/// Ticket 1068: an alias with the `HostName` and `User` its config Host block names (first value wins, as in ssh),
+/// plus optional discovery source and Tailscale transport metadata.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Alias {
@@ -51,11 +52,20 @@ pub struct Alias {
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_ip: Option<String>,
 }
 
 /// Host aliases from `<home>/.ssh/config` (and files it `Include`s, one level) and plain `known_hosts` names,
-/// sorted, without patterns, hashed entries, names that are not a valid alias, or `listed` ones.
-pub(crate) fn discover(home: &Path, listed: &[String]) -> Vec<Alias> {
+/// sorted, without patterns, hashed entries, names that are not a valid alias, or `listed` ones;
+/// also returns the full alias -> HostName map (including listed aliases) for Tailscale deduplication.
+pub(crate) fn discover(home: &Path, listed: &[String]) -> (Vec<Alias>, BTreeMap<String, String>) {
     let ssh = home.join(".ssh");
     let mut found = BTreeMap::new();
     let config = read_text(&ssh.join("config"));
@@ -90,16 +100,101 @@ pub(crate) fn discover(home: &Path, listed: &[String]) -> Vec<Alias> {
             add(&mut found, name);
         }
     }
-    found
+    let mut ssh_hosts = BTreeMap::new();
+    let mut aliases = Vec::new();
+    for (name, (host, user)) in found
         .into_iter()
-        .filter(|(a, _)| super::valid_alias(a).is_ok() && !listed.contains(a))
+        .filter(|(a, _)| super::valid_alias(a).is_ok())
         .take(MAX_NAMES)
-        .map(|(name, (host, user))| Alias {
-            name,
-            host: host.map(|v| v.to_string()),
-            user: user.map(|v| v.to_string()),
-        })
-        .collect()
+    {
+        if let Some(h) = &host {
+            ssh_hosts.insert(name.clone(), h.to_string());
+        }
+        if !listed.contains(&name) {
+            aliases.push(Alias {
+                name,
+                host: host.map(|v| v.to_string()),
+                user: user.map(|v| v.to_string()),
+                ..Default::default()
+            });
+        }
+    }
+    (aliases, ssh_hosts)
+}
+
+/// Merge SSH config aliases with discovered Tailscale peers, annotating matching SSH entries
+/// instead of emitting duplicates and skipping peers already linked by alias or host.
+pub(crate) fn merge_tailscale(
+    ssh_aliases: Vec<Alias>,
+    peers: Vec<super::tailscale::TailscalePeer>,
+    listed: &[String],
+    listed_hosts: &[String],
+    reserved: &[String],
+) -> Vec<Alias> {
+    let mut matched_peer = vec![false; peers.len()];
+    let mut seen_names: std::collections::BTreeSet<String> = reserved
+        .iter()
+        .chain(listed.iter())
+        .map(|n| n.to_ascii_lowercase())
+        .collect();
+    let mut out = Vec::with_capacity(ssh_aliases.len() + peers.len());
+
+    for mut alias in ssh_aliases {
+        alias.source = Some("ssh".into());
+        // Match by alias.name ONLY when alias.host is absent (no explicit HostName).
+        let effective = alias
+            .host
+            .as_deref()
+            .filter(|h| !h.trim().is_empty())
+            .unwrap_or(&alias.name);
+        if let Some((idx, peer)) = peers
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.matches_host(effective))
+        {
+            matched_peer[idx] = true;
+            alias.transport = Some("tailscale".into());
+            alias.online = Some(peer.online);
+            alias.tailscale_ip = peer.ipv4.clone();
+        } else if super::tailscale::is_tailscale_host(effective) {
+            alias.transport = Some("tailscale".into());
+        }
+        seen_names.insert(alias.name.to_ascii_lowercase());
+        out.push(alias);
+    }
+
+    for (idx, peer) in peers.into_iter().enumerate() {
+        if out.len() >= MAX_NAMES || matched_peer[idx] {
+            continue;
+        }
+        let already_listed = listed
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(&peer.name) || peer.matches_host(l))
+            || listed_hosts.iter().any(|h| peer.matches_host(h));
+        if already_listed {
+            continue;
+        }
+        let candidate_name = if !seen_names.contains(&peer.name.to_ascii_lowercase()) {
+            peer.name
+        } else if super::valid_alias(&peer.host).is_ok()
+            && !seen_names.contains(&peer.host.to_ascii_lowercase())
+        {
+            peer.host.clone()
+        } else {
+            continue;
+        };
+        seen_names.insert(candidate_name.to_ascii_lowercase());
+        out.push(Alias {
+            name: candidate_name,
+            host: Some(peer.host),
+            user: None,
+            source: Some("tailscale".into()),
+            transport: Some("tailscale".into()),
+            online: Some(peer.online),
+            tailscale_ip: peer.ipv4,
+        });
+    }
+    out
 }
 // One shared value per config line, not one copy per name of its Host block.
 type Found = BTreeMap<String, (Option<Rc<str>>, Option<Rc<str>>)>;
@@ -203,13 +298,59 @@ pub(crate) fn listed(
     aliases.extend(super::policy::load_v2(nunchiro_home)?.read_only_aliases());
     Ok(aliases)
 }
+fn collect_listed_entries(s: &Sessions, known: &[String]) -> Vec<(String, Option<String>)> {
+    known
+        .iter()
+        .map(|a| (a.clone(), s.machine_config(a).host))
+        .collect()
+}
+
 pub(crate) fn reply(registry: &Mutex<Sessions>, nunchiro_home: &Path) -> Response {
-    let listed = listed(registry, nunchiro_home)?;
+    let mut listed_entries = {
+        let s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let known = s.remote_aliases(super::known(nunchiro_home)?);
+        collect_listed_entries(&s, &known)
+    };
+    let v2 = super::policy::load_v2(nunchiro_home)?;
+    for (alias, entry) in &v2.machines {
+        if let Some(ro) = &entry.read_only {
+            listed_entries.push((alias.clone(), ro.host.clone()));
+        }
+    }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or("HOME is not set")?;
+    let all_listed: Vec<String> = listed_entries.iter().map(|(a, _)| a.clone()).collect();
+    let (ssh_aliases, ssh_hosts) = discover(&home, &all_listed);
+    let mut bare_listed = Vec::new();
+    let mut listed_hosts = Vec::new();
+    for (alias, saved_host) in listed_entries {
+        let explicit_saved = saved_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty() && *h != alias);
+        if let Some(h) = explicit_saved {
+            listed_hosts.push(h.to_string());
+            if let Some(resolved) = ssh_hosts.get(h) {
+                listed_hosts.push(resolved.clone());
+            }
+        } else if let Some(resolved) = ssh_hosts.get(&alias) {
+            listed_hosts.push(resolved.clone());
+        } else {
+            bare_listed.push(alias);
+        }
+    }
+    let ts_peers = super::tailscale::discover_peers();
     Ok(Reply::MachineAliases {
-        aliases: discover(&home, &listed),
+        aliases: merge_tailscale(
+            ssh_aliases,
+            ts_peers,
+            &bare_listed,
+            &listed_hosts,
+            &all_listed,
+        ),
     })
 }
 /// One batch-mode `ssh … true`: `error` is ssh's last stderr line, none when it connected.
@@ -248,11 +389,16 @@ pub(crate) fn probe_with(
     command.stdin(Stdio::null());
     let output = super::transport::output(command, Duration::from_secs(12))?;
     let error = (!output.status.success()).then(|| {
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .map(str::trim)
-            .rfind(|l| !l.is_empty())
-            .map_or_else(|| format!("ssh failed: {}", output.status), str::to_string)
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+            "REMOTE HOST IDENTIFICATION HAS CHANGED: Host key verification failed.".to_string()
+        } else {
+            stderr
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .map_or_else(|| format!("ssh failed: {}", output.status), str::to_string)
+        }
     });
     Ok(Reply::MachineProbe { error })
 }
@@ -268,7 +414,7 @@ mod tests {
         home
     }
     fn names(h: &Path, listed: &[String]) -> Vec<String> {
-        discover(h, listed).into_iter().map(|a| a.name).collect()
+        discover(h, listed).0.into_iter().map(|a| a.name).collect()
     }
     #[test]
     fn alias_carries_hostname_and_user_from_its_block_and_includes() {
@@ -287,9 +433,10 @@ mod tests {
             name: name.into(),
             host: host.map(Into::into),
             user: user.map(Into::into),
+            ..Default::default()
         };
         assert_eq!(
-            discover(&h, &[]),
+            discover(&h, &[]).0,
             [
                 a("bare", None, None),
                 a("macbook", Some("Adas-MacBook-Pro.local"), Some("me")),
@@ -312,7 +459,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let found = discover(&h, &[]);
+        let found = discover(&h, &[]).0;
         assert_eq!(found.len(), MAX_NAMES);
         assert!(found.iter().all(|a| a.host.is_none() && a.user.is_none()));
         let _ = fs::remove_dir_all(&h);
@@ -364,8 +511,7 @@ mod tests {
     #[test]
     fn include_of_a_fifo_does_not_block_and_big_files_are_capped() {
         let h = home("fifo");
-        let fifo = h.join(".ssh/pipe");
-        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        let c = std::ffi::CString::new(h.join(".ssh/pipe").to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         fs::write(h.join(".ssh/config"), "Include pipe\nHost after\n").unwrap();
         // A hang here is the failure: run the discovery on a thread and wait for it.
@@ -378,7 +524,7 @@ mod tests {
         assert_eq!(found, ["after"]);
         let big = format!("{}Host past-cap\n", "# pad\n".repeat(60_000));
         fs::write(h.join(".ssh/config"), big).unwrap();
-        assert!(discover(&h, &[]).is_empty());
+        assert!(discover(&h, &[]).0.is_empty());
         let _ = fs::remove_dir_all(&h);
     }
     #[test]
@@ -391,14 +537,14 @@ mod tests {
             })
             .collect();
         fs::write(h.join(".ssh/config"), lines).unwrap();
-        assert_eq!(discover(&h, &[]).len(), MAX_FILES);
+        assert_eq!(discover(&h, &[]).0.len(), MAX_FILES);
         let _ = fs::remove_dir_all(&h);
     }
     #[test]
     fn missing_ssh_folder_is_empty() {
         let h = home("none");
         fs::remove_dir_all(h.join(".ssh")).unwrap();
-        assert!(discover(&h, &[]).is_empty());
+        assert!(discover(&h, &[]).0.is_empty());
         let _ = fs::remove_dir_all(&h);
     }
     #[test]

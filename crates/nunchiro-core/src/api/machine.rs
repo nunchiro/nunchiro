@@ -53,6 +53,8 @@ pub enum MachineReq {
     },
     Remote {
         machine: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
         request: Box<Request>,
     },
     AddMachine {
@@ -417,6 +419,7 @@ fn de_machine_envelopes<E: de::Error>(
         },
         "remote" => MachineReq::Remote {
             machine: take_typed(fields, "machine")?,
+            user: take_opt(fields, "user")?,
             request: take_request(fields, "request", depth + 1)?,
         },
         "machine_start" => MachineReq::MachineStart {

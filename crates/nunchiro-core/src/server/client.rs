@@ -46,6 +46,7 @@ fn call_line_by_mode(
     let request = if honor_machine_env && let Ok(machine) = std::env::var("NUNCHIRO_MACHINE") {
         Request::Machine(MachineReq::Remote {
             machine,
+            user: None,
             request: Box::new(request),
         })
     } else {

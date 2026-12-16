@@ -1,7 +1,7 @@
 //! Shared OS hardware and memory-pressure probe (L1 platform module).
 //! Used by `pressure.rs`, `governor.rs`, and `machines/health.rs` so all surfaces read one
 //! consistent measurement with `settled()` semantics and `Unknown` as a legal allowing value.
-use std::{ffi::CStr, path::Path};
+use std::{ffi::CStr, path::Path, sync::OnceLock, time::Duration};
 
 /// A warning with at least this percent of memory free reads as normal.
 pub const WARNING_FREE: i32 = 25;
@@ -418,20 +418,95 @@ pub fn disk_space(path: &Path, is_state: bool) -> DiskReading {
     }
 }
 
-pub fn host_display_name() -> String {
+fn is_hidden_unicode(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{E000}'..='\u{F8FF}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{F0000}'..='\u{FFFFD}'
+            | '\u{100000}'..='\u{10FFFD}'
+    )
+}
+
+pub fn sanitize_machine_name(raw: &str, strip_local: bool) -> Option<String> {
+    let mut s = raw.trim();
+    if strip_local
+        && let Some(prefix) = s
+            .strip_suffix(".local")
+            .or_else(|| s.strip_suffix(".LOCAL"))
+    {
+        s = prefix.trim();
+    }
+    let cleaned: String = s
+        .chars()
+        .filter(|c| !c.is_control() && !is_hidden_unicode(*c))
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown") {
+        return None;
+    }
+    let capped: String = trimmed.chars().take(80).collect();
+    let final_str = capped.trim();
+    (!final_str.is_empty()).then(|| final_str.to_string())
+}
+
+pub fn resolve_local_machine_name(
+    computer_name: Option<&str>,
+    local_host_name: Option<&str>,
+    hostname: Option<&str>,
+) -> Option<String> {
+    computer_name
+        .and_then(|s| sanitize_machine_name(s, false))
+        .or_else(|| local_host_name.and_then(|s| sanitize_machine_name(s, true)))
+        .or_else(|| hostname.and_then(|s| sanitize_machine_name(s, true)))
+}
+
+#[cfg(target_os = "macos")]
+fn run_scutil(key: &str) -> Option<String> {
+    let mut cmd = crate::process::command("/usr/sbin/scutil");
+    cmd.args(["--get", key]);
+    let out = crate::process::output(cmd, Duration::from_secs(1)).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+fn gethostname_raw() -> Option<String> {
     let mut buf = [0u8; 256];
     // SAFETY: valid writable buffer with explicit length.
     let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if rc == 0 {
-        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        if let Ok(s) = std::str::from_utf8(&buf[..len]) {
-            let trimmed = s.trim().trim_end_matches(".local");
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
+    if rc != 0 {
+        return None;
     }
-    "unknown".into()
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    std::str::from_utf8(&buf[..len]).ok().map(String::from)
+}
+
+/// Real human-readable local machine name (cached per process): macOS `ComputerName`,
+/// falling back to `LocalHostName`, then POSIX `gethostname` (without `.local`).
+pub fn local_machine_name() -> Option<String> {
+    static CACHED: OnceLock<Option<String>> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            let (comp, local_host) = (run_scutil("ComputerName"), run_scutil("LocalHostName"));
+            #[cfg(not(target_os = "macos"))]
+            let (comp, local_host): (Option<String>, Option<String>) = (None, None);
+            let host = gethostname_raw();
+            resolve_local_machine_name(comp.as_deref(), local_host.as_deref(), host.as_deref())
+        })
+        .clone()
+}
+
+pub fn host_display_name() -> String {
+    local_machine_name().unwrap_or_else(|| "unknown".into())
 }
 
 #[cfg(any(target_os = "macos", test))]

@@ -114,6 +114,8 @@ pub struct Details {
     pub max_workers: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_workers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
 }
 pub(super) fn read(program: &str, args: &[&str]) -> Result<String, String> {
     let mut command = crate::process::command(program);
@@ -128,7 +130,7 @@ pub(super) fn read(program: &str, args: &[&str]) -> Result<String, String> {
 pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Response {
     let unfiltered = alias.is_none();
     // Validate against the registry's listed aliases before spawning anything, then release its lock.
-    let (v2, meta_file, inputs, local, active_counts) = {
+    let (v2, meta_file, inputs, mut local, active_counts) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -144,16 +146,81 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
             .collect();
         (v2, meta_file, inputs, local, active_counts)
     };
-    let machines = inputs
+    super::meta::populate_local_name(&mut local);
+    let read_only_inputs: Vec<(String, Option<String>)> = if unfiltered {
+        v2.machines
+            .iter()
+            .filter_map(|(a, e)| e.read_only.as_ref().map(|ro| (a.clone(), ro.host.clone())))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let ts_peers = if inputs.is_empty() && read_only_inputs.is_empty() {
+        Vec::new()
+    } else {
+        super::tailscale::discover_peers_cached()
+    };
+    let machines: Vec<Details> = inputs
         .into_iter()
         .map(|(alias, c, channel)| {
             let m = meta_file.for_alias(&alias);
             let display_name = v2.status_display_and_policy(&alias).0;
             let active = active_counts.get(&alias).copied().flatten();
-            probe_details(alias, display_name, c, channel, m, active)
+            probe_details(alias, display_name, c, channel, m, active, &ts_peers)
         })
         .collect();
+    let ro_transports: Vec<(String, String)> = read_only_inputs
+        .into_iter()
+        .filter_map(|(alias, host)| {
+            let tr = probe_read_only_transport(&alias, host.as_deref(), &ts_peers)?;
+            Some((alias, tr))
+        })
+        .collect();
+    if (!machines.is_empty() || !ro_transports.is_empty())
+        && let Ok(mut s) = registry.lock()
+    {
+        for m in &machines {
+            if let Some(tr) = &m.transport {
+                s.remote.transports.insert(m.machine.clone(), tr.clone());
+            }
+        }
+        for (alias, tr) in ro_transports {
+            s.remote.transports.insert(alias, tr);
+        }
+    }
     Ok(Reply::MachineDetails { machines, local })
+}
+
+pub(crate) fn parse_ssh_g_hostname(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        if key == "hostname" {
+            let value = value.trim();
+            if !value.is_empty() && value != "none" {
+                return Some(value.into());
+            }
+        }
+    }
+    None
+}
+
+fn probe_read_only_transport(
+    alias: &str,
+    saved_host: Option<&str>,
+    ts_peers: &[super::tailscale::TailscalePeer],
+) -> Option<String> {
+    super::valid_alias(alias).ok()?;
+    let explicit = saved_host.filter(|h| !h.trim().is_empty() && *h != alias);
+    validate(explicit.unwrap_or(alias), None, None).ok()?;
+    let resolved = match explicit {
+        Some(h) => Some(h.to_string()),
+        None => read("ssh", &["-G", alias])
+            .ok()
+            .and_then(|text| parse_ssh_g_hostname(&text)),
+    };
+    Some(super::tailscale::classify_transport(resolved.as_deref(), alias, ts_peers).into())
 }
 fn probe_details(
     alias: String,
@@ -162,6 +229,7 @@ fn probe_details(
     channel: Option<Channel>,
     m: super::meta::Meta,
     active_workers: Option<u32>,
+    ts_peers: &[super::tailscale::TailscalePeer],
 ) -> Details {
     let mut d = Details {
         saved: Saved {
@@ -176,6 +244,7 @@ fn probe_details(
         role_note: m.role_note,
         max_workers: m.max_workers,
         active_workers,
+        transport: None,
         host: c.host.filter(|host| host != &alias),
         user: c.user,
         port: c.port,
@@ -257,5 +326,7 @@ fn probe_details(
         }
         Err(e) => d.error = Some(e),
     }
+    d.transport =
+        Some(super::tailscale::classify_transport(d.host.as_deref(), &d.machine, ts_peers).into());
     d
 }

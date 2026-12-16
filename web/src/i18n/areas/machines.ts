@@ -38,6 +38,7 @@ declare module '../index' {
     'machines.editSaved': true;
     'machines.editSavedLater': true;
     'machines.ssh.hostKey': true;
+    'machines.ssh.hostKeyUnknown': true;
     'machines.ssh.key': true;
     'machines.ssh.timeout': true;
     'machines.ssh.refused': true;
@@ -120,6 +121,7 @@ export const en = {
   'machines.editSaved': 'Saved {alias}',
   'machines.editSavedLater': 'Saved {alias}. Its open connection keeps the old values until it reconnects.',
   'machines.ssh.hostKey': 'The machine’s host key changed since the last connection. If you expected that, remove its old line from ~/.ssh/known_hosts; if not, do not connect.',
+  'machines.ssh.hostKeyUnknown': 'This machine’s SSH host key is not trusted yet. Connect once in Terminal to verify and save its host key, then try again.',
   'machines.ssh.key': 'The machine did not accept your SSH key. Add your public key to its ~/.ssh/authorized_keys, or name the right key in ~/.ssh/config.',
   'machines.ssh.timeout': 'The machine did not answer in time. Check that it is on, awake and on the same network or VPN.',
   'machines.ssh.refused': 'The machine refused the SSH connection. Turn on Remote Login (SSH) on it, and check the port.',
@@ -201,6 +203,7 @@ export const ko = {
   'machines.editSaved': '{alias} 저장됨',
   'machines.editSavedLater': '{alias} 저장됨. 열려 있는 연결은 다시 연결될 때까지 이전 값을 씁니다.',
   'machines.ssh.hostKey': '지난 연결 이후 머신의 호스트 키가 바뀌었습니다. 예상한 변경이면 ~/.ssh/known_hosts에서 이전 줄을 제거하고, 아니면 연결하지 마세요.',
+  'machines.ssh.hostKeyUnknown': '이 머신의 SSH 호스트 키가 아직 신뢰되지 않았습니다. 터미널에서 한 번 연결해 호스트 키를 확인하고 저장한 뒤 다시 시도하세요.',
   'machines.ssh.key': '머신이 SSH 키를 받아들이지 않았습니다. 공개 키를 그 머신의 ~/.ssh/authorized_keys에 넣거나, ~/.ssh/config에 맞는 키를 지정하세요.',
   'machines.ssh.timeout': '머신이 제때 응답하지 않았습니다. 켜져 있고 잠자기 상태가 아니며 같은 네트워크나 VPN에 있는지 확인하세요.',
   'machines.ssh.refused': '머신이 SSH 연결을 거부했습니다. 그 머신에서 원격 로그인(SSH)을 켜고 포트를 확인하세요.',
@@ -281,6 +284,7 @@ export const ja = {
   'machines.editSaved': '{alias} を保存しました',
   'machines.editSavedLater': '{alias} を保存しました。開いている接続は、再接続するまで以前の値を使います。',
   'machines.ssh.hostKey': '前回の接続からマシンのホスト鍵が変わりました。想定どおりなら ~/.ssh/known_hosts から古い行を削除し、そうでなければ接続しないでください。',
+  'machines.ssh.hostKeyUnknown': 'このマシンの SSH ホスト鍵はまだ信頼されていません。ターミナルで一度接続してホスト鍵を確認・保存してから、もう一度試してください。',
   'machines.ssh.key': 'マシンが SSH 鍵を受け入れませんでした。公開鍵をそのマシンの ~/.ssh/authorized_keys に追加するか、~/.ssh/config で正しい鍵を指定してください。',
   'machines.ssh.timeout': 'マシンが時間内に応答しませんでした。電源が入っていてスリープしておらず、同じネットワークや VPN にあるか確認してください。',
   'machines.ssh.refused': 'マシンが SSH 接続を拒否しました。そのマシンでリモートログイン（SSH）をオンにし、ポートを確認してください。',
@@ -361,6 +365,7 @@ export const zhHans = {
   'machines.editSaved': '已保存 {alias}',
   'machines.editSavedLater': '已保存 {alias}。已打开的连接在重新连接前继续使用旧值。',
   'machines.ssh.hostKey': '自上次连接以来，该机器的主机密钥已改变。如果这是预期的，请从 ~/.ssh/known_hosts 删除旧的那一行；否则不要连接。',
+  'machines.ssh.hostKeyUnknown': '尚未信任这台机器的 SSH 主机密钥。请先在终端中连接一次以核验并保存主机密钥，然后再试。',
   'machines.ssh.key': '该机器不接受你的 SSH 密钥。请把公钥加入它的 ~/.ssh/authorized_keys，或在 ~/.ssh/config 中指定正确的密钥。',
   'machines.ssh.timeout': '该机器没有及时响应。请确认它已开机、未休眠，并在同一网络或 VPN 中。',
   'machines.ssh.refused': '该机器拒绝了 SSH 连接。请在该机器上打开远程登录 (SSH)，并检查端口。',
@@ -441,6 +446,7 @@ export const zhHant = {
   'machines.editSaved': '已儲存 {alias}',
   'machines.editSavedLater': '已儲存 {alias}。已開啟的連線在重新連線前繼續使用舊值。',
   'machines.ssh.hostKey': '自上次連線以來，該機器的主機金鑰已改變。如果這是預期的，請從 ~/.ssh/known_hosts 刪除舊的那一行；否則不要連線。',
+  'machines.ssh.hostKeyUnknown': '尚未信任這台機器的 SSH 主機金鑰。請先在終端機中連線一次以核驗並儲存主機金鑰，然後再試。',
   'machines.ssh.key': '該機器不接受你的 SSH 金鑰。請把公開金鑰加入它的 ~/.ssh/authorized_keys，或在 ~/.ssh/config 中指定正確的金鑰。',
   'machines.ssh.timeout': '該機器沒有及時回應。請確認它已開機、未睡眠，並在同一網路或 VPN 中。',
   'machines.ssh.refused': '該機器拒絕了 SSH 連線。請在該機器上開啟遠端登入（SSH），並檢查連接埠。',
@@ -521,6 +527,7 @@ export const es = {
   'machines.editSaved': '{alias} guardada',
   'machines.editSavedLater': '{alias} guardada. La conexión abierta conserva los valores anteriores hasta que se reconecte.',
   'machines.ssh.hostKey': 'La clave de host de la máquina cambió desde la última conexión. Si lo esperabas, borra su línea antigua de ~/.ssh/known_hosts; si no, no te conectes.',
+  'machines.ssh.hostKeyUnknown': 'La clave de host SSH de esta máquina aún no es de confianza. Conéctate una vez en Terminal para verificarla y guardarla, y luego inténtalo de nuevo.',
   'machines.ssh.key': 'La máquina no aceptó tu clave SSH. Añade tu clave pública a su ~/.ssh/authorized_keys o indica la clave correcta en ~/.ssh/config.',
   'machines.ssh.timeout': 'La máquina no respondió a tiempo. Comprueba que está encendida, despierta y en la misma red o VPN.',
   'machines.ssh.refused': 'La máquina rechazó la conexión SSH. Activa Sesión remota (SSH) en ella y revisa el puerto.',
@@ -601,6 +608,7 @@ export const fr = {
   'machines.editSaved': '{alias} enregistrée',
   'machines.editSavedLater': '{alias} enregistrée. La connexion ouverte garde les anciennes valeurs jusqu’à sa reconnexion.',
   'machines.ssh.hostKey': 'La clé d’hôte de la machine a changé depuis la dernière connexion. Si c’est attendu, supprimez son ancienne ligne de ~/.ssh/known_hosts ; sinon, ne vous connectez pas.',
+  'machines.ssh.hostKeyUnknown': 'La clé d’hôte SSH de cette machine n’est pas encore approuvée. Connectez-vous une fois dans Terminal pour la vérifier et l’enregistrer, puis réessayez.',
   'machines.ssh.key': 'La machine n’a pas accepté votre clé SSH. Ajoutez votre clé publique à son ~/.ssh/authorized_keys, ou indiquez la bonne clé dans ~/.ssh/config.',
   'machines.ssh.timeout': 'La machine n’a pas répondu à temps. Vérifiez qu’elle est allumée, sortie de veille et sur le même réseau ou VPN.',
   'machines.ssh.refused': 'La machine a refusé la connexion SSH. Activez Session à distance (SSH) sur celle-ci et vérifiez le port.',
@@ -681,6 +689,7 @@ export const pt = {
   'machines.editSaved': '{alias} salva',
   'machines.editSavedLater': '{alias} salva. A conexão aberta mantém os valores antigos até reconectar.',
   'machines.ssh.hostKey': 'A chave de host da máquina mudou desde a última conexão. Se você esperava isso, remova a linha antiga dela de ~/.ssh/known_hosts; se não, não conecte.',
+  'machines.ssh.hostKeyUnknown': 'A chave de host SSH desta máquina ainda não é confiável. Acesse uma vez pelo Terminal para verificá-la e salvá-la e tente de novo.',
   'machines.ssh.key': 'A máquina não aceitou sua chave SSH. Adicione sua chave pública ao ~/.ssh/authorized_keys dela ou indique a chave certa em ~/.ssh/config.',
   'machines.ssh.timeout': 'A máquina não respondeu a tempo. Confira se ela está ligada, acordada e na mesma rede ou VPN.',
   'machines.ssh.refused': 'A máquina recusou a conexão SSH. Ative o Login Remoto (SSH) nela e confira a porta.',

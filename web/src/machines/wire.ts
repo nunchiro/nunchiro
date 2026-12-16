@@ -17,6 +17,7 @@ export const machineCall = (core: CoreClient, op: MachineOp, body: Body = {}) =>
 
 export const policyCall = (core: CoreClient, op: PolicyOp, body: Body = {}) => machineCall(core, 'machine_policy', { action: { op, ...body } });
 
-export const remoteCall = (core: CoreClient, machine: string, op: RemoteOp, body: Body = {}) => machineCall(core, 'remote', { machine, request: { op, ...body } });
+export const remoteCall = (core: CoreClient, machine: string, op: RemoteOp, body: Body = {}, user?: string) =>
+  machineCall(core, 'remote', { machine, ...(user ? { user } : {}), request: { op, ...body } });
 
 export const ruleAction = (op: RuleOp, index?: number) => ({ op, ...(index == null ? {} : { index }) });

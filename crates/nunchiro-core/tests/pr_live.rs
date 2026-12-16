@@ -526,6 +526,7 @@ fn pr_live_ops_window_only() {
             &core.home,
             Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "nowhere".into(),
+                user: None,
                 request: Box::new(req),
             }),
         );
@@ -1140,6 +1141,7 @@ fn merge_owner_only() {
             &core.home,
             Request::Machine(nunchiro_core::api::MachineReq::Remote {
                 machine: "nowhere".into(),
+                user: None,
                 request: Box::new(req),
             }),
         );
@@ -1914,6 +1916,7 @@ fn pr_branch_window_only_and_off_by_default() {
         &core.home,
         Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "nowhere".into(),
+            user: None,
             request: Box::new(req),
         }),
     );

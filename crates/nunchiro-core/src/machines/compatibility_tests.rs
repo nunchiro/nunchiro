@@ -209,6 +209,7 @@ fn ssh_limit_extends_only_starts_switches_and_restarts() {
         }),
         Request::Machine(MachineReq::Remote {
             machine: "other".into(),
+            user: None,
             request: Box::new(start.clone()),
         }),
         Request::Machine(MachineReq::MachineSettings {

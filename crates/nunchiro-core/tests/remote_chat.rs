@@ -279,6 +279,7 @@ fn remote_chat_page_context_diff_and_set_mode_relay_over_owner_ws() {
         &h.guard.home,
         Request::Machine(nunchiro_core::api::MachineReq::Remote {
             machine: "macbook".into(),
+            user: None,
             request: Box::new(Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
                 id: REMOTE_SESSION.into(),
                 refresh: true,

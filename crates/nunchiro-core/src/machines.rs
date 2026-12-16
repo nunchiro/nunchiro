@@ -19,6 +19,7 @@ pub(crate) mod refresh_tests;
 pub mod routes;
 pub(crate) mod settings; // SET-2
 pub mod share; // ticket 1050
+pub mod tailscale;
 mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
 pub use channel::{
@@ -180,6 +181,7 @@ pub(crate) struct State {
     pub answered: BTreeMap<String, BTreeMap<String, channel::Mark>>,
     pub routes: routes::RouteStore,
     pub health: BTreeMap<String, health::Snapshot>,
+    pub transports: BTreeMap<String, String>,
     pub placed_by: place::RemotePlacedBy,
 }
 #[derive(Serialize, Deserialize)]
@@ -319,6 +321,16 @@ fn send_raw(
     request: Request,
     master: Option<&Path>,
 ) -> Result<Reply, SendError> {
+    send_raw_with_user(home, alias, None, request, master)
+}
+
+fn send_raw_with_user(
+    home: &Path,
+    alias: &str,
+    user: Option<&str>,
+    request: Request,
+    master: Option<&Path>,
+) -> Result<Reply, SendError> {
     valid_alias(alias).map_err(SendError::Local)?;
     read_only::check_read_only_send(home, alias, &request).map_err(SendError::Local)?;
     let limit = ssh_limit(&request);
@@ -342,7 +354,7 @@ fn send_raw(
         );
         command
             .args(
-                channel::remote_argv(home, alias, master.map(|path| (path, false)))
+                channel::remote_argv_with_user(home, alias, user, master.map(|path| (path, false)))
                     .map_err(SendError::Local)?,
             )
             .env_remove("NUNCHIRO_TOKEN")
@@ -406,12 +418,22 @@ pub(crate) fn unwrap_machine_start(
 /// Distinguishes SSH transport failures from decoded remote-core JSON `Response::Err` so post-side-effect remote
 /// errors (such as `worktree start failed: ... Permission denied`) are NEVER rewritten into retryable `offline:`.
 fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
+    send_start_with_user(home, alias, None, request, master)
+}
+
+fn send_start_with_user(
+    home: &Path,
+    alias: &str,
+    user: Option<&str>,
+    request: Request,
+    master: Option<&Path>,
+) -> Response {
     let wrapped = matches!(
         request,
         Request::Machine(MachineReq::MachineStart { .. } | MachineReq::Admit { .. })
     );
     let window_answer = matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }));
-    send_raw(home, alias, request, master).map_err(|err| match err {
+    send_raw_with_user(home, alias, user, request, master).map_err(|err| match err {
         SendError::Local(e) => e,
         SendError::Remote(e) => {
             chat_relay::map_remote_send_error(alias, wrapped, window_answer, false, e)
@@ -469,6 +491,7 @@ pub(crate) fn dispatch(
         caller,
         (!owner).then_some(token),
         alias,
+        None,
         request,
         stopping,
         false,
@@ -482,6 +505,7 @@ pub(crate) fn dispatch_owner(
     home: &Path,
     token: &str,
     alias: String,
+    user: Option<String>,
     request: Request,
     stopping: &Arc<AtomicBool>,
 ) -> Response {
@@ -492,6 +516,7 @@ pub(crate) fn dispatch_owner(
         None,
         None,
         alias,
+        user,
         request,
         stopping,
         false,
@@ -511,7 +536,7 @@ pub(crate) fn dispatch_window_answer(
         return Err("remote transport operation not permitted".into());
     }
     dispatch_resolved(
-        registry, home, None, None, alias, request, stopping, true, None,
+        registry, home, None, None, alias, None, request, stopping, true, None,
     )
 }
 /// A start can create a remote session before its first push; removal and access transitions must wait too.
@@ -580,6 +605,107 @@ fn is_forbidden_remote_request(request: &Request, allow_window_answer: bool) -> 
             && !allow_window_answer)
 }
 
+pub(crate) fn is_listed_on_disk(home: &Path, alias: &str) -> bool {
+    known(home).is_ok_and(|k| k.iter().any(|a| a == alias))
+        || policy::load_v2_or_default(home).is_read_only(alias)
+}
+
+fn validate_remote_user(
+    alias: &str,
+    caller: Option<&crate::grants::Caller>,
+    request: &Request,
+    user: Option<&str>,
+) -> Result<(), String> {
+    let Some(u) = user else {
+        return Ok(());
+    };
+    if caller.is_some() || !read_only::skips_remember(request) {
+        return Err("remote transport operation not permitted".into());
+    }
+    if u.len() > 64 {
+        return Err("invalid machine host or user".into());
+    }
+    discovery::validate(alias, Some(u), None)
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn prepare_dispatch_locked(
+    sessions: &mut Sessions,
+    home: &Path,
+    caller: Option<&crate::grants::Caller>,
+    alias: &str,
+    user: Option<&str>,
+    alias_cap: Option<u32>,
+    request: &Request,
+    is_mutation: bool,
+    skips_remember: bool,
+    on_disk_listed: bool,
+) -> Result<(Request, Option<usize>, Option<crate::queue::Decision>, bool), String> {
+    check_alias_transition(sessions, alias, is_mutation)?;
+    let delegated = sessions.remote_authorize(caller, alias, alias_cap, request)?;
+    // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
+    // The Link dialog's check runs before `Link`: saving the alias here would make the link skip its folder map.
+    if !skips_remember {
+        remember(home, alias)?;
+    }
+    let listed = !skips_remember
+        || on_disk_listed
+        || sessions
+            .remote_aliases(Vec::new())
+            .iter()
+            .any(|a| a == alias);
+    // V2-12m-a: a mismatched machine gets no request; one that is up gets it over its master.
+    let master = if listed && user.is_none() {
+        channel_master(sessions, alias, request)?
+    } else {
+        None
+    };
+    let taken = match request {
+        Request::Approval(
+            ApprovalReq::Answer { item, .. } | ApprovalReq::WindowAnswer { item, .. },
+        ) => Some(
+            sessions
+                .remote
+                .cache
+                .get_mut(alias)
+                .into_iter()
+                .flatten()
+                .find_map(|row| {
+                    let at = row.pending.iter().position(|d| &d.id == item)?;
+                    Some(row.pending.remove(at))
+                })
+                .ok_or("remote decision not found")?,
+        ),
+        _ => None,
+    };
+    if let Some(item) = &taken {
+        sessions
+            .remote
+            .answered
+            .entry(alias.to_string())
+            .or_default()
+            .insert(item.id.clone(), channel::Mark::Sending);
+    }
+    if matches!(
+        request,
+        Request::Session(SessionReq::Start { .. } | SessionReq::StartAnyway { .. })
+    ) {
+        *sessions
+            .remote
+            .starting
+            .entry(alias.to_string())
+            .or_default() += 1;
+    }
+    if is_mutation {
+        *sessions
+            .remote
+            .in_flight_mutations
+            .entry(alias.to_string())
+            .or_default() += 1;
+    }
+    Ok((delegated, master, taken, listed))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dispatch_resolved(
     registry: &Mutex<Sessions>,
@@ -587,17 +713,21 @@ fn dispatch_resolved(
     caller: Option<crate::grants::Caller>,
     token: Option<&str>,
     alias: String,
+    user: Option<String>,
     request: Request,
     stopping: &AtomicBool,
     allow_window_answer: bool,
     channel_ctx: Option<(&Arc<Mutex<Sessions>>, &Arc<AtomicBool>)>,
 ) -> Response {
     valid_alias(&alias)?;
+    validate_remote_user(&alias, caller.as_ref(), &request, user.as_deref())?;
     if is_forbidden_remote_request(&request, allow_window_answer) {
         return Err("remote transport operation not permitted".into());
     }
     read_only::check_read_only_send(home, &alias, &request)?;
     let is_mutation = read_only::blocks_during_access_update(&request);
+    let skips_remember = read_only::skips_remember(&request);
+    let on_disk_listed = !skips_remember || is_listed_on_disk(home, &alias);
     // Load origin alias cap from v2 off-lock before acquiring Mutex<Sessions> (fail-closed; preserves caps > 64).
     let alias_cap = if matches!(
         request,
@@ -610,69 +740,30 @@ fn dispatch_resolved(
     } else {
         None
     };
-    let (caller, forwarded, master, taken) = {
+    let (caller, forwarded, master, taken, listed) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        check_alias_transition(&sessions, &alias, is_mutation)?;
-        let delegated = sessions.remote_authorize(caller.as_ref(), &alias, alias_cap, &request)?;
-        // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
-        // The Link dialog's check runs before `Link`: saving the alias here would make the link skip its folder map.
-        if !read_only::skips_remember(&request) {
-            remember(home, &alias)?;
-        }
-        // V2-12m-a: a mismatched machine gets no request; one that is up gets it over its master.
-        let master = channel_master(&sessions, &alias, &request)?;
-        // V2-12m-a: an answer leaves once: its item must be pending in the pushed rows and is taken out as it is sent.
-        // A failed send puts it back; the relay pushes again only when the remote rows change. While the channel is not
-        // up the answer still goes, over its own connection: the cached row may be stale, but the relay takes one answer
-        // per item id and the remote queue re-checks that the item is still pending, so a stale row cannot be answered
-        // twice or after the remote is done with it.
-        let taken = match &request {
-            Request::Approval(
-                ApprovalReq::Answer { item, .. } | ApprovalReq::WindowAnswer { item, .. },
-            ) => Some(
-                sessions
-                    .remote
-                    .cache
-                    .get_mut(&alias)
-                    .into_iter()
-                    .flatten()
-                    .find_map(|row| {
-                        let at = row.pending.iter().position(|d| &d.id == item)?;
-                        Some(row.pending.remove(at))
-                    })
-                    .ok_or("remote decision not found")?,
-            ),
-            _ => None,
-        };
-        if let Some(item) = &taken {
-            sessions
-                .remote
-                .answered
-                .entry(alias.clone())
-                .or_default()
-                .insert(item.id.clone(), channel::Mark::Sending);
-        }
-        if matches!(
-            request,
-            Request::Session(SessionReq::Start { .. } | SessionReq::StartAnyway { .. })
-        ) {
-            *sessions.remote.starting.entry(alias.clone()).or_default() += 1;
-        }
-        if is_mutation {
-            *sessions
-                .remote
-                .in_flight_mutations
-                .entry(alias.clone())
-                .or_default() += 1;
-        }
+        let (delegated, master, taken, listed) = prepare_dispatch_locked(
+            &mut sessions,
+            home,
+            caller.as_ref(),
+            &alias,
+            user.as_deref(),
+            alias_cap,
+            &request,
+            is_mutation,
+            skips_remember,
+            on_disk_listed,
+        )?;
         if caller.is_none()
+            && listed
+            && user.is_none()
             && let Some((arc_reg, arc_stop)) = channel_ctx
         {
             channel::ensure_for_dispatch(&mut sessions, arc_reg, home, &alias, arc_stop);
         }
-        (caller, delegated, master, taken)
+        (caller, delegated, master, taken, listed)
     };
     let starts = matches!(
         request,
@@ -684,7 +775,7 @@ fn dispatch_resolved(
     let sent = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
     } else {
-        send_start(home, &alias, forwarded, master.as_deref())
+        send_start_with_user(home, &alias, user.as_deref(), forwarded, master.as_deref())
     };
     finish_dispatch(
         registry,
@@ -694,8 +785,10 @@ fn dispatch_resolved(
         &request,
         taken,
         sent,
+        listed && user.is_none(),
     )
 }
+#[allow(clippy::too_many_arguments)]
 fn finish_dispatch(
     registry: &Mutex<Sessions>,
     caller: Option<&crate::grants::Caller>,
@@ -704,6 +797,7 @@ fn finish_dispatch(
     request: &Request,
     taken: Option<crate::queue::Decision>,
     sent: Response,
+    persist_health: bool,
 ) -> Response {
     // An earlier send was applied and only its reply got lost: done. The remote no longer holds the item: its row goes.
     let sent = match sent {
@@ -756,7 +850,7 @@ fn finish_dispatch(
         sessions.changed(); // the window's machine rows, before the machine's next push
     }
     let mut routes_to_save = None;
-    if let Reply::Health { health } = &reply {
+    if persist_health && let Reply::Health { health } = &reply {
         sessions
             .remote
             .health
@@ -1055,7 +1149,7 @@ pub(crate) fn status(
     let unfiltered = label.is_none();
     let v2 = policy::load_v2_or_default(home);
     let meta_file = v2.to_v1_shadow();
-    let (local, local_counts, alias_data) = {
+    let (mut local, local_counts, alias_data) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -1106,6 +1200,7 @@ pub(crate) fn status(
             },
         )
         .collect::<Result<Vec<_>, String>>()?;
+    meta::populate_local_name(&mut local);
     let local_health =
         unfiltered.then(|| health::collect_counts(home, local_counts.0, local_counts.1));
     let totals = unfiltered
@@ -1326,6 +1421,7 @@ pub(crate) enum PreLockRoute {
     },
     OwnerRemote {
         machine: String,
+        user: Option<String>,
         request: Request,
         check_mismatch: bool,
     },
@@ -1394,13 +1490,16 @@ pub(crate) fn classify_pre_lock(
         Request::Machine(MachineReq::FolderProbe { repos, hints }) => {
             PreLockRoute::FolderProbe { repos, hints }
         }
-        Request::Machine(MachineReq::Remote { machine, request }) if owner => {
-            PreLockRoute::OwnerRemote {
-                machine,
-                request: *request,
-                check_mismatch: true,
-            }
-        }
+        Request::Machine(MachineReq::Remote {
+            machine,
+            user,
+            request,
+        }) if owner => PreLockRoute::OwnerRemote {
+            machine,
+            user,
+            request: *request,
+            check_mismatch: true,
+        },
         Request::Machine(MachineReq::MachineStatus { label, retry }) if owner => {
             PreLockRoute::MachineStatus { label, retry }
         }
@@ -1414,6 +1513,7 @@ pub(crate) fn classify_pre_lock(
             if owner && let Some(machine) = sticky(&other) {
                 return PreLockRoute::OwnerRemote {
                     machine,
+                    user: None,
                     request: other,
                     check_mismatch: false,
                 };
@@ -1486,9 +1586,9 @@ pub(crate) fn split_session_remote(
 ) -> std::ops::ControlFlow<(String, Request, bool), Request> {
     use std::ops::ControlFlow;
     match request {
-        Request::Machine(MachineReq::Remote { machine, request }) => {
-            ControlFlow::Break((machine, *request, true))
-        }
+        Request::Machine(MachineReq::Remote {
+            machine, request, ..
+        }) => ControlFlow::Break((machine, *request, true)),
         other => match sticky_route_target(s, &other) {
             Some(machine) => ControlFlow::Break((machine, other, false)),
             None => ControlFlow::Continue(other),
@@ -1565,7 +1665,8 @@ pub(crate) fn list_cached_snapshot(
 }
 
 /// Complete a cached machine list off the `Sessions` registry lock by collecting local health.
-pub(crate) fn finish_list_cached(snap: CachedMachineList) -> Reply {
+pub(crate) fn finish_list_cached(mut snap: CachedMachineList) -> Reply {
+    meta::populate_local_name(&mut snap.local);
     let local_health = Some(health::collect_counts(
         &snap.home,
         snap.active,

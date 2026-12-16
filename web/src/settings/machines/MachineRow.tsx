@@ -10,6 +10,7 @@ import { useFeatureSetting } from '../useFeatureSetting';
 import { ALERT_MACHINES, alertsOn } from '../../features/small-rows-values';
 import { ErrorDetails } from '../../errors';
 import { copyText } from '../../terminal/clipboard';
+import { isTailscaleMachine } from '../../machines/fleet';
 import { plainPath } from './MachineFolders';
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 export type Channel = { state: string; since_ms: number; remote_version?: string; remote_protocol?: number; local_protocol: number; error?: string; latency_ms?: number };
@@ -18,18 +19,24 @@ export const remoteText = (c: Channel | null, t: T, unknown: string) => c?.remot
 export const TONE: Record<string, 'ok' | 'warn' | 'bad' | 'run'> = { up: 'ok', connecting: 'run', reconnecting: 'warn', down: 'bad', version_mismatch: 'bad' };
 // `saved`: what settings.json holds, without what `ssh -G` adds; the Edit form and Open terminal start from it.
 // Ticket 1068: `host` and `user` are what the alias's Host block in ~/.ssh/config names.
-export type Alias = { name: string; host?: string; user?: string };
-export const aliasFor = (aliases: Alias[], host: string) => aliases.find((a) => a.host && a.host.toLowerCase() === host.trim().toLowerCase() && a.name !== host.trim());
+export type Alias = { name: string; host?: string; user?: string; source?: 'ssh' | 'tailscale'; transport?: 'ssh' | 'tailscale'; online?: boolean; tailscale_ip?: string };
+export const aliasFor = (aliases: Alias[], host: string) =>
+  aliases.find((a) => a.source !== 'tailscale' && a.host && a.host.toLowerCase() === host.trim().toLowerCase() && a.name !== host.trim());
 export const aliasText = (t: T, a: Alias) => a.user ? t('machines.useAliasUser', { alias: a.name, user: a.user }) : t('machines.useAlias', { alias: a.name });
-export type Machine = { access?: Access; projects?: Record<string, string>; machine: string; host: string | null; user: string | null; port: number | null; keys: string[]; fingerprint: string | null; channel: Channel | null; error?: string; saved?: { host: string | null; user: string | null; port: number | null }; role_note?: string | null; max_workers?: number | null; active_workers?: number };
+export type Machine = { access?: Access; projects?: Record<string, string>; machine: string; host: string | null; user: string | null; port: number | null; keys: string[]; fingerprint: string | null; channel: Channel | null; error?: string; saved?: { host: string | null; user: string | null; port: number | null }; role_note?: string | null; max_workers?: number | null; active_workers?: number; transport?: string | null };
 // docs/remote.md: the one install and update command; Nunchiro never runs it on the remote.
 const INSTALL = 'cargo install --locked --path crates/nunchiro --root "$HOME/.local"';
 // The remote login shell ran, and `nunchiro` was not on its PATH (zsh, bash and sh wordings; 127 is the shell's own code for it).
 // Ticket 991 C6: the common ssh failures (ssh's own words) as one plain sentence with what to do; the raw text stays
 // under Details. Host key first: its message also says "Permission denied" further down.
 export const KEY_DENIED = /Permission denied \(publickey/i;
+export const HOST_KEY_CHANGED = /REMOTE HOST IDENTIFICATION HAS CHANGED|Offending .* key in/i;
+export const HOST_KEY_UNKNOWN = /Host key verification failed|No .* host key is known/i;
+export const isHostKeyChanged = (raw?: string | null) => !!raw && HOST_KEY_CHANGED.test(raw);
+export const isHostKeyUnknown = (raw?: string | null) => !!raw && !HOST_KEY_CHANGED.test(raw) && HOST_KEY_UNKNOWN.test(raw);
 const SSH: [RegExp, Key][] = [
-  [/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i, 'machines.ssh.hostKey'],
+  [HOST_KEY_CHANGED, 'machines.ssh.hostKey'],
+  [HOST_KEY_UNKNOWN, 'machines.ssh.hostKeyUnknown'],
   [KEY_DENIED, 'machines.ssh.key'],
   [/Could not resolve hostname|nodename nor servname|Name or service not known/i, 'machines.ssh.dns'],
   [/Connection refused/i, 'machines.ssh.refused'],
@@ -120,6 +127,8 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, 
   const access = accessOf(m);
   const bound = Object.values(m.projects ?? {});
   const error = c?.error || m.error;
+  const isTs = isTailscaleMachine({ transport: m.transport, host: m.host, savedHost: m.saved?.host, alias: m.machine });
+  const transportText = `${isTs ? 'Tailscale' : 'SSH'}${state === 'up' && c?.latency_ms !== undefined ? ` · ${t('machines.v25.ms', { ms: c.latency_ms })}` : ''}`;
   const body = <>
     {/* WebKit leaves a clicked button unfocused, and Esc only reaches this row from inside it. */}
     {!bare && <button type="button" className="prv-row prv-hd go machine-row" aria-expanded={isOpen} aria-controls={isOpen ? `machine-detail-${m.machine}` : undefined} onClick={(e) => { e.currentTarget.focus(); toggle(); }}>
@@ -164,6 +173,7 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, 
         />
       </div>
       <dl className="machine-kv">
+        <dt>{t('machineUi.transport')}</dt><dd>{transportText}</dd>
         <dt>{t('machines.ssh')}</dt><dd className="machine-mono">{`${m.user || unknown}@${m.host || unknown}:${m.port || unknown}`}</dd>
         <dt>{t('machines.keys')}</dt><dd className="machine-mono">{m.keys.length ? m.keys.map((k, i) => <span key={`${i}-${k}`}>{k}{i < m.keys.length - 1 && <br />}</span>) : unknown}</dd>
         {/* Q10 (real SSH look 11-17): "unknown" read as a problem beside a connected machine; no key read, no line. */}
@@ -191,7 +201,7 @@ export function FixCommand({ t, text, command = INSTALL }: { t: T; text: string;
   useEffect(() => { if (!copied) return; const id = setTimeout(() => setCopied(null), 3000); return () => clearTimeout(id); }, [copied]);
   return <div className="machine-fix">
     <p>{text}</p>
-    <p><code className="machine-mono">{command}</code> <button className="machine-btn" onClick={() => void copyText(command).then((ok) => setCopied(ok ? 'ok' : 'failed'))}>{copied === 'ok' ? t('machines.v25.copied') : t('machines.fixCopy')}</button>{copied === 'failed' && <span role="status" className="machine-copy-failed"> {t('machines.v25.copyFailed')}</span>}</p>
+    <p><code className="machine-mono">{command}</code> <button type="button" className="machine-btn" onClick={() => void copyText(command).then((ok) => setCopied(ok ? 'ok' : 'failed'))}>{copied === 'ok' ? t('machines.v25.copied') : t('machines.fixCopy')}</button>{copied === 'failed' && <span role="status" className="machine-copy-failed"> {t('machines.v25.copyFailed')}</span>}</p>
   </div>;
 }
 type Hop = 'ok' | 'failed' | 'skipped';

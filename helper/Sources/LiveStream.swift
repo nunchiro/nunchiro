@@ -320,7 +320,7 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
                 "active": true,
                 "bundle_id": verified.bundleId,
                 "window_id": UInt32(verified.windowID),
-                "window_title": verified.windowTitle,
+                "window_title": AXEngine.cleanAndRedactText(verified.windowTitle, maxLen: 200),
             ]
         } catch {
             try? scStream.removeStreamOutput(self, type: .screen)
@@ -471,7 +471,7 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
         let req: [String: Any] = [
             "op": "hands_live_frame_push",
             "bundle_id": snap.bundleId,
-            "window_title": snap.windowTitle,
+            "window_title": AXEngine.cleanAndRedactText(snap.windowTitle, maxLen: 200),
             "content_type": "image/jpeg",
             "frame_b64": jpegData.base64EncodedString(),
             "sha256": sha,

@@ -2,9 +2,29 @@
 //!
 //! Zero filesystem, process, network, or JSON library dependencies: callers extract witness
 //! evidence and compute the SHA-256 state hash outside the kernel and pass closed facts here.
+pub mod labels;
+pub mod structure;
+
 use alloc::{
     format,
     string::{String, ToString},
+    vec::Vec,
+};
+use labels::{
+    CJK_STRONG_PAY, CJK_WEAK_PAY, DESTRUCTIVE_CJK, DESTRUCTIVE_PHRASES, DESTRUCTIVE_WORDS,
+    GENERIC_COMMIT_CJK, GENERIC_COMMIT_WORDS, GERMAN_COMPOUND_PAY, NON_PAY_COLLOCATIONS,
+    OUTWARD_CJK, OUTWARD_WORDS, STRONG_PAY_PHRASES, STRONG_PAY_WORDS, WEAK_PAY_WORDS, ascii_words,
+    compact_cjk_spaces, contains_homoglyph_confusable_script, contains_not_followed_by,
+    has_ascii_phrase, is_harmless_whole_label, is_safe_pay_exit_label, normalize_for_risk,
+};
+pub use structure::{
+    AskReason, CommitKind, FieldPaymentKind, HandsClass, HandsScope, LinkFacts, PaymentEvidence,
+    ScopeRead, ShortcutFacts, classify_field_hint, contains_luhn_card_number,
+    is_wallet_button_text, record_field_hint,
+};
+use structure::{
+    classify_local_or_unknown, has_cancel_commitment_noun, has_cancel_word,
+    is_plain_text_set_value, is_safe_pay_exit, is_structural_safe, is_web_submit_button,
 };
 
 /// Refusal prefix when a previously approved Step no longer matches the live page.
@@ -102,32 +122,31 @@ pub enum HandsVerbKind {
     Scroll,
 }
 
-/// Pure risk classification for a Mac-app AX verb before execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HandsActionClass {
-    /// Non-commit interactive action permitted under an active per-app lease.
-    Safe,
-    /// State-mutating, outward, or destructive commit requiring a witnessed Step card.
-    Commit,
-    /// Payment-capable control: ALWAYS Tier 1 Handoff (never a Yes button anywhere).
-    Pay,
-}
-
 /// Pure witness metadata extracted from a live Mac app element or menu item before execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HandsControlFacts<'a> {
     pub verb: HandsVerbKind,
     pub role: &'a str,
+    pub subrole: &'a str,
     pub title: &'a str,
     pub label: &'a str,
+    /// Linked label resolved from `AXTitleUIElement` or `AXLabelUIElements` only.
+    pub linked_label: &'a str,
     pub description: &'a str,
     pub identifier: &'a str,
+    /// AppKit menu item action selector (`AXIdentifier`, e.g., `copy:`, `saveDocument:`).
+    pub action_id: &'a str,
+    pub shortcut: Option<ShortcutFacts<'a>>,
     pub window_title: &'a str,
     pub is_default_button: bool,
-    /// Whether the enclosing window or sheet contains a money amount or payment-field hint.
-    pub pay_context: bool,
-    /// Whether the bounded enclosing window/sheet AX walk truncated before inspecting all nodes.
-    pub truncated: bool,
+    pub is_cancel_button: bool,
+    pub is_close_button: bool,
+    pub target_is_payment_field: bool,
+    pub target_value_luhn: bool,
+    pub parent_role: &'a str,
+    pub parent_subrole: &'a str,
+    pub link: Option<LinkFacts<'a>>,
+    pub scope: HandsScope<'a>,
     /// Text being written by a `SetValue` verb (checked for newline submit bypass).
     pub value_text: Option<&'a str>,
     /// Selected option text for `Select` verbs (classified alongside the target control).
@@ -136,143 +155,65 @@ pub struct HandsControlFacts<'a> {
     pub menu_path: &'a [&'a str],
 }
 
-fn is_invisible_or_format(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{00AD}'
-            | '\u{034F}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{0300}'..='\u{036F}'
-    )
-}
-
-fn fold_latin_diacritic(ch: char, out: &mut String) {
-    match ch {
-        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => out.push('a'),
-        'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push('e'),
-        'í' | 'ì' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push('i'),
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push('o'),
-        'ú' | 'ù' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push('u'),
-        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push('c'),
-        'ñ' | 'ń' | 'ņ' | 'ň' => out.push('n'),
-        'ý' | 'ÿ' | 'ŷ' => out.push('y'),
-        'ś' | 'ŝ' | 'ş' | 'š' => out.push('s'),
-        'ź' | 'ż' | 'ž' => out.push('z'),
-        'ł' | 'ĺ' | 'ļ' | 'ľ' => out.push('l'),
-        'ř' | 'ŕ' | 'ŗ' => out.push('r'),
-        'ť' | 'ţ' | 'ŧ' => out.push('t'),
-        'ď' | 'đ' => out.push('d'),
-        'ğ' | 'ĝ' | 'ġ' | 'ģ' => out.push('g'),
-        'ß' => out.push_str("ss"),
-        'æ' => out.push_str("ae"),
-        'œ' => out.push_str("oe"),
-        other => out.push(other),
-    }
-}
-
-/// Normalizes text before classification: strips invisible/format/combining marks, folds
-/// fullwidth ASCII and fullwidth currency symbols, lowercases, and folds common Latin diacritics.
-fn normalize_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for raw in text.chars() {
-        if is_invisible_or_format(raw) {
-            continue;
-        }
-        let folded_width = match raw {
-            '\u{FF01}'..='\u{FF5E}' => char::from_u32(raw as u32 - 0xFEE0).unwrap_or(raw),
-            '\u{3000}' => ' ',
-            '￥' => '¥',
-            '￦' => '₩',
-            '￡' => '£',
-            '￠' => '¢',
-            other => other,
-        };
-        for lc in folded_width.to_lowercase() {
-            fold_latin_diacritic(lc, &mut out);
-        }
-    }
-    out
-}
-
-fn ascii_words(text: &str) -> alloc::vec::Vec<String> {
-    let mut words = alloc::vec::Vec::new();
-    let mut cur = String::new();
-    let chars: alloc::vec::Vec<char> = text.chars().collect();
-    for (i, &ch) in chars.iter().enumerate() {
-        if ch.is_ascii_alphanumeric() {
-            cur.push(ch.to_ascii_lowercase());
-        } else if matches!(ch, '\'' | '\u{2019}')
-            && !cur.is_empty()
-            && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic)
-        {
-            // Collapse intra-word contractions like "don't" -> "dont" so negations match reliably.
-            continue;
-        } else if !cur.is_empty() {
-            words.push(core::mem::take(&mut cur));
-        }
-    }
-    if !cur.is_empty() {
-        words.push(cur);
-    }
-    words
-}
-
-fn has_ascii_phrase(words: &[String], phrase: &[&str]) -> bool {
-    if phrase.is_empty() || words.len() < phrase.len() {
-        return false;
-    }
-    words
-        .windows(phrase.len())
-        .any(|win| win.iter().zip(phrase).all(|(a, b)| a == b))
-}
-
 fn is_currency_symbol(ch: char) -> bool {
     matches!(ch, '$' | '€' | '£' | '¥' | '₩' | '₹' | '¢')
 }
 
+fn is_cjk_multiplier(ch: char) -> bool {
+    matches!(
+        ch,
+        '십' | '백'
+            | '천'
+            | '만'
+            | '억'
+            | '조'
+            | '十'
+            | '百'
+            | '千'
+            | '万'
+            | '萬'
+            | '亿'
+            | '億'
+            | '兆'
+    )
+}
+
 /// Returns `true` when `text` contains a money amount such as `$49.99`, `19,99 €`, `₩40,000`,
-/// `CHF 20.00`, `12 EUR`, or `49 zł`.
+/// `5만원`, `5万円`, `10万元`, `$\n  49.99`, `CHF 20.00`, `12 EUR`, or `49 zł`.
 pub fn has_money_amount(text: &str) -> bool {
     const CODES: &[&str] = &[
         "usd", "eur", "gbp", "jpy", "krw", "cad", "aud", "chf", "cny", "inr", "pln", "sek", "nok",
         "dkk", "czk", "huf", "brl", "mxn", "hkd", "sgd", "nzd", "zar",
     ];
-    let norm = normalize_text(text);
-    let chars: alloc::vec::Vec<char> = norm.chars().collect();
+    let norm = normalize_for_risk(text);
+    let chars: Vec<char> = norm.chars().collect();
     for (i, &ch) in chars.iter().enumerate() {
         if is_currency_symbol(ch) {
-            let next = chars.get(i + 1).copied();
-            let next2 = chars.get(i + 2).copied();
-            let prev = i.checked_sub(1).and_then(|j| chars.get(j).copied());
-            let prev2 = i.checked_sub(2).and_then(|j| chars.get(j).copied());
-            let digit_after = next.is_some_and(|c| c.is_ascii_digit())
-                || (next.is_some_and(char::is_whitespace)
-                    && next2.is_some_and(|c| c.is_ascii_digit()));
-            let digit_before = prev.is_some_and(|c| c.is_ascii_digit())
-                || (prev.is_some_and(char::is_whitespace)
-                    && prev2.is_some_and(|c| c.is_ascii_digit()));
+            let mut k = i + 1;
+            while k < chars.len() && chars[k].is_whitespace() {
+                k += 1;
+            }
+            let digit_after = chars.get(k).is_some_and(char::is_ascii_digit);
+            let mut p = i;
+            while p > 0 && chars[p - 1].is_whitespace() {
+                p -= 1;
+            }
+            let digit_before = p > 0 && chars[p - 1].is_ascii_digit();
             if digit_after || digit_before {
                 return true;
             }
         }
-        if matches!(ch, '원' | '円' | '元')
-            && i.checked_sub(1)
-                .and_then(|j| chars.get(j).copied())
-                .is_some_and(|c| c.is_ascii_digit() || c.is_whitespace())
-            && chars[..i].iter().rev().take(3).any(char::is_ascii_digit)
-        {
-            return true;
+        if matches!(ch, '원' | '円' | '元') {
+            let mut p = i;
+            while p > 0 && (chars[p - 1].is_whitespace() || is_cjk_multiplier(chars[p - 1])) {
+                p -= 1;
+            }
+            if p > 0 && chars[p - 1].is_ascii_digit() {
+                return true;
+            }
         }
     }
-    let orig_lower = text.to_lowercase();
-    if orig_lower.contains("zł") && norm.chars().any(|c| c.is_ascii_digit()) {
+    if text.to_lowercase().contains("zł") && norm.chars().any(|c| c.is_ascii_digit()) {
         return true;
     }
     let words = ascii_words(&norm);
@@ -289,454 +230,168 @@ pub fn has_money_amount(text: &str) -> bool {
     false
 }
 
-fn is_pay_word(word: &str) -> bool {
-    const EXACT: &[&str] = &[
-        "paid",
-        "buy",
-        "buys",
-        "buying",
-        "bought",
-        "book",
-        "books",
-        "booked",
-        "booking",
-        "bookings",
-        "order",
-        "orders",
-        "ordered",
-        "ordering",
-        "purchase",
-        "purchases",
-        "purchased",
-        "purchasing",
-        "subscribe",
-        "subscribes",
-        "subscribed",
-        "subscribing",
-        "subscription",
-        "subscriptions",
-        "checkout",
-        "transfer",
-        "transfers",
-        "transferred",
-        "transferring",
-        "donate",
-        "donates",
-        "donated",
-        "donating",
-        "donation",
-        "donations",
-        "billing",
-        "charge",
-        "charges",
-        "wallet",
-        "remit",
-        "remittance",
-        "payer",
-        "paiement",
-        "achat",
-        "ordina",
-        "ordinare",
-        "ordine",
-        "ordini",
-    ];
-    if EXACT.contains(&word) {
-        return true;
-    }
-    if word.starts_with("pay")
-        || word.starts_with("zahl")
-        || word.starts_with("bezahl")
-        || word.starts_with("kauf")
-        || word.starts_with("bestell")
-        || word.starts_with("achet")
-        || word.starts_with("compr")
-        || word.starts_with("betal")
-        || word.starts_with("abonn")
-        || word.starts_with("suscrib")
-        || word.starts_with("suscrip")
-        || word.starts_with("assina")
-        || (word.starts_with("command") && word != "command" && word != "commands")
-    {
-        return true;
-    }
-    if word.starts_with("pag") && !word.starts_with("page") && !word.starts_with("pagin") {
-        return true;
-    }
-    false
-}
-
-/// Returns `true` when `text` signals a payment or purchase action (multi-language + currency).
-pub fn has_pay_signal(text: &str) -> bool {
-    let norm = normalize_text(text);
+/// Returns `true` when `text` contains a strong, unambiguous payment signal or money amount.
+pub fn has_strong_pay_signal(text: &str) -> bool {
+    let norm = normalize_for_risk(text);
     if norm.trim().is_empty() {
         return false;
     }
-    if has_money_amount(text) {
+    if has_money_amount(text) || is_wallet_button_text(text) {
         return true;
     }
-    const CJK_PAY: &[&str] = &[
-        "결제",
-        "구매",
-        "주문",
-        "송금",
-        "이체",
-        "구독",
-        "후원",
-        "청구",
-        "충전",
-        "支払い",
-        "支払う",
-        "購入",
-        "注文",
-        "送金",
-        "振込",
-        "決済",
-        "課金",
-        "購読",
-        "チェックアウト",
-        "付款",
-        "支付",
-        "购买",
-        "下单",
-        "转账",
-        "订阅",
-        "结账",
-        "結帳",
-        "購買",
-        "下單",
-        "轉帳",
-        "訂閱",
-    ];
-    if CJK_PAY.iter().any(|tok| norm.contains(tok)) {
+    let cjk = compact_cjk_spaces(&norm);
+    if CJK_STRONG_PAY.iter().any(|tok| cjk.contains(tok)) {
         return true;
     }
-    if norm.contains("kauf") || norm.contains("bestell") || norm.contains("bezahl") {
-        return true;
-    }
-    let words = ascii_words(&norm);
-    if has_ascii_phrase(&words, &["check", "out"])
-        || has_ascii_phrase(&words, &["place", "order"])
-        || has_ascii_phrase(&words, &["apple", "pay"])
-        || has_ascii_phrase(&words, &["google", "pay"])
-        || has_ascii_phrase(&words, &["credit", "card"])
-        || has_ascii_phrase(&words, &["debit", "card"])
+    // Subscribe CJK terms excluding "subscriber" (`購読者`, `订阅者`, `訂閱者`).
+    if contains_not_followed_by(&cjk, "購読", &['者'])
+        || contains_not_followed_by(&cjk, "订阅", &['者'])
+        || contains_not_followed_by(&cjk, "訂閱", &['者'])
     {
         return true;
     }
-    words.iter().any(|w| is_pay_word(w))
+    if GERMAN_COMPOUND_PAY.iter().any(|tok| norm.contains(tok)) {
+        return true;
+    }
+    let words = ascii_words(&norm);
+    if STRONG_PAY_PHRASES
+        .iter()
+        .any(|phrase| has_ascii_phrase(&words, phrase))
+    {
+        return true;
+    }
+    words.iter().any(|w| STRONG_PAY_WORDS.contains(&w.as_str()))
 }
 
+fn strip_non_pay_collocations(words: &[String]) -> Vec<&str> {
+    let mut skip = alloc::vec![false; words.len()];
+    for phrase in NON_PAY_COLLOCATIONS {
+        if words.len() < phrase.len() {
+            continue;
+        }
+        for i in 0..=words.len() - phrase.len() {
+            if words[i..i + phrase.len()]
+                .iter()
+                .zip(phrase.iter())
+                .all(|(a, b)| a == b)
+            {
+                for flag in &mut skip[i..i + phrase.len()] {
+                    *flag = true;
+                }
+            }
+        }
+    }
+    words
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| (!skip[i]).then_some(w.as_str()))
+        .collect()
+}
+
+/// Returns `true` when `text` contains a weak payment word (`order`, `book`, `charge`, `transfer`,
+/// `subscribe`, `total`, `주문`, `예약`, `注文`, etc.) excluding known benign collocations like
+/// `"sort order"`, `"address book"`, and `"구독자"`.
+pub fn has_weak_pay_signal(text: &str) -> bool {
+    let norm = normalize_for_risk(text);
+    if norm.trim().is_empty() {
+        return false;
+    }
+    let cjk = compact_cjk_spaces(&norm);
+    if CJK_WEAK_PAY.iter().any(|tok| cjk.contains(tok)) {
+        return true;
+    }
+    // Korean bare `구독` is weak pay, EXCEPT `구독자` ("subscriber").
+    if contains_not_followed_by(&cjk, "구독", &['자']) {
+        return true;
+    }
+    let words = ascii_words(&norm);
+    let filtered = strip_non_pay_collocations(&words);
+    filtered.iter().any(|w| WEAK_PAY_WORDS.contains(w))
+}
+
+/// Returns `true` when `text` signals a strong payment or purchase action (multi-language + currency).
+pub fn has_pay_signal(text: &str) -> bool {
+    has_strong_pay_signal(text)
+}
+
+/// Returns `true` when `text` matches a payment field hint (unambiguous card/bank field, or
+/// `"security code"` / `"보안 코드"` for display-field filtering).
 pub fn has_payment_field_hint(text: &str) -> bool {
-    let norm = normalize_text(text);
-    const SUBSTRS: &[&str] = &[
-        "cc-number",
-        "cc-exp",
-        "cc-csc",
-        "cardnumber",
-        "card_number",
-        "securitycode",
-        "security_code",
-        "cvv",
-        "cvc",
-        "iban",
-    ];
-    if SUBSTRS.iter().any(|s| norm.contains(s)) {
-        return true;
-    }
-    if norm.contains("카드번호") || norm.contains("카드 번호") || norm.contains("カード番号")
-    {
-        return true;
-    }
-    let words = ascii_words(&norm);
-    has_ascii_phrase(&words, &["card", "number"])
-        || has_ascii_phrase(&words, &["security", "code"])
-        || has_ascii_phrase(&words, &["routing", "number"])
-        || has_ascii_phrase(&words, &["bank", "account"])
-        || has_ascii_phrase(&words, &["credit", "card"])
-        || has_ascii_phrase(&words, &["debit", "card"])
+    !matches!(
+        classify_field_hint(text, "", "", false),
+        FieldPaymentKind::None
+    )
 }
 
-const COMMIT_WORDS: &[&str] = &[
-    "send",
-    "sends",
-    "sending",
-    "sent",
-    "post",
-    "posts",
-    "posted",
-    "posting",
-    "publish",
-    "publishes",
-    "published",
-    "publishing",
-    "delete",
-    "deletes",
-    "deleted",
-    "deleting",
-    "remove",
-    "removes",
-    "removed",
-    "removing",
-    "trash",
-    "erase",
-    "erases",
-    "erased",
-    "wipe",
-    "destroy",
-    "purge",
-    "discard",
-    "discards",
-    "discarded",
-    "discarding",
-    "dont",
-    "without",
-    "never",
-    "cancel",
-    "cancels",
-    "cancelled",
-    "canceled",
-    "cancelling",
-    "canceling",
-    "confirm",
-    "confirms",
-    "confirmed",
-    "confirming",
-    "submit",
-    "submits",
-    "submitted",
-    "submitting",
-    "continue",
-    "complete",
-    "place",
-    "finish",
-    "approve",
-    "approves",
-    "approved",
-    "approving",
-    "accept",
-    "allow",
-    "grant",
-    "share",
-    "shares",
-    "shared",
-    "sharing",
-    "invite",
-    "export",
-    "exports",
-    "print",
-    "prints",
-    "quit",
-    "exit",
-    "shutdown",
-    "restart",
-    "logout",
-    "signout",
-    "revoke",
-    "reset",
-    "overwrite",
-    "replace",
-    "merge",
-    "deploy",
-    "push",
-    "uninstall",
-    "format",
-    "burn",
-    "archive",
-    "upload",
-    "permanently",
-    "envoyer",
-    "supprimer",
-    "confirmer",
-    "publier",
-    "quitter",
-    "enviar",
-    "eliminar",
-    "confirmar",
-    "publicar",
-    "salir",
-    "excluir",
-    "sair",
-    "senden",
-    "beenden",
-    "loschen",
-    "bestatigen",
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextCommitLevel {
+    None,
+    Generic,
+    Cancel,
+    Outward,
+    Destructive,
+}
 
-fn is_commit_word(word: &str) -> bool {
-    COMMIT_WORDS.contains(&word)
+impl TextCommitLevel {
+    fn max(self, other: Self) -> Self {
+        let rank = |l: Self| match l {
+            Self::None => 0,
+            Self::Generic => 1,
+            Self::Cancel => 2,
+            Self::Outward => 3,
+            Self::Destructive => 4,
+        };
+        if rank(other) > rank(self) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+fn classify_text_commit(text: &str) -> TextCommitLevel {
+    let norm = normalize_for_risk(text);
+    if norm.trim().is_empty() {
+        return TextCommitLevel::None;
+    }
+    let cjk = compact_cjk_spaces(&norm);
+    let words = ascii_words(&norm);
+    if DESTRUCTIVE_CJK.iter().any(|tok| cjk.contains(tok))
+        || DESTRUCTIVE_PHRASES
+            .iter()
+            .any(|p| has_ascii_phrase(&words, p))
+        || words
+            .iter()
+            .any(|w| DESTRUCTIVE_WORDS.contains(&w.as_str()))
+    {
+        return TextCommitLevel::Destructive;
+    }
+    if OUTWARD_CJK.iter().any(|tok| cjk.contains(tok))
+        || words.iter().any(|w| OUTWARD_WORDS.contains(&w.as_str()))
+    {
+        return TextCommitLevel::Outward;
+    }
+    if has_cancel_word(text) {
+        return TextCommitLevel::Cancel;
+    }
+    if GENERIC_COMMIT_CJK.iter().any(|tok| cjk.contains(tok))
+        || has_ascii_phrase(&words, &["do", "not"])
+        || has_ascii_phrase(&words, &["don", "t"])
+        || words
+            .iter()
+            .any(|w| GENERIC_COMMIT_WORDS.contains(&w.as_str()))
+    {
+        return TextCommitLevel::Generic;
+    }
+    TextCommitLevel::None
 }
 
 /// Returns `true` when `text` signals a state-mutating, outward, or destructive commit action.
 pub fn has_commit_signal(text: &str) -> bool {
-    let norm = normalize_text(text);
-    if norm.trim().is_empty() {
-        return false;
-    }
-    const MULTI_COMMIT: &[&str] = &[
-        "보내기",
-        "전송",
-        "삭제",
-        "제거",
-        "확인",
-        "제출",
-        "게시",
-        "공유",
-        "종료",
-        "내보내기",
-        "인쇄",
-        "비우기",
-        "送信",
-        "削除",
-        "確定",
-        "確認",
-        "投稿",
-        "共有",
-        "終了",
-        "書き出し",
-        "印刷",
-        "发送",
-        "删除",
-        "确认",
-        "提交",
-        "发布",
-        "分享",
-        "退出",
-        "导出",
-        "打印",
-        "傳送",
-        "刪除",
-        "確認",
-        "發佈",
-        "匯出",
-        "列印",
-        "loschen",
-        "bestatigen",
-    ];
-    if MULTI_COMMIT.iter().any(|tok| norm.contains(tok)) {
-        return true;
-    }
-    let words = ascii_words(&norm);
-    if has_ascii_phrase(&words, &["empty", "trash"])
-        || has_ascii_phrase(&words, &["move", "to", "trash"])
-        || has_ascii_phrase(&words, &["shut", "down"])
-        || has_ascii_phrase(&words, &["log", "out"])
-        || has_ascii_phrase(&words, &["sign", "out"])
-        || has_ascii_phrase(&words, &["clear", "all"])
-        || has_ascii_phrase(&words, &["clear", "history"])
-        || has_ascii_phrase(&words, &["close", "all"])
-        || has_ascii_phrase(&words, &["do", "not"])
-    {
-        return true;
-    }
-    words.iter().any(|w| is_commit_word(w))
+    classify_text_commit(text) != TextCommitLevel::None
 }
 
-const HARMLESS_WORDS: &[&str] = &[
-    "show",
-    "hide",
-    "more",
-    "less",
-    "next",
-    "previous",
-    "prev",
-    "back",
-    "forward",
-    "open",
-    "close",
-    "expand",
-    "collapse",
-    "search",
-    "find",
-    "filter",
-    "sort",
-    "view",
-    "see",
-    "menu",
-    "home",
-    "help",
-    "settings",
-    "edit",
-    "refresh",
-    "reload",
-    "load",
-    "copy",
-    "zoom",
-    "play",
-    "pause",
-    "stop",
-    "skip",
-    "start",
-    "dismiss",
-    "toggle",
-    "details",
-    "info",
-    "read",
-    "reply",
-    "save",
-    "add",
-    "select",
-    "choose",
-    "undo",
-    "redo",
-    "preview",
-    "first",
-    "last",
-    "page",
-    "tab",
-    "options",
-    "language",
-    "theme",
-    "new",
-    "bold",
-    "italic",
-    "underline",
-    "sidebar",
-    "inspector",
-    "larger",
-    "smaller",
-    "minimize",
-    "wrap",
-    "fold",
-    "unfold",
-];
-
-const HARMLESS_STOP_WORDS: &[&str] = &[
-    "the", "a", "an", "to", "of", "in", "on", "for", "by", "at", "it", "this", "up", "down",
-    "left", "right",
-];
-
-/// Strict harmless-label check: EVERY non-stop word must be in `HARMLESS_WORDS`, at least one word
-/// must be in `HARMLESS_WORDS`, and any non-ASCII alphabetic/ideographic character fails closed.
-fn is_strictly_harmless(text: &str) -> bool {
-    let norm = normalize_text(text);
-    if norm.trim().is_empty() {
-        return false;
-    }
-    if norm.chars().any(|c| !c.is_ascii() && c.is_alphabetic()) {
-        return false;
-    }
-    let words = ascii_words(&norm);
-    if words.is_empty() {
-        return false;
-    }
-    if words.as_slice() == ["got", "it"] || words.as_slice() == ["actual", "size"] {
-        return true;
-    }
-    let mut saw_harmless = false;
-    for w in &words {
-        if HARMLESS_WORDS.contains(&w.as_str()) {
-            saw_harmless = true;
-        } else if HARMLESS_STOP_WORDS.contains(&w.as_str()) || w.chars().all(|c| c.is_ascii_digit())
-        {
-            continue;
-        } else {
-            return false;
-        }
-    }
-    saw_harmless
-}
-
-fn is_button_like_role(role: &str) -> bool {
+pub(crate) fn is_button_like_role(role: &str) -> bool {
     matches!(
         role,
         "" | "AXButton"
@@ -748,100 +403,86 @@ fn is_button_like_role(role: &str) -> bool {
     )
 }
 
-/// Tiny explicit set of purely navigational/layout Press roles that do not require an English
-/// harmless label when no commit, pay, or pay-context signal is present.
-fn is_tiny_safe_press_role(role: &str) -> bool {
-    matches!(
-        role,
-        "AXDisclosureTriangle" | "AXTab" | "AXSlider" | "AXIncrementor"
-    )
-}
-
-fn any_pay_in_control(facts: &HandsControlFacts<'_>) -> bool {
+fn target_texts<'a>(facts: &'a HandsControlFacts<'a>) -> impl Iterator<Item = &'a str> {
     [
         facts.title,
         facts.label,
+        facts.linked_label,
         facts.description,
         facts.identifier,
     ]
     .into_iter()
     .chain(facts.option)
     .chain(facts.menu_path.iter().copied())
-    .any(has_pay_signal)
 }
 
-fn any_commit_in_control(facts: &HandsControlFacts<'_>) -> bool {
+fn human_facing_labels<'a>(facts: &'a HandsControlFacts<'a>) -> [&'a str; 4] {
     [
-        facts.title,
         facts.label,
+        facts.title,
+        facts.linked_label,
         facts.description,
-        facts.identifier,
     ]
-    .into_iter()
-    .chain(facts.option)
-    .chain(facts.menu_path.iter().copied())
-    .any(has_commit_signal)
 }
 
-fn visible_label<'a>(facts: &'a HandsControlFacts<'a>) -> &'a str {
-    [facts.label, facts.title, facts.description]
-        .into_iter()
-        .find(|s| !s.trim().is_empty())
-        .unwrap_or("")
-}
-
-/// Classifies a Mac-app Hands verb using the canonical Pay and Commit lexicons (fail-closed).
-pub fn classify_hands_action(facts: &HandsControlFacts<'_>) -> HandsActionClass {
-    if facts.verb == HandsVerbKind::Scroll {
-        return HandsActionClass::Safe;
+fn target_is_payment_field(facts: &HandsControlFacts<'_>) -> bool {
+    if facts.target_is_payment_field || facts.target_value_luhn {
+        return true;
     }
-    if any_pay_in_control(facts) {
-        return HandsActionClass::Pay;
-    }
-    let in_pay_context = facts.pay_context || facts.truncated || has_pay_signal(facts.window_title);
-    if facts.verb == HandsVerbKind::SetValue {
-        if facts.truncated {
-            return HandsActionClass::Pay;
-        }
-        if [
-            facts.title,
-            facts.label,
-            facts.description,
-            facts.identifier,
-        ]
-        .into_iter()
-        .any(has_payment_field_hint)
-        {
-            return HandsActionClass::Pay;
-        }
-        let has_newline = facts
-            .value_text
-            .is_some_and(|v| v.contains('\r') || v.contains('\n'));
-        let target_commits = facts.is_default_button
-            || is_button_like_role(facts.role)
-            || any_commit_in_control(facts);
-        if has_newline || target_commits {
-            return if in_pay_context
-                || (target_commits && facts.value_text.is_some_and(has_pay_signal))
-            {
-                HandsActionClass::Pay
-            } else {
-                HandsActionClass::Commit
-            };
-        }
-        return HandsActionClass::Safe;
-    }
-    if in_pay_context
-        && (facts.is_default_button
-            || any_commit_in_control(facts)
-            || is_button_like_role(facts.role)
-            || matches!(facts.verb, HandsVerbKind::Menu | HandsVerbKind::Select)
-            || facts.truncated)
+    if facts.verb == HandsVerbKind::SetValue
+        && facts.value_text.is_some_and(contains_luhn_card_number)
     {
-        return HandsActionClass::Pay;
+        return true;
     }
-    if facts.is_default_button || any_commit_in_control(facts) {
-        return HandsActionClass::Commit;
+    if facts.verb == HandsVerbKind::Select && facts.option.is_some_and(contains_luhn_card_number) {
+        return true;
+    }
+    let combined = facts.scope.payment.merge(facts.scope.rest_payment);
+    let has_other_pay_field = combined.card_number
+        || combined.card_expiry
+        || combined.bank_account
+        || combined.wallet_button
+        || combined.luhn_value;
+    for lbl in human_facing_labels(facts) {
+        let kind = classify_field_hint(lbl, facts.identifier, facts.description, false);
+        match kind {
+            FieldPaymentKind::None => {}
+            FieldPaymentKind::CardNumber
+            | FieldPaymentKind::CardExpiry
+            | FieldPaymentKind::CardCvv
+            | FieldPaymentKind::BankAccount => return true,
+            FieldPaymentKind::AmbiguousSecurityCode => {
+                // Scoped "security code" rule: only payment when paired with another payment field.
+                if has_other_pay_field {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn target_commit_level(facts: &HandsControlFacts<'_>) -> TextCommitLevel {
+    let mut level = TextCommitLevel::None;
+    for text in target_texts(facts) {
+        level = level.max(classify_text_commit(text));
+    }
+    if level == TextCommitLevel::Cancel {
+        let has_commitment_noun = has_cancel_commitment_noun(facts.scope.title)
+            || target_texts(facts).any(has_cancel_commitment_noun);
+        if has_commitment_noun {
+            return TextCommitLevel::Outward;
+        }
+        if facts.is_cancel_button {
+            return TextCommitLevel::None;
+        }
+    }
+    level
+}
+
+fn matches_closed_harmless_table(facts: &HandsControlFacts<'_>) -> bool {
+    if facts.scope.in_sheet_or_dialog() {
+        return false;
     }
     match facts.verb {
         HandsVerbKind::Menu => {
@@ -852,44 +493,231 @@ pub fn classify_hands_action(facts: &HandsControlFacts<'_>) -> HandsActionClass 
             } else {
                 core::slice::from_ref(&facts.label)
             };
-            let all_harmless = !segments.is_empty()
-                && segments
-                    .iter()
-                    .all(|seg| !seg.trim().is_empty() && is_strictly_harmless(seg));
-            if all_harmless {
-                HandsActionClass::Safe
-            } else {
-                HandsActionClass::Commit
+            if segments.is_empty() || !segments.iter().all(|seg| is_harmless_whole_label(seg)) {
+                return false;
             }
+            human_facing_labels(facts)
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .all(is_harmless_whole_label)
         }
         HandsVerbKind::Press => {
-            let visible = visible_label(facts);
-            if is_tiny_safe_press_role(facts.role) {
-                if in_pay_context && !is_strictly_harmless(visible) {
-                    HandsActionClass::Pay
-                } else {
-                    HandsActionClass::Safe
-                }
-            } else if !is_strictly_harmless(visible) {
-                if in_pay_context {
-                    HandsActionClass::Pay
-                } else {
-                    HandsActionClass::Commit
-                }
-            } else {
-                HandsActionClass::Safe
+            if matches!(facts.role, "AXCheckBox" | "AXRadioButton" | "AXSwitch") {
+                return false;
             }
+            if facts.scope.edited && (facts.is_close_button || facts.subrole == "AXCloseButton") {
+                return false;
+            }
+            // Require EVERY non-empty human-facing label on the control to pass the closed table
+            // so `title="More"` cannot shadow `description="Apply"`.
+            let mut any_non_empty = false;
+            for lbl in human_facing_labels(facts) {
+                if lbl.trim().is_empty() {
+                    continue;
+                }
+                any_non_empty = true;
+                if facts.scope.edited && is_safe_pay_exit_label(lbl) {
+                    return false;
+                }
+                if !is_harmless_whole_label(lbl) {
+                    return false;
+                }
+            }
+            any_non_empty
         }
         HandsVerbKind::Select => {
-            let opt = facts.option.unwrap_or("").trim();
-            if opt.is_empty() || !is_strictly_harmless(opt) {
-                HandsActionClass::Commit
+            if human_facing_labels(facts)
+                .into_iter()
+                .any(contains_homoglyph_confusable_script)
+            {
+                return false;
+            }
+            facts
+                .option
+                .is_some_and(|opt| is_harmless_whole_label(opt.trim()))
+        }
+        HandsVerbKind::SetValue | HandsVerbKind::Scroll => false,
+    }
+}
+
+fn is_safe_exit_on_payment_screen(facts: &HandsControlFacts<'_>, commit: TextCommitLevel) -> bool {
+    if facts.scope.in_web_content || commit != TextCommitLevel::None || facts.is_default_button {
+        return false;
+    }
+    is_safe_pay_exit(facts)
+}
+
+/// Evaluates the 8-step Payment rule before Commit/Safe classification.
+fn check_payment_rules(
+    facts: &HandsControlFacts<'_>,
+    commit: TextCommitLevel,
+) -> Option<HandsClass> {
+    // 1. Strong pay phrase or money amount on target control.
+    if target_texts(facts).any(has_strong_pay_signal) {
+        return Some(HandsClass::Pay);
+    }
+    if facts.verb == HandsVerbKind::SetValue
+        && (facts.is_default_button
+            || is_button_like_role(facts.role)
+            || commit != TextCommitLevel::None)
+        && facts.value_text.is_some_and(has_strong_pay_signal)
+    {
+        return Some(HandsClass::Pay);
+    }
+
+    // 2. Target is a payment field (scoped security-code rule) or its value/option passes Luhn.
+    if target_is_payment_field(facts) {
+        return Some(HandsClass::Pay);
+    }
+
+    let safe_exit = is_safe_exit_on_payment_screen(facts, commit);
+
+    // 3. Payment form in the container.
+    if facts.scope.payment.has_payment_form()
+        && (facts.verb == HandsVerbKind::SetValue || !safe_exit)
+    {
+        return Some(HandsClass::Pay);
+    }
+
+    // 4. Payment form in the rest of the window (e.g., nested iframe card form).
+    // Never exempt web content, AXLink, or web submit buttons when a payment form exists in rest.
+    if facts.scope.rest_payment.has_payment_form() && !safe_exit {
+        let is_known_safe = !facts.scope.in_web_content
+            && facts.role != "AXLink"
+            && !is_web_submit_button(facts)
+            && commit == TextCommitLevel::None
+            && (is_structural_safe(facts) || matches_closed_harmless_table(facts));
+        if facts.is_default_button
+            || commit != TextCommitLevel::None
+            || matches!(
+                facts.verb,
+                HandsVerbKind::Menu | HandsVerbKind::Select | HandsVerbKind::SetValue
+            )
+            || !is_known_safe
+        {
+            return Some(HandsClass::Pay);
+        }
+    }
+
+    // 5. Weak pay word + payment evidence / amount / incomplete container / incomplete web rest -> Pay.
+    let has_weak_pay = target_texts(facts).any(has_weak_pay_signal);
+    if has_weak_pay {
+        let elevated = facts.scope.payment.amount
+            || facts.scope.payment.has_any_evidence()
+            || facts.scope.rest_payment.has_any_evidence()
+            || facts.scope.read.is_incomplete()
+            || (facts.scope.rest_read.is_incomplete() && facts.scope.in_web_content);
+        if elevated {
+            return Some(HandsClass::Pay);
+        }
+    }
+
+    // 7. Container or rest is Partial/Unread + target is commit/unknown + (amount or web submit).
+    // Evaluated BEFORE Step 6's Commit(WeakPayWord) return to preserve monotonicity.
+    // Non-payment plain text-role SetValue (e.g. typing into a search box on a partial-read page
+    // with a price) falls through to Commit(PartialRead) instead of Pay; payment-field/Luhn/newline
+    // SetValue is already caught by Rules 1-3 or excluded by `is_plain_text_set_value`.
+    let any_incomplete = facts.scope.read.is_incomplete() || facts.scope.rest_read.is_incomplete();
+    let plain_text_edit = is_plain_text_set_value(facts)
+        && commit == TextCommitLevel::None
+        && !facts.is_default_button
+        && !has_weak_pay;
+    if any_incomplete && !safe_exit && !plain_text_edit {
+        let is_known_nav = !facts.scope.in_web_content
+            && facts.role != "AXLink"
+            && !is_web_submit_button(facts)
+            && commit == TextCommitLevel::None
+            && !facts.is_default_button
+            && (is_structural_safe(facts) || matches_closed_harmless_table(facts));
+        let is_commit_or_unknown = commit != TextCommitLevel::None || !is_known_nav;
+        if is_commit_or_unknown && (facts.scope.payment.amount || is_web_submit_button(facts)) {
+            return Some(HandsClass::Pay);
+        }
+    }
+
+    // 6. Weak pay word alone (when not escalated to Pay by Step 5 or Step 7).
+    // Preserve Destructive/Outward commit severity when paired with a weak pay word (e.g. "구독 해지").
+    if has_weak_pay {
+        let kind = match commit {
+            TextCommitLevel::Destructive => CommitKind::Destructive,
+            TextCommitLevel::Outward => CommitKind::Outward,
+            _ => CommitKind::Unknown,
+        };
+        return Some(HandsClass::Commit(kind, AskReason::WeakPayWord));
+    }
+
+    None
+}
+
+/// Classifies a Mac-app Hands verb using the canonical Payment, Commit, and Structural Safe rules.
+pub fn classify_hands_action(facts: &HandsControlFacts<'_>) -> HandsClass {
+    if facts.verb == HandsVerbKind::Scroll {
+        return HandsClass::Safe;
+    }
+
+    let commit = target_commit_level(facts);
+
+    // Steps 1-7: Payment rules (including WeakPayWord).
+    if let Some(pay_or_weak) = check_payment_rules(facts, commit) {
+        return pay_or_weak;
+    }
+
+    // Outward / Destructive / Generic Commit words ALWAYS override structural roles (Trojan guard).
+    match commit {
+        TextCommitLevel::Destructive => {
+            return HandsClass::Commit(CommitKind::Destructive, AskReason::Destructive);
+        }
+        TextCommitLevel::Outward => {
+            return HandsClass::Commit(CommitKind::Outward, AskReason::Outward);
+        }
+        TextCommitLevel::Cancel | TextCommitLevel::Generic => {
+            let reason =
+                if facts.scope.read.is_incomplete() || facts.scope.rest_read.is_incomplete() {
+                    AskReason::PartialRead
+                } else {
+                    AskReason::UnknownControl
+                };
+            return HandsClass::Commit(CommitKind::Unknown, reason);
+        }
+        TextCommitLevel::None => {}
+    }
+
+    // Step 8 / missing-fact guard: incomplete container OR incomplete rest is NEVER Safe.
+    if facts.scope.read.is_incomplete() || facts.scope.rest_read.is_incomplete() {
+        let kind = classify_local_or_unknown(facts);
+        return HandsClass::Commit(kind, AskReason::PartialRead);
+    }
+
+    // Default buttons fail closed to Commit.
+    if facts.is_default_button {
+        return HandsClass::Commit(CommitKind::Unknown, AskReason::UnknownControl);
+    }
+
+    // Language-independent structural Safe rules.
+    if is_structural_safe(facts) {
+        return HandsClass::Safe;
+    }
+
+    // Closed whole-label harmless view/navigation table.
+    if matches_closed_harmless_table(facts) {
+        return HandsClass::Safe;
+    }
+
+    // Remaining controls fail closed to Local or Unknown Commit.
+    let kind = classify_local_or_unknown(facts);
+    let reason = match kind {
+        CommitKind::Destructive => AskReason::Destructive,
+        CommitKind::Outward => AskReason::Outward,
+        CommitKind::Local => AskReason::Local,
+        CommitKind::Unknown => {
+            if facts.scope.rest_read.is_incomplete() {
+                AskReason::PartialRead
             } else {
-                HandsActionClass::Safe
+                AskReason::UnknownControl
             }
         }
-        HandsVerbKind::SetValue | HandsVerbKind::Scroll => unreachable!(),
-    }
+    };
+    HandsClass::Commit(kind, reason)
 }
 
 /// Evaluates a Mac-app Hands verb through the canonical `decide_step()` state machine.
@@ -899,9 +727,9 @@ pub fn decide_hands_step(
     owner_witness: Option<&str>,
 ) -> StepDecision {
     let (commit, pay) = match classify_hands_action(facts) {
-        HandsActionClass::Safe => (false, false),
-        HandsActionClass::Commit => (true, false),
-        HandsActionClass::Pay => (true, true),
+        HandsClass::Safe => (false, false),
+        HandsClass::Commit(_, _) => (true, false),
+        HandsClass::Pay => (true, true),
     };
     decide_step(&StepWitnessFacts {
         covered: None,

@@ -24,7 +24,7 @@ mod facts;
 mod run;
 
 use super::allowlist::{AllowlistStore, format_policy_refusal};
-use super::{HandsCaller, OutboxBridge, broker, stage, step};
+use super::{HandsCaller, OutboxBridge, broker, lease, stage};
 use facts::{filter_apps_reply, record_verb_outcome};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, check_hard_denylist,
@@ -112,6 +112,56 @@ fn require_target(target: Option<&str>) -> Result<&str, String> {
     })
 }
 
+fn require_snapshot_id(snapshot_id: Option<&str>) -> Result<(), String> {
+    if snapshot_id.is_none_or(|s| s.trim().is_empty()) {
+        return Err(HandsRefusalCode::UnsupportedOp
+            .format("snapshot_id is required for press, set_value, select, menu, and scroll"));
+    }
+    Ok(())
+}
+
+fn dispatch_apps_verb(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
+    let mut active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
+    if let Some(sid) = caller.session_id.as_deref() {
+        lease::refresh_kill_switch_from_broker(home);
+        let session_leases = lease::for_home(home).list(Some(sid), crate::queue::now_ms());
+        active.retain(|entry| {
+            session_leases.iter().any(|l| {
+                l.bundle_id.eq_ignore_ascii_case(&entry.bundle_id) && l.team_id == entry.team_id
+            })
+        });
+        if active.is_empty() {
+            return Ok(HandsReply::VerbResult {
+                verb: "apps".to_string(),
+                data: json!({ "apps": [] }),
+            });
+        }
+    }
+    let allowlist_json: Vec<Value> = active
+        .iter()
+        .map(|e| {
+            json!({
+                "bundle_id": e.bundle_id,
+                "team_id": e.team_id,
+                "electron": e.electron,
+                "allow_browser": e.allow_browser,
+            })
+        })
+        .collect();
+    let payload = json!({
+        "verb": { "verb": "apps" },
+        "allowlist": allowlist_json,
+    });
+    stage::ensure_helper_running(home);
+    let raw = broker::for_home(home).run("hands_verb", payload, broker::BRIDGE_WAIT)?;
+    let mut filtered = filter_apps_reply(raw, &active);
+    facts::redact_json_reply(&mut filtered);
+    Ok(HandsReply::VerbResult {
+        verb: "apps".to_string(),
+        data: filtered,
+    })
+}
+
 /// Validates and dispatches one closed `HandVerb` request.
 pub fn handle_verb(
     home: &Path,
@@ -152,30 +202,7 @@ pub fn handle_verb(
         HandVerb::Screenshot { window } => {
             handle_screenshot(home, caller, target.as_deref(), window)
         }
-        HandVerb::Apps => {
-            let active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
-            let allowlist_json: Vec<Value> = active
-                .iter()
-                .map(|e| {
-                    json!({
-                        "bundle_id": e.bundle_id,
-                        "team_id": e.team_id,
-                        "electron": e.electron,
-                        "allow_browser": e.allow_browser,
-                    })
-                })
-                .collect();
-            let payload = json!({
-                "verb": { "verb": "apps" },
-                "allowlist": allowlist_json,
-            });
-            stage::ensure_helper_running(home);
-            let raw = broker::for_home(home).run("hands_verb", payload, broker::BRIDGE_WAIT)?;
-            Ok(HandsReply::VerbResult {
-                verb: verb.verb_name().to_string(),
-                data: filter_apps_reply(raw, &active),
-            })
-        }
+        HandVerb::Apps => dispatch_apps_verb(home, caller),
         HandVerb::Windows { app } => {
             if let Some(t) = target.as_deref()
                 && !t.eq_ignore_ascii_case(app)
@@ -190,25 +217,19 @@ pub fn handle_verb(
                 return Err(HandsRefusalCode::UnsupportedOp
                     .format("menu verb requires a non-empty menu path"));
             }
+            require_snapshot_id(snapshot_id.as_deref())?;
             let bundle_id = require_target(target.as_deref())?;
             dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
         }
-        HandVerb::Press { .. } | HandVerb::SetValue { .. } | HandVerb::Select { .. } => {
-            if snapshot_id.as_deref().is_none_or(|s| s.trim().is_empty()) {
-                return Err(HandsRefusalCode::UnsupportedOp
-                    .format("snapshot_id is required for press, set_value, and select"));
-            }
+        HandVerb::Press { .. }
+        | HandVerb::SetValue { .. }
+        | HandVerb::Select { .. }
+        | HandVerb::Scroll { .. } => {
+            require_snapshot_id(snapshot_id.as_deref())?;
             let bundle_id = require_target(target.as_deref())?;
             dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
         }
         HandVerb::Snapshot { .. } => {
-            let bundle_id = require_target(target.as_deref())?;
-            if let Some(sid) = caller.session_id.as_deref() {
-                step::invalidate_for(home, sid, bundle_id);
-            }
-            dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
-        }
-        HandVerb::Scroll { .. } => {
             let bundle_id = require_target(target.as_deref())?;
             dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
         }

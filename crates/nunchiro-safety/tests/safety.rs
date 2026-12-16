@@ -1581,6 +1581,10 @@ fn audit_source_file_purity(
         "pub mod outward;",
         "pub mod step;",
     ];
+    const ALLOWED_STEP_MODS: [&str; 2] = ["labels", "structure"];
+    const ALLOWED_STEP_MOD_LINES: [&str; 2] = ["pub mod labels;", "pub mod structure;"];
+    let is_step_rs =
+        !is_lib_rs && (label.ends_with("/src/step.rs") || label.ends_with("\\src\\step.rs"));
 
     let code = strip_and_validate_ascii_code(text, label)?;
     let toks = tokenize_rust(&code);
@@ -1631,6 +1635,7 @@ fn audit_source_file_purity(
     let mut brace_depth = 0usize;
     let mut extern_alloc_count = 0usize;
     let mut seen_lib_mods = [false; ALLOWED_LIB_MODS.len()];
+    let mut seen_step_mods = [false; ALLOWED_STEP_MODS.len()];
     for (pos, tok) in toks.iter().enumerate() {
         match tok {
             Tok::Punct('(') => paren_depth += 1,
@@ -1672,33 +1677,69 @@ fn audit_source_file_purity(
             }
         }
         if tok == &Tok::Ident("mod".into()) {
-            let allowed_idx = if is_lib_rs
-                && paren_depth == 0
+            let valid_top_level_pub_mod = paren_depth == 0
                 && bracket_depth == 0
                 && brace_depth == 0
                 && pos >= 1
                 && toks.get(pos - 1) == Some(&Tok::Ident("pub".into()))
-                && toks.get(pos + 2) == Some(&Tok::Punct(';'))
-            {
-                match toks.get(pos + 1) {
+                && toks.get(pos + 2) == Some(&Tok::Punct(';'));
+            if is_lib_rs && valid_top_level_pub_mod {
+                let allowed_idx = match toks.get(pos + 1) {
                     Some(Tok::Ident(name)) => ALLOWED_LIB_MODS.iter().position(|&m| m == name),
                     _ => None,
+                };
+                let Some(mod_idx) = allowed_idx else {
+                    return Err(format!(
+                        "forbidden `mod` keyword in {label} (only allowlisted `pub mod <name>;` lines are allowed)"
+                    ));
+                };
+                if seen_lib_mods[mod_idx] {
+                    return Err(format!(
+                        "duplicate `pub mod {};` in {label}",
+                        ALLOWED_LIB_MODS[mod_idx]
+                    ));
                 }
+                seen_lib_mods[mod_idx] = true;
+            } else if is_step_rs && valid_top_level_pub_mod {
+                let allowed_idx = match toks.get(pos + 1) {
+                    Some(Tok::Ident(name)) => ALLOWED_STEP_MODS.iter().position(|&m| m == name),
+                    _ => None,
+                };
+                let Some(mod_idx) = allowed_idx else {
+                    return Err(format!(
+                        "forbidden `mod` keyword in {label} (only `pub mod {{labels,structure}};` allowed in step.rs)"
+                    ));
+                };
+                if seen_step_mods[mod_idx] {
+                    return Err(format!(
+                        "duplicate `pub mod {};` in {label}",
+                        ALLOWED_STEP_MODS[mod_idx]
+                    ));
+                }
+                seen_step_mods[mod_idx] = true;
             } else {
-                None
-            };
-            let Some(mod_idx) = allowed_idx else {
                 return Err(format!(
-                    "forbidden `mod` keyword in {label} (only exact `pub mod {{authorize,caps,home_lock,outward}};` lines in lib.rs are allowed)"
-                ));
-            };
-            if seen_lib_mods[mod_idx] {
-                return Err(format!(
-                    "duplicate `pub mod {};` in {label}",
-                    ALLOWED_LIB_MODS[mod_idx]
+                    "forbidden `mod` keyword in {label} (only exact allowlisted `pub mod <name>;` lines are allowed)"
                 ));
             }
-            seen_lib_mods[mod_idx] = true;
+        }
+    }
+    if is_step_rs {
+        let mod_lines: Vec<&str> = code
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                tokenize_rust(line)
+                    .iter()
+                    .any(|t| t == &Tok::Ident("mod".into()))
+            })
+            .collect();
+        for line in &mod_lines {
+            if !ALLOWED_STEP_MOD_LINES.contains(line) {
+                return Err(format!(
+                    "{label} contains disallowed `mod` line `{line}` (only {ALLOWED_STEP_MOD_LINES:?} allowed)"
+                ));
+            }
         }
     }
     if is_lib_rs {

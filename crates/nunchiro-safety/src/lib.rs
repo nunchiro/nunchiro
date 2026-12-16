@@ -55,7 +55,10 @@ pub use outward::{
     decide_outward, publishes_in_home,
 };
 pub use step::{
-    HandsActionClass, HandsControlFacts, HandsVerbKind, STEP_STALE, StepDecision, StepWitnessFacts,
-    classify_hands_action, decide_hands_step, decide_step, has_commit_signal, has_money_amount,
-    has_pay_signal, host_matches_lease, url_query_acts,
+    AskReason, CommitKind, FieldPaymentKind, HandsClass, HandsControlFacts, HandsScope,
+    HandsVerbKind, LinkFacts, PaymentEvidence, STEP_STALE, ScopeRead, ShortcutFacts, StepDecision,
+    StepWitnessFacts, classify_field_hint, classify_hands_action, decide_hands_step, decide_step,
+    has_commit_signal, has_money_amount, has_pay_signal, has_strong_pay_signal,
+    has_weak_pay_signal, host_matches_lease, is_wallet_button_text, record_field_hint,
+    url_query_acts,
 };

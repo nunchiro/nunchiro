@@ -856,6 +856,7 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
     let leases = crate::hands::lease::for_home(home);
     let revoked_bundles = leases.revoke_session(id);
     crate::hands::step::end_session(home, id);
+    crate::hands::latch::forget_session(home, id);
     if !revoked_bundles.is_empty() {
         let now_ms = crate::queue::now_ms();
         let broker = crate::hands::broker::for_home(home);

@@ -502,6 +502,10 @@
               "items": true,
               "type": "array"
             },
+            "stopped": {
+              "default": false,
+              "type": "boolean"
+            },
             "type": {
               "const": "hands_pane_state",
               "type": "string"
@@ -1275,6 +1279,19 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_resume",
+              "type": "string"
             }
           },
           "required": [

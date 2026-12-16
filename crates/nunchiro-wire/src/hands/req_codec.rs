@@ -213,6 +213,7 @@ impl Serialize for HandsReq {
             Self::AppAllowlist => serialize_unit_op("hands_app_allowlist", serializer),
             Self::LeaseList => serialize_unit_op("hands_lease_list", serializer),
             Self::PaneState => serialize_unit_op("hands_pane_state", serializer),
+            Self::Resume => serialize_unit_op("hands_resume", serializer),
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -530,6 +531,10 @@ impl<'de> Deserialize<'de> for HandsReq {
                     "hands_pane_state" => {
                         reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::PaneState)
+                    }
+                    "hands_resume" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::Resume)
                     }
                     "hands_capabilities" => {
                         let target = take_opt_string(&mut fields, "target")?;

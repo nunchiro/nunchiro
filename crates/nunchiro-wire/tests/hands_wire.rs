@@ -158,6 +158,7 @@ export type HandsReq =
       readonly op: 'hands_kill_switch';
       readonly reason?: string | null;
     }}
+  | {{ readonly op: 'hands_resume' }}
   | {{
       readonly op: 'hands_witness_shot';
       readonly sha: string;
@@ -282,6 +283,7 @@ export type KnownHandsReply =
       readonly type: 'hands_pane_state';
       readonly available: boolean;
       readonly kill_switch_ready: boolean;
+      readonly stopped?: boolean;
       readonly hotkey: string;
       readonly leases: readonly unknown[];
       readonly ax_outline?: unknown;
@@ -455,6 +457,7 @@ fn hands_req_and_reply_round_trip_every_variant() {
             reason: Some("hotkey".into()),
         },
         HandsReq::KillSwitch { reason: None },
+        HandsReq::Resume,
         HandsReq::WitnessShot {
             sha: "a".repeat(64),
         },
@@ -646,6 +649,7 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReply::PaneState {
             available: true,
             kill_switch_ready: true,
+            stopped: true,
             hotkey: "⌃⌥⌘.".into(),
             leases: vec![],
             ax_outline: Some(json!({"bundle_id": "com.apple.TextEdit", "nodes": []})),
@@ -1074,6 +1078,7 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
         ("LeaseRevoke", HandsReq::LeaseRevoke { lease_id: None }),
         ("PaneState", HandsReq::PaneState),
         ("KillSwitch", HandsReq::KillSwitch { reason: None }),
+        ("Resume", HandsReq::Resume),
         (
             "WitnessShot",
             HandsReq::WitnessShot {
@@ -1182,6 +1187,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         HandsReq::LeaseRevoke { lease_id: None },
         HandsReq::PaneState,
         HandsReq::KillSwitch { reason: None },
+        HandsReq::Resume,
         HandsReq::WitnessShot {
             sha: "a".repeat(64),
         },
@@ -1223,6 +1229,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         },
         HandsReq::LiveStreamStop { bundle_id: None },
         HandsReq::LiveFrame { bundle_id: None },
+        HandsReq::Resume,
     ] {
         assert_eq!(req.access().owner, OwnerAccess::WindowOnly, "{req:?}");
     }

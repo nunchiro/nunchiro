@@ -280,7 +280,8 @@ pub(super) fn answer(
             }),
             // Ticket 396: as the owner socket's answer, it waits for a resize redraw off the registry lock.
             request @ Request::Approval(ApprovalReq::Answer { .. }) => {
-                crate::server::hands::answer_owner_off_lock(registry, stopping, request)
+                // `window` is this Mac's own window; a paired browser has none.
+                crate::server::hands::answer_page(registry, stopping, window.is_some(), request)
             }
             // v1b-20: the window holds the owner token; the act locks the registry itself.
             request @ Request::Widget(WidgetReq::WidgetAct { .. }) => {

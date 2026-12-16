@@ -1,0 +1,123 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+struct Home(PathBuf);
+impl Home {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "nunchiro-latch-{tag}-{}",
+            crate::store::new_id().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_stop_is_on_disk_and_scopes_cover_only_their_own() {
+    let h = Home::new("scopes");
+    assert!(!covers(&h.0, "s1", "com.apple.TextEdit"));
+    set(
+        &h.0,
+        &[
+            LatchScope::Session("s1".into()),
+            LatchScope::App("com.apple.TextEdit".into()),
+        ],
+    );
+    // Nothing is cached: what a restarted core reads is what these calls read.
+    assert!(covers(&h.0, "s1", "com.apple.Preview"));
+    assert!(covers(&h.0, "s2", "COM.apple.textedit"));
+    assert!(!covers(&h.0, "s2", "com.apple.Preview"));
+    assert!(!all_stopped(&h.0));
+    forget_session(&h.0, "s1");
+    assert!(!covers(&h.0, "s1", "com.apple.Preview"));
+    set(&h.0, &[LatchScope::All]);
+    assert!(all_stopped(&h.0) && covers(&h.0, "s9", "any"));
+    resume(&h.0).unwrap();
+    assert!(!covers(&h.0, "s1", "com.apple.TextEdit"));
+}
+
+#[test]
+fn an_unreadable_latch_is_stopped_until_resume() {
+    let h = Home::new("corrupt");
+    let path = h.0.join(LATCH_FILE);
+    let private = |bytes: &[u8]| {
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    for bad in [
+        &b""[..],
+        b"{",
+        b"[]",
+        br#"{"version":2,"scopes":[]}"#,
+        br#"{"version":1}"#,
+        br#"{"version":1,"scopes":[{"scope":"later","id":"x"}]}"#,
+        br#"{"version":1,"scopes":[],"more":1}"#,
+    ] {
+        private(bad);
+        assert!(all_stopped(&h.0), "{}", String::from_utf8_lossy(bad));
+    }
+    private(br#"{"version":1,"scopes":[]}"#);
+    assert!(!all_stopped(&h.0));
+    // Another user could write it: not trusted to say "go".
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(all_stopped(&h.0));
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+    assert!(all_stopped(&h.0));
+    // A stop added to an unreadable file keeps "everything", and a resume repairs the file.
+    private(b"{");
+    set(&h.0, &[LatchScope::Session("s1".into())]);
+    assert!(all_stopped(&h.0));
+    private(b"{");
+    resume(&h.0).unwrap();
+    assert!(!all_stopped(&h.0));
+}
+
+#[test]
+fn a_helper_marker_is_a_stop_before_and_after_it_is_taken() {
+    let h = Home::new("marker");
+    assert!(!take_marker(&h.0));
+    std::fs::write(h.0.join(MARKER_FILE), b"hotkey\n").unwrap();
+    assert!(all_stopped(&h.0), "a waiting marker already counts");
+    assert!(take_marker(&h.0));
+    assert!(!h.0.join(MARKER_FILE).exists());
+    assert!(all_stopped(&h.0), "the latch file holds it now");
+    assert!(!take_marker(&h.0));
+    resume(&h.0).unwrap();
+    assert!(!all_stopped(&h.0));
+    // A resume also answers a marker nobody took yet.
+    std::fs::write(h.0.join(MARKER_FILE), b"menu_bar\n").unwrap();
+    resume(&h.0).unwrap();
+    assert!(!all_stopped(&h.0));
+}
+
+#[test]
+fn a_stop_that_cannot_be_saved_still_holds_and_resume_fails_closed() {
+    let h = Home::new("readonly");
+    std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+    set(&h.0, &[LatchScope::All]);
+    assert!(all_stopped(&h.0));
+    assert!(resume(&h.0).is_err());
+    assert!(all_stopped(&h.0));
+    std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    resume(&h.0).unwrap();
+    assert!(!all_stopped(&h.0));
+}
+
+#[test]
+fn many_single_stops_become_everything() {
+    let h = Home::new("many");
+    let many: Vec<_> = (0..=SCOPES_MAX)
+        .map(|n| LatchScope::Session(format!("s{n}")))
+        .collect();
+    set(&h.0, &many);
+    assert_eq!(scopes(&h.0), vec![LatchScope::All]);
+}

@@ -232,6 +232,7 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReqMirror::LeaseRevoke { lease_id: None },
         ),
         (HandsReq::PaneState, HandsReqMirror::PaneState),
+        (HandsReq::Resume, HandsReqMirror::Resume),
         (
             HandsReq::KillSwitch {
                 reason: Some("hotkey".into()),
@@ -495,6 +496,7 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReply::PaneState {
                 available: true,
                 kill_switch_ready: true,
+                stopped: false,
                 hotkey: "⌃⌥⌘.".into(),
                 leases: vec![],
                 ax_outline: None,
@@ -504,6 +506,7 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReplyMirror::PaneState {
                 available: true,
                 kill_switch_ready: true,
+                stopped: false,
                 hotkey: "⌃⌥⌘.".into(),
                 leases: vec![],
                 ax_outline: None,

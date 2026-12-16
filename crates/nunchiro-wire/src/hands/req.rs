@@ -34,6 +34,7 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_lease_revoke",
     "hands_pane_state",
     "hands_kill_switch",
+    "hands_resume",
     "hands_witness_shot",
     "hands_witness_pick",
     "hands_live_stream_start",
@@ -143,6 +144,8 @@ pub enum HandsReq {
     PaneState,
     /// Owner or verified helper: emergency stop ending all leases, purging approvals, aborting in-flight jobs, and exiting the helper.
     KillSwitch { reason: Option<String> },
+    /// Owner-window-only: clear the durable Stop latch. Grants nothing: the next lease still needs a card.
+    Resume,
     /// Owner-only: read one validated witness PNG by SHA-256 digest (`image/png` base64).
     WitnessShot { sha: String },
     /// Owner-window-only: trigger streamless `SCContentSharingPicker` for an active Hands lease
@@ -308,6 +311,7 @@ impl HandsReq {
             Self::LeaseRevoke { .. } => "hands_lease_revoke",
             Self::PaneState => "hands_pane_state",
             Self::KillSwitch { .. } => "hands_kill_switch",
+            Self::Resume => "hands_resume",
             Self::WitnessShot { .. } => "hands_witness_shot",
             Self::WitnessPick { .. } => "hands_witness_pick",
             Self::LiveStreamStart { .. } => "hands_live_stream_start",
@@ -350,7 +354,8 @@ impl HandsReq {
             | Self::AppAllow { .. }
             | Self::AppRevoke { .. }
             | Self::LeaseRevoke { .. } => OWNER_OFFLOCK_WRITE,
-            Self::WitnessPick { .. }
+            Self::Resume
+            | Self::WitnessPick { .. }
             | Self::LiveStreamStart { .. }
             | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
             Self::LiveFrame { .. } => OWNER_WINDOW_IDLE_READ,

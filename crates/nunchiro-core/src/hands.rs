@@ -8,6 +8,7 @@
 //! - Shortcut owner allowlist + SHA-256 content-hash pinning with automatic revocation (`shortcuts`).
 pub mod allowlist;
 pub mod broker;
+pub mod latch;
 pub mod lease;
 pub mod live;
 pub mod log;
@@ -623,8 +624,11 @@ fn handle_lease_request(
             "hands_lease_request must be called from an agent session; the owner does not need a lease",
         ));
     };
-    // Fail-closed "No kill-switch, no lease" gate before raising any lease request.
-    lease::ensure_kill_switch_armed(home)?;
+    // Fail-closed "No kill-switch, no lease" gate before raising any lease request. After an owner Stop the helper is
+    // not started for a request: the owner's Yes on the card arms it.
+    if !latch::covers(home, session_id, &bundle_id) {
+        lease::ensure_kill_switch_armed(home)?;
+    }
     let (permit, _) = verbs::mint_target_permit(home, &bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
@@ -655,6 +659,19 @@ fn handle_lease_revoke(
     let now_ms = crate::queue::now_ms();
     let leases = lease::for_home(home);
     let revoked = leases.revoke(lease_id.as_deref());
+    // The revoked chat and app stay stopped: only the owner's Yes on a new card starts Hands for them again.
+    let stops: Vec<latch::LatchScope> = revoked
+        .iter()
+        .flat_map(|(sid, bid)| {
+            [
+                latch::LatchScope::Session(sid.clone()),
+                latch::LatchScope::App(bid.clone()),
+            ]
+        })
+        .collect();
+    if !stops.is_empty() {
+        latch::set(home, &stops);
+    }
     if lease_id.is_none() {
         step::revoke_all(home);
         let _ = outbox.retire_all_hands_cards("lease_revoked");
@@ -762,6 +779,15 @@ fn handle_verb_or_allowlist(
         HandsReq::LeaseRevoke { lease_id } => handle_lease_revoke(home, caller, lease_id, outbox),
         HandsReq::PaneState => handle_pane_state(home, caller),
         HandsReq::KillSwitch { reason } => handle_kill_switch(home, caller, reason, outbox),
+        HandsReq::Resume => {
+            check_owner_not_under_holder(caller)?;
+            if !caller.owner_window {
+                return Err(HandsRefusalCode::PermissionDenied
+                    .format("Hands is resumed in the Nunchiro window on this Mac only"));
+            }
+            latch::resume(home)?;
+            Ok(HandsReply::Ack)
+        }
         HandsReq::WitnessShot { sha } => {
             check_owner_not_under_holder(caller)?;
             let png_b64 = witness::read_png_b64(home, &sha, crate::queue::now_ms())?;
@@ -972,6 +998,7 @@ fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, St
     Ok(HandsReply::PaneState {
         available: st.available,
         kill_switch_ready: leases.is_kill_switch_ready(),
+        stopped: latch::all_stopped(home),
         hotkey: lease::KILL_SWITCH_HOTKEY.to_string(),
         leases: active_leases,
         ax_outline,
@@ -992,11 +1019,33 @@ fn handle_kill_switch(
         check_owner_not_under_holder(caller)?;
     }
     let from_helper = caller.peer_sig_ok;
+    let why = reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
+    let (leases_ended, jobs_aborted, cards_retired) = stop_all(home, from_helper, why, outbox);
+    Ok(HandsReply::KillSwitch {
+        leases_ended,
+        jobs_aborted,
+        cards_retired,
+    })
+}
+
+/// Ends every lease, approval, job and card, and sets the durable latch. Returns the counts of ended leases, aborted
+/// jobs and retired cards.
+fn stop_all(
+    home: &Path,
+    from_helper: bool,
+    why: &str,
+    outbox: &impl OutboxBridge,
+) -> (u32, u32, u32) {
     // Revoke leases and disarm kill-switch, then preempt helper jobs + SIGTERM FIRST before
     // acquiring the Sessions registry lock.
     let leases = lease::for_home(home);
-    let leases_ended = leases.revoke(None).len() as u32;
     leases.disarm_kill_switch();
+    let leases_ended = leases.revoke(None).len() as u32;
+    latch::set(home, &[latch::LatchScope::All]);
     let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);
     witness::clear_all(home);
@@ -1005,11 +1054,6 @@ fn handle_kill_switch(
     step_log.clear_all();
     let cards_retired = outbox.retire_all_hands_cards("kill_switch");
     let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
-    let why = reason
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
     step_log.record(log::NewStepLog {
         ts_ms: crate::queue::now_ms(),
         session_id: None,
@@ -1026,11 +1070,14 @@ fn handle_kill_switch(
         ring_png_id: None,
         ring: None,
     });
-    Ok(HandsReply::KillSwitch {
-        leases_ended,
-        jobs_aborted,
-        cards_retired,
-    })
+    (leases_ended, jobs_aborted, cards_retired)
+}
+
+/// A helper that stopped and exited without reaching the core left a marker: the stop it stands for happens now.
+pub fn absorb_helper_stop(home: &Path, outbox: &impl OutboxBridge) {
+    if latch::take_marker(home) {
+        stop_all(home, true, "helper_stop", outbox);
+    }
 }
 
 fn handle_bridge_op(
@@ -1148,6 +1195,7 @@ pub fn handle_request(
     req: HandsReq,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
+    absorb_helper_stop(home, outbox);
     match req {
         HandsReq::Ping => {
             check_owner_not_under_holder(caller)?;

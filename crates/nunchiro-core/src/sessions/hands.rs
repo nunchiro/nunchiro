@@ -6,13 +6,35 @@ use crate::browser::step::{PAY_NO_YES, STEP_EXPIRE_MS, STEP_NO_TEXT};
 use crate::queue::{Answer, OwnerAsk};
 use std::path::{Path, PathBuf};
 
-/// Extracts `(home, bundle_id, team_id)` when `request` is an `AllowOnce` answer targeting a
+/// Refusal for a Hands Yes that did not come from the window on this Mac.
+pub(crate) const WINDOW_ONLY: &str =
+    "hands_permission_denied: a Hands card is approved in the Nunchiro window on this Mac only";
+
+/// Which door an owner answer came through. Only a transport names it, from its own connection, never from a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnswerOrigin {
+    /// The Nunchiro window on this Mac.
+    LocalWindow,
+    /// The owner socket, an SSH relay or a paired browser.
+    Other,
+}
+
+/// The card and the app a Hands Yes is for, read before the helper is armed off the registry lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingYes {
+    pub(crate) item: String,
+    pub(crate) home: PathBuf,
+    pub(crate) bundle_id: String,
+    pub(crate) team_id: String,
+}
+
+/// The `PendingYes` when `request` is an `AllowOnce` answer targeting a
 /// waiting Hands `Lease` or `Step` card so transports can launch and arm the helper kill-switch
 /// strictly OFF `Mutex<Sessions>`.
 pub(crate) fn pending_hands_approval_for_request(
     sessions: &Sessions,
     request: &crate::api::Request,
-) -> Option<(PathBuf, String, String)> {
+) -> Option<PendingYes> {
     let crate::api::Request::Approval(crate::api::ApprovalReq::Answer {
         item,
         answer: Answer::AllowOnce,
@@ -22,16 +44,21 @@ pub(crate) fn pending_hands_approval_for_request(
         return None;
     };
     let decision = sessions.queue.owner_decision(item)?;
-    let home = sessions.home().to_path_buf();
+    let yes = |bundle_id: &str, team_id: &str| PendingYes {
+        item: item.clone(),
+        home: sessions.home().to_path_buf(),
+        bundle_id: bundle_id.into(),
+        team_id: team_id.into(),
+    };
     match decision.owner.as_ref() {
         Some(OwnerAsk::Lease {
             hands: Some(target),
             ..
-        }) => Some((home, target.bundle_id.clone(), target.team_id.clone())),
+        }) => Some(yes(&target.bundle_id, &target.team_id)),
         Some(OwnerAsk::Step {
             hands: Some(witness),
             ..
-        }) => Some((home, witness.bundle_id.clone(), witness.team_id.clone())),
+        }) => Some(yes(&witness.bundle_id, &witness.team_id)),
         _ => None,
     }
 }
@@ -311,9 +338,80 @@ pub(crate) fn retire_all_hands_cards(sessions: &mut Sessions, reason: &str) -> u
     retired
 }
 
-/// Applies the owner's Mac-only answer to a Hands `Lease`, `Step`, or `Pay` `Handoff` card,
-/// waking the waiting seat with the outcome. Returns `Ok(None)` for non-Hands cards.
+/// `core.sock` and a verified relay give a Hands card a No only: its Yes lets an agent act in a Mac app, so it is the
+/// click in the window on this Mac.
+pub(crate) fn refuse_yes_off_window(
+    sessions: &Sessions,
+    request: &crate::api::Request,
+) -> Result<(), String> {
+    let crate::api::Request::Approval(
+        crate::api::ApprovalReq::Answer { item, answer, .. }
+        | crate::api::ApprovalReq::WindowAnswer { item, answer, .. },
+    ) = request
+    else {
+        return Ok(());
+    };
+    let no = matches!(answer, Answer::Deny | Answer::DenyWith { .. });
+    let hands = || {
+        sessions
+            .queue
+            .owner_decision(item)
+            .and_then(|d| d.owner)
+            .is_some_and(|ask| crate::hands::step::is_hands_card(&ask))
+    };
+    if !no && hands() {
+        return Err(WINDOW_ONLY.into());
+    }
+    Ok(())
+}
+
+/// The owner's Yes on a Hands card. The origin is checked again here, under the lock that spends the card.
+pub(crate) fn claim_hands_yes(
+    sessions: &mut Sessions,
+    id: &str,
+    origin: AnswerOrigin,
+    now: u64,
+) -> Result<Reply, String> {
+    if origin != AnswerOrigin::LocalWindow {
+        return Err(WINDOW_ONLY.into());
+    }
+    sessions.changed();
+    match settle_hands_card(sessions, id, &Answer::AllowOnce, now)? {
+        Some(reply) => Ok(reply),
+        // Closed or answered since the request was read: the queue says so in its own words.
+        None => Err(sessions
+            .queue
+            .decision(id)
+            .err()
+            .unwrap_or_else(|| WINDOW_ONLY.into())),
+    }
+}
+
+/// An answer that reached the registry without an origin: a Hands card takes a No this way, never a Yes
+/// (`claim_hands_yes`). Returns `Ok(None)` for non-Hands cards.
 pub(crate) fn answer_hands_card(
+    sessions: &mut Sessions,
+    id: &str,
+    answer: &Answer,
+    now: u64,
+) -> Result<Option<Reply>, String> {
+    if *answer == Answer::AllowOnce
+        && sessions
+            .queue
+            .owner_decision(id)
+            .and_then(|i| i.owner)
+            .is_some_and(|a| {
+                crate::hands::step::is_hands_card(&a) && !matches!(a, OwnerAsk::Handoff { .. })
+            })
+    {
+        return Err(WINDOW_ONLY.into());
+    }
+    settle_hands_card(sessions, id, answer, now)
+}
+
+/// Applies the owner's answer to a Hands `Lease`, `Step`, or `Pay` `Handoff` card, waking the waiting seat with the
+/// outcome. Returns `Ok(None)` for non-Hands cards.
+fn settle_hands_card(
     sessions: &mut Sessions,
     id: &str,
     answer: &Answer,

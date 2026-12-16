@@ -94,6 +94,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         notifyCore: Bool
     ) {
         AXEngine.shared.markKilled()
+        // `notifyCore` is the owner's own stop here (hotkey, menu bar). A stop the core sent is on its disk already,
+        // and a plain SIGTERM (logout, an update) is no Stop.
+        if notifyCore {
+            StopMarker.write(homePath: homePath, reason: reason)
+        }
         let group = DispatchGroup()
 
         if notifyCore {
@@ -590,13 +595,14 @@ if CommandLine.arguments.contains("--self-test") {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let fixturesDir: String?
-    if let idx = CommandLine.arguments.firstIndex(of: "--fixtures"), idx + 1 < CommandLine.arguments.count {
+    if let idx = CommandLine.arguments.firstIndex(where: { $0 == "--fixtures" || $0 == "--fixtures-dir" }), idx + 1 < CommandLine.arguments.count {
         fixturesDir = CommandLine.arguments[idx + 1]
     } else {
         fixturesDir = nil
     }
     do {
         try MainActor.assumeIsolated {
+            try StopMarker.runSelfTest()
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

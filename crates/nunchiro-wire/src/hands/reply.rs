@@ -1,5 +1,5 @@
 //! Hands domain reply enum and forward-compatible flat-wire codecs (ADR 0004).
-use super::codec::{read_unique_map, take_opt_string, take_typed};
+use super::codec::{read_unique_map, take_opt_string, take_opt_typed, take_typed};
 use super::live_codec;
 use crate::envelope::UnknownVariant;
 use serde::de::{self, MapAccess, Visitor};
@@ -88,6 +88,8 @@ pub enum HandsReply {
     PaneState {
         available: bool,
         kill_switch_ready: bool,
+        /// The owner stopped Hands and has not resumed it (the durable Stop latch).
+        stopped: bool,
         hotkey: String,
         leases: Vec<Value>,
         ax_outline: Option<Value>,
@@ -264,17 +266,19 @@ fn serialize_pane_reply<S: Serializer>(
         HandsReply::PaneState {
             available,
             kill_switch_ready,
+            stopped,
             hotkey,
             leases,
             ax_outline,
             latest_witness,
             log,
         } => {
-            let len = 6 + usize::from(ax_outline.is_some()) + usize::from(latest_witness.is_some());
+            let len = 7 + usize::from(ax_outline.is_some()) + usize::from(latest_witness.is_some());
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("type", "hands_pane_state")?;
             map.serialize_entry("available", available)?;
             map.serialize_entry("kill_switch_ready", kill_switch_ready)?;
+            map.serialize_entry("stopped", stopped)?;
             map.serialize_entry("hotkey", hotkey)?;
             map.serialize_entry("leases", leases)?;
             if let Some(ax) = ax_outline {
@@ -387,6 +391,7 @@ fn decode_pane_or_unknown_reply<E: de::Error>(
         "hands_pane_state" => Ok(HandsReply::PaneState {
             available: take_typed(&mut fields, "available")?,
             kill_switch_ready: take_typed(&mut fields, "kill_switch_ready")?,
+            stopped: take_opt_typed(&mut fields, "stopped")?.unwrap_or(false),
             hotkey: take_typed(&mut fields, "hotkey")?,
             leases: take_typed(&mut fields, "leases")?,
             ax_outline: match fields.remove("ax_outline") {

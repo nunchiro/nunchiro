@@ -134,6 +134,8 @@ pub(super) enum HandsReqMirror {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    #[serde(rename = "hands_resume")]
+    Resume,
     #[serde(rename = "hands_witness_shot")]
     WitnessShot { sha: String },
     #[serde(rename = "hands_witness_pick")]
@@ -234,6 +236,8 @@ pub(super) enum HandsReplyMirror {
     PaneState {
         available: bool,
         kill_switch_ready: bool,
+        #[serde(default)]
+        stopped: bool,
         hotkey: String,
         leases: Vec<Value>,
         #[serde(skip_serializing_if = "Option::is_none")]

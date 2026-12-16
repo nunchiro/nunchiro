@@ -64,6 +64,7 @@ fn run_owner_window_hands(
     match req {
         req @ (HandsReq::PaneState
         | HandsReq::KillSwitch { .. }
+        | HandsReq::Resume
         | HandsReq::WitnessShot { .. }
         | HandsReq::WitnessPick { .. }
         | HandsReq::LiveStreamStart { .. }
@@ -78,7 +79,7 @@ fn run_owner_window_hands(
                 )
             }),
         _ => Err(nunchiro_wire::HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands pane, kill switch, witness, and live stream control ops",
+            "owner window websocket only allows hands pane, kill switch, resume, witness, and live stream control ops",
         )),
     }
 }

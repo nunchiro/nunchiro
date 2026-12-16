@@ -4,6 +4,7 @@ use super::{Registry, inside_token, token_equal};
 use crate::caps::Reach;
 use crate::hands::{HandsCaller, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
 use crate::sessions::Sessions;
+use crate::sessions::hands::AnswerOrigin;
 use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq, WireEnvelope, WireResponse};
 use serde_json::Value;
 use std::io::Write;
@@ -164,7 +165,7 @@ fn resolve_caller(
 }
 
 struct RegistryOutbox<'a> {
-    sessions: &'a Registry,
+    sessions: &'a <Registry as std::ops::Deref>::Target,
     caller_key: String,
 }
 
@@ -381,12 +382,39 @@ pub(super) fn handle_connection(
     stream.write_all(&bytes).map_err(|e| e.to_string())
 }
 
-/// Runs an owner `Request::Answer` off the session registry lock: briefly checks whether the card
-/// is a Hands `Lease`/`Step` approval, drops the lock, launches/arms the helper kill-switch
-/// strictly off-lock, and delegates to `templates::dispatch::answer_owner_off_lock`.
+/// An owner answer from the owner socket or a verified relay.
 pub(crate) fn answer_owner_off_lock(
     registry: &<Registry as std::ops::Deref>::Target,
     stopping: &std::sync::atomic::AtomicBool,
+    request: crate::api::Request,
+) -> crate::api::Response {
+    answer_with_origin(registry, stopping, AnswerOrigin::Other, request)
+}
+
+/// An owner answer from a page connection: `local` is this Mac's own window, not a paired browser.
+pub(crate) fn answer_page(
+    registry: &<Registry as std::ops::Deref>::Target,
+    stopping: &std::sync::atomic::AtomicBool,
+    local: bool,
+    request: crate::api::Request,
+) -> crate::api::Response {
+    let origin = if local {
+        AnswerOrigin::LocalWindow
+    } else {
+        AnswerOrigin::Other
+    };
+    answer_with_origin(registry, stopping, origin, request)
+}
+
+/// Runs an owner `Request::Answer` off the session registry lock: briefly checks whether the card
+/// is a Hands `Lease`/`Step` approval, drops the lock, launches/arms the helper kill-switch
+/// strictly off-lock, and claims the Yes. Every other answer goes to `templates::dispatch::answer_owner_off_lock`.
+///
+/// `origin` says which door the answer came through: a Hands Yes is taken from this Mac's window only.
+fn answer_with_origin(
+    registry: &<Registry as std::ops::Deref>::Target,
+    stopping: &std::sync::atomic::AtomicBool,
+    origin: AnswerOrigin,
     request: crate::api::Request,
 ) -> crate::api::Response {
     if stopping.load(std::sync::atomic::Ordering::SeqCst) {
@@ -398,8 +426,32 @@ pub(crate) fn answer_owner_off_lock(
             .map_err(|_| "session registry unavailable".to_string())?;
         crate::sessions::hands::pending_hands_approval_for_request(&sessions, &request)
     };
-    if let Some((home, bundle_id, team_id)) = target {
-        crate::sessions::hands::arm_hands_approval_off_lock(&home, &bundle_id, &team_id)?;
+    if let Some(target) = target {
+        if origin != AnswerOrigin::LocalWindow {
+            return Err(crate::sessions::hands::WINDOW_ONLY.into());
+        }
+        crate::hands::absorb_helper_stop(
+            &target.home,
+            &RegistryOutbox {
+                sessions: registry,
+                caller_key: "owner".into(),
+            },
+        );
+        crate::sessions::hands::arm_hands_approval_off_lock(
+            &target.home,
+            &target.bundle_id,
+            &target.team_id,
+        )?;
+        let reply = crate::sessions::hands::claim_hands_yes(
+            &mut *registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())?,
+            &target.item,
+            origin,
+            crate::queue::now_ms(),
+        );
+        crate::team::wake_goals(registry);
+        return reply;
     }
     crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
 }
@@ -416,6 +468,7 @@ pub(crate) fn handle_owner_window_hands(
         req,
         HandsReq::PaneState
             | HandsReq::KillSwitch { .. }
+            | HandsReq::Resume
             | HandsReq::WitnessShot { .. }
             | HandsReq::WitnessPick { .. }
             | HandsReq::LiveStreamStart { .. }
@@ -423,7 +476,7 @@ pub(crate) fn handle_owner_window_hands(
             | HandsReq::LiveFrame { .. }
     ) {
         return Err(HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands pane, kill switch, witness, and live stream control ops",
+            "owner window websocket only allows hands pane, kill switch, resume, witness, and live stream control ops",
         ));
     }
     let under = crate::peer::self_under_holder().unwrap_or(true);

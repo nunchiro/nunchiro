@@ -314,15 +314,13 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
 
     // Owner Yes grants lease; LeaseList scopes agent to own session.
     assert!(matches!(
-        sessions
-            .lock()
-            .unwrap()
-            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
-                item: card_id,
-                answer: Answer::AllowOnce,
-                confirmed: true,
-            }))
-            .unwrap(),
+        claim_hands_yes(
+            &mut sessions.lock().unwrap(),
+            &card_id,
+            AnswerOrigin::LocalWindow,
+            crate::queue::now_ms()
+        )
+        .unwrap(),
         Reply::Ack
     ));
     assert!(!step::waiting(&sessions.lock().unwrap().queue, "sess-a"));
@@ -599,15 +597,13 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
     };
 
     // 3. Approve -> executes ONCE.
-    sessions
-        .lock()
-        .unwrap()
-        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
-            item: step_card_id,
-            answer: Answer::AllowOnce,
-            confirmed: true,
-        }))
-        .unwrap();
+    claim_hands_yes(
+        &mut sessions.lock().unwrap(),
+        &step_card_id,
+        AnswerOrigin::LocalWindow,
+        crate::queue::now_ms(),
+    )
+    .unwrap();
     let exec_res = hands::handle_request(
         &home.0,
         &agent,
@@ -644,15 +640,13 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
     };
 
     // 5. Approve new card, then UI drifts -> ref_stale fail-closed!
-    sessions
-        .lock()
-        .unwrap()
-        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
-            item: drift_card_id,
-            answer: Answer::AllowOnce,
-            confirmed: true,
-        }))
-        .unwrap();
+    claim_hands_yes(
+        &mut sessions.lock().unwrap(),
+        &drift_card_id,
+        AnswerOrigin::LocalWindow,
+        crate::queue::now_ms(),
+    )
+    .unwrap();
     match hands::handle_request(
         &home.0,
         &agent,
@@ -912,13 +906,13 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
 
     // Kill-switch not ready refuses approving the open Lease card fail-closed.
     lease::for_home(&home.0).set_kill_switch_ready(false);
-    let ks_err = core
-        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
-            item: card_id.clone(),
-            answer: Answer::AllowOnce,
-            confirmed: true,
-        }))
-        .unwrap_err();
+    let ks_err = claim_hands_yes(
+        &mut core,
+        &card_id,
+        AnswerOrigin::LocalWindow,
+        crate::queue::now_ms(),
+    )
+    .unwrap_err();
     assert_eq!(
         HandsRefusalCode::parse(&ks_err),
         Some(HandsRefusalCode::AppDenied)
@@ -927,13 +921,13 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
 
     // Revoking the app while the Lease card is open refuses granting the lease fail-closed.
     AllowlistStore::with_lock(&home.0, |s| s.revoke("com.apple.TextEdit", 2_000)).unwrap();
-    let rev_err = core
-        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
-            item: card_id,
-            answer: Answer::AllowOnce,
-            confirmed: true,
-        }))
-        .unwrap_err();
+    let rev_err = claim_hands_yes(
+        &mut core,
+        &card_id,
+        AnswerOrigin::LocalWindow,
+        crate::queue::now_ms(),
+    )
+    .unwrap_err();
     assert_eq!(
         HandsRefusalCode::parse(&rev_err),
         Some(HandsRefusalCode::AppNotAllowed)
@@ -1323,15 +1317,13 @@ fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
     }
 
     // 2. Approve, then window_state_hash changes -> ref_stale!
-    sessions
-        .lock()
-        .unwrap()
-        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
-            item: card_id,
-            answer: Answer::AllowOnce,
-            confirmed: true,
-        }))
-        .unwrap();
+    claim_hands_yes(
+        &mut sessions.lock().unwrap(),
+        &card_id,
+        AnswerOrigin::LocalWindow,
+        crate::queue::now_ms(),
+    )
+    .unwrap();
     let drift_res = hands::handle_request(
         &home.0,
         &agent,

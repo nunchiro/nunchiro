@@ -26,6 +26,7 @@ NotesSearch | owner=any agent=allow_check token=never home_lock=allow_check brow
 PaneState | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Ping | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 RemindersList | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
+Resume | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 ShortcutAllow | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 ShortcutAllowlist | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 ShortcutList | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false

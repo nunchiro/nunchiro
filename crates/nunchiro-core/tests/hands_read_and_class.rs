@@ -171,7 +171,7 @@ fn snapshot_without_lease_is_refused() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected snapshot job");
@@ -561,7 +561,7 @@ fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
         b.next_with_protocol(
             Some("0.3.0".into()),
             vec![],
-            Some(3),
+            Some(4),
             Duration::from_millis(5)
         )
         .is_none()
@@ -579,7 +579,7 @@ fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
         .next_with_protocol(
             Some("0.3.0".into()),
             vec![],
-            Some(3),
+            Some(4),
             Duration::from_secs(2),
         )
         .expect("v3 helper must dequeue min_protocol=3 job");
@@ -647,7 +647,7 @@ fn fix1_apps_verb_is_lease_scoped_for_sessions_and_skips_helper_when_unleased() 
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected apps job for leased session A");
@@ -884,7 +884,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected windows job");
@@ -901,7 +901,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");
@@ -919,7 +919,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected precheck job");
@@ -1383,7 +1383,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected precheck job");
@@ -1418,7 +1418,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected press execute job");
@@ -1438,7 +1438,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected scroll job");

@@ -300,6 +300,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^this card's No takes no words: press its No, then tell the bot in its chat$/, 'step.err.noText'],
   [/^step_stale: /, 'step.err.stale'],
   [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
+  // hands/latch.rs: a Yes, or anything else for the helper, while the owner's stop holds.
+  [/^(?:hands_app_denied: )?hands_stopped: /, 'step.err.handsStopped'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
   // sessions/hands.rs, server/hands.rs: a Yes of this Mac's window that could not run its action.
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],
@@ -356,7 +358,6 @@ export const CODE_MAP: Partial<Record<KnownRefusalCode, [Key, Key?]>> = {
   caps_escalation_denied: ['err.c.capsCeiling'],
   step_stale: ['step.err.stale'],
   hands_app_not_allowed: ['step.err.handsAppNotAllowed'],
-  hands_app_denied: ['step.err.handsAppDenied'],
   trust_window_only: ['machinesAccess.err.trustWindowOnly'],
   core_stopping: ['settings.err.core'],
   core_quitting: ['settings.err.core'],

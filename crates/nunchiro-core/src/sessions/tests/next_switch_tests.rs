@@ -83,7 +83,7 @@ fn start_pty(core: &mut Sessions, project: &Path, kind: AgentKind, model: Option
     id
 }
 
-fn start_fake_acp(
+pub(super) fn start_fake_acp(
     home: &Path,
     project: &Path,
     core: &mut Sessions,

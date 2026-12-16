@@ -11,6 +11,7 @@
 //! out, and a revoke of that lease still kills it.
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -66,6 +67,39 @@ pub enum OpEnd {
     Ran,
     MayHaveRun,
     NotStarted,
+}
+
+/// Accessibility errors that come back before the app is asked to do anything: the call or the app has no such action,
+/// or Accessibility is off. Every other error can also follow an action that went through.
+const AX_NOTHING_RAN: [i64; 5] = [
+    -25201, // illegal argument
+    -25205, // attribute unsupported
+    -25206, // action unsupported
+    -25208, // not implemented
+    -25211, // API disabled
+];
+
+impl OpEnd {
+    /// How an act the helper took ended. The helper hands off before its write unless the reply carries the error of
+    /// the write itself (`ax_error`) or says `may_have_run`. What cannot be told for sure may have run.
+    pub(super) fn of_reply(reply: &Result<Value, String>) -> Self {
+        reply.as_ref().map_or(Self::MayHaveRun, Self::of_data)
+    }
+
+    pub(super) fn of_data(data: &Value) -> Self {
+        if data.get("handoff").and_then(Value::as_bool) != Some(true) {
+            return Self::Ran;
+        }
+        let unsure = match data.get("ax_error") {
+            Some(code) => !code.as_i64().is_some_and(|c| AX_NOTHING_RAN.contains(&c)),
+            None => data.get("reason").and_then(Value::as_str) == Some("may_have_run"),
+        };
+        if unsure {
+            Self::MayHaveRun
+        } else {
+            Self::NotStarted
+        }
+    }
 }
 
 /// Why a held op cannot start.
@@ -400,6 +434,30 @@ impl LeaseManager {
         now_mono: Instant,
         now_ms: u64,
     ) -> Result<LeaseView, String> {
+        self.replace_at(session_id, bundle_id, team_id, now_mono, now_ms)
+            .map(|(view, _)| view)
+    }
+
+    /// `grant` that also says whether the session had a lease or a held op for the app before. Both end here: a new
+    /// lease never adds its ops to what an older one set aside.
+    pub fn replace(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        now_ms: u64,
+    ) -> Result<(LeaseView, bool), String> {
+        self.replace_at(session_id, bundle_id, team_id, Instant::now(), now_ms)
+    }
+
+    fn replace_at(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        now_mono: Instant,
+        now_ms: u64,
+    ) -> Result<(LeaseView, bool), String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         check_ready(&s)?;
         purge_stale(&mut s, now_mono, now_ms);
@@ -412,10 +470,13 @@ impl LeaseManager {
             "hlease-{}",
             crate::store::new_id().unwrap_or_else(|_| format!("g{generation}"))
         );
-        // Replace any previous lease for the same (session, bundle_id).
-        s.leases.retain(|l| {
-            !(l.session_id == session_id && l.bundle_id.eq_ignore_ascii_case(bundle_id))
-        });
+        let same = |session: &str, bundle: &str| {
+            session == session_id && bundle.eq_ignore_ascii_case(bundle_id)
+        };
+        let before = s.leases.len() + s.holds.len();
+        s.leases.retain(|l| !same(&l.session_id, &l.bundle_id));
+        s.holds.retain(|h| !same(&h.session_id, &h.bundle_id));
+        let replaced = s.leases.len() + s.holds.len() != before;
         let record = LeaseRecord {
             lease_id,
             session_id: session_id.to_string(),
@@ -428,7 +489,7 @@ impl LeaseManager {
         };
         let view = record.view();
         s.leases.push(record);
-        Ok(view)
+        Ok((view, replaced))
     }
 
     /// Verifies that `(session_id, bundle_id, team_id)` currently holds a live, non-expired,
@@ -595,11 +656,29 @@ impl LeaseManager {
         self.revoke_where(|id, _, _| lease_id.is_none_or(|want| want == id))
     }
 
-    /// Immediately revokes all active leases targeting `bundle_id` across all sessions.
-    pub fn revoke_bundle(&self, bundle_id: &str) -> u32 {
+    /// Immediately revokes all active leases targeting `bundle_id` and returns the sessions that lost something.
+    fn revoke_bundle(&self, bundle_id: &str) -> Vec<String> {
         let needle = bundle_id.trim();
         self.revoke_where(|_, _, bundle| bundle.eq_ignore_ascii_case(needle))
-            .len() as u32
+            .into_iter()
+            .map(|(session, _)| session)
+            .collect()
+    }
+
+    /// The sessions that have a live lease or a held op for `bundle_id`.
+    pub fn holders(&self, bundle_id: &str, now_ms: u64) -> Vec<String> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, Instant::now(), now_ms);
+        let leases = s.leases.iter().map(|l| (&l.session_id, &l.bundle_id));
+        let holds = s.holds.iter().map(|h| (&h.session_id, &h.bundle_id));
+        let mut sessions: Vec<String> = leases
+            .chain(holds)
+            .filter(|(_, bundle)| bundle.eq_ignore_ascii_case(bundle_id.trim()))
+            .map(|(session, _)| session.clone())
+            .collect();
+        sessions.sort_unstable();
+        sessions.dedup();
+        sessions
     }
 
     /// Immediately revokes all active leases held by `session_id` and returns their `bundle_id`s.
@@ -640,6 +719,23 @@ impl LeaseManager {
     }
 }
 
+/// The sessions that lost an app, each with the cards of its other Steps that ended with it.
+pub(super) type Lost = Vec<(String, Vec<String>)>;
+
+/// Takes an app away from every session: its leases, held ops and open Steps end, and each session that lost something
+/// starts a new epoch, so an act already queued or on its way stops before its write. Returns those sessions with the
+/// cards of their Steps in other apps, which the new epoch ended too.
+pub(super) fn cut_bundle(home: &Path, bundle_id: &str) -> Lost {
+    let lost = for_home(home).revoke_bundle(bundle_id);
+    super::step::revoke_bundle(home, bundle_id);
+    lost.into_iter()
+        .map(|sid| {
+            let others = super::steer::advance(home, &sid, super::steer::Steer::Moved);
+            (sid, others)
+        })
+        .collect()
+}
+
 /// Synchronizes kill-switch readiness with live helper attachment and lease expiry:
 /// - If a previously attached helper disconnected/went stale, disarms (`kill_switch_ready = false`,
 ///   bumps `arm_epoch`), revokes active leases + pending Step approvals, and aborts queued mutating jobs.
@@ -672,10 +768,12 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
         }
     }
     let (expired_to_empty, expired_bundles) = leases.take_expiry_events(now_ms);
-    if expired_to_empty {
-        if disarm_helper_if_idle {
-            disarm_if_idle(home);
-        } else {
+    if expired_to_empty && disarm_helper_if_idle {
+        disarm_if_idle(home);
+    }
+    // An open card outlives its lease and still shows its picture: then only the other apps' pictures go.
+    if expired_to_empty && !leases.op_held() {
+        if !disarm_helper_if_idle {
             super::witness::clear_all(home);
             if super::live::for_home(home).clear_all() {
                 broker.request_live_stream_stop(None);
@@ -706,7 +804,8 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
 /// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):
 /// - Syncs disconnect/expiry state WITHOUT queuing `kill_switch_disarm` (never sabotages arming).
 /// - Cancels any stale pending `kill_switch_disarm` in the broker before queueing `kill_switch_arm`.
-/// - Launches the staged helper if offline (`stage::ensure_helper_running`).
+/// - Launches the staged helper if offline or too old (`stage::ensure_helper_running`). A helper that is still too old
+///   arms nothing: it would not stop an act at the owner's word.
 /// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
 ///   if `arm_epoch` is unchanged when `kill_switch_arm` returns `armed == true`.
 pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
@@ -717,9 +816,7 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
     if leases.is_kill_switch_ready() {
         return Ok(());
     }
-    if !broker.status().available {
-        super::stage::ensure_helper_running(home);
-    }
+    super::stage::ensure_helper_running(home);
     if !broker.status().available {
         return Err(HandsRefusalCode::AppDenied.format(
             "kill_switch_unavailable: Nunchiro Hands kill-switch is not ready; leases are refused fail-closed",
@@ -730,7 +827,7 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
         .run_with_min_protocol(
             "kill_switch_arm",
             serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY }),
-            nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            super::verbs::HANDS_ACT_PROTOCOL,
             KILL_SWITCH_ARM_WAIT,
         )
         .map_err(|e| {

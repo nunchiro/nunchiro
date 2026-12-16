@@ -1,5 +1,6 @@
 //! Pre-check fact extraction, witness PNG ingestion, app filtering, and step-log recording
 //! for Layer 2 `HandVerb` execution.
+use crate::hands::lease::OpEnd;
 use crate::hands::log::{NewStepLog, StepLogStatus};
 use crate::hands::witness::ElementRing;
 use crate::hands::{HandsCaller, lease, live, log, step, witness};
@@ -417,12 +418,11 @@ pub(super) fn record_verb_outcome(
                     .get("reason")
                     .and_then(Value::as_str)
                     .unwrap_or("handoff");
-                (
-                    StepLogStatus::Handoff,
-                    format!("handoff: {reason}"),
-                    png_id,
-                    ring,
-                )
+                let status = match OpEnd::of_data(data) {
+                    OpEnd::MayHaveRun => StepLogStatus::MayHaveRun,
+                    OpEnd::Ran | OpEnd::NotStarted => StepLogStatus::Handoff,
+                };
+                (status, format!("handoff: {reason}"), png_id, ring)
             } else if data.get("step").and_then(Value::as_bool) == Some(true) {
                 (
                     StepLogStatus::Handoff,

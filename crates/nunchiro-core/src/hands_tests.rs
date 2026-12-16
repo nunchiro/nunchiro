@@ -349,7 +349,7 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected apps job");
@@ -371,7 +371,7 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected windows job");
@@ -389,7 +389,7 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");

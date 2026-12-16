@@ -1174,9 +1174,9 @@ final class AXEngine: @unchecked Sendable {
         return nil
     }
 
-    /// The refusal while the owner uses the target app. What they said Yes to runs: they just asked for it.
+    /// The refusal while the owner uses the target app, also for what they said Yes to.
     func checkOwnerActivityYield(targetPid: pid_t) -> [String: Any]? {
-        currentJob?.approved == true ? nil : ActGate.shared.ownerActive(in: targetPid)
+        ActGate.shared.ownerActive(in: targetPid, approved: currentJob?.approved == true)
     }
 
     func requireAccessibilityTrust() throws {

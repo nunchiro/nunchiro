@@ -133,7 +133,7 @@ fn verb_args(sid: &str, epoch: u64, verb: &HandVerb, precheck: bool) -> Value {
 }
 
 fn attach(b: &broker::Broker) {
-    b.next_with_protocol(None, vec![], Some(3), Duration::from_millis(1));
+    b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(1));
 }
 
 /// The message comes while the session's press waits for the helper: it ends as "nothing ran", another session's press
@@ -159,14 +159,14 @@ fn a_message_ends_the_sessions_waiting_press_and_no_other() {
             (false, Err(broker::NOT_STARTED.into()))
         );
         let cancel = b
-            .next_with_options(None, vec![], Some(3), true, wait)
+            .next_with_options(None, vec![], Some(4), true, wait)
             .unwrap();
         assert_eq!(cancel.op, "hands_cancel");
         assert_eq!(
             cancel.args,
             json!({ "caller_key": "a", "epoch": stamp(home, "a").epoch })
         );
-        let job = b.next_with_protocol(None, vec![], Some(3), wait).unwrap();
+        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
         assert_eq!(job.args["caller_key"], json!("b"));
         b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
         assert_eq!(other.join().unwrap(), (true, Ok(json!({ "ok": true }))));
@@ -196,7 +196,7 @@ fn kill_switch_cancels_queued_jobs_and_a_foreign_job_id_completes_nothing() {
 
         attach(&b);
         let running = s.spawn(|| b.run_verb(verb_args("a", 1, &press, false), 3, wait));
-        let job = b.next_with_protocol(None, vec![], Some(3), wait).unwrap();
+        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
         let count = job.id & u64::from(u32::MAX);
         assert_ne!(job.id, count, "the id carries this core's own random part");
         let foreign = count | (((job.id >> 32) ^ 1) << 32);
@@ -223,7 +223,7 @@ fn a_lost_reply_names_its_result_and_comes_later() {
             )
         });
         let job = b
-            .next_with_protocol(None, vec![], Some(3), Duration::from_secs(5))
+            .next_with_protocol(None, vec![], Some(4), Duration::from_secs(5))
             .unwrap();
         let (started, told) = gone.join().unwrap();
         let told = told.unwrap_err();
@@ -239,6 +239,55 @@ fn a_lost_reply_names_its_result_and_comes_later() {
         );
         assert!(b.done(job.id, Ok(json!({ "ok": true }))).is_err(), "once");
     });
+}
+
+/// The helper needs the last word for a session only, so a helper that is slow to ask finds a short list.
+#[test]
+fn waiting_control_ops_stay_few() {
+    let h = Home::new("control-cap");
+    let b = broker::for_home(&h.0);
+    let poll = || b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(1));
+    poll();
+    let mut last = 0;
+    for i in 0..200 {
+        b.pin_snapshot("a", &format!("snap-{i}"), &format!("card-{i}"));
+        advance(&h.0, "a", Steer::OwnerPrompt);
+        last = stamp(&h.0, "a").epoch;
+    }
+    let waiting: Vec<_> = std::iter::from_fn(poll).collect();
+    assert!(waiting.len() <= 64, "{} wait", waiting.len());
+    let cancels: Vec<_> = waiting.iter().filter(|j| j.op == "hands_cancel").collect();
+    assert_eq!(cancels.len(), 1);
+    assert_eq!(cancels[0].args["epoch"], json!(last));
+}
+
+/// A late answer says the same about an act as one in time does.
+#[test]
+fn a_late_write_error_may_have_run() {
+    let failed = |code: i64| json!({ "handoff": true, "reason": "needs_front", "ax_error": code });
+    for (reply, says) in [
+        (Ok(failed(-25204)), "it may have run"),
+        (Ok(failed(-25200)), "it may have run"),
+        (
+            Ok(json!({ "handoff": true, "reason": "may_have_run" })),
+            "it may have run",
+        ),
+        (Err("the helper broke".to_string()), "it may have run"),
+        (Ok(failed(-25206)), "it did not run"),
+        (
+            Ok(json!({ "handoff": true, "reason": "ref_stale" })),
+            "it did not run",
+        ),
+        (Ok(json!({ "ok": true })), "it ran once"),
+    ] {
+        let late = broker::LateReply {
+            caller_key: "a".into(),
+            result_id: "hr-1".into(),
+            result: reply,
+        };
+        let line = late.line();
+        assert!(line.contains(says), "{line}");
+    }
 }
 
 /// One list says which verbs act, for the dispatch and for a stop alike: a verb that is sent to act is one that a stop
@@ -279,7 +328,7 @@ fn a_verb_acts_for_the_dispatch_exactly_when_a_stop_ends_it() {
             assert!(b.wait_for_queued_job_for_test(1, wait));
             let ended = b.abort_queued_mutating_jobs() == 1;
             if !ended {
-                let job = b.next_with_protocol(None, vec![], Some(3), wait).unwrap();
+                let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
                 b.done(job.id, Ok(json!({}))).unwrap();
             }
             let _ = run.join().unwrap();

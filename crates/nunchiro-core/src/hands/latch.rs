@@ -2,11 +2,13 @@
 //!
 //! `<home>/hands-stop.json` holds what the owner stopped, so a Stop outlives the helper's exit and a core restart.
 //! While it covers a chat or an app, nothing starts the helper's hotkey for that chat ahead of the owner's own Yes on
-//! a card. A Yes grants its one lease and leaves the latch set; only "Resume Hands" in the window on this Mac clears
-//! it. A latch file that cannot be read counts as "everything is stopped".
+//! a card. A Yes grants its one lease and clears the single stops of that chat and that app. A stop of everything stays
+//! until "Resume Hands" in the window on this Mac, and blocks the Calendar, Notes, Reminders and Shortcuts bridges too.
+//! A latch file that cannot be read counts as "everything is stopped".
 //!
 //! The helper leaves `<home>/hands-stop.marker` right before it exits on the hotkey or its menu bar Stop, for the case
 //! where the core never hears it. `take_marker` turns that file into the latch.
+use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
@@ -35,6 +37,13 @@ impl LatchScope {
             Self::All => true,
             Self::Session(id) => id == session_id,
             Self::App(id) => id.eq_ignore_ascii_case(bundle_id.trim()),
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::App(a), Self::App(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+            _ => self == other,
         }
     }
 }
@@ -82,7 +91,7 @@ fn write(home: &Path, scopes: &[LatchScope]) -> Result<(), String> {
     crate::store::write_capped(&home.join(LATCH_FILE), &bytes, crate::store::READ_MAX)
 }
 
-fn marker_waits(home: &Path) -> bool {
+pub(crate) fn marker_waits(home: &Path) -> bool {
     // Any file there counts, a link or a folder too: a marker that cannot be judged is still a Stop. So is an error
     // other than "not there".
     !matches!(
@@ -105,6 +114,20 @@ pub fn scopes(home: &Path) -> Vec<LatchScope> {
 /// The owner stopped everything and has not resumed.
 pub fn all_stopped(home: &Path) -> bool {
     scopes(home).contains(&LatchScope::All)
+}
+
+/// Refuses what would start the helper while everything is stopped. Asked before any launch.
+pub(crate) fn refuse_all_stopped(home: &Path) -> Result<(), String> {
+    if all_stopped(home) {
+        return Err(stopped());
+    }
+    Ok(())
+}
+
+pub(crate) fn stopped() -> String {
+    HandsRefusalCode::AppDenied.format(
+        "hands_stopped: the owner stopped Nunchiro Hands, so nothing ran; only Resume Hands in the window on this Mac starts it again",
+    )
 }
 
 /// A Stop covers this chat or this app: nothing may start the helper for it before the owner's Yes on a card.
@@ -165,14 +188,39 @@ pub fn take_marker(home: &Path) -> bool {
 
 /// A closed chat's own stop has nothing left to cover.
 pub fn forget_session(home: &Path, session_id: &str) {
-    let _held = unsaved();
+    clear(home, &[LatchScope::Session(session_id.to_string())]);
+}
+
+/// The owner's Yes on a new lease: the single stops of that chat and that app are over.
+pub fn allow_again(home: &Path, session_id: &str, bundle_id: &str) {
+    clear(
+        home,
+        &[
+            LatchScope::Session(session_id.to_string()),
+            LatchScope::App(bundle_id.to_string()),
+        ],
+    );
+}
+
+/// The app is off the owner's list, so its own stop has nothing left to cover.
+pub fn forget_app(home: &Path, bundle_id: &str) {
+    clear(home, &[LatchScope::App(bundle_id.to_string())]);
+}
+
+/// Clears single stops, on disk and in memory. A stop of everything stays.
+fn clear(home: &Path, gone: &[LatchScope]) {
+    let mut held = unsaved();
+    let stays = |s: &LatchScope| !gone.iter().any(|g| g.same(s));
+    if let Some(scopes) = held.get_mut(&key(home)) {
+        scopes.retain(stays);
+    }
     let Some(now) = read(home) else { return };
-    let gone = LatchScope::Session(session_id.to_string());
-    if now.contains(&gone) {
-        let next: Vec<_> = now.into_iter().filter(|s| *s != gone).collect();
-        if let Err(e) = write(home, &next) {
-            eprintln!("hands stop: a closed chat's stop stays: {e}");
-        }
+    if now.iter().all(stays) {
+        return;
+    }
+    let next: Vec<_> = now.into_iter().filter(stays).collect();
+    if let Err(e) = write(home, &next) {
+        eprintln!("hands stop: a single stop stays: {e}");
     }
 }
 

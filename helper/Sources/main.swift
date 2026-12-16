@@ -647,6 +647,7 @@ if CommandLine.arguments.contains("--self-test") {
         try MainActor.assumeIsolated {
             try StopMarker.runSelfTest()
             try ActGate.runSelfTest()
+            try AXEngine.runWriteFailedSelfTest()
             try EscapeWatch.runSelfTest()
             try testJobIdRoundTrip()
             try LiveStream.runSelfTest()

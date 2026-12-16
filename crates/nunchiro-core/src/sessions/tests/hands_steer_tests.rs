@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const APP: &str = "com.apple.TextEdit";
+const OTHER_APP: &str = "com.apple.Preview";
 
 /// A helper that answers every job: a check finds the `Send` button, a snapshot gets the next id, an act works. It
 /// keeps what it was told to do.
@@ -21,30 +22,39 @@ struct FakeHelper {
     acts: Arc<Mutex<Vec<Value>>>,
     controls: Arc<Mutex<Vec<(String, Value)>>>,
     title: Arc<Mutex<String>>,
+    /// What an act comes back with.
+    outcome: Arc<Mutex<Value>>,
     end: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl FakeHelper {
     fn start(home: &Path) -> Self {
+        Self::speaking(home, 4)
+    }
+
+    /// A helper of protocol `version`.
+    fn speaking(home: &Path, version: u32) -> Self {
         let b = broker::for_home(home);
         let acts: Arc<Mutex<Vec<Value>>> = Arc::default();
         let controls: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let title = Arc::new(Mutex::new("Draft".to_string()));
+        let outcome = Arc::new(Mutex::new(json!({ "ok": true })));
         let end = Arc::new(AtomicBool::new(false));
         let thread = {
-            let (b, acts, controls, title, end) = (
+            let (b, acts, controls, title, outcome, end) = (
                 b.clone(),
                 Arc::clone(&acts),
                 Arc::clone(&controls),
                 title.clone(),
+                outcome.clone(),
                 end.clone(),
             );
             std::thread::spawn(move || {
                 let mut snapshots = 0;
                 while !end.load(Ordering::SeqCst) {
                     let wait = Duration::from_millis(20);
-                    let Some(job) = b.next_with_protocol(None, vec![], Some(3), wait) else {
+                    let Some(job) = b.next_with_protocol(None, vec![], Some(version), wait) else {
                         continue;
                     };
                     let verb = job.args["verb"]["verb"].as_str().unwrap_or_default();
@@ -62,7 +72,7 @@ impl FakeHelper {
                         json!({ "snapshot_id": format!("live-{snapshots}"), "elements": [] })
                     } else {
                         lock(&acts).push(job.args);
-                        json!({ "ok": true })
+                        lock(&outcome).clone()
                     };
                     b.done(job.id, Ok(reply)).unwrap();
                 }
@@ -73,6 +83,7 @@ impl FakeHelper {
             acts,
             controls,
             title,
+            outcome,
             end,
             thread: Some(thread),
         }
@@ -191,6 +202,59 @@ impl Fixture {
 
     fn refused_yes(&self, card: &str) -> String {
         say_yes(&self.sessions, card).unwrap_err()
+    }
+
+    /// A request from the Nunchiro window on this Mac.
+    fn owner(&self, req: HandsReq) -> Result<HandsReply, String> {
+        let window = hands::HandsCaller {
+            owner_window: true,
+            peer_sig_ok: false,
+            ..verified_helper_caller()
+        };
+        hands::handle_request(&self.home.0, &window, req, &self.bridge("owner"))
+    }
+
+    /// Esc in the app, as the helper says it.
+    fn esc(&self, sid: &str) {
+        let stop = HandsReq::OwnerStop {
+            caller_key: sid.into(),
+        };
+        let helper = verified_helper_caller();
+        hands::handle_request(&self.home.0, &helper, stop, &self.bridge("owner")).unwrap();
+    }
+
+    fn take_over(&self, sid: &str) {
+        self.owner(HandsReq::Takeover {
+            session_id: sid.into(),
+            bundle_id: APP.into(),
+        })
+        .unwrap();
+    }
+
+    /// The agent asks for a lease and gets its card.
+    fn ask_lease(&self, sid: &str, app: &str) -> String {
+        let req = HandsReq::LeaseRequest {
+            bundle_id: app.into(),
+            note: None,
+        };
+        match self.ask(sid, req) {
+            Ok(HandsReply::LeaseRequested { card_id, .. }) => card_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Why the session may not act in `app` with a fresh snapshot; `None` when it may.
+    fn held(&self, sid: &str, app: &str) -> Option<&'static str> {
+        snapped(&self.home.0, sid, "probe");
+        let held = steer::check_act(&self.home.0, sid, app, "probe").err();
+        held.map(|h| h.reason)
+    }
+
+    fn pane_says_stopped(&self) -> bool {
+        match self.owner(HandsReq::PaneState) {
+            Ok(HandsReply::PaneState { stopped, .. }) => stopped,
+            other => panic!("{other:?}"),
+        }
     }
 }
 
@@ -652,4 +716,460 @@ fn handoff_releases_the_old_seats_app() {
             .is_none()
     );
     end_handoff(registry, home);
+}
+
+/// A lease card asked for before the owner's stop opens nothing after it, and one asked for since then opens its own
+/// app only.
+#[test]
+fn an_older_lease_card_lifts_no_later_stop() {
+    type Stops = fn(&Fixture);
+    let stops: [(&str, Stops, &str); 2] = [
+        ("esc", |f| f.esc("one"), "owner_stopped"),
+        ("takeover", |f| f.take_over("one"), "owner_in_control"),
+    ];
+    for (how, stop, in_app) in stops {
+        let f = Fixture::new(&format!("old-lease-{how}"));
+        f.lease("one");
+        let old = f.ask_lease("one", OTHER_APP);
+        stop(&f);
+        assert!(!f.has_card(&old), "{how}: the card goes with the stop");
+        f.refused_yes(&old);
+        assert_eq!(f.held("one", APP), Some(in_app), "{how}");
+        assert_eq!(f.held("one", OTHER_APP), Some("owner_stopped"), "{how}");
+
+        let new = f.ask_lease("one", OTHER_APP);
+        say_yes(&f.sessions, &new).unwrap();
+        assert_eq!(f.held("one", OTHER_APP), None, "{how}: the owner opened it");
+        assert_eq!(f.held("one", APP), Some(in_app), "{how}: and nothing else");
+        // The next stop closes that one again too.
+        stop(&f);
+        assert_eq!(f.held("one", OTHER_APP), Some("owner_stopped"), "{how}");
+    }
+}
+
+/// A queue whose owner stops the session while its card is on the way.
+struct StopsWhileAsking(LiveQueueBridge, PathBuf);
+
+impl hands::OutboxBridge for StopsWhileAsking {
+    fn with_stage_tx<T>(
+        &self,
+        f: impl FnOnce(&mut dyn hands::OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.0.with_stage_tx(f)
+    }
+    fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String> {
+        self.0.spend_card(effect_id, op, args_hash)
+    }
+    fn ask_hands_card(&self, ask: queue::OwnerAsk) -> Result<String, String> {
+        steer::advance(&self.1, &self.0.caller_key, Steer::OwnerStop);
+        self.0.ask_hands_card(ask)
+    }
+    fn ask_hands_step(&self, ask: queue::OwnerAsk, step: step::NewStep) -> Result<String, String> {
+        self.0.ask_hands_step(ask, step)
+    }
+    fn close_steps(&self, cards: &[String]) {
+        self.0.close_steps(cards);
+    }
+}
+
+#[test]
+fn a_stop_while_a_lease_card_is_raised_closes_it() {
+    let f = Fixture::new("stop-while-asking");
+    let req = HandsReq::LeaseRequest {
+        bundle_id: APP.into(),
+        note: None,
+    };
+    let bridge = StopsWhileAsking(f.bridge("one"), f.home.0.clone());
+    let told = hands::handle_request(&f.home.0, &agent_caller("one", true), req, &bridge);
+    assert!(
+        told.as_ref().is_err_and(|e| e.contains("step_superseded")),
+        "{told:?}"
+    );
+    assert!(lock(&f.sessions).queue.owner_items().is_empty());
+}
+
+/// Every way the owner takes an app from a session also ends its act that already waits for the helper.
+#[test]
+fn losing_an_app_cancels_the_acts_on_their_way() {
+    type Takes = fn(&Fixture);
+    let takes: [(&str, Takes); 4] = [
+        ("app revoke", |f| {
+            let bundle_id = APP.into();
+            f.owner(HandsReq::AppRevoke { bundle_id }).unwrap();
+        }),
+        ("allowlist revoke", |f| {
+            hands::allowlist::AllowlistStore::with_lock(&f.home.0, |s| s.revoke(APP, 2_000))
+                .unwrap();
+        }),
+        ("takeover in another chat", |f| f.take_over("two")),
+        ("takeover in this chat", |f| f.take_over("one")),
+    ];
+    for (how, take) in takes {
+        let f = Fixture::new(&format!("cancel-{}", how.len()));
+        let b = broker::for_home(&f.home.0);
+        let poll = |ms| b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(ms));
+        poll(1);
+        f.lease("one");
+        let epoch = steer::stamp(&f.home.0, "one").epoch;
+        let told = std::thread::scope(|s| {
+            let act = s.spawn(|| {
+                f.ask(
+                    "one",
+                    HandsReq::Verb {
+                        target: Some(APP.into()),
+                        snapshot_id: Some("snap-1".into()),
+                        verb: HandVerb::Scroll { down: true },
+                    },
+                )
+            });
+            assert!(b.wait_for_queued_job_for_test(1, Duration::from_secs(5)));
+            take(&f);
+            let mut ops = Vec::new();
+            while let Some(job) = poll(50) {
+                if job.id != 0 {
+                    b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
+                }
+                ops.push((job.op, job.args));
+            }
+            assert!(
+                ops.iter().all(|(op, _)| op != "hands_verb"),
+                "{how}: the act still left: {ops:?}"
+            );
+            let cancelled = ops.iter().any(|(op, args)| {
+                op == "hands_cancel"
+                    && args["caller_key"] == json!("one")
+                    && args["epoch"].as_u64() > Some(epoch)
+            });
+            assert!(cancelled, "{how}: {ops:?}");
+            act.join().unwrap()
+        });
+        assert!(told.is_err(), "{how}: {told:?}");
+    }
+}
+
+/// An older helper does not know how to stop before a write, so nothing is checked, done or armed through it.
+#[test]
+fn a_protocol_3_helper_acts_for_nobody() {
+    for (version, acts) in [(3, 0), (4, 2)] {
+        let f = Fixture::new(&format!("protocol-{version}"));
+        let helper = FakeHelper::speaking(&f.home.0, version);
+        f.lease("one");
+        let card = raise_send(&f.sessions, "one", APP).unwrap();
+        let scroll = f.ask(
+            "one",
+            HandsReq::Verb {
+                target: Some(APP.into()),
+                snapshot_id: Some("snap-1".into()),
+                verb: HandVerb::Scroll { down: true },
+            },
+        );
+        let check = press_send(&f.bridge("one"), &f.home.0);
+        let works = version == 4;
+        for (what, reply) in [("act", scroll.map(drop)), ("check", check.map(drop))] {
+            assert_eq!(reply.is_ok(), works, "{version} {what}: {reply:?}");
+            if let Err(e) = reply {
+                assert!(e.starts_with("hands_unsupported_op"), "{what}: {e}");
+            }
+        }
+        // The Yes of a card this session really asked for, so its state is the one the check finds.
+        let card = if works { f.card("one") } else { card };
+        let told = yes_and_run(&f.bridge("one"), &card);
+        assert_eq!(told.contains("ran it once"), works, "{version}: {told}");
+        assert_eq!(helper.acts(), acts, "{version}");
+
+        lease::for_home(&f.home.0).disarm_kill_switch();
+        let armed = lease::ensure_kill_switch_armed(&f.home.0);
+        assert_eq!(armed.is_ok(), works, "{version}: {armed:?}");
+    }
+}
+
+/// An error of the write itself says nothing about the app, unless its code proves that the app was never asked.
+#[test]
+fn an_unclear_write_error_costs_the_op_and_may_have_run() {
+    let failed = |code: i64| json!({ "handoff": true, "reason": "needs_front", "ax_error": code });
+    let unclear = json!({ "handoff": true, "reason": "may_have_run" });
+    for (outcome, ran) in [
+        (failed(-25204), true),  // cannot complete
+        (failed(-25200), true),  // failure
+        (failed(-25202), true),  // the element is gone, maybe because it was pressed
+        (failed(-99999), true),  // a code of a later macOS
+        (failed(-25206), false), // action unsupported
+        (unclear, true),
+        (json!({ "handoff": true, "reason": "owner_active" }), false),
+    ] {
+        let f = Fixture::new("write-error");
+        let helper = FakeHelper::start(&f.home.0);
+        *lock(&helper.outcome) = outcome.clone();
+        f.lease("one");
+        f.verb("one", Some("snap-1"), HandVerb::Scroll { down: true });
+        let left = lease::LEASE_OPS - u32::from(ran);
+        assert_eq!(f.ops("one"), left, "{outcome}");
+
+        let card = f.card("one");
+        let told = yes_and_run(&f.bridge("one"), &card);
+        assert_eq!(told.contains("may have run"), ran, "{outcome}: {told}");
+        assert_eq!(told.contains("did not run"), !ran, "{outcome}: {told}");
+    }
+}
+
+/// After Stop nothing starts the helper again: each refusal names the stop, and none says that the helper is offline,
+/// which is what a request hears that got as far as the launch.
+#[test]
+fn nothing_reaches_for_the_helper_after_stop_all() {
+    let f = Fixture::new("stop-all");
+    f.lease("one");
+    let card = raise_send(&f.sessions, "one", APP).unwrap();
+    let Ok(super::super::hands::Claimed::Run(run)) = say_yes(&f.sessions, &card) else {
+        panic!("a Step's Yes runs it");
+    };
+    f.owner(HandsReq::KillSwitch { reason: None }).unwrap();
+    let told = hands::verbs::run_approved(
+        &run.home,
+        run.open,
+        &run.summary,
+        &run.app,
+        &f.bridge("one"),
+    );
+    assert!(told.contains("step_superseded"), "{told}");
+
+    let event = json!({
+        "summary": "Dentist", "startTime": "2026-11-20T10:00:00", "endTime": "2026-11-20T11:00:00"
+    });
+    let staged = hands::stage_effect_only(&f.home.0, "calendar_create", &event, 10_000).unwrap();
+    let execute = hands::execute_staged_effect(
+        &f.home.0,
+        &staged.effect_id,
+        "calendar_create",
+        &event,
+        &staged.binding_hash,
+        1,
+        10_001,
+        Duration::from_millis(50),
+    );
+    let windows = HandVerb::Windows { app: APP.into() };
+    let verb = |verb| HandsReq::Verb {
+        target: None,
+        snapshot_id: None,
+        verb,
+    };
+    let refused = [
+        ("staged effect", execute.map(drop)),
+        (
+            "bridge execute",
+            f.owner(HandsReq::BridgeExecute {
+                effect_id: staged.effect_id.clone(),
+                op: "calendar_create".into(),
+                args: event.clone(),
+            })
+            .map(drop),
+        ),
+        (
+            "calendar list",
+            f.owner(HandsReq::CalendarList {
+                from: Some("2026-11-20T00:00:00Z".into()),
+                to: Some("2026-11-21T00:00:00Z".into()),
+                calendar: None,
+            })
+            .map(drop),
+        ),
+        ("apps", f.owner(verb(HandVerb::Apps)).map(drop)),
+        ("windows", f.owner(verb(windows)).map(drop)),
+    ];
+    for (what, reply) in refused {
+        let e = reply.expect_err(what);
+        assert!(e.contains("hands_stopped"), "{what}: {e}");
+    }
+}
+
+/// The stop of one chat and one app is as visible as a stop of everything, and a Yes on a new lease ends it.
+#[test]
+fn a_single_revoke_shows_in_the_pane_and_resume_or_a_yes_clears_it() {
+    use hands::latch;
+    let f = Fixture::new("single-revoke");
+    let revoke = || {
+        let lease_id = Some(f.lease("one"));
+        f.owner(HandsReq::LeaseRevoke { lease_id }).unwrap();
+        lease::for_home(&f.home.0).set_kill_switch_ready(true);
+    };
+    let covered = || latch::covers(&f.home.0, "one", APP);
+    assert!(!f.pane_says_stopped());
+    revoke();
+    assert!(covered() && f.pane_says_stopped());
+    f.owner(HandsReq::Resume).unwrap();
+    assert!(!covered() && !f.pane_says_stopped());
+
+    let yes = || say_yes(&f.sessions, &f.ask_lease("one", APP)).map(drop);
+    revoke();
+    yes().unwrap();
+    assert!(!covered(), "the owner's Yes ends the single stops");
+    assert!(!f.pane_says_stopped());
+
+    latch::set(&f.home.0, &[latch::LatchScope::All]);
+    yes().unwrap();
+    assert!(latch::all_stopped(&f.home.0), "a stop of everything stays");
+
+    // An app that is off the list has nothing left to stop.
+    f.owner(HandsReq::Resume).unwrap();
+    latch::set(&f.home.0, &[latch::LatchScope::App(APP.into())]);
+    let bundle_id = APP.to_uppercase();
+    f.owner(HandsReq::AppRevoke { bundle_id }).unwrap();
+    assert!(!f.pane_says_stopped());
+}
+
+/// A new lease is not added to an older one: the op its open card held and the card itself go at once.
+#[test]
+fn a_new_lease_ends_the_card_of_the_lease_it_replaces() {
+    let f = Fixture::new("replaced-lease");
+    let helper = FakeHelper::start(&f.home.0);
+    f.lease("one");
+    let card = f.card("one");
+    let before = steer::stamp(&f.home.0, "one");
+    say_yes(&f.sessions, &f.ask_lease("one", APP)).unwrap();
+    assert!(!f.has_card(&card), "the old lease's card is closed");
+    assert!(!steer::current(&f.home.0, "one", &before));
+    assert_eq!(f.ops("one"), lease::LEASE_OPS);
+
+    let second = lease::for_home(&f.home.0).list(Some("one"), queue::now_ms());
+    let lease_id = Some(second[0].lease_id.clone());
+    f.owner(HandsReq::LeaseRevoke { lease_id }).unwrap();
+    lease::for_home(&f.home.0).set_kill_switch_ready(true);
+    f.refused_yes(&card);
+    assert_eq!(helper.acts(), 0);
+}
+
+/// The helper went away with the Steps its cards showed: the cards close, and their sessions hear it.
+#[test]
+fn a_card_whose_step_is_gone_closes_at_the_next_tick() {
+    let f = Fixture::new("dead-card");
+    f.lease("one");
+    let dead = raise_send(&f.sessions, "one", APP).unwrap();
+    step::revoke_all(&f.home.0);
+    lease::for_home(&f.home.0).revoke(None);
+    f.lease("two");
+    let live = raise_send(&f.sessions, "two", APP).unwrap();
+    super::super::hands::expire_cards(&mut lock(&f.sessions), queue::now_ms());
+    assert!(!f.has_card(&dead) && f.has_card(&live));
+}
+
+/// What moves a session on, at every door a message comes through. Only the owner's own words lift their stop.
+#[test]
+fn every_message_to_a_session_starts_a_new_epoch_and_only_the_owner_lifts_a_stop() {
+    /// Stops the session, lets `deliver` bring the message, and looks at what it did.
+    fn after_stop(what: &str, home: &Path, id: &str, lifts: bool, deliver: impl FnOnce()) {
+        steer::advance(home, id, Steer::OwnerStop);
+        let before = steer::stamp(home, id);
+        deliver();
+        assert!(!steer::current(home, id, &before), "{what}: the same epoch");
+        snapped(home, id, "probe");
+        let held = steer::check_act(home, id, APP, "probe").is_err();
+        assert_eq!(held, !lifts, "{what}: stopped is {held}");
+    }
+    fake_agents();
+
+    // An ACP agent takes any words as one whole prompt, with or without an Enter.
+    let home = scratch("steer-acp");
+    let mut core = Sessions::open(&home).unwrap();
+    let project = fs::canonicalize(&home).unwrap();
+    let (id, _) = next_switch_tests::start_fake_acp(&home, &project, &mut core, &[]);
+    let send_text = |composer| {
+        Request::Chat(ChatReq::SendText {
+            id: id.clone(),
+            text: "say:go on".into(),
+            seen: vec![],
+            composer,
+            unheard: false,
+        })
+    };
+    let typed = Request::Session(SessionReq::AgentSend {
+        id: id.clone(),
+        text: "say:go on".into(),
+    });
+    for (what, request) in [
+        ("acp send-text", send_text(false)),
+        ("acp composer", send_text(true)),
+        ("acp agent-send", typed),
+    ] {
+        after_stop(what, &home, &id, true, || {
+            drop(core.handle(request).unwrap())
+        });
+    }
+    let _ = core.handle(Request::Stop);
+
+    // The choice of an async question is the next prompt.
+    let first = codex_working("Ask Codex to do anything");
+    let mut f = flood_script(
+        "steer-question",
+        first.as_bytes(),
+        "cat > got <&0 &\ncat burst\n",
+    );
+    wait_end(&f, first.len());
+    let (home, id) = (f.home.to_path_buf(), f.id.clone());
+    after_stop("question", &home, &id, true, || {
+        answer_async_beta(&mut f, None);
+    });
+
+    // A hand-off back to a session that still runs.
+    let (registry, home, from) = handoff_core("steer-handoff");
+    let reply = handoff_send(&registry, None, &from, AgentKind::Codex, None, "take it");
+    let Ok(Reply::Switched { session, .. }) = reply else {
+        panic!("{reply:?}");
+    };
+    after_stop("handoff", &home, &from, true, || {
+        let back = handoff_send(
+            &registry,
+            None,
+            &session.id,
+            AgentKind::Claude,
+            None,
+            "back",
+        );
+        let Ok(Reply::Switched { session, .. }) = back else {
+            panic!("{back:?}");
+        };
+        assert_eq!(session.id, from);
+    });
+    end_handoff(registry, home);
+
+    // Another agent's words, keys and steer.
+    let f = Fixture::new("steer-agents");
+    let id = live(&f);
+    let peer = crate::grants::Caller {
+        id: "peer".into(),
+        project: f.home.0.canonicalize().unwrap(),
+    };
+    let text = || "do this first".to_string();
+    let by_peer = [
+        Request::Session(SessionReq::AgentSend {
+            id: id.clone(),
+            text: text(),
+        }),
+        Request::Session(SessionReq::AgentPrompt {
+            id: id.clone(),
+            text: text(),
+        }),
+        Request::Chat(ChatReq::SteerNow {
+            id: id.clone(),
+            text: text(),
+            seen: vec![],
+        }),
+        Request::Chat(ChatReq::SendText {
+            id: id.clone(),
+            text: text(),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        }),
+        Request::Session(SessionReq::AgentKeys {
+            id: id.clone(),
+            keys: vec!["down".into()],
+        }),
+    ];
+    for request in by_peer {
+        let what = format!("{request:?}");
+        after_stop(&what, &f.home.0, &id, false, || {
+            let reply = lock(&f.sessions).handle_agent(&peer, request);
+            assert!(reply.is_ok(), "{reply:?}");
+        });
+    }
+    end(&f);
 }

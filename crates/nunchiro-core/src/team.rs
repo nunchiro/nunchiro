@@ -8,6 +8,7 @@
 //! Window only, like `libs::Op`: the owner's clicks make, change and remove teammates; the CLI and agents cannot
 //! express these ops. Everything is under Nunchiro's own data folder; nothing here writes an agent's config folder.
 use crate::api::{AgentKind, ChatReq, Reply};
+use crate::hands::steer::Steer;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -903,6 +904,17 @@ impl Opener<'_> {
             Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
         }
     }
+
+    /// What its task is for an open seat's Mac-app work.
+    fn steer(&self) -> Steer {
+        match self {
+            Opener::Schedule(..) => Steer::Schedule,
+            Opener::Lead(_) => Steer::Moved,
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..) => {
+                Steer::OwnerPrompt
+            }
+        }
+    }
 }
 
 /// What `open_seat` did: the seat, whether it started now, and (ticket 992) why its level is not the asked one.
@@ -1152,7 +1164,7 @@ pub(crate) fn open_seat(
             if let Opener::Schedule(schedule, _) = &opener {
                 sessions.scheduled_run(seat, schedule);
             }
-            sessions.prompt_as_user(seat, task_note(task))?;
+            sessions.prompt_and_steer(seat, task_note(task), opener.steer())?;
         }
         let why = match session.level {
             Some(at) if replace && session.level != level => Some(format!(
@@ -1636,7 +1648,7 @@ pub fn window(
             registry
                 .lock()
                 .map_err(|_| "session registry unavailable".to_string())?
-                .prompt_as_user(&opened.session.id, text)?;
+                .prompt_and_steer(&opened.session.id, text, Steer::OwnerPrompt)?;
             Ok(opened.reply())
         }
         Op::TeamOpen {

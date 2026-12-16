@@ -135,6 +135,7 @@ impl Sessions {
         };
         // The other agent has the work now: the old one keeps no app.
         super::hands_steer::release(&mut self.queue, from);
+        super::hands_steer::steered(self, target, crate::hands::steer::Steer::OwnerPrompt);
         let meta = self.entry(target)?.meta.clone();
         Ok(Reply::Switched {
             session: self.snapshot_session(&meta),

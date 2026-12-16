@@ -5,7 +5,8 @@
 //! session's present one. So a turn that the owner already steered away from cannot act with what it saw before.
 //!
 //! An owner Stop, Esc or Takeover also puts up the stop fence: the session does not act at all until the owner or a
-//! schedule speaks to it again, even with a fresh snapshot.
+//! schedule speaks to it again, even with a fresh snapshot. The owner's Yes on a lease asked for after the stop opens
+//! that one app again and no other, and a lease card from before the stop opens nothing.
 //!
 //! In memory only. A core restart forgets every snapshot and every open Step, so an old one is refused, never guessed.
 use std::collections::{HashMap, VecDeque};
@@ -15,6 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// Snapshots remembered for one session. The helper keeps fewer.
 const SNAPSHOTS_MAX: usize = 64;
+/// Lease cards remembered for one session. A forgotten one opens nothing after a stop, so the cap fails closed.
+const LEASE_CARDS_MAX: usize = 32;
 /// A Takeover the owner forgot ends by itself after this.
 pub const TAKEOVER_MS: u64 = 30 * 60 * 1000;
 
@@ -36,8 +39,8 @@ pub enum Steer {
     HandBack,
     OwnerStop,
     Takeover,
-    /// Something else ended what the session knew: a lease was revoked, another agent process runs, text was typed
-    /// and not sent.
+    /// Something else ended what the session knew: a lease was revoked or replaced, another agent process runs, text
+    /// was typed and not sent, another agent wrote to it.
     Moved,
 }
 
@@ -76,8 +79,21 @@ struct Seat {
     epoch: u64,
     incarnation: String,
     stopped: bool,
+    /// The epoch the last stop started.
+    stopped_at: u64,
+    /// Apps the owner opened again since that stop.
+    freed: Vec<String>,
     /// `(snapshot id, epoch it was asked in)`, oldest first.
     snapshots: VecDeque<(String, u64)>,
+    /// Open lease cards, `(card id, epoch it was asked in)`, oldest first.
+    lease_cards: VecDeque<(String, u64)>,
+}
+
+impl Seat {
+    /// Whether what was asked in `epoch` is from before the stop that holds now.
+    fn before_stop(&self, epoch: u64) -> bool {
+        self.stopped && epoch < self.stopped_at
+    }
 }
 
 struct Taken {
@@ -122,7 +138,10 @@ fn seat<'a>(b: &'a mut Book, session_id: &str) -> &'a mut Seat {
             epoch: next_epoch(),
             incarnation: String::new(),
             stopped: false,
+            stopped_at: 0,
+            freed: Vec::new(),
             snapshots: VecDeque::new(),
+            lease_cards: VecDeque::new(),
         })
 }
 
@@ -163,18 +182,27 @@ pub fn seen(home: &Path, session_id: &str, incarnation: &str) -> Vec<String> {
 
 /// Starts a new epoch. The epoch moves first, so nothing new starts under the old one; then the session's open Steps
 /// end, its queued acting jobs end as "nothing ran", and the helper is told to stop a running one before its write.
-/// The session's leases stay. Returns the ids of the cards whose Step ended, for the caller to close.
+/// The session's leases stay. A stop also ends the lease cards that still wait. Returns the ids of the cards that
+/// ended, for the caller to close.
 pub fn advance(home: &Path, session_id: &str, why: Steer) -> Vec<String> {
-    let epoch = with(home, |b| {
+    let (epoch, lease_cards) = with(home, |b| {
         let seat = seat(b, session_id);
         seat.epoch = next_epoch();
+        let mut ended = VecDeque::new();
         if let Some(stopped) = why.fence() {
             seat.stopped = stopped;
+            seat.freed.clear();
+            if stopped {
+                seat.stopped_at = seat.epoch;
+                ended = std::mem::take(&mut seat.lease_cards);
+            }
         }
-        seat.epoch
+        (seat.epoch, ended)
     });
     super::broker::for_home(home).abort_queued_for(session_id, epoch);
-    super::step::end_session(home, session_id)
+    let mut cards = super::step::end_session(home, session_id);
+    cards.extend(lease_cards.into_iter().map(|(card, _)| card));
+    cards
 }
 
 /// The owner stopped everything: a new epoch and the stop fence for every session.
@@ -185,11 +213,39 @@ pub fn stop_all(home: &Path) {
     }
 }
 
-/// The owner's Yes on a lease asked for after a stop is the owner speaking to the session again.
-pub fn lift_fence(home: &Path, session_id: &str) {
+/// Binds a lease card to the moment its session asked: `stamp` is from before the card. `false` when the owner
+/// stopped the session meanwhile, so the card has to close again.
+pub fn note_lease_card(home: &Path, session_id: &str, card_id: &str, stamp: &Stamp) -> bool {
     with(home, |b| {
-        if let Some(seat) = b.seats.get_mut(session_id) {
-            seat.stopped = false;
+        let seat = seat(b, session_id);
+        if seat.before_stop(stamp.epoch) {
+            return false;
+        }
+        seat.lease_cards.retain(|(id, _)| id != card_id);
+        if seat.lease_cards.len() >= LEASE_CARDS_MAX {
+            seat.lease_cards.pop_front();
+        }
+        seat.lease_cards
+            .push_back((card_id.to_string(), stamp.epoch));
+        true
+    })
+}
+
+/// Whether a Yes on this lease card still counts. After a stop only a card asked for since then does.
+pub fn lease_card_holds(home: &Path, session_id: &str, card_id: &str) -> bool {
+    with(home, |b| {
+        let seat = seat(b, session_id);
+        let asked = seat.lease_cards.iter().find(|(id, _)| id == card_id);
+        !seat.before_stop(asked.map_or(0, |(_, epoch)| *epoch))
+    })
+}
+
+/// The owner said Yes to a lease asked for after the stop: the session may act in that one app again.
+pub fn free_app(home: &Path, session_id: &str, bundle_id: &str) {
+    with(home, |b| {
+        let seat = seat(b, session_id);
+        if seat.stopped {
+            seat.freed.push(bundle_id.trim().to_string());
         }
     });
 }
@@ -217,7 +273,8 @@ pub fn check_act(
     check_read(home, bundle_id)?;
     with(home, |b| {
         let seat = seat(b, session_id);
-        if seat.stopped {
+        let freed = |app: &String| app.eq_ignore_ascii_case(bundle_id.trim());
+        if seat.stopped && !seat.freed.iter().any(freed) {
             return Err(STOPPED);
         }
         seat.snapshots

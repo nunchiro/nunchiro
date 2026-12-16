@@ -21,8 +21,10 @@ struct CoreClient {
     static let maxFrameBytes = 480 * 1024
     /// Minimum protocol version floor spoken for Kill-Switch and Layer 1 jobs.
     static let handsProtocolFloor: Int = 2
-    /// Hands wire protocol version spoken by this helper (v3 = batched reads, readable snapshot v2, two-pass scoped facts v3).
-    static let handsProtocolVersion: Int = 3
+    /// Hands wire protocol version spoken by this helper (v3 = batched reads, readable snapshot v2, two-pass scoped facts
+    /// v3; v4 = `hands_cancel`, the owner's Esc, the stop marker, and the last checks before a write). The core gives
+    /// acting jobs to v4 and later only.
+    static let handsProtocolVersion: Int = 4
 
     private static let solLocal: Int32 = 0
     private static let localPeerToken: Int32 = 0x006

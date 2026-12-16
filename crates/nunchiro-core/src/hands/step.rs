@@ -141,6 +141,24 @@ pub fn claim(home: &Path, card_id: &str, now_ms: u64) -> Result<OpenStep, NotNow
     })
 }
 
+/// Whether the card still has a Step that a Yes could run.
+pub(crate) fn is_open(home: &Path, card_id: &str) -> bool {
+    with_book(home, |b| b.contains_key(card_id))
+}
+
+/// The Hands Step cards of `queue` that have no open Step: a Yes on them runs nothing. A helper that went away and a
+/// core restart leave such cards. Asked under the registry lock, where a card and its Step come and go together.
+pub(crate) fn dead_cards(queue: &Queue) -> Vec<String> {
+    let home = queue.home();
+    queue
+        .owner_items()
+        .into_iter()
+        .filter(|i| matches!(i.owner, Some(OwnerAsk::Step { hands: Some(_), .. })))
+        .map(|i| i.id)
+        .filter(|card| !is_open(home, card))
+        .collect()
+}
+
 /// The card is gone without a run: its op goes back to the lease and its snapshot is no longer kept.
 pub fn close(home: &Path, card_id: &str) {
     if let Some(open) = with_book(home, |b| b.remove(card_id)) {

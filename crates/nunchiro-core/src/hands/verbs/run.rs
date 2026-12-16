@@ -5,7 +5,7 @@ use super::facts::{
 };
 use super::{mint_target_permit, verb_act};
 use crate::hands::lease::{OpEnd, OpHold};
-use crate::hands::{HandsCaller, OutboxBridge, broker, lease, stage, steer, step, witness};
+use crate::hands::{HandsCaller, OutboxBridge, broker, latch, lease, stage, steer, step, witness};
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
 };
@@ -14,10 +14,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Protocol version required unconditionally for all Layer 2 AX verbs (`Snapshot`, `Windows`,
-/// `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). Floor `HANDS_PROTOCOL_VERSION = 2`
-/// remains for KillSwitch and Layer 1 bridges only.
-pub const HANDS_FACTS_V3_PROTOCOL: u32 = 3;
+/// Protocol version required unconditionally for arming the kill-switch and for all Layer 2 AX verbs (`Snapshot`,
+/// `Windows`, `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). An older helper does not know
+/// `hands_cancel`, the owner's Esc and the epoch check before a write, so a stop would not stop its act. Floor
+/// `HANDS_PROTOCOL_VERSION = 2` remains for KillSwitch, pixel witnesses and Layer 1 bridges only.
+pub const HANDS_ACT_PROTOCOL: u32 = 4;
 
 /// The time one request has in the core, launches and checks included: the CLI gives up after 70 s, and an answer the
 /// core still has must reach it first.
@@ -56,7 +57,7 @@ struct HelperVerbOpts<'a> {
 
 struct RunOpts<'a> {
     expected_witness_hash: Option<&'a str>,
-    /// The owner said Yes to exactly this: their own click on the card is no reason to wait for them.
+    /// The owner said Yes to exactly this: that they left the app for the card a moment ago is no reason to wait.
     approved: bool,
 }
 
@@ -67,7 +68,7 @@ impl HelperVerbOpts<'_> {
             precheck: false,
             run: None,
             steering_epoch: 0,
-            min_protocol: HANDS_FACTS_V3_PROTOCOL,
+            min_protocol: HANDS_ACT_PROTOCOL,
             allow_picker: None,
             read_text: None,
             deadline,
@@ -114,9 +115,39 @@ fn run_helper_verb(
     if let Some(rt) = opts.read_text {
         payload["read_text"] = json!(rt);
     }
+    if let Err(e) = may_launch(home, caller, permit.bundle_id(), opts.steering_epoch) {
+        return (false, Err(e));
+    }
     drop(permit);
     stage::ensure_helper_running(home);
     broker::for_home(home).run_verb(payload, opts.min_protocol, opts.deadline.left())
+}
+
+/// Whether a verb may still start the helper: not after the session moved on from `epoch` (0: a read, which belongs to
+/// none), and not after the owner stopped everything. Under such a stop only the app of a lease the owner gave since
+/// then works.
+fn may_launch(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+    epoch: u64,
+) -> Result<(), String> {
+    let Some(sid) = caller.session_id.as_deref() else {
+        return latch::refuse_all_stopped(home);
+    };
+    if epoch != 0 && epoch != steer::stamp(home, sid).epoch {
+        return Err(step::superseded());
+    }
+    let has_app = || {
+        lease::for_home(home)
+            .holders(bundle_id, crate::queue::now_ms())
+            .iter()
+            .any(|holder| holder == sid)
+    };
+    if latch::marker_waits(home) || (latch::all_stopped(home) && !has_app()) {
+        return Err(latch::stopped());
+    }
+    Ok(())
 }
 
 /// A verb that does not run now, in the shape of the helper's own hand-offs.
@@ -127,29 +158,12 @@ fn held_reply(verb: &HandVerb, held: steer::Held) -> HandsReply {
     }
 }
 
-/// How an act ended, from the helper's reply. The helper hands off before its write, with one exception: an
-/// Accessibility call that timed out may still have reached the app.
+/// How an act ended: `started` is whether the helper ever took it.
 fn op_end(started: bool, reply: &Result<Value, String>) -> OpEnd {
-    const AX_CANNOT_COMPLETE: i64 = -25204;
-    match reply {
-        _ if !started => OpEnd::NotStarted,
-        Ok(data) if data.get("handoff").and_then(Value::as_bool) == Some(true) => {
-            let timed_out =
-                data.get("ax_error").and_then(Value::as_i64) == Some(AX_CANNOT_COMPLETE);
-            if timed_out || data.get("reason").and_then(Value::as_str) == Some("may_have_run") {
-                OpEnd::MayHaveRun
-            } else {
-                OpEnd::NotStarted
-            }
-        }
-        Ok(_) => OpEnd::Ran,
-        Err(e)
-            if nunchiro_wire::CoreRefusalCode::parse(e)
-                == Some(nunchiro_wire::CoreRefusalCode::MayHaveRun) =>
-        {
-            OpEnd::MayHaveRun
-        }
-        Err(_) => OpEnd::Ran,
+    if started {
+        OpEnd::of_reply(reply)
+    } else {
+        OpEnd::NotStarted
     }
 }
 
@@ -419,8 +433,8 @@ impl Act<'_> {
         Ok((permit, allow_browser))
     }
 
-    /// Read-only helper check BEFORE a verb runs (never execute first), requiring protocol v3 unconditionally so v2
-    /// helpers cannot bypass scoped facts or LRU. `approved`: the state the owner said Yes to.
+    /// Read-only helper check BEFORE a verb runs (never execute first), requiring `HANDS_ACT_PROTOCOL` so an older
+    /// helper cannot bypass scoped facts or a stop. `approved`: the state the owner said Yes to.
     fn check(&self, approved: Option<&str>) -> Result<Checked, String> {
         let (permit, allow_browser) = self.permit()?;
         let (_, inspect) = run_helper_verb(
@@ -539,6 +553,10 @@ impl Act<'_> {
         }
         lease::refresh_kill_switch_from_broker(self.home);
         let permit = self.permit()?;
+        // The owner can have taken the app over from any session since the check.
+        steer::check_read(self.home, &self.bundle).map_err(|held| {
+            HandsRefusalCode::Handoff.format(&format!("{}: {}", held.reason, held.detail))
+        })?;
         if !steer::current(self.home, self.session_id, &self.stamp) {
             return Err(step::superseded());
         }

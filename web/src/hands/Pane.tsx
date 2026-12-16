@@ -74,7 +74,7 @@ export interface HandsPaneStateReply {
   type: 'hands_pane_state';
   available: boolean;
   kill_switch_ready: boolean;
-  /** The owner stopped Hands and has not resumed it; absent from an older core. */
+  /** The owner stopped Hands, or one chat or app of it, and has not resumed it; absent from an older core. */
   stopped?: boolean;
   hotkey: string;
   leases: HandsLeaseView[];

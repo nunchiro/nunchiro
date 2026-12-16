@@ -2,6 +2,7 @@
 //!
 //! Mirrors `browser::Broker`: the verified helper long-polls `hands_next` and answers via
 //! `hands_done`. Bridge reads and approved writes wait off the session registry lock.
+use super::lease::OpEnd;
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +21,10 @@ const ATTACHED: Duration = Duration::from_secs(15);
 const KILL_SWITCH_EXIT_TTL: Duration = Duration::from_secs(15);
 const QUEUE_MAX: usize = 8;
 const EVICT_QUEUE_MAX: usize = 32;
+/// Waiting cancels, pins and unpins. Each is there once for its session or card, so only a storm reaches the cap.
+const CONTROL_QUEUE_MAX: usize = 64;
+/// How long an outdated helper gets to exit before a new one is launched.
+const OUTDATED_EXIT_WAIT: Duration = Duration::from_secs(2);
 const DONE_TTL: Duration = Duration::from_secs(30);
 const TAKEN_DEFAULT_TTL: Duration = Duration::from_secs(65);
 /// How long a late reply to a job whose caller gave up is still passed on to its session.
@@ -81,6 +86,33 @@ pub fn process_start_stamp(pid: i32) -> Option<(u64, u64)> {
     }
 }
 
+/// Ends the helper process, unless its pid is another process by now.
+fn terminate(proc: HelperProcIdentity) -> bool {
+    proc.pid > 1
+        && proc.pid != std::process::id() as i32
+        && process_start_stamp(proc.pid) == Some((proc.start_sec, proc.start_usec))
+        // SAFETY: the pid is positive, not this process, and was just checked to be the helper's.
+        && unsafe { libc::kill(proc.pid, libc::SIGTERM) } == 0
+}
+
+/// Adds a control op. A newer one for the same session (`hands_cancel`) or the same card (pins) takes the place of the
+/// one that still waits: the helper needs the last word only. At the cap the oldest pin goes before any cancel.
+fn push_control(queue: &mut VecDeque<(&'static str, Value)>, op: &'static str, args: Value) {
+    let key = |op: &str| match op {
+        "hands_cancel" => "caller_key",
+        _ => "card_id",
+    };
+    let cancel = op == "hands_cancel";
+    queue.retain(|(waiting, old)| {
+        (*waiting == "hands_cancel") != cancel || old[key(waiting)] != args[key(op)]
+    });
+    if queue.len() >= CONTROL_QUEUE_MAX {
+        let pin = queue.iter().position(|(op, _)| *op != "hands_cancel");
+        queue.remove(pin.unwrap_or(0));
+    }
+    queue.push_back((op, args));
+}
+
 /// The reply to an acting job whose caller had stopped waiting.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LateReply {
@@ -93,19 +125,22 @@ impl LateReply {
     /// The line its session hears.
     pub(super) fn line(&self) -> String {
         let id = &self.result_id;
-        let off = |data: &Value| data.get("handoff").and_then(Value::as_bool) == Some(true);
-        match &self.result {
-            Ok(data) if off(data) => format!(
-                "The late answer to your Hands action {id} is here: it did not run ({}). Take a fresh snapshot before you go on.",
-                data.get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("handed off")
+        let why = match &self.result {
+            Ok(data) => data
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("handed off"),
+            Err(e) => e,
+        };
+        match OpEnd::of_reply(&self.result) {
+            OpEnd::NotStarted => format!(
+                "The late answer to your Hands action {id} is here: it did not run ({why}). Take a fresh snapshot before you go on."
             ),
-            Ok(_) => format!(
+            OpEnd::Ran => format!(
                 "The late answer to your Hands action {id} is here: it ran once. Do not repeat it. Take a fresh snapshot to see the result."
             ),
-            Err(e) => format!(
-                "The late answer to your Hands action {id} is here: it failed ({e}). Take a fresh snapshot and look before you go on."
+            OpEnd::MayHaveRun => format!(
+                "The late answer to your Hands action {id} is here: it may have run ({why}). Do not repeat it. Take a fresh snapshot and look first."
             ),
         }
     }
@@ -175,7 +210,7 @@ struct State {
     kill_switch_disarm_pending: bool,
     witness_evict_bundles: VecDeque<String>,
     live_stream_stop_bundles: VecDeque<String>,
-    /// `hands_cancel`, `snapshot_pin` and `snapshot_unpin`, in the order they were asked.
+    /// `hands_cancel`, `snapshot_pin` and `snapshot_unpin`, in the order they were asked (`push_control`).
     control: VecDeque<(&'static str, Value)>,
     /// Per session: acting jobs asked under an older steering epoch than this never start.
     steer_floor: HashMap<String, u64>,
@@ -389,18 +424,18 @@ impl Broker {
         self.wake.notify_all();
     }
 
-    /// Queues one control op for an attached helper. A detached helper has no pins and no running job to tell.
-    fn request_control(&self, op: &'static str, args: Value) {
+    /// Tells an attached helper about a pin. A detached helper has none.
+    fn request_pin(&self, op: &'static str, args: Value) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
-            s.control.push_back((op, args));
+            push_control(&mut s.control, op, args);
             self.wake.notify_all();
         }
     }
 
     /// Keeps the snapshot behind an open card in the helper, whatever else is read meanwhile.
     pub fn pin_snapshot(&self, caller_key: &str, snapshot_id: &str, card_id: &str) {
-        self.request_control(
+        self.request_pin(
             "snapshot_pin",
             serde_json::json!({ "caller_key": caller_key, "snapshot_id": snapshot_id, "card_id": card_id }),
         );
@@ -408,7 +443,7 @@ impl Broker {
 
     /// The card is closed: its snapshot is an ordinary one again.
     pub fn unpin_snapshot(&self, card_id: &str) {
-        self.request_control("snapshot_unpin", serde_json::json!({ "card_id": card_id }));
+        self.request_pin("snapshot_unpin", serde_json::json!({ "card_id": card_id }));
     }
 
     /// The session was steered: its acting jobs asked under an epoch older than `epoch` never start. Queued ones end
@@ -417,16 +452,16 @@ impl Broker {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let floor = s.steer_floor.entry(caller_key.to_string()).or_default();
         *floor = epoch.max(*floor);
+        let cancel = serde_json::json!({ "caller_key": caller_key, "epoch": *floor });
         let aborted = end_queued(&mut s, NOT_STARTED, |job| {
             steered_by(&job.op, &job.args)
                 .is_some_and(|(key, asked)| key == caller_key && asked < epoch)
         });
+        // Under the same lock, so a newer cancel never gives way to this one.
+        if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            push_control(&mut s.control, "hands_cancel", cancel);
+        }
         self.wake.notify_all();
-        drop(s);
-        self.request_control(
-            "hands_cancel",
-            serde_json::json!({ "caller_key": caller_key, "epoch": epoch }),
-        );
         aborted
     }
 
@@ -481,20 +516,42 @@ impl Broker {
         drop(s);
         if !from_helper
             && let Some(proc) = target_proc
-            && proc.pid > 1
-            && proc.pid != std::process::id() as i32
-            && process_start_stamp(proc.pid) == Some((proc.start_sec, proc.start_usec))
+            && terminate(proc)
         {
-            let rc = unsafe { libc::kill(proc.pid, libc::SIGTERM) };
-            if rc == 0 {
-                let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if s.helper_proc.is_none() || s.helper_proc == Some(proc) {
-                    s.polled = None;
-                    s.helper_proc = None;
-                }
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if s.helper_proc.is_none() || s.helper_proc == Some(proc) {
+                s.polled = None;
+                s.helper_proc = None;
             }
         }
         (in_flight_aborted, queued_dropped)
+    }
+
+    /// Ends an attached helper older than `min_protocol` that has nothing to do, so the bundled one can take its place
+    /// (a helper of an earlier app version keeps running across an update). A helper with a job stays.
+    pub(super) fn end_outdated_helper(&self, min_protocol: u32) {
+        let proc = {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let attached = s.polled.is_some_and(|t| t.elapsed() < ATTACHED);
+            let idle = s.queue.is_empty() && s.taken.is_empty();
+            if !attached || !idle || s.helper_protocol_version >= min_protocol {
+                return;
+            }
+            s.helper_proc
+        };
+        let Some(proc) = proc.filter(|p| terminate(*p)) else {
+            return;
+        };
+        let gone = || process_start_stamp(proc.pid) != Some((proc.start_sec, proc.start_usec));
+        let deadline = Instant::now() + OUTDATED_EXIT_WAIT;
+        while !gone() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if gone() && s.helper_proc == Some(proc) {
+            s.polled = None;
+            s.helper_proc = None;
+        }
     }
 
     /// Helper long-poll recording the helper's wire `protocol_version` (`None` defaults to v1).

@@ -1342,7 +1342,8 @@ pub(crate) fn answer_card(
             _ => return Err("this card takes its own answers".into()),
         };
         sessions.queue.answer_owner(|i| i.id == id)?;
-        if let Err(e) = sessions.prompt_as_user(&item.session_id, body) {
+        let why = crate::hands::steer::Steer::OwnerPrompt;
+        if let Err(e) = sessions.prompt_and_steer(&item.session_id, body, why) {
             eprintln!("project notes: the coordinator was not told: {e}");
         }
         Ok(crate::api::Reply::Ack)
@@ -1375,8 +1376,9 @@ pub(crate) fn end_design(
     let seat = sessions
         .coordinator_key(place)
         .and_then(|k| sessions.seat_of(&k));
+    let why = crate::hands::steer::Steer::OwnerPrompt;
     if let Some(seat) = seat
-        && let Err(e) = sessions.prompt_as_user(&seat, body.into())
+        && let Err(e) = sessions.prompt_and_steer(&seat, body.into(), why)
     {
         eprintln!("design first: the coordinator was not told: {e}");
     }

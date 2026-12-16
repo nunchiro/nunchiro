@@ -11,7 +11,7 @@ final class ActGate: @unchecked Sendable {
         let callerKey: String
         /// The steering epoch the core asked this job in. 0 from a core that names none.
         let epoch: UInt64
-        /// The owner said Yes to exactly this, so their own click is no reason to wait for them.
+        /// The owner said Yes to exactly this. They left the app to say it, so only their work in it now holds it back.
         let approved: Bool
         /// Set on the one job that acts, never on a check: only this one shows the cursor.
         let badge: Bool
@@ -65,11 +65,13 @@ final class ActGate: @unchecked Sendable {
         }
     }
 
-    /// Runs `write` only when nothing speaks against it at this moment. `screen` is read here and not earlier: the
-    /// screen can lock between a check and its write.
+    /// Runs `write` only when nothing speaks against it at this moment. `screen` and `owner` (`ownerActive` for the
+    /// target) are read here and not earlier: the screen can lock, and the owner can turn to the app, between a check
+    /// and its write.
     func writeOnce(
         _ job: Job?,
         screen: () -> (onConsole: Bool, screenLocked: Bool) = AXEngine.currentScreenState,
+        owner: () -> [String: Any]?,
         write: () -> AXError
     ) -> WriteResult {
         guard let job else {
@@ -84,6 +86,9 @@ final class ActGate: @unchecked Sendable {
         }
         if let locked = Self.lockRefusal(screen()) {
             return .refused(locked)
+        }
+        if let yield = owner() {
+            return .refused(yield)
         }
         return .wrote(write())
     }
@@ -112,16 +117,27 @@ final class ActGate: @unchecked Sendable {
         return Int(((quietSeconds - max(since, 0)) * 1000).rounded(.up))
     }
 
+    private static func isFront(_ pid: pid_t) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
     private static func idleSeconds() -> Double {
         // The combined clock also counts Screen Sharing input. Our own AX writes do not move it.
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
     }
 
-    /// Answers at once and never waits: the caller decides when to come back.
-    func ownerActive(in pid: pid_t) -> [String: Any]? {
-        let left = lock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-        guard let ms = Self.retryAfterMs(appIsFront: front, idle: Self.idleSeconds(), sinceLeft: left) else {
+    /// Answers at once and never waits: the caller decides when to come back. For an `approved` job the time since the
+    /// owner left the app does not count: they left it for the card.
+    func ownerActive(
+        in pid: pid_t,
+        approved: Bool,
+        isFront: (pid_t) -> Bool = ActGate.isFront,
+        idle: () -> Double = ActGate.idleSeconds
+    ) -> [String: Any]? {
+        let left = approved
+            ? nil
+            : lock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
+        guard let ms = Self.retryAfterMs(appIsFront: isFront(pid), idle: idle(), sinceLeft: left) else {
             return nil
         }
         return [
@@ -162,7 +178,7 @@ final class ActGate: @unchecked Sendable {
         var writes = 0
         let free = { (onConsole: true, screenLocked: false) }
         func wrote(_ job: Job, _ screen: () -> (onConsole: Bool, screenLocked: Bool)) -> String {
-            switch gate.writeOnce(job, screen: screen, write: { writes += 1; return .success }) {
+            switch gate.writeOnce(job, screen: screen, owner: { nil }, write: { writes += 1; return .success }) {
             case .wrote: return "wrote"
             case .refused(let why): return why["reason"] as? String ?? ""
             }
@@ -211,9 +227,34 @@ final class ActGate: @unchecked Sendable {
         gate.ownerLeft(77, idle: 1)
         gate.ownerLeft(78, idle: 60)
         let began = ProcessInfo.processInfo.systemUptime
-        let told = gate.ownerActive(in: 77)
+        let told = gate.ownerActive(in: 77, approved: false)
         try check(ProcessInfo.processInfo.systemUptime - began < 0.5, "the answer must come at once")
         try check(told?["reason"] as? String == "owner_active" && (told?["retry_after_ms"] as? Int ?? 0) > 13_000, "it names the time to come back")
-        try check(gate.ownerActive(in: 78) == nil, "an app left long after the last input is free")
+        try check(gate.ownerActive(in: 78, approved: false) == nil, "an app left long after the last input is free")
+
+        // approved_run_yields_to_the_owner_in_the_app: the target is pid 77, which the owner also left a moment ago.
+        let front: (pid_t) -> (pid_t) -> Bool = { front in { $0 == front } }
+        let nunchiro: pid_t = 1
+        for (frontPid, approved, idle, yields) in [
+            (pid_t(77), true, 1.0, true),
+            (77, true, 20.0, false),
+            (nunchiro, true, 1.0, false),
+            (nunchiro, false, 1.0, true),
+        ] {
+            let held = gate.ownerActive(in: 77, approved: approved, isFront: front(frontPid), idle: { idle }) != nil
+            try check(held == yields, "front \(frontPid), approved \(approved), idle \(idle): yields must be \(yields)")
+        }
+
+        // owner_active_between_check_and_write_does_not_write
+        let yes = gate.open(verb: "press", args: ["caller_key": "d", "steering_epoch": NSNumber(value: 1), "approved": true])
+        var frontNow = nunchiro
+        let owner = { gate.ownerActive(in: 77, approved: yes.approved, isFront: { $0 == frontNow }, idle: { 1 }) }
+        try check(owner() == nil, "the check passes while the owner is at the card")
+        let before = writes
+        frontNow = 77
+        if case .wrote = gate.writeOnce(yes, screen: free, owner: owner, write: { writes += 1; return .success }) {
+            try check(false, "the owner came to the app before the write")
+        }
+        try check(writes == before, "a write the owner is in the way of must not run")
     }
 }

@@ -121,3 +121,22 @@ fn many_single_stops_become_everything() {
     set(&h.0, &many);
     assert_eq!(scopes(&h.0), vec![LatchScope::All]);
 }
+
+/// A stop that never reached the disk is forgotten with its chat too.
+#[test]
+fn a_closed_chats_stop_goes_from_memory_too() {
+    let h = Home::new("unsaved-session");
+    std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+    set(
+        &h.0,
+        &[
+            LatchScope::Session("s1".into()),
+            LatchScope::Session("s2".into()),
+        ],
+    );
+    std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(covers(&h.0, "s1", "any") && covers(&h.0, "s2", "any"));
+    forget_session(&h.0, "s1");
+    assert!(!covers(&h.0, "s1", "any"));
+    assert!(covers(&h.0, "s2", "any"), "another chat's stop stays");
+}

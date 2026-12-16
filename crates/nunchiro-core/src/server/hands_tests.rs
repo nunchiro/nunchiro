@@ -89,7 +89,7 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
     let next = authorize_verified_helper_request(HandsReq::HelperNext {
         helper_version: Some("0.1.0".into()),
         granted_apps: vec![],
-        protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        protocol_version: Some(4),
         kill_switch_ready: None,
         control_only: false,
     })
@@ -394,7 +394,7 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
         let _ = b_helper.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -402,7 +402,7 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected kill_switch_arm job");
@@ -558,7 +558,7 @@ fn witness_pick_owner_window_acl_active_lease_picker_flag_and_png_store() {
         let _ = b_h.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(4),
             std::time::Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -566,7 +566,7 @@ fn witness_pick_owner_window_acl_active_lease_picker_flag_and_png_store() {
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(4),
                 std::time::Duration::from_secs(5),
             )
             .expect("expected witness_pick job");
@@ -673,7 +673,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             HandsReq::HelperNext {
                 helper_version: Some("0.2.0".into()),
                 granted_apps: vec!["accessibility".into()],
-                protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                protocol_version: Some(4),
                 kill_switch_ready: Some(false),
                 control_only: false,
             },
@@ -777,7 +777,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             HandsReq::HelperNext {
                 helper_version: Some("0.2.0".into()),
                 granted_apps: vec!["accessibility".into()],
-                protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                protocol_version: Some(4),
                 kill_switch_ready: Some(true),
                 control_only: false,
             },
@@ -800,7 +800,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             HandsReq::HelperNext {
                 helper_version: Some("0.2.0".into()),
                 granted_apps: vec!["accessibility".into()],
-                protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                protocol_version: Some(4),
                 kill_switch_ready: Some(false),
                 control_only: false,
             },
@@ -1113,7 +1113,7 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
         let _ = b_h.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1121,7 +1121,7 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected witness_pick job");
@@ -1352,7 +1352,7 @@ fn kill_switch_then_bot_command_does_not_rearm() {
     let leases = crate::hands::lease::for_home(&home);
     let seat = seat_caller("sess-bot");
     let attach = || {
-        let _ = broker.next_with_protocol(None, vec![], Some(3), Duration::from_millis(5));
+        let _ = broker.next_with_protocol(None, vec![], Some(4), Duration::from_millis(5));
     };
     let ask = || {
         crate::hands::handle_request(
@@ -1445,7 +1445,7 @@ fn kill_switch_then_bot_command_does_not_rearm() {
         &outbox,
     )
     .unwrap();
-    let _ = broker.next_with_options(None, vec![], Some(3), true, Duration::from_millis(5));
+    let _ = broker.next_with_options(None, vec![], Some(4), true, Duration::from_millis(5));
     stays_cold("after one revoke");
     assert!(!crate::hands::latch::all_stopped(&home));
     handle_owner_window_hands(&sessions, &home, HandsReq::Resume).unwrap();
@@ -1480,11 +1480,11 @@ fn a_window_yes_under_a_stop_grants_one_lease_and_leaves_the_stop() {
     let sessions = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
     let (lease, _) = lease_and_step_cards(&mut sessions.lock().unwrap(), "sess-yes");
     let broker = crate::hands::broker::for_home(&home);
-    let _ = broker.next_with_protocol(None, vec![], Some(3), Duration::from_millis(5));
+    let _ = broker.next_with_protocol(None, vec![], Some(4), Duration::from_millis(5));
     let b = broker.clone();
     let helper = std::thread::spawn(move || {
         let job = b
-            .next_with_protocol(None, vec![], Some(3), Duration::from_secs(5))
+            .next_with_protocol(None, vec![], Some(4), Duration::from_secs(5))
             .expect("the Yes arms the hotkey");
         assert_eq!(job.op, "kill_switch_arm");
         b.done(job.id, Ok(json!({ "armed": true }))).unwrap();

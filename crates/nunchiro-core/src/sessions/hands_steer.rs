@@ -2,9 +2,10 @@
 //! message from another session, and the end of a seat.
 //!
 //! The owner's moves are read from the request the owner's door brought, never from a sender's name: lines the core
-//! itself types as the user ("go on" after a limit) steer nothing.
+//! itself types as the user ("go on" after a limit) steer nothing. Another agent's words end what the session knew too,
+//! and never lift a stop: only the owner and their schedules do.
 use super::{Sessions, deliver, send};
-use crate::api::Response;
+use crate::api::{AgentKind, Response};
 use crate::hands::steer::{self, Steer};
 use crate::queue::{self, Answer, OwnerAsk, Queue};
 
@@ -37,7 +38,8 @@ pub(crate) fn steered(sessions: &mut Sessions, id: &str, why: Steer) {
     close_cards(sessions, &gone, why != Steer::OwnerStop);
 }
 
-/// Takes the cards of ended Steps away. `tell`: their sessions hear it.
+/// Takes the cards of ended Steps, and of leases asked for before a stop, away. `tell`: the sessions of the Steps hear
+/// it.
 pub(crate) fn close_cards(sessions: &mut Sessions, cards: &[String], tell: bool) {
     for card in cards {
         let Some(item) = sessions.queue.owner_decision(card) else {
@@ -48,11 +50,14 @@ pub(crate) fn close_cards(sessions: &mut Sessions, cards: &[String], tell: bool)
             continue;
         }
         sessions.changed();
+        if matches!(item.owner, Some(OwnerAsk::Lease { .. })) {
+            crate::hands::lease::disarm_if_idle(sessions.home()); // nothing may be left that the hotkey stops
+        }
         if tell && let Some(OwnerAsk::Step { hands: Some(w), .. }) = &item.owner {
             let _ = sessions.memory_line(
                 &item.session_id,
                 format!(
-                    "Your Hands Step ({}) in {} was superseded by a newer message, so its card is closed and nothing ran. Take a fresh snapshot and ask again if it is still needed.",
+                    "Your Hands Step ({}) in {} no longer holds: this chat or the app moved on since. Its card is closed and nothing ran. Take a fresh snapshot and ask again if it is still needed.",
                     w.verb_summary,
                     w.display_app()
                 ),
@@ -68,11 +73,24 @@ fn then(sessions: &mut Sessions, id: &str, why: Steer, reply: Response) -> Respo
     reply
 }
 
+/// An ACP agent has no box to type into: any words that reach it are one whole prompt, with or without an Enter.
+fn no_box(sessions: &Sessions, id: &str) -> bool {
+    sessions
+        .entries
+        .get(id)
+        .is_some_and(|e| e.meta.kind == AgentKind::Acp)
+}
+
 /// The owner's text typed into the session without an Enter: the turn it was in is an old one, but nobody asked for a
 /// new one yet, so a stop stays.
 pub(super) fn owner_types(sessions: &mut Sessions, id: &str, text: String) -> Response {
+    let why = if no_box(sessions, id) {
+        Steer::OwnerPrompt
+    } else {
+        Steer::Moved
+    };
     let reply = sessions.send("user", id, text, vec![], false);
-    then(sessions, id, Steer::Moved, reply)
+    then(sessions, id, why, reply)
 }
 
 pub(super) fn owner_prompts(sessions: &mut Sessions, id: &str, text: String) -> Response {
@@ -148,7 +166,11 @@ pub(super) fn window_keys(
     seen: Vec<String>,
     composer: bool,
 ) -> Response {
-    let meaning = key_meaning(&keys);
+    let meaning = match key_meaning(&keys) {
+        // The words before it were the prompt already.
+        Keys::Submit if no_box(sessions, &id) => Keys::Other,
+        meaning => meaning,
+    };
     keyed(sessions, &id.clone(), meaning, |s| {
         send::handle_send_keys(s, id, keys, seen, composer)
     })
@@ -163,7 +185,8 @@ pub(super) fn window_text(
 ) -> Response {
     let meaning = match text.as_str() {
         "\x1b" | "\x03" => Keys::Stop,
-        t if t.ends_with('\r') => Keys::Submit,
+        t if send::terminal_report(t) => Keys::Other,
+        t if t.ends_with('\r') || no_box(sessions, &id) => Keys::Submit,
         _ => Keys::Other,
     };
     keyed(sessions, &id.clone(), meaning, |s| {
@@ -171,18 +194,25 @@ pub(super) fn window_text(
     })
 }
 
-/// The owner's answer to an item. A No with words is a message to the session that asked.
+/// Whether this answer reaches the session that asked as a message: a No with words, or the choice of a question that
+/// is answered by the next prompt.
+pub(super) fn writes(item: &queue::Decision, answer: &Answer) -> bool {
+    match answer {
+        Answer::DenyWith { text } => !text.trim().is_empty(),
+        Answer::Choose { .. } => queue::answered_by_message(item),
+        _ => false,
+    }
+}
+
+/// The owner's answer to an item.
 pub(super) fn owner_answers(
     sessions: &mut Sessions,
     item: &str,
     answer: Answer,
     confirmed: bool,
 ) -> Response {
-    let words = matches!(&answer, Answer::DenyWith { text } if !text.trim().is_empty());
-    let asked = words
-        .then(|| sessions.queue.decision(item).ok())
-        .flatten()
-        .map(|d| d.session_id);
+    let asked = sessions.queue.decision(item).ok();
+    let asked = asked.filter(|d| writes(d, &answer)).map(|d| d.session_id);
     let reply = sessions.answer(item, answer, confirmed);
     match asked {
         Some(id) => then(sessions, &id, Steer::OwnerPrompt, reply),
@@ -190,15 +220,9 @@ pub(super) fn owner_answers(
     }
 }
 
-/// Another session wrote to this one. Its open Steps were decided before that message, so their cards close; the
-/// epoch and the owner's stop are the owner's alone.
+/// Another session wrote to this one: what it decided before that ends, and a stop of the owner stays.
 pub(super) fn agent_wrote(sessions: &mut Sessions, id: &str, reply: Response) -> Response {
-    if reply.is_ok() {
-        let home = sessions.home().to_path_buf();
-        let gone = crate::hands::step::end_session(&home, id);
-        close_cards(sessions, &gone, true);
-    }
-    reply
+    then(sessions, id, Steer::Moved, reply)
 }
 
 /// Takeovers nobody handed back for 30 minutes end, and their sessions hear it.

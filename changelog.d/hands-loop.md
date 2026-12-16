@@ -1,6 +1,9 @@
 - Hands: Yes on an action card runs the action at once. The agent no longer has to ask for it a second time.
 - Hands: a Mac app belongs to one chat at a time. Another chat is told that the app is in use.
-- Hands: a new message to an agent cancels the action it was waiting to do. Esc in the app that an agent is using stops it until you write to it again.
-- Hands: an agent waits while you use the app yourself, and does nothing while the Mac is locked.
+- Hands: a new message to an agent, from you or from another agent, cancels the action it was waiting to do. Esc in the app that an agent is using stops it until you write to it again. A Yes on a new request for one app opens only that app again, and a request from before the stop no longer counts.
+- Hands: when you take an app over or remove it from the allowed apps, an action on its way to that app is cancelled in every chat.
+- Hands: an agent waits while you use the app yourself, also for an action you said Yes to, and does nothing while the Mac is locked.
+- Hands: when it is not clear whether an action reached the app, the agent is told that it may have run, so that it looks before it tries again.
+- Hands: an older Nunchiro Hands helper that still runs after an update is replaced before it can act.
 - Hands: the agent's cursor shows only when it really acts, and only on the Space you are looking at.
 - Hands: a web page title such as "네이버 페이지" is no longer taken for a payment.

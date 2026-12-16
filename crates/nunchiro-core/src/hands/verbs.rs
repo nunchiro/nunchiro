@@ -25,15 +25,15 @@ mod facts;
 mod run;
 
 use super::allowlist::{AllowlistStore, format_policy_refusal};
-use super::{HandsCaller, OutboxBridge, broker, lease, stage};
+use super::{HandsCaller, OutboxBridge, broker, latch, lease, stage};
 use facts::{filter_apps_reply, record_verb_outcome};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, HandsVerbKind,
     check_hard_denylist, decide_target_app,
 };
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
-pub(crate) use run::run_approved;
 use run::{Deadline, dispatch_for_caller, dispatch_targeted_verb, handle_screenshot};
+pub(crate) use run::{HANDS_ACT_PROTOCOL, run_approved};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -148,6 +148,8 @@ fn dispatch_apps_verb(
                 data: json!({ "apps": [] }),
             });
         }
+    } else {
+        latch::refuse_all_stopped(home)?;
     }
     let allowlist_json: Vec<Value> = active
         .iter()

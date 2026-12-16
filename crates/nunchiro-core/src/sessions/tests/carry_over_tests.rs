@@ -217,6 +217,17 @@ fn restart_carries_queue_in_order_with_same_ids() {
         );
         // Retire attempting row, add two queued rows, then fast restart succeeds and carries them.
         s.finish_send(&claude_id, &c1.id, "delivered").unwrap();
+        let hands = crate::hands::lease::for_home(&home);
+        let hold = {
+            let (app, now) = ("com.apple.TextEdit", crate::queue::now_ms());
+            crate::hands::allowlist::AllowlistStore::with_lock(&home, |l| {
+                l.allow(app, "APPLE", false, false, 1_000)
+            })
+            .unwrap();
+            hands.set_kill_switch_ready(true);
+            hands.grant(&claude_id, app, "APPLE", now).unwrap();
+            hands.reserve_op(&claude_id, app, "APPLE", now).unwrap()
+        };
         let cq1 = s
             .begin_send(
                 "user",
@@ -253,6 +264,15 @@ fn restart_carries_queue_in_order_with_same_ids() {
         else {
             panic!("expected Started reply for Claude fast");
         };
+        // The new agent is another session: nothing of the old one stands in its way in a Mac app.
+        let now = crate::queue::now_ms();
+        assert!(hands.list(Some(&claude_id), now).is_empty());
+        assert_eq!(
+            hands.held_by_other(&new_claude.id, "com.apple.TextEdit", now),
+            None
+        );
+        hands.set_kill_switch_ready(true);
+        assert!(hands.start_op(&hold, now).is_err(), "its held op is over");
         let c_ids: Vec<&str> = s.entries[&new_claude.id]
             .meta
             .send_queue

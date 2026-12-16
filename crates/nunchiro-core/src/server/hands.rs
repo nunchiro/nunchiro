@@ -468,16 +468,16 @@ fn answer_with_origin(
                 caller_key: "owner".into(),
             },
         );
-        crate::sessions::hands::arm_hands_approval_off_lock(
-            &target.home,
-            &target.bundle_id,
-            &target.team_id,
-        )?;
+        crate::sessions::hands::arm_hands_approval_off_lock(&target)?;
         let claimed = {
             let mut reg = registry
                 .lock()
                 .map_err(|_| "session registry unavailable".to_string())?;
             check_still_hands(&reg, &target)?;
+            // The helper can have stopped on the hotkey while it was armed for this Yes.
+            if crate::hands::latch::marker_waits(&target.home) {
+                return Err(crate::hands::latch::stopped());
+            }
             let now_ms = crate::queue::now_ms();
             crate::sessions::hands::claim_hands_yes(&mut reg, &target.item, origin, now_ms)
         };
@@ -507,10 +507,29 @@ fn check_still_hands(
 /// Runs a claimed Step on its own thread: the window that sent the Yes keeps answering meanwhile, and the registry
 /// stays free. Every run is a Yes of this Mac's window today; another verified door would call this same function.
 fn start_approved(registry: &Registry, run: ApprovedRun) -> crate::api::Response {
-    let registry = registry.clone();
-    std::thread::Builder::new()
-        .name("hands-yes".into())
-        .spawn(move || {
+    start_approved_with(registry, run, |job| {
+        std::thread::Builder::new()
+            .name("hands-yes".into())
+            .spawn(job)
+            .map(drop)
+    })
+}
+
+/// `start_approved` on the thread `spawn` makes. When there is none, the Step ends as one that never ran.
+fn start_approved_with(
+    registry: &Registry,
+    run: ApprovedRun,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+) -> crate::api::Response {
+    // Shared with the thread, so a thread that never starts leaves the run here.
+    let waiting = std::sync::Arc::new(std::sync::Mutex::new(Some(run)));
+    let take = |slot: &std::sync::Mutex<Option<ApprovedRun>>| {
+        slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+    };
+    let job = {
+        let (registry, waiting) = (registry.clone(), waiting.clone());
+        move || {
+            let Some(run) = take(&waiting) else { return };
             let outbox = RegistryOutbox {
                 sessions: &registry,
                 caller_key: run.open.step.session_id.clone(),
@@ -525,9 +544,27 @@ fn start_approved(registry: &Registry, run: ApprovedRun) -> crate::api::Response
             );
             crate::hands::broker::for_home(&run.home).unpin_snapshot(&run.card_id);
             outbox.tell_session(&session_id, line);
-        })
-        .map(|_| crate::api::Reply::Ack)
-        .map_err(|e| format!("the approved action did not start, so nothing ran: {e}"))
+        }
+    };
+    let Err(e) = spawn(Box::new(job)) else {
+        return Ok(crate::api::Reply::Ack);
+    };
+    if let Some(run) = take(&waiting) {
+        let session_id = run.open.step.session_id.clone();
+        crate::hands::step::give_back(&run.home, &run.card_id, run.open);
+        let line = format!(
+            "The owner said yes to your Hands Step ({}) in {}, but Nunchiro could not start it, so nothing ran. Take a fresh snapshot and ask again if it is still needed.",
+            run.summary, run.app
+        );
+        if let Ok(mut reg) = registry.lock()
+            && let Err(e) = reg.memory_line(&session_id, line)
+        {
+            eprintln!("hands: a session did not hear its line: {e}");
+        }
+    }
+    Err(format!(
+        "the approved action did not start, so nothing ran: {e}"
+    ))
 }
 
 /// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
@@ -579,3 +616,7 @@ pub(crate) fn handle_owner_window_hands(
 #[cfg(test)]
 #[path = "hands_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hands_spawn_tests.rs"]
+mod spawn_tests;

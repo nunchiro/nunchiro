@@ -274,6 +274,8 @@ test('errors_plain_hands_yes: a Yes that could not run its action says what to d
   const superseded = 'hands_handoff: step_superseded: the owner or a new message moved this session on, so nothing ran; take a fresh snapshot and decide again';
   expect(explainError(t, new CoreRefusal(busy))).toMatchObject({ what: t('step.err.handsBusy', { chat: 'Mail triage', app: 'Notes' }), known: true });
   expect(explainError(t, new CoreRefusal(superseded))).toMatchObject({ what: t('step.err.handsSuperseded'), known: true });
+  const stopped = 'hands_app_denied: hands_stopped: the owner stopped Nunchiro Hands, so nothing ran; only Resume Hands in the window on this Mac starts it again';
+  expect(explainError(t, new CoreRefusal(stopped))).toMatchObject({ what: t('step.err.handsStopped'), known: true });
   expect(explainError(t, new CoreRefusal('the approved action did not start, so nothing ran: out of threads'))).toMatchObject({ what: t('step.err.handsNotStarted'), known: true });
 });
 

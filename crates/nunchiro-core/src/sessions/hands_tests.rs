@@ -1188,7 +1188,7 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
             b_v2.next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected v3 job")
@@ -1212,8 +1212,8 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
         .unwrap();
     });
     assert!(b.wait_until_attached(Duration::from_secs(2)));
-    // Wait until helper_protocol_version updates to 3.
-    while b.helper_protocol_version() < 3 {
+    // Wait until helper_protocol_version updates to 4.
+    while b.helper_protocol_version() < 4 {
         std::thread::sleep(Duration::from_millis(5));
     }
     let err_a = hands::handle_request(
@@ -1298,7 +1298,7 @@ fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
                 .next_with_protocol(
                     Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(3),
+                    Some(4),
                     Duration::from_secs(5),
                 )
                 .expect("expected job");
@@ -1621,7 +1621,7 @@ pub(crate) fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(3),
+                Some(4),
                 Duration::from_secs(5),
             )
             .expect("expected hands broker job");
@@ -1750,7 +1750,7 @@ fn lease_refused_when_hotkey_registration_fails() {
         let _ = b_helper.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(3),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1831,7 +1831,7 @@ fn stuck_verb_does_not_block_kill_switch() {
         let _ = b_helper.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(3),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -2388,7 +2388,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     b.next_with_protocol(
         Some("0.2.0".into()),
         vec![],
-        Some(2),
+        Some(4),
         Duration::from_millis(5),
     );
     let _ = t.join();
@@ -2406,7 +2406,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec![],
-            protocol_version: Some(2),
+            protocol_version: Some(4),
             kill_switch_ready: Some(true),
             control_only: false,
         },
@@ -2440,7 +2440,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     assert!(!lease::for_home(&home.0).is_kill_switch_ready());
     arm_helper.join().unwrap();
     // Drain the disarm control job queued by stale-epoch defense.
-    let _ = b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(50));
+    let _ = b.next_with_options(None, vec![], Some(4), true, Duration::from_millis(50));
 
     // 3. Unarmed HelperNext (kill_switch_ready=false) disarms, revokes active leases & StepBook!
     lease::for_home(&home.0).set_kill_switch_ready(true);
@@ -2450,7 +2450,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         .unwrap();
     let send = raise_send(&sessions, "sess-ep", "com.apple.TextEdit").unwrap();
     // The card's snapshot pin goes to the helper first.
-    let pin = b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(50));
+    let pin = b.next_with_options(None, vec![], Some(4), true, Duration::from_millis(50));
     assert_eq!(pin.unwrap().op, "snapshot_pin");
     let polled = hands::handle_request(
         &home.0,
@@ -2458,7 +2458,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec![],
-            protocol_version: Some(2),
+            protocol_version: Some(4),
             kill_switch_ready: Some(false),
             control_only: false,
         },
@@ -3337,7 +3337,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
         let _ = b_h.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(3),
+            Some(4),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();

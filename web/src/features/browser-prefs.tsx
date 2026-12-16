@@ -9,6 +9,7 @@ import { PLAIN } from '../plainText';
 import { Icon } from '../icons/Icon';
 import { useEffect, useState, type FormEvent } from 'react';
 import { TABLES, type Key, type T } from '../i18n';
+import { imeKey } from '../keys';
 import { registerSettingsPage, registerSettingsSection } from './registry';
 import { useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Select, Stepper, Switch, Why, WhyFix } from '../settings/shell/Row';
@@ -54,8 +55,6 @@ const sitesOf = (v: unknown): Site[] =>
     ? v.filter((r): r is Site => !!r && typeof r === 'object' && typeof r.host === 'string' && KINDS.includes(r.kind) && DECISIONS.includes(r.decision))
     : [];
 
-// shortcut: layout only, inline (no colour or size); move to a stylesheet when a page CSS file is in Own.
-const LINE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 } as const;
 const LIST = { listStyle: 'none', padding: 0, margin: 0 } as const;
 const GROW = { flex: 1 } as const;
 
@@ -86,7 +85,7 @@ function Home({ t }: { t: T }) {
           spellCheck={false}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={save}
-          onKeyDown={(e) => e.key === 'Enter' && save()}
+          onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())}
         />
       }
     />
@@ -158,24 +157,24 @@ function Sites({ t }: { t: T }) {
           ) : (
             <ul aria-label={t('bprefs.sites')} style={LIST}>
               {hosts.map((h) => (
-                <li key={h} style={LINE}>
+                <li key={h} className="bprefs-line">
                   <span>{h}</span>
                   {KINDS.map((k) => (
-                    <button key={k} type="button" className={`btn${on(h, k) ? ' p' : ''}`} aria-pressed={on(h, k)} aria-label={`${kindName(k)} · ${h}`} onClick={() => set(h, k, !on(h, k))}>
+                    <button key={k} type="button" className="btn" aria-pressed={on(h, k)} aria-label={`${kindName(k)} · ${h}`} onClick={() => set(h, k, !on(h, k))}>
                       {/* Eighth look (C): the fill alone said on or off; a chip that is on has a check mark too (aria-pressed says it to a reader). */}
                       {on(h, k) && <span aria-hidden>✓ </span>}
                       {kindName(k)}
                     </button>
                   ))}
-                  <button type="button" className="btn" aria-label={t('bprefs.remove', { host: h })} onClick={() => write(sites.filter((x) => x.host !== h))}>
-                    ×
+                  <button type="button" className="btn icon" aria-label={t('bprefs.remove', { host: h })} onClick={() => write(sites.filter((x) => x.host !== h))}>
+                    <Icon name="x" size={14} />
                   </button>
                 </li>
               ))}
             </ul>
           )}
           {/* Look 1117 v15/v16 Q6-11: the kit's inline add (MCP servers, Provider models): a row field with the house Add (plus) beside it. */}
-          <form onSubmit={add} style={LINE}>
+          <form onSubmit={add} className="bprefs-line">
             <input {...PLAIN} className="sinp" style={GROW} aria-label={t('bprefs.site')} aria-invalid={bad} data-setting="browserSites" placeholder="meet.example.com" value={host} spellCheck={false} onChange={(e) => (setHost(e.target.value), setBad(false))} />
             <button type="submit" className="btn withicon">
               <Icon name="plus" size={14} />

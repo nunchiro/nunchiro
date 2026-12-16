@@ -110,7 +110,7 @@ function UserWidgets({ core, t, commands, closeSettings }: { core: CoreClient; t
           return <Row key={w.name} setting={`widget:${w.name}`} label={<span className="mono">{w.name}</span>} chip={<span className={`chip ${state === 'approved' ? 'ok' : state === 'changed' ? 'warn' : ''}`}>{stateText[state]}</span>} />;
         })
       ) : (
-        !error && <p className="empty">{t('settings.extensions.noWidgets')}</p>
+        list && !error && <p className="empty">{t('settings.extensions.noWidgets')}</p>
       )}
     </>
   );

@@ -9,6 +9,7 @@ import { PLAIN } from '../plainText';
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
+import { imeKey } from '../keys';
 import { Icon } from '../icons/Icon';
 import { StopAsk } from '../NewSession';
 import { ErrorLine, rawError } from '../errors';
@@ -248,6 +249,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
                       maxLength={NAME_MAX}
                       onBlur={(e) => rename(p, e.target.value)}
                       onKeyDown={(e) => {
+                        if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
                         if (e.key === 'Enter') rename(p, e.currentTarget.value);
                         if (e.key === 'Escape') (e.stopPropagation(), setRenaming(null));
                       }}
@@ -287,7 +289,11 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             label={t('bprofiles.nameLabel')}
             control={
               <form onSubmit={add} style={LINE}>
-                <input {...PLAIN} className="sinp" autoFocus aria-label={t('bprofiles.nameLabel')} value={draft} maxLength={NAME_MAX} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setAdding(false))} />
+                <input {...PLAIN} className="sinp" autoFocus aria-label={t('bprofiles.nameLabel')} value={draft} maxLength={NAME_MAX} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
+                  // The form submits on Enter by the browser's own step, so the IME's Enter is refused, not only ignored.
+                  if (imeKey(e)) return void (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault());
+                  if (e.key === 'Escape') (e.stopPropagation(), setAdding(false));
+                }} />
                 <button type="submit" className="btn" disabled={!draft.trim()} data-idle={!draft.trim() || undefined}>
                   {t('bprofiles.addConfirm')}
                 </button>

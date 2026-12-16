@@ -10,6 +10,7 @@ import { ErrorDetails, plainError, rawError } from '../../errors';
 import { PLAIN } from '../../plainText';
 import { openExternal } from '../../sandbox/link';
 import { Chip, Ln, PINNED_ACP, type T } from './providers';
+import { imeKey } from '../../keys';
 
 const POLL_MS = 500;
 const TAB_POLL_MS = 2000;
@@ -270,7 +271,7 @@ export function AcpLogin({ t, core, row, onSignedIn }: { t: T; core: CoreClient;
       )}
       {active && run?.paste && (
         <Ln k={t('acpLogin.paste')} sp>
-          <input {...PLAIN} className="prv-inp mono w" aria-label={t('acpLogin.paste')} placeholder="http://127.0.0.1:…" value={pasted} onChange={(e) => setPasted(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && pasted.trim() && void send()} />
+          <input {...PLAIN} className="prv-inp mono w" aria-label={t('acpLogin.paste')} placeholder="http://127.0.0.1:…" value={pasted} onChange={(e) => setPasted(e.target.value)} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && pasted.trim() && void send())} />
           <span className="prv-end">
             <button type="button" className="btn" disabled={busy || !pasted.trim()} onClick={() => void send()}>
               {t('acpLogin.send')}

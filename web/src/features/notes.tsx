@@ -102,7 +102,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
   return (
     <div className="ssec-group">
       <PageSummary parts={[[t('summary.notes'), list?.length]]} />
-      <ErrorLine t={t} error={error ? rawError(error) : ''} />
+      <ErrorLine t={t} error={error ? rawError(error) : ''} retry={list === null ? () => void act({ operation: 'list' }) : undefined} />
       <Sec
         id="h-notes"
         className="notes-list"
@@ -117,6 +117,11 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
           )
         }
       >
+        {list === null && !error && (
+          <p className="sds notes-none" role="status">
+            {t('settings.row.reading')}
+          </p>
+        )}
         {list && list.length === 0 && !draft && <p className="sds notes-none">{t('notes.none')}</p>}
         {draft && !draft.id && form(draft)}
         {sorted.map((n) =>

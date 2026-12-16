@@ -60,7 +60,6 @@ test('typography_rows_on_appearance_and_searchable', async ({ page, chatCore }) 
   for (const name of ['UI font', 'Chat font', 'Composer font']) await expect(sec.getByRole('combobox', { name })).toBeVisible();
   for (const name of ['Chat text size', 'Chat line height', 'Code text size', 'Composer text size']) await expect(sec.getByRole('spinbutton', { name })).toBeVisible();
   await expect(sec.getByRole('switch', { name: 'Math in chat' })).toBeVisible();
-  await expect(sec.getByRole('button', { name: 'Reset typography' })).toBeVisible();
   // Controls are wired: a pick lands in the store.
   await sec.getByRole('radio', { name: 'High' }).check();
   await expect.poll(async () => (await stored(page)).features?.['type.contrast']).toBe('high');
@@ -138,7 +137,8 @@ test('reset_restores_every_typography_default', async ({ page, chatCore }) => {
   await chatWith(page, chatCore, 'text');
   expect(await css(page, '.cin', 'font-size')).toBe('16px');
   await openAppearance(page);
-  await page.getByRole('button', { name: 'Reset typography' }).click();
+  const toDefaults = page.getByRole('button', { name: 'Reset Chat typography to defaults' });
+  await toDefaults.click();
   // useFeatureSetting has no delete: Reset stores each default.
   const DEFAULTS = { 'type.ui_font': '', 'type.chat_font': '', 'type.chat_size': 14.5, 'type.chat_line': 1.65, 'type.code_size': 11.5, 'type.code_font': 'default', 'type.composer_font': '', 'type.composer_size': 14.5, 'type.contrast': 'normal', 'type.math': false };
   // Ticket 391: showing the Appearance page also marks onboarding's look step as seen, beside the type keys; ticket 582 (819078dcb):
@@ -147,6 +147,11 @@ test('reset_restores_every_typography_default', async ({ page, chatCore }) => {
   expect(await css(page, '.cin', 'font-size')).toBe('14.5px');
   expect(await page.evaluate(() => document.documentElement.getAttribute('style') ?? '')).not.toMatch(/--font-chat|--fs-chat|--lh-chat|--fs-code|--font-code|--font-composer|--fs-composer|--font-ui/);
   expect(await page.evaluate(() => document.documentElement.dataset.chatContrast)).toBeUndefined();
+  // Nothing is off its default, so the reset is gone; Undo puts every value back.
+  await expect(toDefaults).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await stored(page)).features).toEqual({ ...ALL, 'onboarding.marks': ['session', 'appearance'] });
+  expect(await css(page, '.cin', 'font-size')).toBe('16px');
 });
 
 test('chat_math_renders_with_local_katex', async ({ page, chatCore }) => {

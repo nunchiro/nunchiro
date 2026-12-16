@@ -557,6 +557,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
               <p>{t(TITLE[shown.id][1])}</p>
             </div>
             <span className="ob-pill" data-done={shown.done}>
+              {shown.done && !shown.skipped && <Icon name="check" size={12} />}
               {status}
             </span>
           </div>

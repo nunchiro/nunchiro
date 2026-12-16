@@ -11,6 +11,7 @@ import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import { Reset, Row, Sec, Select } from '../settings/shell/Row';
 import { countText } from '../settings/machines/Overview';
 import { machineCall, policyCall, remoteCall } from '../machines/wire';
+import { imeKey } from '../keys';
 
 export type FolderState = 'ready' | 'found' | 'removed' | 'no_folder' | 'several' | 'different_repo' | 'read_only_link' | 'unchecked';
 type Place = { runs_on?: string | null; default_machine?: string | null; needs?: string[] };
@@ -232,7 +233,7 @@ export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; 
         <div className="mach-cbody">
           <div className="mach-labels">
             {needs.map((n) => <span className="mach-lab" key={n}>{n}<button type="button" aria-label={t('machineUi.labelRemove', { label: n })} disabled={busy} onClick={() => saveNeeds(needs.filter((x) => x !== n))}>×</button></span>)}
-            <input {...PLAIN} className="sinp" list="mach-provides" aria-label={t('machineUi.needNew')} placeholder="os:macos" value={need} onChange={(e) => setNeed(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && need.trim()) { e.preventDefault(); if (!needs.includes(need.trim())) saveNeeds([...needs, need.trim()]); setNeed(''); } }} />
+            <input {...PLAIN} className="sinp" list="mach-provides" aria-label={t('machineUi.needNew')} placeholder="os:macos" value={need} onChange={(e) => setNeed(e.target.value)} onKeyDown={(e) => { if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation()); if (e.key === 'Enter' && need.trim()) { e.preventDefault(); if (!needs.includes(need.trim())) saveNeeds([...needs, need.trim()]); setNeed(''); } }} />
             <datalist id="mach-provides">{provides.map((p) => <option key={p} value={p} />)}</datalist>
           </div>
           <p className="mach-help">{t('machineUi.needsHelp')}</p>

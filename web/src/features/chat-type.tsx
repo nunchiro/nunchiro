@@ -10,7 +10,7 @@ import { registerSettingsSection } from './registry';
 import { defineSetting, useFeatureSetting, type FeatureKey } from '../settings/useFeatureSetting';
 import { allFonts, installedFonts } from '../settings/appearance/fonts';
 import { SYMBOLS } from '../settings/appearance/serve';
-import { Reset, Row, Sec, Seg, Select, Stepper, Switch } from '../settings/shell/Row';
+import { Reset, Row, Sec, SecReset, Seg, Select, Stepper, Switch } from '../settings/shell/Row';
 import type { T } from '../i18n';
 
 const NAME = /^[\p{L}\p{N} ._-]{1,60}$/u; // one family name; quotes and commas can not get in
@@ -99,10 +99,15 @@ function Typography({ t, termFont }: { t: T; termFont: string }) {
     return () => void (live = false);
   }, []);
   const fonts = useMemo(() => (every.length ? every : installedFonts()).filter((f) => f !== SYMBOLS), [every]);
-  const reset = () => (Object.keys(DEFAULT) as (keyof Values)[]).forEach((k) => (set[k] as (x: unknown) => void)(DEFAULT[k]));
+  const keys = Object.keys(DEFAULT) as (keyof Values)[];
+  const write = (to: Values) => keys.forEach((k) => (set[k] as (x: unknown) => void)(to[k]));
   const back = (k: keyof Values, label: string) => <Reset t={t} label={label} show={v[k] !== DEFAULT[k]} run={() => (set[k] as (x: unknown) => void)(DEFAULT[k])} />;
   return (
-    <Sec id="h-chat-type" title={t('chatType.title')}>
+    <Sec
+      id="h-chat-type"
+      title={t('chatType.title')}
+      action={<SecReset t={t} section={t('chatType.title')} show={keys.some((k) => v[k] !== DEFAULT[k])} run={() => write(DEFAULT)} undo={() => write(v)} />}
+    >
       <Row setting="type.ui" label={t('field.uiFont')} reset={back('uiFont', t('field.uiFont'))} control={<FontSelect t={t} label={t('field.uiFont')} value={v.uiFont} fonts={fonts} onChange={set.uiFont} />} />
       <Row setting="type.chat" label={t('field.chatFont')} reset={back('chatFont', t('field.chatFont'))} control={<FontSelect t={t} label={t('field.chatFont')} value={v.chatFont} fonts={fonts} onChange={set.chatFont} />} />
       <Row setting="type.chatSize" label={t('field.chatSize')} reset={back('chatSize', t('field.chatSize'))} control={<Stepper t={t} label={t('field.chatSize')} min={11} max={24} step={0.5} value={v.chatSize} onChange={set.chatSize} />} />
@@ -113,7 +118,6 @@ function Typography({ t, termFont }: { t: T; termFont: string }) {
       <Row setting="type.composerSize" label={t('field.composerSize')} reset={back('composerSize', t('field.composerSize'))} control={<Stepper t={t} label={t('field.composerSize')} min={11} max={24} step={0.5} value={v.composerSize} onChange={set.composerSize} />} />
       <Row setting="type.contrast" label={t('field.chatContrast')} reset={back('contrast', t('field.chatContrast'))} control={<Seg name="type-contrast" label={t('field.chatContrast')} value={v.contrast} options={[['normal', t('chatType.normal')], ['high', t('chatType.high')]]} onChange={set.contrast} />} />
       <Row setting="type.math" label={t('field.chatMath')} desc={t('chatType.mathNote')} reset={back('math', t('field.chatMath'))} control={<Switch label={t('field.chatMath')} checked={v.math} onChange={set.math} />} />
-      <Row label={null} control={<button type="button" className="btn" onClick={reset}>{t('chatType.reset')}</button>} />
     </Sec>
   );
 }

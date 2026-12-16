@@ -81,11 +81,9 @@ function PermissionsPage({ t }: { t: T }) {
             key={id}
             id={`perm-${id}`}
             setting={`perm.${id}`}
-            label={
-              <>
-                {t(name)} {chip(t, v, none)}
-              </>
-            }
+            label={t(name)}
+            // macOS reports no status for Local network, so that row has no chip.
+            chip={id !== 'network' && chip(t, v, none)}
             desc={t(desc)}
             control={
               <button type="button" className="btn" aria-describedby={`perm-${id}`} onClick={() => openPane(PANE_URLS[id])}>

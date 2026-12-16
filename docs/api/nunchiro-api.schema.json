@@ -27297,6 +27297,13 @@
     "WorktreeFacts": {
       "description": "V2-8a: a snapshot at list time. With no upstream, `unpushed` counts the commits not on the project's HEAD.",
       "properties": {
+        "auto_clean_blocked": {
+          "description": "Exact human-readable reason why auto-clean deferred removing this merged worktree, if blocked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "uncommitted": {
           "format": "uint32",
           "minimum": 0,

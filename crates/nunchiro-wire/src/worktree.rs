@@ -10,6 +10,9 @@ pub struct WorktreeFacts {
     pub uncommitted: u32,
     pub unpushed: u32,
     pub upstream: bool,
+    /// Exact human-readable reason why auto-clean deferred removing this merged worktree, if blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_clean_blocked: Option<String>,
 }
 
 /// V2-8a: what a remove would lose: `git status --porcelain` lines and unpushed commits (`<sha> <subject>`), each

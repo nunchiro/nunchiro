@@ -1184,6 +1184,95 @@ fn project_locate_folder_check_holds_no_registry_lock() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+// Closing the last session of a project checks folder state off the registry lock so a stalled mount
+// never blocks concurrent snapshots or other requests.
+#[test]
+fn session_close_folder_check_holds_no_registry_lock() {
+    use std::sync::{Mutex, atomic::AtomicBool, mpsc};
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("http-stall-close-{}", std::process::id()));
+    let project = std::env::temp_dir().join(format!("nunchiro-close-stall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    let home = home.canonicalize().unwrap();
+    let project = project.canonicalize().unwrap();
+    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let start = crate::api::StartSession {
+        account: None,
+        kind: crate::api::AgentKind::Shell,
+        project: project.clone(),
+        worktree: false,
+        label: "close stall".into(),
+        args: vec!["/bin/cat".into()],
+        model: None,
+        effort: None,
+        resume: None,
+    };
+    let launch = registry
+        .lock()
+        .unwrap()
+        .launch_as(None, start, false)
+        .unwrap()
+        .owner_start();
+    let mut launch = launch.prepare().unwrap();
+    let id = registry.lock().unwrap().start(&launch).unwrap().id;
+    launch.committed = true;
+
+    let (stalled, in_read) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let (answered, out) = thread::scope(|s| {
+        let release = release;
+        let (registry, home, id) = (&registry, &home, &id);
+        let closing = s.spawn(move || {
+            crate::tree::IN_DISK_CHECK.set(Some(Box::new(move || {
+                stalled.send(()).unwrap();
+                let _ = gate.recv();
+            })));
+            let frame = serde_json::from_value(serde_json::json!({
+                "id": 1,
+                "request": { "op": "close", "id": id }
+            }))
+            .unwrap();
+            super::answer(
+                frame,
+                registry,
+                &AtomicBool::new(false),
+                &mut Default::default(),
+                home,
+                Some(&super::layout::Window::open(home)),
+                &mut super::layout::stamp(home),
+                &crate::queue::view::Device::MAC,
+            )
+        });
+        in_read
+            .recv_timeout(Duration::from_secs(30))
+            .expect("close reached its off-lock folder check");
+        let (tx, rx) = mpsc::channel();
+        s.spawn(move || {
+            tx.send(
+                registry
+                    .lock()
+                    .unwrap()
+                    .handle(crate::api::Request::Session(
+                        crate::api::SessionReq::Snapshot,
+                    ))
+                    .is_ok(),
+            )
+        });
+        let answered = rx.recv_timeout(Duration::from_secs(30)) == Ok(true);
+        release.send(()).unwrap();
+        (answered, closing.join().unwrap())
+    });
+    assert!(answered, "a snapshot waited on close's folder check");
+    assert!(out["response"]["Ok"].is_object(), "{out}");
+    drop(registry);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 // Q9 en-b-J7-1: a Codex start reads its sandbox config while it is prepared, off the registry lock.
 #[test]
 fn codex_start_sandbox_read_holds_no_registry_lock() {

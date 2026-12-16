@@ -198,6 +198,12 @@ fn folder_state_in(project: &Path, volumes: &Path) -> FolderState {
         },
     }
 }
+/// True when `path` is a `.scratch` directory or lies anywhere beneath one (temporary scratch workspaces).
+pub fn is_scratch_path(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, std::path::Component::Normal(name) if name == ".scratch"))
+}
+
 /// Ticket 1040 (Locate): `path` at its new place when it is `from` or lies under it; None for any other path.
 pub fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<std::path::PathBuf> {
     let rest = path.strip_prefix(from).ok()?;
@@ -918,3 +924,7 @@ mod tests {
         assert!(tree.moved(old, "blog").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod extra_tests;

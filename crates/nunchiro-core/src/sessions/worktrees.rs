@@ -40,7 +40,7 @@ impl Sessions {
             .values()
             .any(|e| e.meta.cwd.starts_with(path) && e.meta.state == SessionState::Running)
         {
-            return Err("close live worktree sessions first".into());
+            return Err(crate::worktree_clean::RESERVE_LIVE.into());
         }
         self.removing_worktrees.insert(path.to_path_buf());
         Ok(())
@@ -402,6 +402,13 @@ pub(super) fn read_worktree_store(file: &Path) -> Result<Option<Vec<u8>>, String
 struct WorktreeStore {
     version: u32,
     worktrees: Vec<Worktree>,
+}
+
+fn write_worktree_disk(file: &Path, disk: &WorktreeStore) -> Result<(), String> {
+    store::atomic_write(
+        file,
+        &serde_json::to_vec_pretty(disk).map_err(|e| e.to_string())?,
+    )
 }
 pub(crate) const WORKTREE_BUSY: &str = "worktree operation in progress"; // v1a-21
 /// A worktree's git calls (add, remove, ref reads) end after this.
@@ -855,7 +862,7 @@ impl WorktreePlan {
                         if lossy && self.confirm.as_ref() != Some(&loss) {
                             let listed = disk.worktrees.into_iter().filter(allowed).collect();
                             drop(lock);
-                            return Ok((Self::with_facts(listed), None, Some(loss)));
+                            return Ok((Self::with_facts(&self.home, listed), None, Some(loss)));
                         }
                         let mut remove: Vec<String> = vec!["worktree".into(), "remove".into()];
                         if loss.uncommitted_total > 0 {
@@ -882,10 +889,10 @@ impl WorktreePlan {
                     }
                     opened = Some(worktree);
                 }
-                store::atomic_write(
-                    &file,
-                    &serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?,
-                )?;
+                write_worktree_disk(&file, &disk)?;
+                if matches!(self.operation.as_str(), "forget" | "remove") {
+                    crate::worktree_clean::clear_blocker_for(&self.home, path);
+                }
             }
             // Ticket 990: the team mark only; no git call.
             "team" => {
@@ -896,17 +903,14 @@ impl WorktreePlan {
                     .find(|w| &w.path == path && allowed(w))
                     .ok_or("worktree not managed or outside grants")?;
                 worktree.team = (!self.label.is_empty()).then(|| self.label.clone());
-                store::atomic_write(
-                    &file,
-                    &serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?,
-                )?;
+                write_worktree_disk(&file, &disk)?;
             }
             _ => return Err("invalid worktree operation".into()),
         }
         let listed = disk.worktrees.into_iter().filter(allowed).collect();
         // The counts run `git` per worktree: after the lock, so a create or remove is not refused as busy meanwhile.
         drop(lock);
-        let mut listed = Self::with_facts(listed);
+        let mut listed = Self::with_facts(&self.home, listed);
         if let Some((path, branch)) = created_note {
             listed
                 .iter_mut()
@@ -973,7 +977,7 @@ impl WorktreePlan {
     }
     /// V2-8a: counts for present folders; a count that cannot be read leaves that worktree without facts. The branch is
     /// the one the folder is on now (an agent's own checkout), for the reply only; a detached folder keeps its record's.
-    fn with_facts(mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
+    fn with_facts(home: &Path, mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
         for w in worktrees.iter_mut().filter(|w| !w.missing) {
             // The full ref, cut here: a git before 2.40 cuts a name it shortens itself before a byte 0xA0 ("고").
             if let Ok(out) = crate::process::git_read(
@@ -986,7 +990,12 @@ impl WorktreePlan {
             {
                 w.branch = branch.to_string();
             }
-            w.facts = crate::worktree_clean::facts(&w.path, &w.project).ok();
+            w.facts = crate::worktree_clean::facts(&w.path, &w.project)
+                .ok()
+                .map(|mut f| {
+                    f.auto_clean_blocked = crate::worktree_clean::blocker_reason_for(home, &w.path);
+                    f
+                });
         }
         worktrees
     }

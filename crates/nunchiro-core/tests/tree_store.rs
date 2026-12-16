@@ -1069,3 +1069,150 @@ fn locate_is_all_or_nothing() {
     // The same Locate goes through once the folder can be written.
     assert_eq!(locate(&core, &old, &moved)["Ok"]["type"], "project_located");
 }
+
+fn git_cmd(dir: &Path, args: &[&str]) {
+    let out = home::git_env::scrubbed("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=f@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn closing_last_session_in_deleted_or_scratch_folder_does_not_add_to_tree() {
+    let core = Core::new();
+    // 1. Deleted folder (unpinned): remove on disk before closing its last session.
+    let deleted = core.project("ephemeral");
+    fs::remove_dir_all(&deleted).unwrap();
+    close_sessions(&core, &deleted);
+
+    // 2. Pinned missing folder (Q9 en-b-J6-1): user pin must be preserved so Locate still works.
+    let pinned_missing = core.project("pinned-missing");
+    core.tree(core.edit(json!({"op":"pin","project":pinned_missing,"pinned":true})));
+    fs::remove_dir_all(&pinned_missing).unwrap();
+    close_sessions(&core, &pinned_missing);
+
+    // 3. Temporary `.scratch/` folder: exists on disk, still must not be pinned in tree.toml.
+    let scratch_dir = core.home.join("repo/.scratch/tmp-work");
+    fs::create_dir_all(&scratch_dir).unwrap();
+    let scratch_canon = fs::canonicalize(&scratch_dir).unwrap();
+    let scratch_s = scratch_canon.to_str().unwrap().to_string();
+    let r = core.owner(json!({"op":"start","session":{
+        "kind":"shell","project":scratch_canon,"label":"tmp","args":["/bin/sh","-c","sleep 300"]}}));
+    assert_eq!(r["Ok"]["type"], "started", "{r}");
+    close_sessions(&core, &scratch_s);
+
+    let tree = core.tree(core.get());
+    let added: Vec<&str> = tree
+        .get("added")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let pins: Vec<&str> = tree
+        .get("pins")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        !added.contains(&deleted.as_str()),
+        "unfiled deleted folder should not be pinned into tree.toml added: {tree}"
+    );
+    assert!(
+        added.contains(&pinned_missing.as_str()) && pins.contains(&pinned_missing.as_str()),
+        "pinned missing folder must keep its pin and stay filed in tree.toml: {tree}"
+    );
+    assert!(
+        !added.contains(&scratch_s.as_str()),
+        ".scratch folder should not be pinned into tree.toml added: {tree}"
+    );
+}
+
+#[test]
+fn closing_last_session_in_manual_linked_worktree_skips_auto_add_without_resurrecting_parent() {
+    let core = Core::new();
+    // Place repo & linked worktree outside Nunchiro home so the home-folder guard accepts them.
+    let ext = home::short("wt-ext");
+    let repo_dir = ext.join("parent-repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    git_cmd(&repo_dir, &["init", "-q"]);
+    git_cmd(&repo_dir, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let repo = fs::canonicalize(&repo_dir).unwrap();
+    let repo_s = repo.to_str().unwrap().to_string();
+
+    // Create a manual linked git worktree via `git worktree add` (NOT in worktrees.json).
+    let wt_dir = ext.join("manual-wt");
+    git_cmd(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "manual-branch",
+            wt_dir.to_str().unwrap(),
+        ],
+    );
+    let wt = fs::canonicalize(&wt_dir).unwrap();
+    let wt_s = wt.to_str().unwrap().to_string();
+
+    let r = core.owner(json!({"op":"start","session":{
+        "kind":"shell","project":wt,"label":"wt","args":["/bin/sh","-c","sleep 300"]}}));
+    assert_eq!(r["Ok"]["type"], "started", "{r}");
+    close_sessions(&core, &wt_s);
+
+    let tree = core.tree(core.get());
+    let added: Vec<&str> = tree
+        .get("added")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        !added.contains(&wt_s.as_str()),
+        "manual linked worktree should not become a standalone project in tree.toml on close: {tree}"
+    );
+    assert!(
+        !added.contains(&repo_s.as_str()),
+        "closing a linked worktree session must never auto-add/resurrect its parent repo: {tree}"
+    );
+
+    // Explicitly adding a linked worktree folder via tree_edit preserves the exact canonical folder the user picked.
+    let added_reply = core.tree(core.edit(json!({"op":"add","project":wt_s,"added":true})));
+    let added2: Vec<&str> = added_reply
+        .get("added")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        added2.contains(&wt_s.as_str()),
+        "explicit add of linked worktree must preserve the exact folder the user picked: {added_reply}"
+    );
+    assert!(
+        !added2.contains(&repo_s.as_str()),
+        "explicit add of linked worktree must not rewrite to parent repo: {added_reply}"
+    );
+    let _ = fs::remove_dir_all(&ext);
+}

@@ -76,8 +76,8 @@ use state::{BoardCache, BreakerDedup, CloseHold, SendQueueMeta, TokenOrigins};
 mod unattended; // ORCH-2 U3 and the policy pass's registry reads
 pub(crate) mod worktrees;
 pub(crate) use {
-    answer::*, deliver::*, launch::*, machines::*, model_mode::*, observe::*, read::*, spawn::*,
-    start::*, worktrees::*,
+    answer::*, close::close_off_lock, close::close_request_off_lock, deliver::*, launch::*,
+    machines::*, model_mode::*, observe::*, read::*, spawn::*, start::*, worktrees::*,
 };
 use {
     close::*, codex_config::*, persist::*, program::*, refresh::*, screen::*, send::*, settings::*,

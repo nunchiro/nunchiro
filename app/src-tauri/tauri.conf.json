@@ -14,6 +14,9 @@
   },
   "bundle": {
     "active": false,
+    "macOS": {
+      "minimumSystemVersion": "15.0"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

@@ -1,6 +1,6 @@
 # Privacy
 
-Draft for the owner's approval (ticket 1130). Nothing in this file is approved yet.
+> Draft updated for v1 review — pending owner sign-off before public release. Nothing in this file is approved yet.
 
 Nunchiro has **no telemetry**: it sends no usage data, crash reports or analytics anywhere. It does not call a model
 itself. When Nunchiro runs `gh`, it sets `GH_TELEMETRY=0`.
@@ -13,7 +13,7 @@ What leaves your Mac is listed below. `tests/scenario/test_outbound_hosts.py` fa
 | Host | When | What is sent |
 |---|---|---|
 | `registry.npmjs.org` | When the app reads the state of installed agent tools (Claude Code, Codex, Gemini CLI, opencode): at most once an hour for each installed tool | The public package name, to read its latest version |
-| `github.com` | Only in the official signed release: an update check every 10 minutes for `latest.json` in this repository's GitHub Releases | A plain download request |
+| `github.com` | Only in the official signed release: an automatic update check at most once every 24 hours after a successful check (retrying every 10 minutes after a failed check; can be disabled in Settings > About) for `latest.json` in this repository's GitHub Releases, plus downloading the signed update archive when a newer verified release is found | Plain download requests |
 | `github.com` | Pull request badges and actions, through your own `gh` sign-in; "Install and restart" of a folder build reads `main` of this repository | What `gh` and `git` send for your account and repository |
 
 ## What connects only when you act
@@ -41,6 +41,23 @@ contact them.
 | `www.svengreb.de` | A theme credit |
 | `api.cdnjs.com` | The source of the library hashes that ship with the app; read when the list was made, not at run time |
 
+## Optional local macOS permissions (Nunchiro Hands)
+
+Everyday-life bots and Mac app control run through a separate nested helper (`Nunchiro Hands.app`, staged at
+`~/Library/Application Support/Nunchiro/Nunchiro Hands.app`) so the main `Nunchiro.app` bundle holds zero Calendar,
+Reminders, or Automation entitlements. The optional macOS permissions below are requested only when you enable and use
+those features:
+
+- **Calendar** and **Reminders** — read and update local Calendar and Reminders entries for allowed bots or approved Outbox cards.
+- **Automation (Notes)** — read local Apple Notes through the isolated helper.
+- **Accessibility** — execute closed, allowlisted Mac app actions under time-limited leases and a global stop key.
+- **Screen Recording (macOS 15.2+)** — stream a single allowed window to the local Hands Control Pane and capture local witness frames.
+
+Nunchiro itself uploads nothing from `Nunchiro Hands`: live video frames stay local on your Mac and are never sent to
+agents. However, text or data a bot reads through Hands (Calendar, Reminders, Notes, or Mac app snapshots) enters that
+bot's agent session and may reach its model vendor (see [What Nunchiro does not control](#what-nunchiro-does-not-control)).
+Calendar or Reminders entries you approve for writing can also sync through your own calendar or reminders account.
+
 ## What Nunchiro does not control
 
 - **Your agents.** Claude Code, Codex and other agents talk to their own vendors with your own sign-in. Their traffic
@@ -48,4 +65,6 @@ contact them.
 - **Other Macs you add.** Machines in Settings > Advanced > Machines connect over your own SSH configuration.
 - **Git.** Agents and you can fetch from and push to your repositories' remotes.
 
-Everything Nunchiro stores stays on your Mac in `~/.nunchiro`.
+Everything Nunchiro stores stays on your Mac in `~/.nunchiro`, `~/Library/Application Support/Nunchiro/` (staged
+`Nunchiro Hands` helper and local update metadata), `~/Library/WebKit/dev.nunchiro.app`,
+`~/Library/Caches/dev.nunchiro.app`, and `~/Library/Preferences/dev.nunchiro.app.plist`.

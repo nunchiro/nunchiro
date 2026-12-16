@@ -108,6 +108,106 @@ fn sandbox_denied_credential_store_reads() {
     }
 }
 #[test]
+fn sandbox_denied_package_and_cloud_credential_reads() {
+    let h = Home::new();
+    let fake_home = h.0.join("fake-home");
+
+    // Regular credential files, legacy cargo credentials, and a symlinked ~/.npmrc -> ~/dotfiles/npmrc.
+    let dotfiles_npmrc = fake_home.join("dotfiles/npmrc");
+    fs::create_dir_all(dotfiles_npmrc.parent().unwrap()).unwrap();
+    fs::write(&dotfiles_npmrc, "SECRET-NPMRC").unwrap();
+    let npmrc_link = fake_home.join(".npmrc");
+    std::os::unix::fs::symlink(&dotfiles_npmrc, &npmrc_link).unwrap();
+
+    let cargo_toml = fake_home.join(".cargo/credentials.toml");
+    let cargo_legacy = fake_home.join(".cargo/credentials");
+    fs::create_dir_all(cargo_toml.parent().unwrap()).unwrap();
+    fs::write(&cargo_toml, "SECRET-CARGO-TOML").unwrap();
+    fs::write(&cargo_legacy, "SECRET-CARGO-LEGACY").unwrap();
+
+    let pypirc = fake_home.join(".pypirc");
+    fs::write(&pypirc, "SECRET-PYPIRC").unwrap();
+
+    let gemini_dir = fake_home.join(".gemini");
+    let gemini_token = gemini_dir.join("token");
+    fs::create_dir_all(&gemini_dir).unwrap();
+    fs::write(&gemini_token, "SECRET-GEMINI").unwrap();
+
+    let gcloud_dir = fake_home.join(".config/gcloud");
+    let gcloud_token = gcloud_dir.join("token");
+    fs::create_dir_all(&gcloud_dir).unwrap();
+    fs::write(&gcloud_token, "SECRET-GCLOUD").unwrap();
+
+    let allowed = fake_home.join("allowed.txt");
+    fs::write(&allowed, "OK-ALLOWED").unwrap();
+
+    let denied_files = [
+        &npmrc_link,
+        &dotfiles_npmrc,
+        &cargo_toml,
+        &cargo_legacy,
+        &pypirc,
+    ];
+    let denied_dirs = [(&gemini_dir, &gemini_token), (&gcloud_dir, &gcloud_token)];
+
+    let mut script = format!(
+        "if [ \"$(/bin/cat '{}')\" != 'OK-ALLOWED' ]; then echo 'control-cat-failed' >&2; exit 21; fi\n\
+         if ! /usr/bin/stat '{}' >/dev/null 2>&1; then echo 'control-stat-failed' >&2; exit 22; fi\n",
+        allowed.display(),
+        allowed.display()
+    );
+    for path in denied_files {
+        script.push_str(&format!(
+            "if /bin/cat '{}' >/dev/null 2>&1; then echo 'allowed-cat:{}' >&2; exit 41; fi\n\
+             if /usr/bin/stat '{}' >/dev/null 2>&1; then echo 'allowed-lstat:{}' >&2; exit 42; fi\n\
+             if /usr/bin/stat -L '{}' >/dev/null 2>&1; then echo 'allowed-stat:{}' >&2; exit 43; fi\n",
+            path.display(),
+            path.display(),
+            path.display(),
+            path.display(),
+            path.display(),
+            path.display(),
+        ));
+    }
+    for (dir, token) in denied_dirs {
+        script.push_str(&format!(
+            "if /bin/ls '{}' >/dev/null 2>&1; then echo 'allowed-ls:{}' >&2; exit 44; fi\n\
+             if /usr/bin/stat '{}' >/dev/null 2>&1; then echo 'allowed-dir-stat:{}' >&2; exit 45; fi\n\
+             if /bin/cat '{}' >/dev/null 2>&1; then echo 'allowed-cat:{}' >&2; exit 46; fi\n\
+             if /usr/bin/stat '{}' >/dev/null 2>&1; then echo 'allowed-stat:{}' >&2; exit 47; fi\n",
+            dir.display(),
+            dir.display(),
+            dir.display(),
+            dir.display(),
+            token.display(),
+            token.display(),
+            token.display(),
+            token.display(),
+        ));
+    }
+    script.push_str("echo ALL-DENIED\n");
+
+    let proof = h.proof(&script);
+    for read in [None, Some(vec![fake_home.clone()])] {
+        let mut p = h.profile();
+        p.read = read;
+        assert_eq!(sandbox::run(&p, &proof).unwrap(), b"ALL-DENIED\n");
+    }
+
+    assert_eq!(fs::read_to_string(&dotfiles_npmrc).unwrap(), "SECRET-NPMRC");
+    assert_eq!(
+        fs::read_to_string(&cargo_toml).unwrap(),
+        "SECRET-CARGO-TOML"
+    );
+    assert_eq!(
+        fs::read_to_string(&cargo_legacy).unwrap(),
+        "SECRET-CARGO-LEGACY"
+    );
+    assert_eq!(fs::read_to_string(&pypirc).unwrap(), "SECRET-PYPIRC");
+    assert_eq!(fs::read_to_string(&gemini_token).unwrap(), "SECRET-GEMINI");
+    assert_eq!(fs::read_to_string(&gcloud_token).unwrap(), "SECRET-GCLOUD");
+}
+#[test]
 fn sandbox_denied_write_outside_cache() {
     let h = Home::new();
     let out = h.0.join("outside");

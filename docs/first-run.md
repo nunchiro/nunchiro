@@ -1,6 +1,10 @@
 # First run on this Mac
 
-An unsigned local build for the Mac that built it. No `/Applications`, no sudo, no paid signing (an optional local identity, below).
+Official release builds (`Nunchiro.dmg` from the Releases page) are signed with a Developer ID and notarized by Apple
+for macOS 15 or later on Apple silicon. Open the DMG, drag `Nunchiro.app` to `/Applications`, and launch it.
+
+You can also build and run locally from source on your own Mac (no `/Applications`, no sudo, signed with an optional
+local identity below).
 
 ## Install
 
@@ -92,6 +96,25 @@ sign with this identity without a prompt, and the designated requirement trusts 
 Nunchiro's identifier, so such a binary would inherit Nunchiro's Files and Folders grants. Grant Removable Volumes
 (and the folders you need), not Full Disk Access.
 
+### Optional Nunchiro Hands permissions
+
+If you enable everyday-life bots or Mac app control, Nunchiro uses a separate background helper (`Nunchiro Hands.app`,
+staged at `~/Library/Application Support/Nunchiro/Nunchiro Hands.app`) that holds its own macOS permissions separately
+from the main `Nunchiro.app` bundle. Every permission below is optional and only requested when you use that feature:
+
+- **Calendar** — read and update calendars when a bot is allowed or you approve an Outbox card.
+- **Reminders** — read and update reminders when a bot is allowed or you approve an Outbox card.
+- **Automation (Apple Notes)** — read Apple Notes through the isolated helper.
+- **Accessibility** — perform allowlisted, time-leased Mac app actions under a global stop key.
+- **Screen Recording (macOS 15.2+)** — stream a single allowed window to the live Hands Control Pane and capture local
+  witness frames.
+
+None of these permissions are required for standard coding-agent sessions. Nunchiro itself uploads nothing from
+`Nunchiro Hands`, and live video frames stay local and are never sent to agents. Text or data a bot reads through
+Hands (Calendar, Reminders, Notes, or Mac app snapshots) enters that bot's agent session and may reach its model vendor
+(see [PRIVACY.md](../PRIVACY.md#what-nunchiro-does-not-control)), and approved calendar or reminders writes can sync
+through your own account.
+
 ## First session
 
 In the window, start a Claude session in a folder Claude already trusts. A trust dialog
@@ -124,11 +147,13 @@ again.
 How you update depends on how the app was built.
 
 - **A release build** (`Nunchiro.dmg` from the Releases page, installed in Applications) checks the latest release for
-  a newer `latest.json` when it starts and every 10 minutes after, or when you run "Check for updates" in the command
-  palette. The update is verified (signature and version) before it shows. When one is ready, the status bar shows
-  "New build <version> ready". "Install and restart" checks the new bundle, swaps it in, replaces the core and
-  relaunches the window. Sessions keep running. If any step fails, the old app and core come back. You can also
-  install a new release by hand: download the new `Nunchiro.dmg` and replace the app.
+  a newer `latest.json` at most once every 24 hours after a successful check (retrying every 10 minutes after a failed
+  check; automatic checks can be turned off in Settings > About), or when you run "Check for updates" in the command
+  palette. When a newer release is found, Nunchiro downloads and verifies the signed update archive (signature and
+  version) before offering to install it. When one is ready, the status bar shows "New build <version> ready".
+  "Install and restart" checks the new bundle, swaps it in, replaces the core and relaunches the window. Sessions keep
+  running. If any step fails, the old app and core come back. You can also install a new release by hand: download the
+  new `Nunchiro.dmg` and replace the app.
 - **A build from the update folder** updates itself. Set the folder in Settings > About ("Update folder"): it holds a
   built `Nunchiro.app` and its `nunchiro-build.json` stamp. When the folder has a newer build, the status bar shows
   "New build <version> ready", and "Install and restart" works as above. Only a build made with `NUNCHIRO_UPDATE_REPO`
@@ -141,7 +166,10 @@ How you update depends on how the app was built.
 `nunchiro serve stop --yes` first. Then:
 
 ```sh
-rm -rf ~/Applications/Nunchiro.app
+rm -rf /Applications/Nunchiro.app ~/Applications/Nunchiro.app
+rm -rf "$HOME/Library/Application Support/Nunchiro"   # staged Nunchiro Hands helper and local update metadata
+rm -rf ~/Library/WebKit/dev.nunchiro.app ~/Library/Caches/dev.nunchiro.app
+rm -f ~/Library/Preferences/dev.nunchiro.app.plist
 rm -f ~/.local/bin/nunchiro
 rm -f ~/Library/LaunchAgents/dev.nunchiro.app.login.plist   # only if you turned on start-at-login
 ```

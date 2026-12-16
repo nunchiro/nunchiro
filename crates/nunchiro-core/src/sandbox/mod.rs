@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod daily;
+#[cfg(test)]
+mod policy_tests;
 pub mod proxy;
 pub mod readonly;
 pub use daily::{
@@ -76,17 +78,55 @@ fn literal(path: &Path) -> Result<String, String> {
     }
     Ok(format!("\"{text}\""))
 }
+fn canonical_nearest_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut missing = Vec::new();
+    let mut cur = path;
+    while let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) {
+        missing.push(name.to_os_string());
+        if let Ok(mut resolved) = fs::canonicalize(parent) {
+            for part in missing.into_iter().rev() {
+                resolved.push(part);
+            }
+            return Some(resolved);
+        }
+        cur = parent;
+    }
+    None
+}
 // Preserve the same boundary through both configured and resolved home/cache paths.
 fn subpath(path: &Path) -> Result<String, String> {
-    let configured = format!("(subpath {})", literal(path)?);
+    let mut paths = vec![path.to_path_buf()];
     match path.canonicalize() {
-        Ok(resolved) if resolved != path => Ok(format!(
-            "(require-any {configured} (subpath {}))",
-            literal(&resolved)?
-        )),
-        Ok(_) => Ok(configured),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(configured),
-        Err(e) => Err(e.to_string()),
+        Ok(resolved) => {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+                && let Ok(canon_parent) = fs::canonicalize(parent)
+            {
+                let via_parent = canon_parent.join(name);
+                if !paths.contains(&via_parent) {
+                    paths.push(via_parent);
+                }
+            }
+            if !paths.contains(&resolved) {
+                paths.push(resolved);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(resolved) = canonical_nearest_ancestor(path)
+                && !paths.contains(&resolved)
+            {
+                paths.push(resolved);
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let parts = paths
+        .iter()
+        .map(|p| Ok(format!("(subpath {})", literal(p)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    if parts.len() == 1 {
+        Ok(parts.into_iter().next().unwrap())
+    } else {
+        Ok(format!("(require-any {})", parts.join(" ")))
     }
 }
 // v1b-33: what any scoped run reads: system and Homebrew folders. Only `/System/Library` and the cryptexes of
@@ -157,6 +197,12 @@ fn policy(p: &Profile, port: u16) -> Result<String, String> {
             ".netrc",
             ".git-credentials",
             "Library/Keychains",
+            ".npmrc",
+            ".cargo/credentials.toml",
+            ".cargo/credentials",
+            ".pypirc",
+            ".gemini",
+            ".config/gcloud",
         ])
         .map(|d| p.user_home.join(d))
         .collect();

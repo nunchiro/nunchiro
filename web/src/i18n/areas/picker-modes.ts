@@ -30,11 +30,32 @@ declare module '../index' {
     'pk.pendingApplying': true;
     'pk.pendingFailed': true;
     'pk.keepModel': true;
+    'pk.showLess': true;
+    'pk.favorites': true;
+    'pk.favorite': true;
+    'pk.search': true;
+    'pk.noMatch': true;
+    'pk.noFavorites': true;
+    'pk.noModels': true;
+    'pk.level': true;
+    'pk.ownLevel': true;
+    'pk.levelAfter': true;
+    'pk.handNote': true;
+    'pk.manage': true;
+    'pk.keyPick': true;
+    'pk.keyMove': true;
+    'pk.keyClose': true;
+    'pk.level.low': true;
+    'pk.level.medium': true;
+    'pk.level.high': true;
+    'pk.level.xhigh': true;
+    'pk.level.max': true;
+    'pk.level.ultra': true;
   }
 }
 
 export const en = {
-  'pk.more': 'More models',
+  'pk.more': 'Show more',
   'pk.yourModels': 'Your models · starts a new {who} session',
   'pk.fastGroup': 'Fast mode',
   'pk.fastEnable': 'Enable fast mode',
@@ -58,10 +79,32 @@ export const en = {
   'pk.notRead': 'not read yet',
   'pk.nextTurn': 'Applies when this turn ends.',
   'pk.nextTurnCodex': 'Applies when this turn ends. Codex restarts in the same conversation.',
-  'pk.pendingNext': '{from} → {to} · next turn',
+  'pk.pendingNext': '→ {to} · next turn',
   'pk.pendingApplying': 'Switching to {to}…',
   'pk.pendingFailed': 'Not switched: {reason}. Still on {model}.',
   'pk.keepModel': 'Keep {model}',
+  // The shared popover's own words, English only until the translation pass.
+  'pk.showLess': 'Show less',
+  'pk.favorites': 'Favorites',
+  'pk.favorite': 'Favorite {model}',
+  'pk.search': 'Search models',
+  'pk.noMatch': 'No matching models',
+  'pk.noFavorites': 'Star a model and it shows here.',
+  'pk.noModels': 'No models listed.',
+  'pk.level': 'Thinking level',
+  'pk.ownLevel': 'This agent sets its own level.',
+  'pk.levelAfter': 'Levels show after the model switches.',
+  'pk.handNote': 'Picking {who} here hands this chat over. It starts when you press Enter.',
+  'pk.manage': 'Add or manage agents…',
+  'pk.keyPick': 'Pick',
+  'pk.keyMove': 'Move',
+  'pk.keyClose': 'Close',
+  'pk.level.low': 'Low',
+  'pk.level.medium': 'Medium',
+  'pk.level.high': 'High',
+  'pk.level.xhigh': 'Extra',
+  'pk.level.max': 'Max',
+  'pk.level.ultra': 'Ultra',
 };
 export const ko = {
   'pk.more': '다른 모델',

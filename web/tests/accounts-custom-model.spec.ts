@@ -202,7 +202,9 @@ test('358-custom-models-picker: the composer offers a custom id on Codex, which 
   await app.getByRole('button', { name: 'Terminal', exact: true }).click(); // the input box is drawn once the window fits the terminal
   await expect.poll(() => core.screen(codex.id)).toContain('gpt-fixture redrawn');
   await chip.click();
+  await menu.getByRole('menuitem', { name: 'Show more' }).click(); // Codex lists more than seven
   await menu.getByRole('menuitemradio', { name: '내 코덱스' }).click();
+  await app.keyboard.press('Escape'); // the pick goes as the popover closes
   await expect(chip).toHaveText('Codex · 내 코덱스');
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { kind: string; state: string; model?: string }[]).find((s) => s.kind === 'codex' && s.state === 'running')?.model).toBe('gpt-x-preview');
 });

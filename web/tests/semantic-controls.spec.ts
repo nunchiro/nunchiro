@@ -84,7 +84,6 @@ const NOT_CONTROLS: { file: string; needle: string; why: string }[] = [
   { file: 'board/DoneFacts.tsx', needle: 'className="bdetail"', why: 'stops the card behind from taking a click in its detail popover; its trigger is a native button' },
   { file: 'images/Chips.tsx', needle: 'className="iname"', why: 'the chip name forwards a click to the thumbnail button beside it' },
   { file: 'images/Thumbnail.tsx', needle: 'className="iview"', why: 'a dialog: a click on its backdrop closes it, Esc and the close button do the same' },
-  { file: 'picker/Picker.tsx', needle: 'pk-sub', why: 'stops a click in the submenu from closing the menu; its rows are menu items' },
   { file: 'queue/Knock.tsx', needle: 'className="knocks"', why: 'stops a click on a knock button from reaching the row behind' },
   { file: 'settings/accounts/head.tsx', needle: 'data-row={id}', why: 'the head row: a larger pointer target over two native buttons (the name and the chevron)' },
   { file: 'settings/accounts/sections.tsx', needle: 'className="acct-menu"', why: 'closes the ⋯ menu after one of its buttons ran' },

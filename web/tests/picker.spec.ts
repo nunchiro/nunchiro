@@ -27,8 +27,12 @@ const switches = (core: Core) =>
     .readFileSync(path.join(core.home, 'core.log'), 'utf8')
     .split('\n')
     .filter((l) => l.startsWith('switch session='));
-const chip = (page: Page, menu: 'model' | 'effort') => page.locator(`[data-picker="${menu}"]`);
+const chip = (page: Page) => page.locator('[data-picker="model"]');
+const pop = (page: Page) => page.locator('.pk-pop');
 const menu = (page: Page, which: 'model' | 'effort') => page.locator(`[data-menu="${which}"]`);
+const tab = (page: Page, name: string) => pop(page).getByRole('tab', { name, exact: true });
+/** Picks wait for the popover to close; this closes it and sends them. */
+const done = (page: Page) => page.keyboard.press('Escape');
 type Key = { code: string; key: string; ctrlKey?: boolean; metaKey?: boolean };
 const physical = (page: Page, init: Key) =>
   page.evaluate((i) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...i })), init);
@@ -38,8 +42,8 @@ test('picker hand-off leaves out an agent that is off', async ({ app, core }) =>
   fakeAgents(core);
   start(core, 'claude');
   await openWindow(app);
-  await chip(app, 'model').click();
-  await menu(app, 'model').locator('[data-item="more"]').click(); // W35: the hand-off group is under More models ›
+  await chip(app).click();
+  await tab(app, 'Codex').click(); // another agent's hand-off is in its own tab
   await expect(menu(app, 'model').locator('[data-item="handoff-codex"]')).toHaveCount(1);
   await app.evaluate(() => {
     const key = 'nunchiro.settings.v1';
@@ -47,11 +51,10 @@ test('picker hand-off leaves out an agent that is off', async ({ app, core }) =>
     localStorage.setItem(key, JSON.stringify({ ...s, features: { ...s.features, 'agents.off': ['codex'] } }));
   });
   await app.reload();
-  await chip(app, 'model').click();
+  await chip(app).click();
   await expect(menu(app, 'model').getByRole('menuitemradio', { name: 'Opus' })).toBeVisible();
-  await menu(app, 'model').locator('[data-item="more"]').click();
   await expect(menu(app, 'model').locator('[data-item="handoff-claude"]')).toHaveCount(0); // a Claude session hands off to others only
-  await expect(menu(app, 'model').locator('[data-item="handoff-codex"]')).toHaveCount(0);
+  await expect(tab(app, 'Codex')).toHaveCount(0);
 });
 
 test('picker click sends one SwitchModel', async ({ app, core }) => {
@@ -60,50 +63,54 @@ test('picker click sends one SwitchModel', async ({ app, core }) => {
   const sent: string[] = [];
   app.on('websocket', (ws) => ws.on('framesent', (f) => typeof f.payload === 'string' && f.payload.includes('switch_model') && sent.push(f.payload)));
   await openWindow(app);
-  await expect(chip(app, 'model')).toHaveText('Claude · Haiku'); // the ▾ is an Octicon now (STYLE 2026-10-28)
-  await expect(chip(app, 'model').locator('svg[data-icon="triangle-down"]')).toHaveCount(1);
-  await expect(chip(app, 'effort')).toHaveText('effort default');
+  await expect(chip(app)).toHaveText('Claude · Haiku'); // the ▾ is an Octicon now (STYLE 2026-10-28)
+  await expect(chip(app).locator('svg[data-icon="triangle-down"]')).toHaveCount(1);
   await expect.poll(() => core.read(s.id)).toContain('❯');
-  // Opening, hovering, browsing and closing both menus sends nothing.
-  await chip(app, 'model').click();
-  await expect(menu(app, 'model').getByRole('menuitemradio')).toHaveCount(4); // W35 mockup 2: the four aliases, no Default row
+  // Opening, hovering, browsing and closing the popover sends nothing.
+  await chip(app).click();
+  await expect(menu(app, 'model').getByRole('menuitemradio')).toHaveCount(4); // the four aliases, no Default row
   await menu(app, 'model').getByRole('menuitemradio', { name: 'Opus' }).hover();
-  await app.keyboard.press('Escape');
-  await chip(app, 'model').click();
-  await chip(app, 'model').click();
-  await chip(app, 'effort').focus();
+  await done(app);
+  await chip(app).click();
+  await chip(app).click();
+  await chip(app).focus();
   await app.keyboard.press('ArrowDown');
+  await expect(menu(app, 'model').getByRole('menuitemradio', { name: 'Haiku' })).toBeFocused();
+  await app.keyboard.press('ArrowRight'); // the row's star, then the levels
+  await app.keyboard.press('ArrowRight');
   // A running Claude session offers levels only ("Default" would leave Claude's effort as it is).
   await expect(menu(app, 'effort').getByRole('menuitemradio')).toHaveCount(5);
-  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'low' })).toBeFocused();
+  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'Low' })).toBeFocused();
   await app.keyboard.press('ArrowDown');
-  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'medium' })).toBeFocused();
-  await app.keyboard.press('Escape');
-  await expect(menu(app, 'effort')).toHaveCount(0);
-  await expect(chip(app, 'effort')).toBeFocused();
+  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'Medium' })).toBeFocused();
+  await done(app);
+  await expect(pop(app)).toHaveCount(0);
+  await expect(chip(app)).toBeFocused();
   // Anything the browsing had sent would show up in the totals checked at the end.
-  // One click: one request, one picker batch (opened by meta+p, confirmed once with `s`), one log line.
-  await chip(app, 'model').click();
+  // One pick: one request, one picker batch (opened by meta+p, confirmed once with `s`), one log line.
+  await chip(app).click();
   await menu(app, 'model').getByRole('menuitemradio', { name: 'Sonnet' }).click();
-  await expect(chip(app, 'model')).toHaveText('Claude · Sonnet');
+  await done(app);
+  await expect(chip(app)).toHaveText('Claude · Sonnet');
   await expect.poll(() => sent.length).toBe(1);
   expect(JSON.parse(sent[0]).request).toEqual({ op: 'switch_model', id: s.id, model: 'sonnet', effort: null });
   expect(reads(core, s.id).filter((r) => r === '1b70')).toHaveLength(1);
   expect(reads(core, s.id).filter((r) => r === '73')).toHaveLength(1);
   await expect.poll(() => switches(core).length).toBe(1);
-  // Effort by keyboard: Enter on a focused item is the click (once the first switch has finished).
-  await expect(chip(app, 'effort')).toHaveAttribute('aria-disabled', 'false');
-  await chip(app, 'effort').focus();
+  // Effort by keyboard: Enter on a focused level is the click (once the first switch has finished).
+  await expect(chip(app)).toHaveAttribute('aria-disabled', 'false');
+  await chip(app).focus();
   await app.keyboard.press('ArrowDown');
-  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'low' })).toBeFocused();
-  await app.keyboard.press('End'); // the Ultracode switch is the last row (W35)
-  await app.keyboard.press('ArrowUp');
-  await app.keyboard.press('ArrowUp');
-  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'xHigh' })).toBeFocused();
+  await app.keyboard.press('ArrowRight');
+  await app.keyboard.press('ArrowRight');
+  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'Low' })).toBeFocused();
+  for (let i = 0; i < 3; i++) await app.keyboard.press('ArrowDown');
+  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: 'Extra' })).toBeFocused();
   await app.keyboard.press('Enter');
-  await expect(chip(app, 'effort')).toHaveText('effort xHigh');
+  await done(app);
+  await expect(chip(app)).toHaveText('Claude · Sonnet Extra');
   await expect.poll(() => switches(core).length).toBe(2);
-  // Two clicks in all: two requests, two picker batches, and nothing from opening or browsing the menus.
+  // Two closes with a pick in all: two requests, two picker batches, and nothing from opening or browsing.
   await expect.poll(() => sent.length).toBe(2);
   expect(JSON.parse(sent[1]).request).toEqual({ op: 'switch_model', id: s.id, model: 'sonnet', effort: 'xhigh' });
   // Every byte the agent ever read: the two picker batches and nothing else (no menu key reached the PTY).
@@ -117,13 +124,14 @@ test('picker: a Codex switch resumes the conversation and the tab follows it', a
   const s = start(core, 'codex', '--model', 'gpt-6-luna', '--effort', 'medium');
   await expect.poll(() => core.cli('snapshot', '--json').sessions[0].agent_session_id).toBe('FAKE-CODEX-123');
   await openWindow(app);
-  await expect(chip(app, 'model')).toHaveText('Codex · GPT-6-Luna'); // ticket 1100: Codex's own name
+  await expect(chip(app)).toHaveText('Codex · GPT-6-Luna Medium'); // ticket 1100: Codex's own name
   // AGENTVIEW: the agent redraws when the window fits its terminal, which lives in the side pane.
   await app.getByRole('button', { name: 'Terminal', exact: true }).click();
   await expect.poll(() => core.screen(s.id)).toContain('gpt-fixture redrawn');
-  await chip(app, 'effort').click();
-  await menu(app, 'effort').getByRole('menuitemradio', { name: 'low' }).click();
-  await expect(chip(app, 'effort')).toHaveText('effort low');
+  await chip(app).click();
+  await menu(app, 'effort').getByRole('menuitemradio', { name: 'Low' }).click();
+  await done(app);
+  await expect(chip(app)).toHaveText('Codex · GPT-6-Luna Low');
   const next = core.cli('snapshot', '--json').sessions.find((x: { state: string }) => x.state === 'running');
   expect(next.id).not.toBe(s.id);
   await expect(app.locator('.tab[aria-selected="true"]')).toHaveAttribute('data-tab', next.id);
@@ -150,8 +158,9 @@ test('picker: says why it cannot switch; a shell session has no picker', async (
   await expect(term.locator('.xterm-helper-textarea')).toBeFocused();
   await app.keyboard.type('draft');
   await expect.poll(() => app.locator(`.term[data-session="${s.id}"] .xterm-rows`).innerText()).toContain('❯ draft');
-  await chip(app, 'model').click();
+  await chip(app).click();
   await menu(app, 'model').getByRole('menuitemradio', { name: 'Opus' }).click();
+  await done(app);
   await expect(app.locator('.pk-msg[data-error]')).toContainText("text is in Claude's input box");
   expect(reads(core, s.id).filter((r) => r === '1b70')).toHaveLength(0);
 });
@@ -161,8 +170,9 @@ test('picker_failure_message_clears_on_handoff', async ({ app, core }) => {
   // `--fixture-picker=newer` draws a picker the core does not recognise, so a Claude model pick fails.
   start(core, 'claude', '--model', 'haiku', '--', '--fixture-picker=newer');
   await openWindow(app);
-  await chip(app, 'model').click();
+  await chip(app).click();
   await menu(app, 'model').getByRole('menuitemradio', { name: 'Opus' }).click();
+  await done(app);
   const msg = app.locator('.pk-msg[data-error]');
   // An unrecognised picker only fails once the core has waited 4 s for it (model_mode.rs), so the default 5 s expect
   // timeout leaves 1 s for the settle, the screen read and the page render: too little for a loaded WebKit runner.
@@ -180,8 +190,8 @@ test('picker_failure_message_clears_on_handoff', async ({ app, core }) => {
   await app.emulateMedia({ colorScheme: 'dark' });
   await shot('failed-dark');
   // Choosing a hand-off row is the owner moving on: the stale failure goes away at once.
-  await chip(app, 'model').click();
-  await menu(app, 'model').locator('[data-item="more"]').click();
+  await chip(app).click();
+  await tab(app, 'Codex').click();
   await menu(app, 'model').locator('[data-item="handoff-codex"]').click();
   await expect(app.locator('.pk-msg')).toHaveCount(0);
   await shot('handoff-dark');
@@ -221,7 +231,7 @@ test('picker: Hangul composition survives opening the menu; prefix keys still wo
   if (browserName === 'chromium') {
     const cdp = await app.context().newCDPSession(app);
     await cdp.send('Input.imeSetComposition', { text: '누', selectionStart: 1, selectionEnd: 1 });
-    await chip(app, 'model').click();
+    await chip(app).click();
     await expect(menu(app, 'model')).toBeVisible();
     await expect(box).toBeFocused();
     await cdp.send('Input.insertText', { text: '눈' });
@@ -230,12 +240,12 @@ test('picker: Hangul composition survives opening the menu; prefix keys still wo
     await expect(menu(app, 'model')).toHaveCount(0);
   }
   // Menu keys are physical codes: a Korean input source's key values do not matter.
-  await chip(app, 'effort').focus();
+  await chip(app).focus();
   await physical(app, { code: 'ArrowDown', key: 'ArrowDown' });
-  await expect(menu(app, 'effort')).toBeVisible();
+  await expect(pop(app)).toBeVisible();
   await physical(app, { code: 'Escape', key: 'Escape' });
-  await expect(menu(app, 'effort')).toHaveCount(0);
-  await chip(app, 'effort').focus();
+  await expect(pop(app)).toHaveCount(0);
+  await chip(app).focus();
   await physical(app, { code: 'ArrowDown', key: 'ArrowDown' });
   await physical(app, { code: 'Space', key: ' ', ctrlKey: true });
   await expect(app.locator('.prefix-armed')).toBeVisible();
@@ -264,28 +274,22 @@ test('picker: Codex models come from its own catalog', async ({ app, core }) => 
   fs.writeFileSync(path.join(core.home, 'codex-home/models_cache.json'), JSON.stringify(recorded));
   start(core, 'codex', '--model', 'gpt-6.2-sol', '--effort', 'ultra');
   await openWindow(app);
-  await expect(chip(app, 'model')).toHaveText('Codex · GPT-6.2 Sol');
-  await chip(app, 'model').click();
+  await expect(chip(app)).toHaveText('Codex · GPT-6.2 Sol Ultra');
+  await chip(app).click();
   await expect(menu(app, 'model').getByRole('menuitemradio', { name: 'GPT-6.2 Sol' })).toBeVisible();
   await expect(menu(app, 'model').getByText('GPT-Reserve')).toHaveCount(0);
-  await app.keyboard.press('Escape');
-  await chip(app, 'effort').click();
-  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: /^ultra/ })).toBeVisible();
+  await expect(menu(app, 'effort').getByRole('menuitemradio', { name: /^Ultra/ })).toBeVisible();
 });
 
-test('picker shots: composer with each menu open', async ({ app, core }) => {
+test('picker shots: composer with the popover open', async ({ app, core }) => {
   fakeAgents(core);
   start(core, 'claude', '--model', 'opus', '--effort', 'high');
   await openWindow(app);
   const out = path.join(REPO, '.scratch/shots');
   fs.mkdirSync(out, { recursive: true });
-  await expect(chip(app, 'model')).toHaveText('Claude · Opus');
+  await expect(chip(app)).toHaveText('Claude · Opus High');
   await app.locator('.composer').screenshot({ path: path.join(out, 'picker-chips.png') });
-  for (const which of ['model', 'effort'] as const) {
-    await chip(app, which).click();
-    await expect(menu(app, which)).toBeVisible();
-    const box = (await app.locator('.composer').boundingBox())!;
-    await app.screenshot({ path: path.join(out, `picker-${which}-menu.png`), clip: { x: box.x, y: box.y - 230, width: box.width, height: box.height + 230 } });
-    await app.keyboard.press('Escape');
-  }
+  await chip(app).click();
+  await expect(pop(app)).toBeVisible();
+  await app.screenshot({ path: path.join(out, 'picker-popover.png') });
 });

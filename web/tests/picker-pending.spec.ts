@@ -24,7 +24,9 @@ function fakeAgents(core: Core) {
   for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(core.home, 'bin', name), fs.readFileSync(src), { mode: 0o700 });
 }
 
-const chip = (app: Page, which: 'model' | 'effort') => app.locator(`[data-picker="${which}"]`);
+const chip = (app: Page) => app.locator('[data-picker="model"]');
+/** Picks wait for the popover to close; this closes it and sends them. */
+const done = (app: Page) => app.keyboard.press('Escape');
 const menu = (app: Page, which: 'model' | 'effort') => app.locator(`[data-menu="${which}"]`);
 const pend = (app: Page) => app.locator('.pk-pend');
 const box = (app: Page) => app.locator('.composer textarea');
@@ -75,13 +77,14 @@ test('picker_pending_chip_compose_overwrite_cancel_applying_and_failed', async (
   await expect(app.locator('.composer .send')).toHaveAccessibleName('Stop', { timeout: 10_000 });
 
   // Model menu opens while working, shows next-turn line, dims Fast mode.
-  await chip(app, 'model').click();
+  await chip(app).click();
   await expect(menu(app, 'model')).toBeVisible();
   await expect(menu(app, 'model').locator('.pk-help').first()).toHaveText('Applies when this turn ends.');
-  await expect(menu(app, 'model').locator('[data-toggle="fast"]')).toHaveAttribute('aria-disabled', 'true');
+  await expect(menu(app, 'effort').locator('[data-toggle="fast"]')).toHaveAttribute('aria-disabled', 'true');
 
   // Pick Sonnet -> pending chip shows Opus -> Sonnet · next turn.
   await menu(app, 'model').getByRole('menuitemradio', { name: /Sonnet/ }).click();
+  await done(app);
   await expect(pend(app)).toBeVisible();
   await expect(pend(app)).toHaveAttribute('data-pending-switch', 'queued');
   await expect(pend(app).locator('.pk-pend-t')).toContainText('→');
@@ -89,18 +92,20 @@ test('picker_pending_chip_compose_overwrite_cancel_applying_and_failed', async (
   await expect(pend(app).locator('.pk-pend-t')).toContainText('next turn');
 
   // Effort menu while busy dims Ultracode and composes with the pending model (Sonnet + high).
-  await chip(app, 'effort').click();
+  await chip(app).click();
   await expect(menu(app, 'effort').locator('.pk-help').first()).toHaveText('Applies when this turn ends.');
   await expect(menu(app, 'effort').locator('[data-toggle="ultracode"]')).toHaveAttribute('aria-disabled', 'true');
-  await menu(app, 'effort').getByRole('menuitemradio', { name: /high/i }).first().click();
+  await menu(app, 'effort').getByRole('menuitemradio', { name: 'High', exact: true }).click();
+  await done(app);
   await expect.poll(() => w.sent.filter((r) => r.op === 'switch_model').length).toBeGreaterThanOrEqual(2);
   const composed = w.sent.filter((r) => r.op === 'switch_model').at(-1);
   expect(composed?.model).toBe('sonnet');
   expect(composed?.effort).toBe('high');
 
   // Overwrite: picking Haiku replaces Sonnet (last pick wins).
-  await chip(app, 'model').click();
+  await chip(app).click();
   await menu(app, 'model').getByRole('menuitemradio', { name: /Haiku/ }).click();
+  await done(app);
   await expect(pend(app).locator('.pk-pend-t')).toContainText('Haiku');
 
   // × cancels by sending the running pair (opus, medium) and clears the chip.
@@ -154,7 +159,7 @@ test('picker_pending_codex_menu_copy_and_delayed_tab_follow_keeps_draft_and_queu
   await expect(app.locator('.composer .send')).toHaveAccessibleName('Stop', { timeout: 10_000 });
 
   // Codex busy menu shows the Codex-specific restart copy.
-  await chip(app, 'model').click();
+  await chip(app).click();
   await expect(menu(app, 'model').locator('.pk-help').first()).toHaveText(
     'Applies when this turn ends. Codex restarts in the same conversation.',
   );
@@ -316,9 +321,10 @@ test('picker_pending_acp_model_pick_omits_effort_for_different_model', async ({ 
   ownerOk(core, { op: 'agent_prompt', id, text: `hold-deaf:${gate}` });
   await expect(app.locator('.composer .send')).toHaveAccessibleName('Stop', { timeout: 10_000 });
 
-  await chip(app, 'model').click();
+  await chip(app).click();
   await expect(menu(app, 'model')).toBeVisible();
   await menu(app, 'model').getByRole('menuitemradio', { name: /Smart/i }).click();
+  await done(app);
 
   // Picking a different ACP model must NOT carry over the running model's effort ("high"): sends effort: null!
   await expect.poll(() => w.sent.filter((r) => r.op === 'switch_model').length).toBeGreaterThanOrEqual(1);

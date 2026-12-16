@@ -36,7 +36,7 @@ function watch(app: Page) {
 async function pick(app: Page, to: string) {
   await app.locator('[data-picker="model"]').click();
   const menu = app.locator('[data-menu="model"]');
-  await menu.locator('[data-item="more"]').click(); // W35: the hand-off group is under More models ›
+  await app.locator('.pk-pop').getByRole('tab', { name: to === 'codex' ? 'Codex' : 'Claude', exact: true }).click(); // another agent's hand-off is in its own tab
   await expect(menu.getByText('Hand off to another agent · starts on Enter')).toBeVisible();
   await menu.locator(`[data-item="handoff-${to}"]`).click();
 }
@@ -51,11 +51,11 @@ test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed b
   // The model group stays as it was (V1A-10); the hand-off group lists Codex with its model and account.
   await app.locator('[data-picker="model"]').click();
   await expect(app.locator('[data-menu="model"]').getByRole('menuitemradio')).toHaveCount(4); // W35 mockup 2: no Default row
-  await app.locator('[data-menu="model"] [data-item="more"]').click();
+  await app.locator('.pk-pop').getByRole('tab', { name: 'Codex', exact: true }).click();
   await expect(app.locator('[data-item="handoff-codex"]')).toHaveText('Codex · Default'); // B21 (ticket 991): no model named, so only the account reads Default
   await expect(app.locator('[data-item="manage"]')).toHaveText('Add or manage agents…');
-  await app.keyboard.press('Escape'); // Esc closes one level: More models, then the menu
   await app.keyboard.press('Escape');
+  await expect(app.locator('.pk-pop')).toHaveCount(0);
 
   await pick(app, 'codex');
   await expect.poll(() => w.got.preview).not.toBeNull();
@@ -154,7 +154,7 @@ test('handoff shots: picker group, chip, editor, chain after the switch', async 
     await app.screenshot({ path: path.join(out, name), clip: { x: box.x, y: box.y - extra, width: box.width, height: box.height + extra } });
   };
   await app.locator('[data-picker="model"]').click();
-  await app.locator('[data-menu="model"] [data-item="more"]').click();
+  await app.locator('.pk-pop').getByRole('tab', { name: 'Codex', exact: true }).click();
   await above('handoff-picker-menu.png', 300);
   await app.keyboard.press('Escape');
   await app.keyboard.press('Escape');

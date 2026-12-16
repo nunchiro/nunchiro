@@ -47,7 +47,7 @@ const labelOf = (page: Page, sel: string) =>
     return all.find((h) => h.el === el)?.label ?? null;
   }, sel);
 
-test('first_letters_stay_readable: notify, the model and effort chips and + Project keep their first letter and their label', async ({ app, core }) => {
+test('first_letters_stay_readable: notify, the model chip and + Project keep their first letter and their label', async ({ app, core }) => {
   const a = core.project('nunchiro');
   core.agent(a, 'one', 'go1');
   core.shell(a, 'four');
@@ -58,7 +58,7 @@ test('first_letters_stay_readable: notify, the model and effort chips and + Proj
   await app.screenshot({ path: path.join(SHOTS, `controls-${test.info().project.name}.png`) });
   expect(await covered(app)).toEqual([]);
   // The controls keep their labels (ticket 389's letters for this screen).
-  for (const sel of ['[data-picker="model"]', '[data-picker="effort"]', '[aria-label^="Notifications for"]']) expect(await labelOf(app, sel), sel).not.toBeNull();
+  for (const sel of ['[data-picker="model"]', '[aria-label^="Notifications for"]']) expect(await labelOf(app, sel), sel).not.toBeNull();
 });
 
 chatTest('first_letters_stay_readable_in_chat: the Thinking row keeps its first letter', async ({ page, chatCore }) => {
@@ -72,7 +72,7 @@ chatTest('first_letters_stay_readable_in_chat: the Thinking row keeps its first 
   expect(await covered(page)).toEqual([]);
 });
 
-chatTest('read_only_session: the disabled composer and the model and effort chips get no label; Resume keeps its first letter', async ({ page, chatCore }) => {
+chatTest('read_only_session: the disabled composer and the model chip get no label; Resume keeps its first letter', async ({ page, chatCore }) => {
   const s = chatCore.chat();
   append(s.file, rec.user('before'), rec.assistant('the answer'));
   await openChat(page, s.id);
@@ -82,10 +82,9 @@ chatTest('read_only_session: the disabled composer and the model and effort chip
   const resume = page.locator('.composer .whyline').getByRole('button', { name: 'Continue', exact: true });
   await expect(resume).toBeVisible();
   await expect(page.locator('[data-picker="model"]')).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('[data-picker="effort"]')).toHaveAttribute('aria-disabled', 'true');
   await hints(page);
   await page.screenshot({ path: path.join(SHOTS, `read-only-${test.info().project.name}.png`) });
-  for (const sel of ['.composer textarea', '[data-picker="model"]', '[data-picker="effort"]']) expect(await labelOf(page, sel), sel).toBeNull();
+  for (const sel of ['.composer textarea', '[data-picker="model"]']) expect(await labelOf(page, sel), sel).toBeNull();
   expect(await labelOf(page, '.composer .whyline .btn')).not.toBeNull();
   expect(await covered(page)).toEqual([]);
 });

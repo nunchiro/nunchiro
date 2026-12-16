@@ -1,0 +1,4 @@
+- The start screen and the chat now share one picker: agents on the left, models with search and favorites in the middle, thinking levels on the right, so no level is cut off.
+- A chat shows one chip with the model and its thinking level. What you pick there switches once, when the picker closes. ⌘1 to ⌘8 pick a model while it is open.
+- Another agent's tab in that picker hands the chat over, which "More models" did before.
+- A queued switch reads "→ model · next turn", its cancel button is larger, and it no longer cuts the project name. A disabled model chip still names its model.

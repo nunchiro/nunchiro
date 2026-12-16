@@ -143,7 +143,7 @@ test('esc_with_handoff_drops_the_handoff_and_sends_nothing', async ({ app, core 
   await expect.poll(() => core.read(s.id)).toContain('❯');
   // The picker refuses while the agent works, so the handoff is chosen first and the turn starts after.
   await app.locator('[data-picker="model"]').click();
-  await app.locator('[data-menu="model"] [data-item="more"]').click(); // W35: the hand-off group is under More models ›
+  await app.locator('.pk-pop').getByRole('tab', { name: 'Codex', exact: true }).click(); // another agent's hand-off is in its own tab
   await app.locator('[data-menu="model"] [data-item="handoff-codex"]').click();
   const chip = app.locator('[data-handoff-chip]');
   await expect(chip).toBeVisible();

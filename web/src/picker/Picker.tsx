@@ -1,12 +1,13 @@
-// Composer chips for the session's model and effort (ticket 10; W35 mockup 2, docs/design/model-picker-1120: `Opus 5.5 ↯ ▾`,
-// `xHigh · ultracode ▾`). Opening, browsing and closing a menu sends nothing; choosing an item is the click that sends one
-// switch_model. Claude's Fast mode (model menu) and Ultracode (effort menu) are toggles on the same request.
+// The composer's chip for the session's model and thinking level (`Opus 5.5 ↯ High ▾`) and what it puts in the shared
+// popover. Opening and browsing send nothing. Model and level picks wait in a draft and go as one switch_model when the
+// popover closes. Claude's Fast mode and Ultracode are toggles on the same request and go at once, with the draft.
 import { docT, ErrorDetails, isLowMemory, plainError, rawError, startOp } from '../errors';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AcpRow, CoreClient } from '../api';
 import { shownStatus, status, type Session } from '../types';
 import { blocked } from './blocked';
-import { CLAUDE_ORDER, effortLabel, efforts, fastModel, modelLabel, modelText, models, reportedLabel, type Option, type Pick } from './catalog';
+import { CLAUDE_ORDER, efforts, fastModel, idName, modelLabel, modelText, models, reportedLabel, type Option, type Pick } from './catalog';
+import { ModelPopover, shortName, useLevelName, type AgentTab, type LevelRow, type ModelRow } from './ModelPopover';
 import { claudeDefault, familyOf, refreshSeen } from './seenModels';
 import { AGENTS, agentName, HANDOFF_EVENT, handOff, lastOf } from '../chat/conversation'; // v2-3b
 import { AGENTS_OFF, isOff, modelChoices, MODELS_OFF, useCustomModels, type AgentCli } from '../settings/agents/newDefaults';
@@ -16,6 +17,7 @@ import { resetTime } from '../chat/LimitBand';
 import { seenAt } from '../chat/stopped';
 import './picker.css';
 import { Icon } from '../icons/Icon';
+import { AgentLogo } from '../tree/AgentLogo';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { useReported } from '../chat/ContextRing';
 import { openSession } from '../tree';
@@ -33,7 +35,7 @@ export function acpRows(core: CoreClient, again: boolean): Promise<AcpRow[]> {
   return listing!.rows;
 }
 
-type Menu = 'model' | 'effort';
+type Draft = { model: Pick; effort: Pick };
 type Row = { id: string; status: string };
 /** The core reports a Claude switch as one send row; this is what the window sees of it. */
 export type WithLog = Session & { model?: Pick; effort?: Pick; send_log?: Row[] };
@@ -41,27 +43,17 @@ export type WithLog = Session & { model?: Pick; effort?: Pick; send_log?: Row[] 
 export function Picker({ core, session, connected, onReplaced, sessions = [], onManage, disabledReason, running, typed }: { typed?: boolean; running?: string; disabledReason?: string; core: CoreClient; session: Session | null; connected: boolean; onReplaced: (old: string, next: Session) => void; sessions?: Session[]; onManage?: () => void }) {
   const s = session as WithLog | null;
   const t = useHtmlLangT(); // ticket 492: the composer's chips follow the window's language
+  const levelName = useLevelName();
   const [off] = useFeatureSetting(MODELS_OFF); // ticket 380
   const [agentsOff] = useFeatureSetting(AGENTS_OFF); // ticket 358
-  const [open, setOpen] = useState<Menu | null>(null);
-  const [more, setMore] = useState(false); // the model menu's "More models ›"
-  // More models opens to the menu's right (mockup B2) and flips left only when the window has no room there.
-  // With room on neither side (a very narrow window) it opens over the menu, above its row.
-  const [flip, setFlip] = useState<'' | 'left' | 'over'>('');
-  useLayoutEffect(() => {
-    if (!more) return setFlip('');
-    const sub = root.current?.querySelector<HTMLElement>('[data-menu="more"]')?.getBoundingClientRect();
-    const main = root.current?.querySelector<HTMLElement>('[data-menu="model"]')?.getBoundingClientRect();
-    if (!sub || !main || flip || sub.right <= document.documentElement.clientWidth - 8) return;
-    setFlip(main.left - sub.width - 10 >= 8 ? 'left' : 'over');
-  }, [more, flip]);
-  const [confirmFast, setConfirmFast] = useState(false); // a fast toggle restarts Claude: asked once in the menu
+  const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null); // the picks made in the open popover, sent when it closes
+  const [confirmFast, setConfirmFast] = useState(false); // a fast toggle restarts Claude: asked once in the popover
   useEffect(() => {
-    setMore(false);
-    setConfirmFast(false);
+    if (!open) setConfirmFast(false);
   }, [open]);
-  const custom = useCustomModels(core, open); // ticket 358: read again as a menu opens
-  // Ticket 454: the versions beside the Claude aliases, read when the window has a core and again as a menu opens.
+  const custom = useCustomModels(core, open); // ticket 358: read again as the popover opens
+  // Ticket 454: the versions beside the Claude aliases, read when the window has a core and again as the popover opens.
   const [, setVersionsRead] = useState(0);
   useEffect(() => {
     if (connected) void refreshSeen(core).then(() => setVersionsRead((n) => n + 1));
@@ -69,22 +61,24 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; error: boolean; details?: string; anyway?: () => void } | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const model = s?.model ?? null;
   const effort = s?.effort ?? null;
   const ranAt = useReported(s?.id, 'effort'); // look v9 S2-6: the effort the agent reported, when none was picked
   const why = disabledReason ?? blocked(t, s, connected, busy !== null);
-  // V2-4b: approved ACP agents join the hand-off group (listed when the model menu opens).
+  // V2-4b: approved ACP agents have their own tabs (listed when the popover opens).
   const [acpAgents, setAcpAgents] = useState<AcpRow[]>(listed);
   useEffect(() => {
-    if (open !== 'model' && s?.kind !== 'acp') return;
-    // The hand-off group lists what is approved as the menu opens; an ACP chip uses the shared listing and reads it again only
-    // when a menu opens on a model the listing lacks (ticket 358).
+    if (!open && s?.kind !== 'acp') return;
+    // The tabs list what is approved as the popover opens; an ACP chip uses the shared listing and reads it again only when
+    // the popover opens on a model the listing lacks (ticket 358).
     const mine = listed.find((r) => r.name === s?.acp_agent)?.models;
-    const again = open === 'model' && (s?.kind !== 'acp' || !mine?.some((m) => m.value === s?.model));
+    const again = !!open && (s?.kind !== 'acp' || !mine?.some((m) => m.value === s?.model));
     let live = true;
     acpRows(core, again).then(
       (rows) => live && setAcpAgents(rows),
-      (e) => live && open === 'model' && setMsg({ text: plainError(docT(), e), error: true, details: rawError(e) }),
+      (e) => live && open && setMsg({ text: plainError(docT(), e), error: true, details: rawError(e) }),
     );
     return () => void (live = false);
   }, [core, open, s?.kind, s?.acp_agent, s?.model]);
@@ -98,30 +92,19 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   }, [row]);
   useEffect(() => {
     setOpen(null);
+    setDraft(null); // picks made for another session are not this one's
     setMsg(null);
   }, [s?.id]);
   // B8 (ticket 991): a "why not now" hint goes as soon as it no longer applies (the agent went idle); errors stay until the next pick.
   useEffect(() => setMsg((m) => (m && !m.error && m.text !== why ? null : m)), [why]);
-  // A hand-off (from this menu, the palette or a chain link) moves on from this session: its stale message goes.
+  // A hand-off (from this popover, the palette or a chain link) moves on from this session: its stale message goes.
   useEffect(() => {
     const id = s?.id;
     const on = (e: Event) => (e as CustomEvent<{ from?: string }>).detail?.from === id && setMsg(null);
     window.addEventListener(HANDOFF_EVENT, on);
     return () => window.removeEventListener(HANDOFF_EVENT, on);
   }, [s?.id]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(null);
-    // A mouse-opened menu leaves focus in the composer, so Esc is heard here too; it closes one level.
-    const esc = (e: KeyboardEvent) => e.code === 'Escape' && !e.isComposing && (more ? setMore(false) : setOpen(null));
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open, more]);
-  // Fable SHOULD 1: Claude's own refusal of ultracode shows in the popover, as a failed switch does.
+  // Fable SHOULD 1: Claude's own refusal of ultracode shows beside the chip, as a failed switch does.
   const note = s?.modes?.note;
   useEffect(() => {
     if (note) setMsg({ text: note, error: true });
@@ -140,8 +123,8 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const reported = acp?.models ?? [];
   if (kind === 'acp' && !model && !reported.length) return null;
   const who = acp?.label ?? agentName(kind, s.acp_agent);
-  const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: model }, ...reported] : reported;
-  // Ticket 358: a switch walks Claude's own picker, which lists only its models, so a custom id is shown under More models, dimmed.
+  const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: idName(model) }, ...reported] : reported;
+  // Ticket 358: a switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.
   const switchable = (v: Pick) => kind !== 'claude' || models(kind).some((b) => b.value === v);
 
   const acpEfforts = acp?.efforts ?? [];
@@ -152,11 +135,11 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const pendingEffort: Pick = pending?.effort ?? null;
   const activeModel: Pick = pendingState === 'queued' || pendingState === 'applying' ? pendingModel : model;
   const activeEffort: Pick = pendingState === 'queued' || pendingState === 'applying' ? pendingEffort : effort;
+  const wanted: Draft = draft ?? { model: activeModel, effort: activeEffort };
   const st = status(s);
   const isBusy = st === 'working' || st === 'waiting';
 
   const choose = async (next: { model: Pick; effort: Pick; fast?: boolean; ultracode?: boolean }) => {
-    setOpen(null);
     if (
       pendingState !== 'failed' &&
       next.model === activeModel &&
@@ -181,22 +164,41 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       setMsg({ text: plainError(docT(), e), error: true, details: rawError(e) });
     }
   };
+  /** Closes the popover without the draft, then does what the row was for. */
+  const act = (run: () => void) => () => {
+    setOpen(null);
+    setDraft(null);
+    run();
+  };
+  const close = (refocus: boolean) => {
+    setOpen(null);
+    setDraft(null);
+    if (draft) void choose(draft);
+    if (refocus) trigger.current?.focus();
+  };
   // ACP `acpEfforts` describes only the currently running model; when switching to a different ACP model,
   // omit effort (`null`) so an incompatible level from the old model never causes a false Failed chip.
   const keepEffort = (m: Pick) => {
     if (kind === 'acp') {
       if (m !== model) return null;
-      const candidate = activeEffort ?? effort;
+      const candidate = wanted.effort ?? effort;
       return acpEfforts.some((e) => e.value === candidate) ? candidate : null;
     }
-    return efforts(kind, m).some((e) => e.value === activeEffort) ? activeEffort : null;
+    return efforts(kind, m).some((e) => e.value === wanted.effort) ? wanted.effort : null;
   };
-  const pickModel = (m: Pick) => choose({ model: m, effort: keepEffort(m) });
-  const pickEffort = (e: Pick) => choose({ model: activeModel, effort: e });
+  // W35-picker2 S3: the Default pill sits on the model the user's own settings name; the tick on the model this session
+  // runs (its reported one when it was started on Default).
+  const defaultAlias = kind === 'claude' ? claudeDefault() : '';
+  const ran = kind === 'claude' ? (running && familyOf(running)) || null : null;
+  const current = kind === 'claude' && wanted.model === null ? ran : wanted.model;
+  // A Default session that runs Opus stays on Default when Opus is picked.
+  const pickModel = (m: Pick) => {
+    const next = kind === 'claude' && activeModel === null && m === ran ? null : m;
+    setDraft({ model: next, effort: keepEffort(next) });
+  };
   // Ticket 358: a custom id Claude's picker cannot switch to starts a new Claude session in this folder on it.
   // A low-memory hold offers Start anyway, the same start past it.
   const startOn = async (m: Pick, anyway = false) => {
-    setOpen(null);
     setMsg(null);
     try {
       const reply = (await core.request(startOp({ op: 'start', session: { kind, project: s.cwd, model: m, effort: null, resume: null, ...(s.account ? { account: s.account } : {}) } }, anyway))) as { session?: Session };
@@ -207,127 +209,91 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     }
   };
   const modes = s.modes ?? {};
-  const fastOk = fastModel(model, running);
+  const fastOk = fastModel(wanted.model, running);
   const fastOn = modes.fast === true;
   // Ticket 1010: on but paused, as Claude's faint ↯ and its notice say; a paused mark never reads as on.
   const cooldown = fastOn ? modes.fast_cooldown : undefined;
   const fastWord = t(cooldown ? 'pk.fastCooling' : 'pk.fastOn');
   const firstReply = kind === 'claude' && !s.completion_seq;
 
-  // `at`: where the word that gives way ends ("Claude · " of "Claude · Opus", "effort " of "effort high"). Mockup 2: that
-  // word is never drawn (picker.css), the chip shows the model or the level; the tooltip and accessible name keep it.
-  // `also`: what `after` draws, in words, for the tooltip and the accessible name (Fable SHOULD 4).
-  const chip = (menu: Menu, text: string, label: string, at: number, after?: ReactNode, also = '') => (
-    <button
-      type="button"
-      className="chip pk-chip"
-      aria-haspopup="menu"
-      aria-expanded={open === menu}
-      disabled={!!disabledReason}
-      aria-disabled={why !== null}
-      aria-label={why ? t('rest.shell.picker.ariaWhy', { label, text: text + also, why }) : t('rest.shell.picker.aria', { label, text: text + also })}
-      title={why ?? t('mw.picker.onlyThis', { text: text + also, label })} // a refusal reads as itself (cf5-side-chat pin); aria-label keeps the full text
-      data-picker={menu}
-      // Keeps a Hangul composition in the composer intact: a mouse open does not take focus from it.
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={(e) => {
-        if (why) return setMsg({ text: why, error: false });
-        setOpen(open === menu ? null : menu);
-        if (e.detail === 0) focusLater(menu); // keyboard activation moves focus into the menu
-      }}
-      onKeyDown={(e) => {
-        if (e.code !== 'ArrowDown' && e.code !== 'ArrowUp') return;
-        e.preventDefault();
-        if (why) return setMsg({ text: why, error: false });
-        setOpen(menu);
-        focusLater(menu);
-      }}
-    >
-      {/* Look 1117 v6r (C S3-2): the name is drawn second in line order, so it never shares a cut with the word before it. */}
-      <span className="pk-text">
-        {at > 0 && <span className="pk-agent">{text.slice(0, at)}</span>}
-        <span className="pk-name">{text.slice(at)}</span>
-      </span>
-      {after}{' '}
-      <Icon name="triangle-down" size={12} />
-    </button>
-  );
-  const ITEMS = '[role="menuitemradio"], [role="menuitem"], [role="menuitemcheckbox"]';
-  const focusLater = (menu: Menu | 'more', pick = '[role="menuitemradio"][aria-checked="true"]') => // never a switch row (SHOULD 5)
-    setTimeout(() => {
-      const q = (sel: string) => root.current?.querySelector<HTMLElement>(`[data-menu="${menu}"] > :is(${sel})`);
-      (q(pick) ?? q(ITEMS))?.focus();
-    }, 0);
-  const closeTo = (menu: Menu) => {
-    setOpen(null);
-    root.current?.querySelector<HTMLElement>(`[data-picker="${menu}"]`)?.focus();
-  };
-  // ↑ ↓ Home End move (wrapping); a digit picks its row at once (physical keys, so a Korean input source changes nothing);
-  // Esc closes one level, Tab all; → opens More models, ← closes it.
-  const keys = (menu: Menu | 'more') => (e: ReactKey<HTMLUListElement>) => {
-    if (menu === 'more') e.stopPropagation(); // Fable MUST 3: the model menu around it must not hear More's keys
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>(`:scope > :is(${ITEMS})`)];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.code];
-    const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-    if (to !== undefined) {
-      e.preventDefault();
-      items[(to + items.length) % items.length]?.focus();
-    } else if (digit) {
-      e.preventDefault();
-      e.currentTarget.querySelector<HTMLElement>(`:scope > [data-digit="${digit}"]`)?.click();
-    } else if (menu === 'more' && (e.code === 'ArrowLeft' || e.code === 'Escape')) {
-      e.preventDefault();
-      e.stopPropagation();
-      setMore(false);
-      root.current?.querySelector<HTMLElement>('[data-item="more"]')?.focus();
-    } else if (e.code === 'ArrowRight' && document.activeElement?.getAttribute('data-item') === 'more') {
-      e.preventDefault();
-      setMore(true);
-      focusLater('more', '[role="menuitemradio"], [role="menuitem"]');
-    } else if (e.code === 'Escape' || e.code === 'Tab') {
-      if (e.code === 'Escape') e.preventDefault();
-      closeTo(menu === 'more' ? 'model' : menu);
-    }
-  };
-  const act = (run: () => void) => ({
-    tabIndex: -1,
-    onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
-    onClick: run,
-    onKeyDown: (e: ReactKey<HTMLLIElement>) => {
-      if (e.code !== 'Enter' && e.code !== 'NumpadEnter' && e.code !== 'Space') return;
-      e.preventDefault();
-      run();
-    },
+  const levelWord = (e: string) => (kind === 'acp' ? (acpEfforts.find((o) => o.value === e)?.label ?? e) : levelName(e));
+  const nameModel = (m: Pick, rep?: string) => modelLabel(kind, m, choices) || reportedLabel(kind, m ?? rep ?? '') || (kind === 'acp' && m ? idName(m) : m) || t('mw.picker.defaultRow');
+
+  // What the popover holds. Ticket 380: a model turned off leaves the list, except the one this session runs on.
+  const shown = choices.filter((o) => o.value === model || (!isOff(off, kind, o.value, s.acp_agent) && (kind !== 'claude' || o.value !== null)));
+  const main = kind === 'claude' ? CLAUDE_ORDER.flatMap((a) => shown.filter((o) => o.value === a)) : shown;
+  const yours = kind === 'claude' ? shown.filter((o) => !switchable(o.value)) : [];
+  const tabId = kind === 'acp' ? `acp:${s.acp_agent}` : kind;
+  const pill = (text: string, amber = false) => <span className={amber ? 'pk-pill amber' : 'pk-pill'}>{text}</span>;
+  const modelRow = (o: Option, checked: boolean, pick: () => void, extra?: Partial<ModelRow>): ModelRow => ({
+    key: `${tabId}:${o.value ?? ''}`,
+    label: o.value === null ? t('mw.picker.defaultRow') : o.label,
+    checked,
+    pick,
+    ...extra,
   });
-  /** A choice row: name, Default pill, tick, digit. */
-  const radio = (o: Option, n: number, current: Pick, pick: (v: Pick) => void, extra?: { pill?: ReactNode; value?: string }) => (
-    <li key={o.value ?? 'default'} role="menuitemradio" aria-checked={o.value === current} data-digit={n <= 9 ? n : undefined} {...act(() => pick(o.value))}>
-      <span className="pk-lab">{o.value === null ? t('mw.picker.defaultRow') : o.label}</span>
-      {extra?.value && <span className="pk-val">{extra.value}</span>}
-      {extra?.pill}
-      <span className="pk-tick" aria-hidden>
-        {o.value === current ? '✓' : ''}
-      </span>
-      {n <= 9 && (
-        <span className="pk-key" aria-hidden>
-          {n}
-        </span>
-      )}
-    </li>
-  );
-  const item = (key: string, text: string, run: () => void) => (
-    <li key={key} role="menuitem" data-item={key} {...act(run)}>
-      <span className="pk-lab">{text}</span>
-    </li>
-  );
+  const ownTab: AgentTab = {
+    id: tabId,
+    name: who,
+    logo: <AgentLogo kind={kind} name={kind === 'acp' ? (s.acp_agent ?? who) : undefined} size={18} />,
+    heading: t('mw.picker.modelGroup', { who }),
+    rows: main.map((o) =>
+      modelRow(o, o.value === current, () => pickModel(o.value), {
+        pill: kind === 'claude' && o.value === defaultAlias ? pill(t('mw.picker.defaultRow')) : undefined,
+        note: kind === 'codex' && o.value === null && wanted.model === null && running ? reportedLabel(kind, running) : undefined,
+      }),
+    ),
+    extra: yours.length ? { heading: t('pk.yourModels', { who }), rows: yours.map((o) => modelRow(o, o.value === model, act(() => o.value !== model && void startOn(o.value)))) } : undefined,
+  };
+  // V2-3b: another agent's tab hands this chat over; choosing it starts nothing (Enter does).
+  const handTab = (id: string, name: string, logo: ReactNode, words: string, run: () => void): AgentTab => ({
+    id,
+    name,
+    logo,
+    heading: t('mw.picker.handoff'),
+    explain: t('pk.handNote', { who: name }),
+    rows: [],
+    actions: [{ id: `handoff-${id}`, label: words, run: act(run) }],
+  });
+  const handTabs =
+    kind === 'acp'
+      ? []
+      : [
+          ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
+            const last = lastOf(k, sessions);
+            // B21 (ticket 991): no model named leaves the model out ("Codex · Default · Default" read as two defaults).
+            const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
+            const words = [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · ');
+            return handTab(k, agentName(k), <AgentLogo kind={k} size={18} />, words, () => handOff(s.id, k));
+          }),
+          // An approved ACP agent; the core starts it (the start checks the approval again) on Enter.
+          ...acpAgents.map((r) => handTab(`acp:${r.name}`, r.label, <AgentLogo kind="acp" name={r.name} size={18} />, `${r.label} · ACP`, () => handOff(s.id, 'acp', r.name))),
+        ];
+  const order = kind === 'acp' ? [tabId] : [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
+  const tabs = [ownTab, ...handTabs].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+
+  // Levels: Claude's (no Default row: a running session cannot be sent back to it), Codex's per-model reasoning levels
+  // ("ultra" is one), or the thought levels an ACP agent listed for the model it runs (ticket 994).
+  const levelList: Option[] = kind === 'acp' ? (wanted.model === model ? acpEfforts : []) : efforts(kind, wanted.model).filter((o) => kind !== 'claude' || o.value !== null);
+  const fastest = kind === 'claude' ? 'max' : 'ultra';
+  const shownLevel = wanted.effort ?? (ranAt || null); // S3: the reported level ticks too
+  const levels: LevelRow[] = levelList.map((o) => ({
+    key: o.value ?? '',
+    label: kind === 'acp' ? o.label : levelName(o.value),
+    checked: o.value === shownLevel,
+    pill: kind !== 'acp' && o.value === fastest ? pill(`⚠ ${t('pk.fastest')}`, true) : undefined,
+    pick: () => setDraft({ model: wanted.model, effort: o.value }),
+  }));
+
   /** A switch row (Fast mode, Ultracode): on, off, or not read yet (dashed). */
-  const toggle = (key: string, text: string, on: boolean | undefined, off: boolean, run: () => void, pill?: ReactNode) => (
-    <li key={key} role="menuitemcheckbox" aria-checked={on === undefined ? 'mixed' : on} aria-disabled={off || undefined} data-toggle={key} className={off ? 'pk-dim' : undefined} {...act(() => !off && run())}>
-      <span className="pk-lab">{text}</span>
-      {pill}
-      {on === undefined && <span className="pk-val">{t('pk.notRead')}</span>}
-      <span className={`pk-tg${on ? ' on' : ''}${on === undefined ? ' unk' : ''}${off ? ' dis' : ''}`} aria-hidden />
+  const toggle = (key: string, text: string, on: boolean | undefined, disabled: boolean, run: () => void, extra?: ReactNode) => (
+    <li key={key} role="none">
+      <button type="button" role="menuitemcheckbox" aria-checked={on === undefined ? 'mixed' : on} aria-disabled={disabled || undefined} data-toggle={key} tabIndex={levels.length ? -1 : 0} className={disabled ? 'pk-dim' : undefined} onClick={() => !disabled && run()}>
+        <span className="pk-lab">{text}</span>
+        {extra}
+        {on === undefined && <span className="pk-val">{t('pk.notRead')}</span>}
+        <span className={`pk-tg${on ? ' on' : ''}${on === undefined ? ' unk' : ''}${disabled ? ' dis' : ''}`} aria-hidden />
+      </button>
     </li>
   );
   const sep = (key: string) => <li key={key} role="separator" className="pk-sep" />;
@@ -336,141 +302,94 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       {text}
     </li>
   );
-  /** A note in a menu; `why`: the sentence of the row above it (the mockup's `.why`), set right under that row. */
-  const help = (key: string, text: string, why = false) => (
-    <li key={key} role="presentation" className={why ? 'pk-help pk-why' : 'pk-help'}>
+  /** A note; `under`: the sentence of the row above it (the mockup's `.why`), set right under that row. */
+  const help = (key: string, text: string, under = false) => (
+    <li key={key} role="presentation" className={under ? 'pk-help pk-why' : 'pk-help'}>
       {text}
     </li>
   );
-  const pill = (text: string, amber = false) => <span className={amber ? 'pk-pill amber' : 'pk-pill'}>{text}</span>;
-
-  // Model menu (frames B, D): Claude lists its four aliases (custom ids under More models, dimmed: Claude's /model walk cannot
-  // take them, ticket 358) with the Default pill on the alias a Default session runs as; Codex and ACP list Default and every model.
-  // Ticket 380: a model turned off leaves this list, except the one this session runs on.
-  const shown = choices.filter((o) => o.value === model || (!isOff(off, kind, o.value, s.acp_agent) && (kind !== 'claude' || o.value !== null)));
-  const main = kind === 'claude' ? CLAUDE_ORDER.flatMap((a) => shown.filter((o) => o.value === a)) : shown;
-  const yours = kind === 'claude' ? shown.filter((o) => !switchable(o.value)) : [];
-  // W35-picker2 S3: the Default pill sits on the model the user's own settings name; the tick on the model this session
-  // runs (its reported one when it was started on Default).
-  const defaultAlias = kind === 'claude' ? claudeDefault() : '';
-  const current = kind === 'claude' && activeModel === null ? (running && familyOf(running)) || null : activeModel;
-  const handoffs = kind === 'acp' ? [] : AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli));
-  const modelMenu = (
-    <ul className="pk-menu" role="menu" data-menu="model" aria-label={t('mw.picker.modelMenu')} onKeyDown={keys('model')}>
-      {isBusy && help('next-turn', t(kind === 'codex' ? 'pk.nextTurnCodex' : 'pk.nextTurn'))}
-      {group('who', t('mw.picker.modelGroup', { who }))}
-      {main.map((o, i) =>
-        radio(o, i + 1, current, (v) => (kind === 'claude' && activeModel === null && v === current ? setOpen(null) : pickModel(v)), {
-          pill: (kind === 'claude' ? o.value === defaultAlias : false) && pill(t('mw.picker.defaultRow')),
-          value: kind === 'codex' && o.value === null && activeModel === null && running ? reportedLabel(kind, running) : undefined,
-        }),
-      )}
-      {(yours.length > 0 || kind !== 'acp') && (
-        <>
-          {sep('s1')}
-          <li role="menuitem" data-item="more" aria-haspopup="menu" aria-expanded={more} className="pk-more" {...act(() => (setMore(!more), focusLater('more', '[role="menuitemradio"], [role="menuitem"]')))}>
-            <span className="pk-lab">{t('pk.more')}</span>
-            <span className="pk-chev" aria-hidden>
-              ›
-            </span>
-            {more && (
-              <ul className={`pk-menu pk-sub ${flip}`} role="menu" data-menu="more" aria-label={t('pk.more')} onKeyDown={keys('more')} onClick={(e) => e.stopPropagation()}>
-                {yours.length > 0 && group('yours', t('pk.yourModels', { who }))}
-                {/* Ticket 358: Claude's own picker cannot take an id it does not list, so one starts a new Claude session. */}
-                {yours.map((o, i) => radio(o, 10 + i, model, (v) => (v === model ? setOpen(null) : void startOn(v))))}
-                {yours.length > 0 && handoffs.length + acpAgents.length > 0 && sep('s2')}
-                {/* v2-3b: the hand-off group: choosing one starts nothing (Enter does). */}
-                {kind !== 'acp' && group('handoff', t('mw.picker.handoff'))}
-                {handoffs.map((k) => {
-                  const last = lastOf(k, sessions);
-                  // B21 (ticket 991): no model named leaves the model out ("Codex · Default · Default" read as two defaults).
-                  const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
-                  return item(`handoff-${k}`, [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · '), () => {
-                    setOpen(null);
-                    handOff(s.id, k);
-                  });
-                })}
-                {/* V2-4b: an approved ACP agent; the core starts it (the start checks the approval again) on Enter. */}
-                {kind !== 'acp' &&
-                  acpAgents.map((r) =>
-                    item(`handoff-acp:${r.name}`, `${r.label} · ACP`, () => {
-                      setOpen(null);
-                      handOff(s.id, 'acp', r.name);
-                    }),
-                  )}
-                {kind !== 'acp' && item('manage', 'Add or manage agents…', () => (setOpen(null), onManage?.()))}
-              </ul>
-            )}
-          </li>
-        </>
-      )}
-      {/* Fast mode, Claude only, per session: a toggle restarts Claude into this conversation (its /fast would save the
-          user's default for every session), after one confirm here. Off a fast model it is disabled with the reason. */}
-      {kind === 'claude' && (
-        <>
-          {sep('s3')}
-          {group('fast', t('pk.fastGroup'))}
-          {toggle('fast', t('pk.fastEnable'), fastOn, (!fastOk && !fastOn) || firstReply || isBusy, () => (typed ? (setConfirmFast(true), focusLater('model', '[data-item="fast-restart"]')) : void choose({ model, effort, fast: !fastOn })), fastOn && pill(t('pk.credits'), true))}
-          {/* Ticket 1010: Claude's own words under the switch: why it turned fast mode off, or the pause and its end. */}
-          {!fastOn && modes.fast_note && help('fast-note', modes.fast_note, true)}
-          {cooldown && help('fast-cooldown', !cooldown.text ? t('pk.fastCooldown') : cooldown.until ? t('pk.fastCooldownUntil', { why: cooldown.text, time: resetTime(cooldown.until) }) : cooldown.text, true)}
-          {/* Codex round-6 MUST: before the first reply there is no conversation to resume (the core refuses too). */}
-          {!fastOk && !fastOn ? help('fast-why', t('pk.fastWrongModel'), true) : firstReply ? help('fast-first', t('pk.fastFirstReply')) : isBusy ? help('fast-busy', t('walk10.picker.notIdle', { status: t(`mw.status.${shownStatus(s)}`) }), true) : help('fast-restart-why', t('pk.fastRestart'))}
-          {/* A draft in the window's box: one confirm first, as the restart replaces this session's tab. */}
-          {confirmFast && help('fast-draft', t('pk.fastDraft'))}
-          {confirmFast && item('fast-restart', t('pk.fastRestartGo'), () => void choose({ model, effort, fast: !fastOn }))}
-        </>
-      )}
-    </ul>
-  );
-
-  // Effort menu (frames C, D): Claude's levels with the Ultracode toggle; Codex's per-model reasoning levels ("ultra" is a
-  // level); an ACP agent's listed thought levels only (ticket 994).
-  const levels: Option[] = kind === 'acp' ? acpEfforts : efforts(kind, activeModel).filter((o) => kind !== 'claude' || o.value !== null);
-  const fastest = kind === 'claude' ? 'max' : 'ultra';
-  const effortMenu = (
-    <ul className="pk-menu pk-effort" role="menu" data-menu="effort" aria-label={t('mw.picker.effortMenu')} onKeyDown={keys('effort')}>
-      {isBusy && help('next-turn', t(kind === 'codex' ? 'pk.nextTurnCodex' : 'pk.nextTurn'))}
-      {kind === 'claude' && help('help', t('pk.effortHelp'))}
-      {kind === 'codex' && group('reasoning', t('pk.reasoning'))}
-      {kind === 'codex' && help('help', t('pk.codexHelp'))}
-      {kind === 'acp' && group('thinking', t('pk.thinking'))}
-      {levels.map((o, i) => radio(o, i + 1, activeEffort ?? (ranAt || null), pickEffort, /* S3: the reported level ticks too */ { pill: kind !== 'acp' && o.value === fastest && pill(`⚠ ${t('pk.fastest')}`, true) }))}
+  const fastRun = () => void choose({ ...wanted, fast: !fastOn });
+  const more = (
+    <>
+      {/* A switch typed into Claude, so it needs an idle turn. */}
       {kind === 'claude' && (
         <>
           {sep('s1')}
-          {toggle('ultracode', 'Ultracode', modes.ultracode, isBusy, () => void choose({ model, effort, ultracode: modes.ultracode !== true }))}
+          {toggle('ultracode', 'Ultracode', modes.ultracode, isBusy, act(() => void choose({ ...wanted, ultracode: modes.ultracode !== true })))}
           {isBusy && help('ultra-busy', t('walk10.picker.notIdle', { status: t(`mw.status.${shownStatus(s)}`) }), true)}
           {modes.ultracode === true && help('ultra-why', t('pk.ultracodeOn'))}
           {modes.note && help('ultra-note', modes.note)}
+          {/* Fast mode, per session: a toggle restarts Claude into this conversation (its /fast would save the user's
+              default for every session), after one confirm when the window's box holds a draft. */}
+          {sep('s3')}
+          {group('fast-group', t('pk.fastGroup'))}
+          {toggle(
+            'fast',
+            t('pk.fastEnable'),
+            fastOn,
+            (!fastOk && !fastOn) || firstReply || isBusy,
+            () => {
+              if (!typed) return act(fastRun)();
+              setConfirmFast(true);
+              setTimeout(() => document.querySelector<HTMLElement>('.pk-pop [data-item="fast-restart"]')?.focus(), 0);
+            },
+            fastOn && pill(t('pk.credits'), true),
+          )}
+          {/* Ticket 1010: Claude's own words under the switch: why it turned fast mode off, or the pause and its end. */}
+          {!fastOn && modes.fast_note && help('fast-note', modes.fast_note, true)}
+          {cooldown && help('fast-cooldown', !cooldown.text ? t('pk.fastCooldown') : cooldown.until ? t('pk.fastCooldownUntil', { why: cooldown.text, time: resetTime(cooldown.until) }) : cooldown.text, true)}
+          {/* Before the first reply there is no conversation to resume (the core refuses too). */}
+          {!fastOk && !fastOn ? help('fast-why', t('pk.fastWrongModel'), true) : firstReply ? help('fast-first', t('pk.fastFirstReply')) : isBusy ? help('fast-busy', t('walk10.picker.notIdle', { status: t(`mw.status.${shownStatus(s)}`) }), true) : help('fast-restart-why', t('pk.fastRestart'))}
+          {confirmFast && help('fast-draft', t('pk.fastDraft'))}
+          {confirmFast && (
+            <li role="none">
+              <button type="button" role="menuitem" data-item="fast-restart" onClick={act(fastRun)}>
+                <span className="pk-lab">{t('pk.fastRestartGo')}</span>
+              </button>
+            </li>
+          )}
+          {sep('s4')}
+          {help('effort-help', t('pk.effortHelp'))}
         </>
       )}
-    </ul>
+      {kind === 'codex' && help('codex-help', t('pk.codexHelp'))}
+    </>
   );
 
-  const effortWord = effort ? effortLabel(kind, model, effort) : kind === 'acp' ? '' : ranAt || t('mw.picker.default');
-  const acpWord = kind === 'acp' ? (acpEfforts.find((e) => e.value === effort)?.label ?? effort ?? '') : '';
-  const word = kind === 'acp' ? acpWord : effortWord;
-  const effortText = t('mw.picker.effortChip', { level: word });
-  const hasEffort = kind !== 'acp' || (acpEfforts.length > 0 && !!word);
-  const nameModel = (m: Pick, rep?: string) => modelLabel(kind, m, choices) || reportedLabel(kind, m ?? rep ?? '') || m || t('mw.picker.default');
-  const nameEffort = (m: Pick, e: Pick) =>
-    e ? (kind === 'acp' ? (acpEfforts.find((o) => o.value === e)?.label ?? e) : effortLabel(kind, m, e)) : t('mw.picker.default');
+  // The chip: the model and the level. `at`: where the word that gives way ends ("Claude · " of "Claude · Opus"); that word
+  // is never drawn (picker.css), the tooltip and accessible name keep it.
+  const chipModel = draft ? draft.model : model;
+  const chipEffort = draft ? draft.effort : effort;
+  const text = modelText(who, kind, chipModel, choices, running);
+  const at = text.includes(' · ') ? text.indexOf(' · ') + 3 : 0;
+  const reportedEffort = kind === 'acp' ? '' : ranAt || '';
+  const level = chipEffort ? levelWord(chipEffort) : reportedEffort ? levelWord(reportedEffort) : '';
+  const fast = fastOn && kind === 'claude';
+  const ultracode = modes.ultracode === true && kind === 'claude';
+  // `also`: what the chip draws after the name, in words, for the tooltip and the accessible name (Fable SHOULD 4).
+  const also = `${fast ? ` · ${fastWord}` : ''}${level ? ` · ${t('mw.picker.effortChip', { level })}` : ''}${ultracode ? ' · ultracode' : ''}`;
+  const label = t('mw.picker.model');
+  const show = (keyboard: boolean) => {
+    if (why) return setMsg({ text: why, error: false });
+    setOpen({ keyboard });
+  };
+
   const pendingNote = (() => {
     if (!pending || !pendingState) return null;
     const fromModel = nameModel(model, running);
     const toModel = nameModel(pendingModel);
     const modelChanged = pendingModel !== model;
     const effortChanged = pendingEffort !== effort && !(kind === 'acp' && pendingEffort === null);
-    const from = modelChanged ? fromModel : word || t('mw.picker.default');
-    const to = modelChanged && effortChanged ? `${toModel} · ${nameEffort(pendingModel, pendingEffort)}` : modelChanged ? toModel : nameEffort(pendingModel, pendingEffort);
-    const text =
+    const nameEffort = (e: Pick) => (e ? levelWord(e) : t('mw.picker.defaultRow'));
+    const from = modelChanged ? fromModel : effort ? levelWord(effort) : t('mw.picker.defaultRow');
+    const to = modelChanged && effortChanged ? `${toModel} · ${nameEffort(pendingEffort)}` : modelChanged ? toModel : nameEffort(pendingEffort);
+    const words =
       pendingState === 'applying'
         ? t('pk.pendingApplying', { to })
         : pendingState === 'failed'
           ? t('pk.pendingFailed', { reason: pending.error ?? docT()('picker.switchFailed'), model: from })
-          : t('pk.pendingNext', { from, to });
-    return { text, keep: t('pk.keepModel', { model: from }) };
+          : t('pk.pendingNext', { to });
+    return { text: words, keep: t('pk.keepModel', { model: from }) };
   })();
   return (
     <div className="pk" ref={root}>
@@ -490,23 +409,68 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
           {t('mw.picker.switching')}
         </span>
       )}
-      <span className="pk-anchor">
-        {(() => {
-          const text = modelText(who, kind, model, choices, running);
-          return chip('model', text, t('mw.picker.model'), text.includes(' · ') ? text.indexOf(' · ') + 3 : 0, fastOn && kind === 'claude' && (
-            <span className={cooldown ? 'pk-fast cooling' : 'pk-fast'} title={fastWord} aria-label={fastWord}>
-              ↯
+      <span className="pk-anchor" ref={anchor}>
+        <button
+          ref={trigger}
+          type="button"
+          className="chip pk-chip"
+          aria-haspopup="dialog"
+          aria-expanded={!!open}
+          disabled={!!disabledReason}
+          aria-disabled={why !== null}
+          aria-label={why ? t('rest.shell.picker.ariaWhy', { label, text: text + also, why }) : t('rest.shell.picker.aria', { label, text: text + also })}
+          title={why ? `${text}${also} · ${why}` : t('mw.picker.onlyThis', { text: text + also, label })}
+          data-picker="model"
+          // Keeps a Hangul composition in the composer intact: a mouse open does not take focus from it.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => (open ? close(!!document.activeElement?.closest('.pk-pop')) : show(e.detail === 0))} // keyboard activation moves focus into the popover
+          onKeyDown={(e) => {
+            if (e.code !== 'ArrowDown' && e.code !== 'ArrowUp') return;
+            e.preventDefault();
+            show(true);
+          }}
+        >
+          {(kind !== 'acp' || s.acp_agent?.toLowerCase() === 'antigravity') && <AgentLogo kind={kind} name={s.acp_agent ?? undefined} size={12} />}
+          {/* One line high and wrapping: in a narrow chip the level (or a mark) goes whole to the hidden second line, so the
+              model's name keeps the room. */}
+          <span className="pk-words">
+            {/* Look 1117 v6r (C S3-2): the name is drawn second in line order, so it never shares a cut with the word before it. */}
+            <span className="pk-text">
+              {at > 0 && <span className="pk-agent">{text.slice(0, at)}</span>}
+              <span className="pk-name">{text.slice(at)}</span>
             </span>
-          ), fastOn && kind === 'claude' ? ` · ${fastWord}` : '');
-        })()}
-        {open === 'model' && modelMenu}
+            {fast && (
+              <span className={cooldown ? 'pk-fast cooling' : 'pk-fast'} title={fastWord} aria-label={fastWord}>
+                ↯
+              </span>
+            )}
+            {level && ' '}
+            {level && <span className="pk-level">{level}</span>}
+            {ultracode && ' '}
+            {ultracode && <span className="pk-ultra">· ultracode</span>}
+          </span>{' '}
+          <Icon name="triangle-down" size={12} />
+        </button>
+        {open && (
+          <ModelPopover
+            anchor={anchor}
+            label={t('composer.landing.agentMenu')}
+            tabs={tabs}
+            agent={tabId}
+            focus={open.keyboard}
+            onClose={close}
+            notice={isBusy ? t(kind === 'codex' ? 'pk.nextTurnCodex' : 'pk.nextTurn') : undefined}
+            effort={{ model: shortName(nameModel(current ?? wanted.model, running)), heading: kind === 'codex' ? t('pk.reasoning') : kind === 'acp' ? t('pk.thinking') : undefined, levels, empty: acpEfforts.length && wanted.model !== model ? t('pk.levelAfter') : undefined, more: kind === 'claude' || (kind === 'codex' && levels.length > 0) ? more : undefined }}
+            footer={
+              kind !== 'acp' ? (
+                <button type="button" className="pk-manage" data-item="manage" onClick={act(() => onManage?.())}>
+                  {t('pk.manage')}
+                </button>
+              ) : undefined
+            }
+          />
+        )}
       </span>
-      {hasEffort && (
-        <span className="pk-anchor">
-          {chip('effort', effortText, t('mw.picker.effort'), Math.max(0, effortText.lastIndexOf(word)), modes.ultracode === true && kind === 'claude' && <span className="pk-ultra"> · ultracode</span>, modes.ultracode === true && kind === 'claude' ? ' · ultracode' : '')}
-          {open === 'effort' && effortMenu}
-        </span>
-      )}
       {pendingNote && pendingState && (
         <span className="pk-pend" role="status" data-pending-switch={pendingState} title={pendingNote.text}>
           <span className="pk-pend-t">{pendingNote.text}</span>

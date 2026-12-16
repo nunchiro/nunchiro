@@ -28,7 +28,7 @@ test('chip_names_agent_after_switch: the model chip reads "<Agent> · <model>", 
   // needs 130 round 3: a session with no model shows the agent alone; "Default" is the menu's row, not a model.
   await expect(chip).toHaveText('Claude');
   await chip.click();
-  await app.locator('[data-menu="model"] [data-item="more"]').click(); // W35: the hand-off group is under More models ›
+  await app.locator('.pk-pop').getByRole('tab', { name: 'Codex', exact: true }).click(); // another agent's hand-off is in its own tab
   await app.locator('[data-menu="model"] [data-item="handoff-codex"]').click();
   await expect(app.locator('[data-handoff-chip]')).toBeVisible();
   await expect(app.locator('[data-handoff-chip]')).toContainText(/\d/); // the preview arrived

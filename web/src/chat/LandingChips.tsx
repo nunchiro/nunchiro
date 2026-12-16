@@ -6,7 +6,8 @@ import { Icon } from '../icons/Icon';
 import { rawError } from '../errors';
 import type { T } from '../i18n';
 import { askAddProject, startChoice, type QuickKind } from '../NewSession';
-import { effortLabel, efforts, modelText, type Option, type Pick } from '../picker/catalog';
+import { CLAUDE_ORDER, efforts, idName, modelText, type Option, type Pick } from '../picker/catalog';
+import { ModelPopover, shortName, useLevelName, type AgentTab } from '../picker/ModelPopover';
 import { acpRows } from '../picker/Picker';
 import type { AgentPermissions } from '../settings/accounts/sections';
 import { AGENTS_OFF, isOff, modelChoices, MODELS_OFF, newDefaults, readPermissions, useCustomModels, type AgentChoice } from '../settings/agents/newDefaults';
@@ -182,7 +183,12 @@ export function useInRepo(core: CoreClient, connected: boolean, project: string 
 
 type AgentProps = { core: CoreClient; connected: boolean; t: T; ordered: Session[]; project: string; kind: QuickKind; picks: LandingPicks; disabled: boolean };
 
-/** The agents a session can start on here, and the models and levels of the one chosen (Default first, as the pickers). */
+const baseOf = (kind: QuickKind) => {
+  const entry = kind.startsWith('acp:') ? kind.slice(4) : undefined;
+  return { entry, base: (entry === undefined ? kind : 'acp') as AgentKind };
+};
+
+/** The agents a session can start on here, their models, and the levels of the chosen one (Default first). */
 function useAgentChoices({ core, connected, ordered, project, kind, picks }: AgentProps) {
   const [off] = useFeatureSetting(MODELS_OFF);
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
@@ -196,82 +202,100 @@ function useAgentChoices({ core, connected, ordered, project, kind, picks }: Age
     acpRows(core, opened > 0).then((rows) => live && setAcp(rows), () => {});
     return () => void (live = false);
   }, [core, connected, opened]);
-  const entry = kind.startsWith('acp:') ? kind.slice(4) : undefined;
+  const { entry, base } = baseOf(kind);
   const row = acp.find((r) => r.name === entry);
-  const base: AgentKind = entry === undefined ? (kind as AgentKind) : 'acp';
   const who = row?.label ?? (base === 'shell' ? '' : agentName(base, entry));
   const now = startChoice(ordered, null, kind, project, picks);
-  const all: Option[] = base === 'acp' ? [{ value: null, label: '' }, ...(row?.models ?? [])] : base === 'shell' ? [] : modelChoices(base, custom);
-  const models = all.filter((o) => o.value === now.model || !isOff(off, base, o.value, row?.name));
+  const modelsOf = (k: QuickKind): Option[] => {
+    const { entry, base } = baseOf(k);
+    const own = acp.find((r) => r.name === entry);
+    const listed = base === 'claude' ? modelChoices(base, custom) : null;
+    // Claude's in the composer's order (Opus first), Default ahead and the owner's own ids after.
+    const all: Option[] = listed
+      ? [...listed.filter((o) => o.value === null), ...CLAUDE_ORDER.flatMap((a) => listed.filter((o) => o.value === a)), ...listed.filter((o) => o.value !== null && !CLAUDE_ORDER.includes(o.value))]
+      : base === 'acp' ? [{ value: null, label: '' }, ...(own?.models ?? [])] : base === 'shell' ? [] : modelChoices(base, custom);
+    return all.filter((o) => (k === kind && o.value === now.model) || !isOff(off, base, o.value, own?.name));
+  };
   const levels: Option[] = base === 'acp' ? (row?.efforts?.length ? [{ value: null, label: '' }, ...row.efforts] : []) : base === 'shell' ? [] : efforts(base, now.model);
   const agents: { kind: QuickKind; label: string }[] = [
     ...(['claude', 'codex'] as const).filter((k) => !agentsOff.includes(k)).map((k) => ({ kind: k, label: agentName(k) })),
     ...acp.map((r) => ({ kind: `acp:${r.name}` as const, label: r.label })),
   ];
-  return { agents, models, levels, now, base, who, reload: () => setOpened((n) => n + 1) };
+  return { agents, modelsOf, levels, now, base, who, reload: () => setOpened((n) => n + 1) };
 }
 
 export function AgentChip(props: AgentProps) {
   const { t, kind, disabled } = props;
-  const { agents, models, levels, now, base, who: named, reload } = useAgentChoices(props);
+  const { agents, modelsOf, levels, now, base, who: named, reload } = useAgentChoices(props);
+  const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const levelName = useLevelName();
   const who = kind === 'shell' ? t('newtab.terminal') : named;
-  const effortWord = now.effort ? (base === 'acp' ? (levels.find((o) => o.value === now.effort)?.label ?? now.effort) : effortLabel(base, now.model, now.effort)) : '';
-  const text = [base === 'acp' ? [who, models.find((o) => o.value === now.model)?.label || now.model].filter(Boolean).join(' · ') : modelText(who, base, now.model, models), effortWord].filter(Boolean).join(' · ');
   const label = (o: Option) => (o.value === null ? t('mw.picker.defaultRow') : o.label);
+  const word = (value: string) => (base === 'acp' ? (levels.find((o) => o.value === value)?.label ?? value) : levelName(value));
+  const models = modelsOf(kind);
+  const chosen = models.find((o) => o.value === now.model);
+  const modelName = chosen?.label || (now.model ? idName(now.model) : '');
+  const text = [base === 'acp' ? [who, modelName].filter(Boolean).join(' · ') : modelText(who, base, now.model, models), now.effort ? word(now.effort) : ''].filter(Boolean).join(' · ');
+  const close = (refocus: boolean) => {
+    setOpen(null);
+    if (refocus) trigger.current?.focus();
+  };
+  const show = (keyboard: boolean) => {
+    setOpen({ keyboard });
+    reload();
+  };
   const pickModel = (model: Pick) => {
     const keeps = base === 'acp' || base === 'shell' || props.picks.effort === undefined || efforts(base, model).some((o) => o.value === props.picks.effort);
     pickLanding({ for: kind, model, ...(keeps ? {} : { effort: undefined }) });
   };
+  const logo = (k: QuickKind, size: number) => <AgentLogo kind={baseOf(k).base} name={baseOf(k).entry} size={size} />;
+  const tabs: AgentTab[] = agents.map((a) => ({
+    id: a.kind,
+    name: a.label,
+    logo: logo(a.kind, 18),
+    rows: modelsOf(a.kind).map((o) => ({
+      key: `${a.kind}:${o.value ?? ''}`,
+      label: label(o),
+      data: o.value ?? '',
+      checked: a.kind === kind && o.value === now.model,
+      // Another agent's model takes the agent with it; its level and mode start over (landing.ts).
+      pick: () => (a.kind === kind ? pickModel(o.value) : pickLanding({ kind: a.kind, for: a.kind, model: o.value })),
+    })),
+  }));
   return (
-    <ChipMenu
-      wrap="pk-anchor"
-      chip="chip pk-chip lc-agent"
-      menu="pk-menu lc-menu"
-      label={`${t('composer.landing.agentMenu')} · ${text}`}
-      menuLabel={t('composer.landing.agentMenu')}
-      title={text}
-      disabled={disabled}
-      onOpen={reload}
-      face={
-        <>
-          <span className="lc-name">{text}</span> <Icon name="triangle-down" size={12} />
-        </>
-      }
-    >
-      {() => (
-        <>
-          <div role="group" aria-label={t('composer.landing.agent')}>
-            <div className="pk-group" aria-hidden="true">{t('composer.landing.agent')}</div>
-            {agents.map((a) => (
-              <Choice key={a.kind} data={a.kind} checked={a.kind === kind} onPick={() => a.kind !== kind && pickLanding({ kind: a.kind, for: a.kind })}>
-                <AgentLogo kind={a.kind.startsWith('acp:') ? 'acp' : (a.kind as 'claude' | 'codex')} name={a.kind.startsWith('acp:') ? a.label : undefined} />
-                <span className="pk-lab">{a.label}</span>
-              </Choice>
-            ))}
-          </div>
-          {models.length > 0 && (
-            <div role="group" aria-label={t('providers.modelOne')}>
-              <div className="pk-group" aria-hidden="true">{t('providers.modelOne')}</div>
-              {models.map((o) => (
-                <Choice key={o.value ?? ''} data={o.value ?? ''} checked={o.value === now.model} onPick={() => pickModel(o.value)}>
-                  <span className="pk-lab">{label(o)}</span>
-                </Choice>
-              ))}
-            </div>
-          )}
-          {levels.length > 0 && (
-            <div role="group" aria-label={t('agents.new.effort')}>
-              <div className="pk-group" aria-hidden="true">{t('agents.new.effort')}</div>
-              {levels.map((o) => (
-                <Choice key={o.value ?? ''} data={o.value ?? ''} checked={o.value === now.effort} onPick={() => pickLanding({ for: kind, effort: o.value })}>
-                  <span className="pk-lab">{label(o)}</span>
-                </Choice>
-              ))}
-            </div>
-          )}
-        </>
+    <span className="pk-anchor" ref={anchor}>
+      <button
+        ref={trigger}
+        type="button"
+        className="chip pk-chip lc-agent"
+        aria-label={`${t('composer.landing.agentMenu')} · ${text}`}
+        title={text}
+        aria-haspopup="dialog"
+        aria-expanded={!!open}
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => (open ? close(!!document.activeElement?.closest('.pk-pop')) : show(e.detail === 0))}
+        onKeyDown={(e) => (e.code === 'ArrowDown' || e.code === 'ArrowUp') && (e.preventDefault(), show(true))}
+      >
+        <span className="lc-name">{text}</span> <Icon name="triangle-down" size={12} />
+      </button>
+      {open && (
+        <ModelPopover
+          anchor={anchor}
+          label={t('composer.landing.agentMenu')}
+          tabs={tabs}
+          agent={kind === 'shell' ? (agents[0]?.kind ?? 'fav') : kind}
+          focus={open.keyboard}
+          onClose={close}
+          effort={{
+            model: shortName(modelName || t('mw.picker.defaultRow')),
+            levels: levels.map((o) => ({ key: o.value ?? '', data: o.value ?? '', label: o.value === null ? t('mw.picker.defaultRow') : word(o.value), checked: o.value === now.effort, pick: () => pickLanding({ for: kind, effort: o.value }) })),
+          }}
+        />
       )}
-    </ChipMenu>
+    </span>
   );
 }
 

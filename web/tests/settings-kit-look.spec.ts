@@ -20,7 +20,7 @@ test('settings_kit_one_look: the icon button, the segmented control and the numb
   expect(pencil['border-top-width']).toBe('0px');
   const size = await play.boundingBox();
   expect(size!.width).toBe(size!.height);
-  // The segmented control: Usage's range is the kit's, as Notifications' level.
+  // The segmented control: Appearance's title bar is the kit's, as Notifications' level.
   const SEG = ['border-top-color', 'border-top-left-radius', 'font-size', 'font-family', 'height'];
   const ON = ['background-color', 'color', 'padding-left', 'min-height'];
   const seg = async () => {
@@ -28,11 +28,10 @@ test('settings_kit_one_look: the icon button, the segmented control and the numb
     return [await look(s, SEG), await look(s.locator('label:has(input:checked)'), ON)];
   };
   const level = await seg();
-  await page(app, 'Usage');
+  await page(app, 'Appearance');
   expect(await seg()).toEqual(level);
   // Number boxes: Notifications' volume reads in the font and size of Appearance's steppers.
   const FONT = ['font-family', 'font-size'];
-  await page(app, 'Appearance');
   const stepper = await look(app.locator('.settings .sstep input').first(), FONT);
   await page(app, 'Notifications');
   expect(await look(app.locator('.settings .range .valb'), FONT)).toEqual(stepper);

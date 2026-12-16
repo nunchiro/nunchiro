@@ -95,7 +95,7 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   await see('add-project-dialog');
   await app.getByRole('dialog', { name: 'Add project', exact: true }).getByRole('button', { name: /^Browse folder/ }).click();
   await app.getByRole('dialog', { name: 'New tab' }).getByRole('option', { name: /^Claude/ }).click();
-  const composer = app.getByPlaceholder(/^Message/);
+  const composer = app.getByPlaceholder(/^Ask anything/);
   await expect(app.getByText('What should we build in my-app?')).toBeVisible({ timeout: 15_000 });
   await see('first-session');
   await composer.fill('Add a hello line to README');
@@ -253,7 +253,7 @@ for (const lang of ['en', 'ko'] as const) {
       await newTab.getByRole('option', { name: /^Claude/ }).click();
       await expect(app.getByText(L.empty)).toBeVisible({ timeout: 15_000 });
       await see('first-session');
-      const composer = app.getByPlaceholder(/Message|메시지/).first();
+      const composer = app.getByPlaceholder(/Ask anything|무엇이든 물어보세요/).first();
       await composer.fill('Add a hello line to README');
       await composer.press('Enter');
       await expect(app.getByText('I will add a hello line to README.md.').first()).toBeVisible({ timeout: 20_000 });

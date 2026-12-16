@@ -83,7 +83,7 @@ for (const pick of [undefined, ...PICKS]) {
     expect(r.h).toBe(y.h);
   });
 
-  test(`second_cue_board_card: a your-turn task card shows a hand and a solid edge bar, a broken one an x-circle and a dashed edge bar (ticket 1041: the bar, not a border)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
+  test(`second_cue_board_card: a your-turn task card shows a 12px hand glyph, a broken one a 12px x-circle, and calm keeps a 4px dot (BRD-1: no left edge bar)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
     await setup(app, core, pick);
     await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click();
     const board = app.locator('.board');
@@ -98,15 +98,10 @@ for (const pick of [undefined, ...PICKS]) {
     expect(await icon(you.locator('.bdot'))).toBe('hand');
     expect(await icon(bad.locator('.bdot'))).toBe('fail');
     expect(await calm.locator('.bdot svg').count()).toBe(0);
-    for (const c of [you, bad, calm]) expect((await c.locator('.bdot').boundingBox())!.width, 'the dot keeps its 8px footprint').toBe(8);
-    // Ticket 1041 (A+C): no border box; the left edge bar (::before) is solid for your turn, dashed (a repeating gradient) for broken.
-    const edge = (c: Locator) => c.evaluate((e) => { const s = getComputedStyle(e, '::before'); return { content: s.content, image: s.backgroundImage, width: s.width }; });
-    const [ey, eb, ec] = [await edge(you), await edge(bad), await edge(calm)];
-    expect(ey.content).not.toBe('none');
-    expect(ey.image).toBe('none');
-    expect(eb.image).toContain('repeating-linear-gradient');
-    expect(ey.width).toBe(eb.width);
-    expect(ec.content).toBe('none');
-    for (const c of [you, bad, calm]) expect(await c.evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe('0px');
+    for (const c of [you, bad]) expect((await c.locator('.bdot').boundingBox())!.width, 'your-turn and broken keep their 12px glyph').toBe(12);
+    expect((await calm.locator('.bdot').boundingBox())!.width, 'calm keeps its 4px dot').toBe(4);
+    // BRD-1: the left edge bar (::before) is retired in favor of the top-row 12px glyph / 4px dot.
+    const edge = (c: Locator) => c.evaluate((e) => ({ content: getComputedStyle(e, '::before').content, border: getComputedStyle(e).borderLeftWidth }));
+    for (const c of [you, bad, calm]) expect(await edge(c)).toEqual({ content: 'none', border: '1px' });
   });
 }

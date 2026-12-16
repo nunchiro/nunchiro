@@ -18,7 +18,7 @@ const KEEP = new Set(
     // products, agents, services
     'Nunchiro', 'Claude', 'Codex', 'Aider', 'Gemini', 'Cursor', 'Grok', 'OpenCode', 'Opus', 'Sonnet', 'Haiku', 'Fable', 'Antigravity', 'Muse',
     'OpenRouter', 'GLM', 'Kimi', 'goose', 'Git', 'GitHub', 'GitLab', 'Forgejo', 'Gitea', 'Azure', 'DevOps', 'Bitbucket', 'Tailscale',
-    'WireGuard', 'Ghostty', 'iTerm', 'iTerm2', 'Zed', 'Finder', 'macOS', 'Mac', 'cdnjs', 'jsdelivr', 'localhost', 'Anthropic', 'OpenAI', 'Homebrew',
+    'WireGuard', 'Ghostty', 'iTerm', 'iTerm2', 'Zed', 'Finder', 'macOS', 'Mac', 'cdnjs', 'jsdelivr', 'localhost', 'Anthropic', 'OpenAI', 'Homebrew', 'Cask',
     'GitCafe', 'Google', // a Git host and a search engine named on the Git and in-app browser pages
     'Gmail', // the mail connector's product name (Settings > Permissions & Approvals)
     // agent products in Settings > Providers' add tiles, named as their makers name them
@@ -85,6 +85,16 @@ async function texts(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 
+// Exact multi-word names and commands that stay in Latin; stripped whole so their common words stay English elsewhere.
+const KEEP_PHRASES = /Agent Client Protocol|claude mcp add|Nunchiro Hands|打开 Hands|開啟 Hands|Stone Light|Warm Charcoal/g;
+// Cognates identical to English in specific Latin-script locales (`chatType.normal`, `machines.placement.normal`),
+// scoped so an untranslated "Normal" in CJK (ja, zh-Hans, zh-Hant) is still caught.
+const KEEP_BY_LANG: Partial<Record<L, Set<string>>> = {
+  es: new Set(['normal']),
+  fr: new Set(['normal']),
+  pt: new Set(['normal']),
+};
+
 /** The English words (and raw keys) in one view, as `word (text)`. */
 function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
@@ -94,18 +104,17 @@ function english(lang: L, lines: string[]): string[] {
   for (const line of lines) {
     const trimmed = line.trim();
     const from = trimmed.slice(0, 60);
-    // Exact names and commands that stay in Latin; stripped whole so their common words (Agent, add) stay English elsewhere.
-    const text = line.replace(/Agent Client Protocol|claude mcp add/g, ' ');
+    const text = line.replace(KEEP_PHRASES, ' ');
     for (const tok of text.split(/\s+/)) {
       const k = tok.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
       if (KEYS.has(k)) out.push(`${k} (${from})`);
     }
-    const remaining = stripUntranslatedFallback(trimmed, fallbacks).replace(/Agent Client Protocol|claude mcp add/g, ' ');
+    const remaining = stripUntranslatedFallback(trimmed, fallbacks).replace(KEEP_PHRASES, ' ');
     // A path, a file name or a variable is code, the same in every language.
     const plain = remaining.replace(/\S*[/.~$=#_@]\S*/g, ' ');
     for (const w of plain.match(/\p{L}+/gu) ?? []) {
       const lw = w.toLowerCase();
-      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || (latin && mine.has(lw))) continue;
+      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || KEEP_BY_LANG[lang]?.has(lw) || (latin && mine.has(lw))) continue;
       if (latin && !EN_WORDS.has(lw)) continue;
       out.push(`${w} (${from})`);
     }
@@ -143,7 +152,7 @@ for (const lang of LANGS) {
     for (const id of ids) {
       await goPage(nav.page(), id);
       if (id === 'providers') await expect(app.locator('.settings .sbody .psplit-dhead').first()).toBeVisible();
-      if (id === 'usage') await expect(app.locator('#s-usage .lim').first()).toBeVisible();
+      if (id === 'usage') await expect(app.locator('#s-usage .u5-card').first()).toBeVisible();
       if (id === 'git') await expect(app.locator('.settings .sbody .prov[data-provider="git"] .chip')).toBeVisible();
       await expect(app.locator('.settings .sbody [aria-busy="true"]')).toHaveCount(0);
       await scan(`settings ${id}`, '.settings');

@@ -45,12 +45,18 @@ class FakeSocket {
   }
   send(raw: string) {
     if (this.readyState !== FakeSocket.OPEN) throw new Error('send on a socket that is not open');
-    const f = JSON.parse(raw) as { id: number; chat: string; before?: number };
+    const f = JSON.parse(raw) as { id: number; chat?: string; unwatch_chat?: string; before?: number };
+    if (f.unwatch_chat !== undefined) {
+      this.watched.delete(f.unwatch_chat);
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: f.id, response: { Ok: { type: 'ack' } } }) }));
+      return;
+    }
+    const chat = f.chat!;
     let response: object;
-    if (f.before === undefined && !this.watched.has(f.chat) && this.watched.size >= MAX_WATCHES) response = { Err: 'too many watched chat sessions' };
+    if (f.before === undefined && !this.watched.has(chat) && this.watched.size >= MAX_WATCHES) response = { Err: 'too many watched chat sessions' };
     else {
-      if (f.before === undefined) this.watched.add(f.chat);
-      response = { Ok: { type: 'chat_page', session: f.chat, page: page(f.before ?? 1) } };
+      if (f.before === undefined) this.watched.add(chat);
+      response = { Ok: { type: 'chat_page', session: chat, page: page(f.before ?? 1) } };
     }
     queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: f.id, response }) }));
   }

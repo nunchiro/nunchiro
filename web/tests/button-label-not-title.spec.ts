@@ -69,13 +69,29 @@ async function walk(app: Page) {
       await tab.click();
       found.push(...(await scanPage()));
     }
+    if (id === 'machines') {
+      const node = app.locator('.machines-page [data-machine-node="down"], .machines-page [data-machine-item="down"]').first();
+      if (await node.count()) {
+        await node.click();
+        await app.waitForTimeout(200);
+        await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
+        const more = app.locator('.sbody [aria-expanded="false"]:not([data-walked])');
+        for (let clicks = 0; clicks < 20 && (await more.count()) > 0; clicks++) {
+          const next = (await more.first().elementHandle())!;
+          await next.evaluate((e) => e.setAttribute('data-walked', ''));
+          if ((await next.isVisible()) && !(await next.isDisabled())) await next.click();
+        }
+        found.push(...(await scanPage()));
+      }
+    }
     if (id === 'providers') {
       const opts = app.locator('#s-accounts [role="listbox"] [role="option"][data-agent]:not([data-agent="__add__"])');
+      await expect(opts.first()).toBeVisible();
       for (let i = 0; i < (await opts.count()); i++) {
         const opt = opts.nth(i);
         if ((await opt.getAttribute('aria-selected')) === 'true') continue;
         await opt.click();
-        await app.waitForTimeout(150);
+        await app.waitForTimeout(250);
         found.push(...(await scanPage()));
       }
     }
@@ -103,12 +119,25 @@ test('button_label_not_title_failed: the same walk with a failed provider and a 
     { machine: 'down', host: null, user: null, port: null, keys: [], fingerprint: null, channel: { state: 'down', since_ms: 0, error: 'SSH unavailable' } },
     { machine: 'studio', host: 'studio', user: 'me', port: 2222, keys: ['~/.ssh/id_rsa'], fingerprint: null, channel: { state: 'version_mismatch', since_ms: 0, remote_version: '0.7.1', remote_protocol: 1, local_protocol: 2, error: 'version mismatch: remote protocol 1, local protocol 2' } },
   ];
+  const fleet = machines.map((m) => ({
+    machine: m.machine,
+    status: 'unreachable',
+    error: m.channel.error,
+    channel: m.channel,
+    access: 'auto',
+    projects: {},
+    active_workers: 0,
+    policy: { placement: 'normal', pacing: 'automatic', max_workers: null },
+    folders: {},
+  }));
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.request?.op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines } } }));
-      else server.send(raw);
+      else if (msg.request?.op === 'machine_status' && !msg.request?.label) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: fleet, local: { label: 'This Mac', active_workers: 0, max_workers: null } } } }));
+      } else server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
   });

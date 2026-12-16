@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, nunchiro, openWindow, REPO, test } from './fixtures';
-import { mates, openSeat, openTeam, owner, tokenClaude, tokenOf } from './leader-990';
+import { mates, openSeat, owner, tokenClaude, tokenOf } from './leader-990';
 import { closeSettings, openSettings } from './settings-modal';
 import { add, listed, openWidget, row, stored } from './schedules-seed';
 import { cardsInThisFile } from './digest-cards';
@@ -592,7 +592,7 @@ test('schedule_proposal_card: a lead proposes; the card says who, when and the l
   await expect(row(app, s.id).locator('.sched-next')).toHaveText('paused');
 });
 
-test('schedule_home_failed: a failed scheduled run is under "Needs you" on Home with its reason, and the chip counts its card; a press opens the widget on its row', async ({ app, core }) => {
+test('schedule_home_failed: a failed scheduled run marks the Schedules icon and row, stays out of Needs you cards, and clears on removal', async ({ app, core }) => {
   tokenClaude(core);
   core.shell(core.project('demo'), 'main');
   const team = [{ id: 'mate-chief', name: 'Chief', lead: true }];
@@ -603,22 +603,12 @@ test('schedule_home_failed: a failed scheduled run is under "Needs you" on Home 
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Chief');
   const chip = app.locator('.shead [data-team-chip]');
-  // Eighth look (Home S2-B): the failed run is an owner card, so the chip counts it (it said "1 project" with the
-  // failure only on the Schedules icon and in the list); Home lists it once.
-  await expect(chip).toHaveAccessibleName('1 project · 1 needs you');
-  await expect(chip).toHaveAttribute('data-needs', 'true');
+  // Failed scheduled runs are Digest receipts (not interactive Needs-you cards), so the chip stays "1 project".
+  await expect(chip).toHaveAccessibleName('1 project');
   await expect(app.locator('#icon-schedules .wdot[data-failed]')).toBeVisible();
-  const view = await openTeam(app);
-  const needs = view.locator('[data-part="projects"] .lead-grp[data-group="needs"]');
-  await expect(needs).toHaveAccessibleName('Needs you · 1');
-  const failed = needs.locator(`[data-failed-run="${s.id}"]`);
-  await expect(failed.locator('b')).toHaveText('Lister');
-  await expect(failed.locator('.lead-who')).toHaveText('Scheduled run failed: Lister is no longer a teammate');
-  // The press opens the Schedules widget on that row, its detail open (Answer, beside it, opens the card).
-  await failed.locator('.lead-go').click();
-  const widget = app.locator('.sbar[data-widget="schedules"] .schedv');
+  const widget = await openWidget(app);
   await expect(widget).toBeVisible();
-  await expect(app.locator('.sbar[data-widget="team"]')).toHaveCount(0); // one sidebar widget at a time
+  await row(app, s.id).locator('.sched-go').click();
   await expect(row(app, s.id).locator('.sched-go')).toHaveAttribute('aria-expanded', 'true');
   await expect(row(app, s.id).locator('.sched-last')).toContainText('failed: Lister is no longer a teammate');
   // Look v14 Home S3: its teammate was removed, and its row says so, as Edit does.

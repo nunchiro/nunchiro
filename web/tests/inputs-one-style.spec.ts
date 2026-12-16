@@ -26,6 +26,7 @@ const EXCEPTIONS: { selector: string; reason: string; skip?: string[] }[] = [
   { selector: '.wtdlg .wtfld input, .wtdlg textarea', skip: ['size'], reason: 'the New worktree dialog keeps the approved WTDIALOGS mockup field size (12 px, pixel-tested in fidelity-worktree); every other property is compared' },
   { selector: '.palette.glass > input', reason: 'the command palette\'s search line (ticket 1041 lane 6, polish-1121 mockup `.pal`): a borderless 15 px line on the glass, the palette\'s own designed input' },
   { selector: '.newbot .nb-name, .newbot .nb-job', reason: 'the New bot and Hand to a bot dialogs keep the fields of the approved mockup docs/design/bots-1166.html (panel 3 `.bare`, `.area`): a bare 20 px name and a borderless box one tint step up' },
+  { selector: '.usage4 .u5-sel', reason: 'Usage header filter selects (machine, scope, account) use the compact Usage bar style (usage-v4.css .u5-sel)' },
   { selector: '.xterm-helper-textarea', reason: 'the terminal library\'s off-screen keyboard sink: it takes the keys, it is never a field the user sees' },
 ];
 
@@ -364,6 +365,7 @@ test('inputs_one_style_unopened_drift: each of the six components still draws it
 const WALKED: Record<string, { count: number; by: string }> = {
   'NewSession.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the Run on machine select of New tab, Phase 3 PR 3, shows only when remote machines exist; named by its wrapping label)' },
   'board/CardEditor.tsx': { count: 3, by: 'inputs_one_style: card editor' },
+  'bots/BotDetails.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (bot soul/details edit textarea)' },
   'bots/BotMemory.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the memory box opens on Edit in a bot\'s Memory tab; tests/bot-memory.spec.ts bot_memory_tab fills it)' },
   'bots/BotsView.tsx': { count: 1, by: 'inputs_one_style_unopened: bot soul box (opens on Edit)' },
   'bots/FirstChat.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the SOUL card of a bot\'s first chat opens it on Edit; tests/bots-new.spec.ts first_chat_cards fills it)' },
@@ -372,15 +374,18 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'board/EditPanel.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the Done days select of the board edit panel, ticket 1066; named by its label)' },
   'chat/ComposerWidget.tsx': { count: 1, by: 'exception: the chat composer (EXCEPTIONS)' },
   'chat/HandoffChip.tsx': { count: 1, by: 'inputs_one_style_chat' },
+  'chat/LandingComposer.tsx': { count: 1, by: 'exception: the landing composer (mirrors ComposerWidget)' },
   'diff/CommitForm.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the Commit form opens in the Diff panel with changes to commit; its message box takes the Create PR form\'s .dprform look and is named by its wrapping label)' },
   'diff/PrForm.tsx': { count: 2, by: 'the shared :where(textarea) and :where(select) rules; not walked (the Create PR form, #87, opens in the Diff panel only for a branch with a remote; its body box and base select are named by their wrapping labels)' },
   'features/extension-files.tsx': { count: 1, by: 'inputs_one_style: settings extension file' },
   'features/extensions.tsx': { count: 1, by: 'inputs_one_style: settings extensions (the MCP form\'s For select)' },
+  'features/project-machines.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (per-project machine placement select)' },
   'features/setup-scripts.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the script box needs a project chosen in Git & Worktrees, ticket 259)' },
   'features/wt-files.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the sparse-checkout box needs a project chosen in Git & Worktrees)' },
   'history/HistoryView.tsx': { count: 1, by: 'exception: the project filter pill (EXCEPTIONS); tests/history-rail-1029.spec.ts history_filter_row picks from it' },
   'pairing/BrowserApp.tsx': { count: 1, by: 'inputs_one_style_unopened: phone reply box' },
   'lead/goal.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the done lines box of the goal card opens on Edit; named by its aria-label)' },
+  'pages/PromptBar.tsx': { count: 1, by: 'the shared :where(textarea) rule (pages.css:20); not walked (inline prompt bar textarea)' },
   'pane/browser/annotate/Annotate.tsx': { count: 1, by: 'inputs_one_style_browser: annotation note' },
   'pane/browser/view/BrowserView.tsx': { count: 2, by: 'inputs_one_style_browser: the space picker; inputs_one_style_unopened: the profile picker' },
   'pr/PrQueueView.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the State filter of the PR & Merge Queue view; named by its aria-label; tests/pr-queue.spec.ts picks from it)' },
@@ -390,13 +395,16 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'schedule/TriggersSection.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the task box of the New trigger form, #123, opens on Add trigger in the Schedules widget; named by its aria-label)' },
   'search/Sessions.tsx': { count: 3, by: 'exception: filter chips (EXCEPTIONS); walked in inputs_one_style: search sessions' },
   'settings/accounts/providers.tsx': { count: 1, by: 'inputs_one_style: settings providers (Enter manually)' },
+  'settings/machines/LinkModal.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (link modal machine select)' },
   'settings/machines/MachineFolders.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (Project folders local-project select opens on Edit folders in a remote machine row, Phase 3 PR 3; aria-label machinesAccess.folderLocal)' },
   'settings/machines/MachineRow.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (bound-folder select opens on New session here for a connected remote machine with bound folders, Phase 3 PR 3; aria-label machinesAccess.startFolder)' },
   'settings/machines/MachinesPage.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (Share this Mac picks a host only when the Mac has more than one, ticket 1050; aria-label machines.shareHost)' },
+  'settings/machines/Overview.tsx': { count: 2, by: 'the shared :where(select) rule; not walked (machines overview selects)' },
   'settings/onboarding/OnboardingPage.tsx': { count: 1, by: 'exception: the Quick setup folder select is transparent inside its .ob-sel box, which draws the field and its focus ring (ticket 1123, onboarding.css); tests/first-use-1123.spec.ts walks it' },
   'settings/shell/Row.tsx': { count: 1, by: 'inputs_one_style: every Settings page' },
   'settings/theme/ImportTheme.tsx': { count: 1, by: 'inputs_one_style: settings appearance' },
   'tree/worktrees.tsx': { count: 1, by: 'inputs_one_style_dialogs: worktree' },
+  'usage/UsagePage.tsx': { count: 3, by: 'inputs_one_style: settings usage (machine, scope, and account selects)' },
 };
 
 test('inputs_one_style_scan: every textarea and select in web/src is named, and the shared rule reaches both', () => {

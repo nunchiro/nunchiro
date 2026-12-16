@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WEB_SHARDS: 4 # keep equal to the length of the web job's `shard` list; summary expects twice this many reports (2 projects) plus shots-1
+  WEB_SHARDS: 6 # keep equal to the length of the web job's `shard` list; summary expects twice this many reports (2 projects) plus shots-1
 
 jobs:
   # At most 2 web shards, the shots job and the Rust job at once: 4 macOS jobs, one of the free plan's 5 left for pull
@@ -35,7 +35,7 @@ jobs:
       max-parallel: 2
       matrix:
         project: [chromium, webkit]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       # Setup as ci.yml's web job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,8 +63,8 @@ jobs:
       # glass layers would draw without their blur. The specs expect a Mac's default, as on a developer's machine.
       - run: defaults write com.apple.universalaccess reduceTransparency -bool false || echo "::warning::could not turn Reduce transparency off"
       # --retries=1 as the gate and the old nightly: a test that passes on its retry counts as flaky, not passed.
-      # --global-timeout 75 min, about twice a shard's measured run (26 to 39 min with 2 workers): a run that hangs or
-      # slows stops itself and names the tests it interrupted, before the 90-min job limit cancels it with no report.
+      # --global-timeout 75 min, well above a 6-shard run (~18 to 26 min with 2 workers, down from 26 to 39 min at 4 shards):
+      # a run that hangs or slows stops itself and names the tests it interrupted, before the 90-min job limit cancels it with no report.
       - name: playwright test (${{ matrix.project }} ${{ matrix.shard }}/${{ env.WEB_SHARDS }})
         working-directory: web
         env:

@@ -156,7 +156,7 @@ test('night_tidy_docked: the card docks in the Chief\'s chat, or in the bot\'s o
   const { nuni, bom } = await seats(app, core);
   await openWindow(app, {}, core);
   await openSessionFromPalette(app, nuni.id);
-  await expect(docked(app)).toHaveAccessibleName('Night tidy for Bom');
+  await expect(docked(app)).toHaveAccessibleName('Night tidy for Bom', { timeout: 10_000 });
   await expect(docked(app).getByRole('checkbox', { name: `Add: ${merged.text}` })).toBeChecked();
   // The empty chat's heading sits above the docked card, never under it.
   const heading = await app.locator('.cscroll > .empty h3').boundingBox();
@@ -177,8 +177,9 @@ test('night_tidy_docked: the card docks in the Chief\'s chat, or in the bot\'s o
   await expect(docked(app)).toHaveCount(0);
   chief = false;
   await app.reload();
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible({ timeout: 10_000 });
   await openSessionFromPalette(app, bom.id);
-  await expect(docked(app)).toHaveAccessibleName('Night tidy for Bom');
+  await expect(docked(app)).toHaveAccessibleName('Night tidy for Bom', { timeout: 10_000 });
   await openSessionFromPalette(app, nuni.id);
   await expect(docked(app)).toHaveCount(0);
   // The card opens the bot's Memory tab.

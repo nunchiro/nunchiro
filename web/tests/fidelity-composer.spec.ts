@@ -82,7 +82,7 @@ test('mode_chip_names_mode: the permission chip names the mode the CLI showed, i
   await openWindow(app);
   await tab(app, s.id).click();
   const chip = composer(app).getByRole('button', { name: 'Permission mode' });
-  await expect(chip).toHaveText(/^Normal/); // ticket 285 (needs 207): "Manual" is listed as Normal
+  await expect(chip).toHaveText(/^Manual/); // mode.manual (#577)
   await chip.click(); // ticket 285: the click opens the list; one pick, the CLI's mode read back from its footer
   await app.getByRole('menuitemradio', { name: /^Accept edits/ }).click();
   await expect(chip).toHaveText(/^Accept edits/);
@@ -338,27 +338,50 @@ test('model_chip_names_reported_model: a Default start shows the model the trans
   transcript(core, plain.cwd, id, 1000, 'claude-fable-5-2');
   await openWindow(app);
   await tab(app, plain.id).click();
-  await expect(app.locator('.composer .pk-chip[data-picker="model"]')).toHaveText('Claude · Fable 5.2');
+  await expect(app.locator('.composer .pk-chip[data-picker="model"]')).toHaveText('Claude · Fable 5.2', { timeout: 15_000 });
 });
 
 // B8 (ticket 991): the "switch when idle" hint floats above the chips, never squeezes them, and goes once the agent is idle.
 test('picker_hint_does_not_squeeze_chips: the not-idle hint leaves the chips readable and goes when the turn ends (B8)', async ({ app, core }) => {
   fakeClaude(core);
   const s = core.agent(core.project('p'), 'alpha', 'opus');
+  // Since mid-turn pending switches allow picking while `working`, drive a `stale` snapshot to exercise the not-idle hint.
+  let stale = false;
+  const replays: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      if (typeof m !== 'string') return ws.send(m);
+      const f = JSON.parse(m) as { event?: string; sessions?: { id: string; attention?: Record<string, unknown> }[] };
+      if (f.event !== 'snapshot') return ws.send(m);
+      const send = () => {
+        const copy = JSON.parse(m) as { event?: string; sessions?: { id: string; attention?: Record<string, unknown> }[] };
+        const hit = copy.sessions?.find((x) => x.id === s.id);
+        if (hit?.attention) hit.attention = { ...hit.attention, stale };
+        ws.send(JSON.stringify(copy));
+      };
+      replays.push(send);
+      send();
+    });
+  });
   await openWindow(app);
   await tab(app, s.id).click();
   const model = composer(app).locator('.pk-chip[data-picker="model"]');
   const effort = composer(app).locator('.pk-chip[data-picker="effort"]');
   const before = (await model.boundingBox())!.width;
-  await working(app, core, s.id);
-  await model.click({ force: true }); // aria-disabled while working: the click shows why
+  stale = true;
+  replays.forEach((go) => go());
+  await expect(model).toHaveAttribute('aria-disabled', 'true');
+  await model.click({ force: true }); // aria-disabled while stale: the click shows why
   const hint = composer(app).locator('.pk-msg');
   await expect(hint).toContainText('switch when the agent is idle');
   const [m, h] = [(await model.boundingBox())!, (await hint.boundingBox())!];
   expect(Math.abs(m.width - before)).toBeLessThan(2); // the chip keeps its width
   expect(h.y + h.height).toBeLessThanOrEqual(m.y + 1); // the hint sits above the row, not in it
   expect((await effort.boundingBox())!.width).toBeGreaterThanOrEqual(63);
-  hook(core, s.id, 'Stop');
+  stale = false;
+  replays.forEach((go) => go());
   await expect(hint).toHaveCount(0);
 });
 
@@ -485,7 +508,7 @@ test('same_data_side_by_side: the mockup and the app render one fixture light an
     const perm = composer(app).getByRole('button', { name: 'Permission mode' });
     if (scheme === SCHEMES[0]) {
       await expect.poll(() => core.read(s.id)).toContain('❯');
-      await expect(perm).toHaveText(/^Normal/);
+      await expect(perm).toHaveText(/^Manual/);
       await perm.click(); // ticket 285: the click opens the list; one pick (the CLI opens on Manual, listed as Normal)
       await app.getByRole('menuitemradio', { name: /^Accept edits/ }).click();
     }

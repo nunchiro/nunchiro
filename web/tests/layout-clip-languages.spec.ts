@@ -154,9 +154,8 @@ for (const language of ['ko', 'ja', 'es'])
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
       await goPage(app, 'usage');
-      const cards = app.locator('#s-usage .u4-card');
-      await fx(cards).toHaveCount(4);
-      await fx(app.locator('#s-usage .u4-r3 > .u4-card')).toHaveCount(2);
+      const cards = app.locator('#s-usage .u5-card');
+      await fx(cards).toHaveCount(2);
       const widths = await cards.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
       if (process.env.SHOTS_TAG) await app.screenshot({ path: `../.scratch/shots/${process.env.SHOTS_TAG}-usage-${language}-${size.width}.png` });
       fx(Math.min(...widths)).toBeGreaterThanOrEqual(200);

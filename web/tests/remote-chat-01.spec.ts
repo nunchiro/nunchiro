@@ -21,7 +21,7 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
-      const r = msg.request as { op?: string; id?: string; session?: string; machine?: string; request?: { op?: string; session?: string; root?: string; path?: string } } | undefined;
+      const r = msg.request as { op?: string; id?: string; session?: string; machine?: string; label?: string; request?: { op?: string; session?: string; root?: string; path?: string } } | undefined;
       if (msg.layout_feed) feedSocket = ws;
 
       if (msg.chat === 'remote-1') {
@@ -49,6 +49,11 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
             },
           }),
         );
+        return;
+      }
+
+      if (r?.op === 'machine_status' && !r.label) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: 'macbook', channel: { state: 'up' } }], local: { label: 'This Mac', active_workers: 0, max_workers: null } } } }));
         return;
       }
 
@@ -223,8 +228,9 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
 
-  const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
-  await machine.getByRole('button', { name: /^remote agent,/ }).click();
+  const projects = app.getByRole('navigation', { name: 'Projects' });
+  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await projects.getByRole('button', { name: /^remote agent,/ }).click();
 
   // 1. ChatView renders initial remote transcript + live pushed event.
   const chat = app.locator('.chat[data-session="remote-1"]');
@@ -277,12 +283,12 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
 
   // 5. Diff panel renders remote diff list & patch.
   await app.locator('#icon-diff').click();
-  await expect(app.getByRole('region', { name: 'Diff view' }).getByText('src/remote.ts')).toBeVisible();
+  await expect(app.getByRole('region', { name: 'Diff of src/remote.ts' })).toBeVisible();
   await expect(app.getByText('export const remote = true;')).toBeVisible();
 
   // 6. Files sidebar renders remote files list.
   await app.locator('#icon-files').click();
-  await expect(app.getByText('remote.ts', { exact: true })).toBeVisible();
+  await expect(app.locator('aside.sbar[data-side="left"]').getByText('remote.ts', { exact: true })).toBeVisible();
 
   // 7. Raw PTY remains accessible in the PTY tab of the side pane.
   await app.locator('#icon-terminal').click();
@@ -322,6 +328,10 @@ test('unknown_feed_kind: unknown feed item kind renders as skipped without crash
         );
         return;
       }
+      if (msg.request?.op === 'machine_status' && !msg.request?.label) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: 'macbook', channel: { state: 'up' } }], local: { label: 'This Mac', active_workers: 0, max_workers: null } } } }));
+        return;
+      }
       if (msg.request?.op === 'pr_chip' || msg.request?.op === 'session_context') {
         ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'unknown' } } }));
         return;
@@ -341,8 +351,9 @@ test('unknown_feed_kind: unknown feed item kind renders as skipped without crash
 
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
-  const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
-  await machine.getByRole('button', { name: /^future remote,/ }).click();
+  const projects = app.getByRole('navigation', { name: 'Projects' });
+  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await projects.getByRole('button', { name: /^future remote,/ }).click();
 
   const chat = app.locator('.chat[data-session="remote-fwd"]');
   await expect(chat.getByText('Known remote message')).toBeVisible();
@@ -368,6 +379,10 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
             response: { Err: 'unsupported_version: macbook runs an older Nunchiro without remote chat support' },
           }),
         );
+        return;
+      }
+      if (msg.request?.op === 'machine_status' && !msg.request?.label) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: 'macbook', channel: { state: 'up' } }], local: { label: 'This Mac', active_workers: 0, max_workers: null } } } }));
         return;
       }
       if (msg.watch === 'remote-old') {
@@ -405,8 +420,10 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
 
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
-  const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
-  await machine.getByRole('button', { name: /^old remote,/ }).click();
+  const projects = app.getByRole('navigation', { name: 'Projects' });
+  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  const remoteRow = projects.getByRole('button', { name: /^old remote,/ });
+  await remoteRow.click();
 
   // Falls back to raw PTY with a calm status notice naming the machine, and never loops chat requests.
   await expect(app.locator('.remote-pty-fallback')).toBeVisible();
@@ -419,8 +436,8 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
 
   // Carbon NIT 2: once marked olderRemote, switching away and back never issues new session_context or chat calls.
   const ctxBeforeSwitch = contextCalls;
-  await app.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^alpha,/ }).click();
-  await machine.getByRole('button', { name: /^old remote,/ }).click();
+  await projects.getByRole('button', { name: /^alpha,/ }).click();
+  await remoteRow.click();
   await expect(app.locator('.remote-pty-fallback')).toBeVisible();
   expect(chatCalls).toBe(1);
   expect(contextCalls).toBe(ctxBeforeSwitch);

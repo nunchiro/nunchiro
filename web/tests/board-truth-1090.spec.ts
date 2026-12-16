@@ -125,17 +125,17 @@ test('board_done_days_right_bar: the right-bar list shows finished work under da
   await shot(app, 'right-bar');
 });
 
-test('decisions_seat_closed: a closed seat\'s stall card leaves Decisions; the seat that replaced it keeps its own', async ({ app, core }) => {
+test('decisions_seat_closed: a closed seat\'s decision card leaves Decisions; the seat that replaced it keeps its own', async ({ app, core }) => {
   const p = core.project('demo');
   const old = core.shell(p, 'Builder · old');
   const next = core.shell(p, 'Builder · new'); // the seat that replaced it
-  // The core raises a stall card from a check-in (core-tested in sessions/tests.rs); here it is written into the queue store
-  // while the core is stopped, in the core's own shape, so the real close path takes it away.
+  // Write two interactive owner cards into the queue store while the core is stopped, in the core's own shape,
+  // so the real close path takes away the closed seat's card while keeping the replacement seat's card.
   core.run(['serve', 'stop']);
   const file = path.join(core.home, 'queue.json');
   const q = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const stall = (task: string, session: string, seat: string) => ({ id: `stall-${task}`, session_id: session, scope: 'owner', kind: 'owner', text: `task ${task} is stuck`, choices: [], sources: [], observed_at: Date.now() - MIN, actionable: true, reconciled: false, hook_event_id: null, owner: { type: 'stall', task, title: 'Add tax', place: p, seat } });
-  q.owner = [...(q.owner ?? []), stall('t1', old.id, 'Builder · old'), stall('t2', next.id, 'Builder · new')];
+  const card = (task: string, session: string, label: string) => ({ id: `handoff-${task}`, session_id: session, scope: 'owner', kind: 'owner', text: `pay by hand on example.com: ${label}`, choices: [], sources: [], observed_at: Date.now() - MIN, actionable: true, reconciled: false, hook_event_id: null, owner: { type: 'handoff', space: task, reason: 'pay', label, host: 'example.com' } });
+  q.owner = [...(q.owner ?? []), card('t1', old.id, 'Pay invoice'), card('t2', next.id, 'Pay receipt')];
   fs.writeFileSync(file, JSON.stringify(q));
   await core.restart();
   // The new core has a new window port and token.
@@ -145,11 +145,11 @@ test('decisions_seat_closed: a closed seat\'s stall card leaves Decisions; the s
   await openWindow(app, {}, core);
   await icon(app, 'right', 'Decisions').click();
   const decisions = sidebar(app, 'right');
-  await expect(decisions.locator('[data-stall="t1"]')).toBeVisible();
-  await expect(decisions.locator('[data-stall="t2"]')).toBeVisible();
+  await expect(decisions.locator('[data-item="handoff-t1"]')).toBeVisible();
+  await expect(decisions.locator('[data-item="handoff-t2"]')).toBeVisible();
   core.cli('session', 'close', old.id);
   // A stopped seat's close finishes after its 10 s undo window.
-  await expect(decisions.locator('[data-stall="t1"]')).toHaveCount(0, { timeout: 25_000 });
-  await expect(decisions.locator('[data-stall="t2"]')).toBeVisible();
+  await expect(decisions.locator('[data-item="handoff-t1"]')).toHaveCount(0, { timeout: 25_000 });
+  await expect(decisions.locator('[data-item="handoff-t2"]')).toBeVisible();
   await shot(app, 'decisions');
 });

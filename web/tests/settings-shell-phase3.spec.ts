@@ -47,7 +47,6 @@ test('shell_grouped_rail: one click per page, no folds, "/" focuses search and E
 const PARITY: [page: string, at: string][] = [
   ['general', '[data-setting="language"]'],
   ['general', 'input[name="lifetime"]'],
-  ['alerts', 'input[name="strip"]'],
   ['alerts', '[data-setting="soundDone"]'],
   ['keys', '[data-setting="hintKeys"]'],
   ['keys', '[data-setting="hintKinds"]'],

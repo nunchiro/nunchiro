@@ -20,8 +20,8 @@ test('hooks_view: the hooks Nunchiro adds are shown, read only: each event, when
   await extTab(app, 'Hooks');
   await row(app, 'nunchiro-hooks').getByRole('button', { name: 'View the hooks Nunchiro adds' }).click();
   const view = app.getByRole('group', { name: 'The hooks Nunchiro adds' });
-  // One line per event a launch passes (sessions.rs HOOK_EVENTS), with the command Nunchiro runs on it.
-  await expect(view.locator('tbody tr')).toHaveCount(9);
+  // One line per event a launch passes (sessions/spawn.rs HOOK_EVENTS), with the command Nunchiro runs on it.
+  await expect(view.locator('tbody tr')).toHaveCount(11);
   const stop = view.locator('tbody tr', { hasText: 'The agent finishes its turn.' });
   await expect(stop.locator('td').first()).toHaveText('Stop');
   await expect(stop.locator('td').last()).toHaveText(/ hook Stop$/);

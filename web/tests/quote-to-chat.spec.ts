@@ -247,7 +247,9 @@ test('no_writable_session_no_quote: with the agent ended, neither view offers a 
   await openChat(page, s.id);
   chatCore.cli('session', 'close', s.id);
   const diff = await openDiff(page);
-  await expect(composer(page)).toBeDisabled();
+  // LandingComposer stays enabled when no live session is active (#591/#619), while Diff still offers no quote buttons.
+  await expect(page.locator(`.tab[data-tab="${s.id}"]`)).toHaveCount(0);
+  await expect(page.locator('[data-landing] textarea')).toBeEnabled();
   await expect(diff.getByRole('button', { name: /^Quote line/ })).toHaveCount(0);
   await drag(page, diffLine(diff, 2), diffLine(diff, 4));
   await expect(rangeButton(page)).toHaveCount(0);

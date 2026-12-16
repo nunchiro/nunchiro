@@ -146,6 +146,7 @@ test('history_closed_session_conversation_is_not_from_a_terminal', async ({ app,
   const shop = core.project('shop');
   transcripts(core, shop, 'c1', 'c2');
   const ran = core.shell(shop, 'ran', '/usr/bin/true').id;
+  seed(core, { op: 'add', project: shop, added: true }); // the core does not keep an unfiled project under a scratch folder, where test projects live
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => server.send(m));

@@ -369,5 +369,5 @@ test('popover_names_home_as_home', async ({ app, core }) => {
   core.shell(fs.realpathSync(home), 'notes');
   await openWindow(app);
   await plus(app).click();
-  await expect(pop(app).locator('.nt-in')).toHaveText('in Assistants');
+  await expect(pop(app).locator('.nt-in')).toHaveText('in Bots');
 });

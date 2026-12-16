@@ -48,7 +48,6 @@ test('seat_new_conversation_one_press (1130 B-L3, T12 in 1 step): on a stuck Lea
   core.hook(old, 'UserPromptSubmit');
   core.hook(old, 'Stop');
   core.hook(old, 'UserPromptSubmit');
-  await app.locator('.toast').getByRole('button', { name: 'Dismiss' }).click(); // Settings > Team's "Lead started" line
   await button(app).hover();
   await expect(app.getByRole('tooltip')).toHaveText('Stops this turn · opens a new conversation with Lead');
   await shot(app, 'stuck');

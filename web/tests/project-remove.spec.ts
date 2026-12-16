@@ -2,6 +2,8 @@
 // sessions (stopping running ones, look 1117 v10), refuses while a worktree remains, and never touches the folder.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openQuiet, seed } from './tree-seed';
@@ -274,7 +276,10 @@ for (const [filing, edits] of [
 ] as const) {
   // Look 1117 v10 N5: a project stays in the tree until it is removed; an unfiled one too (the core files it as added).
   test(`closing_the_last_live_session_keeps_the_head: ${filing} stays, an unfiled project stays too`, async ({ app, core }) => {
-    const [alpha, beta] = [core.project('alpha'), core.project('beta')];
+    // `beta` lies outside `.scratch`, where the other test projects are: the core does not keep an unfiled scratch folder.
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-unfiled-')));
+    const [alpha, beta] = [core.project('alpha'), path.join(outside, 'beta')];
+    fs.mkdirSync(beta);
     const [filed, loose] = [core.shell(alpha, 'filed'), core.shell(beta, 'loose')];
     seed(core, ...edits(alpha));
     openQuiet(core, 'Web');
@@ -287,6 +292,7 @@ for (const [filing, edits] of [
     await expect.poll(() => fs.readFileSync(`${core.home}/tree.toml`, 'utf8')).toContain(beta); // filed as added: it stays after a restart too
     await expect(grp(app, 'beta')).toHaveCount(1);
     await expect(grp(app, 'alpha')).toHaveCount(1);
+    fs.rmSync(outside, { recursive: true });
   });
 }
 

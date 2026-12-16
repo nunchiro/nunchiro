@@ -7,6 +7,21 @@ import { seed } from './tree-seed';
 // `wt` moves a session into a worktree folder of its project (a row of its own, not the main folder's "N done"). Patches
 // apply after the window opened (`openWindow` counts the running sessions' tabs).
 export type Patch = { limited?: boolean; failed?: boolean; waiting?: boolean; stale?: boolean; working?: boolean; exited?: boolean; resumable?: boolean; wt?: boolean; machine?: string; ask?: 'permission' | 'question'; at?: number };
+/** The core sends each Lead's child counts with the snapshot, counted on the unpatched sessions: count the patched ones
+ *  again, by the core's rule (queue/child_counts.rs `classify_child`), or a child patched to exited still counts as running. */
+function recount(sessions: any[]) {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  for (const s of sessions) {
+    if (!s.children) continue;
+    s.children = { running: 0, needs_you: 0, failed: 0 };
+    delete s.by_machine;
+  }
+  for (const s of sessions) {
+    const live = s.state === 'running' && !s.agent_ended;
+    const bucket = s.state === 'closed' ? null : s.pending?.length || (live && (s.attention.waiting || s.limit)) ? 'needs_you' : s.state === 'failed' || s.attention.failed ? 'failed' : live ? 'running' : null;
+    if (bucket) for (let p = byId.get(s.parent), n = 0; p && p !== s && n < 16; p = byId.get(p.parent), n++) if (p.children) p.children[bucket]++;
+  }
+}
 export async function patchSnapshots(app: Page) {
   let patches: Record<string, Patch> = {};
   let last = '';
@@ -28,6 +43,7 @@ export async function patchSnapshots(app: Page) {
       if (p.wt) s.cwd = `${s.project}/.wt/${s.label.replace(/\W/g, '-')}`;
       if (p.waiting) s.pending = [{ id: `d-${s.label}`, session_id: s.id, scope: s.project, kind: p.ask ?? 'question', text: `Run ${s.label}?`, choices: ['1. red', '2. blue'].map((label, i) => ({ label, keys: [String(i + 1)], changes_settings: false })), observed_at: p.at ?? Date.now() - 180_000, actionable: true, risky: false }];
     }
+    recount(msg.sessions ?? []);
     return JSON.stringify(msg);
   };
   await app.routeWebSocket(/\/ws$/, (ws) => {

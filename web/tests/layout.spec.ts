@@ -348,7 +348,7 @@ test('invalid or newer layout.toml: kept untouched, the window keeps its last go
   const line = bad.split('\n').findIndex((l) => l.includes('"chat"')) + 1;
   const alert = app.locator('.status .lerr');
   await expect(alert).toContainText(`layout.toml has a problem on line ${line}.`);
-  await expect(alert).toHaveAttribute('title', `layout.toml line ${line}: unknown widget "chat"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector`);
+  await expect(alert).toHaveAttribute('title', `layout.toml line ${line}: unknown widget "chat"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands`);
   await expect(alert).toContainText('using the last good layout');
   expect(await zones(app)).toEqual(['tree', 'inspector', 'terminal']);
   await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);

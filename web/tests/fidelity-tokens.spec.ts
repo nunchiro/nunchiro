@@ -245,9 +245,9 @@ test('project_name_not_truncated: "nunchiro" with counts and main shows in full 
   await app.mouse.move(900, 600);
   await name.focus();
   const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // WebKit's Tab skips buttons ("Tab to links" off)
-  // An idle main shell draws no head bar, so the head's tools follow the name. TREEHEAD (c) d1eef683: Open in editor and Set
-  // icon sit in the flow before "+", so New worktree is the fourth stop after the name.
-  for (const stop of ['Open in editor', 'Set icon', 'New session in nunchiro']) {
+  // An idle main shell draws no head bar, so the head's tools follow the name. TREEHEAD (c) d1eef683: Open in editor, Set
+  // icon and the locations button (⋯) sit in the flow before "+", so New worktree is the fifth stop after the name.
+  for (const stop of ['Open in editor', 'Set icon', 'Project locations for nunchiro', 'New session in nunchiro']) {
     await app.keyboard.press(tab);
     await expect(grp.locator('.row.head').getByRole('button', { name: stop, exact: true })).toBeFocused();
   }

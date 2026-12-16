@@ -160,7 +160,7 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   const view = app.locator('.sbar[data-widget="team"] .teamv');
   await expect(view).toBeVisible();
   const tabs = view.locator('[role="tab"]');
-  await expect(tabs).toHaveText(['Projects', 'Assistants', 'Room']);
+  await expect(tabs).toHaveText(['Projects', 'Bots', 'Room']);
   // Opening the view moves focus to its selected tab a frame later (focusTeam); the next keys wait for that move.
   await expect(view.locator('[role="tab"][aria-selected="true"]')).toBeFocused();
 
@@ -172,7 +172,7 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   };
   await hintPick(app, view.locator('[role="tab"][aria-selected="true"]'));
   await app.keyboard.press('ArrowRight');
-  await shown('Assistants');
+  await shown('Bots');
   await expect(view.locator('[data-part="assistants"]')).toBeVisible();
   await app.keyboard.press('ArrowRight');
   await shown('Room');

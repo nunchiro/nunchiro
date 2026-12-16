@@ -50,7 +50,7 @@ test('resumable_home_rows: a Home teammate whose seat can be resumed reads "resu
   const inbox = await openSeat(app, core, 'Inbox');
   const chief = await openSeat(app, core, 'Chief');
   const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Assistants' }).click();
+  await view.getByRole('tab', { name: 'Bots' }).click();
   ended = [chief, inbox];
   core.shell(core.project('demo'), 'nudge'); // a new snapshot carries the patched rows
   await expect(app.locator('.shead').first()).toContainText('resumable');

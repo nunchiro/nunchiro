@@ -106,7 +106,7 @@ test('followup_row_on_keyboard_page: the row stores Steer, says what the other k
 });
 
 // Review r1: the window's requests are recorded; `acp` relabels the session as an ACP agent in every snapshot frame (the
-// core refuses send-now for ACP agents and shells, so on Steer their Enter must queue as on Queue).
+// core steers an ACP agent too: it stops the running turn, then sends the text).
 async function wire(app: Page, acp = false) {
   const ops: string[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -126,17 +126,21 @@ async function wire(app: Page, acp = false) {
 }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
-test('followup_steer_acp_queues: on Steer, a working ACP agent queues on Enter and the hint says send', async ({ app, core }) => {
+test('followup_steer_acp: on Steer, Enter steers a working ACP agent, and the hint says so', async ({ app, core }) => {
   await seed(app, 'steer');
   const ops = await wire(app, true);
   const { s, ta, rows } = await start(app, core);
   await working(app, core, s.id);
-  await ta.fill('later please');
-  await ta.press('Enter');
+  await ta.fill('wait for it');
+  await ta.press('Control+Enter'); // the swapped key: it queues
   await expect(rows).toHaveCount(1);
-  await expect(ta).toHaveValue('');
-  await expect(keyFor(app, 'send')).toHaveText('⏎');
+  await expect(keyFor(app, 'Send now')).toHaveText('⏎'); // the hint shows while a message waits
   expect(ops).not.toContain('steer_now');
+  await ta.fill('now please');
+  await ta.press('Enter');
+  await expect.poll(() => ops.filter((op) => op === 'steer_now')).toHaveLength(1);
+  await expect(ta).toHaveValue('');
+  await expect(rows).toHaveCount(1); // the steered text is not a second row
 });
 
 test('followup_steer_send_path: on Steer, Enter with an image queues it with the image, and an empty box sends nothing', async ({ app, core }) => {

@@ -72,5 +72,5 @@ test('onboarding_every_done_step_says_what_it_did', async ({ app, core }) => {
   expect(lines.keys).toBe('Prefix ⌃. or ⌃␣ · hint keys asdfjklghewruiopqtyvcmnxzb1234567890');
   expect(lines.macos).toBe('Full Disk Access: Granted. Removable volumes: Not granted.');
   expect(lines.skills).toBe('Hooks: On. Skills on: 2.');
-  expect(lines.assistant).toBe('Your assistant is Chief. It is in the tree under Assistants.');
+  expect(lines.assistant).toBe('Your bot is Chief. It is in the tree under Bots.');
 });

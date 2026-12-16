@@ -115,6 +115,7 @@ test('acp_sidechat_and_fork_parity: Side chat opens read-only, Fork works on ACP
 test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wrapped remote start', async ({ app, core }) => {
   core.shell(core.project('local'), 'alpha');
   let sideStarted = false;
+  let snapshot = () => {}; // sends the last snapshot again, as a real core does when a session starts
   const remoteStarts: Record<string, unknown>[] = [];
 
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -212,6 +213,7 @@ test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wr
             },
           }),
         );
+        snapshot();
         return;
       }
 
@@ -220,7 +222,8 @@ test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wr
 
     server.onMessage((raw) => {
       const msg = typeof raw === 'string' ? JSON.parse(raw) : null;
-      if (msg?.event === 'snapshot') {
+      if (msg?.event !== 'snapshot') return ws.send(raw);
+      snapshot = () => {
         const like = msg.sessions[0] as Record<string, unknown>;
         const remote = {
           ...like,
@@ -236,9 +239,9 @@ test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wr
         const extras = sideStarted
           ? [{ ...remote, id: 'remote-acp-side-1', label: 'Side chat', side_chat: true, read_only: true, side_parent: 'remote-acp-1' }]
           : [];
-        return ws.send(JSON.stringify({ ...msg, sessions: [...msg.sessions, remote, ...extras] }));
-      }
-      ws.send(raw);
+        ws.send(JSON.stringify({ ...msg, sessions: [...msg.sessions, remote, ...extras] }));
+      };
+      snapshot();
     });
   });
 

@@ -10,7 +10,7 @@ import { StateDot, dotOf } from '../machines/MachinePill';
 import { machineCall } from '../machines/wire';
 import { openSetting } from '../settings/agents/open';
 import type { Worktree } from '../tree';
-import { agentState, type Session } from '../types';
+import { agentState, LOCAL_KEYS, type Session } from '../types';
 import { childTotal, childrenOnMachine, machineOf } from './marks';
 import { plural, type T } from './state';
 
@@ -159,7 +159,7 @@ function LocationDialog({ anchor, onClose, project, name, branch, seats, worktre
 
   const ordered = machineOrder(fleet.machines);
   const localMachine = ordered.find((m) => m.local);
-  const localNames = [localMachine?.name ?? t('tree.thisMac'), 'This Mac', 'this-mac', ''];
+  const localNames = [localMachine?.name ?? t('tree.thisMac'), ...LOCAL_KEYS];
   const activeSeats = seats.filter((s) => agentState(s) === 'running').length;
   const liveDescendants = seats.reduce((sum, s) => sum + (!s.parent ? childTotal(s.children) : 0), 0);
 
@@ -307,7 +307,6 @@ export function ProjectLocationButton(props: ProjectLocationProps) {
         title={label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => (e.stopPropagation(), setOpen((v) => !v))}
       >
         ⋯

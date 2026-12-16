@@ -240,12 +240,12 @@ for (const section of [1, 2, 3, 5]) test(`same_data_side_by_side  section ${sect
       await expect(target.locator('.row.wt2 .prn')).toHaveText('#53');
     }
     if (section === 2) {
-      await expect.poll(() => strip(target.locator('> .head'))).toBe('work1 need1'); // idle sessions draw no bar
+      await expect.poll(() => strip(target.locator('> .head'))).toBe('work1 need1 done1'); // the merged folder is done; idle sessions draw no bar
     }
     if (section === 3) {
       await expect(target.locator('.head')).toHaveCount(0);
       await expect(target.locator('.more')).toHaveText('+2 waiting');
-      await expect.poll(() => strip(target.locator('> .ghead'))).toBe('work2 need3 fail1');
+      await expect.poll(() => strip(target.locator('> .ghead'))).toBe('work2 need3 fail1 done1'); // blog's merged folder is done
     }
     if (section === 5) {
       // Same transient badge-style fixture as fidelity-tree's popped-out project test; no arrival behavior is claimed.

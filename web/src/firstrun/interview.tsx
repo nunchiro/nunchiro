@@ -12,7 +12,7 @@ import { quickStart, type QuickKind } from '../NewSession';
 import { PINNED_ACP } from '../settings/accounts/providers';
 import { ensureCheck, useAcpSigns } from '../settings/accounts/acpSignIn';
 import { agentOff } from '../settings/agents/newDefaults';
-import { checkOnOpen, useOwnChecks, withOwnChecks } from '../settings/accounts/ownCheck';
+import { checkOnOpen, useOwnChecksAside, withOwnChecks } from '../settings/accounts/ownCheck';
 import type { Session } from '../types';
 import { everStarted, SETTINGS_CLOSED } from './ever';
 
@@ -67,7 +67,7 @@ export function useInterviewOffer({ core, connected, sessions, home, open }: Int
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const locked = useRef(false); // `busy` is state: two clicks in one frame both see it false
-  const checks = useOwnChecks();
+  const checks = useOwnChecksAside();
   const look = on && connected && sessions.length === 0;
   useEffect(() => {
     if (!look) return;

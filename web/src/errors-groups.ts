@@ -215,7 +215,10 @@ export const GROUPS: Record<string, string[]> = {
   // The same wording is an agent's program (acp/add.rs, acp/probe.rs, approval/command.rs) and an extension file (extensions.rs): the file line fits both.
   'err.missing': ["{} was not found.", '{} was not found', "{}'s folder is gone; resume it from the session"],
   'err.session': ['Side chat parent is not running', 'session has no live replay after restart'],
-  'err.git': ['git: the read timed out', 'git {}: the listing is too long to read safely', 'git: submodules nested too deep to read safely', 'git: too many filters configured to switch off safely', 'git {}: {}', 'origin/HEAD is not on origin'],
+  'err.git': [
+    'git: the read timed out', 'git {}: the listing is too long to read safely', 'git: submodules nested too deep to read safely', 'git: too many filters configured to switch off safely', 'git {}: {}', 'origin/HEAD is not on origin',
+    'checkout key lookup timed out', 'read-only checkout discovery timed out', 'read-only checkout discovery timed out: {}',
+  ],
   'err.g.notGit': ['not a git top level'],
   'err.g.diffNoBase': ['no changes to show'],
   'err.g.themeGone': ['not a valid theme file: {}'],

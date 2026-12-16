@@ -904,7 +904,7 @@ impl Sessions {
             approved_args,
             bypass_disabled,
             ran_mode,
-            worktree_created: false,
+            worktree_created: WorktreeCreated::None,
             folder: None,
             resume_cwd: None,
             committed: false,

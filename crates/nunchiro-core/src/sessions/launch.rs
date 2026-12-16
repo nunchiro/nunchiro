@@ -1,5 +1,11 @@
 //! A prepared launch (`Launch`): the folder, args, env and permission reach a start is checked for.
 use super::*;
+use std::time::{Duration, Instant};
+
+/// Shared deadline across all git reads in `Launch::prepare_checkout_keys` (writer `checkout_key` +
+/// open-task `open_worktree_keys`, or read-only `ReadOnlyCheckout::discover`) so launch prep stays
+/// bounded and fails closed on exhaustion rather than skipping unread worktree keys.
+pub(crate) const CHECKOUT_KEYS_BUDGET: Duration = Duration::from_secs(10);
 
 /// The launch args a Codex restart may pass again: Codex 0.161.0 `resume` options that neither name a model
 /// or effort nor carry a prompt. Anything else (`--`, a positional, an unknown flag) refuses the switch.
@@ -56,6 +62,24 @@ pub(super) fn carried_codex_args(args: Option<&[String]>) -> Result<Vec<String>,
     }
     Ok(args.to_vec())
 }
+#[derive(Default)]
+pub(super) enum WorktreeCreated {
+    #[default]
+    None,
+    /// Worktree creation started; `branch` is `Some` only when this launch created the branch itself.
+    Created { branch: Option<String> },
+}
+impl WorktreeCreated {
+    pub(super) fn is_created(&self) -> bool {
+        matches!(self, Self::Created { .. })
+    }
+    fn branch(&self) -> Option<&str> {
+        match self {
+            Self::Created { branch } => branch.as_deref(),
+            Self::None => None,
+        }
+    }
+}
 pub struct Launch {
     pub(super) home: PathBuf,
     pub(super) settings: Settings,
@@ -66,7 +90,7 @@ pub struct Launch {
     pub(super) version: Option<String>,
     // V1A-89: a `--version` probe that outlived `VERSION_WAIT`; `start` hands it to the session's entry.
     pub(super) version_probe: std::cell::Cell<Option<VersionProbe>>,
-    pub(super) worktree_created: bool,
+    pub(super) worktree_created: WorktreeCreated,
     pub(super) folder: Option<PathBuf>, // V2-8f: an existing managed worktree, not a new checkout
     pub(super) resume_cwd: Option<PathBuf>,
     pub(super) start_commit: Option<crate::diff::Base>, // v1b-11
@@ -533,22 +557,7 @@ impl Launch {
         } else if let Some(cwd) = self.resume_cwd.clone() {
             self.cwd = cwd;
         } else if self.start.worktree {
-            let repo = self.project.file_name().ok_or("invalid repository name")?;
-            let root = self.settings.worktree_root_for(&self.project)?;
-            let parent = worktree_parent(&root, repo, self.settings.default_base().as_deref())?;
-            // Security (ticket 1061): the resolved folder, so a link swapped in after check_token_reach is still caught.
-            if self.origin.is_some() {
-                tokens::outside_home(&self.home, &parent)?;
-            }
-            self.cwd = start_worktree::folder(&parent, &self.id);
-            self.worktree_created = true;
-            // Ticket 403 item 4: the same checkout helper as a create.
-            let cwd = self.cwd.to_string_lossy();
-            let (base, branch) = start_worktree::target(&self.project, &self.cwd);
-            let add = ["worktree", "add", "-b", &branch, "--", &cwd, &base];
-            crate::process::git_worktree_add(&self.project, &add, GIT_WORKTREE)
-                .map_err(|e| format!("worktree start failed: {e}"))?;
-            self.cwd = fs::canonicalize(&self.cwd).map_err(|e| e.to_string())?;
+            self.prepare_worktree()?;
         }
         self.version = match self.start.kind {
             AgentKind::Shell => None,
@@ -838,9 +847,15 @@ impl Launch {
         self.daily_sandbox = Some(spec);
         Ok(())
     }
-    /// Computes checkout keys (for writers) or read-only Seatbelt checkout spec (for read-only seats)
-    /// outside both registry and ledger locks. ACP Side chats always enforce read-only Seatbelt fail-closed.
+    /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
+    /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks,
+    /// sharing one `CHECKOUT_KEYS_BUDGET` deadline and failing closed on budget exhaustion.
+    /// ACP Side chats always enforce read-only Seatbelt fail-closed.
     pub(crate) fn prepare_checkout_keys(&mut self) -> Result<(), String> {
+        self.prepare_checkout_keys_within(Instant::now() + CHECKOUT_KEYS_BUDGET)
+    }
+
+    pub(crate) fn prepare_checkout_keys_within(&mut self, deadline: Instant) -> Result<(), String> {
         if self.start.kind == AgentKind::Shell {
             return Ok(());
         }
@@ -857,11 +872,12 @@ impl Launch {
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
                 if !canon_home.starts_with(&canon_cwd) {
                     let account_dir = self.config.as_ref().map(|(_, d)| d.as_path());
-                    let mut spec = crate::sandbox::ReadOnlyCheckout::discover(
+                    let mut spec = crate::sandbox::ReadOnlyCheckout::discover_within(
                         &self.cwd,
                         &self.home,
                         account_dir,
-                    );
+                        deadline,
+                    )?;
                     spec.home_writable.extend([
                         super::refresh::ended_marker(&self.home, &self.id),
                         self.home.join("artifacts").join(&self.id),
@@ -871,9 +887,15 @@ impl Launch {
             }
             return self.check_acp_side_chat_sandbox();
         }
-        self.checkout_key = Some(crate::ledger::checkout_key(&self.cwd));
+        let key = crate::ledger::checkout_key_within(&self.cwd, deadline);
+        if let Err(ref e) = key
+            && crate::ledger::is_checkout_timeout(e, deadline)
+        {
+            return Err(e.clone());
+        }
+        self.checkout_key = Some(key);
         if let Ok(all) = crate::ledger::Ledger::open(&self.home).list() {
-            self.worktree_keys = crate::ledger::open_worktree_keys(&all);
+            self.worktree_keys = crate::ledger::open_worktree_keys_within(&all, deadline)?;
         }
         Ok(())
     }
@@ -1277,12 +1299,112 @@ impl Launch {
                 });
         }
     }
+    pub(super) fn prepare_worktree(&mut self) -> Result<(), String> {
+        let repo = self.project.file_name().ok_or("invalid repository name")?;
+        let root = self.settings.worktree_root_for(&self.project)?;
+        let parent = worktree_parent(&root, repo, self.settings.default_base().as_deref())?;
+        // Security (ticket 1061): the resolved folder, so a link swapped in after check_token_reach is still caught.
+        if self.origin.is_some() {
+            tokens::outside_home(&self.home, &parent)?;
+        }
+        self.cwd = start_worktree::folder(&parent, &self.id);
+        let prep_deadline = std::time::Instant::now() + start_worktree::GIT_PREP_BUDGET;
+        let (base, branch) = start_worktree::target(&self.project, &self.cwd, prep_deadline)
+            .map_err(|e| format!("worktree start failed: {e}"))?;
+        let branch_left = start_worktree::remaining_budget(prep_deadline)
+            .map_err(|e| format!("worktree start failed: {e}"))?;
+        let branch_absent =
+            match local_branch_exists(&self.project, &branch, branch_left.min(GIT_WORKTREE)) {
+                Ok(exists) => !exists,
+                Err(_) => {
+                    start_worktree::remaining_budget(prep_deadline)
+                        .map_err(|e| format!("worktree start failed: {e}"))?;
+                    false
+                }
+            };
+        self.worktree_created = WorktreeCreated::Created {
+            branch: branch_absent.then(|| branch.clone()),
+        };
+        // Ticket 403 item 4: the same checkout helper as a create.
+        let cwd = self.cwd.to_string_lossy();
+        let add = ["worktree", "add", "-b", &branch, "--", &cwd, &base];
+        run_worktree_add(&self.project, &add, GIT_WORKTREE_ADD)
+            .map_err(|e| format!("worktree start failed: {e}"))?;
+        self.cwd = fs::canonicalize(&self.cwd).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn rollback_worktree(&self) {
+        let cwd = self.cwd.to_string_lossy();
+        let remove = ["worktree", "remove", "--force", "--force", "--", &cwd];
+        let removed =
+            crate::process::git_worktree_remove(&self.project, &self.cwd, &remove, GIT_WORKTREE);
+        if let Err(e) = &removed {
+            if self.cwd != self.project
+                && let Ok(meta) = fs::symlink_metadata(&self.cwd)
+            {
+                let cleanup = if !meta.file_type().is_symlink() && meta.is_dir() {
+                    fs::remove_dir_all(&self.cwd)
+                } else {
+                    fs::remove_file(&self.cwd)
+                };
+                if let Err(rm_err) = cleanup {
+                    eprintln!("worktree rollback failed: {e}; folder cleanup failed: {rm_err}");
+                }
+            }
+            // Run double-force remove a second time to clear any locked registration for `cwd`
+            // without touching unrelated absent worktree registrations in the repository.
+            let _ = crate::process::git_worktree_remove(
+                &self.project,
+                &self.cwd,
+                &remove,
+                GIT_WORKTREE,
+            );
+        }
+        if let Some(branch) = self.worktree_created.branch()
+            && matches!(
+                local_branch_exists(&self.project, branch, GIT_WORKTREE),
+                Ok(true)
+            )
+        {
+            let delete = ["branch", "-D", "--", branch];
+            let args = [&crate::auto_pull::NO_HOOKS[..], &delete].concat();
+            if let Err(e) = crate::process::git_update(&self.project, &args, GIT_WORKTREE) {
+                eprintln!("worktree branch rollback failed: {e}");
+            }
+        }
+    }
+}
+fn run_worktree_add(
+    project: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(hook) = ON_WORKTREE_ADD.take()
+        && let Some(result) = hook(project, args, timeout)
+    {
+        return result;
+    }
+    crate::process::git_worktree_add(project, args, timeout)
+}
+fn local_branch_exists(
+    project: &Path,
+    branch: &str,
+    timeout: std::time::Duration,
+) -> Result<bool, String> {
+    let full = format!("refs/heads/{branch}");
+    let out = crate::process::git_read(
+        project,
+        &["for-each-ref", "--format=%(refname)", "--", &full],
+        timeout,
+    )?;
+    Ok(String::from_utf8_lossy(&out).lines().any(|l| l == full))
 }
 impl Drop for Launch {
     fn drop(&mut self) {
         if self.committed {
             // Ticket 573: a `--worktree` start's folder is a worktree created, as `worktree create`'s is.
-            if self.worktree_created {
+            if self.worktree_created.is_created() {
                 crate::events::worktree("created", &self.project, &self.cwd);
             }
             return;
@@ -1292,14 +1414,8 @@ impl Drop for Launch {
         if let Some(key) = &self.seat_home_made {
             crate::sandbox::daily::remove_seat_codex_home(&self.home, key);
         }
-        if self.worktree_created {
-            let cwd = self.cwd.to_string_lossy();
-            let remove = ["worktree", "remove", "--force", "--", &cwd];
-            if let Err(e) =
-                crate::process::git_worktree_remove(&self.project, &self.cwd, &remove, GIT_WORKTREE)
-            {
-                eprintln!("worktree rollback failed: {e}");
-            }
+        if self.worktree_created.is_created() {
+            self.rollback_worktree();
         }
     }
 }

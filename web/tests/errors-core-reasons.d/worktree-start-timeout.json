@@ -1,0 +1,4 @@
+{
+  "diff start budget exhausted": "internal: diff::start catches this internal budget timeout and falls back to Base::NotGit; never returned to a window request",
+  "git preparation timed out": "internal: sessions/launch.rs always wraps start_worktree errors as \"worktree start failed: {}\" (mapped in err.h.io); never returned bare to a window request"
+}

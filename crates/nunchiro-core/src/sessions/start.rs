@@ -50,7 +50,7 @@ impl Sessions {
             cwd: PathBuf::new(),
             version: None,
             version_probe: Default::default(), // V1A-89
-            worktree_created: false,
+            worktree_created: WorktreeCreated::None,
             committed: false,
             codex_read_only: None,
             codex_hooks_clear: None,

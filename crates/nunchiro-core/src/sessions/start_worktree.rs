@@ -1,9 +1,25 @@
 //! `session start --worktree`: the new folder starts at the project's default branch tip on its own branch, not at the
 //! root checkout's HEAD (which can be days old). Peers: Orca and T3 Code both branch a new worktree off the base branch;
 //! none fetches here, so this reads local refs only.
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
-const READ: Duration = Duration::from_secs(10);
+pub(super) const READ: Duration = Duration::from_secs(10);
+/// Shared deadline across all pre-add git preparation reads (`origin_default`, base-branch
+/// discovery, and the local-branch pre-check) so worst-case launch time stays strictly below
+/// `START_REPLY_WAIT` and `ssh_limit`.
+pub(super) const GIT_PREP_BUDGET: Duration = Duration::from_secs(20);
+
+pub(super) fn remaining_budget(deadline: Instant) -> Result<Duration, String> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err("git preparation timed out".into())
+    } else {
+        Ok(left)
+    }
+}
 
 /// The new folder under `parent`: the first 8 characters of the session `id` (the full uuid made a path too long for a
 /// unix socket under it), `-2`, `-3`... when that name is taken. Everything later uses the stored cwd, never this name.
@@ -23,11 +39,16 @@ pub(super) fn folder(parent: &Path, id: &str) -> std::path::PathBuf {
 }
 
 /// (`base`, `branch`) for a start whose folder is `cwd`: the newer of local `<default>` and `origin/<default>`, else
-/// HEAD; the branch is `nunchiro/<folder name>`.
+/// HEAD; the branch is `nunchiro/<folder name>`. All git reads share `deadline`.
 // shortcut: default is origin/HEAD's branch, else main or master; a repo with neither starts at HEAD as before.
-pub(super) fn target(project: &Path, cwd: &Path) -> (String, String) {
-    let have = |r: &str| {
-        crate::process::git_read(
+pub(super) fn target(
+    project: &Path,
+    cwd: &Path,
+    deadline: Instant,
+) -> Result<(String, String), String> {
+    let have = |r: &str| -> Result<Option<String>, String> {
+        let left = remaining_budget(deadline)?;
+        match crate::process::git_read(
             project,
             &[
                 "rev-parse",
@@ -36,40 +57,60 @@ pub(super) fn target(project: &Path, cwd: &Path) -> (String, String) {
                 "--end-of-options",
                 &format!("{r}^{{commit}}"),
             ],
-            READ,
-        )
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            left.min(READ),
+        ) {
+            Ok(o) => Ok(Some(String::from_utf8_lossy(&o).trim().to_string())),
+            Err(_) => {
+                remaining_budget(deadline)?;
+                Ok(None)
+            }
+        }
     };
-    let names = crate::auto_pull::origin_default(project)
-        .map(|b| vec![b])
-        .unwrap_or_else(|_| vec!["main".into(), "master".into()]);
-    let base = names.iter().find_map(|b| {
+    let origin_left = remaining_budget(deadline)?;
+    let names = match crate::auto_pull::origin_default_within(project, origin_left.min(READ)) {
+        Ok(b) => vec![b],
+        Err(_) => {
+            remaining_budget(deadline)?;
+            vec!["main".into(), "master".into()]
+        }
+    };
+    let mut base = None;
+    for b in &names {
         let (local, origin) = (
             format!("refs/heads/{b}"),
             format!("refs/remotes/origin/{b}"),
         );
-        match (have(&local), have(&origin)) {
+        let found = match (have(&local)?, have(&origin)?) {
             (Some(l), Some(o)) => {
                 // Origin wins unless local is ahead of it (a diverged pair takes origin).
-                let ahead = crate::process::git_read(
+                let left = remaining_budget(deadline)?;
+                let ahead = match crate::process::git_read(
                     project,
                     &["merge-base", "--is-ancestor", &o, &l],
-                    READ,
-                )
-                .is_ok();
+                    left.min(READ),
+                ) {
+                    Ok(_) => true,
+                    Err(_) => {
+                        remaining_budget(deadline)?;
+                        false
+                    }
+                };
                 Some(if ahead { l } else { o })
             }
             (l, o) => l.or(o),
+        };
+        if found.is_some() {
+            base = found;
+            break;
         }
-    });
-    (
+    }
+    Ok((
         base.unwrap_or_else(|| "HEAD".into()),
         format!(
             "nunchiro/{}",
             cwd.file_name().unwrap_or_default().to_string_lossy()
         ),
-    )
+    ))
 }
 
 #[cfg(test)]

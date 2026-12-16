@@ -36,8 +36,8 @@ pub(crate) use ops::*;
 use staff::known_account;
 pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
 pub(crate) use writers::{
-    check_checkout_conflict, one_writer, open_worktree_keys, refusal_due, under_limit,
-    writer_refusal,
+    check_checkout_conflict, checkout_key_within, is_checkout_timeout, one_writer,
+    open_worktree_keys, open_worktree_keys_within, refusal_due, under_limit, writer_refusal,
 };
 mod lines;
 use after::check_after;

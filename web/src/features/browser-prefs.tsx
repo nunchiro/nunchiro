@@ -174,7 +174,7 @@ function Sites({ t }: { t: T }) {
             </ul>
           )}
           {/* Look 1117 v15/v16 Q6-11: the kit's inline add (MCP servers, Provider models): a row field with the house Add (plus) beside it. */}
-          <form onSubmit={add} className="bprefs-line">
+          <form onSubmit={add} className="bprefs-line" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())}>
             <input {...PLAIN} className="sinp" style={GROW} aria-label={t('bprefs.site')} aria-invalid={bad} data-setting="browserSites" placeholder="meet.example.com" value={host} spellCheck={false} onChange={(e) => (setHost(e.target.value), setBad(false))} />
             <button type="submit" className="btn withicon">
               <Icon name="plus" size={14} />

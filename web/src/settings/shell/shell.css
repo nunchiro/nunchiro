@@ -1596,6 +1596,16 @@
   gap: var(--sp-8);
   margin-top: var(--sp-8);
 }
+/* A site permission that is on reads as selected, one that is off as quiet: the check mark alone was easy to miss. */
+.settings[role='region'] .bprefs-line .btn[aria-pressed='false'] {
+  background: var(--tint-1);
+  color: var(--muted);
+}
+.settings[role='region'] .bprefs-line .btn[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+  font-weight: 600;
+}
 /* The custom terminal font list and the shell variable lists are long: they take the row's width. */
 .settings[role='region'] .font-row input.sinp {
   flex: 1;

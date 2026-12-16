@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
-import { mockMachines, openRow, row as machineRow } from './machines-mock';
+import { localProject, mockMachines, openRow, row as machineRow } from './machines-mock';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
@@ -280,3 +280,122 @@ test('plugins names its folder in code, outside the sentence', async ({ app }) =
   await expect(empty.locator('code', { hasText: '~/.nunchiro/plugins' })).toHaveText('~/.nunchiro/plugins');
   await expect(empty.locator('p').first()).not.toContainText('~/');
 });
+
+/** A field inside a form: the browser submits the form on Enter by its own step, which a made event does not take, so
+ *  the form must refuse that step. */
+async function formHeld(app: Page, field: Locator, text: string) {
+  await field.fill(text);
+  expect(await ime(field, 'Enter'), 'the IME Enter may submit the form').toBe(true);
+  await ime(field, 'Escape');
+  await settle(app);
+  await expect(dialog(app)).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(text);
+}
+
+test('the note form holds the IME Enter and Escape', async ({ app }) => {
+  const sent = record(app);
+  await openWindow(app);
+  await open(app, 'notes');
+  await app.locator('button[data-setting="notes"]').click();
+  const form = app.locator('.notes-form');
+  await form.locator('.notes-scope label, .notes-scope button').filter({ hasText: /role/i }).first().click();
+  await formHeld(app, form.locator('.notes-scope input.sinp'), 'zzime role');
+  const words = form.getByRole('textbox', { name: 'Note text' });
+  await formHeld(app, words, 'zzime words');
+  await words.press('Enter');
+  await expect.poll(sentWith(sent, 'zzime words')).toBe(true);
+});
+
+test('the add site form holds the IME Enter and Escape', async ({ app }) => {
+  await openWindow(app);
+  await open(app, 'inapp-browser');
+  const site = app.locator('input[data-setting="browserSites"]');
+  await formHeld(app, site, 'zzime.example');
+  await site.press('Enter');
+  await expect(app.locator('li.bprefs-line')).toContainText('zzime.example');
+});
+
+test('the machine folder form holds the IME Enter and Escape', async ({ app, core }) => {
+  const sent = await mockMachines(app, [machineRow('studio')]);
+  localProject(core);
+  await openWindow(app);
+  await open(app, 'projects');
+  await app.locator('.pj-open').first().click();
+  await app.getByRole('row', { name: /studio/ }).getByRole('button', { name: /Choose/ }).click();
+  const folder = app.locator('.mach-choose input');
+  await formHeld(app, folder, '/zzime/folder');
+  await folder.press('Enter');
+  await expect.poll(sentWith(sent as Req[], '/zzime/folder')).toBe(true);
+});
+
+test('the assistant name form holds the IME Enter and Escape', async ({ app, core }) => {
+  core.project('demo');
+  await openWindow(app, {}, core);
+  await open(app, 'onboarding');
+  await app.locator('.ob-step[data-step="assistant"]').click();
+  const name = app.locator('.settings input[data-assistant-name]');
+  await formHeld(app, name, 'zzime bot');
+  await name.press('Enter');
+  await expect(app.locator('.ob-panel')).toContainText('Your bot is zzime bot.');
+});
+
+test.describe('first run', () => {
+  test.use({ firstRun: true });
+
+  test('the first prompt form holds the IME Enter and Escape', async ({ app }) => {
+    await app.goto('/');
+    const prompt = app.locator('.ob-start').getByLabel('First prompt');
+    await expect(prompt).toBeFocused({ timeout: 15_000 });
+    await formHeld(app, prompt, 'zzime prompt');
+    await prompt.press('Enter');
+    // The start closes Settings on the new session.
+    await expect(app.locator('.settings')).toHaveCount(0, { timeout: 15_000 });
+  });
+});
+
+/** The ink and the fill as they are painted, every see-through layer below them included. */
+const painted = (el: Locator) =>
+  el.evaluate((node) => {
+    const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const chain: Element[] = [];
+    for (let e: Element | null = node; e; e = e.parentElement) chain.unshift(e);
+    const paint = (color: string) => {
+      g.fillStyle = color;
+      g.fillRect(0, 0, 1, 1);
+      return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    };
+    paint('#fff');
+    let fill: number[] = [];
+    for (const e of chain) fill = paint(getComputedStyle(e).backgroundColor);
+    const ink = paint(getComputedStyle(node).color);
+    const lum = (c: number[]) => {
+      const [r, gr, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * gr! + 0.0722 * b!;
+    };
+    const [a, b] = [lum(ink), lum(fill)];
+    return { fill: getComputedStyle(node).backgroundColor, ink: getComputedStyle(node).color, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+  });
+
+for (const scheme of ['dark', 'light'] as const) {
+  test(`a site permission that is on looks different from one that is off (${scheme})`, async ({ app }) => {
+    await app.emulateMedia({ colorScheme: scheme });
+    await openWindow(app);
+    await open(app, 'inapp-browser');
+    await app.locator('input[data-setting="browserSites"]').fill('zzime.example');
+    await app.locator('input[data-setting="browserSites"]').press('Enter');
+    const camera = app.getByRole('button', { name: 'Camera · zzime.example', exact: true });
+    const mic = app.getByRole('button', { name: 'Microphone · zzime.example', exact: true });
+    await camera.click();
+    await expect(camera).toHaveAttribute('aria-pressed', 'false');
+    await expect(mic).toHaveAttribute('aria-pressed', 'true');
+    await app.mouse.move(0, 0);
+    // The button's colors ease in: read them once they are at rest.
+    await settle(app);
+    const [off, on] = [await painted(camera), await painted(mic)];
+    expect(on.fill, 'fill').not.toBe(off.fill);
+    expect(on.ink, 'ink').not.toBe(off.ink);
+    expect(off.ratio, `off ${off.ink} on ${off.fill}`).toBeGreaterThanOrEqual(4.5);
+    expect(on.ratio, `on ${on.ink} on ${on.fill}`).toBeGreaterThanOrEqual(4.5);
+  });
+}

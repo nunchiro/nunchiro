@@ -212,7 +212,7 @@ export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; 
           </tbody>
         </table>
         {choosing && (
-          <form className="mach-choose" onSubmit={(e) => (e.preventDefault(), void folderSet(choosing.alias, choosing.path.trim()).then((ok) => ok && setChoosing(null)))}>
+          <form className="mach-choose" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())} onSubmit={(e) => (e.preventDefault(), void folderSet(choosing.alias, choosing.path.trim()).then((ok) => ok && setChoosing(null)))}>
             <label>
               <span>{t('machineUi.chooseOn', { machine: choosing.alias })}</span>
               <input {...PLAIN} className="sinp mono" autoFocus aria-label={t('machineUi.folderPath')} placeholder="/path/to/project" value={choosing.path} onChange={(e) => setChoosing({ ...choosing, path: e.target.value })} />

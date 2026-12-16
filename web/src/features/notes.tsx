@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ErrorLine, rawError } from '../errors';
 import { Icon } from '../icons/Icon';
 import { TABLES } from '../i18n';
+import { imeKey } from '../keys';
 import { noteOp, scopeWords, sourceWords, type Note, type Scope, type ScopeKind } from '../notes/notes';
 import '../notes/notes.css';
 import { Row, Sec, Seg, Select } from '../settings/shell/Row';
@@ -63,7 +64,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
   const ready = draft && draft.text.trim() && (draft.kind !== 'project' || draft.project) && (draft.kind !== 'role' || draft.role.trim());
 
   const form = (d: Draft) => (
-    <form className="notes-form" role="group" aria-label={t('notes.form')} onSubmit={(e) => void save(e)}>
+    <form className="notes-form" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())} role="group" aria-label={t('notes.form')} onSubmit={(e) => void save(e)}>
       <input {...PLAIN} className="sinp" aria-label={t('notes.words')} placeholder={t('notes.wordsPh')} value={d.text} maxLength={300} autoFocus autoComplete="off" onChange={(e) => setDraft({ ...d, text: e.target.value })} />
       <div className="notes-scope">
         <Seg

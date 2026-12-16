@@ -196,6 +196,8 @@ export class Core {
       NUNCHIRO_SHELL_SIZE_WAIT_MS: '0',
       NUNCHIRO_LOGIN_PATH: 'off', // ticket 576: the core keeps the PATH below; a machine's /etc/zprofile would add /opt/homebrew/bin
       NUNCHIRO_TAILSCALE: '', // keep host Tailscale peers out of isolated test cores unless a spec sets a fixture
+      // A closed port: the real npm registry would add a "1 CLI update" chip for the fake claude at any moment. A spec of updates sets its own.
+      NUNCHIRO_UPDATE_REGISTRY: 'http://127.0.0.1:9/',
       NUNCHIRO_WINDOW_ORIGINS: ORIGIN,
       // Ticket 800: the core appends what it would hand to macOS `open` to <home>/opened.argv (`Core.opened`), so no
       // test opens TextEdit, an editor or a browser on the desktop. The runner's $EDITOR, $VISUAL and $ZDOTDIR are dropped above.

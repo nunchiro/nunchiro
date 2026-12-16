@@ -57,7 +57,7 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
 /// marks the remote caller, as `handle_agent` marks a local reader.
 #[test]
 fn forwarded_read_of_live_acp_seat_returns_chat_and_marks_remote_caller() {
-    let dir = fs::canonicalize(scratch("acp-read-forwarded-live")).unwrap();
+    let dir = scratch("acp-read-forwarded-live");
     let (home, project) = (dir.join("home"), dir.join("project"));
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&project).unwrap();

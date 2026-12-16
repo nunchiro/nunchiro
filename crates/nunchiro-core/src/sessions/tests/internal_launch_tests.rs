@@ -117,7 +117,7 @@ fn argv(
 
 /// A core whose fake Claude and Codex are approved, a Home folder, and the Codex config the starts read: two servers a
 /// `-c` key can name and one it cannot (a dot in its name).
-fn fixture(name: &str) -> (PathBuf, Sessions) {
+fn fixture(name: &str) -> (ScratchDir, Sessions) {
     let home = scratch(name);
     approve_fake_claude(&home, &[]);
     let codex = FAKE_AGENTS.get().unwrap().1.clone();

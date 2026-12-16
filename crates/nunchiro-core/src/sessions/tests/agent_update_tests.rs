@@ -119,7 +119,7 @@ fn sessions_launch_and_start_refuse_tool_while_updating() {
             crate::agent_update::set_test_running(self.0, false);
         }
     }
-    let home = fs::canonicalize(scratch("agent-upd-launch-gate")).unwrap();
+    let home = scratch("agent-upd-launch-gate");
     let project = home.join("proj");
     fs::create_dir_all(&project).unwrap();
     let mut core = Sessions::open(&home).unwrap();

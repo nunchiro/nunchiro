@@ -723,6 +723,9 @@ pub fn new_id() -> Result<String, String> {
 #[cfg(test)]
 #[path = "../tests/fixtures/aside.rs"]
 pub(crate) mod aside_fixture;
+#[cfg(test)]
+#[path = "../tests/fixtures/scratch.rs"]
+pub(crate) mod scratch_fixture;
 
 // v1b-11
 #[cfg(test)]
@@ -731,20 +734,15 @@ mod tests {
     use super::*;
 
     fn load_with_sha(sha: &str) -> Result<Vec<Session>, String> {
-        let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.scratch")
-            .join(format!("store-sha-{}-{}", std::process::id(), sha.len()))
-            .join(sha.replace(['/', '='], "_"));
-        let _ = fs::remove_dir_all(&home);
+        let root = scratch(&format!("sha-{}", sha.len()));
+        let home = root.join(sha.replace(['/', '='], "_"));
         fs::create_dir_all(&home).unwrap();
         let record = serde_json::json!({"version":1,"sessions":[{
             "id":"s1","kind":"shell","project":"/p","cwd":"/p","label":"","state":"exited",
             "agent_session_id":null,"agent_version":null,"untested":false,"pid":null,
             "start_commit":{"kind":"commit","sha":sha}}]});
         fs::write(home.join("sessions.json"), record.to_string()).unwrap();
-        let out = load(&home);
-        let _ = fs::remove_dir_all(&home);
-        out
+        load(&home)
     }
 
     #[test]
@@ -774,7 +772,7 @@ mod tests {
     #[test]
     fn old_record_loads_without_config_dir() {
         // ACCOUNTPICK: a kept folder is one the registry names and the home really holds (the real path, as sessions store it).
-        let home = fs::canonicalize(scratch("config-dir")).unwrap();
+        let home = scratch("config-dir");
         fs::create_dir_all(home.join("accounts/codex/a1")).unwrap();
         fs::write(
             home.join("accounts.toml"),
@@ -853,7 +851,7 @@ mod tests {
     // conversation (only this run does not resume it); an account gone from a list that reads clears them.
     #[test]
     fn unreadable_account_list_keeps_the_session_account() {
-        let home = fs::canonicalize(scratch("registry-broken")).unwrap();
+        let home = scratch("registry-broken");
         let folder = home.join("accounts/codex/a1");
         fs::create_dir_all(&folder).unwrap();
         let listed =
@@ -890,12 +888,8 @@ mod tests {
     }
 
     // v1b-40
-    fn scratch(tag: &str) -> std::path::PathBuf {
-        let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.scratch")
-            .join(format!("store-aside-{tag}-{}", new_id().unwrap()));
-        fs::create_dir_all(&home).unwrap();
-        home
+    fn scratch(tag: &str) -> super::scratch_fixture::ScratchDir {
+        super::scratch_fixture::ScratchDir::new(&format!("store-{tag}"))
     }
     #[test]
     fn sessions_newer_version_set_aside() {
@@ -992,7 +986,7 @@ mod tests {
             .unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         let (tx, rx) = std::sync::mpsc::channel();
-        let at = home.clone();
+        let at = home.to_path_buf();
         std::thread::spawn(move || tx.send(load(&at).map(|_| ())));
         let loaded = rx
             .recv_timeout(std::time::Duration::from_secs(2))
@@ -1288,15 +1282,7 @@ mod tests {
     #[test]
     fn artifact_skill_load_refuses_an_artifact_folder_that_is_not_an_id() {
         let load_with = |artifacts: serde_json::Value| {
-            let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.scratch")
-                .join(format!(
-                    "store-art-{}-{}",
-                    std::process::id(),
-                    artifacts.to_string().len()
-                ));
-            let _ = fs::remove_dir_all(&home);
-            fs::create_dir_all(&home).unwrap();
+            let home = scratch(&format!("art-{}", artifacts.to_string().len()));
             let record = serde_json::json!({"version":1,"sessions":[{
                 "id":"s1","kind":"claude","project":"/p","cwd":"/p","label":"","state":"exited",
                 "agent_session_id":"c1","agent_version":null,"untested":false,"pid":null,
@@ -1309,7 +1295,6 @@ mod tests {
                 fs::read_to_string(home.join("sessions.json")).unwrap(),
                 bytes
             );
-            let _ = fs::remove_dir_all(&home);
             out
         };
         for bad in ["../s2", "", "a/b", "/abs"] {

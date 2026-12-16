@@ -644,7 +644,7 @@ fn a_locked_seat_takes_input_only_from_the_owner() {
     f.core.entries.get_mut(&f.id).unwrap().meta.home_lock = true;
     let peer = crate::grants::Caller {
         id: "project-shell".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     let id = f.id.clone();
     for request in [
@@ -729,7 +729,7 @@ fn a_prompt_behind_unsent_words_writes_nothing() {
     f.core.observe().unwrap();
     let peer = crate::grants::Caller {
         id: "peer".into(),
-        project: f.home.clone(),
+        project: f.home.to_path_buf(),
     };
     let id = f.id.clone();
     let sent = f.core.handle_agent(
@@ -1479,7 +1479,7 @@ fn home_daily_launch(
     launch
 }
 
-fn home_daily_setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+fn home_daily_setup(name: &str) -> (ScratchDir, PathBuf, PathBuf) {
     let home = scratch(name);
     let seat = crate::team::Team::open(&home).home();
     let acct = home.join("accounts/codex/acct-1");
@@ -1525,7 +1525,7 @@ fn home_codex_or_acp_start_refused_when_seatbelt_check_fails() {
         let _guard = crate::sandbox::daily::override_seatbelt_available(true);
         // Seatbelt is there but no profile can be made for this start (a grant that targets the Nunchiro folder).
         let mut launch = home_daily_launch(&core, &seat, &acct, kind, "chk-2");
-        launch.inherited_folders = vec![home.clone()];
+        launch.inherited_folders = vec![home.to_path_buf()];
         let err = launch
             .prepare_daily_home_lock(Default::default())
             .unwrap_err();

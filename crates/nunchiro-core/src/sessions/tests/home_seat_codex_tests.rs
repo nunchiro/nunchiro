@@ -6,7 +6,7 @@ const HOME_REFUSAL: &str =
     "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)";
 
 struct Seat {
-    home: PathBuf,
+    home: ScratchDir,
     seat: PathBuf,
     acct: PathBuf,
 }

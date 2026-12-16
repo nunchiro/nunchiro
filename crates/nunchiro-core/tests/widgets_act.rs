@@ -3,6 +3,8 @@
 //! file) or the synthetic claude/codex fixtures from crates/nunchiro/tests/fixtures/agent-cli; no real agent runs.
 #[path = "fixtures/home.rs"]
 mod home;
+#[path = "fixtures/scratch.rs"]
+mod scratch;
 use nunchiro_core::{
     api::*,
     approval::{self, Level},
@@ -14,7 +16,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
-    sync::Once,
+    sync::{Once, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -49,9 +51,9 @@ while True:
     out.write(data)
     out.flush()
 "#;
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../.scratch/wa-bin-{}", std::process::id()))
+fn bin() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| scratch::ScratchDir::new("wa-bin").remove_on_exit())
 }
 fn setup() {
     static PATH: Once = Once::new();
@@ -61,7 +63,6 @@ fn setup() {
             .canonicalize()
             .unwrap();
         let bin = bin();
-        fs::create_dir_all(&bin).unwrap();
         for tool in ["claude", "codex"] {
             fs::write(bin.join(tool), FAKE).unwrap();
             fs::set_permissions(bin.join(tool), fs::Permissions::from_mode(0o700)).unwrap();
@@ -74,11 +75,7 @@ fn setup() {
             std::env::set_var("NUNCHIRO_TEST_FIXTURES", &fixtures);
             std::env::set_var(
                 "PATH",
-                format!(
-                    "{}:{}",
-                    bin.canonicalize().unwrap().display(),
-                    std::env::var("PATH").unwrap()
-                ),
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
         };
     });

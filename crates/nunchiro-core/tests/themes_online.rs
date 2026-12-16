@@ -2,6 +2,8 @@
 //! are on request counts and replies; the one deadline (the stall) only turns a hang into a failure.
 #[path = "fixtures/home.rs"]
 mod home;
+#[path = "fixtures/scratch.rs"]
+mod scratch;
 use home::cli;
 use nunchiro_core::themes_online::{self, PIN, Themes};
 use std::{
@@ -10,10 +12,7 @@ use std::{
     net::{TcpListener, TcpStream},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -118,18 +117,8 @@ fn good() -> Route {
     })
 }
 
-fn home() -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!(
-            "to-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).unwrap();
-    home
+fn home() -> scratch::ScratchDir {
+    scratch::ScratchDir::new("to")
 }
 fn themes(home: &std::path::Path, server: &Server) -> Themes {
     Themes::with_origin(home, &server.origin(), Duration::from_secs(5)).unwrap()
@@ -204,7 +193,7 @@ fn concurrent_theme_requests_fetch_the_index_once() {
     }));
     let home = home();
     let call = |f: fn(&Themes) -> Result<String, String>| {
-        let (h, origin) = (home.clone(), server.origin());
+        let (h, origin) = (home.to_path_buf(), server.origin());
         thread::spawn(move || f(&Themes::with_origin(&h, &origin, Duration::from_secs(5)).unwrap()))
     };
     let first = call(|t| t.theme("0x96f").map(|t| t.name));
@@ -480,7 +469,7 @@ fn callers_queued_behind_a_failed_index_fetch_get_its_error_without_refetching()
     }));
     let home = home();
     let call = |name: &'static str| {
-        let (h, origin) = (home.clone(), server.origin());
+        let (h, origin) = (home.to_path_buf(), server.origin());
         thread::spawn(move || {
             Themes::with_origin(&h, &origin, Duration::from_secs(5))
                 .unwrap()
@@ -522,7 +511,7 @@ fn at_most_one_request_per_name_is_in_flight() {
     }));
     let home = home();
     let origin = server.origin();
-    let h = home.clone();
+    let h = home.to_path_buf();
     let first = thread::spawn(move || {
         Themes::with_origin(&h, &origin, Duration::from_secs(2))
             .unwrap()

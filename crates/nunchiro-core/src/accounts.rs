@@ -235,8 +235,11 @@ impl ProbeGroups {
     }
     /// `process::output` with the run's group recorded from its start until just before its reap.
     fn run(&self, command: Command, limit: Duration) -> Result<std::process::Output, String> {
+        if self.0.lock().unwrap_or_else(|e| e.into_inner()).0 {
+            return Err("probes stopped".into());
+        }
         let mine = std::cell::Cell::new(None);
-        crate::process::output_tracked(command, limit, &|pid| {
+        let result = crate::process::output_tracked(command, limit, &|pid| {
             let mut live = self.0.lock().unwrap_or_else(|e| e.into_inner());
             match pid {
                 Some(pid) if live.0 => end_group(pid),
@@ -249,7 +252,13 @@ impl ProbeGroups {
                     live.1.retain(|p| Some(*p) != gone);
                 }
             }
-        })
+        });
+        // If `stop()` fired while the command was in flight, treat it as stopped even if the shell wrote a
+        // child-killed diagnostic to stderr before taking SIGKILL itself.
+        if self.0.lock().unwrap_or_else(|e| e.into_inner()).0 {
+            return Err("probes stopped".into());
+        }
+        result
     }
     fn stop(&self) {
         let mut live = self.0.lock().unwrap_or_else(|e| e.into_inner());

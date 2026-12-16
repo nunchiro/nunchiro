@@ -105,15 +105,33 @@ impl Harness {
         use std::io::{BufRead, BufReader, Write};
         let owner = fs::read_to_string(self.home.join("core.token")).unwrap();
         let mut s = std::os::unix::net::UnixStream::connect(self.home.join("core.sock")).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        let op = match request["op"].as_str() {
+            Some("remote") => request["request"]["op"].as_str(),
+            op => op,
+        };
+        // Match production START_REPLY_WAIT for starts so remote starts after a restart do not WouldBlock under load,
+        // while keeping the 15 s REPLY_WAIT on ordinary requests so slow snapshot/read/close regressions still fail.
+        let timeout = if op == Some("start") {
+            Duration::from_secs(120)
+        } else {
+            Duration::from_secs(15)
+        };
+        s.set_read_timeout(Some(timeout)).unwrap();
         writeln!(
             s,
             "{}",
             json!({"token":token.unwrap_or(&owner),"request":request})
         )
         .unwrap();
+        let mut reader = BufReader::new(s);
         let mut line = String::new();
-        BufReader::new(s).read_line(&mut line).unwrap();
+        loop {
+            match reader.read_line(&mut line) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => panic!("core socket read failed for {request}: {e}"),
+            }
+        }
         serde_json::from_str(&line).unwrap()
     }
 }
@@ -1084,8 +1102,10 @@ impl Drop for TempDir {
 
 fn slow_codex_wrapper(dir: &std::path::Path, marker: &std::path::Path) -> String {
     use std::os::unix::fs::PermissionsExt;
+    // Answer --version and app-server directly in sh (avoiding extra Python cold starts near CODEX_ASK_DEADLINE
+    // under CPU contention) while holding app-server past the 6 s quick SSH limit.
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = app-server ]; then touch '{}'; sleep 7; fi\nexec '{}/tests/fixtures/agent-cli/codex' \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '99.0.0 fixture'; exit 0; fi\nif [ \"$1\" = app-server ]; then touch '{0}'; sleep 7; exec '{1}/../nunchiro-core/tests/fixtures/codex-app-server'; fi\nexec '{1}/tests/fixtures/agent-cli/codex' \"$@\"\n",
         marker.display(),
         env!("CARGO_MANIFEST_DIR")
     );
@@ -1153,18 +1173,25 @@ fn a_remote_restart_that_waits_out_an_in_flight_request_is_answered() {
         use std::io::{BufRead, BufReader, Write};
         let owner = fs::read_to_string(remote_home.join("core.token")).unwrap();
         let mut s = std::os::unix::net::UnixStream::connect(remote_home.join("core.sock")).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         writeln!(
             s,
             "{}",
             json!({"token":owner,"request":{"op":"start","session":{"kind":"codex","project":project,"label":"busy"}}})
         )
         .unwrap();
+        let mut reader = BufReader::new(s);
         let mut line = String::new();
-        BufReader::new(s).read_line(&mut line).unwrap();
+        loop {
+            match reader.read_line(&mut line) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => panic!("remote busy start read failed: {e}"),
+            }
+        }
         serde_json::from_str::<Result<Value, String>>(&line).unwrap()
     });
-    home::wait_for("remote start in flight", Duration::from_secs(10), || {
+    home::wait_for("remote start in flight", Duration::from_secs(30), || {
         marker.exists()
     });
     let out = p.local.cli(&["--machine", "other", "serve", "restart"]);

@@ -18,8 +18,8 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   await expect(row).toBeVisible();
   // The first open of the day with something new: the tab is there, and the tab you were on stays in front.
   await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'false');
-  // The row and its opening do not wait for the Assistants group to unfold.
-  await app.getByRole('button', { name: 'Collapse Assistants' }).click();
+  // The row and its opening do not wait for the Bots group to unfold.
+  await app.getByRole('button', { name: 'Collapse Bots' }).click();
   await expect(row).toBeVisible();
   await row.click();
   const page = app.locator('.dgv');

@@ -3,6 +3,7 @@
 // es, fr or pt window shares the Latin script, so there a word is English when the English catalogue uses it and that
 // language's own translated lines never do. A raw catalogue key (a missing line) is a fault in every language.
 import type { Page } from '@playwright/test';
+import { ownerOk } from './acp-fakes';
 import { expect, test } from './fixtures';
 import { EN, TABLES } from './i18n-tables';
 import { stripUntranslatedFallback, untranslatedFallbackPatterns } from './fixtures/ui-scan';
@@ -127,6 +128,8 @@ for (const lang of LANGS) {
     const t = (k: string) => (TABLES[lang] as Record<string, string>)[k] ?? (EN as Record<string, string>)[k];
     const project = core.project('demo');
     const agent = core.agent(project, 'beta', 'x');
+    // Settings > Machines shows this computer's own name, which can hold English words: give it one of the fixtures' names.
+    ownerOk(core, { op: 'machine_meta_set', target: { kind: 'this_mac' }, display_name: 'demo' });
     await app.addInitScript((language) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language })), lang);
     await app.goto('/');
     await expect(app.locator('html')).toHaveAttribute('lang', lang);
@@ -154,6 +157,8 @@ for (const lang of LANGS) {
       if (id === 'providers') await expect(app.locator('.settings .sbody .psplit-dhead').first()).toBeVisible();
       if (id === 'usage') await expect(app.locator('#s-usage .u5-card').first()).toBeVisible();
       if (id === 'git') await expect(app.locator('.settings .sbody .prov[data-provider="git"] .chip')).toBeVisible();
+      // The machine rows arrive after the page's first draw: a scan before them passed over the words left in English.
+      if (id === 'machines') await expect(app.locator('.settings [data-machine-card="this-mac"]')).toBeVisible();
       await expect(app.locator('.settings .sbody [aria-busy="true"]')).toHaveCount(0);
       await scan(`settings ${id}`, '.settings');
     }

@@ -196,6 +196,9 @@ export interface Attention {
   activity?: string;
 }
 
+/** The keys `Session.by_machine` may file this machine under, whatever the window's language: wire values, never shown. */
+export const LOCAL_KEYS: readonly string[] = ['This Mac', 'this-mac', ''];
+
 /** Summary count of live descendants (child seats at any depth and running provider-native subagents). */
 export interface ChildCounts {
   running: number;

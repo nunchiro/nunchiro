@@ -50,7 +50,7 @@ test('faces_header_only (1168): the tree has no face, the lead\'s header has one
   await expect(app.locator('.tabs .face, .stab .face, .tab .face')).toHaveCount(0);
   const home = app.locator('.tree [data-mate="bot-mina"]');
   await expect(home.locator('.lead-tag')).toHaveText('Chief');
-  await expect(app.locator('.tree').getByRole('button', { name: 'Assistants', exact: true })).toBeVisible();
+  await expect(app.locator('.tree').getByRole('button', { name: 'Bots', exact: true })).toBeVisible();
   // The header: exactly one face, where the letter circle stood (the chip keeps only its count).
   const face = app.locator('.shead .face');
   await expect(face).toHaveCount(1);

@@ -57,6 +57,9 @@ function fakeCodex(core: Core) {
   };
 }
 
+/** The record is an hour old (`limits`), so the bar says when it was made. */
+const AS_OF = String.raw` · as of \d{1,2}:\d\d\s[AP]M`;
+
 const block = (app: Page) => app.locator('footer.status button.usg');
 const pop = (app: Page) => app.getByRole('dialog', { name: 'Usage' });
 const shot = (app: Page, name: string, project: string) => (fs.mkdirSync(OUT, { recursive: true }), app.screenshot({ path: path.join(OUT, `${name}-${project}.png`) }));
@@ -72,7 +75,7 @@ test('usage_block: Used, per agent a bar and "used % + time to reset" per window
   expect(first).toContain('usg');
   await expect(b.locator('.usg-w')).toHaveText('Used');
   const codex = b.locator('[data-usage="codex"]');
-  await expect(codex.locator('.usg-t')).toHaveText(/^38% (2h 5\dm|3h) · 82% (1d 23h|2d)$/);
+  await expect(codex.locator('.usg-t')).toHaveText(new RegExp(`^38% (2h 5\\dm|3h) · 82% (1d 23h|2d)${AS_OF}$`));
   await expect(codex.locator('.usg-t')).toHaveAttribute('data-tone', 'warn'); // 82 % of the week is used
   await expect(codex.locator('.mini')).toHaveAttribute('data-tone', 'warn');
   expect(await codex.locator('.mini b').evaluate((e) => (e as HTMLElement).style.width)).toBe('82%'); // the most used window
@@ -91,7 +94,7 @@ test('usage_block_calm: under 80 % the numbers are plain', async ({ app, core })
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   const codex = block(app).locator('[data-usage="codex"]');
-  await expect(codex.locator('.usg-t')).toHaveText(/^38% (2h 5\dm|3h)$/);
+  await expect(codex.locator('.usg-t')).toHaveText(new RegExp(`^38% (2h 5\\dm|3h)${AS_OF}$`));
   await expect(codex.locator('.usg-t')).not.toHaveAttribute('data-tone', /./);
   await expect(codex.locator('.usg-rst')).toHaveCount(0); // no reset count before a read
 });
@@ -126,11 +129,11 @@ test('usage_popover: Detailed and Compact (kept across a reload), labelled bars 
   await density.getByRole('radio', { name: 'Compact' }).check();
   await expect(codex.locator('.u-m')).toHaveCount(0);
   await expect(codex.locator('.u-reset')).toHaveText(/^(1d 23h|2d)\s*82%$/);
-  await expect(block(app).locator('[data-usage="codex"] .usg-t')).toHaveText(/^82% (1d 23h|2d)$/);
+  await expect(block(app).locator('[data-usage="codex"] .usg-t')).toHaveText(new RegExp(`^82% (1d 23h|2d)${AS_OF}$`));
   await shot(app, 'popover-compact', info.project.name);
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  await expect(block(app).locator('[data-usage="codex"] .usg-t')).toHaveText(/^82% (1d 23h|2d)$/);
+  await expect(block(app).locator('[data-usage="codex"] .usg-t')).toHaveText(new RegExp(`^82% (1d 23h|2d)${AS_OF}$`));
   await block(app).click();
   await expect(pop(app).getByRole('radio', { name: 'Compact' })).toBeChecked();
 

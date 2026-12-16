@@ -33,7 +33,7 @@ import { KidPeek, type Peek } from './tree/KidPeek'; // needs 169
 import { Icon } from './icons/Icon';
 import { useHeadHold } from './tree/headHold'; // TREEHEAD-FREEZE
 import { foldOf, navKey as keyKind, navMove, ROW, rove, rowOf, treeRows } from './tree/keynav'; // V2.5-61
-import { agentState, noCheckout, shownStatus, status, withResumed, type Decision, type Session, type TreeState } from './types';
+import { agentState, LOCAL_KEYS, noCheckout, shownStatus, status, withResumed, type Decision, type Session, type TreeState } from './types';
 import { openNotes, useProjectNotes } from './projectnotes/projectNotes'; // lead structure F5
 import { DocIcon } from './projectnotes/NotesView';
 import { shortAge } from './stateDot';
@@ -416,7 +416,7 @@ export function Tree(p: Props) {
   const runSubs = (id: string) => flat(kids.get(id) ?? []).filter((k) => !k.session && (k.state === 'working' || (k.state === 'unknown' && k.started_at !== undefined)));
   const localNames = useMemo(() => {
     const localName = fleet.machines.find((m) => m.local)?.name;
-    return [localName, t('tree.thisMac'), 'This Mac', THIS_MAC, ''].filter((v): v is string => typeof v === 'string');
+    return [localName, t('tree.thisMac'), ...LOCAL_KEYS].filter((v): v is string => typeof v === 'string');
   }, [fleet.machines, t]);
   const kidsOnMachine = (own: Session, machine: string) => {
     const core = childrenOnMachine(own, machine, localNames);

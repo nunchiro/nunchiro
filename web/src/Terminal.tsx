@@ -212,8 +212,12 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
     // A focus asked for before the terminal is open (it opens once its replay is in) is given at open, unless the focus
     // moved since the ask: an unopened xterm has nothing to focus, so the ask was lost (agent-pane pane_keys).
     const focusNow = term.focus.bind(term);
-    let wanted: { from: Element | null } | null = focusAtOpen.delete(id) ? { from: document.activeElement } : null;
+    let wanted: { from: Element | null; moved?: boolean } | null = focusAtOpen.delete(id) ? { from: document.activeElement } : null;
     term.focus = () => (opened ? focusNow() : void (wanted = { from: document.activeElement }));
+    // Told by focusin, not read at open: what the focus moved to can be gone by then (a split's chooser), which leaves it on
+    // the page again, and a late terminal then took it from the shell that the chooser opened.
+    const focusMoved = (e: FocusEvent) => void (wanted && e.target !== wanted.from && (wanted.moved = true));
+    document.addEventListener('focusin', focusMoved);
     // A press on the box before it opens is such an ask too: on WebKit a click just after the pane showed focused the pane,
     // and the keys typed next went nowhere. Asked after the press's own focus move, so a later move elsewhere still wins.
     const pressEarly = () => void (opened || setTimeout(() => term.focus()));
@@ -223,7 +227,8 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
       opened = true;
       clearTimeout(waiting);
       term.open(el);
-      if (wanted && (document.activeElement === wanted.from || document.activeElement === document.body)) focusNow();
+      document.removeEventListener('focusin', focusMoved);
+      if (wanted && !wanted.moved && (document.activeElement === wanted.from || document.activeElement === document.body || !document.activeElement)) focusNow();
       setSearch({ term, addon: finder });
       setReady(true);
       if (late && wide.delete(term)) {
@@ -426,6 +431,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
       setReady(false);
       el.removeEventListener('mousedown', down);
       el.removeEventListener('mousedown', pressEarly);
+      document.removeEventListener('focusin', focusMoved);
       window.removeEventListener('mouseup', up);
       el.removeEventListener('mousedown', press);
       el.removeEventListener('contextmenu', context);

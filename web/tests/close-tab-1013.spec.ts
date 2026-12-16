@@ -2,6 +2,7 @@
 // tab at once; one the owner closes in the window keeps its done tab. Shots go to .scratch/shots (SHOT_TAG: before, after).
 import path from 'node:path';
 import { expect, openWindow, REPO, test } from './fixtures';
+import { seed } from './tree-seed';
 import { commandClosed } from '../src/chrome/closedTabs';
 import type { Session } from '../src/types';
 
@@ -13,6 +14,7 @@ test('command_closed_tab_goes_1013: session close on the CLI drops the tab; the 
   const dir = core.project('close1013');
   const byCommand = core.shell(dir, 'by-command');
   const byWindow = core.shell(dir, 'by-window');
+  seed(core, { op: 'add', project: dir, added: true }); // the core does not keep an unfiled project under a scratch folder, where test projects live
   await openWindow(app, {}, core);
   const tab = (id: string) => app.locator(`.tab[data-tab="${id}"]`);
   await expect(tab(byCommand.id)).toBeVisible();

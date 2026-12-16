@@ -543,7 +543,7 @@ test('effective_grants_surfaces_only_granted_mcp_servers_for_acp_and_respects_na
   });
   await openChat(page, s.id);
   await page.getByRole('button', { name: 'Open command palette' }).click();
-  await page.getByRole('combobox').fill('Open Inspector');
+  await page.getByRole('combobox', { name: 'Command palette search' }).fill('Open Inspector');
   await page.getByRole('option', { name: /Open Inspector/ }).first().click();
   const w = page.locator('.sbar[data-widget="inspector"] .insp');
   await expect(w).toBeVisible();
@@ -580,7 +580,7 @@ test('acp_native_mcp_inherit_shows_inherited_and_never_zero_on', async ({ page, 
   });
   await openChat(page, s.id);
   await page.getByRole('button', { name: 'Open command palette' }).click();
-  await page.getByRole('combobox').fill('Open Inspector');
+  await page.getByRole('combobox', { name: 'Command palette search' }).fill('Open Inspector');
   await page.getByRole('option', { name: /Open Inspector/ }).first().click();
   const w = page.locator('.sbar[data-widget="inspector"] .insp');
   await expect(w).toBeVisible();

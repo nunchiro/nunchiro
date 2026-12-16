@@ -68,9 +68,11 @@ export const actTarget = (act: Act) => (act.session ? `session “${act.session}
 /** One poll per client every POLL_MS, shared by the gallery and every placed widget: a new folder shows within 1 s
  * (half a second between polls leaves the rest for the request and the render). */
 export const POLL_MS = 500;
+const NOTHING_READ: { list: WidgetList | null; error: string } = { list: null, error: '' };
 class Poll {
-  list: WidgetList | null = null;
-  error = '';
+  // One object, replaced on every change: the snapshot React compares must change on a first failed read too, or the error
+  // was never drawn and the page said there are no widgets.
+  private now: { list: WidgetList | null; error: string } = NOTHING_READ;
   private subs = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   constructor(private core: ApprovalCore) {}
@@ -88,22 +90,22 @@ class Poll {
       }
     };
   };
-  snapshot = () => this.list;
+  snapshot = () => this.now;
   refresh = () => {
     this.core
       .request({ op: 'widget_list' })
-      .then((r) => ((this.list = (r as { list: WidgetList }).list), (this.error = '')))
-      .catch((e: Error) => (this.error = rawError(e)))
+      .then((r) => (this.now = { list: (r as { list: WidgetList }).list, error: '' }))
+      .catch((e: Error) => rawError(e) !== this.now.error && (this.now = { ...this.now, error: rawError(e) }))
       .finally(() => this.subs.forEach((f) => f()));
   };
 }
 const polls = new WeakMap<ApprovalCore, Poll>();
 const noopSubscribe = () => () => {};
-const nullSnapshot = () => null;
+const nullSnapshot = () => NOTHING_READ;
 const noopRefresh = () => {};
 export function useWidgetList(core: ApprovalCore | null) {
   let poll = core ? polls.get(core) : undefined;
   if (core && !poll) polls.set(core, (poll = new Poll(core)));
-  const list = useSyncExternalStore(poll ? poll.subscribe : noopSubscribe, poll ? poll.snapshot : nullSnapshot);
-  return { list, error: poll?.error ?? '', refresh: poll?.refresh ?? noopRefresh };
+  const { list, error } = useSyncExternalStore(poll ? poll.subscribe : noopSubscribe, poll ? poll.snapshot : nullSnapshot);
+  return { list, error, refresh: poll?.refresh ?? noopRefresh };
 }

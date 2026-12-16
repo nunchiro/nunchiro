@@ -99,10 +99,12 @@ for (const pick of PICKS)
       const board = app.locator('.board');
       await expect(board).toBeVisible();
       await app.mouse.move(2, 2);
-      // board: card text, panel and the + Card button
-      expect.soft(await style(board.locator('.btt').first(), 'color')).toBe(rgb(c.foreground));
+      // board: a card's title (muted once the card is in Done), the panel, and + Card, the filled button: text and background swapped
+      expect.soft(await style(board.getByTitle('Write the report'), 'color')).toBe(rgb(c.foreground));
+      expect.soft(await style(board.getByTitle('Release notes'), 'color')).toBe(rgb(deriveTokens(c)['--muted']));
       expect.soft(await style(board, 'backgroundColor')).toBe(rgb(c.background));
-      expect.soft(await style(board.getByRole('button', { name: '+ Card' }), 'color')).toBe(rgb(c.foreground));
+      expect.soft(await style(board.getByRole('button', { name: '+ Card' }), 'backgroundColor')).toBe(rgb(c.foreground));
+      expect.soft(await style(board.getByRole('button', { name: '+ Card' }), 'color')).toBe(rgb(c.background));
       if (shotsDir) await shot('board');
     });
 

@@ -6,7 +6,8 @@ import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
-const button = (app: Page, name: string) => nav(app).getByRole('button', { name, exact: true });
+// Providers' name also counts the CLI updates found on this machine ("Providers, 1 update available").
+const button = (app: Page, name: string) => nav(app).getByRole('button', { name: new RegExp(`^${name}(, \\d+ updates? available)?$`) });
 const title = (app: Page) => app.locator('.settings .phd h1');
 const ring = (app: Page) =>
   title(app).evaluate((h) => {

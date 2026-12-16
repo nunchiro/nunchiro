@@ -366,7 +366,8 @@ test('chat_find_and_copy_thread (Q7 point 15): "Find in this chat" searches only
   await expect(note).toHaveText('');
   await page.keyboard.press('Meta+Comma'); // closes Settings; the chat is still the active tab
   await page.keyboard.press('Meta+KeyK');
-  await page.getByRole('dialog').getByRole('combobox').fill('Copier toute la conversation');
+  // The French lines load after the choice; until then the palette lists, and finds, the English names.
+  await page.getByRole('dialog', { name: 'Palette de commandes' }).getByRole('combobox').fill('Copier toute la conversation');
   await page.keyboard.press('Enter');
   await expect(note).toContainText('Conversation non copiée');
 });

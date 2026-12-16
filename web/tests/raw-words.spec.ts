@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BUILTIN_PAGES } from '../src/features/builtin';
+import { ownerOk } from './acp-fakes';
 import { expect, openWindow, REPO, test } from './fixtures';
 import { closeModal, openSettings } from './settings-modal';
 import { BASE, buildSheetHarness, widget } from './sheet-harness-build';
@@ -69,6 +70,8 @@ test('raw_words_none_on_seeded_pages: no absolute path, UUID-like id or internal
   // Ticket 471 r3: a session started with no label (New session sends none) is named after its agent, not "claude 3fa2b1".
   const bare = core.cli('session', 'start', '--kind', 'claude', '--project', dir, '--model', 'never').session as { id: string };
   const ids = [shell.id, agent.id, bare.id].flatMap((id) => [id, id.slice(0, 6)]);
+  // Settings > Machines shows this computer's own name, and a hosted runner's holds a UUID: that is the computer's, not ours.
+  ownerOk(core, { op: 'machine_meta_set', target: { kind: 'this_mac' }, display_name: 'Test Mac' });
   await openWindow(app, {}, core);
   await expect(app.locator('.ib.r')).toBeVisible();
   const found: string[] = [];

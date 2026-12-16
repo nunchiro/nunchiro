@@ -2,7 +2,7 @@
 // live in the Inspector's Lineage, not the sidebar), the state each row's `[time] [mark]` slot and its Lead's ring show,
 // the four header bars, and the machine grouping. Pure, so the rules are tested without a page; RowIcon.tsx draws them.
 import type { Group, Machine } from '../tree';
-import { agentState, shownStatus, status, type ChildCounts, type Session } from '../types';
+import { agentState, LOCAL_KEYS, shownStatus, status, type ChildCounts, type Session } from '../types';
 import { asks } from './decisions';
 import { finishedAt } from './finished';
 import type { MarkState } from './RowIcon';
@@ -72,7 +72,7 @@ export const liveKids = (owner: string, sessions: Session[], owners: ReadonlyMap
 export const childTotal = (c?: ChildCounts): number => (c ? c.running + c.needs_you + c.failed : 0);
 
 /** Core-provided descendant count on `machine` ('' for This Mac), or undefined when talking to an older core. */
-export function childrenOnMachine(s: Pick<Session, 'by_machine'>, machine: string, localNames: readonly string[] = ['This Mac', 'this-mac', '']): number | undefined {
+export function childrenOnMachine(s: Pick<Session, 'by_machine'>, machine: string, localNames: readonly string[] = LOCAL_KEYS): number | undefined {
   if (!s.by_machine) return undefined;
   if (machine === '') {
     for (const k of localNames) if (k in s.by_machine) return childTotal(s.by_machine[k]);

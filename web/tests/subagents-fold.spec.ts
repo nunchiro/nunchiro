@@ -47,7 +47,7 @@ function reads(app: Page) {
 }
 const ready = (app: Page) => expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
 
-test('default_view_hides_and_reads_nothing: with the toggle off no child has a row and no session is read', async ({ app, chatCore }) => {
+test('default_view_hides_and_reads_nothing: with the toggle off no child has a row, the pill still counts the running ones from the snapshot, and no session is read', async ({ app, chatCore }) => {
   const { a } = seedChildren(chatCore);
   const asked = reads(app);
   await app.clock.install();
@@ -56,7 +56,7 @@ test('default_view_hides_and_reads_nothing: with the toggle off no child has a r
   await expect(rowOf(app, a.id)).toBeVisible();
   await app.clock.runFor(11_000); // two of the 5 s read periods
   await expect(app.locator('.tree .l2, .tree [data-kid]')).toHaveCount(0);
-  await expect(rowOf(app, a.id).locator('.cpill')).toHaveCount(0);
+  await expect(rowOf(app, a.id).locator('.cpill')).toHaveText('· 1'); // the core's own count, sent with every snapshot: no read
   expect(asked).toEqual([]); // the scale rule: no per-session read for rows that are not shown
 });
 
@@ -80,10 +80,10 @@ test('toggle_lists_running_children_under_their_own_session: one step in, the Le
   await expect(kid).toHaveAttribute('data-mark', 'work');
   await expect(kid.locator('.rslot-t')).toHaveText(/^\d+:\d\d$/);
   expect((await kid.boundingBox())!.x).toBeGreaterThan((await rowOf(app, a.id).boundingBox())!.x);
-  // Off again: the rows and the pill go.
+  // Off again: the rows go; the pill keeps the core's count, so a Lead with hidden children still says so.
   await showKids(app, false);
   await expect(app.locator('.tree .l2')).toHaveCount(0);
-  await expect(rowOf(app, a.id).locator('.cpill')).toHaveCount(0);
+  await expect(rowOf(app, a.id).locator('.cpill')).toHaveText('· 1');
 });
 
 test('unknown_child_not_working: a child nobody reported a state or a launch time for gets no row and no count', async ({ app, chatCore }) => {

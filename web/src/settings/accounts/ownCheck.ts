@@ -39,6 +39,8 @@ const EMPTY_CHECKS: OwnChecks = {};
 const checksByScope = new Map<string, OwnChecks>();
 const runningByScope = new Map<string, Map<AccountAgent, RunningCheck>>();
 const listeners = new Set<() => void>();
+/** The open pages among `listeners`: only these keep a "still checking" reply being asked again. */
+const pages = new Set<() => void>();
 
 const scopeOf = (core: CoreClient, scopeKey?: string) => scopeKey || core.scopeMachine || LOCAL_SCOPE;
 export const getOwnChecks = (scopeKey = LOCAL_SCOPE): OwnChecks => checksByScope.get(scopeKey) ?? EMPTY_CHECKS;
@@ -102,8 +104,9 @@ export function checkOwn(core: CoreClient, agent: AccountAgent, force = false, s
 async function ask(core: CoreClient, agent: AccountAgent, force: boolean): Promise<Account | null> {
   let { account } = await core.checkAccount(agent, force);
   for (let n = 0; account.checking && n < RE_ASKS; n++) {
+    if (pages.size === 0) return null;
     await new Promise((done) => setTimeout(done, RE_ASK_MS));
-    if (listeners.size === 0) return null;
+    if (pages.size === 0) return null;
     ({ account } = await core.checkAccount(agent));
   }
   return account;
@@ -115,8 +118,12 @@ export function checkOnOpen(core: CoreClient, agents: AccountAgent[], scopeKey?:
 }
 
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
+const subscribePage = (l: () => void) => (pages.add(l), listeners.add(l), () => void (pages.delete(l), listeners.delete(l)));
 /** The window's checks for `scopeKey` (defaults to This Mac); a page re-renders when one starts or comes back. */
-export const useOwnChecks = (scopeKey = LOCAL_SCOPE) => useSyncExternalStore(subscribe, () => getOwnChecks(scopeKey));
+export const useOwnChecks = (scopeKey = LOCAL_SCOPE) => useSyncExternalStore(subscribePage, () => getOwnChecks(scopeKey));
+/** The same for a reader that is no page: the start screen's setup offer stays mounted behind Settings, so as a page it kept
+ *  the asks going after Settings closed. It reads again when the user comes back (interview.tsx). */
+export const useOwnChecksAside = () => useSyncExternalStore(subscribe, () => getOwnChecks(LOCAL_SCOPE));
 
 /** `list` with each "Your own" row as this window's last answer for it, once that came back (the list's own row is the core's
  *  last check, `unknown` while one runs); the row keeps the list's default marks. */

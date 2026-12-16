@@ -274,9 +274,9 @@ test.describe('web widgets', () => {
     expect((await replyTo(f, 99)).error).toMatch(/^act takes/);
     await app.waitForTimeout(1000);
     // Only the window's own background requests follow (list poll, queue stream, Board rail count poll, terminal resize, the
-    // Schedules list read of ticket 993); the host loads nothing.
+    // Schedules list read of ticket 993, the idle check for agent CLI updates); the host loads nothing.
     const after = box.window.slice(windowBefore).map((r) => String(r.op));
-    expect(after.filter((op) => !['widget_list', 'queue_connect', 'board_snapshot', 'snapshot', 'resize', 'schedule_list'].includes(op)), after.join(',')).toEqual([]);
+    expect(after.filter((op) => !['widget_list', 'queue_connect', 'board_snapshot', 'snapshot', 'resize', 'schedule_list', 'agent_update_state'].includes(op)), after.join(',')).toEqual([]);
     expect(box.host.requests.length).toBe(hostBefore);
     for (const op of box.ops()) expect(NEVER).not.toContain(op);
     expect(t.received()).toBe('');

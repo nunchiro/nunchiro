@@ -24,7 +24,7 @@ const AGENTS: [AccountAgent, string][] = [
 // The timer reads records only; a codex is started by the owner's Refresh press alone (usage/CodexResets.tsx).
 const READ_MS = 5 * 60_000;
 const COMPACT = 'nunchiro.usage.compact';
-// Ticket 1036: a Claude record older than this (no Claude session wrote one since) says when it was made.
+// Ticket 1036: a record older than this (no session of the account wrote one since) says when it was made.
 const STALE = 10 * 60;
 type Window = { label: string; used: number; resets_at: number };
 

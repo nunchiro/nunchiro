@@ -511,7 +511,7 @@ test('calm_cards_device_icons_pills_and_fleet_summary', async ({ app, core }) =>
   const pillBg = await map.locator('[data-edge="studio"] .mach-achip').evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(pillBg).not.toBe('rgba(0, 0, 0, 0)');
 
-  // This Mac's + is an accent circle on the card's right border.
+  // This Mac's + is an accent circle beside the card, clear of its border and text.
   const add = page(app).locator('[data-quick-link="this-mac"]');
   const run = await app.evaluate(() => {
     const probe = document.createElement('span');
@@ -523,7 +523,10 @@ test('calm_cards_device_icons_pills_and_fleet_summary', async ({ app, core }) =>
   });
   await expect(add).toHaveCSS('background-color', run);
   const [addBox, homeBox] = [(await add.boundingBox())!, (await map.locator('[data-machine-node="this-mac"]').boundingBox())!];
-  expect(Math.abs(addBox.x + addBox.width / 2 - (homeBox.x + homeBox.width))).toBeLessThanOrEqual(2);
+  const gap = addBox.x - (homeBox.x + homeBox.width);
+  expect(gap).toBeGreaterThan(0);
+  expect(gap).toBeLessThanOrEqual(12);
+  expect(Math.abs(addBox.y + addBox.height / 2 - (homeBox.y + homeBox.height / 2))).toBeLessThanOrEqual(2);
 
   // Fit is an icon button with its name and hint; the fleet summary sits right under the map.
   const fit = map.getByRole('group', { name: 'Map zoom' }).getByRole('button', { name: 'Fit' });

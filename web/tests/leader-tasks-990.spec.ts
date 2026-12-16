@@ -93,8 +93,8 @@ async function taskScene(app: Page, core: Core, home = false, opts: { none?: boo
   const lead = await openSeat(app, core, 'Lead');
   if (opts.busy) busyUntil = Date.now() + 1000;
   const team = await openTeam(app);
-  // Home view: a Home lead's own tasks sit in its Assistants part (Projects comes first).
-  if (home) await team.getByRole('tab', { name: 'Assistants' }).click();
+  // Home view: a Home lead's own tasks sit in its Bots part (Projects comes first).
+  if (home) await team.getByRole('tab', { name: 'Bots' }).click();
   // Q4 lead-row-team (v9-Home-S3-7): a list refused as busy is read again at once, not at the 15 s tick.
   await expect(team.locator(opts.none ? '[data-way-card]' : '.lead-row[data-task]').first()).toBeVisible(opts.busy ? { timeout: 4000 } : undefined);
   return { project, ids, lead, asked, team };
@@ -386,7 +386,7 @@ test('lead_tasks_home (990 g): a Home lead\'s Team view lists Home\'s tasks abov
   await expect(tasks).toHaveAttribute('aria-labelledby', /assistants-tab$/);
   await expect(tasks.locator('.lead-grp').first().locator('.lead-gh')).toHaveText('Needs you · 1');
   await expect(tasks.locator('.lead-grp[data-group="needs"] .lead-row')).toContainText('tax');
-  await expect(tasks.locator('.lead-grp').last()).toHaveAttribute('aria-label', /^Assistants/);
+  await expect(tasks.locator('.lead-grp').last()).toHaveAttribute('aria-label', /^Bots/);
   await expect(tasks.locator('.lead-row[data-mate="mate-inbox"]')).toBeVisible();
   // Home view change 1: the Home lead's chip counts projects from the digest (this stand-in core gives none). Ticket 993
   // (seventh look, Home S2): its second part is the Decisions pane's count, here the one question that waits.

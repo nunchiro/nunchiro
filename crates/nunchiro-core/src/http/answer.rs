@@ -37,7 +37,7 @@ fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn answer(
     frame: Frame,
-    registry: &Reg,
+    registry: &Arc<Reg>,
     stopping: &AtomicBool, // ticket 39
     watches: &mut BTreeMap<String, (u64, bool, Pace)>,
     home: &Path,

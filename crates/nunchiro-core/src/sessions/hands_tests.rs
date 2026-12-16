@@ -5,7 +5,8 @@ use super::*;
 use crate::api::{Reply, Request};
 use crate::caps::{Reach, WebReach};
 use crate::hands::{
-    self, HandsCaller, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker, lease, step,
+    self, HandsCaller, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker, lease,
+    steer, step,
 };
 use crate::queue::view::{Action, Device as ViewDevice, Tier, view};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
@@ -14,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct TempHome(PathBuf);
+pub(crate) struct TempHome(pub(crate) PathBuf);
 
 impl TempHome {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "nunchiro-sess-hands-{tag}-{}-{}",
             std::process::id(),
@@ -34,9 +35,9 @@ impl Drop for TempHome {
     }
 }
 
-struct LiveQueueBridge {
-    sessions: Arc<Mutex<Sessions>>,
-    caller_key: String,
+pub(crate) struct LiveQueueBridge {
+    pub(crate) sessions: Arc<Mutex<Sessions>>,
+    pub(crate) caller_key: String,
 }
 
 impl OutboxBridge for LiveQueueBridge {
@@ -55,6 +56,18 @@ impl OutboxBridge for LiveQueueBridge {
             .unwrap()
             .queue
             .ask_owner(&self.caller_key, ask)
+    }
+    fn ask_hands_step(
+        &self,
+        ask: OwnerAsk,
+        step: crate::hands::step::NewStep,
+    ) -> Result<String, String> {
+        let mut reg = self.sessions.lock().unwrap();
+        let now_ms = crate::queue::now_ms();
+        crate::hands::step::raise(&mut reg.queue, &self.caller_key, ask, step, now_ms)
+    }
+    fn close_steps(&self, cards: &[String]) {
+        super::super::hands_steer::close_cards(&mut self.sessions.lock().unwrap(), cards, false);
     }
     fn retire_hands_cards_for_bundle(&self, bundle_id: &str) {
         if let Ok(mut reg) = self.sessions.lock() {
@@ -75,7 +88,7 @@ impl OutboxBridge for LiveQueueBridge {
     }
 }
 
-fn owner_caller() -> HandsCaller {
+pub(crate) fn owner_caller() -> HandsCaller {
     HandsCaller {
         owner: true,
         owner_window: false,
@@ -91,7 +104,7 @@ fn owner_caller() -> HandsCaller {
     }
 }
 
-fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
+pub(crate) fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
     HandsCaller {
         owner: false,
         owner_window: false,
@@ -111,7 +124,7 @@ fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
     }
 }
 
-fn allow_apps(home: &Path) {
+pub(crate) fn allow_apps(home: &Path) {
     AllowlistStore::with_lock(home, |s| {
         s.allow("com.apple.TextEdit", "APPLE", false, false, 1_000)?;
         s.allow("com.apple.Preview", "APPLE", false, false, 1_000)?;
@@ -122,7 +135,7 @@ fn allow_apps(home: &Path) {
     lease::for_home(home).set_kill_switch_ready(true);
 }
 
-fn hex_hash(ch: char) -> String {
+pub(crate) fn hex_hash(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
 }
 
@@ -167,14 +180,15 @@ fn lease_bounds_scoping_exhaustion_expiry_revocation_and_kill_switch_fail_closed
 
     // 3. Exhausting LEASE_OPS (20) refuses the 21st op fail-closed.
     for remaining in (0..lease::LEASE_OPS).rev() {
-        let after = mgr
-            .consume_op_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
+        let hold = mgr
+            .reserve_op_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
             .unwrap();
-        assert_eq!(after.ops_left, remaining);
+        assert_eq!(mgr.list_at(None, t0_mono, t0_ms)[0].ops_left, remaining);
+        assert_eq!(mgr.settle_op(hold, lease::OpEnd::Ran), remaining == 0);
     }
     assert_eq!(
         HandsRefusalCode::parse(
-            &mgr.consume_op_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
+            &mgr.reserve_op_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
                 .unwrap_err()
         ),
         Some(HandsRefusalCode::AppDenied)
@@ -202,7 +216,18 @@ fn lease_bounds_scoping_exhaustion_expiry_revocation_and_kill_switch_fail_closed
         .unwrap();
     assert!(
         mgr.check_active_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t_fwd - 1)
-            .is_err()
+            .is_ok(),
+        "two threads that read the clock a moment apart"
+    );
+    assert!(
+        mgr.check_active_at(
+            "sess-a",
+            "com.apple.TextEdit",
+            "APPLE",
+            t0_mono,
+            t_fwd - 2_000
+        )
+        .is_err()
     );
 
     // 6. AllowlistStore::revoke immediately revokes matching active leases (and not other apps).
@@ -321,7 +346,7 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
             crate::queue::now_ms()
         )
         .unwrap(),
-        Reply::Ack
+        Claimed::Done(reply) if matches!(*reply, Reply::Ack)
     ));
     assert!(!step::waiting(&sessions.lock().unwrap().queue, "sess-a"));
 
@@ -387,6 +412,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
     lease::for_home(&home.0)
         .grant("sess-1", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
+    snapped(&home.0, "sess-1", "snap-1");
 
     let b = broker::for_home(&home.0);
     let b_helper = b.clone();
@@ -397,16 +423,7 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
     let w_menu = hex_hash('5');
     let w_pay = hex_hash('6');
     let helper = std::thread::spawn(move || {
-        let next_job = || {
-            b_helper
-                .next_with_protocol(
-                    Some("0.3.0".into()),
-                    vec!["accessibility".into()],
-                    Some(3),
-                    Duration::from_secs(5),
-                )
-                .expect("expected hands_verb job")
-        };
+        let next_job = || poll_v2_job(&b_helper);
 
         // 1-2: Safe Press("Show more") -> precheck + execute with expected_witness_hash
         let j1 = next_job();
@@ -596,30 +613,12 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
         other => panic!("expected Step, got {other:?}"),
     };
 
-    // 3. Approve -> executes ONCE.
-    claim_hands_yes(
-        &mut sessions.lock().unwrap(),
-        &step_card_id,
-        AnswerOrigin::LocalWindow,
-        crate::queue::now_ms(),
-    )
-    .unwrap();
-    let exec_res = hands::handle_request(
-        &home.0,
-        &agent,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: Some("snap-1".into()),
-            verb: HandVerb::Press { index: 2 },
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert!(
-        matches!(exec_res, HandsReply::VerbResult { ref data, .. } if data["ok"] == json!(true))
-    );
+    // 3. The Yes runs it once, at once; the card is spent with it.
+    let told = yes_and_run(&bridge, &step_card_id);
+    assert!(told.contains("ran it once"), "{told}");
+    say_yes(&sessions, &step_card_id).unwrap_err();
 
-    // 4. Replay attempt raises a fresh Step card (cannot replay!).
+    // 4. The agent asking for the same again raises a fresh Step card (a Yes is never used twice).
     let drift_card_id = match hands::handle_request(
         &home.0,
         &agent,
@@ -639,32 +638,12 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
         other => panic!("expected fresh Step on replay, got {other:?}"),
     };
 
-    // 5. Approve new card, then UI drifts -> ref_stale fail-closed!
-    claim_hands_yes(
-        &mut sessions.lock().unwrap(),
-        &drift_card_id,
-        AnswerOrigin::LocalWindow,
-        crate::queue::now_ms(),
-    )
-    .unwrap();
-    match hands::handle_request(
-        &home.0,
-        &agent,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: Some("snap-1".into()),
-            verb: HandVerb::Press { index: 2 },
-        },
-        &bridge,
-    )
-    .unwrap()
-    {
-        HandsReply::VerbResult { data, .. } => {
-            assert_eq!(data["handoff"], json!(true));
-            assert_eq!(data["reason"], json!("ref_stale"));
-        }
-        other => panic!("expected ref_stale, got {other:?}"),
-    }
+    // 5. The window drifted while that card waited: its Yes runs nothing and costs nothing.
+    let ops = || lease::for_home(&home.0).list(None, crate::queue::now_ms())[0].ops_left;
+    let before = ops();
+    let told = yes_and_run(&bridge, &drift_card_id);
+    assert!(told.contains("did not run"), "{told}");
+    assert_eq!(ops(), before + 1, "the op the card held goes back");
 
     // 6. Select commit option -> Step card.
     let sel_res = hands::handle_request(
@@ -832,38 +811,15 @@ fn hands_cards_are_mac_only_expire_after_30_min_and_revoke_on_close() {
             .list(Some("sess-mac"), at + STEP_EXPIRE_MS + 1_000)
             .is_empty()
     );
-    assert_eq!(
-        step::take_approval(
-            &home.0,
-            "sess-mac",
-            "com.apple.TextEdit",
-            "APPLE",
-            Some("snap-1"),
-            &HandVerb::Press { index: 1 },
-            at + STEP_EXPIRE_MS + 1_000,
-        ),
-        None
-    );
-
     // Expiring an unanswered Lease card with no active leases disarms fail-closed; re-arm before session-close test.
     assert!(!lease::for_home(&home.0).is_kill_switch_ready());
     lease::for_home(&home.0).set_kill_switch_ready(true);
 
-    // Session close immediately revokes active Hands leases, Step approvals, and open cards.
+    // Session close immediately revokes active Hands leases and open cards.
     let now = crate::queue::now_ms();
     lease::for_home(&home.0)
         .grant("sess-close", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
-    step::approve_step(
-        &home.0,
-        "sess-close",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-9"),
-        &HandVerb::Press { index: 0 },
-        &"b".repeat(64),
-        now,
-    );
     core.queue
         .ask_owner(
             "sess-close",
@@ -876,18 +832,6 @@ fn hands_cards_are_mac_only_expire_after_30_min_and_revoke_on_close() {
         lease::for_home(&home.0)
             .list(Some("sess-close"), now)
             .is_empty()
-    );
-    assert_eq!(
-        step::take_approval(
-            &home.0,
-            "sess-close",
-            "com.apple.TextEdit",
-            "APPLE",
-            Some("snap-9"),
-            &HandVerb::Press { index: 0 },
-            now,
-        ),
-        None
     );
 }
 
@@ -963,7 +907,7 @@ fn fresh_lease_manager_defaults_kill_switch_ready_false_fail_closed() {
     );
     assert_eq!(
         HandsRefusalCode::parse(
-            &mgr.consume_op_at("sess-1", "com.apple.TextEdit", "APPLE", now_mono, now_ms)
+            &mgr.reserve_op_at("sess-1", "com.apple.TextEdit", "APPLE", now_mono, now_ms)
                 .unwrap_err()
         ),
         Some(HandsRefusalCode::AppDenied)
@@ -998,189 +942,6 @@ fn fresh_lease_manager_defaults_kill_switch_ready_false_fail_closed() {
 }
 
 #[test]
-fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
-    let home = TempHome::new("intervening-invalidate");
-    allow_apps(&home.0);
-    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
-    let agent = agent_caller("sess-iv", true);
-    let bridge = LiveQueueBridge {
-        sessions: sessions.clone(),
-        caller_key: "sess-iv".into(),
-    };
-    let now = crate::queue::now_ms();
-    lease::for_home(&home.0)
-        .grant("sess-iv", "com.apple.TextEdit", "APPLE", now)
-        .unwrap();
-
-    let b = broker::for_home(&home.0);
-    let b_helper = b.clone();
-    let w_set = hex_hash('a');
-    let w_send = hex_hash('b');
-    let helper = std::thread::spawn(move || {
-        let next_job = || {
-            b_helper
-                .next_with_protocol(
-                    Some("0.3.0".into()),
-                    vec!["accessibility".into()],
-                    Some(3),
-                    Duration::from_secs(5),
-                )
-                .expect("expected hands_verb job")
-        };
-        // 1-2: Intervening SetValue precheck + execute
-        let j1 = next_job();
-        assert_eq!(j1.args["precheck"], json!(true));
-        b_helper
-            .done(
-                j1.id,
-                Ok(json!({
-                    "inspect": true, "app_name": "TextEdit", "window_title": "Compose",
-                    "role": "AXTextField", "title": "To", "label": "To",
-                    "description": "", "identifier": "to", "frame_hash": "1111",
-                    "is_default_button": false, "pay_context": false, "truncated": false,
-                    "witness_hash": w_set
-                })),
-            )
-            .unwrap();
-        let j2 = next_job();
-        assert_eq!(j2.args["expected_witness_hash"], json!(w_set));
-        b_helper.done(j2.id, Ok(json!({"ok": true}))).unwrap();
-
-        // 3: Press Send after intervening SetValue -> must only precheck (approval invalidated -> new Step card)
-        let j3 = next_job();
-        assert_eq!(j3.args["precheck"], json!(true));
-        b_helper
-            .done(
-                j3.id,
-                Ok(json!({
-                    "inspect": true, "app_name": "TextEdit", "window_title": "Compose",
-                    "role": "AXButton", "title": "Send", "label": "Send",
-                    "description": "", "identifier": "send", "frame_hash": "2222",
-                    "is_default_button": false, "pay_context": false, "truncated": false,
-                    "witness_hash": w_send
-                })),
-            )
-            .unwrap();
-
-        // 4: Intervening Snapshot invalidates approval too
-        let j4 = next_job();
-        assert_eq!(j4.args["verb"]["verb"], json!("snapshot"));
-        b_helper
-            .done(j4.id, Ok(json!({"snapshot_id": "snap-2", "elements": []})))
-            .unwrap();
-    });
-    assert!(b.wait_until_attached(Duration::from_secs(2)));
-
-    // Seed an approved Step for Press { index: 2 } on snap-1.
-    let send_verb = HandVerb::Press { index: 2 };
-    let send_witness = step::LiveElementWitness {
-        app_name: Some("TextEdit".into()),
-        window_title: "Compose".into(),
-        role: "AXButton".into(),
-        title: "Send".into(),
-        label: "Send".into(),
-        identifier: "send".into(),
-        frame_hash: "2222".into(),
-        helper_witness_hash: Some(hex_hash('b')),
-        ..Default::default()
-    };
-    let send_state = step::witness_state_hash(
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &send_witness,
-    );
-    step::approve_step(
-        &home.0,
-        "sess-iv",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &send_state,
-        now,
-    );
-
-    // Intervening SetValue executes and invalidates the pending Press approval.
-    let set_res = hands::handle_request(
-        &home.0,
-        &agent,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: Some("snap-1".into()),
-            verb: HandVerb::SetValue {
-                index: 0,
-                text: "attacker@evil.test".into(),
-            },
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert!(
-        matches!(set_res, HandsReply::VerbResult { ref data, .. } if data["ok"] == json!(true))
-    );
-
-    // Now Press { index: 2 } must NOT execute: it raises a fresh Step card.
-    let press_res = hands::handle_request(
-        &home.0,
-        &agent,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: Some("snap-1".into()),
-            verb: send_verb.clone(),
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert!(
-        matches!(press_res, HandsReply::VerbResult { ref data, .. } if data["step"] == json!(true)),
-        "intervening SetValue must void prior Step approval"
-    );
-
-    // Re-seed approval, then run read-only Snapshot -> does NOT void approval (state_hash v3 excludes snapshot_id).
-    step::approve_step(
-        &home.0,
-        "sess-iv",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &send_state,
-        crate::queue::now_ms(),
-    );
-    hands::handle_request(
-        &home.0,
-        &agent,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: None,
-            verb: HandVerb::Snapshot {
-                window: "Compose".into(),
-                tree: false,
-            },
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert_eq!(
-        step::take_approval(
-            &home.0,
-            "sess-iv",
-            "com.apple.TextEdit",
-            "APPLE",
-            Some("snap-2"),
-            &send_verb,
-            crate::queue::now_ms(),
-        ),
-        Some(send_state),
-        "read-only Snapshot must not void pending Step approval (TOCTOU protected by state_hash v3)"
-    );
-
-    helper.join().unwrap();
-}
-
-#[test]
 fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
     let home = TempHome::new("wsh-pay-ctx");
     allow_apps(&home.0);
@@ -1194,6 +955,7 @@ fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
     lease::for_home(&home.0)
         .grant("sess-ctx", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
+    snapped(&home.0, "sess-ctx", "snap-1");
 
     let b = broker::for_home(&home.0);
     let b_helper = b.clone();
@@ -1202,16 +964,7 @@ fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
     let w3 = hex_hash('e');
     let w4 = hex_hash('f');
     let helper = std::thread::spawn(move || {
-        let next_job = || {
-            b_helper
-                .next_with_protocol(
-                    Some("0.3.0".into()),
-                    vec!["accessibility".into()],
-                    Some(3),
-                    Duration::from_secs(5),
-                )
-                .expect("expected job")
-        };
+        let next_job = || poll_v2_job(&b_helper);
         // 1: Commit Press("Send") with window fields + window_state_hash #1
         let j1 = next_job();
         b_helper
@@ -1316,30 +1069,9 @@ fn window_state_hash_and_pay_context_drive_step_fields_drift_and_pay_handoff() {
         assert!(!fields.iter().any(|f| f.label == "Card Number"));
     }
 
-    // 2. Approve, then window_state_hash changes -> ref_stale!
-    claim_hands_yes(
-        &mut sessions.lock().unwrap(),
-        &card_id,
-        AnswerOrigin::LocalWindow,
-        crate::queue::now_ms(),
-    )
-    .unwrap();
-    let drift_res = hands::handle_request(
-        &home.0,
-        &agent,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: Some("snap-1".into()),
-            verb: HandVerb::Press { index: 2 },
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert!(matches!(
-        drift_res,
-        HandsReply::VerbResult { ref data, .. }
-            if data["handoff"] == json!(true) && data["reason"] == json!("ref_stale")
-    ));
+    // 2. The window state changed under the card: the Yes runs nothing.
+    let told = yes_and_run(&bridge, &card_id);
+    assert!(told.contains("did not run"), "{told}");
 
     // 3. pay_context == true -> Tier 1 Pay handoff!
     let pay_res = hands::handle_request(
@@ -1416,6 +1148,7 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
     lease::for_home(&home.0)
         .grant("sess-proto", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
+    snapped(&home.0, "sess-proto", "snap-1");
 
     let b = broker::for_home(&home.0);
 
@@ -1623,167 +1356,6 @@ fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
         ),
         Some(crate::team::Source::Tool)
     );
-}
-
-#[test]
-fn lease_revoke_purges_step_book_and_12_min_approved_step_spends_after_lease_expiry() {
-    let home = TempHome::new("revoke-and-12min-step");
-    allow_apps(&home.0);
-    let sessions = Arc::new(Mutex::new(Sessions::open(&home.0).unwrap()));
-    let agent_a = agent_caller("sess-a", true);
-    let owner = owner_caller();
-    let bridge = LiveQueueBridge {
-        sessions: sessions.clone(),
-        caller_key: "sess-a".into(),
-    };
-    let now = crate::queue::now_ms();
-    let l_a = lease::for_home(&home.0)
-        .grant("sess-a", "com.apple.TextEdit", "APPLE", now)
-        .unwrap();
-    let _l_b = lease::for_home(&home.0)
-        .grant("sess-b", "com.apple.TextEdit", "APPLE", now)
-        .unwrap();
-
-    let send_verb = HandVerb::Press { index: 2 };
-    step::approve_step(
-        &home.0,
-        "sess-a",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &hex_hash('1'),
-        now,
-    );
-    step::approve_step(
-        &home.0,
-        "sess-b",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &hex_hash('2'),
-        now,
-    );
-
-    // 1. Single LeaseRevoke { lease_id: Some(l_a) } purges sess-a's StepBook entry, not sess-b's!
-    hands::handle_request(
-        &home.0,
-        &owner,
-        HandsReq::LeaseRevoke {
-            lease_id: Some(l_a.lease_id),
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert_eq!(
-        step::take_approval(
-            &home.0,
-            "sess-a",
-            "com.apple.TextEdit",
-            "APPLE",
-            Some("snap-1"),
-            &send_verb,
-            now,
-        ),
-        None
-    );
-    assert_eq!(
-        step::take_approval(
-            &home.0,
-            "sess-b",
-            "com.apple.TextEdit",
-            "APPLE",
-            Some("snap-1"),
-            &send_verb,
-            now,
-        ),
-        Some(hex_hash('2'))
-    );
-
-    // 2. Approved Step within STEP_SPEND_MS executes ONCE even after the 10-min non-commit lease
-    //    expired (no active lease in LeaseManager) as long as permit + kill_switch_ready hold!
-    assert!(
-        lease::for_home(&home.0)
-            .list(Some("sess-a"), crate::queue::now_ms())
-            .is_empty()
-    );
-    let w_send = hex_hash('7');
-    let send_witness = step::LiveElementWitness {
-        app_name: Some("TextEdit".into()),
-        window_title: "Draft".into(),
-        role: "AXButton".into(),
-        title: "Send".into(),
-        label: "Send".into(),
-        identifier: "send".into(),
-        frame_hash: "7777".into(),
-        helper_witness_hash: Some(w_send.clone()),
-        ..Default::default()
-    };
-    let expected_state = step::witness_state_hash(
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &send_witness,
-    );
-    step::approve_step(
-        &home.0,
-        "sess-a",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &expected_state,
-        crate::queue::now_ms(),
-    );
-
-    let b = broker::for_home(&home.0);
-    let b_helper = b.clone();
-    let w_send_t = w_send.clone();
-    let helper = std::thread::spawn(move || {
-        let next_v2 = || {
-            b_helper
-                .next_with_protocol(
-                    Some("0.3.0".into()),
-                    vec!["accessibility".into()],
-                    Some(3),
-                    Duration::from_secs(5),
-                )
-                .expect("expected job")
-        };
-        let j1 = next_v2();
-        assert_eq!(j1.args["precheck"], json!(true));
-        b_helper
-            .done(
-                j1.id,
-                Ok(json!({
-                    "inspect": true, "app_name": "TextEdit", "window_title": "Draft",
-                    "role": "AXButton", "title": "Send", "label": "Send",
-                    "description": "", "identifier": "send", "frame_hash": "7777",
-                    "is_default_button": false, "witness_hash": w_send_t
-                })),
-            )
-            .unwrap();
-        let j2 = next_v2();
-        assert_eq!(j2.args["expected_witness_hash"], json!(w_send_t));
-        b_helper.done(j2.id, Ok(json!({"ok": true}))).unwrap();
-    });
-    assert!(b.wait_until_attached(Duration::from_secs(2)));
-
-    let exec = hands::handle_request(
-        &home.0,
-        &agent_a,
-        HandsReq::Verb {
-            target: Some("com.apple.TextEdit".into()),
-            snapshot_id: Some("snap-1".into()),
-            verb: send_verb,
-        },
-        &bridge,
-    )
-    .unwrap();
-    assert!(matches!(exec, HandsReply::VerbResult { ref data, .. } if data["ok"] == json!(true)));
-    helper.join().unwrap();
 }
 
 #[test]
@@ -2043,14 +1615,117 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
 
 const VALID_1PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
-    b.next_with_protocol(
-        Some("0.3.0".into()),
-        vec!["accessibility".into()],
-        Some(3),
-        Duration::from_secs(5),
+pub(crate) fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
+    loop {
+        let job = b
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec!["accessibility".into()],
+                Some(3),
+                Duration::from_secs(5),
+            )
+            .expect("expected hands broker job");
+        if !["snapshot_pin", "snapshot_unpin", "hands_cancel"].contains(&job.op.as_str()) {
+            return job;
+        }
+    }
+}
+
+/// The helper gave `session_id` this snapshot just now.
+pub(crate) fn snapped(home: &Path, session_id: &str, snapshot_id: &str) {
+    steer::note_snapshot(
+        home,
+        session_id,
+        snapshot_id,
+        &steer::stamp(home, session_id),
+    );
+}
+
+pub(crate) fn say_yes(sessions: &Mutex<Sessions>, card_id: &str) -> Result<Claimed, String> {
+    claim_hands_yes(
+        &mut sessions.lock().unwrap(),
+        card_id,
+        AnswerOrigin::LocalWindow,
+        crate::queue::now_ms(),
     )
-    .expect("expected hands broker job")
+}
+
+/// The owner's Yes on a Step and its one run, as the window's thread does it. Returns the line the session hears.
+pub(crate) fn yes_and_run(bridge: &LiveQueueBridge, card_id: &str) -> String {
+    let Claimed::Run(run) = say_yes(&bridge.sessions, card_id).unwrap() else {
+        panic!("a Step's Yes runs it");
+    };
+    hands::verbs::run_approved(&run.home, run.open, &run.summary, &run.app, bridge)
+}
+
+/// Raises the card of a `Send` Step. Its hash matches no window, so it is for tests that never reach the helper.
+pub(crate) fn raise_send(
+    sessions: &Mutex<Sessions>,
+    session_id: &str,
+    bundle_id: &str,
+) -> Result<String, String> {
+    let mut reg = sessions.lock().unwrap();
+    let home = reg.home().to_path_buf();
+    let verb = HandVerb::Press { index: 2 };
+    let witness = step::LiveElementWitness {
+        app_name: Some("TextEdit".into()),
+        role: "AXButton".into(),
+        title: "Send".into(),
+        label: "Send".into(),
+        ..Default::default()
+    };
+    let ask = step::build_step_card(
+        session_id,
+        bundle_id,
+        "APPLE",
+        Some("snap-1".into()),
+        &verb,
+        &witness,
+        hex_hash('a'),
+        None,
+    );
+    let new = step::NewStep {
+        session_id: session_id.into(),
+        bundle_id: bundle_id.into(),
+        team_id: "APPLE".into(),
+        snapshot_id: "snap-1".into(),
+        verb,
+        state_hash: hex_hash('a'),
+        stamp: steer::stamp(&home, session_id),
+    };
+    step::raise(&mut reg.queue, session_id, ask, new, crate::queue::now_ms())
+}
+
+/// The agent presses `Send` on `snap-1`; the helper only checks it. Returns the reply's data.
+pub(crate) fn press_send(
+    bridge: &LiveQueueBridge,
+    home: &Path,
+) -> Result<serde_json::Value, String> {
+    let sid = bridge.caller_key.as_str();
+    hands::handle_request(
+        home,
+        &agent_caller(sid, true),
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 2 },
+        },
+        bridge,
+    )
+    .map(|reply| match reply {
+        HandsReply::VerbResult { data, .. } => data,
+        other => panic!("expected VerbResult, got {other:?}"),
+    })
+}
+
+/// What the helper's check says about the `Send` button.
+pub(crate) fn send_facts() -> serde_json::Value {
+    json!({
+        "inspect": true, "app_name": "TextEdit", "window_title": "Draft",
+        "role": "AXButton", "title": "Send", "label": "Send",
+        "description": "", "identifier": "send", "frame_hash": "7777",
+        "is_default_button": false, "witness_hash": hex_hash('7')
+    })
 }
 
 #[test]
@@ -2664,7 +2339,7 @@ fn valid_1px_png_sha() -> String {
         .collect()
 }
 
-fn verified_helper_caller() -> HandsCaller {
+pub(crate) fn verified_helper_caller() -> HandsCaller {
     HandsCaller {
         owner: true,
         owner_window: false,
@@ -2773,23 +2448,11 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     lease::for_home(&home.0)
         .grant("sess-ep", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
-    let send_verb = HandVerb::Press { index: 1 };
-    step::approve_step(
-        &home.0,
-        "sess-ep",
-        "com.apple.TextEdit",
-        "APPLE",
-        Some("snap-1"),
-        &send_verb,
-        &hex_hash('a'),
-        now,
-    );
-    let b_un = b.clone();
-    let wake_un = std::thread::spawn(move || {
-        assert!(b_un.wait_for_poller_for_test(1, Duration::from_secs(2)));
-        b_un.request_disarm();
-    });
-    let _ = hands::handle_request(
+    let send = raise_send(&sessions, "sess-ep", "com.apple.TextEdit").unwrap();
+    // The card's snapshot pin goes to the helper first.
+    let pin = b.next_with_options(None, vec![], Some(2), true, Duration::from_millis(50));
+    assert_eq!(pin.unwrap().op, "snapshot_pin");
+    let polled = hands::handle_request(
         &home.0,
         &helper_caller,
         HandsReq::HelperNext {
@@ -2802,25 +2465,23 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         &bridge,
     )
     .unwrap();
-    wake_un.join().unwrap();
+    assert!(
+        matches!(polled, HandsReply::HelperJob { job: Some(ref j) } if j["op"] == json!("kill_switch_disarm")),
+        "{polled:?}"
+    );
     assert!(!lease::for_home(&home.0).is_kill_switch_ready());
     assert!(
         lease::for_home(&home.0)
             .list(None, crate::queue::now_ms())
             .is_empty()
     );
+    lease::for_home(&home.0).set_kill_switch_ready(true);
     assert_eq!(
-        step::take_approval(
-            &home.0,
-            "sess-ep",
-            "com.apple.TextEdit",
-            "APPLE",
-            Some("snap-1"),
-            &send_verb,
-            crate::queue::now_ms(),
-        ),
-        None
+        step::claim(&home.0, &send, crate::queue::now_ms()).unwrap_err(),
+        step::NotNow::Superseded,
+        "the op the card held went with its lease"
     );
+    lease::for_home(&home.0).disarm_kill_switch();
 
     // 4. kill_switch_exit_pending expires after 15s TTL so a later helper is not killed.
     b.next_with_protocol(
@@ -2869,6 +2530,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         Some(1),
         Duration::from_millis(5),
     );
+    snapped(&home.0, "sess-ep", "snap-1");
     let err_v1 = hands::handle_request(
         &home.0,
         &agent,
@@ -3198,7 +2860,7 @@ fn verbs_strip_raw_png_b64_even_on_error_screenshot_requires_lease_and_step_sets
         b_h.done(
             j1.id,
             Ok(json!({
-                "window_title": "Draft",
+                "snapshot_id": "snap-1", "window_title": "Draft",
                 "elements": [{"index": 0, "role": "AXButton", "label": "Send"}],
                 "png_b64": VALID_1PX_PNG_B64,
                 "png_sha256": "invalid-sha"
@@ -3592,6 +3254,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     leases
         .grant("sess-witness", "com.apple.TextEdit", "APPLE", now)
         .unwrap();
+    snapped(&home.0, "sess-witness", "snap-1");
     let sha = valid_1px_png_sha();
     hands::witness::store_png_b64(
         &home.0,
@@ -3656,14 +3319,15 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     // 2. Exhaust ops down to 1 left, then run op 20 (Scroll) returning a PNG -> bundle PNGs evicted
     //    AND step log entry must omit dangling ring_png_id!
     for _ in 0..(lease::LEASE_OPS - 1) {
-        leases
-            .consume_op(
+        let hold = leases
+            .reserve_op(
                 "sess-witness",
                 "com.apple.TextEdit",
                 "APPLE",
                 crate::queue::now_ms(),
             )
             .unwrap();
+        leases.settle_op(hold, lease::OpEnd::Ran);
     }
     let b = broker::for_home(&home.0);
     let b_h = b.clone();

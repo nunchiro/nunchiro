@@ -14,9 +14,10 @@
 //!   - Read-only helper pre-check BEFORE executing `Press`, `SetValue`, `Select`, or `Menu`,
 //!     classified through `nunchiro_safety::step::decide_hands_step`:
 //!     - `Pay` -> Tier 1 `OwnerAsk::Handoff { reason: pay }` (never executes, never offers Yes).
-//!     - `Commit` -> witnessed `OwnerAsk::Step` card (single-use approval bound to witness hash;
-//!       UI drift returns `ref_stale` fail-closed).
-//!     - `Safe` -> consumes 1 op from the active lease and dispatches with `expected_witness_hash`.
+//!     - `Commit` -> witnessed `OwnerAsk::Step` card that holds 1 op. The owner's Yes runs it once from the core
+//!       (`run_approved`), bound to the witness hash; UI drift ends it as `ref_stale` fail-closed.
+//!     - `Safe` -> reserves 1 op from the active lease and dispatches with `expected_witness_hash`; the op goes back
+//!       when nothing ran.
 //! - Streamless on-demand PNG witness capture (`HandVerb::Screenshot` and per-verb element ring):
 //!   when a required pixel witness is unavailable, returns structured Handoff
 //!   (`pixel_witness_unavailable`) and never silently substitutes an AX outline.
@@ -27,23 +28,30 @@ use super::allowlist::{AllowlistStore, format_policy_refusal};
 use super::{HandsCaller, OutboxBridge, broker, lease, stage};
 use facts::{filter_apps_reply, record_verb_outcome};
 use nunchiro_safety::{
-    APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, check_hard_denylist,
-    decide_target_app,
+    APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, HandsVerbKind,
+    check_hard_denylist, decide_target_app,
 };
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
-use run::{dispatch_for_caller, dispatch_targeted_verb, handle_screenshot};
+pub(crate) use run::run_approved;
+use run::{Deadline, dispatch_for_caller, dispatch_targeted_verb, handle_screenshot};
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn is_mutating_verb(verb: &HandVerb) -> bool {
-    matches!(
-        verb,
-        HandVerb::Press { .. }
-            | HandVerb::SetValue { .. }
-            | HandVerb::Select { .. }
-            | HandVerb::Menu { .. }
-            | HandVerb::Scroll { .. }
-    )
+/// The one place that says whether a verb acts in an app, and as what. Dispatch, classification and the cancelling of
+/// queued jobs all ask it, and it names every verb: a new one does not build until it is decided here.
+pub(crate) fn verb_act(verb: &HandVerb) -> Option<HandsVerbKind> {
+    match verb {
+        HandVerb::Press { .. } => Some(HandsVerbKind::Press),
+        HandVerb::SetValue { .. } => Some(HandsVerbKind::SetValue),
+        HandVerb::Select { .. } => Some(HandsVerbKind::Select),
+        HandVerb::Menu { .. } => Some(HandsVerbKind::Menu),
+        HandVerb::Scroll { .. } => Some(HandsVerbKind::Scroll),
+        HandVerb::Apps
+        | HandVerb::Windows { .. }
+        | HandVerb::Snapshot { .. }
+        | HandVerb::Screenshot { .. }
+        | HandVerb::Handoff { .. } => None,
+    }
 }
 
 /// Fail-closed caller check for Layer 2 closed AX verbs and Hands lease requests.
@@ -120,7 +128,11 @@ fn require_snapshot_id(snapshot_id: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn dispatch_apps_verb(home: &Path, caller: &HandsCaller) -> Result<HandsReply, String> {
+fn dispatch_apps_verb(
+    home: &Path,
+    caller: &HandsCaller,
+    deadline: Deadline,
+) -> Result<HandsReply, String> {
     let mut active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
     if let Some(sid) = caller.session_id.as_deref() {
         lease::refresh_kill_switch_from_broker(home);
@@ -153,7 +165,7 @@ fn dispatch_apps_verb(home: &Path, caller: &HandsCaller) -> Result<HandsReply, S
         "allowlist": allowlist_json,
     });
     stage::ensure_helper_running(home);
-    let raw = broker::for_home(home).run("hands_verb", payload, broker::BRIDGE_WAIT)?;
+    let raw = broker::for_home(home).run("hands_verb", payload, deadline.left())?;
     let mut filtered = filter_apps_reply(raw, &active);
     facts::redact_json_reply(&mut filtered);
     Ok(HandsReply::VerbResult {
@@ -171,6 +183,7 @@ pub fn handle_verb(
     verb: HandVerb,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
+    let deadline = Deadline::start();
     check_hands_caller(caller)?;
     if !matches!(verb, HandVerb::Handoff { .. })
         && let Some(sid) = caller.session_id.as_deref()
@@ -200,9 +213,9 @@ pub fn handle_verb(
             }),
         }),
         HandVerb::Screenshot { window } => {
-            handle_screenshot(home, caller, target.as_deref(), window)
+            handle_screenshot(home, caller, target.as_deref(), window, deadline)
         }
-        HandVerb::Apps => dispatch_apps_verb(home, caller),
+        HandVerb::Apps => dispatch_apps_verb(home, caller, deadline),
         HandVerb::Windows { app } => {
             if let Some(t) = target.as_deref()
                 && !t.eq_ignore_ascii_case(app)
@@ -210,7 +223,7 @@ pub fn handle_verb(
                 return Err(HandsRefusalCode::AppNotAllowed
                     .format("target bundle_id does not match windows verb app"));
             }
-            dispatch_targeted_verb(home, caller, app, snapshot_id, &verb)
+            dispatch_targeted_verb(home, caller, app, snapshot_id, &verb, deadline)
         }
         HandVerb::Menu { path } => {
             if path.is_empty() || path.iter().any(|p| p.trim().is_empty()) {
@@ -219,7 +232,15 @@ pub fn handle_verb(
             }
             require_snapshot_id(snapshot_id.as_deref())?;
             let bundle_id = require_target(target.as_deref())?;
-            dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
+            dispatch_for_caller(
+                home,
+                caller,
+                bundle_id,
+                snapshot_id,
+                &verb,
+                deadline,
+                outbox,
+            )
         }
         HandVerb::Press { .. }
         | HandVerb::SetValue { .. }
@@ -227,11 +248,27 @@ pub fn handle_verb(
         | HandVerb::Scroll { .. } => {
             require_snapshot_id(snapshot_id.as_deref())?;
             let bundle_id = require_target(target.as_deref())?;
-            dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
+            dispatch_for_caller(
+                home,
+                caller,
+                bundle_id,
+                snapshot_id,
+                &verb,
+                deadline,
+                outbox,
+            )
         }
         HandVerb::Snapshot { .. } => {
             let bundle_id = require_target(target.as_deref())?;
-            dispatch_for_caller(home, caller, bundle_id, snapshot_id, &verb, outbox)
+            dispatch_for_caller(
+                home,
+                caller,
+                bundle_id,
+                snapshot_id,
+                &verb,
+                deadline,
+                outbox,
+            )
         }
     };
     record_verb_outcome(home, caller, &log_bundle, &verb, &res, None);

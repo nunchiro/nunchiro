@@ -969,11 +969,13 @@ impl Sessions {
                 return self.send(&caller.id, id, text.clone(), vec![], false);
             }
             Request::Session(SessionReq::AgentPrompt { id, text }) => {
-                return self.agent_prompt(&caller.id, id, text.clone());
+                let reply = self.agent_prompt(&caller.id, id, text.clone());
+                return super::hands_steer::agent_wrote(self, id, reply);
             }
             // v25-sendkeys: a session caller's steer takes the same checks as its own Esc and prompt.
             Request::Chat(ChatReq::SteerNow { id, text, seen }) => {
-                return self.steer_now(&caller.id, id, text.clone(), seen);
+                let reply = self.steer_now(&caller.id, id, text.clone(), seen);
+                return super::hands_steer::agent_wrote(self, id, reply);
             }
             Request::Chat(ChatReq::SendKeys { id, keys, .. })
             | Request::Session(SessionReq::AgentKeys { id, keys }) => {

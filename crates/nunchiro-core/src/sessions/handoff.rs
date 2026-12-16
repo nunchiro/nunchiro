@@ -133,6 +133,8 @@ impl Sessions {
         let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? else {
             return Err("handoff not sent".into());
         };
+        // The other agent has the work now: the old one keeps no app.
+        super::hands_steer::release(&mut self.queue, from);
         let meta = self.entry(target)?.meta.clone();
         Ok(Reply::Switched {
             session: self.snapshot_session(&meta),

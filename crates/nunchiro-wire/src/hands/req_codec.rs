@@ -198,6 +198,32 @@ fn serialize_verb_and_app_req<S: Serializer>(
             }
             map.end()
         }
+        other => serialize_steer_req(other, serializer),
+    }
+}
+
+fn serialize_steer_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S::Ok, S::Error> {
+    match req {
+        HandsReq::Takeover {
+            session_id,
+            bundle_id,
+        }
+        | HandsReq::HandBack {
+            session_id,
+            bundle_id,
+        } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("op", req.op_name())?;
+            map.serialize_entry("session_id", session_id)?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            map.end()
+        }
+        HandsReq::OwnerStop { caller_key } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", req.op_name())?;
+            map.serialize_entry("caller_key", caller_key)?;
+            map.end()
+        }
         other => live_codec::serialize_live_req(other, serializer),
     }
 }
@@ -384,6 +410,27 @@ fn decode_pane_req<E: de::Error>(
             let reason = take_opt_string(fields, "reason")?;
             reject_extra(fields, &["op", "reason"])?;
             Ok(HandsReq::KillSwitch { reason })
+        }
+        "hands_takeover" | "hands_hand_back" => {
+            let session_id = take_typed(fields, "session_id")?;
+            let bundle_id = take_typed(fields, "bundle_id")?;
+            reject_extra(fields, &["op", "session_id", "bundle_id"])?;
+            Ok(if op == "hands_takeover" {
+                HandsReq::Takeover {
+                    session_id,
+                    bundle_id,
+                }
+            } else {
+                HandsReq::HandBack {
+                    session_id,
+                    bundle_id,
+                }
+            })
+        }
+        "hands_owner_stop" => {
+            let caller_key = take_typed(fields, "caller_key")?;
+            reject_extra(fields, &["op", "caller_key"])?;
+            Ok(HandsReq::OwnerStop { caller_key })
         }
         "hands_witness_shot" => {
             let sha = take_typed(fields, "sha")?;

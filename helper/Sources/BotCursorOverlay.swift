@@ -75,13 +75,29 @@ final class BotCursorOverlay {
 
     private static let panelWidth: CGFloat = 190
     private static let panelHeight: CGFloat = 30
-    private static let autoHideSeconds: UInt64 = 3
+    nonisolated static let visibleSeconds = 3.0
 
     private var panel: ClickThroughCursorPanel?
     private var badgeView: BotCursorBadgeView?
     private var autoHideTask: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        // The cursor belongs to a window, and the window stays behind on its own Space.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { BotCursorOverlay.shared.hide() }
+        }
+    }
+
+    /// Whether the owner can see the window now: on the active Space and not minimized. `onScreen` is the window list
+    /// with `.optionOnScreenOnly`.
+    static func isVisible(_ windowID: CGWindowID, onScreen: [[String: Any]]) -> Bool {
+        windowID != kCGNullWindowID
+            && onScreen.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID }
+    }
 
     /// Builds a configured click-through panel (also exercised directly by `--self-test`).
     fileprivate static func makePanel() -> ClickThroughCursorPanel {
@@ -109,9 +125,12 @@ final class BotCursorOverlay {
     }
 
     /// Shows the click-through synthetic Bot Cursor pill at Quartz top-left screen coordinates.
-    /// Safely no-ops on headless Macs or invalid coordinates.
-    func show(screenPointQuartz point: CGPoint, verb: String, label: String? = nil) {
+    /// Safely no-ops on headless Macs, invalid coordinates, or a window that is not on the active Space.
+    func show(screenPointQuartz point: CGPoint, windowID: CGWindowID, verb: String, label: String? = nil) {
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
         guard hasActiveDisplay(),
+              Self.isVisible(windowID, onScreen: onScreen),
               point.x.isFinite, point.y.isFinite,
               let primaryScreen = NSScreen.screens.first
         else {
@@ -143,7 +162,7 @@ final class BotCursorOverlay {
 
         autoHideTask?.cancel()
         autoHideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: Self.autoHideSeconds * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(Self.visibleSeconds * 1_000_000_000))
             if !Task.isCancelled {
                 self?.hide()
             }
@@ -171,6 +190,13 @@ final class BotCursorOverlay {
         }
         guard p.sharingType == .none else {
             throw HelperError.message("BotCursorOverlay self-test failed: sharingType must be .none")
+        }
+        let onScreen = [[kCGWindowNumber as String: NSNumber(value: 41)]]
+        guard isVisible(41, onScreen: onScreen),
+              !isVisible(42, onScreen: onScreen),
+              !isVisible(kCGNullWindowID, onScreen: onScreen)
+        else {
+            throw HelperError.message("BotCursorOverlay self-test failed: a window on another Space must get no cursor")
         }
         shared.hide()
     }

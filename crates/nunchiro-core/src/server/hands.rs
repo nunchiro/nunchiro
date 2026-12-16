@@ -4,7 +4,7 @@ use super::{Registry, inside_token, token_equal};
 use crate::caps::Reach;
 use crate::hands::{HandsCaller, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
 use crate::sessions::Sessions;
-use crate::sessions::hands::AnswerOrigin;
+use crate::sessions::hands::{AnswerOrigin, ApprovedRun, Claimed};
 use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq, WireEnvelope, WireResponse};
 use serde_json::Value;
 use std::io::Write;
@@ -113,7 +113,7 @@ fn resolve_caller(
         false
     };
     let (session_id, reach, binding_epoch) = if !owner && !outside_token {
-        let reg = sessions
+        let mut reg = sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let caller = reg
@@ -124,6 +124,7 @@ fn resolve_caller(
             return Err(HandsRefusalCode::PermissionDenied
                 .format("token-originated sessions cannot access Layer 1 bridges"));
         }
+        crate::sessions::hands_steer::seen(&mut reg, &caller.id);
         let reach = resolve_live_reach(&reg, home, &caller.id);
         let epoch = reg
             .session_meta(&caller.id)
@@ -299,6 +300,35 @@ impl OutboxBridge for RegistryOutbox<'_> {
         reg.queue.ask_owner(&self.caller_key, ask)
     }
 
+    fn ask_hands_step(
+        &self,
+        ask: crate::queue::OwnerAsk,
+        step: crate::hands::step::NewStep,
+    ) -> Result<String, String> {
+        let mut reg = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let now_ms = crate::queue::now_ms();
+        crate::hands::step::raise(&mut reg.queue, &self.caller_key, ask, step, now_ms)
+    }
+
+    fn close_steps(&self, cards: &[String]) {
+        if !cards.is_empty()
+            && let Ok(mut reg) = self.sessions.lock()
+        {
+            crate::sessions::hands_steer::close_cards(&mut reg, cards, false);
+        }
+    }
+
+    fn tell_session(&self, session_id: &str, text: String) {
+        if let Ok(mut reg) = self.sessions.lock()
+            && let Err(e) = reg.memory_line(session_id, text)
+        {
+            eprintln!("hands: a session did not hear its line: {e}");
+        }
+    }
+
     fn retire_hands_cards_for_bundle(&self, bundle_id: &str) {
         if let Ok(mut reg) = self.sessions.lock() {
             crate::sessions::hands::retire_bundle_cards(&mut reg, bundle_id);
@@ -369,6 +399,7 @@ pub(super) fn handle_connection(
             HandsReq::HelperNext { .. }
                 | HandsReq::HelperDone { .. }
                 | HandsReq::LiveFramePush { .. }
+                | HandsReq::OwnerStop { .. }
         ) || (is_hands_peer && matches!(req, HandsReq::KillSwitch { .. }));
         let caller = resolve_caller(stream, peer, token, sessions, home, &env.token, needs_sig)?;
         let outbox = RegistryOutbox {
@@ -384,7 +415,7 @@ pub(super) fn handle_connection(
 
 /// An owner answer from the owner socket or a verified relay.
 pub(crate) fn answer_owner_off_lock(
-    registry: &<Registry as std::ops::Deref>::Target,
+    registry: &Registry,
     stopping: &std::sync::atomic::AtomicBool,
     request: crate::api::Request,
 ) -> crate::api::Response {
@@ -393,7 +424,7 @@ pub(crate) fn answer_owner_off_lock(
 
 /// An owner answer from a page connection: `local` is this Mac's own window, not a paired browser.
 pub(crate) fn answer_page(
-    registry: &<Registry as std::ops::Deref>::Target,
+    registry: &Registry,
     stopping: &std::sync::atomic::AtomicBool,
     local: bool,
     request: crate::api::Request,
@@ -412,7 +443,7 @@ pub(crate) fn answer_page(
 ///
 /// `origin` says which door the answer came through: a Hands Yes is taken from this Mac's window only.
 fn answer_with_origin(
-    registry: &<Registry as std::ops::Deref>::Target,
+    registry: &Registry,
     stopping: &std::sync::atomic::AtomicBool,
     origin: AnswerOrigin,
     request: crate::api::Request,
@@ -442,18 +473,61 @@ fn answer_with_origin(
             &target.bundle_id,
             &target.team_id,
         )?;
-        let reply = crate::sessions::hands::claim_hands_yes(
-            &mut *registry
+        let claimed = {
+            let mut reg = registry
                 .lock()
-                .map_err(|_| "session registry unavailable".to_string())?,
-            &target.item,
-            origin,
-            crate::queue::now_ms(),
-        );
+                .map_err(|_| "session registry unavailable".to_string())?;
+            check_still_hands(&reg, &target)?;
+            let now_ms = crate::queue::now_ms();
+            crate::sessions::hands::claim_hands_yes(&mut reg, &target.item, origin, now_ms)
+        };
         crate::team::wake_goals(registry);
-        return reply;
+        return match claimed? {
+            Claimed::Done(reply) => Ok(*reply),
+            Claimed::Run(run) => start_approved(registry, *run),
+        };
     }
     crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
+}
+
+/// A session whose Hands Reach the owner took away while its card waited runs nothing on a Yes.
+fn check_still_hands(
+    reg: &Sessions,
+    target: &crate::sessions::hands::PendingYes,
+) -> Result<(), String> {
+    let gone = reg.session_meta(&target.session_id).is_ok()
+        && !resolve_live_reach(reg, &target.home, &target.session_id).is_some_and(|r| r.hands);
+    if gone {
+        return Err(HandsRefusalCode::ReachDenied
+            .format("this chat may not use Mac apps any more, so nothing ran"));
+    }
+    Ok(())
+}
+
+/// Runs a claimed Step on its own thread: the window that sent the Yes keeps answering meanwhile, and the registry
+/// stays free. Every run is a Yes of this Mac's window today; another verified door would call this same function.
+fn start_approved(registry: &Registry, run: ApprovedRun) -> crate::api::Response {
+    let registry = registry.clone();
+    std::thread::Builder::new()
+        .name("hands-yes".into())
+        .spawn(move || {
+            let outbox = RegistryOutbox {
+                sessions: &registry,
+                caller_key: run.open.step.session_id.clone(),
+            };
+            let session_id = run.open.step.session_id.clone();
+            let line = crate::hands::verbs::run_approved(
+                &run.home,
+                run.open,
+                &run.summary,
+                &run.app,
+                &outbox,
+            );
+            crate::hands::broker::for_home(&run.home).unpin_snapshot(&run.card_id);
+            outbox.tell_session(&session_id, line);
+        })
+        .map(|_| crate::api::Reply::Ack)
+        .map_err(|e| format!("the approved action did not start, so nothing ran: {e}"))
 }
 
 /// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
@@ -469,6 +543,8 @@ pub(crate) fn handle_owner_window_hands(
         HandsReq::PaneState
             | HandsReq::KillSwitch { .. }
             | HandsReq::Resume
+            | HandsReq::Takeover { .. }
+            | HandsReq::HandBack { .. }
             | HandsReq::WitnessShot { .. }
             | HandsReq::WitnessPick { .. }
             | HandsReq::LiveStreamStart { .. }
@@ -476,7 +552,7 @@ pub(crate) fn handle_owner_window_hands(
             | HandsReq::LiveFrame { .. }
     ) {
         return Err(HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands pane, kill switch, resume, witness, and live stream control ops",
+            "owner window websocket only allows hands pane, kill switch, resume, takeover, witness, and live stream control ops",
         ));
     }
     let under = crate::peer::self_under_holder().unwrap_or(true);

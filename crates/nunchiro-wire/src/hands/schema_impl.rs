@@ -136,6 +136,18 @@ pub(super) enum HandsReqMirror {
     },
     #[serde(rename = "hands_resume")]
     Resume,
+    #[serde(rename = "hands_takeover")]
+    Takeover {
+        session_id: String,
+        bundle_id: String,
+    },
+    #[serde(rename = "hands_hand_back")]
+    HandBack {
+        session_id: String,
+        bundle_id: String,
+    },
+    #[serde(rename = "hands_owner_stop")]
+    OwnerStop { caller_key: String },
     #[serde(rename = "hands_witness_shot")]
     WitnessShot { sha: String },
     #[serde(rename = "hands_witness_pick")]

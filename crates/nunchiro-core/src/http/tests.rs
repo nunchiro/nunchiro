@@ -1057,7 +1057,7 @@ fn http_handoff_refused_while_stopping() {
         .join(format!("http-handoff-stopping-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let registry = Mutex::new(Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let frame = serde_json::from_value(serde_json::json!({
         "id": 7,
         "request": {"op": "handoff_send", "from": "a-session", "to": "codex", "text": "go on"},
@@ -1097,7 +1097,7 @@ fn snapshot_answered_while_stalled(
 ) -> (
     bool,
     serde_json::Value,
-    std::sync::Mutex<crate::sessions::Sessions>,
+    std::sync::Arc<std::sync::Mutex<crate::sessions::Sessions>>,
     std::path::PathBuf,
 ) {
     use std::sync::{Mutex, atomic::AtomicBool, mpsc};
@@ -1107,7 +1107,7 @@ fn snapshot_answered_while_stalled(
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
     let (stalled, in_read) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
     let (answered, out) = thread::scope(|s| {
@@ -1199,7 +1199,7 @@ fn session_close_folder_check_holds_no_registry_lock() {
     std::fs::create_dir_all(&project).unwrap();
     let home = home.canonicalize().unwrap();
     let project = project.canonicalize().unwrap();
-    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
     let start = crate::api::StartSession {
         account: None,
         kind: crate::api::AgentKind::Shell,
@@ -1307,7 +1307,8 @@ fn codex_start_sandbox_read_holds_no_registry_lock() {
     );
     assert!(answered, "a snapshot waited on the Codex sandbox read");
     assert_eq!(out["response"]["Ok"]["type"], "started", "{out}");
-    let _ = registry
+    let _ = std::sync::Arc::into_inner(registry)
+        .unwrap()
         .into_inner()
         .unwrap()
         .handle(crate::api::Request::Stop);
@@ -1325,7 +1326,7 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let registry = std::sync::Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
     let start = crate::api::StartSession {
         account: None,
         kind: crate::api::AgentKind::Shell,

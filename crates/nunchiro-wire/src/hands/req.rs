@@ -35,6 +35,9 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_pane_state",
     "hands_kill_switch",
     "hands_resume",
+    "hands_takeover",
+    "hands_hand_back",
+    "hands_owner_stop",
     "hands_witness_shot",
     "hands_witness_pick",
     "hands_live_stream_start",
@@ -146,6 +149,19 @@ pub enum HandsReq {
     KillSwitch { reason: Option<String> },
     /// Owner-window-only: clear the durable Stop latch. Grants nothing: the next lease still needs a card.
     Resume,
+    /// Owner-window-only: the owner works in this app now. The session stops acting in it and stops seeing it until
+    /// `HandBack`.
+    Takeover {
+        session_id: String,
+        bundle_id: String,
+    },
+    /// Owner-window-only: ends a `Takeover` and tells the session to go on from a fresh look.
+    HandBack {
+        session_id: String,
+        bundle_id: String,
+    },
+    /// Verified-helper-only: the owner pressed Esc while this caller's verb, or its badge, was on the screen.
+    OwnerStop { caller_key: String },
     /// Owner-only: read one validated witness PNG by SHA-256 digest (`image/png` base64).
     WitnessShot { sha: String },
     /// Owner-window-only: trigger streamless `SCContentSharingPicker` for an active Hands lease
@@ -312,6 +328,9 @@ impl HandsReq {
             Self::PaneState => "hands_pane_state",
             Self::KillSwitch { .. } => "hands_kill_switch",
             Self::Resume => "hands_resume",
+            Self::Takeover { .. } => "hands_takeover",
+            Self::HandBack { .. } => "hands_hand_back",
+            Self::OwnerStop { .. } => "hands_owner_stop",
             Self::WitnessShot { .. } => "hands_witness_shot",
             Self::WitnessPick { .. } => "hands_witness_pick",
             Self::LiveStreamStart { .. } => "hands_live_stream_start",
@@ -338,6 +357,7 @@ impl HandsReq {
             Self::HelperNext { .. } => HELPER_POLL,
             Self::HelperDone { .. } | Self::LiveFramePush { .. } => HELPER_DONE,
             Self::KillSwitch { .. } => HANDS_KILL_SWITCH,
+            Self::OwnerStop { .. } => HELPER_DONE,
             Self::CalendarList { .. }
             | Self::CalendarGet { .. }
             | Self::RemindersList { .. }
@@ -355,6 +375,8 @@ impl HandsReq {
             | Self::AppRevoke { .. }
             | Self::LeaseRevoke { .. } => OWNER_OFFLOCK_WRITE,
             Self::Resume
+            | Self::Takeover { .. }
+            | Self::HandBack { .. }
             | Self::WitnessPick { .. }
             | Self::LiveStreamStart { .. }
             | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,

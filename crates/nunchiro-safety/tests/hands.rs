@@ -2265,3 +2265,30 @@ fn spaced_korean_pay_verbs_and_wallets_are_pay_and_absenden_invia_are_outward() 
         );
     }
 }
+
+/// "페이지" is a page. "페이" with a word for a wallet or for paying after it is still the wallet, spaced or not.
+#[test]
+fn a_korean_page_is_no_wallet() {
+    use nunchiro_safety::is_wallet_button_text;
+    for page in [
+        "네이버 페이지",
+        "네이버페이지 열기",
+        "카카오페이지",
+        "카카오 페이지로 이동",
+        "토스 페이지",
+        "삼성 페이지",
+        "애플 페이지",
+    ] {
+        assert!(!is_wallet_button_text(page), "{page}");
+    }
+    for wallet in [
+        "네이버페이",
+        "네이버 페이로 계속",
+        "카카오페이 지갑",
+        "카카오페이 지불",
+        "토스페이 지급",
+        "네이버 페이지에서 네이버페이",
+    ] {
+        assert!(is_wallet_button_text(wallet), "{wallet}");
+    }
+}

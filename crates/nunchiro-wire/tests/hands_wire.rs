@@ -160,6 +160,17 @@ export type HandsReq =
     }}
   | {{ readonly op: 'hands_resume' }}
   | {{
+      readonly op: 'hands_takeover';
+      readonly session_id: string;
+      readonly bundle_id: string;
+    }}
+  | {{
+      readonly op: 'hands_hand_back';
+      readonly session_id: string;
+      readonly bundle_id: string;
+    }}
+  | {{ readonly op: 'hands_owner_stop'; readonly caller_key: string }}
+  | {{
       readonly op: 'hands_witness_shot';
       readonly sha: string;
     }}
@@ -458,6 +469,17 @@ fn hands_req_and_reply_round_trip_every_variant() {
         },
         HandsReq::KillSwitch { reason: None },
         HandsReq::Resume,
+        HandsReq::Takeover {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::HandBack {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::OwnerStop {
+            caller_key: "sess-1".into(),
+        },
         HandsReq::WitnessShot {
             sha: "a".repeat(64),
         },
@@ -1080,6 +1102,26 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
         ("KillSwitch", HandsReq::KillSwitch { reason: None }),
         ("Resume", HandsReq::Resume),
         (
+            "Takeover",
+            HandsReq::Takeover {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            "HandBack",
+            HandsReq::HandBack {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            "OwnerStop",
+            HandsReq::OwnerStop {
+                caller_key: "sess-1".into(),
+            },
+        ),
+        (
             "WitnessShot",
             HandsReq::WitnessShot {
                 sha: "a".repeat(64),
@@ -1139,6 +1181,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             HandsReq::HelperNext { .. }
             | HandsReq::HelperDone { .. }
             | HandsReq::LiveFramePush { .. }
+            | HandsReq::OwnerStop { .. }
             | HandsReq::KillSwitch { .. } => HandsAccess::Allow,
             _ => HandsAccess::Deny,
         };
@@ -1188,6 +1231,17 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         HandsReq::PaneState,
         HandsReq::KillSwitch { reason: None },
         HandsReq::Resume,
+        HandsReq::Takeover {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::HandBack {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::OwnerStop {
+            caller_key: "sess-1".into(),
+        },
         HandsReq::WitnessShot {
             sha: "a".repeat(64),
         },
@@ -1230,6 +1284,14 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         HandsReq::LiveStreamStop { bundle_id: None },
         HandsReq::LiveFrame { bundle_id: None },
         HandsReq::Resume,
+        HandsReq::Takeover {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::HandBack {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
     ] {
         assert_eq!(req.access().owner, OwnerAccess::WindowOnly, "{req:?}");
     }

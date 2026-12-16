@@ -879,6 +879,7 @@ fn stop_prior_seat(sessions: &mut Sessions, old_id: &str, owner: bool) -> Result
         crate::sandbox::daily::remove_daily_profile(&sessions.home, old_id);
         sessions.save()?;
     }
+    super::hands_steer::release(&mut sessions.queue, old_id);
     Ok(())
 }
 

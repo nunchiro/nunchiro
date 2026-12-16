@@ -2,7 +2,9 @@
 //! downgrade-safe outer `snapshot_id` enforcement, and protocol v3 broker routing.
 use nunchiro_core::caps::Reach;
 use nunchiro_core::hands::allowlist::AllowlistStore;
-use nunchiro_core::hands::{self, HandsCaller, OutboxBridge, OutboxStageTx, broker, lease, step};
+use nunchiro_core::hands::{
+    self, HandsCaller, OutboxBridge, OutboxStageTx, broker, lease, steer, step,
+};
 use nunchiro_core::queue::OwnerAsk;
 use nunchiro_safety::{
     AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, ScopeRead,
@@ -58,6 +60,13 @@ impl OutboxBridge for CaptureOutbox {
         Err("not used".into())
     }
 
+    fn ask_hands_step(
+        &self,
+        ask: OwnerAsk,
+        _step: nunchiro_core::hands::step::NewStep,
+    ) -> Result<String, String> {
+        self.ask_hands_card(ask)
+    }
     fn ask_hands_card(&self, ask: OwnerAsk) -> Result<String, String> {
         let mut g = self.cards.lock().unwrap();
         g.push(ask);
@@ -691,6 +700,12 @@ fn fix1_unconditional_min_protocol_3_blocks_v2_helper_on_snapshot_and_precheck()
             nunchiro_core::queue::now_ms(),
         )
         .unwrap();
+    steer::note_snapshot(
+        &home.0,
+        "sess-v3",
+        "snap-1",
+        &steer::stamp(&home.0, "sess-v3"),
+    );
 
     // Attach a v2 helper ONLY; handle_request for Snapshot and Press MUST refuse with UnsupportedOp!
     let b = broker::for_home(&home.0);
@@ -1350,6 +1365,12 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             nunchiro_core::queue::now_ms(),
         )
         .unwrap();
+    steer::note_snapshot(
+        &home.0,
+        "sess-esr",
+        "snap-1",
+        &steer::stamp(&home.0, "sess-esr"),
+    );
 
     let tok = format!("sk-proj-{}", "e5f6".repeat(8));
     let leak_prefix = format!("sk-proj-{}", "e5f6".repeat(4));

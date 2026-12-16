@@ -173,17 +173,18 @@ fn default_button_commit_flags(default_button: &str) -> (bool, bool) {
 }
 
 pub(super) fn control_facts<'a>(
+    kind: HandsVerbKind,
     verb: &'a HandVerb,
     witness: &'a step::LiveElementWitness,
     menu_refs: &'a [&'a str],
 ) -> HandsControlFacts<'a> {
-    let (kind, value_text, option) = match verb {
-        HandVerb::Press { .. } => (HandsVerbKind::Press, None, None),
-        HandVerb::SetValue { text, .. } => (HandsVerbKind::SetValue, Some(text.as_str()), None),
-        HandVerb::Select { option, .. } => (HandsVerbKind::Select, None, Some(option.as_str())),
-        HandVerb::Menu { .. } => (HandsVerbKind::Menu, None, None),
-        HandVerb::Scroll { .. } => (HandsVerbKind::Scroll, None, None),
-        _ => (HandsVerbKind::Press, None, None),
+    let value_text = match verb {
+        HandVerb::SetValue { text, .. } => Some(text.as_str()),
+        _ => None,
+    };
+    let option = match verb {
+        HandVerb::Select { option, .. } => Some(option.as_str()),
+        _ => None,
     };
     let option_attrs = [
         witness.option_title.as_str(),

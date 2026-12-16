@@ -1,0 +1,3 @@
+{
+ "may_have_run: {}. Do not repeat it: look first. If the app still answers, the result comes as a message with the id {}": "agent: only an agent's own Hands verb waits for the helper's answer; a Yes in the window is answered before the action runs"
+}

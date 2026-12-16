@@ -47,6 +47,9 @@ declare module '../index' {
     'step.err.stale': true;
     'step.err.handsAppNotAllowed': true;
     'step.err.handsAppDenied': true;
+    'step.err.handsBusy': true;
+    'step.err.handsSuperseded': true;
+    'step.err.handsNotStarted': true;
   }
 }
 
@@ -96,6 +99,9 @@ export const en = {
   'step.err.stale': 'The page changed after the Yes, so nothing was pressed.',
   'step.err.handsAppNotAllowed': 'This Mac app is no longer allowed in Nunchiro Hands, so nothing was granted.',
   'step.err.handsAppDenied': 'Nunchiro Hands refused this action right now; check that the kill-switch and lease are active.',
+  'step.err.handsBusy': '{chat} is using {app} now. This card stays here. Answer it again when that chat is done.',
+  'step.err.handsSuperseded': 'The agent has moved on since this card was made, so nothing was pressed.',
+  'step.err.handsNotStarted': 'The action could not start, so nothing was pressed. The agent has to ask again.',
 };
 
 export const ko = {

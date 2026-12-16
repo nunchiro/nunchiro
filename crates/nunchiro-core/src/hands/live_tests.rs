@@ -374,6 +374,13 @@ impl crate::hands::OutboxBridge for NoopOutbox {
     fn spend_card(&self, _effect_id: &str, _op: &str, _args_hash: &str) -> Result<String, String> {
         Err("noop".into())
     }
+    fn ask_hands_step(
+        &self,
+        _ask: crate::queue::OwnerAsk,
+        _step: crate::hands::step::NewStep,
+    ) -> Result<String, String> {
+        Err("no steps here".into())
+    }
     fn ask_hands_card(&self, _ask: crate::queue::OwnerAsk) -> Result<String, String> {
         Err("noop".into())
     }

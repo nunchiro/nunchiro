@@ -234,6 +234,34 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
         (HandsReq::PaneState, HandsReqMirror::PaneState),
         (HandsReq::Resume, HandsReqMirror::Resume),
         (
+            HandsReq::Takeover {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+            HandsReqMirror::Takeover {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            HandsReq::HandBack {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+            HandsReqMirror::HandBack {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            HandsReq::OwnerStop {
+                caller_key: "sess-1".into(),
+            },
+            HandsReqMirror::OwnerStop {
+                caller_key: "sess-1".into(),
+            },
+        ),
+        (
             HandsReq::KillSwitch {
                 reason: Some("hotkey".into()),
             },

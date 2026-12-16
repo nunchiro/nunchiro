@@ -1,0 +1,6 @@
+- Hands: Yes on an action card runs the action at once. The agent no longer has to ask for it a second time.
+- Hands: a Mac app belongs to one chat at a time. Another chat is told that the app is in use.
+- Hands: a new message to an agent cancels the action it was waiting to do. Esc in the app that an agent is using stops it until you write to it again.
+- Hands: an agent waits while you use the app yourself, and does nothing while the Mac is locked.
+- Hands: the agent's cursor shows only when it really acts, and only on the Space you are looking at.
+- Hands: a web page title such as "네이버 페이지" is no longer taken for a payment.

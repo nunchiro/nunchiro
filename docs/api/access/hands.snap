@@ -11,6 +11,7 @@ BridgeStage | owner=any agent=allow_check token=never home_lock=allow_check brow
 CalendarGet | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 CalendarList | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Capabilities | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
+HandBack | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 HelperDone | owner=socket_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=allow route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=false
 HelperNext | owner=socket_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=allow route=local_only lock=pre_lock nested=none filter=none idle_read=true holds_active=false
 KillSwitch | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=allow route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=false
@@ -23,6 +24,7 @@ LiveStreamStart | owner=window_only agent=deny token=never home_lock=deny browse
 LiveStreamStop | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 NotesRead | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 NotesSearch | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
+OwnerStop | owner=socket_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=allow route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=false
 PaneState | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Ping | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 RemindersList | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
@@ -32,6 +34,7 @@ ShortcutAllowlist | owner=any agent=deny token=never home_lock=deny browser=deny
 ShortcutList | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 ShortcutRevoke | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Status | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
+Takeover | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 TccCheck | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Verb | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 WitnessPick | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true

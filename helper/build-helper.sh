@@ -62,6 +62,8 @@ swiftc -O \
   "$root/helper/Sources/HandsPolicy.swift" \
   "$root/helper/Sources/KillSwitch.swift" \
   "$root/helper/Sources/StopMarker.swift" \
+  "$root/helper/Sources/ActGate.swift" \
+  "$root/helper/Sources/EscapeWatch.swift" \
   "$root/helper/Sources/BotCursorOverlay.swift" \
   "$root/helper/Sources/LiveStream.swift" \
   "$root/helper/Sources/WitnessCapture.swift" \

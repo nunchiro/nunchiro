@@ -1,0 +1,219 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+/// The last word before a job writes into an app: was it stopped, did its session move on, is the screen locked, does
+/// the owner use the app. Every AX write of a verb goes through `writeOnce`.
+final class ActGate: @unchecked Sendable {
+    static let shared = ActGate()
+
+    struct Job {
+        let callerKey: String
+        /// The steering epoch the core asked this job in. 0 from a core that names none.
+        let epoch: UInt64
+        /// The owner said Yes to exactly this, so their own click is no reason to wait for them.
+        let approved: Bool
+        /// Set on the one job that acts, never on a check: only this one shows the cursor.
+        let badge: Bool
+        let verb: String
+        let serial: UInt64
+    }
+
+    /// How long the owner must leave an app alone before a job acts in it.
+    static let quietSeconds = 15.0
+
+    private let lock = NSLock()
+    private var nextSerial: UInt64 = 0
+    private var stoppedThrough: UInt64 = 0
+    /// Jobs of a caller asked in an epoch below this do not write.
+    private var floors: [String: UInt64] = [:]
+    /// When the owner left an app they had just used, by pid, in system uptime.
+    private var leftAt: [pid_t: TimeInterval] = [:]
+
+    func open(verb: String, args: [String: Any]) -> Job {
+        lock.withLock {
+            nextSerial += 1
+            return Job(
+                callerKey: args["caller_key"] as? String ?? "",
+                epoch: (args["steering_epoch"] as? NSNumber)?.uint64Value ?? 0,
+                approved: args["approved"] as? Bool ?? false,
+                badge: args["badge"] as? String == "run" && args["precheck"] as? Bool != true,
+                verb: verb,
+                serial: nextSerial
+            )
+        }
+    }
+
+    /// The core steered the caller on: what it asked before `epoch` does not write any more.
+    func cancel(callerKey: String, below epoch: UInt64) {
+        lock.withLock { floors[callerKey] = max(floors[callerKey] ?? 0, epoch) }
+    }
+
+    /// Esc: the job that runs now does not write, and nothing the caller asks in the same epoch does either.
+    func stop(_ job: Job) {
+        lock.withLock {
+            stoppedThrough = max(stoppedThrough, job.serial)
+            if job.epoch > 0 {
+                floors[job.callerKey] = max(floors[job.callerKey] ?? 0, job.epoch + 1)
+            }
+        }
+    }
+
+    func isStopped(_ job: Job) -> Bool {
+        lock.withLock {
+            job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
+        }
+    }
+
+    /// Runs `write` only when nothing speaks against it at this moment. `screen` is read here and not earlier: the
+    /// screen can lock between a check and its write.
+    func writeOnce(
+        _ job: Job?,
+        screen: () -> (onConsole: Bool, screenLocked: Bool) = AXEngine.currentScreenState,
+        write: () -> AXError
+    ) -> WriteResult {
+        guard let job else {
+            return .refused(["handoff": true, "reason": "no_job"])
+        }
+        if isStopped(job) {
+            return .refused([
+                "handoff": true,
+                "reason": "step_superseded",
+                "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
+            ])
+        }
+        if let locked = Self.lockRefusal(screen()) {
+            return .refused(locked)
+        }
+        return .wrote(write())
+    }
+
+    enum WriteResult {
+        case refused([String: Any])
+        case wrote(AXError)
+    }
+
+    static func lockRefusal(_ screen: (onConsole: Bool, screenLocked: Bool)) -> [String: Any]? {
+        if screen.onConsole && !screen.screenLocked { return nil }
+        return [
+            "handoff": true,
+            "reason": "screen_locked",
+            "detail": "The Mac is locked or another user is on the screen; nothing ran. Try again after the owner unlocks it.",
+        ]
+    }
+
+    // MARK: - The owner in the app
+
+    /// How long to leave the app to the owner, in ms. `sinceLeft`: how long ago they left it while they were still at
+    /// work in it, so a quick switch to another app does not end the quiet time.
+    static func retryAfterMs(appIsFront: Bool, idle: Double, sinceLeft: Double?) -> Int? {
+        guard let since = appIsFront ? idle : sinceLeft else { return nil }
+        guard since < quietSeconds else { return nil }
+        return Int(((quietSeconds - max(since, 0)) * 1000).rounded(.up))
+    }
+
+    private static func idleSeconds() -> Double {
+        // The combined clock also counts Screen Sharing input. Our own AX writes do not move it.
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
+    }
+
+    /// Answers at once and never waits: the caller decides when to come back.
+    func ownerActive(in pid: pid_t) -> [String: Any]? {
+        let left = lock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        guard let ms = Self.retryAfterMs(appIsFront: front, idle: Self.idleSeconds(), sinceLeft: left) else {
+            return nil
+        }
+        return [
+            "handoff": true,
+            "reason": "owner_active",
+            "retry_after_ms": ms,
+            "detail": "The owner uses this app now; nothing ran. Try again after retry_after_ms.",
+        ]
+    }
+
+    @MainActor
+    func watchOwnerLeavingApps() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self.ownerLeft(app.processIdentifier, idle: Self.idleSeconds())
+        }
+    }
+
+    private func ownerLeft(_ pid: pid_t, idle: Double) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.withLock {
+            leftAt = leftAt.filter { now - $0.value < Self.quietSeconds }
+            if idle < Self.quietSeconds { leftAt[pid] = now }
+        }
+    }
+
+    // MARK: - Self-test
+
+    static func runSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("ActGate self-test failed: \(what)") }
+        }
+        let gate = ActGate()
+        var writes = 0
+        let free = { (onConsole: true, screenLocked: false) }
+        func wrote(_ job: Job, _ screen: () -> (onConsole: Bool, screenLocked: Bool)) -> String {
+            switch gate.writeOnce(job, screen: screen, write: { writes += 1; return .success }) {
+            case .wrote: return "wrote"
+            case .refused(let why): return why["reason"] as? String ?? ""
+            }
+        }
+        func job(_ caller: String, _ epoch: UInt64) -> Job {
+            gate.open(verb: "press", args: ["caller_key": caller, "steering_epoch": NSNumber(value: epoch), "badge": "run"])
+        }
+
+        // locked_between_precheck_and_write_does_not_write
+        let held = job("a", 5)
+        try check(lockRefusal(free()) == nil, "an unlocked screen must pass the check")
+        try check(wrote(held, { (onConsole: true, screenLocked: true) }) == "screen_locked", "a lock after the check must stop the write")
+        try check(wrote(held, { (onConsole: false, screenLocked: true) }) == "screen_locked", "another user on the console must stop the write")
+        try check(wrote(held, { AXEngine.parseScreenState(from: nil) }) == "screen_locked", "an unreadable screen state must stop the write")
+        try check(writes == 0, "a refused write must not run")
+        try check(wrote(held, free) == "wrote" && writes == 1, "an unlocked write must run")
+
+        // A message or an Esc between the check and the write.
+        gate.cancel(callerKey: "a", below: 6)
+        try check(wrote(held, free) == "step_superseded", "a job from before the message must not write")
+        try check(wrote(job("b", 5), free) == "wrote", "another caller is not stopped")
+        try check(wrote(job("a", 6), free) == "wrote", "the new epoch writes")
+        gate.cancel(callerKey: "a", below: 3)
+        try check(wrote(job("a", 5), free) == "step_superseded", "an old cancel must not lower the floor")
+        let running = job("a", 6)
+        gate.stop(running)
+        try check(wrote(running, free) == "step_superseded", "Esc stops the running job")
+        try check(wrote(job("a", 6), free) == "step_superseded", "and the next one of the same epoch")
+        try check(wrote(job("a", 7), free) == "wrote", "until the owner speaks")
+        let old = job("c", 0)
+        gate.stop(old)
+        try check(wrote(old, free) == "step_superseded" && wrote(job("c", 0), free) == "wrote", "a core without epochs: Esc stops that one job")
+
+        // badge: "run" only on the job that acts
+        try check(held.badge, "the acting job shows the cursor")
+        let check1 = gate.open(verb: "press", args: ["precheck": true])
+        let check2 = gate.open(verb: "press", args: ["precheck": true, "badge": "run"])
+        try check(!check1.badge && !check2.badge && !gate.open(verb: "scroll", args: [:]).badge, "a check never shows the cursor")
+
+        // owner_active_returns_without_sleep
+        try check(retryAfterMs(appIsFront: true, idle: 0, sinceLeft: nil) == 15_000, "the owner types now")
+        try check(retryAfterMs(appIsFront: true, idle: 14.5, sinceLeft: nil) == 500, "half a second is left")
+        try check(retryAfterMs(appIsFront: true, idle: 15, sinceLeft: nil) == nil, "a quiet app is free")
+        try check(retryAfterMs(appIsFront: false, idle: 0, sinceLeft: nil) == nil, "the owner works elsewhere")
+        try check(retryAfterMs(appIsFront: false, idle: 0, sinceLeft: 5) == 10_000, "a quick switch does not free the app")
+        gate.ownerLeft(77, idle: 1)
+        gate.ownerLeft(78, idle: 60)
+        let began = ProcessInfo.processInfo.systemUptime
+        let told = gate.ownerActive(in: 77)
+        try check(ProcessInfo.processInfo.systemUptime - began < 0.5, "the answer must come at once")
+        try check(told?["reason"] as? String == "owner_active" && (told?["retry_after_ms"] as? Int ?? 0) > 13_000, "it names the time to come back")
+        try check(gate.ownerActive(in: 78) == nil, "an app left long after the last input is free")
+    }
+}

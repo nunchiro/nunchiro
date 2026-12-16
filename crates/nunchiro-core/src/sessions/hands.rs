@@ -24,6 +24,7 @@ pub(crate) enum AnswerOrigin {
 pub(crate) struct PendingYes {
     pub(crate) item: String,
     pub(crate) home: PathBuf,
+    pub(crate) session_id: String,
     pub(crate) bundle_id: String,
     pub(crate) team_id: String,
 }
@@ -47,6 +48,7 @@ pub(crate) fn pending_hands_approval_for_request(
     let yes = |bundle_id: &str, team_id: &str| PendingYes {
         item: item.clone(),
         home: sessions.home().to_path_buf(),
+        session_id: decision.session_id.clone(),
         bundle_id: bundle_id.into(),
         team_id: team_id.into(),
     };
@@ -84,12 +86,26 @@ pub(crate) fn arm_hands_approval_off_lock(
     crate::hands::lease::ensure_kill_switch_armed(home)
 }
 
+/// The refusal the owner reads when another chat has the app. The card stays, so the owner can answer it again.
+fn busy_for_owner(sessions: &Sessions, app: &str, other: &str) -> String {
+    let chat = sessions
+        .session_meta(other)
+        .ok()
+        .map(|m| m.label)
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| "another chat".into());
+    format!(
+        "app_busy_by_other_chat: {chat} uses {app} now. This card stays: end that chat's lease or wait for it, then answer again."
+    )
+}
+
 fn approve_hands_lease(
-    home: &Path,
+    sessions: &Sessions,
     space: &str,
     target: &crate::hands::step::HandsLeaseTarget,
     now: u64,
 ) -> Result<(String, String), String> {
+    let home = sessions.home();
     let (permit, _) = crate::hands::verbs::mint_target_permit(home, &target.bundle_id)?;
     if permit.team_id() != target.team_id {
         return Err(nunchiro_wire::HandsRefusalCode::AppNotAllowed
@@ -98,13 +114,13 @@ fn approve_hands_lease(
     drop(permit);
     // Instant in-memory check only under `Mutex<Sessions>` (off-lock arming runs before lock).
     crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
-    crate::hands::lease::for_home(home).check_kill_switch_ready()?;
-    let lease = crate::hands::lease::for_home(home).grant(
-        space,
-        &target.bundle_id,
-        &target.team_id,
-        now,
-    )?;
+    let leases = crate::hands::lease::for_home(home);
+    leases.check_kill_switch_ready()?;
+    if let Some(other) = leases.held_by_other(space, &target.bundle_id, now) {
+        return Err(busy_for_owner(sessions, &target.display_name(), &other));
+    }
+    let lease = leases.grant(space, &target.bundle_id, &target.team_id, now)?;
+    crate::hands::steer::lift_fence(home, space);
     let sentence = crate::hands::lease::lease_sentence(target);
     Ok((
         space.to_string(),
@@ -116,44 +132,8 @@ fn approve_hands_lease(
     ))
 }
 
-fn approve_hands_step(
-    home: &Path,
-    space: &str,
-    state: &str,
-    witness: &crate::hands::step::HandsStepWitness,
-    now: u64,
-) -> Result<(String, String), String> {
-    let (permit, _) = crate::hands::verbs::mint_target_permit(home, &witness.bundle_id)?;
-    if permit.team_id() != witness.team_id {
-        return Err(nunchiro_wire::HandsRefusalCode::AppNotAllowed.format(
-            "app team_id changed while Step card was open; step approval refused fail-closed",
-        ));
-    }
-    drop(permit);
-    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
-    crate::hands::lease::for_home(home).check_kill_switch_ready()?;
-    crate::hands::step::approve_step(
-        home,
-        space,
-        &witness.bundle_id,
-        &witness.team_id,
-        witness.snapshot_id.as_deref(),
-        &witness.verb,
-        state,
-        now,
-    );
-    Ok((
-        space.to_string(),
-        format!(
-            "The owner said yes to your Hands Step ({}) in {}. Run that same verb again once now while the UI is unchanged (else ref_stale; take a fresh snapshot and ask again).",
-            witness.verb_summary,
-            witness.display_app()
-        ),
-    ))
-}
-
 fn apply_hands_answer(
-    home: &Path,
+    sessions: &Sessions,
     ask: &OwnerAsk,
     yes: bool,
     now: u64,
@@ -166,7 +146,7 @@ fn apply_hands_answer(
                 ..
             },
             true,
-        ) => approve_hands_lease(home, space, target, now).map(Some),
+        ) => approve_hands_lease(sessions, space, target, now).map(Some),
         (
             OwnerAsk::Lease {
                 space,
@@ -175,7 +155,7 @@ fn apply_hands_answer(
             },
             false,
         ) => {
-            crate::hands::lease::disarm_if_idle(home);
+            crate::hands::lease::disarm_if_idle(sessions.home());
             Ok(Some((
                 space.clone(),
                 format!(
@@ -184,15 +164,6 @@ fn apply_hands_answer(
                 ),
             )))
         }
-        (
-            OwnerAsk::Step {
-                space,
-                state,
-                hands: Some(witness),
-                ..
-            },
-            true,
-        ) => approve_hands_step(home, space, state, witness, now).map(Some),
         (
             OwnerAsk::Step {
                 space,
@@ -247,6 +218,15 @@ fn hands_card_target(ask: &OwnerAsk) -> Option<(&str, &str, String)> {
     }
 }
 
+/// Takes a Hands card away without a run: the op its Step holds goes back.
+fn close_card(sessions: &mut Sessions, card_id: &str) -> bool {
+    let closed = sessions.queue.answer_owner(|i| i.id == card_id).is_ok();
+    if closed {
+        crate::hands::step::close(sessions.home(), card_id);
+    }
+    closed
+}
+
 /// Immediately retires all pending Hands cards targeting `bundle_id` (e.g., on `AppRevoke`)
 /// and wakes each waiting seat so revoked cards never stay stuck in `Needs you`.
 pub(crate) fn retire_bundle_cards(sessions: &mut Sessions, bundle_id: &str) {
@@ -266,7 +246,7 @@ pub(crate) fn retire_bundle_cards(sessions: &mut Sessions, bundle_id: &str) {
         })
         .collect();
     for (card_id, space, app) in matching {
-        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+        if close_card(sessions, &card_id) {
             let _ = sessions.memory_line(
                 &space,
                 format!("Access to {app} was revoked, so your pending Hands request was closed."),
@@ -299,7 +279,7 @@ pub(crate) fn retire_session_bundle_cards(
         .collect();
     let mut retired = 0u32;
     for (card_id, space, app) in matching {
-        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+        if close_card(sessions, &card_id) {
             retired = retired.saturating_add(1);
             let _ = sessions.memory_line(
                 &space,
@@ -330,7 +310,7 @@ pub(crate) fn retire_all_hands_cards(sessions: &mut Sessions, reason: &str) -> u
         "All Hands leases were revoked, so your pending Hands request was closed."
     };
     for (card_id, space, app) in matching {
-        if sessions.queue.answer_owner(|i| i.id == card_id).is_ok() {
+        if close_card(sessions, &card_id) {
             retired = retired.saturating_add(1);
             let _ = sessions.memory_line(&space, format!("{msg} ({app})"));
         }
@@ -365,19 +345,44 @@ pub(crate) fn refuse_yes_off_window(
     Ok(())
 }
 
+/// A Step the owner said Yes to, taken from its card: it runs once, off the registry lock (`hands::verbs::run_approved`).
+#[derive(Debug)]
+pub(crate) struct ApprovedRun {
+    pub(crate) home: PathBuf,
+    pub(crate) card_id: String,
+    pub(crate) open: crate::hands::step::OpenStep,
+    pub(crate) summary: String,
+    pub(crate) app: String,
+}
+
+/// What a Yes did: a lease is granted at once, a Step is handed over to run.
+#[derive(Debug)]
+pub(crate) enum Claimed {
+    Done(Box<Reply>),
+    Run(Box<ApprovedRun>),
+}
+
 /// The owner's Yes on a Hands card. The origin is checked again here, under the lock that spends the card.
 pub(crate) fn claim_hands_yes(
     sessions: &mut Sessions,
     id: &str,
     origin: AnswerOrigin,
     now: u64,
-) -> Result<Reply, String> {
+) -> Result<Claimed, String> {
     if origin != AnswerOrigin::LocalWindow {
         return Err(WINDOW_ONLY.into());
     }
     sessions.changed();
+    let step = sessions
+        .queue
+        .owner_decision(id)
+        .and_then(|i| i.owner)
+        .filter(|ask| matches!(ask, OwnerAsk::Step { hands: Some(_), .. }));
+    if let Some(ask) = step {
+        return claim_step(sessions, id, &ask, now).map(|run| Claimed::Run(Box::new(run)));
+    }
     match settle_hands_card(sessions, id, &Answer::AllowOnce, now)? {
-        Some(reply) => Ok(reply),
+        Some(reply) => Ok(Claimed::Done(Box::new(reply))),
         // Closed or answered since the request was read: the queue says so in its own words.
         None => Err(sessions
             .queue
@@ -385,6 +390,63 @@ pub(crate) fn claim_hands_yes(
             .err()
             .unwrap_or_else(|| WINDOW_ONLY.into())),
     }
+}
+
+/// Takes a Step from its card for its one run, with everything checked again that can have changed while the card
+/// waited: the app's permission, the session's process and steering epoch, the lease behind it, and who has the app.
+fn claim_step(
+    sessions: &mut Sessions,
+    id: &str,
+    ask: &OwnerAsk,
+    now: u64,
+) -> Result<ApprovedRun, String> {
+    use crate::hands::{lease, step};
+    let OwnerAsk::Step {
+        space,
+        hands: Some(witness),
+        ..
+    } = ask
+    else {
+        return Err(step::superseded());
+    };
+    let home = sessions.home().to_path_buf();
+    let allowed = crate::hands::verbs::mint_target_permit(&home, &witness.bundle_id)
+        .and_then(|(permit, _)| {
+            (permit.team_id() == witness.team_id).then_some(()).ok_or_else(|| {
+                nunchiro_wire::HandsRefusalCode::AppNotAllowed.format(
+                    "app team_id changed while Step card was open; step approval refused fail-closed",
+                )
+            })
+        });
+    if let Err(err) = allowed {
+        retire_if_not_allowed(sessions, id, ask, &err);
+        return Err(err);
+    }
+    lease::refresh_kill_switch_from_broker_at(&home, now);
+    super::hands_steer::seen(sessions, space);
+    let open = match step::claim(&home, id, now) {
+        Ok(open) => open,
+        Err(step::NotNow::Busy(other)) => {
+            return Err(busy_for_owner(sessions, &witness.display_app(), &other));
+        }
+        Err(step::NotNow::NotReady) => return Err(lease::StartRefused::NotReady.told()),
+        Err(step::NotNow::Superseded) => {
+            super::hands_steer::close_cards(sessions, &[id.to_string()], true);
+            step::close(&home, id);
+            return Err(step::superseded());
+        }
+    };
+    if let Err(e) = sessions.queue.answer_owner(|i| i.id == id) {
+        step::give_back(&home, id, open);
+        return Err(e);
+    }
+    Ok(ApprovedRun {
+        home,
+        card_id: id.to_string(),
+        open,
+        summary: witness.verb_summary.clone(),
+        app: witness.display_app(),
+    })
 }
 
 /// An answer that reached the registry without an origin: a Hands card takes a No this way, never a Yes
@@ -437,38 +499,40 @@ fn settle_hands_card(
         return Err(PAY_NO_YES.into());
     }
     let home = sessions.home().to_path_buf();
-    let outcome = match apply_hands_answer(&home, ask, yes, now) {
+    let outcome = match apply_hands_answer(sessions, ask, yes, now) {
         Ok(Some(v)) => v,
         Ok(None) => return Ok(None),
         Err(err) => {
-            // If the app was revoked or its team_id changed while the card was open, retire the
-            // card immediately so it never stays stuck in Needs you.
-            if nunchiro_wire::HandsRefusalCode::parse(&err)
-                == Some(nunchiro_wire::HandsRefusalCode::AppNotAllowed)
-                && let Some((space, _, app)) = hands_card_target(ask)
-            {
-                let space = space.to_string();
-                let is_lease = matches!(ask, OwnerAsk::Lease { hands: Some(_), .. });
-                let _ = sessions.queue.answer_owner(|i| i.id == id);
-                let _ = sessions.memory_line(
-                    &space,
-                    format!(
-                        "Access to {app} is no longer allowed, so your pending Hands request was closed."
-                    ),
-                );
-                if is_lease {
-                    crate::hands::lease::disarm_if_idle(&home);
-                }
-            }
+            retire_if_not_allowed(sessions, id, ask, &err);
             return Err(err);
         }
     };
     let (space, said) = outcome;
     sessions.queue.answer_owner(|i| i.id == id)?;
+    crate::hands::step::close(&home, id);
     if let Err(e) = sessions.memory_line(&space, said) {
         eprintln!("hands step: the seat did not hear the answer: {e}");
     }
     Ok(Some(Reply::Ack))
+}
+
+/// If the app was revoked or its team_id changed while the card was open, retires the card immediately so it never
+/// stays stuck in Needs you.
+fn retire_if_not_allowed(sessions: &mut Sessions, id: &str, ask: &OwnerAsk, err: &str) {
+    if nunchiro_wire::HandsRefusalCode::parse(err)
+        != Some(nunchiro_wire::HandsRefusalCode::AppNotAllowed)
+    {
+        return;
+    }
+    let Some((space, _, app)) = hands_card_target(ask) else {
+        return;
+    };
+    close_card(sessions, id);
+    let _ = sessions.memory_line(
+        space,
+        format!("Access to {app} is no longer allowed, so your pending Hands request was closed."),
+    );
+    crate::hands::lease::disarm_if_idle(sessions.home());
 }
 
 /// Runs all periodic owner-card expiry sweeps (skills, browser Steps/Leases, and Hands cards).
@@ -476,6 +540,8 @@ pub(super) fn expire_cards(sessions: &mut Sessions, now: u64) {
     crate::team::skills::expire_cards(sessions, now);
     crate::browser::step::expire_cards(sessions, now);
     expire_hands_cards(sessions, now);
+    super::hands_steer::expire_takeovers(sessions, now);
+    crate::hands::step::sweep(&sessions.queue);
 }
 
 /// Hands `Lease`, `Step`, and `Pay` `Handoff` cards unanswered for `STEP_EXPIRE_MS` (30 min)
@@ -491,6 +557,7 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
     };
     let mut expired_lease = false;
     for item in gone {
+        crate::hands::step::close(sessions.home(), &item.id);
         let Some(ask) = item.owner.as_ref() else {
             continue;
         };
@@ -521,6 +588,17 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
                     ),
                 )
             }
+            OwnerAsk::Handoff {
+                space,
+                hands: Some(target),
+                ..
+            } => (
+                space.as_str(),
+                format!(
+                    "The payment hand-off card for {} closed after 30 minutes without an answer. Do not pay another way; ask the user how to go on.",
+                    target.display_name()
+                ),
+            ),
             _ => continue,
         };
         let _ = sessions.memory_line(space, said);
@@ -532,4 +610,4 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
 
 #[cfg(test)]
 #[path = "hands_tests.rs"]
-mod tests;
+pub(super) mod tests;

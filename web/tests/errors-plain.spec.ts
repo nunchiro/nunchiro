@@ -266,6 +266,17 @@ test('errors_plain_step_cards: the Step, Lease and pay card refusals are plain l
   }
 });
 
+test('errors_plain_hands_yes: a Yes that could not run its action says what to do next', async () => {
+  const { explainError } = await import('../src/errors');
+  const { CoreRefusal } = await import('../src/api');
+  const t = words('en') as Parameters<typeof explainError>[0];
+  const busy = "app_busy_by_other_chat: Mail triage uses Notes now. This card stays: end that chat's lease or wait for it, then answer again.";
+  const superseded = 'hands_handoff: step_superseded: the owner or a new message moved this session on, so nothing ran; take a fresh snapshot and decide again';
+  expect(explainError(t, new CoreRefusal(busy))).toMatchObject({ what: t('step.err.handsBusy', { chat: 'Mail triage', app: 'Notes' }), known: true });
+  expect(explainError(t, new CoreRefusal(superseded))).toMatchObject({ what: t('step.err.handsSuperseded'), known: true });
+  expect(explainError(t, new CoreRefusal('the approved action did not start, so nothing ran: out of threads'))).toMatchObject({ what: t('step.err.handsNotStarted'), known: true });
+});
+
 // Ticket 480: the places 476 did not reach. A diff list (Diff and the Artifacts widget) and a refused board or file read
 // say the plain line; the raw words never lead.
 test('errors_plain_rest_lines: the diff list, the patch and the layout lines lead with plain words in each language', async () => {

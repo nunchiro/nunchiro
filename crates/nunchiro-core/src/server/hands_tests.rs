@@ -726,23 +726,37 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             label: "Send".into(),
             ..Default::default()
         };
+        let verb = nunchiro_wire::HandVerb::Press { index: 1 };
         let card = crate::hands::step::build_step_card(
             "sess-unarmed-rearm",
             "com.apple.TextEdit",
             "APPLE",
             Some("snap-1".into()),
-            &nunchiro_wire::HandVerb::Press { index: 1 },
+            &verb,
             &witness,
             "a".repeat(64),
             None,
         );
-        reg.queue.ask_owner("sess-unarmed-rearm", card).unwrap()
+        let step = crate::hands::step::NewStep {
+            session_id: "sess-unarmed-rearm".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            snapshot_id: "snap-1".into(),
+            verb,
+            state_hash: "a".repeat(64),
+            stamp: crate::hands::steer::stamp(&home, "sess-unarmed-rearm"),
+        };
+        let now = crate::queue::now_ms();
+        crate::hands::step::raise(&mut reg.queue, "sess-unarmed-rearm", card, step, now).unwrap()
     };
 
     // Expire the active lease naturally and trigger disarm_if_idle.
-    let future_ms = crate::queue::now_ms() + crate::hands::lease::LEASE_MS + 5_000;
-    let _ = crate::hands::lease::for_home(&home).list_at(None, Instant::now(), future_ms);
-    crate::hands::lease::refresh_kill_switch_from_broker_at(&home, future_ms);
+    let now_ms = crate::queue::now_ms();
+    let after_lease = Instant::now()
+        .checked_add(Duration::from_millis(crate::hands::lease::LEASE_MS))
+        .unwrap();
+    let _ = crate::hands::lease::for_home(&home).list_at(None, after_lease, now_ms);
+    crate::hands::lease::refresh_kill_switch_from_broker_at(&home, now_ms);
     assert!(!crate::hands::lease::for_home(&home).is_kill_switch_ready());
 
     // Fake helper receives kill_switch_disarm (while still reporting armed=true), disarms itself,
@@ -776,6 +790,8 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             }
             other => panic!("expected kill_switch_disarm, got {other:?}"),
         }
+        let pin = b_h2.next_with_options(None, vec![], Some(2), true, Duration::from_millis(50));
+        assert_eq!(pin.unwrap().op, "snapshot_pin");
         disarmed_tx.send(()).unwrap();
         // Helper obeys disarm and now polls with kill_switch_ready=Some(false)!
         let arm_reply = crate::hands::handle_request(
@@ -1360,7 +1376,8 @@ fn kill_switch_then_bot_command_does_not_rearm() {
             },
             &outbox,
         );
-        assert!(reply.is_err(), "{reply:?}");
+        let held = matches!(&reply, Ok(HandsReply::VerbResult { data, .. }) if data["reason"] == json!("owner_stopped"));
+        assert!(held || reply.is_err(), "{reply:?}");
     };
     let stays_cold = |why: &str| {
         attach();

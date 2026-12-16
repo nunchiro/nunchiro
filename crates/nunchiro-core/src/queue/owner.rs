@@ -327,6 +327,20 @@ pub enum OwnerAsk {
     #[cfg_attr(test, schemars(skip))]
     Unknown,
 }
+/// What `Queue::ask_owner_as` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) id: String,
+    pub(crate) how: AskedHow,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AskedHow {
+    Created,
+    /// The same card already waits.
+    Reused,
+    /// The new card took the place of these.
+    Replaced(Vec<String>),
+}
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
     /// line is all the user saw. Every kind not named here, and a kind added later, takes its yes only with
@@ -797,6 +811,11 @@ impl Queue {
         i
     }
     pub fn ask_owner(&mut self, session: &str, ask: OwnerAsk) -> Result<String, String> {
+        Ok(self.ask_owner_as(session, ask)?.id)
+    }
+    /// `ask_owner`, and what it did with the cards that were there: a card that holds something for its asker (a
+    /// Hands Step holds one op) is paid for once and paid back once.
+    pub(crate) fn ask_owner_as(&mut self, session: &str, ask: OwnerAsk) -> Result<Asked, String> {
         let same = |i: &Decision| same_owner_ask(i, &ask, session);
         if let Some(i) = self
             .disk
@@ -808,8 +827,18 @@ impl Queue {
                     && (i.owner.as_ref() == Some(&ask) || matches!(ask, OwnerAsk::Outward { .. }))
             })
         {
-            return Ok(i.id.clone());
+            return Ok(Asked {
+                id: i.id.clone(),
+                how: AskedHow::Reused,
+            });
         }
+        let old: Vec<String> = self
+            .disk
+            .owner
+            .iter()
+            .filter(|i| same(i))
+            .map(|i| i.id.clone())
+            .collect();
         let text = owner_text(&ask);
         let item = Decision {
             id: store::new_id()?,
@@ -843,7 +872,12 @@ impl Queue {
             q.disk.owner.push(item);
             Ok(())
         })?;
-        Ok(id)
+        let how = if old.is_empty() {
+            AskedHow::Created
+        } else {
+            AskedHow::Replaced(old)
+        };
+        Ok(Asked { id, how })
     }
     /// Ticket 1002 lane 2: drops the owner items `is` matches that were asked more than `max_age` ms before `now`, and
     /// returns them; a card with a yes waiting out its undo stays. Nothing is written when none is that old (the

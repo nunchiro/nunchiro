@@ -22,6 +22,8 @@ const QUEUE_MAX: usize = 8;
 const EVICT_QUEUE_MAX: usize = 32;
 const DONE_TTL: Duration = Duration::from_secs(30);
 const TAKEN_DEFAULT_TTL: Duration = Duration::from_secs(65);
+/// How long a late reply to a job whose caller gave up is still passed on to its session.
+const LATE_TTL: Duration = Duration::from_secs(120);
 
 pub const NOT_STARTED: &str = "Nunchiro Hands did not pick up this job in time; nothing ran";
 pub const MAY_HAVE_RUN: &str =
@@ -79,17 +81,84 @@ pub fn process_start_stamp(pid: i32) -> Option<(u64, u64)> {
     }
 }
 
-fn is_mutating_queued_job(job: &HandsJob) -> bool {
-    if job.op != "hands_verb" {
-        return false;
+/// The reply to an acting job whose caller had stopped waiting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LateReply {
+    pub caller_key: String,
+    pub result_id: String,
+    pub result: Result<Value, String>,
+}
+
+impl LateReply {
+    /// The line its session hears.
+    pub(super) fn line(&self) -> String {
+        let id = &self.result_id;
+        let off = |data: &Value| data.get("handoff").and_then(Value::as_bool) == Some(true);
+        match &self.result {
+            Ok(data) if off(data) => format!(
+                "The late answer to your Hands action {id} is here: it did not run ({}). Take a fresh snapshot before you go on.",
+                data.get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("handed off")
+            ),
+            Ok(_) => format!(
+                "The late answer to your Hands action {id} is here: it ran once. Do not repeat it. Take a fresh snapshot to see the result."
+            ),
+            Err(e) => format!(
+                "The late answer to your Hands action {id} is here: it failed ({e}). Take a fresh snapshot and look before you go on."
+            ),
+        }
     }
-    matches!(
-        job.args
+}
+
+/// Whether a helper job acts in an app. It asks `verbs::verb_act`, the same match that decides how a verb is
+/// dispatched, so a verb can never run as acting and be cancelled as a read. A verb this build cannot read acts.
+fn acts(op: &str, args: &Value) -> bool {
+    op == "hands_verb"
+        && args
             .get("verb")
-            .and_then(|v| v.get("verb"))
-            .and_then(Value::as_str),
-        Some("press" | "set_value" | "select" | "menu" | "scroll")
-    )
+            .and_then(|v| nunchiro_wire::HandVerb::deserialize(v).ok())
+            .is_none_or(|verb| super::verbs::verb_act(&verb).is_some())
+}
+
+/// The session an acting job runs for and the steering epoch it was asked under.
+fn steered_by(op: &str, args: &Value) -> Option<(String, u64)> {
+    let caller = args.get("caller_key").and_then(Value::as_str)?;
+    let epoch = args
+        .get("steering_epoch")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    acts(op, args).then(|| (caller.to_string(), epoch))
+}
+
+/// Upper bits of every job id, new for each core start: the reply to a job of an earlier core never matches a job of
+/// this one.
+fn boot_nonce() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static NONCE: OnceLock<u64> = OnceLock::new();
+    *NONCE.get_or_init(|| {
+        let random = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        ((random >> 33) | 1) << 32
+    })
+}
+
+struct Done {
+    at: Instant,
+    /// `false`: the job ended in the queue, and the helper never saw it.
+    started: bool,
+    result: Result<Value, String>,
+}
+
+impl Done {
+    fn new(started: bool, result: Result<Value, String>) -> Self {
+        Self {
+            at: Instant::now(),
+            started,
+            result,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -98,7 +167,7 @@ struct State {
     queue: VecDeque<QueuedJob>,
     taken: HashMap<u64, Instant>,
     waiting: HashSet<u64>,
-    done: HashMap<u64, (Instant, Result<Value, String>)>,
+    done: HashMap<u64, Done>,
     polled: Option<Instant>,
     saw_helper: bool,
     kill_switch_exit_pending: Option<Instant>,
@@ -106,6 +175,12 @@ struct State {
     kill_switch_disarm_pending: bool,
     witness_evict_bundles: VecDeque<String>,
     live_stream_stop_bundles: VecDeque<String>,
+    /// `hands_cancel`, `snapshot_pin` and `snapshot_unpin`, in the order they were asked.
+    control: VecDeque<(&'static str, Value)>,
+    /// Per session: acting jobs asked under an older steering epoch than this never start.
+    steer_floor: HashMap<String, u64>,
+    /// Acting jobs the helper took and whose caller gave up, with their session.
+    late: HashMap<u64, (Instant, String)>,
     helper_proc: Option<HelperProcIdentity>,
     helper_version: Option<String>,
     helper_protocol_version: u32,
@@ -132,8 +207,10 @@ pub fn for_home(home: &Path) -> Arc<Broker> {
 
 fn reap_stale(s: &mut State, now: Instant) {
     s.taken.retain(|_, expires_at| *expires_at > now);
-    s.done.retain(|id, (at, _)| {
-        s.waiting.contains(id) && now.saturating_duration_since(*at) < DONE_TTL
+    s.late
+        .retain(|_, (at, _)| now.saturating_duration_since(*at) < LATE_TTL);
+    s.done.retain(|id, done| {
+        s.waiting.contains(id) && now.saturating_duration_since(done.at) < DONE_TTL
     });
     if let Some(at) = s.kill_switch_exit_pending
         && now.saturating_duration_since(at) >= KILL_SWITCH_EXIT_TTL
@@ -141,6 +218,24 @@ fn reap_stale(s: &mut State, now: Instant) {
         s.kill_switch_exit_pending = None;
         s.kill_switch_exit_target = None;
     }
+}
+
+fn result_id(job: u64) -> String {
+    format!("hr-{job:x}")
+}
+
+/// Ends every queued job `hit` picks with the refusal `why`, as a job that never started.
+fn end_queued(s: &mut State, why: &str, hit: impl Fn(&HandsJob) -> bool) -> u32 {
+    let (gone, kept): (VecDeque<_>, VecDeque<_>) =
+        s.queue.drain(..).partition(|queued| hit(&queued.job));
+    s.queue = kept;
+    for queued in &gone {
+        if s.waiting.contains(&queued.job.id) {
+            s.done
+                .insert(queued.job.id, Done::new(false, Err(why.to_string())));
+        }
+    }
+    gone.len() as u32
 }
 
 impl Broker {
@@ -294,32 +389,54 @@ impl Broker {
         self.wake.notify_all();
     }
 
+    /// Queues one control op for an attached helper. A detached helper has no pins and no running job to tell.
+    fn request_control(&self, op: &'static str, args: Value) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            s.control.push_back((op, args));
+            self.wake.notify_all();
+        }
+    }
+
+    /// Keeps the snapshot behind an open card in the helper, whatever else is read meanwhile.
+    pub fn pin_snapshot(&self, caller_key: &str, snapshot_id: &str, card_id: &str) {
+        self.request_control(
+            "snapshot_pin",
+            serde_json::json!({ "caller_key": caller_key, "snapshot_id": snapshot_id, "card_id": card_id }),
+        );
+    }
+
+    /// The card is closed: its snapshot is an ordinary one again.
+    pub fn unpin_snapshot(&self, card_id: &str) {
+        self.request_control("snapshot_unpin", serde_json::json!({ "card_id": card_id }));
+    }
+
+    /// The session was steered: its acting jobs asked under an epoch older than `epoch` never start. Queued ones end
+    /// as "nothing ran", and a running one is told to stop before its write.
+    pub fn abort_queued_for(&self, caller_key: &str, epoch: u64) -> u32 {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let floor = s.steer_floor.entry(caller_key.to_string()).or_default();
+        *floor = epoch.max(*floor);
+        let aborted = end_queued(&mut s, NOT_STARTED, |job| {
+            steered_by(&job.op, &job.args)
+                .is_some_and(|(key, asked)| key == caller_key && asked < epoch)
+        });
+        self.wake.notify_all();
+        drop(s);
+        self.request_control(
+            "hands_cancel",
+            serde_json::json!({ "caller_key": caller_key, "epoch": epoch }),
+        );
+        aborted
+    }
+
     /// Aborts all queued mutating jobs (without dropping `kill_switch_arm` or read-only jobs) when
     /// the kill-switch becomes unarmed or the helper disconnects.
     pub fn abort_queued_mutating_jobs(&self) -> u32 {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        let mut aborted = 0u32;
-        let mut kept = VecDeque::with_capacity(s.queue.len());
-        while let Some(queued) = s.queue.pop_front() {
-            if is_mutating_queued_job(&queued.job) {
-                aborted = aborted.saturating_add(1);
-                if s.waiting.contains(&queued.job.id) {
-                    s.done.insert(
-                        queued.job.id,
-                        (
-                            now,
-                            Err(HandsRefusalCode::AppDenied.format(
-                                "hands kill-switch is not ready; queued mutating job aborted fail-closed",
-                            )),
-                        ),
-                    );
-                }
-            } else {
-                kept.push_back(queued);
-            }
-        }
-        s.queue = kept;
+        let why = HandsRefusalCode::AppDenied
+            .format("hands kill-switch is not ready; queued mutating job aborted fail-closed");
+        let aborted = end_queued(&mut s, &why, |job| acts(&job.op, &job.args));
         if aborted > 0 {
             self.wake.notify_all();
         }
@@ -334,31 +451,23 @@ impl Broker {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let mut in_flight_aborted = 0u32;
-        let mut queued_dropped = 0u32;
         let taken_ids: Vec<u64> = s.taken.drain().map(|(id, _)| id).collect();
         for id in taken_ids {
             in_flight_aborted = in_flight_aborted.saturating_add(1);
             if s.waiting.contains(&id) {
-                s.done
-                    .insert(id, (now, Err(KILL_SWITCH_MAY_HAVE_RUN.to_string())));
-            }
-        }
-        while let Some(queued) = s.queue.pop_front() {
-            queued_dropped = queued_dropped.saturating_add(1);
-            if s.waiting.contains(&queued.job.id) {
                 s.done.insert(
-                    queued.job.id,
-                    (
-                        now,
-                        Err(HandsRefusalCode::Handoff
-                            .format("kill_switch: helper stopped before job started")),
-                    ),
+                    id,
+                    Done::new(true, Err(KILL_SWITCH_MAY_HAVE_RUN.to_string())),
                 );
             }
         }
+        let why =
+            HandsRefusalCode::Handoff.format("kill_switch: helper stopped before job started");
+        let queued_dropped = end_queued(&mut s, &why, |_| true);
         s.kill_switch_disarm_pending = false;
         s.witness_evict_bundles.clear();
         s.live_stream_stop_bundles.clear();
+        s.control.clear();
         let target_proc = s.helper_proc.take();
         if from_helper {
             s.polled = None;
@@ -479,6 +588,13 @@ impl Broker {
                     args,
                 });
             }
+            if let Some((op, args)) = s.control.pop_front() {
+                return Some(HandsJob {
+                    id: 0,
+                    op: op.into(),
+                    args,
+                });
+            }
             if !control_only
                 && let Some(pos) = s.queue.iter().position(|q| q.min_protocol <= poller_proto)
             {
@@ -532,22 +648,33 @@ impl Broker {
         s.queue.len() >= min_jobs
     }
 
-    /// Helper completion report for job `id`.
-    pub fn done(&self, id: u64, result: Result<Value, String>) -> Result<(), String> {
+    /// Helper completion report for job `id`. Returns the reply when its caller had already given up on it.
+    pub fn done(
+        &self,
+        id: u64,
+        result: Result<Value, String>,
+    ) -> Result<Option<LateReply>, String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
         s.polled = Some(now);
         if id == 0 {
-            return Ok(());
+            return Ok(None);
+        }
+        if let Some((_, caller_key)) = s.late.remove(&id) {
+            return Ok(Some(LateReply {
+                caller_key,
+                result_id: result_id(id),
+                result,
+            }));
         }
         let was_taken = s.taken.remove(&id).is_some();
         if !was_taken || !s.waiting.contains(&id) {
             return Err("unknown or timed-out hands job id".into());
         }
-        s.done.insert(id, (now, result));
+        s.done.insert(id, Done::new(true, result));
         self.wake.notify_all();
-        Ok(())
+        Ok(None)
     }
 
     /// Queues a bridge job and waits up to `wait` for the helper's reply.
@@ -588,8 +715,16 @@ impl Broker {
             // Atomically cancel any stale pending disarm so it can never preempt this incoming arm.
             s.kill_switch_disarm_pending = false;
         }
+        let steered = steered_by(op, &args);
+        // A check reads only: its lost reply is no lost action.
+        let precheck = args.get("precheck").and_then(Value::as_bool) == Some(true);
+        if let Some((caller, epoch)) = &steered
+            && s.steer_floor.get(caller).is_some_and(|floor| epoch < floor)
+        {
+            return (false, Err(NOT_STARTED.into()));
+        }
         s.next_id += 1;
-        let id = s.next_id;
+        let id = boot_nonce() | s.next_id;
         s.waiting.insert(id);
         s.queue.push_back(QueuedJob {
             job: HandsJob {
@@ -602,9 +737,9 @@ impl Broker {
         self.wake.notify_all();
         let deadline = now + wait;
         loop {
-            if let Some((_, res)) = s.done.remove(&id) {
+            if let Some(done) = s.done.remove(&id) {
                 s.waiting.remove(&id);
-                return (true, res);
+                return (done.started, done.result);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -617,7 +752,17 @@ impl Broker {
                 if still_queued {
                     return (false, Err(NOT_STARTED.into()));
                 }
-                return (true, Err(MAY_HAVE_RUN.into()));
+                let Some((caller, _)) = steered.filter(|_| !precheck) else {
+                    return (true, Err(MAY_HAVE_RUN.into()));
+                };
+                s.late.insert(id, (Instant::now(), caller));
+                return (
+                    true,
+                    Err(format!(
+                        "may_have_run: {MAY_HAVE_RUN}. Do not repeat it: look first. If the app still answers, the result comes as a message with the id {}",
+                        result_id(id)
+                    )),
+                );
             }
             s = self
                 .wake
@@ -625,6 +770,17 @@ impl Broker {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+    }
+
+    /// `run_with_min_protocol` for one `hands_verb`, with whether the helper ever took it: an acting verb that never
+    /// started costs its lease nothing.
+    pub fn run_verb(
+        &self,
+        args: Value,
+        min_protocol: u32,
+        wait: Duration,
+    ) -> (bool, Result<Value, String>) {
+        self.run_detailed("hands_verb", args, min_protocol, wait)
     }
 
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {

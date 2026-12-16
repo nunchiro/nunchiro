@@ -236,6 +236,10 @@ struct SnapshotLRUCache<Value> {
     private(set) var entries: [String: (callerKey: String, value: Value)] = [:]
     private(set) var order: [String] = []
     private var evictedHistory: [(id: String, callerKey: String)] = []
+    /// The snapshots behind open cards, by card. Neither cap counts or evicts them: a card waits up to 30 minutes.
+    private var pins: [String: (id: String, until: TimeInterval)] = [:]
+    /// A card lives 30 minutes; a pin whose card is gone without a word ends by itself.
+    static var pinSeconds: TimeInterval { 31 * 60 }
 
     init(maxPerCaller: Int = 4, maxTotal: Int = 32, maxEvictedHistory: Int = 256) {
         self.maxPerCaller = maxPerCaller
@@ -245,15 +249,20 @@ struct SnapshotLRUCache<Value> {
 
     @discardableResult
     mutating func insert(id: String, callerKey: String, value: Value) -> [Value] {
-        var evicted: [Value] = []
         entries[id] = (callerKey: callerKey, value: value)
         order.removeAll(where: { $0 == id })
         order.append(id)
         evictedHistory.removeAll(where: { $0.id == id })
+        return trim(keeping: id, callerKey: callerKey)
+    }
 
+    /// Evicts what is over the caps after `callerKey` got one more ordinary snapshot.
+    private mutating func trim(keeping id: String, callerKey: String) -> [Value] {
+        var evicted: [Value] = []
+        let pinned = Set(pins.values.map(\.id))
         // 1. Evict this caller's own oldest snapshots first whenever caller exceeds `maxPerCaller`.
-        while callerCount(callerKey) > maxPerCaller {
-            guard let idx = order.firstIndex(where: { entries[$0]?.callerKey == callerKey }) else {
+        while order.filter({ entries[$0]?.callerKey == callerKey && !pinned.contains($0) }).count > maxPerCaller {
+            guard let idx = order.firstIndex(where: { entries[$0]?.callerKey == callerKey && !pinned.contains($0) }) else {
                 break
             }
             let evictedId = order.remove(at: idx)
@@ -265,8 +274,11 @@ struct SnapshotLRUCache<Value> {
 
         // 2. Enforce global total cap: evict the inserting caller's own oldest entry first
         // before touching another caller's entries.
-        while order.count > maxTotal {
-            let evictIdx = order.firstIndex(where: { $0 != id && entries[$0]?.callerKey == callerKey }) ?? 0
+        while order.filter({ !pinned.contains($0) }).count > maxTotal {
+            let free = order.indices.filter { !pinned.contains(order[$0]) }
+            guard let evictIdx = free.first(where: { order[$0] != id && entries[order[$0]]?.callerKey == callerKey })
+                ?? free.first
+            else { break }
             let evictedId = order.remove(at: evictIdx)
             if let removed = entries.removeValue(forKey: evictedId) {
                 recordEvicted(id: evictedId, callerKey: removed.callerKey)
@@ -274,6 +286,26 @@ struct SnapshotLRUCache<Value> {
             }
         }
         return evicted
+    }
+
+    /// Keeps `id` for the card. `false` when it is not here any more.
+    @discardableResult
+    mutating func pin(id: String, callerKey: String, cardId: String, now: TimeInterval) -> Bool {
+        guard lookup(id: id, callerKey: callerKey) != nil else { return false }
+        pins[cardId] = (id: id, until: now + Self.pinSeconds)
+        return true
+    }
+
+    /// The card is closed: its snapshot is an ordinary one again, and may go at once. Returns what went.
+    mutating func unpin(cardId: String) -> [Value] {
+        guard let id = pins.removeValue(forKey: cardId)?.id, let entry = entries[id] else { return [] }
+        return trim(keeping: id, callerKey: entry.callerKey)
+    }
+
+    /// Lets the pins of forgotten cards go. `true` while an open card still needs its snapshot.
+    mutating func hasPins(now: TimeInterval) -> Bool {
+        pins = pins.filter { now < $0.value.until }
+        return !pins.isEmpty
     }
 
     mutating func touch(id: String) {
@@ -298,6 +330,7 @@ struct SnapshotLRUCache<Value> {
     mutating func removeAll() {
         entries.removeAll()
         order.removeAll()
+        pins.removeAll()
         evictedHistory.removeAll()
     }
 
@@ -332,13 +365,14 @@ final class AXEngine: @unchecked Sendable {
     let maxRestNodes = 4000
     let maxRestSeconds: Double = 0.4
     let maxOutsideSiblingErrors = 16
-    let ownerIdleThresholdSeconds: Double = 2.0
-    let ownerYieldMaxWaitSeconds: Double = 2.4
-    let ownerYieldPollInterval: TimeInterval = 0.2
     let electronPopulateMaxAttempts = 10
     let electronPopulatePollInterval: TimeInterval = 0.04
 
     // Accessed exclusively on `workerQueue`.
+    /// The verb that runs now.
+    private(set) var currentJob: ActGate.Job?
+    /// Where its cursor goes.
+    var cursor: (point: CGPoint, windowID: CGWindowID, label: String)?
     var snapshotCache = SnapshotLRUCache<StoredSnapshot>(maxPerCaller: 4, maxTotal: 32)
     // Guarded by `manualAXLock` (independent of `workerQueue`) so KillSwitch can restore
     // `AXManualAccessibility = false` immediately even while an AX verb is stuck on `workerQueue`.
@@ -464,18 +498,6 @@ final class AXEngine: @unchecked Sendable {
                 guard arr.count == 4 else { return nil }
                 return CGRect(x: arr[0], y: arr[1], width: arr[2], height: arr[3])
             }
-        if !isKilled,
-           result["handoff"] as? Bool != true,
-           let winFrame = targetWindowFrame,
-           let ring = result["element_ring"] as? [String: Double],
-           let rx = ring["x"], let ry = ring["y"], let rw = ring["w"], let rh = ring["h"]
-        {
-            let center = CGPoint(x: winFrame.minX + rx + rw / 2.0, y: winFrame.minY + ry + rh / 2.0)
-            let elLabel = (result["label"] as? String) ?? (result["title"] as? String)
-            await MainActor.run {
-                BotCursorOverlay.shared.show(screenPointQuartz: center, verb: verbName, label: elLabel)
-            }
-        }
         // Opportunistically attach on-demand PNG witness ONLY for targeted mutating/precheck verbs
         // (NEVER snapshot, windows, or apps), bound strictly to verified (bundleId, CGWindowID),
         // and only when the full serialized frame stays within CoreClient.maxFrameBytes (480 KiB).
@@ -978,6 +1000,18 @@ final class AXEngine: @unchecked Sendable {
         let expectedWitnessHash = (args["expected_witness_hash"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .nilIfEmpty
+        let job = ActGate.shared.open(verb: verbName, args: args)
+        currentJob = job
+        cursor = nil
+        defer { currentJob = nil }
+        if Self.witnessAttachVerbs.contains(verbName) {
+            if let locked = ActGate.lockRefusal(Self.currentScreenState()) { return locked }
+            EscapeWatch.shared.begin(job, bundleId: args["expected_bundle_id"] as? String ?? "")
+        }
+        defer {
+            // A check is the first half of one action: the watch goes on until the second half is here.
+            EscapeWatch.shared.end(job, after: job.badge ? BotCursorOverlay.visibleSeconds : 1)
+        }
 
         do {
             switch verbName {
@@ -1140,30 +1174,9 @@ final class AXEngine: @unchecked Sendable {
         return nil
     }
 
-    /// Zero-TCC owner-activity yield using `CGEventSourceSecondsSinceLastEventType`.
-    /// Only yields when the target app is currently frontmost and the owner acted within 2.0 s.
+    /// The refusal while the owner uses the target app. What they said Yes to runs: they just asked for it.
     func checkOwnerActivityYield(targetPid: pid_t) -> [String: Any]? {
-        let anyInput = CGEventType(rawValue: UInt32.max)!
-        let deadline = Date().addingTimeInterval(ownerYieldMaxWaitSeconds)
-        while true {
-            let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            if frontPid != targetPid {
-                return nil
-            }
-            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
-            if idle >= ownerIdleThresholdSeconds {
-                return nil
-            }
-            if Date() >= deadline {
-                return [
-                    "handoff": true,
-                    "reason": "owner_active",
-                    "idle_seconds": idle,
-                    "detail": "Owner is actively using the frontmost target app; yielding control.",
-                ]
-            }
-            Thread.sleep(forTimeInterval: ownerYieldPollInterval)
-        }
+        currentJob?.approved == true ? nil : ActGate.shared.ownerActive(in: targetPid)
     }
 
     func requireAccessibilityTrust() throws {
@@ -1252,10 +1265,41 @@ final class AXEngine: @unchecked Sendable {
     }
 
     func storeSnapshot(_ snap: StoredSnapshot) {
-        let evicted = snapshotCache.insert(id: snap.snapshotId, callerKey: snap.callerKey, value: snap)
+        letGo(snapshotCache.insert(id: snap.snapshotId, callerKey: snap.callerKey, value: snap))
+    }
+
+    private func letGo(_ evicted: [StoredSnapshot]) {
         for old in evicted {
             releaseManualAXIfUnused(for: ProcessKey(pid: old.pid, startStamp: old.startStamp))
         }
+    }
+
+    /// What the core says beside the jobs: a caller was steered on, a card opened or closed. `false` for anything else.
+    func control(op: String, args: [String: Any]) -> Bool {
+        switch op {
+        case "hands_cancel":
+            guard let caller = args["caller_key"] as? String, let epoch = args["epoch"] as? NSNumber else { return true }
+            ActGate.shared.cancel(callerKey: caller, below: epoch.uint64Value)
+        case "snapshot_pin":
+            guard let caller = args["caller_key"] as? String,
+                  let id = args["snapshot_id"] as? String,
+                  let card = args["card_id"] as? String
+            else { return true }
+            workerQueue.async {
+                self.snapshotCache.pin(id: id, callerKey: caller, cardId: card, now: ProcessInfo.processInfo.systemUptime)
+            }
+        case "snapshot_unpin":
+            guard let card = args["card_id"] as? String else { return true }
+            workerQueue.async { self.letGo(self.snapshotCache.unpin(cardId: card)) }
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// `true` while an open card needs a snapshot that only this process has.
+    func hasPinnedSnapshot() -> Bool {
+        workerQueue.sync { snapshotCache.hasPins(now: ProcessInfo.processInfo.systemUptime) }
     }
 
     func resolveSnapshot(

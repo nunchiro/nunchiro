@@ -32,6 +32,40 @@ extension AXEngine {
         return (cancelBtns, closeBtns)
     }
 
+    /// The one door of a verb's AX write: the job's last checks, then the cursor over its target, then the write.
+    private func writeOnce(_ write: () -> AXError) throws -> ActGate.WriteResult {
+        try ensureNotKilled()
+        return ActGate.shared.writeOnce(currentJob) {
+            if let cursor, let job = currentJob {
+                DispatchQueue.main.async {
+                    guard !self.isKilled, !ActGate.shared.isStopped(job) else { return }
+                    BotCursorOverlay.shared.show(
+                        screenPointQuartz: cursor.point,
+                        windowID: cursor.windowID,
+                        verb: job.verb,
+                        label: cursor.label
+                    )
+                }
+            }
+            return write()
+        }
+    }
+
+    /// Finds where the cursor goes. Before the last look at the target and not at its write, so that asking the app
+    /// for a place on the screen puts no time between the two.
+    private func aimCursor(at target: AXUIElement, in window: AXUIElement, pid: pid_t) {
+        guard currentJob?.badge == true,
+              let frame = axFrame(target),
+              let (windowID, _) = resolveWindowID(
+                  pid: pid,
+                  windowElement: window,
+                  windowTitle: axString(window, kAXTitleAttribute) ?? ""
+              )
+        else { return }
+        let label = Self.cleanAndRedactText(axString(target, kAXTitleAttribute) ?? "", maxLen: 40)
+        cursor = (CGPoint(x: frame.midX, y: frame.midY), windowID, label)
+    }
+
     func checkElementPreconditions(
         stored: StoredSnapshot,
         item: IndexedElement,
@@ -177,6 +211,7 @@ extension AXEngine {
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
+        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
 
         // Tight check ordering: verifyLiveProcess FIRST, then preconditions + startStamp right before action.
         _ = try HandsPolicy.verifyLiveProcess(
@@ -209,8 +244,11 @@ extension AXEngine {
                 scopedCtx: scopedCtx
             )
         }
-        try ensureNotKilled()
-        let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+        let err: AXError
+        switch try writeOnce({ AXUIElementPerformAction(item.element, kAXPressAction as CFString) }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
             return [
                 "handoff": true,
@@ -261,6 +299,7 @@ extension AXEngine {
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
+        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
 
         // Tight check ordering: verifyLiveProcess FIRST, then preconditions + secure input + startStamp right before write.
         _ = try HandsPolicy.verifyLiveProcess(
@@ -296,12 +335,17 @@ extension AXEngine {
                 scopedCtx: scopedCtx
             )
         }
-        try ensureNotKilled()
-        let err = AXUIElementSetAttributeValue(
-            item.element,
-            kAXValueAttribute as CFString,
-            text as CFString
-        )
+        let err: AXError
+        switch try writeOnce({
+            AXUIElementSetAttributeValue(
+                item.element,
+                kAXValueAttribute as CFString,
+                text as CFString
+            )
+        }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
             return [
                 "handoff": true,
@@ -356,6 +400,7 @@ extension AXEngine {
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
             return yield
         }
+        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
 
         // Tight check ordering: verifyLiveProcess FIRST, then resolve matching child option BEFORE
         // preconditions/precheck so non-AXComboBox options are witnessed and secure children fail closed early.
@@ -430,8 +475,11 @@ extension AXEngine {
                   HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
-            try ensureNotKilled()
-            let pressErr = AXUIElementPerformAction(child, kAXPressAction as CFString)
+            let pressErr: AXError
+            switch try writeOnce({ AXUIElementPerformAction(child, kAXPressAction as CFString) }) {
+            case .refused(let why): return why
+            case .wrote(let result): pressErr = result
+            }
             if pressErr == .success {
                 var out: [String: Any] = [
                     "ok": true,
@@ -461,12 +509,17 @@ extension AXEngine {
             guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
                 return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
             }
-            try ensureNotKilled()
-            let setErr = AXUIElementSetAttributeValue(
-                item.element,
-                kAXValueAttribute as CFString,
-                option as CFString
-            )
+            let setErr: AXError
+            switch try writeOnce({
+                AXUIElementSetAttributeValue(
+                    item.element,
+                    kAXValueAttribute as CFString,
+                    option as CFString
+                )
+            }) {
+            case .refused(let why): return why
+            case .wrote(let result): setErr = result
+            }
             if setErr == .success {
                 var out: [String: Any] = [
                     "ok": true,
@@ -745,8 +798,11 @@ extension AXEngine {
         ) {
             return stale
         }
-        try ensureNotKilled()
-        let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
+        let err: AXError
+        switch try writeOnce({ AXUIElementPerformAction(targetItem, kAXPressAction as CFString) }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
             return [
                 "handoff": true,
@@ -818,9 +874,12 @@ extension AXEngine {
               HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale"]
         }
-        try ensureNotKilled()
         let action = (down ? kAXIncrementAction : kAXDecrementAction) as CFString
-        let err = AXUIElementPerformAction(scrollBar, action)
+        let err: AXError
+        switch try writeOnce({ AXUIElementPerformAction(scrollBar, action) }) {
+        case .refused(let why): return why
+        case .wrote(let result): err = result
+        }
         if err != .success {
             return [
                 "handoff": true,

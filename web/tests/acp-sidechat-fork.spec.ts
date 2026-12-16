@@ -115,11 +115,12 @@ test('acp_sidechat_and_fork_parity: Side chat opens read-only, Fork works on ACP
 test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wrapped remote start', async ({ app, core }) => {
   core.shell(core.project('local'), 'alpha');
   let sideStarted = false;
-  let snapshot = () => {}; // sends the last snapshot again, as a real core does when a session starts
   const remoteStarts: Record<string, unknown>[] = [];
 
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
+    // Per socket: the chat feed socket can get a snapshot too, and a shared resend then skips the window's socket.
+    let snapshot = () => {}; // sends the last snapshot again, as a real core does when a session starts
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       const r = msg.request as

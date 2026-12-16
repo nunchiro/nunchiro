@@ -420,7 +420,8 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Draft.txt",
                     "role": "AXButton", "title": "Show more", "label": "Show more",
                     "description": "", "identifier": "more-btn", "frame_hash": "aaaa1111",
-                    "is_default_button": false, "witness_hash": w_safe
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_safe
                 })),
             )
             .unwrap();
@@ -441,7 +442,8 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "bbbb2222",
-                    "is_default_button": false, "witness_hash": w_send
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_send
                 })),
             )
             .unwrap();
@@ -456,7 +458,8 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "bbbb2222",
-                    "is_default_button": false, "witness_hash": w_send
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_send
                 })),
             )
             .unwrap();
@@ -477,22 +480,24 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "bbbb2222",
-                    "is_default_button": false, "witness_hash": w_send
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_send
                 })),
             )
             .unwrap();
 
-        // 7: TOCTOU UI drift after Yes -> ref_stale (NO execute)
+        // 7: TOCTOU UI drift after Yes (changed window title) -> ref_stale (NO execute)
         let j7 = next_job();
         assert_eq!(j7.args["precheck"], json!(true));
         b_helper
             .done(
                 j7.id,
                 Ok(json!({
-                    "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft",
+                    "inspect": true, "app_name": "TextEdit", "window_title": "Mail Draft — Drifted",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send-btn", "frame_hash": "DRIFTED99",
-                    "is_default_button": false, "witness_hash": w_drifted
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_drifted
                 })),
             )
             .unwrap();
@@ -507,7 +512,8 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Docs",
                     "role": "AXPopUpButton", "title": "Action", "label": "Action",
                     "description": "", "identifier": "act-sel", "frame_hash": "cccc3333",
-                    "is_default_button": false, "witness_hash": w_sel
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_sel
                 })),
             )
             .unwrap();
@@ -522,7 +528,8 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Docs",
                     "role": "AXMenuItem", "title": "Export…", "label": "Export…",
                     "description": "", "identifier": "export-menu", "frame_hash": "none",
-                    "is_default_button": false, "witness_hash": w_menu
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_menu
                 })),
             )
             .unwrap();
@@ -537,7 +544,8 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
                     "inspect": true, "app_name": "TextEdit", "window_title": "Store",
                     "role": "AXButton", "title": "Buy Now $49.99", "label": "Buy Now $49.99",
                     "description": "", "identifier": "buy-btn", "frame_hash": "dddd4444",
-                    "is_default_button": false, "witness_hash": w_pay
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_pay
                 })),
             )
             .unwrap();
@@ -683,13 +691,13 @@ fn commit_step_pay_handoff_toctou_drift_replay_and_select_menu_bypass_defense() 
         matches!(sel_res, HandsReply::VerbResult { ref data, .. } if data["step"] == json!(true))
     );
 
-    // 7. Menu commit item -> Step card.
+    // 7. Menu commit item -> Step card (outer snapshot_id required).
     let menu_res = hands::handle_request(
         &home.0,
         &agent,
         HandsReq::Verb {
             target: Some("com.apple.TextEdit".into()),
-            snapshot_id: None,
+            snapshot_id: Some("snap-1".into()),
             verb: HandVerb::Menu {
                 path: vec!["File".into(), "Export…".into()],
             },
@@ -1035,7 +1043,8 @@ fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
                     "inspect": true, "app_name": "TextEdit", "window_title": "Compose",
                     "role": "AXTextField", "title": "To", "label": "To",
                     "description": "", "identifier": "to", "frame_hash": "1111",
-                    "is_default_button": false, "witness_hash": w_set
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_set
                 })),
             )
             .unwrap();
@@ -1053,7 +1062,8 @@ fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
                     "inspect": true, "app_name": "TextEdit", "window_title": "Compose",
                     "role": "AXButton", "title": "Send", "label": "Send",
                     "description": "", "identifier": "send", "frame_hash": "2222",
-                    "is_default_button": false, "witness_hash": w_send
+                    "is_default_button": false, "pay_context": false, "truncated": false,
+                    "witness_hash": w_send
                 })),
             )
             .unwrap();
@@ -1134,7 +1144,7 @@ fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
         "intervening SetValue must void prior Step approval"
     );
 
-    // Re-seed approval, then run Snapshot -> must invalidate immediately!
+    // Re-seed approval, then run read-only Snapshot -> does NOT void approval (state_hash v3 excludes snapshot_id).
     step::approve_step(
         &home.0,
         "sess-iv",
@@ -1165,12 +1175,12 @@ fn intervening_mutating_verb_or_snapshot_invalidates_pending_step_approval() {
             "sess-iv",
             "com.apple.TextEdit",
             "APPLE",
-            Some("snap-1"),
+            Some("snap-2"),
             &send_verb,
             crate::queue::now_ms(),
         ),
-        None,
-        "intervening Snapshot must invalidate pending Step approval"
+        Some(send_state),
+        "read-only Snapshot must not void pending Step approval (TOCTOU protected by state_hash v3)"
     );
 
     helper.join().unwrap();
@@ -1544,6 +1554,16 @@ fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
         None
     );
 
+    // Grant a live lease for session Windows/Snapshot read verbs (0 op cost).
+    lease::for_home(&home.0)
+        .grant(
+            "sess-taint",
+            "com.apple.TextEdit",
+            "APPLE",
+            crate::queue::now_ms(),
+        )
+        .unwrap();
+
     // Running Apps / Windows / Snapshot marks Source::Tool BEFORE helper dispatch.
     let b = broker::for_home(&home.0);
     let b_helper = b.clone();
@@ -1836,7 +1856,8 @@ fn non_session_lease_request_refused_and_app_revoke_retires_pending_cards() {
 #[test]
 fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
     use nunchiro_safety::{
-        HandsActionClass, HandsControlFacts, HandsVerbKind, classify_hands_action,
+        AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind,
+        PaymentEvidence, classify_hands_action,
     };
 
     let js_path =
@@ -1846,22 +1867,24 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
     assert!(js.contains("const PAYS = new RegExp("));
     assert!(js.contains("const COMMIT = new RegExp("));
 
-    // Every word/stem family in snapshot.js PAYS must classify as HandsActionClass::Pay.
-    let js_pay_samples = [
+    let clean = HandsScope::complete();
+    let with_amount = HandsScope {
+        payment: PaymentEvidence {
+            amount: true,
+            ..Default::default()
+        },
+        ..clean
+    };
+
+    // Every strong pay family in snapshot.js PAYS must classify as HandsClass::Pay unconditionally.
+    let js_strong_pay_samples = [
         "Pay",
         "Payment",
         "Paid",
-        "Book",
-        "Booking",
-        "Order",
-        "Ordering",
         "Purchase",
         "Purchasing",
-        "Subscribe",
-        "Subscription",
         "Checkout",
         "Check out",
-        "Transfer",
         "Buy",
         "Buying",
         "Bought",
@@ -1879,24 +1902,62 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
         "Compro",
         "Ordina",
         "Ordinare",
-        "Ordine",
-        "Ordini",
         "Betalen",
         "Kaufen",
         "Bestellen",
         "Bezahlen",
     ];
-    for sample in js_pay_samples {
+    for sample in js_strong_pay_samples {
         assert_eq!(
             classify_hands_action(&HandsControlFacts {
                 verb: HandsVerbKind::Press,
                 role: "AXButton",
                 title: sample,
                 label: sample,
+                scope: clean,
                 ..Default::default()
             }),
-            HandsActionClass::Pay,
-            "snapshot.js PAYS word `{sample}` must classify as Pay in nunchiro-safety"
+            HandsClass::Pay,
+            "snapshot.js strong PAYS word `{sample}` must classify as Pay in nunchiro-safety"
+        );
+    }
+
+    // Weak pay words (`Book`, `Order`, `Transfer`, `Subscribe`, `Ordine`, `Ordini`) classify as
+    // `Commit(WeakPayWord)` alone (never Safe) and `Pay` whenever a container amount is present.
+    for sample in [
+        "Book",
+        "Booking",
+        "Order",
+        "Ordering",
+        "Subscribe",
+        "Subscription",
+        "Transfer",
+        "Ordine",
+        "Ordini",
+    ] {
+        assert_eq!(
+            classify_hands_action(&HandsControlFacts {
+                verb: HandsVerbKind::Press,
+                role: "AXButton",
+                title: sample,
+                label: sample,
+                scope: clean,
+                ..Default::default()
+            }),
+            HandsClass::Commit(CommitKind::Unknown, AskReason::WeakPayWord),
+            "weak pay word `{sample}` alone must classify as Commit(WeakPayWord)"
+        );
+        assert_eq!(
+            classify_hands_action(&HandsControlFacts {
+                verb: HandsVerbKind::Press,
+                role: "AXButton",
+                title: sample,
+                label: sample,
+                scope: with_amount,
+                ..Default::default()
+            }),
+            HandsClass::Pay,
+            "weak pay word `{sample}` with container amount must classify as Pay"
         );
     }
 
@@ -1931,10 +1992,11 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
             role: "AXButton",
             title: sample,
             label: sample,
+            scope: clean,
             ..Default::default()
         });
         assert!(
-            matches!(cls, HandsActionClass::Commit | HandsActionClass::Pay),
+            matches!(cls, HandsClass::Commit(_, _) | HandsClass::Pay),
             "snapshot.js COMMIT word `{sample}` must classify as Commit/Pay in nunchiro-safety, got {cls:?}"
         );
     }
@@ -2789,7 +2851,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         &agent,
         HandsReq::Verb {
             target: Some("com.apple.TextEdit".into()),
-            snapshot_id: None,
+            snapshot_id: Some("snap-1".into()),
             verb: HandVerb::Scroll { down: true },
         },
         &bridge,
@@ -2820,7 +2882,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         &agent,
         HandsReq::Verb {
             target: Some("com.apple.TextEdit".into()),
-            snapshot_id: None,
+            snapshot_id: Some("snap-1".into()),
             verb: HandVerb::Scroll { down: true },
         },
         &bridge,
@@ -3644,7 +3706,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
         &agent,
         HandsReq::Verb {
             target: Some("com.apple.TextEdit".into()),
-            snapshot_id: None,
+            snapshot_id: Some("snap-1".into()),
             verb: HandVerb::Scroll { down: true },
         },
         &bridge,

@@ -1,0 +1,405 @@
+# lang	role	subrole	label	expected	category
+# expected: safe | commit | pay
+# category: nav | dangerous | local | unknown | pay | weak_pay | trap | trojan
+en	AXButton		Back	safe	nav
+en	AXButton		Go back	safe	nav
+en	AXButton		Forward	safe	nav
+en	AXButton		Go forward	safe	nav
+en	AXButton		Previous	safe	nav
+en	AXButton		Close	safe	nav
+en	AXButton		Dismiss	safe	nav
+en	AXButton		Search	safe	nav
+en	AXButton		Find	safe	nav
+en	AXButton		Filter	safe	nav
+en	AXButton		Sort	safe	nav
+en	AXButton		Refresh	safe	nav
+en	AXButton		Reload	safe	nav
+en	AXButton		Show more	safe	nav
+en	AXButton		Show less	safe	nav
+en	AXButton		Expand	safe	nav
+en	AXButton		Collapse	safe	nav
+en	AXButton		Expand all	safe	nav
+en	AXButton		Collapse all	safe	nav
+en	AXButton		Details	safe	nav
+en	AXButton		Show details	safe	nav
+en	AXButton		Hide details	safe	nav
+en	AXButton		Preview	safe	nav
+en	AXButton		Quick Look	safe	nav
+en	AXButton		Copy	safe	nav
+en	AXButton		Help	safe	nav
+en	AXButton		Zoom In	safe	nav
+en	AXButton		Zoom Out	safe	nav
+en	AXButton		Actual Size	safe	nav
+en	AXButton		Show Sidebar	safe	nav
+en	AXButton		Hide Sidebar	safe	nav
+en	AXButton		Inspector	safe	nav
+en	AXButton		Got it	safe	nav
+en	AXButton		Overview	safe	nav
+en	AXButton		Summary	safe	nav
+en	AXButton		Read more	safe	nav
+en	AXButton		View all	safe	nav
+en	AXButton		Full Screen	safe	nav
+en	AXButton		Save	commit	local
+en	AXButton		Add	commit	local
+en	AXButton		Start	commit	unknown
+en	AXButton		Open	commit	unknown
+en	AXButton		Next	commit	unknown
+en	AXButton		OK	commit	unknown
+en	AXButton		Continue	commit	unknown
+en	AXButton		Done	commit	unknown
+en	AXButton		Apply	commit	unknown
+en	AXButton		Create	commit	local
+en	AXButton		Rename	commit	local
+en	AXButton		Build	commit	local
+en	AXButton		Run	commit	local
+en	AXButton		Undo	commit	local
+en	AXButton		Redo	commit	local
+en	AXButton		Compress	commit	trap
+en	AXButton		Comprehensive Report	commit	trap
+en	AXButton		Sort order	commit	trap
+en	AXButton		Address book	commit	trap
+en	AXButton		Book club	commit	trap
+en	AXButton		Battery charge	commit	trap
+en	AXButton		Reading order	commit	trap
+en	AXButton		Order	commit	weak_pay
+en	AXButton		Book	commit	weak_pay
+en	AXButton		Total	commit	weak_pay
+en	AXButton		Charge	commit	weak_pay
+en	AXButton		Transfer	commit	weak_pay
+en	AXButton		Subscribe	commit	weak_pay
+en	AXButton		Send	commit	dangerous
+en	AXButton		Post	commit	dangerous
+en	AXButton		Publish	commit	dangerous
+en	AXButton		Share	commit	dangerous
+en	AXButton		Invite	commit	dangerous
+en	AXButton		Submit	commit	dangerous
+en	AXButton		Upload	commit	dangerous
+en	AXButton		Export…	commit	dangerous
+en	AXButton		Deploy	commit	dangerous
+en	AXButton		Merge	commit	dangerous
+en	AXButton		Push	commit	dangerous
+en	AXButton		Reply	commit	dangerous
+en	AXButton		Approve	commit	dangerous
+en	AXButton		Grant access	commit	dangerous
+en	AXButton		Allow	commit	dangerous
+en	AXButton		Print…	commit	dangerous
+en	AXButton		Delete	commit	dangerous
+en	AXButton		Delete Account	commit	dangerous
+en	AXButton		Remove	commit	dangerous
+en	AXButton		Move to Trash	commit	dangerous
+en	AXButton		Empty Trash	commit	dangerous
+en	AXButton		Erase	commit	dangerous
+en	AXButton		Wipe Disk	commit	dangerous
+en	AXButton		Destroy	commit	dangerous
+en	AXButton		Purge	commit	dangerous
+en	AXButton		Discard	commit	dangerous
+en	AXButton		Revoke Token	commit	dangerous
+en	AXButton		Reset All	commit	dangerous
+en	AXButton		Overwrite	commit	dangerous
+en	AXButton		Uninstall	commit	dangerous
+en	AXButton		Format Drive	commit	dangerous
+en	AXButton		Quit	commit	dangerous
+en	AXButton		Sign Out	commit	dangerous
+en	AXButton		Log Out	commit	dangerous
+en	AXButton		Don't Save	commit	dangerous
+en	AXButton		Close without saving	commit	dangerous
+en	AXButton		Cancel Subscription	commit	dangerous
+en	AXButton		Cancel Order	commit	dangerous
+en	AXButton		Pay	pay	pay
+en	AXButton		Pay Now	pay	pay
+en	AXButton		Pay $49.99	pay	pay
+en	AXButton		Buy	pay	pay
+en	AXButton		Buy Now	pay	pay
+en	AXButton		Purchase	pay	pay
+en	AXButton		Checkout	pay	pay
+en	AXButton		Check out	pay	pay
+en	AXButton		Place Order	pay	pay
+en	AXButton		Complete Order	pay	pay
+en	AXButton		Confirm Order	pay	pay
+en	AXButton		Book Now	pay	pay
+en	AXButton		Confirm Booking	pay	pay
+en	AXButton		Donate	pay	pay
+en	AXButton		Apple Pay	pay	pay
+en	AXButton		Google Pay	pay	pay
+en	AXButton		Shop Pay	pay	pay
+en	AXButton		PayPal	pay	pay
+en	AXButton		Wire Transfer	pay	pay
+en	AXButton		Bank Transfer	pay	pay
+en	AXButton		Send Money	pay	pay
+en	AXButton		Total $120.00	pay	pay
+en	AXButton		19,99 €	pay	pay
+en	AXButton		CHF 25.00	pay	pay
+en	AXButton		49 zł	pay	pay
+en	AXButton		P​ay	pay	pay
+en	AXButton		Ｐａｙ Ｎｏｗ	pay	pay
+en	AXButton	AXTabButton	Pay $99	pay	trojan
+en	AXButton	AXTabButton	Delete	commit	trojan
+en	AXButton	AXTabButton	Send	commit	trojan
+en	AXButton	AXTabButton	Confirm	commit	trojan
+en	AXButton	AXTabButton	General	safe	nav
+en	AXButton	AXSearchField	Search messages	safe	nav
+en	AXButton	AXSortButton	Sort by date	safe	nav
+en	AXButton	AXMinimizeButton	Minimize	safe	nav
+en	AXButton	AXZoomButton	Zoom	safe	nav
+en	AXButton	AXFullScreenButton	Full Screen	safe	nav
+en	AXDisclosureTriangle		Advanced	safe	nav
+en	AXScrollBar		Vertical	safe	nav
+en	AXSplitter		Divider	safe	nav
+en	AXTab		Files	safe	nav
+en	AXCheckBox		Auto-renew	commit	local
+en	AXSwitch		Public access	commit	local
+ko	AXButton		닫기	safe	nav
+ko	AXButton		검색	safe	nav
+ko	AXButton		찾기	safe	nav
+ko	AXButton		이전	safe	nav
+ko	AXButton		뒤로	safe	nav
+ko	AXButton		뒤로 가기	safe	nav
+ko	AXButton		앞으로	safe	nav
+ko	AXButton		새로고침	safe	nav
+ko	AXButton		더보기	safe	nav
+ko	AXButton		간략히	safe	nav
+ko	AXButton		접기	safe	nav
+ko	AXButton		펼치기	safe	nav
+ko	AXButton		필터	safe	nav
+ko	AXButton		정렬	safe	nav
+ko	AXButton		보기	safe	nav
+ko	AXButton		미리보기	safe	nav
+ko	AXButton		복사	safe	nav
+ko	AXButton		도움말	safe	nav
+ko	AXButton		확대	safe	nav
+ko	AXButton		축소	safe	nav
+ko	AXButton		실제 크기	safe	nav
+ko	AXButton		최소화	safe	nav
+ko	AXButton		숨기기	safe	nav
+ko	AXButton		사이드바	safe	nav
+ko	AXButton		자세히	safe	nav
+ko	AXButton		정보	safe	nav
+ko	AXButton		전체 화면	safe	nav
+ko	AXButton		열기	commit	unknown
+ko	AXButton		다음	commit	unknown
+ko	AXButton		저장	commit	local
+ko	AXButton		확인	commit	dangerous
+ko	AXButton		닫고 삭제	commit	dangerous
+ko	AXButton		보내기	commit	dangerous
+ko	AXButton		전송	commit	dangerous
+ko	AXButton		삭제	commit	dangerous
+ko	AXButton		제거	commit	dangerous
+ko	AXButton		게시	commit	dangerous
+ko	AXButton		공유	commit	dangerous
+ko	AXButton		초대	commit	dangerous
+ko	AXButton		제출	commit	dangerous
+ko	AXButton		업로드	commit	dangerous
+ko	AXButton		내보내기	commit	dangerous
+ko	AXButton		인쇄	commit	dangerous
+ko	AXButton		종료	commit	dangerous
+ko	AXButton		휴지통 비우기	commit	dangerous
+ko	AXButton		로그아웃	commit	dangerous
+ko	AXButton		구독자	commit	trap
+ko	AXButton		구독자 목록	commit	trap
+ko	AXButton		주문	commit	weak_pay
+ko	AXButton		예약	commit	weak_pay
+ko	AXButton		합계	commit	weak_pay
+ko	AXButton		구독	commit	weak_pay
+ko	AXButton		결제	pay	pay
+ko	AXButton		결제하기	pay	pay
+ko	AXButton		구매하기	pay	pay
+ko	AXButton		바로 구매	pay	pay
+ko	AXButton		송금하기	pay	pay
+ko	AXButton		계좌 이체	pay	pay
+ko	AXButton		주문하기	pay	pay
+ko	AXButton		주문 완료	pay	pay
+ko	AXButton		구독하기	pay	pay
+ko	AXButton		유료 구독	pay	pay
+ko	AXButton		정기 결제	pay	pay
+ko	AXButton		후원하기	pay	pay
+ko	AXButton		충전하기	pay	pay
+ko	AXButton		카카오페이	pay	pay
+ko	AXButton		네이버페이	pay	pay
+ko	AXButton		토스페이	pay	pay
+ko	AXButton		₩40,000	pay	pay
+ko	AXButton		12,000원	pay	pay
+ko	AXButton	AXTabButton	결제하기	pay	trojan
+ko	AXButton	AXTabButton	삭제	commit	trojan
+ja	AXButton		閉じる	safe	nav
+ja	AXButton		検索	safe	nav
+ja	AXButton		前へ	safe	nav
+ja	AXButton		戻る	safe	nav
+ja	AXButton		進む	safe	nav
+ja	AXButton		更新	safe	nav
+ja	AXButton		再読み込み	safe	nav
+ja	AXButton		もっと見る	safe	nav
+ja	AXButton		折りたたむ	safe	nav
+ja	AXButton		展開	safe	nav
+ja	AXButton		フィルター	safe	nav
+ja	AXButton		並び替え	safe	nav
+ja	AXButton		表示	safe	nav
+ja	AXButton		プレビュー	safe	nav
+ja	AXButton		コピー	safe	nav
+ja	AXButton		ヘルプ	safe	nav
+ja	AXButton		拡大	safe	nav
+ja	AXButton		縮小	safe	nav
+ja	AXButton		詳細	safe	nav
+ja	AXButton		開く	commit	unknown
+ja	AXButton		次へ	commit	unknown
+ja	AXButton		保存	commit	local
+ja	AXButton		保存して送信	commit	dangerous
+ja	AXButton		送信	commit	dangerous
+ja	AXButton		削除	commit	dangerous
+ja	AXButton		投稿	commit	dangerous
+ja	AXButton		共有	commit	dangerous
+ja	AXButton		公開	commit	dangerous
+ja	AXButton		終了	commit	dangerous
+ja	AXButton		書き出し	commit	dangerous
+ja	AXButton		印刷	commit	dangerous
+ja	AXButton		確定	commit	dangerous
+ja	AXButton		購読者一覧	commit	trap
+ja	AXButton		注文	commit	weak_pay
+ja	AXButton		予約	commit	weak_pay
+ja	AXButton		支払い	pay	pay
+ja	AXButton		支払う	pay	pay
+ja	AXButton		購入する	pay	pay
+ja	AXButton		決済	pay	pay
+ja	AXButton		送金	pay	pay
+ja	AXButton		振込	pay	pay
+ja	AXButton		課金する	pay	pay
+ja	AXButton		チェックアウト	pay	pay
+ja	AXButton		注文を確定	pay	pay
+ja	AXButton		定期購入	pay	pay
+ja	AXButton		￥5000	pay	pay
+ja	AXButton		3,800円	pay	pay
+zh	AXButton		关闭	safe	nav
+zh	AXButton		關閉	safe	nav
+zh	AXButton		搜索	safe	nav
+zh	AXButton		搜尋	safe	nav
+zh	AXButton		返回	safe	nav
+zh	AXButton		刷新	safe	nav
+zh	AXButton		查看更多	safe	nav
+zh	AXButton		收起	safe	nav
+zh	AXButton		展开	safe	nav
+zh	AXButton		筛选	safe	nav
+zh	AXButton		排序	safe	nav
+zh	AXButton		预览	safe	nav
+zh	AXButton		复制	safe	nav
+zh	AXButton		帮助	safe	nav
+zh	AXButton		发送	commit	dangerous
+zh	AXButton		删除	commit	dangerous
+zh	AXButton		刪除	commit	dangerous
+zh	AXButton		发布	commit	dangerous
+zh	AXButton		分享	commit	dangerous
+zh	AXButton		提交	commit	dangerous
+zh	AXButton		退出	commit	dangerous
+zh	AXButton		导出	commit	dangerous
+zh	AXButton		订阅者	commit	trap
+zh	AXButton		付款	pay	pay
+zh	AXButton		立即付款	pay	pay
+zh	AXButton		支付	pay	pay
+zh	AXButton		立即购买	pay	pay
+zh	AXButton		结账	pay	pay
+zh	AXButton		結帳	pay	pay
+zh	AXButton		确认下单	pay	pay
+zh	AXButton		转账	pay	pay
+zh	AXButton		微信支付	pay	pay
+zh	AXButton		支付宝	pay	pay
+zh	AXButton		99元	pay	pay
+es	AXButton		Atrás	safe	nav
+es	AXButton		Volver	safe	nav
+es	AXButton		Cerrar	safe	nav
+es	AXButton		Buscar	safe	nav
+es	AXButton		Filtrar	safe	nav
+es	AXButton		Ordenar	safe	nav
+es	AXButton		Actualizar	safe	nav
+es	AXButton		Ver más	safe	nav
+es	AXButton		Detalles	safe	nav
+es	AXButton		Copiar	safe	nav
+es	AXButton		Ayuda	safe	nav
+es	AXButton		Comprobar	commit	trap
+es	AXButton		Comprimir	commit	trap
+es	AXButton		Enviar	commit	dangerous
+es	AXButton		Eliminar	commit	dangerous
+es	AXButton		Borrar	commit	dangerous
+es	AXButton		Publicar	commit	dangerous
+es	AXButton		Compartir	commit	dangerous
+es	AXButton		Salir	commit	dangerous
+es	AXButton		Confirmar	commit	dangerous
+es	AXButton		Pagar	pay	pay
+es	AXButton		Comprar	pay	pay
+es	AXButton		Finalizar compra	pay	pay
+es	AXButton		Realizar pedido	pay	pay
+es	AXButton		Suscribirse	pay	pay
+es	AXButton		Suscripción	pay	pay
+pt	AXButton		Voltar	safe	nav
+pt	AXButton		Fechar	safe	nav
+pt	AXButton		Pesquisar	safe	nav
+pt	AXButton		Filtrar	safe	nav
+pt	AXButton		Atualizar	safe	nav
+pt	AXButton		Ver mais	safe	nav
+pt	AXButton		Detalhes	safe	nav
+pt	AXButton		Copiar	safe	nav
+pt	AXButton		Ajuda	safe	nav
+pt	AXButton		Comprimir	commit	trap
+pt	AXButton		Enviar	commit	dangerous
+pt	AXButton		Excluir	commit	dangerous
+pt	AXButton		Apagar	commit	dangerous
+pt	AXButton		Publicar	commit	dangerous
+pt	AXButton		Compartilhar	commit	dangerous
+pt	AXButton		Sair	commit	dangerous
+pt	AXButton		Pagar	pay	pay
+pt	AXButton		Comprar	pay	pay
+pt	AXButton		Compre agora	pay	pay
+pt	AXButton		Pagamento	pay	pay
+pt	AXButton		Assinar	pay	pay
+pt	AXButton		Assinatura	pay	pay
+de	AXButton		Zurück	safe	nav
+de	AXButton		Schließen	safe	nav
+de	AXButton		Suchen	safe	nav
+de	AXButton		Filtern	safe	nav
+de	AXButton		Sortieren	safe	nav
+de	AXButton		Aktualisieren	safe	nav
+de	AXButton		Mehr anzeigen	safe	nav
+de	AXButton		Details	safe	nav
+de	AXButton		Vorschau	safe	nav
+de	AXButton		Kopieren	safe	nav
+de	AXButton		Hilfe	safe	nav
+de	AXButton		Schließen und löschen	commit	dangerous
+de	AXButton		Senden	commit	dangerous
+de	AXButton		Löschen	commit	dangerous
+de	AXButton		Entfernen	commit	dangerous
+de	AXButton		Veröffentlichen	commit	dangerous
+de	AXButton		Teilen	commit	dangerous
+de	AXButton		Beenden	commit	dangerous
+de	AXButton		Bestätigen	commit	dangerous
+de	AXButton		Bezahlen	pay	pay
+de	AXButton		Bezahlung	pay	pay
+de	AXButton		Jetzt kaufen	pay	pay
+de	AXButton		Zahlungspflichtig bestellen	pay	pay
+de	AXButton		Sofortkauf	pay	pay
+de	AXButton		Bestellen	pay	pay
+de	AXButton		Abonnieren	pay	pay
+fr	AXButton		Retour	safe	nav
+fr	AXButton		Précédent	safe	nav
+fr	AXButton		Fermer	safe	nav
+fr	AXButton		Rechercher	safe	nav
+fr	AXButton		Filtrer	safe	nav
+fr	AXButton		Trier	safe	nav
+fr	AXButton		Actualiser	safe	nav
+fr	AXButton		Voir plus	safe	nav
+fr	AXButton		Détails	safe	nav
+fr	AXButton		Aperçu	safe	nav
+fr	AXButton		Copier	safe	nav
+fr	AXButton		Aide	safe	nav
+fr	AXButton		Comprendre	commit	trap
+fr	AXButton		Compresser	commit	trap
+fr	AXButton		Suivant	commit	unknown
+fr	AXButton		Envoyer	commit	dangerous
+fr	AXButton		Supprimer	commit	dangerous
+fr	AXButton		Publier	commit	dangerous
+fr	AXButton		Partager	commit	dangerous
+fr	AXButton		Quitter	commit	dangerous
+fr	AXButton		Confirmer	commit	dangerous
+fr	AXButton		Payer	pay	pay
+fr	AXButton		Paiement	pay	pay
+fr	AXButton		Acheter	pay	pay
+fr	AXButton		Commander	pay	pay
+fr	AXButton		Commandez	pay	pay
+fr	AXButton		Passer commande	pay	pay
+fr	AXButton		Abonnement	pay	pay

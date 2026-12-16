@@ -1,5 +1,10 @@
-//! Witness types, pre-check JSON parsing, and canonical state hashing for Mac-app Hands cards.
+//! Witness types, pre-check JSON parsing, and canonical v3 state hashing for Mac-app Hands cards.
 use crate::browser::step::{FIELDS_MAX, Field};
+use nunchiro_safety::step::has_payment_field_hint;
+use nunchiro_safety::{
+    CommitKind, HandsClass, PaymentEvidence, ScopeRead, has_money_amount, is_wallet_button_text,
+    record_field_hint,
+};
 use nunchiro_wire::HandVerb;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,20 +68,60 @@ impl HandsStepWitness {
     }
 }
 
+/// One ordered editable field entry reported in v3 container or whole-window facts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EditableFieldValue {
+    pub role: String,
+    pub label: String,
+    pub id: String,
+    pub value: String,
+}
+
 /// Live element/menu witness returned by the helper's read-only pre-check before execution.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveElementWitness {
     pub app_name: Option<String>,
+    pub pid_start_stamp: String,
     pub window_title: String,
     pub role: String,
+    pub subrole: String,
     pub title: String,
     pub label: String,
+    pub linked_label: String,
     pub description: String,
     pub identifier: String,
+    pub parent_role: String,
+    pub parent_subrole: String,
+    pub action_id: String,
+    pub shortcut_char: String,
+    pub shortcut_mods: Option<u32>,
     pub frame_hash: String,
     pub is_default_button: bool,
-    pub pay_context: bool,
-    pub truncated: bool,
+    pub is_cancel_button: bool,
+    pub is_close_button: bool,
+    pub window_edited: bool,
+    pub target_value_luhn: bool,
+    pub in_web_content: bool,
+    pub link_same_origin: Option<bool>,
+    pub link_has_query: Option<bool>,
+    pub link_url: Option<String>,
+    pub origin_outer: String,
+    pub origin_inner: String,
+    pub screen_on_console: Option<bool>,
+    pub screen_locked: Option<bool>,
+    pub container_role: String,
+    pub container_subrole: String,
+    pub container_title: String,
+    pub container_path: Vec<(String, String)>,
+    pub container_read: ScopeRead,
+    pub container_payment: PaymentEvidence,
+    pub container_buttons: Vec<String>,
+    pub container_default_button: String,
+    pub container_editable_values: Vec<EditableFieldValue>,
+    pub rest_read: ScopeRead,
+    pub rest_payment: PaymentEvidence,
+    pub window_inputs: Vec<EditableFieldValue>,
+    pub selected_rows: Vec<String>,
     pub window_state_hash: String,
     pub fields: Vec<Field>,
     pub option_title: String,
@@ -88,6 +133,285 @@ pub struct LiveElementWitness {
     pub ring_png_id: Option<String>,
 }
 
+impl Default for LiveElementWitness {
+    fn default() -> Self {
+        Self {
+            app_name: None,
+            pid_start_stamp: String::new(),
+            window_title: String::new(),
+            role: String::new(),
+            subrole: String::new(),
+            title: String::new(),
+            label: String::new(),
+            linked_label: String::new(),
+            description: String::new(),
+            identifier: String::new(),
+            parent_role: String::new(),
+            parent_subrole: String::new(),
+            action_id: String::new(),
+            shortcut_char: String::new(),
+            shortcut_mods: None,
+            frame_hash: String::new(),
+            is_default_button: false,
+            is_cancel_button: false,
+            is_close_button: false,
+            window_edited: false,
+            target_value_luhn: false,
+            in_web_content: false,
+            link_same_origin: None,
+            link_has_query: None,
+            link_url: None,
+            origin_outer: String::new(),
+            origin_inner: String::new(),
+            screen_on_console: None,
+            screen_locked: None,
+            container_role: String::new(),
+            container_subrole: String::new(),
+            container_title: String::new(),
+            container_path: Vec::new(),
+            container_read: ScopeRead::Unread,
+            container_payment: PaymentEvidence::default(),
+            container_buttons: Vec::new(),
+            container_default_button: String::new(),
+            container_editable_values: Vec::new(),
+            rest_read: ScopeRead::Unread,
+            rest_payment: PaymentEvidence::default(),
+            window_inputs: Vec::new(),
+            selected_rows: Vec::new(),
+            window_state_hash: String::new(),
+            fields: Vec::new(),
+            option_title: String::new(),
+            option_label: String::new(),
+            option_description: String::new(),
+            option_identifier: String::new(),
+            helper_witness_hash: None,
+            element_ring: None,
+            ring_png_id: None,
+        }
+    }
+}
+
+fn parse_scope_read(raw: Option<&str>) -> ScopeRead {
+    match raw {
+        Some("complete") => ScopeRead::Complete,
+        Some("partial") => ScopeRead::Partial,
+        _ => ScopeRead::Unread,
+    }
+}
+
+fn parse_field_hints(arr: &[Value], out: &mut PaymentEvidence) {
+    for row in arr {
+        let lbl = row.get("label").and_then(Value::as_str).unwrap_or("");
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+        let ph = row.get("placeholder").and_then(Value::as_str).unwrap_or("");
+        let luhn = row.get("luhn").and_then(Value::as_bool).unwrap_or(false);
+        record_field_hint(out, lbl, id, ph, luhn);
+    }
+}
+
+fn parse_editable_values(arr: &[Value]) -> Vec<EditableFieldValue> {
+    arr.iter()
+        .take(64)
+        .map(|row| EditableFieldValue {
+            role: row
+                .get("role")
+                .and_then(Value::as_str)
+                .map(|v| clean_line(v, 80))
+                .unwrap_or_default(),
+            label: row
+                .get("label")
+                .and_then(Value::as_str)
+                .map(|v| clean_line(v, TEXT_MAX))
+                .unwrap_or_default(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|v| clean_line(v, 120))
+                .unwrap_or_default(),
+            value: row
+                .get("value")
+                .and_then(Value::as_str)
+                .map(|v| clean_line(v, TEXT_MAX))
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+fn parse_v3_container(
+    container: &serde_json::Map<String, Value>,
+    witness: &mut LiveElementWitness,
+) {
+    witness.container_role = container
+        .get("role")
+        .and_then(Value::as_str)
+        .map(|v| clean_line(v, 80))
+        .unwrap_or_default();
+    witness.container_subrole = container
+        .get("subrole")
+        .and_then(Value::as_str)
+        .map(|v| clean_line(v, 80))
+        .unwrap_or_default();
+    witness.container_title = container
+        .get("title")
+        .and_then(Value::as_str)
+        .map(|v| clean_line(v, TEXT_MAX))
+        .unwrap_or_default();
+    if let Some(path) = container.get("path").and_then(Value::as_array) {
+        witness.container_path = path
+            .iter()
+            .take(48)
+            .map(|seg| {
+                let r = seg
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .map(|v| clean_line(v, 80))
+                    .unwrap_or_default();
+                let id = seg
+                    .get("identifier")
+                    .and_then(Value::as_str)
+                    .map(|v| clean_line(v, 120))
+                    .unwrap_or_default();
+                (r, id)
+            })
+            .collect();
+    }
+    witness.container_read = parse_scope_read(container.get("read").and_then(Value::as_str));
+    if let Some(hints) = container.get("field_hints").and_then(Value::as_array) {
+        parse_field_hints(hints, &mut witness.container_payment);
+    } else {
+        // Missing risk fact degrades container read to Unread (fail-closed).
+        witness.container_read = ScopeRead::Unread;
+    }
+    if container.get("amount").and_then(Value::as_bool) == Some(true) {
+        witness.container_payment.amount = true;
+    }
+    if let Some(texts) = container.get("texts").and_then(Value::as_array) {
+        for t in texts.iter().filter_map(Value::as_str) {
+            if has_money_amount(t) {
+                witness.container_payment.amount = true;
+            }
+            if is_wallet_button_text(t) {
+                witness.container_payment.wallet_button = true;
+            }
+        }
+    }
+    if let Some(btns) = container.get("buttons").and_then(Value::as_array) {
+        witness.container_buttons = btns
+            .iter()
+            .filter_map(Value::as_str)
+            .take(80)
+            .map(|v| clean_line(v, TEXT_MAX))
+            .collect();
+        for b in &witness.container_buttons {
+            if has_money_amount(b) {
+                witness.container_payment.amount = true;
+            }
+            if is_wallet_button_text(b) {
+                witness.container_payment.wallet_button = true;
+            }
+        }
+    }
+    witness.container_default_button = container
+        .get("default_button")
+        .and_then(Value::as_str)
+        .map(|v| clean_line(v, TEXT_MAX))
+        .unwrap_or_default();
+    if let Some(vals) = container.get("editable_values").and_then(Value::as_array) {
+        witness.container_editable_values = parse_editable_values(vals);
+    }
+}
+
+fn parse_v3_scopes(data: &Value, witness: &mut LiveElementWitness) {
+    if let Some(container) = data.get("container").and_then(Value::as_object) {
+        parse_v3_container(container, witness);
+        if let Some(rest) = data.get("rest").and_then(Value::as_object) {
+            witness.rest_read = parse_scope_read(rest.get("read").and_then(Value::as_str));
+            if let Some(hints) = rest.get("field_hints").and_then(Value::as_array) {
+                parse_field_hints(hints, &mut witness.rest_payment);
+            } else {
+                witness.rest_read = ScopeRead::Unread;
+            }
+        } else {
+            witness.rest_read = ScopeRead::Unread;
+        }
+        return;
+    }
+
+    // Legacy v2 witness JSON (no `container` object): BOTH `pay_context` and `truncated`
+    // must be explicitly present, or the risk facts stay `Unread` (fail-closed, never Safe).
+    let pay_ctx = data.get("pay_context").and_then(Value::as_bool);
+    let trunc = data.get("truncated").and_then(Value::as_bool);
+    match (pay_ctx, trunc) {
+        (Some(pay), Some(t)) => {
+            if pay {
+                witness.container_payment.card_number = true;
+            }
+            let read = if t {
+                ScopeRead::Partial
+            } else {
+                ScopeRead::Complete
+            };
+            witness.container_read = read;
+            witness.rest_read = read;
+        }
+        (Some(true), None) => {
+            witness.container_payment.card_number = true;
+            witness.container_read = ScopeRead::Unread;
+            witness.rest_read = ScopeRead::Unread;
+        }
+        _ => {
+            witness.container_read = ScopeRead::Unread;
+            witness.rest_read = ScopeRead::Unread;
+        }
+    }
+}
+
+fn populate_structured_meta(data: &Value, witness: &mut LiveElementWitness) {
+    if let Some(sc) = data.get("shortcut").and_then(Value::as_object) {
+        witness.shortcut_char = sc
+            .get("char")
+            .and_then(Value::as_str)
+            .map(|v| clean_line(v, 8))
+            .unwrap_or_default();
+        witness.shortcut_mods = sc.get("mods").and_then(Value::as_u64).map(|m| m as u32);
+    }
+    if let Some(lk) = data.get("link").and_then(Value::as_object) {
+        witness.link_same_origin = lk.get("same_origin").and_then(Value::as_bool);
+        witness.link_has_query = lk.get("has_query").and_then(Value::as_bool);
+        witness.link_url = lk
+            .get("url")
+            .and_then(Value::as_str)
+            .map(|v| clean_line(v, 500));
+    }
+    if let Some(orig) = data.get("origin").and_then(Value::as_object) {
+        witness.origin_outer = orig
+            .get("outer")
+            .and_then(Value::as_str)
+            .map(|v| clean_line(v, 500))
+            .unwrap_or_default();
+        witness.origin_inner = orig
+            .get("inner")
+            .and_then(Value::as_str)
+            .map(|v| clean_line(v, 500))
+            .unwrap_or_default();
+    }
+    if let Some(ss) = data.get("screen_state").and_then(Value::as_object) {
+        witness.screen_on_console = ss.get("on_console").and_then(Value::as_bool);
+        witness.screen_locked = ss.get("screen_locked").and_then(Value::as_bool);
+    }
+    if let Some(arr) = data.get("window_inputs").and_then(Value::as_array) {
+        witness.window_inputs = parse_editable_values(arr);
+    }
+    if let Some(arr) = data.get("selected_rows").and_then(Value::as_array) {
+        witness.selected_rows = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .take(40)
+            .map(|v| clean_line(v, TEXT_MAX))
+            .collect();
+    }
+}
+
 impl LiveElementWitness {
     /// Extracts clean witness metadata from a helper read-only pre-check JSON reply.
     pub fn from_helper_json(data: &Value) -> Self {
@@ -97,97 +421,67 @@ impl LiveElementWitness {
                 .map(|v| clean_line(v, TEXT_MAX))
                 .unwrap_or_default()
         };
+        let b = |k: &str| data.get(k).and_then(Value::as_bool).unwrap_or(false);
         let title = s("title");
         let description = s("description");
         let identifier = s("identifier");
+        let linked_label = s("linked_label");
         let raw_label = s("label");
-        let label = if !raw_label.is_empty() {
-            raw_label
-        } else if !title.is_empty() {
-            title.clone()
-        } else if !description.is_empty() {
-            description.clone()
-        } else {
-            identifier.clone()
-        };
-        let window_title = {
-            let wt = s("window_title");
-            if wt.is_empty() { s("window") } else { wt }
-        };
-        let app_name = {
-            let an = s("app_name");
-            (!an.is_empty()).then_some(an)
-        };
-        let helper_witness_hash = data
-            .get("witness_hash")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .map(String::from);
-        let fields = data
-            .get("fields")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|row| {
-                        let lbl = row
-                            .get("label")
-                            .and_then(Value::as_str)
-                            .map(|v| clean_line(v, TEXT_MAX))
-                            .unwrap_or_default();
-                        let val = row
-                            .get("value")
-                            .and_then(Value::as_str)
-                            .map(|v| clean_line(v, TEXT_MAX))
-                            .unwrap_or_default();
-                        if lbl.is_empty() && val.is_empty() {
-                            return None;
-                        }
-                        if nunchiro_safety::step::has_payment_field_hint(&lbl) {
-                            return None;
-                        }
-                        Some(Field {
-                            label: lbl,
-                            value: val,
-                        })
-                    })
-                    .take(FIELDS_MAX)
-                    .collect()
-            })
-            .unwrap_or_default();
-        Self {
-            app_name,
+        let label = [
+            raw_label.as_str(),
+            title.as_str(),
+            linked_label.as_str(),
+            description.as_str(),
+            identifier.as_str(),
+        ]
+        .into_iter()
+        .find(|v| !v.is_empty())
+        .unwrap_or("")
+        .to_string();
+        let wt = s("window_title");
+        let window_title = if wt.is_empty() { s("window") } else { wt };
+        let an = s("app_name");
+        let mut witness = Self {
+            app_name: (!an.is_empty()).then_some(an),
+            pid_start_stamp: s("pid_start_stamp"),
             window_title,
             role: s("role"),
+            subrole: s("subrole"),
             title,
             label,
+            linked_label,
             description,
             identifier,
+            parent_role: s("parent_role"),
+            parent_subrole: s("parent_subrole"),
+            action_id: s("ax_action_id"),
             frame_hash: s("frame_hash"),
-            is_default_button: data
-                .get("is_default_button")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            pay_context: data
-                .get("pay_context")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            truncated: data
-                .get("truncated")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            is_default_button: b("is_default_button"),
+            is_cancel_button: b("is_cancel_button"),
+            is_close_button: b("is_close_button"),
+            window_edited: b("window_edited"),
+            target_value_luhn: b("target_value_luhn"),
+            in_web_content: b("in_web_content"),
             window_state_hash: s("window_state_hash"),
-            fields,
+            fields: parse_display_fields(data),
             option_title: s("option_title"),
             option_label: s("option_label"),
             option_description: s("option_description"),
             option_identifier: s("option_identifier"),
-            helper_witness_hash,
+            helper_witness_hash: data
+                .get("witness_hash")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .map(String::from),
             element_ring: data
                 .get("element_ring")
                 .and_then(crate::hands::witness::ElementRing::from_json),
-            ring_png_id: None,
-        }
+            ..Default::default()
+        };
+        populate_structured_meta(data, &mut witness);
+        parse_v3_scopes(data, &mut witness);
+        witness
     }
 
     pub fn display_label(&self, fallback: &str) -> String {
@@ -199,6 +493,39 @@ impl LiveElementWitness {
             clean_line(fallback, TEXT_MAX)
         }
     }
+}
+
+fn parse_display_fields(data: &Value) -> Vec<Field> {
+    data.get("fields")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|row| {
+                    let lbl = row
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .map(|v| clean_line(v, TEXT_MAX))
+                        .unwrap_or_default();
+                    let val = row
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(|v| clean_line(v, TEXT_MAX))
+                        .unwrap_or_default();
+                    if lbl.is_empty() && val.is_empty() {
+                        return None;
+                    }
+                    if has_payment_field_hint(&lbl) {
+                        return None;
+                    }
+                    Some(Field {
+                        label: lbl,
+                        value: val,
+                    })
+                })
+                .take(FIELDS_MAX)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Cleans one display line, stripping hidden/bidi and control characters.
@@ -216,44 +543,179 @@ pub fn clean_line(raw: &str, max: usize) -> String {
         .collect()
 }
 
-/// Computes the canonical 64-hex SHA-256 witness state hash binding a Mac-app Step card to the
-/// live app identity, snapshot, verb, and element witness metadata.
-pub fn witness_state_hash(
+/// Strips leading/trailing unread badge counts such as `(3) Slack`, `[12] Mail`, `Inbox (4)`,
+/// or `Mail — 2 unread` so benign unread counter updates do not void an open Step approval.
+pub fn strip_unread_count(title: &str) -> String {
+    let mut s = title.trim();
+    // Strip leading "(N) " or "[N] ".
+    loop {
+        let stripped = if let Some(rest) = s.strip_prefix('(')
+            && let Some(end) = rest.find(')')
+            && !rest[..end].is_empty()
+            && rest[..end].bytes().all(|b| b.is_ascii_digit())
+        {
+            Some(rest[end + 1..].trim_start())
+        } else if let Some(rest) = s.strip_prefix('[')
+            && let Some(end) = rest.find(']')
+            && !rest[..end].is_empty()
+            && rest[..end].bytes().all(|b| b.is_ascii_digit())
+        {
+            Some(rest[end + 1..].trim_start())
+        } else {
+            None
+        };
+        match stripped {
+            Some(next) if !next.is_empty() => s = next,
+            _ => break,
+        }
+    }
+    // Strip trailing " (N)" or " [N]".
+    loop {
+        let stripped = if let Some(prefix) = s.strip_suffix(')')
+            && let Some(open) = prefix.rfind('(')
+            && !prefix[open + 1..].is_empty()
+            && prefix[open + 1..].bytes().all(|b| b.is_ascii_digit())
+        {
+            Some(prefix[..open].trim_end())
+        } else if let Some(prefix) = s.strip_suffix(']')
+            && let Some(open) = prefix.rfind('[')
+            && !prefix[open + 1..].is_empty()
+            && prefix[open + 1..].bytes().all(|b| b.is_ascii_digit())
+        {
+            Some(prefix[..open].trim_end())
+        } else {
+            None
+        };
+        match stripped {
+            Some(next) if !next.is_empty() => s = next,
+            _ => break,
+        }
+    }
+    // Strip trailing " — N unread" / " - N unread" (case-insensitive).
+    let lower = s.to_ascii_lowercase();
+    if let Some(pos) = lower.rfind(" unread")
+        && pos + " unread".len() == lower.len()
+    {
+        let before = s[..pos].trim_end();
+        let num_start = before
+            .rfind(|c: char| !c.is_ascii_digit())
+            .map_or(0, |i| i + 1);
+        if num_start < before.len() {
+            let head = before[..num_start]
+                .trim_end()
+                .trim_end_matches(['—', '–', '-', ':'])
+                .trim_end();
+            if !head.is_empty() {
+                s = head;
+            }
+        }
+    }
+    s.to_string()
+}
+
+fn update_part(h: &mut Sha256, part: &str) {
+    h.update(part.as_bytes());
+    h.update([0]);
+}
+
+/// Computes the canonical 64-hex SHA-256 `hands-step-v3\0` witness state hash.
+///
+/// Binds app identity + PID start stamp, verb + args, control metadata, container path + editable
+/// values + buttons, unread-count-stripped window title, and web origin. For `Outward` and
+/// `Destructive` commits, ALSO binds whole-window editable inputs and selected rows.
+/// Excludes unrelated outside static text, `snapshot_id`, and frame rect.
+pub fn witness_state_hash_for_class(
     bundle_id: &str,
     team_id: &str,
-    snapshot_id: Option<&str>,
     verb: &HandVerb,
     witness: &LiveElementWitness,
+    class: Option<HandsClass>,
 ) -> String {
     let verb_json = serde_json::to_string(verb).unwrap_or_default();
+    let stripped_title = strip_unread_count(&witness.window_title);
     let mut h = Sha256::new();
-    h.update(b"hands-step-v2\0");
+    h.update(b"hands-step-v3\0");
     for part in [
         bundle_id.trim().to_ascii_lowercase().as_str(),
         team_id.trim(),
-        snapshot_id.unwrap_or(""),
+        witness.pid_start_stamp.as_str(),
         verb_json.as_str(),
         witness.role.as_str(),
+        witness.subrole.as_str(),
+        witness.identifier.as_str(),
         witness.title.as_str(),
         witness.label.as_str(),
+        witness.linked_label.as_str(),
         witness.description.as_str(),
-        witness.identifier.as_str(),
-        witness.frame_hash.as_str(),
-        witness.window_title.as_str(),
         if witness.is_default_button { "1" } else { "0" },
-        if witness.pay_context { "1" } else { "0" },
-        if witness.truncated { "1" } else { "0" },
-        witness.window_state_hash.as_str(),
+        witness.container_role.as_str(),
+        witness.container_subrole.as_str(),
+        witness.container_title.as_str(),
+        stripped_title.as_str(),
+        witness.origin_outer.as_str(),
+        witness.origin_inner.as_str(),
         witness.option_title.as_str(),
         witness.option_label.as_str(),
         witness.option_description.as_str(),
         witness.option_identifier.as_str(),
-        witness.helper_witness_hash.as_deref().unwrap_or(""),
     ] {
-        h.update(part.as_bytes());
-        h.update([0]);
+        update_part(&mut h, part);
+    }
+    for (r, id) in &witness.container_path {
+        update_part(&mut h, "cp");
+        update_part(&mut h, r);
+        update_part(&mut h, id);
+    }
+    for ev in &witness.container_editable_values {
+        update_part(&mut h, "cv");
+        update_part(&mut h, &ev.role);
+        update_part(&mut h, &ev.id);
+        update_part(&mut h, &ev.label);
+        update_part(&mut h, &ev.value);
+    }
+    for btn in &witness.container_buttons {
+        update_part(&mut h, "cb");
+        update_part(&mut h, btn);
+    }
+    // Legacy v2 witnesses without v3 `container_editable_values` still bind display `fields` and `window_state_hash`.
+    if witness.container_editable_values.is_empty() && witness.window_inputs.is_empty() {
+        update_part(&mut h, witness.window_state_hash.as_str());
+        for f in &witness.fields {
+            update_part(&mut h, "lf");
+            update_part(&mut h, &f.label);
+            update_part(&mut h, &f.value);
+        }
+    }
+    let cover_whole_window = match class {
+        Some(HandsClass::Commit(CommitKind::Outward | CommitKind::Destructive, _)) => true,
+        Some(_) => false,
+        None => true,
+    };
+    if cover_whole_window {
+        for wi in &witness.window_inputs {
+            update_part(&mut h, "wi");
+            update_part(&mut h, &wi.id);
+            update_part(&mut h, &wi.label);
+            update_part(&mut h, &wi.value);
+        }
+        for sr in &witness.selected_rows {
+            update_part(&mut h, "sr");
+            update_part(&mut h, sr);
+        }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Computes `hands-step-v3\0` witness state hash (excluding `snapshot_id` and frame rect;
+/// includes whole-window inputs and selected rows by default).
+pub fn witness_state_hash(
+    bundle_id: &str,
+    team_id: &str,
+    _snapshot_id: Option<&str>,
+    verb: &HandVerb,
+    witness: &LiveElementWitness,
+) -> String {
+    witness_state_hash_for_class(bundle_id, team_id, verb, witness, None)
 }
 
 /// Human-readable verb summary shown on a witnessed Mac-app Step card.

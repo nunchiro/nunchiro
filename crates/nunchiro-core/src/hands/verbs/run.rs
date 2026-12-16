@@ -1,14 +1,17 @@
 //! Helper verb dispatch, precheck/classify/execute pipeline, screenshot handling, and lease cleanup.
 use super::facts::{
     control_facts, ingest_witness_png, is_valid_witness_hash, parse_precheck_witness,
-    update_live_cursor,
+    redact_snapshot_reply, update_live_cursor,
 };
 use super::{is_mutating_verb, mint_target_permit};
 use crate::hands::{HandsCaller, OutboxBridge, broker, lease, live, log, stage, step, witness};
-use nunchiro_safety::{HandsAppPermit, StepDecision, decide_hands_step};
+use nunchiro_safety::{HandsAppPermit, StepDecision, classify_hands_action, decide_hands_step};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
 use serde_json::{Value, json};
 use std::path::Path;
+
+/// Protocol version required for v3 scoped facts / readable snapshot v2 jobs (floor remains `HANDS_PROTOCOL_VERSION = 2`).
+pub const HANDS_FACTS_V3_PROTOCOL: u32 = 3;
 
 #[derive(Default)]
 struct HelperVerbOpts<'a> {
@@ -17,6 +20,15 @@ struct HelperVerbOpts<'a> {
     expected_witness_hash: Option<&'a str>,
     min_protocol: u32,
     allow_picker: Option<bool>,
+    read_text: Option<bool>,
+}
+
+fn effective_v3_or_floor_protocol(home: &Path) -> u32 {
+    if broker::for_home(home).helper_protocol_version() >= HANDS_FACTS_V3_PROTOCOL {
+        HANDS_FACTS_V3_PROTOCOL
+    } else {
+        nunchiro_wire::HANDS_PROTOCOL_VERSION
+    }
 }
 
 fn run_helper_verb(
@@ -46,6 +58,9 @@ fn run_helper_verb(
     if let Some(ap) = opts.allow_picker {
         payload["allow_picker"] = json!(ap);
     }
+    if let Some(rt) = opts.read_text {
+        payload["read_text"] = json!(rt);
+    }
     drop(permit);
     stage::ensure_helper_running(home);
     broker::for_home(home).run_with_min_protocol(
@@ -65,6 +80,42 @@ pub(super) fn dispatch_targeted_verb(
 ) -> Result<HandsReply, String> {
     let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
+    let verified_team = permit.team_id().to_string();
+    let is_session_read = caller.session_id.is_some()
+        && matches!(verb, HandVerb::Snapshot { .. } | HandVerb::Windows { .. });
+    if is_session_read && let Some(sid) = caller.session_id.as_deref() {
+        lease::refresh_kill_switch_from_broker(home);
+        let now_ms = crate::queue::now_ms();
+        let leases = lease::for_home(home);
+        if !leases.is_kill_switch_ready()
+            && leases.has_live_lease(sid, &verified_bundle, &verified_team, now_ms)
+        {
+            stage::ensure_helper_running(home);
+            lease::ensure_kill_switch_armed(home)?;
+        }
+        // Read lease gate: session Snapshot and Windows require a live lease (0 op cost).
+        leases.check_active(
+            sid,
+            &verified_bundle,
+            &verified_team,
+            crate::queue::now_ms(),
+        )?;
+    }
+    let read_text = if matches!(verb, HandVerb::Snapshot { .. }) {
+        // Force read_text = false for all session callers until lease-scoped consent lands.
+        Some(false)
+    } else {
+        None
+    };
+    let min_protocol = if is_mutating_verb(verb) {
+        nunchiro_wire::HANDS_PROTOCOL_VERSION
+    } else if matches!(verb, HandVerb::Snapshot { .. })
+        && broker::for_home(home).helper_protocol_version() >= HANDS_FACTS_V3_PROTOCOL
+    {
+        HANDS_FACTS_V3_PROTOCOL
+    } else {
+        0
+    };
     let mut data = run_helper_verb(
         home,
         caller,
@@ -73,11 +124,8 @@ pub(super) fn dispatch_targeted_verb(
         verb,
         HelperVerbOpts {
             snapshot_id: snapshot_id.as_deref(),
-            min_protocol: if is_mutating_verb(verb) {
-                nunchiro_wire::HANDS_PROTOCOL_VERSION
-            } else {
-                0
-            },
+            min_protocol,
+            read_text,
             ..Default::default()
         },
     )?;
@@ -89,6 +137,9 @@ pub(super) fn dispatch_targeted_verb(
         None,
         crate::queue::now_ms(),
     );
+    if matches!(verb, HandVerb::Snapshot { .. }) {
+        redact_snapshot_reply(&mut data);
+    }
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
         data,
@@ -181,6 +232,7 @@ pub(super) fn handle_screenshot(
             expected_witness_hash: None,
             min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
             allow_picker: Some(false),
+            read_text: None,
         },
     ) {
         Ok(d) => d,
@@ -294,6 +346,7 @@ fn execute_witnessed_verb(
             expected_witness_hash: Some(expected_hash),
             min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
             allow_picker: None,
+            read_text: None,
         },
     );
     let mut data = match res {
@@ -426,7 +479,6 @@ fn dispatch_scroll_verb(
 ) -> Result<HandsReply, String> {
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
-    step::invalidate_for(home, session_id, &verified_bundle);
     let exhausted = lease::for_home(home)
         .consume_op(session_id, &verified_bundle, &verified_team, now_ms)?
         .ops_left
@@ -528,7 +580,7 @@ fn dispatch_agent_mutating_verb(
     }
 
     // Phase 1: read-only helper pre-check BEFORE any mutating verb runs (never execute first),
-    // requiring helper protocol >= HANDS_PROTOCOL_VERSION so older helpers never receive precheck.
+    // pinning min_protocol to v3 when connected to a v3 helper (and keeping v2 as floor).
     let mut inspect = run_helper_verb(
         home,
         caller,
@@ -539,8 +591,9 @@ fn dispatch_agent_mutating_verb(
             snapshot_id: snapshot_id.as_deref(),
             precheck: true,
             expected_witness_hash: None,
-            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            min_protocol: effective_v3_or_floor_protocol(home),
             allow_picker: None,
+            read_text: None,
         },
     )?;
     if inspect.get("handoff").and_then(Value::as_bool) == Some(true) {
@@ -557,18 +610,19 @@ fn dispatch_agent_mutating_verb(
         });
     }
     let witness = parse_precheck_witness(home, &verified_bundle, inspect)?;
-    let state_hash = step::witness_state_hash(
-        &verified_bundle,
-        &verified_team,
-        snapshot_id.as_deref(),
-        verb,
-        &witness,
-    );
     let menu_refs: Vec<&str> = match verb {
         HandVerb::Menu { path } => path.iter().map(String::as_str).collect(),
         _ => Vec::new(),
     };
     let facts = control_facts(verb, &witness, &menu_refs);
+    let class = classify_hands_action(&facts);
+    let state_hash = step::witness_state_hash_for_class(
+        &verified_bundle,
+        &verified_team,
+        verb,
+        &witness,
+        Some(class),
+    );
     let decision = decide_hands_step(&facts, &state_hash, approved_state.as_deref());
     apply_step_decision(
         home,

@@ -7,12 +7,81 @@ import Foundation
 /// Immutable witness captured at `Snapshot` time and re-verified before `Press` / `SetValue` / `Select`.
 struct ElementWitness: Equatable {
     let role: String
+    let subrole: String
     let title: String
     let label: String
+    let linkedLabel: String
     let description: String
     let identifier: String
     let frameHash: String
     let isDefaultButton: Bool
+    let isCancelButton: Bool
+    let isCloseButton: Bool
+    let parentRole: String
+    let parentSubrole: String
+    let actionId: String
+    let shortcutChar: String
+    let shortcutMods: Int?
+    let linkSameOrigin: Bool?
+    let linkHasQuery: Bool?
+    let linkUrl: String?
+    let targetValueLuhn: Bool
+
+    init(
+        role: String,
+        subrole: String = "",
+        title: String,
+        label: String,
+        linkedLabel: String = "",
+        description: String,
+        identifier: String,
+        frameHash: String,
+        isDefaultButton: Bool,
+        isCancelButton: Bool = false,
+        isCloseButton: Bool = false,
+        parentRole: String = "",
+        parentSubrole: String = "",
+        actionId: String = "",
+        shortcutChar: String = "",
+        shortcutMods: Int? = nil,
+        linkSameOrigin: Bool? = nil,
+        linkHasQuery: Bool? = nil,
+        linkUrl: String? = nil,
+        targetValueLuhn: Bool = false
+    ) {
+        self.role = role
+        self.subrole = subrole
+        self.title = title
+        self.label = label
+        self.linkedLabel = linkedLabel
+        self.description = description
+        self.identifier = identifier
+        self.frameHash = frameHash
+        self.isDefaultButton = isDefaultButton
+        self.isCancelButton = isCancelButton
+        self.isCloseButton = isCloseButton
+        self.parentRole = parentRole
+        self.parentSubrole = parentSubrole
+        self.actionId = actionId
+        self.shortcutChar = shortcutChar
+        self.shortcutMods = shortcutMods
+        self.linkSameOrigin = linkSameOrigin
+        self.linkHasQuery = linkHasQuery
+        self.linkUrl = linkUrl
+        self.targetValueLuhn = targetValueLuhn
+    }
+
+    /// Compares core identity fields between snapshot time and live re-verification.
+    func matchesCoreIdentity(_ other: ElementWitness) -> Bool {
+        role == other.role
+            && subrole == other.subrole
+            && title == other.title
+            && label == other.label
+            && description == other.description
+            && identifier == other.identifier
+            && frameHash == other.frameHash
+            && isDefaultButton == other.isDefaultButton
+    }
 
     func witnessHash(
         bundleId: String,
@@ -26,8 +95,10 @@ struct ElementWitness: Equatable {
             teamId: teamId,
             windowTitle: windowTitle,
             role: role,
+            subrole: subrole,
             title: title,
             label: label,
+            linkedLabel: linkedLabel,
             description: description,
             identifier: identifier,
             frameHash: frameHash,
@@ -38,35 +109,66 @@ struct ElementWitness: Equatable {
     }
 
     func optionSpecString() -> String {
-        [role, title, label, description, identifier, frameHash, isDefaultButton ? "1" : "0"]
+        [role, subrole, title, label, description, identifier, frameHash, isDefaultButton ? "1" : "0"]
             .joined(separator: "\u{1f}")
     }
 }
 
-/// Pure node description used to summarize an enclosing window or sheet subtree.
-struct WindowContextNode {
-    let role: String
-    let subrole: String
-    let title: String
+/// Structured payment-field metadata reported to the Rust safety kernel (never holds secret/card values).
+struct FieldHintFact: Equatable {
     let label: String
-    let description: String
-    let identifier: String
-    let value: String?
-    let isSecure: Bool
+    let id: String
+    let placeholder: String
+    let luhn: Bool
+    let secure: Bool
+
+    func toDict() -> [String: Any] {
+        [
+            "label": label,
+            "id": id,
+            "placeholder": placeholder,
+            "luhn": luhn,
+            "secure": secure,
+        ]
+    }
 }
 
-/// Bounded, redacted summary of an enclosing window or sheet for witness hashing and Pay detection.
-struct WindowContextSummary: Equatable {
+/// Two-pass scoped context facts returned in precheck v3 (zero policy word-lists in Swift).
+struct ScopedContextSummary: Equatable {
+    let containerRole: String
+    let containerSubrole: String
+    let containerTitle: String
+    let containerPath: [[String: String]]
+    let containerRead: String
+    let containerButtons: [String]
+    let containerDefaultButton: String
+    let containerFieldHints: [FieldHintFact]
+    let containerTexts: [String]
+    let containerEditableValues: [[String: String]]
+    let restRead: String
+    let restFieldHints: [FieldHintFact]
+    let windowInputs: [[String: String]]
+    let selectedRows: [String]
+    let originOuter: String
+    let originInner: String
+    let inWebContent: Bool
+    let windowEdited: Bool
     let fields: [[String: String]]
     let windowStateHash: String
-    let payContext: Bool
-    let truncated: Bool
 }
 
 struct IndexedElement {
     let index: UInt32
     let witness: ElementWitness
     let element: AXUIElement
+    let isSecure: Bool
+
+    init(index: UInt32, witness: ElementWitness, element: AXUIElement, isSecure: Bool = false) {
+        self.index = index
+        self.witness = witness
+        self.element = element
+        self.isSecure = isSecure
+    }
 }
 
 struct ProcessKey: Hashable {
@@ -88,14 +190,100 @@ struct StoredSnapshot {
     let elements: [UInt32: IndexedElement]
 }
 
+enum SnapshotResolveResult {
+    case ok(StoredSnapshot, IndexedElement, VerifiedTargetProcess)
+    case evicted
+    case stale
+}
+
 enum PreconditionCheckResult {
     case ok(
         liveWindowTitle: String,
         liveWitness: ElementWitness,
-        windowCtx: WindowContextSummary,
+        scopedCtx: ScopedContextSummary,
         defaultButtons: [AXUIElement]
     )
     case refusal([String: Any])
+}
+
+/// Pure per-caller LRU snapshot eviction tracker (4 per caller, 32 total) testable without live AX.
+struct SnapshotLRUCache<Value> {
+    let maxPerCaller: Int
+    let maxTotal: Int
+    let maxEvictedHistory: Int
+
+    private(set) var entries: [String: (callerKey: String, value: Value)] = [:]
+    private(set) var order: [String] = []
+    private var evictedHistory: [(id: String, callerKey: String)] = []
+
+    init(maxPerCaller: Int = 4, maxTotal: Int = 32, maxEvictedHistory: Int = 256) {
+        self.maxPerCaller = maxPerCaller
+        self.maxTotal = maxTotal
+        self.maxEvictedHistory = maxEvictedHistory
+    }
+
+    @discardableResult
+    mutating func insert(id: String, callerKey: String, value: Value) -> [Value] {
+        var evicted: [Value] = []
+        entries[id] = (callerKey: callerKey, value: value)
+        order.removeAll(where: { $0 == id })
+        order.append(id)
+        evictedHistory.removeAll(where: { $0.id == id })
+
+        // 1. Evict this caller's own oldest snapshots first whenever caller exceeds `maxPerCaller`.
+        while callerCount(callerKey) > maxPerCaller {
+            guard let idx = order.firstIndex(where: { entries[$0]?.callerKey == callerKey }) else {
+                break
+            }
+            let evictedId = order.remove(at: idx)
+            if let removed = entries.removeValue(forKey: evictedId) {
+                recordEvicted(id: evictedId, callerKey: removed.callerKey)
+                evicted.append(removed.value)
+            }
+        }
+
+        // 2. Enforce global total cap by evicting the globally oldest entry.
+        while order.count > maxTotal {
+            let evictedId = order.removeFirst()
+            if let removed = entries.removeValue(forKey: evictedId) {
+                recordEvicted(id: evictedId, callerKey: removed.callerKey)
+                evicted.append(removed.value)
+            }
+        }
+        return evicted
+    }
+
+    mutating func touch(id: String) {
+        guard entries[id] != nil else { return }
+        order.removeAll(where: { $0 == id })
+        order.append(id)
+    }
+
+    func lookup(id: String, callerKey: String) -> Value? {
+        guard let item = entries[id], item.callerKey == callerKey else { return nil }
+        return item.value
+    }
+
+    func wasEvicted(id: String, callerKey: String) -> Bool {
+        evictedHistory.contains { $0.id == id && $0.callerKey == callerKey }
+    }
+
+    func callerCount(_ callerKey: String) -> Int {
+        entries.values.reduce(0) { $0 + ($1.callerKey == callerKey ? 1 : 0) }
+    }
+
+    mutating func removeAll() {
+        entries.removeAll()
+        order.removeAll()
+        evictedHistory.removeAll()
+    }
+
+    private mutating func recordEvicted(id: String, callerKey: String) {
+        evictedHistory.append((id: id, callerKey: callerKey))
+        if evictedHistory.count > maxEvictedHistory {
+            evictedHistory.removeFirst(evictedHistory.count - maxEvictedHistory)
+        }
+    }
 }
 
 /// Closed `AXUIElement` verb engine running on a dedicated background worker queue so the helper's
@@ -108,9 +296,19 @@ final class AXEngine: @unchecked Sendable {
         qos: .userInitiated
     )
     let axTimeoutSeconds: Float = 3.0
-    let maxSnapshots = 16
-    let maxTreeDepth = 12
-    let maxIndexedElements = 400
+    let maxSnapshotsPerCaller = 4
+    let maxTotalSnapshots = 32
+    let maxTreeDepth = 48
+    let maxSemanticTreeDepth = 20
+    let maxVisitedNodes = 4000
+    let maxIndexedElements = 800
+    let maxSnapshotSeconds: Double = 1.5
+    let maxSnapshotReplyBytes = 400 * 1024
+    let maxContainerNodes = 1500
+    let maxContainerSeconds: Double = 0.4
+    let maxRestNodes = 4000
+    let maxRestSeconds: Double = 0.4
+    let maxOutsideSiblingErrors = 16
     let ownerIdleThresholdSeconds: Double = 2.0
     let ownerYieldMaxWaitSeconds: Double = 2.4
     let ownerYieldPollInterval: TimeInterval = 0.2
@@ -118,8 +316,7 @@ final class AXEngine: @unchecked Sendable {
     let electronPopulatePollInterval: TimeInterval = 0.04
 
     // Accessed exclusively on `workerQueue`.
-    private var snapshotOrder: [String] = []
-    private(set) var snapshots: [String: StoredSnapshot] = [:]
+    var snapshotCache = SnapshotLRUCache<StoredSnapshot>(maxPerCaller: 4, maxTotal: 32)
     // Guarded by `manualAXLock` (independent of `workerQueue`) so KillSwitch can restore
     // `AXManualAccessibility = false` immediately even while an AX verb is stuck on `workerQueue`.
     private let manualAXLock = NSLock()
@@ -738,8 +935,7 @@ final class AXEngine: @unchecked Sendable {
     func shutdownCleanup() {
         emergencyRestoreManualAX()
         workerQueue.sync {
-            snapshots.removeAll()
-            snapshotOrder.removeAll()
+            snapshotCache.removeAll()
         }
     }
 
@@ -777,11 +973,13 @@ final class AXEngine: @unchecked Sendable {
                 }
                 let windowName = verbObj["window"] as? String ?? ""
                 let includeTree = verbObj["tree"] as? Bool ?? false
+                let readText = args["read_text"] as? Bool ?? false
                 return try runSnapshot(
                     spec: spec,
                     callerKey: callerKey,
                     windowQuery: windowName,
-                    includeTree: includeTree
+                    includeTree: includeTree,
+                    readText: readText
                 )
 
             case "press":
@@ -992,6 +1190,9 @@ final class AXEngine: @unchecked Sendable {
     }
 
     func restoreManualAXIfAlive(for key: ProcessKey) {
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            return
+        }
         guard HandsPolicy.processStartStamp(pid: key.pid) == key.startStamp else {
             return
         }
@@ -1007,8 +1208,8 @@ final class AXEngine: @unchecked Sendable {
     func releaseManualAXIfUnused(for key: ProcessKey) {
         let tracked = manualAXLock.withLock { enabledManualAX.contains(key) }
         guard tracked else { return }
-        let stillReferenced = snapshots.values.contains {
-            $0.pid == key.pid && $0.startStamp == key.startStamp
+        let stillReferenced = snapshotCache.entries.values.contains {
+            $0.value.pid == key.pid && $0.value.startStamp == key.startStamp
         }
         guard !stillReferenced else { return }
         manualAXLock.withLock { _ = enabledManualAX.remove(key) }
@@ -1016,15 +1217,37 @@ final class AXEngine: @unchecked Sendable {
     }
 
     func storeSnapshot(_ snap: StoredSnapshot) {
-        snapshots[snap.snapshotId] = snap
-        snapshotOrder.removeAll(where: { $0 == snap.snapshotId })
-        snapshotOrder.append(snap.snapshotId)
-        while snapshotOrder.count > maxSnapshots {
-            let evictedId = snapshotOrder.removeFirst()
-            if let evicted = snapshots.removeValue(forKey: evictedId) {
-                releaseManualAXIfUnused(for: ProcessKey(pid: evicted.pid, startStamp: evicted.startStamp))
-            }
+        let evicted = snapshotCache.insert(id: snap.snapshotId, callerKey: snap.callerKey, value: snap)
+        for old in evicted {
+            releaseManualAXIfUnused(for: ProcessKey(pid: old.pid, startStamp: old.startStamp))
         }
+    }
+
+    func resolveSnapshot(
+        spec: AllowlistSpec,
+        callerKey: String,
+        snapshotId: String?
+    ) throws -> (StoredSnapshot, VerifiedTargetProcess)? {
+        guard !callerKey.isEmpty,
+              let sid = snapshotId,
+              !sid.isEmpty,
+              let stored = snapshotCache.lookup(id: sid, callerKey: callerKey) else {
+            return nil
+        }
+        snapshotCache.touch(id: sid)
+        guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
+              stored.teamId == spec.teamId else {
+            throw HelperError.message("hands_app_not_allowed: snapshot belongs to a different app identity")
+        }
+        let proc = try HandsPolicy.verifyLiveProcess(
+            pid: stored.pid,
+            expectedBundleId: spec.bundleId,
+            expectedTeamId: spec.teamId,
+            electronHint: spec.electron || stored.electron,
+            allowBrowser: spec.allowBrowser,
+            expectedStartStamp: stored.startStamp
+        )
+        return (stored, proc)
     }
 
     func resolveVerifiedElement(
@@ -1032,20 +1255,23 @@ final class AXEngine: @unchecked Sendable {
         callerKey: String,
         snapshotId: String?,
         index: UInt32
-    ) throws -> (StoredSnapshot, IndexedElement, VerifiedTargetProcess)? {
-        guard !callerKey.isEmpty,
-              let sid = snapshotId,
-              !sid.isEmpty,
-              let stored = snapshots[sid],
-              stored.callerKey == callerKey else {
-            return nil
+    ) throws -> SnapshotResolveResult {
+        guard !callerKey.isEmpty, let sid = snapshotId, !sid.isEmpty else {
+            return .stale
         }
+        guard let stored = snapshotCache.lookup(id: sid, callerKey: callerKey) else {
+            if snapshotCache.wasEvicted(id: sid, callerKey: callerKey) {
+                return .evicted
+            }
+            return .stale
+        }
+        snapshotCache.touch(id: sid)
         guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
               stored.teamId == spec.teamId else {
             throw HelperError.message("hands_app_not_allowed: snapshot belongs to a different app identity")
         }
         guard let item = stored.elements[index] else {
-            return nil
+            return .stale
         }
         // Re-verify live process signature AND PID start timestamp immediately before action (TOCTOU defense).
         let proc = try HandsPolicy.verifyLiveProcess(
@@ -1056,7 +1282,7 @@ final class AXEngine: @unchecked Sendable {
             allowBrowser: spec.allowBrowser,
             expectedStartStamp: stored.startStamp
         )
-        return (stored, item, proc)
+        return .ok(stored, item, proc)
     }
 }
 

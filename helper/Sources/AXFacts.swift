@@ -1,20 +1,23 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import CryptoKit
 import Foundation
 
 extension AXEngine {
-    // MARK: - Witness Hashing, Window Context Summarization & Menu Policy
+    // MARK: - Witness Hashing, Luhn Redaction, Screen State & Menu Policy
 
     /// Deterministic SHA-256 witness digest binding element metadata to its app, live window title,
-    /// enclosing window/sheet field state hash, and optional resolved `Select` child witness.
+    /// scoped container state hash, and optional resolved `Select` child witness.
     static func computeElementWitnessHash(
         bundleId: String,
         teamId: String,
         windowTitle: String,
         role: String,
+        subrole: String = "",
         title: String,
         label: String,
+        linkedLabel: String = "",
         description: String,
         identifier: String,
         frameHash: String,
@@ -23,13 +26,15 @@ extension AXEngine {
         optionSpec: String = ""
     ) -> String {
         let spec = [
-            "ax-witness-v2",
+            "ax-witness-v3",
             HandsPolicy.asciiLower(bundleId),
             teamId,
             windowTitle,
             role,
+            subrole,
             title,
             label,
+            linkedLabel,
             description,
             identifier,
             frameHash,
@@ -86,48 +91,12 @@ extension AXEngine {
         return cleaned.trimmingCharacters(in: .whitespaces)
     }
 
-    static func normalizeForScan(_ raw: String) -> String {
-        var stripped = ""
-        stripped.reserveCapacity(raw.count)
-        for scalar in raw.unicodeScalars {
-            let v = scalar.value
-            if v == 0x00AD || v == 0x034F || v == 0x061C || v == 0x180E
-                || (0x200B...0x200F).contains(v)
-                || (0x2028...0x202E).contains(v)
-                || (0x2060...0x206F).contains(v)
-                || (0xFE00...0xFE0F).contains(v)
-                || v == 0xFEFF
-                || (0xE0000...0xE007F).contains(v)
-                || (0x0300...0x036F).contains(v)
-            {
-                continue
-            }
-            if (0xFF01...0xFF5E).contains(v), let ascii = UnicodeScalar(v - 0xFEE0) {
-                stripped.unicodeScalars.append(ascii)
-            } else if v == 0x3000 {
-                stripped.append(" ")
-            } else if v == 0xFFE5 {
-                stripped.append("¥")
-            } else if v == 0xFFE6 {
-                stripped.append("₩")
-            } else if v == 0xFFE1 {
-                stripped.append("£")
-            } else if v == 0xFFE0 {
-                stripped.append("¢")
-            } else {
-                stripped.unicodeScalars.append(scalar)
-            }
-        }
-        return stripped
-            .lowercased()
-            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
-    }
-
+    /// Kept in Swift so raw payment card numbers NEVER leave the helper process.
     static func looksLikeLuhnCardNumber(_ raw: String) -> Bool {
-        let digits = raw.filter { $0.isASCII && $0.isNumber }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = trimmed.filter { $0.isASCII && $0.isNumber }
         guard digits.count >= 13 && digits.count <= 19 else { return false }
-        // Only treat values that are predominantly card-number formatting (digits, spaces, dashes).
-        let allowed = raw.allSatisfy { ($0.isASCII && $0.isNumber) || $0 == " " || $0 == "-" }
+        let allowed = trimmed.allSatisfy { ($0.isASCII && $0.isNumber) || $0 == " " || $0 == "-" }
         guard allowed else { return false }
         var sum = 0
         for (i, ch) in digits.reversed().enumerated() {
@@ -141,296 +110,110 @@ extension AXEngine {
         return sum % 10 == 0
     }
 
-    static func hasPaymentFieldHint(_ raw: String) -> Bool {
-        let norm = normalizeForScan(raw)
-        if norm.isEmpty { return false }
-        let tokens = [
-            "cc-number", "cc-exp", "cc-csc", "cardnumber", "card_number",
-            "card number", "securitycode", "security_code", "security code",
-            "cvv", "cvc", "iban", "credit card", "debit card", "routing number",
-            "bank account", "카드번호", "카드 번호", "カード番号",
-        ]
-        return tokens.contains { norm.contains($0) }
-    }
-
-    static func hasMoneyAmount(_ raw: String) -> Bool {
-        let norm = normalizeForScan(raw)
-        if norm.isEmpty { return false }
-        let chars = Array(norm)
-        let currencySymbols: Set<Character> = ["$", "€", "£", "¥", "₩", "₹", "¢"]
-        for (i, ch) in chars.enumerated() {
-            if currencySymbols.contains(ch) {
-                let next = i + 1 < chars.count ? chars[i + 1] : nil
-                let next2 = i + 2 < chars.count ? chars[i + 2] : nil
-                let prev = i > 0 ? chars[i - 1] : nil
-                let prev2 = i > 1 ? chars[i - 2] : nil
-                let digitAfter = (next?.isASCII == true && next?.isNumber == true)
-                    || (next?.isWhitespace == true && next2?.isASCII == true && next2?.isNumber == true)
-                let digitBefore = (prev?.isASCII == true && prev?.isNumber == true)
-                    || (prev?.isWhitespace == true && prev2?.isASCII == true && prev2?.isNumber == true)
-                if digitAfter || digitBefore {
-                    return true
-                }
-            }
-            if ch == "원" || ch == "円" || ch == "元" {
-                let backStart = max(0, i - 3)
-                if i > 0 && chars[backStart..<i].contains(where: { $0.isASCII && $0.isNumber }) {
-                    return true
-                }
-            }
+    /// Replaces standalone or embedded Luhn-valid 13-19 digit card numbers with `[card number]`.
+    static func redactLuhnCardNumbers(_ raw: String) -> String {
+        if looksLikeLuhnCardNumber(raw) {
+            return "[card number]"
         }
-        if raw.lowercased().contains("zł") && norm.contains(where: { $0.isASCII && $0.isNumber }) {
-            return true
-        }
-        let codes: Set<String> = [
-            "usd", "eur", "gbp", "jpy", "krw", "cad", "aud", "chf", "cny", "inr",
-            "pln", "sek", "nok", "dkk", "czk", "huf", "brl", "mxn", "hkd", "sgd",
-            "nzd", "zar", "zl",
-        ]
-        var words: [String] = []
-        var cur = ""
-        for ch in chars {
-            if ch.isASCII && (ch.isLetter || ch.isNumber) {
-                cur.append(ch)
-            } else if !cur.isEmpty {
-                words.append(cur)
-                cur = ""
-            }
-        }
-        if !cur.isEmpty { words.append(cur) }
-        if words.count >= 2 {
-            for i in 0..<(words.count - 1) {
-                let a = words[i]
-                let b = words[i + 1]
-                let aDigit = a.contains(where: { $0.isASCII && $0.isNumber })
-                let bDigit = b.contains(where: { $0.isASCII && $0.isNumber })
-                if (codes.contains(a) && bDigit) || (aDigit && codes.contains(b)) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    static func hasPayContextSignal(_ raw: String) -> Bool {
-        if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return false
-        }
-        if hasMoneyAmount(raw) || hasPaymentFieldHint(raw) {
-            return true
-        }
-        let norm = normalizeForScan(raw)
-        let cjkPay = [
-            "결제", "구매", "주문", "송금", "이체", "후원", "총액", "합계", "청구", "충전", "구독",
-            "支払い", "支払う", "購入", "注文", "送金", "振込", "決済", "合計", "課金", "購読", "チェックアウト",
-            "结账", "結帳", "付款", "支付", "购买", "購買", "下单", "下單", "转账", "轉帳", "订阅", "訂閱",
-        ]
-        if cjkPay.contains(where: { norm.contains($0) }) {
-            return true
-        }
-        var words: [String] = []
-        var cur = ""
-        for ch in norm {
-            if ch.isASCII && (ch.isLetter || ch.isNumber) {
-                cur.append(ch)
-            } else if !cur.isEmpty {
-                words.append(cur)
-                cur = ""
-            }
-        }
-        if !cur.isEmpty { words.append(cur) }
-        let singleKeywords: Set<String> = [
-            "total", "subtotal", "tax", "checkout", "pay", "paid", "payment", "payments", "billing",
-            "buy", "buys", "buying", "bought",
-            "purchase", "purchases", "purchased", "purchasing",
-            "order", "orders", "ordered", "ordering",
-            "subscribe", "subscribes", "subscribed", "subscribing", "subscription", "subscriptions",
-            "donate", "donates", "donated", "donating", "donation", "donations",
-            "transfer", "transfers", "transferred", "transferring",
-            "charge", "charges", "book", "booking", "bookings", "wallet", "remit", "remittance",
-            "cvv", "cvc", "iban", "kasse", "zahlung", "paiement", "facturation",
-            "pago", "pagamento", "cobranca", "assinatura", "suscripcion",
-        ]
-        if words.contains(where: { singleKeywords.contains($0) }) {
-            return true
-        }
-        if words.count >= 2 {
-            for i in 0..<(words.count - 1) {
-                let pair = (words[i], words[i + 1])
-                if pair == ("check", "out")
-                    || pair == ("apple", "pay")
-                    || pair == ("google", "pay")
-                    || pair == ("place", "order")
-                    || pair == ("card", "number")
-                    || pair == ("credit", "card")
-                    || pair == ("debit", "card")
-                {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    /// Pure summarization of enclosing window/sheet nodes into bounded non-secure/non-payment
-    /// `fields`, deterministic `windowStateHash`, `payContext`, and `truncated`.
-    static func summarizeWindowContext(
-        windowTitle: String,
-        nodes: [WindowContextNode],
-        maxFields: Int = 20,
-        truncated: Bool = false
-    ) -> WindowContextSummary {
-        var payContext = hasPayContextSignal(windowTitle)
-        var fields: [[String: String]] = []
-        var digestEntries: [String] = []
-        var staticCount = 0
-
-        for node in nodes {
-            let lowRole = HandsPolicy.asciiLower(node.role)
-            let lowSub = HandsPolicy.asciiLower(node.subrole)
-            if node.isSecure
-                || Self.secureRoleTokens.contains(lowRole)
-                || Self.secureRoleTokens.contains(lowSub)
-            {
-                continue
-            }
-
-            let keyLabel = cleanDisplayText(
-                !node.label.isEmpty ? node.label
-                    : (!node.title.isEmpty ? node.title
-                        : (!node.description.isEmpty ? node.description : node.identifier)),
-                maxLen: 200
-            )
-            let metaPayHint = [node.title, node.label, node.description, node.identifier]
-                .contains(where: { hasPaymentFieldHint($0) })
-            let valueLuhn = node.value.map { looksLikeLuhnCardNumber($0) } ?? false
-            let isPaymentField = metaPayHint || valueLuhn
-
-            if isPaymentField {
-                payContext = true
-                // Never include payment field values in fields or plaintext state.
-                continue
-            }
-
-            if !payContext {
-                if [node.title, node.label, node.description, node.identifier]
-                    .contains(where: { hasPayContextSignal($0) })
-                {
-                    payContext = true
-                } else if let v = node.value, hasPayContextSignal(v) {
-                    payContext = true
-                }
-            }
-
-            if Self.valueFieldRoles.contains(node.role) {
-                let cleanVal = cleanDisplayText(node.value ?? "", maxLen: 200)
-                let key = !node.identifier.isEmpty ? node.identifier : keyLabel
-                let valDigest = sha256Hex(node.value ?? "")
-                digestEntries.append("\(node.role)\u{1f}\(key)\u{1f}\(valDigest)")
-                if fields.count < maxFields && (!cleanVal.isEmpty || !keyLabel.isEmpty) {
-                    if !cleanVal.isEmpty {
-                        fields.append([
-                            "label": keyLabel.isEmpty ? node.role : keyLabel,
-                            "value": cleanVal,
-                        ])
+        let chars = Array(raw)
+        var out = ""
+        out.reserveCapacity(raw.count)
+        var i = 0
+        while i < chars.count {
+            if chars[i].isASCII && chars[i].isNumber {
+                var j = i
+                var digitCount = 0
+                while j < chars.count {
+                    let c = chars[j]
+                    if c.isASCII && c.isNumber {
+                        digitCount += 1
+                        j += 1
+                    } else if (c == " " || c == "-") && j + 1 < chars.count && chars[j + 1].isASCII && chars[j + 1].isNumber {
+                        j += 1
+                    } else {
+                        break
                     }
                 }
-            } else if Self.staticTextRoles.contains(node.role), staticCount < 100 {
-                staticCount += 1
-                let text = node.value ?? (!node.title.isEmpty ? node.title : node.description)
-                let key = !node.identifier.isEmpty ? node.identifier : keyLabel
-                let valDigest = sha256Hex(text)
-                digestEntries.append("\(node.role)\u{1f}\(key)\u{1f}\(valDigest)")
+                let candidate = String(chars[i..<j])
+                if digitCount >= 13 && digitCount <= 19 && looksLikeLuhnCardNumber(candidate) {
+                    out.append("[card number]")
+                } else {
+                    out.append(candidate)
+                }
+                i = j
+            } else {
+                out.append(chars[i])
+                i += 1
             }
         }
-
-        let stateSpec = (["ax-window-state-v1", windowTitle, truncated ? "1" : "0"] + digestEntries)
-            .joined(separator: "\0")
-        return WindowContextSummary(
-            fields: fields,
-            windowStateHash: sha256Hex(stateSpec),
-            payContext: payContext,
-            truncated: truncated
-        )
+        return out
     }
 
-    /// Merges an `AXSheet` context with its parent window behind it so `payContext` and `truncated`
-    /// from the parent window are never hidden behind a confirmation sheet.
-    static func mergeSheetAndParentContext(
-        sheet: WindowContextSummary,
-        parent: WindowContextSummary
-    ) -> WindowContextSummary {
-        let combinedPay = sheet.payContext || parent.payContext
-        let combinedTrunc = sheet.truncated || parent.truncated
-        let combinedSpec = [
-            "ax-sheet-parent-v1",
-            sheet.windowStateHash,
-            parent.windowStateHash,
-            combinedPay ? "1" : "0",
-            combinedTrunc ? "1" : "0",
-        ].joined(separator: "\0")
-        let mergedFields = Array((sheet.fields + parent.fields).prefix(20))
-        return WindowContextSummary(
-            fields: mergedFields,
-            windowStateHash: sha256Hex(combinedSpec),
-            payContext: combinedPay,
-            truncated: combinedTrunc
-        )
+    /// Screen-lock and console-session facts from `CGSessionCopyCurrentDictionary()` (fail-closed on nil/off-console).
+    static func currentScreenState() -> (onConsole: Bool, screenLocked: Bool) {
+        let dict = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return parseScreenState(from: dict)
     }
+
+    static func parseScreenState(from dict: [String: Any]?) -> (onConsole: Bool, screenLocked: Bool) {
+        guard let dict else {
+            return (onConsole: false, screenLocked: true)
+        }
+        let rawOnConsole = dict[kCGSessionOnConsoleKey as String]
+        let onConsole: Bool
+        if let b = rawOnConsole as? Bool {
+            onConsole = b
+        } else if let n = rawOnConsole as? NSNumber {
+            onConsole = n.boolValue
+        } else {
+            onConsole = false
+        }
+        if !onConsole {
+            return (onConsole: false, screenLocked: true)
+        }
+        let rawLocked = dict["CGSSessionScreenIsLocked"]
+        let locked: Bool
+        if let b = rawLocked as? Bool {
+            locked = b
+        } else if let n = rawLocked as? NSNumber {
+            locked = n.boolValue
+        } else {
+            locked = false
+        }
+        return (onConsole: true, screenLocked: locked)
+    }
+
+    static func originKey(from urlString: String) -> String? {
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        if let port = url.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    // MARK: - Menu Policy
 
     private static let localizedServicesTitles: Set<String> = [
-        "services",
-        "서비스",
-        "サービス",
-        "服务",
-        "服務",
-        "servicios",
-        "serviços",
-        "servicos",
-        "dienste",
-        "servizi",
-        "voorzieningen",
-        "службы",
-        "usługi",
-        "uslugi",
-        "servisler",
-        "tjänster",
-        "tjanster",
-        "tjenester",
-        "palvelut",
-        "služby",
-        "sluzby",
-        "szolgáltatások",
-        "الخدمات",
-        "שירותים",
-        "บริการ",
-        "dịch vụ",
-        "сервіси",
-        "послуги",
-        "serveis",
-        "υπηρεσίες",
-        "servicii",
-        "usluge",
-        "layanan",
-        "perkhidmatan",
-        "सेवाएँ",
-        "सेवाएं",
+        "services", "서비스", "サービス", "服务", "服務", "servicios", "serviços", "servicos",
+        "dienste", "servizi", "voorzieningen", "службы", "usługi", "uslugi", "servisler",
+        "tjänster", "tjanster", "tjenester", "palvelut", "služby", "sluzby", "szolgáltatások",
+        "الخدمات", "שירותים", "บริการ", "dịch vụ", "сервіси", "послуги", "serveis", "υπηρεσίες",
+        "servicii", "usluge", "layanan", "perkhidmatan", "सेवाएँ", "सेवाएं",
     ]
 
     static func isLocalizedServicesTitle(_ raw: String) -> Bool {
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return false }
-        if localizedServicesTitles.contains(normalized) {
-            return true
-        }
+        if localizedServicesTitles.contains(normalized) { return true }
         let folded = normalized.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
         return localizedServicesTitles.contains(folded)
     }
 
-    /// Validates a menu path against forbidden system menus (Apple menu at depth 0, Services at any depth
-    /// across macOS locales).
     static func validateMenuPath(_ path: [String]) throws {
         guard !path.isEmpty else {
             throw HelperError.message("hands_unsupported_op: menu requires non-empty `path`")
@@ -459,201 +242,682 @@ extension AXEngine {
         submenuTitle: String? = nil,
         submenuIdentifier: String? = nil
     ) -> Bool {
-        if depth == 0 && index == 0 {
-            return true
-        }
+        if depth == 0 && index == 0 { return true }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = HandsPolicy.asciiLower(trimmed)
         if depth == 0 && (lowered.isEmpty || lowered == "apple" || trimmed == "\u{f8ff}") {
             return true
         }
-        if isLocalizedServicesTitle(trimmed) {
-            return true
-        }
-        if let st = submenuTitle, isLocalizedServicesTitle(st) {
-            return true
-        }
+        if isLocalizedServicesTitle(trimmed) { return true }
+        if let st = submenuTitle, isLocalizedServicesTitle(st) { return true }
         for token in [subrole, identifier, submenuIdentifier].compactMap({ $0 }) {
             let low = HandsPolicy.asciiLower(token)
-            if low.contains("services") || low.contains("_nsservices") {
-                return true
-            }
+            if low.contains("services") || low.contains("_nsservices") { return true }
         }
-        // Structural fail-closed guard: inside macOS's standard App menu (menu bar index 1),
-        // the Services submenu has a submenu child and no command-key shortcut in every locale.
         if depth == 1 && inAppMenu && hasSubmenu {
             let cmd = (cmdChar ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if cmd.isEmpty {
+            if cmd.isEmpty { return true }
+        }
+        return false
+    }
+
+    // MARK: - Two-Pass Scoped Context Inspection (Facts v3)
+
+    private func nodeHasEditableDescendant(_ node: any AXNode, expectedPid: pid_t, remainingDepth: Int) -> Bool {
+        guard remainingDepth > 0 else { return false }
+        let (children, _) = node.childrenWithStatus()
+        for child in children.prefix(64) where child.belongsToPid(expectedPid) {
+            let attrs = child.readBatchedAttrs()
+            let role = attrs.role.value ?? ""
+            if Self.isSecureAttrs(attrs) || Self.valueFieldRoles.contains(role) {
+                return true
+            }
+            if remainingDepth > 1 && nodeHasEditableDescendant(child, expectedPid: expectedPid, remainingDepth: remainingDepth - 1) {
                 return true
             }
         }
         return false
     }
 
-    // MARK: - Window Context Inspection & Witness Construction
-
-    /// Bounded read-only walk of an enclosing window or sheet `AXNode` subtree (strictly matching
-    /// PID and skipping `AXSecureTextField` / password / payment fields) to gather `fields`,
-    /// `window_state_hash`, and `pay_context`.
-    func inspectWindowContextNode(
-        root: any AXNode,
-        windowTitle: String,
+    private func resolveContainerAndOrigins(
+        target: any AXNode,
+        window: any AXNode,
         expectedPid: pid_t
-    ) -> WindowContextSummary {
-        var nodes: [WindowContextNode] = []
-        var visited = 0
-        var truncated = false
-        let maxNodes = 400
-        let maxChildrenPerNode = 128
-
-        func readStringTracked(_ node: any AXNode, _ attr: String) -> String {
-            let (raw, status) = node.stringAttributeWithStatus(attr)
-            if status == .error {
-                truncated = true
-            }
-            return raw ?? ""
+    ) -> (
+        container: any AXNode,
+        containerPath: [[String: String]],
+        originOuter: String,
+        originInner: String,
+        inWebContent: Bool
+    ) {
+        // Walk upward from target to window collecting ancestry (max 48 raw hops).
+        var chainFromTarget: [(node: any AXNode, attrs: BatchedNodeAttrs)] = []
+        var cur: (any AXNode)? = target
+        for _ in 0..<maxTreeDepth {
+            guard let n = cur, n.belongsToPid(expectedPid) else { break }
+            let attrs = n.readBatchedAttrs()
+            chainFromTarget.append((n, attrs))
+            if n.isEqualNode(window) { break }
+            cur = n.parentNode()
+        }
+        if chainFromTarget.last.map({ !$0.node.isEqualNode(window) }) ?? true {
+            chainFromTarget.append((window, window.readBatchedAttrs()))
         }
 
-        func walk(_ node: any AXNode, depth: Int) {
-            if depth > maxTreeDepth {
-                truncated = true
-                return
-            }
-            if visited >= maxNodes {
-                truncated = true
-                return
-            }
-            guard node.belongsToPid(expectedPid) else {
-                truncated = true
-                return
-            }
-            visited += 1
-            if isSingleSecureNode(node) {
-                return
-            }
-            let role = readStringTracked(node, kAXRoleAttribute)
-            let subrole = readStringTracked(node, kAXSubroleAttribute)
-            let rawTitle = readStringTracked(node, kAXTitleAttribute)
-            let description = readStringTracked(node, kAXDescriptionAttribute)
-            let help = readStringTracked(node, kAXHelpAttribute)
-            let identifier = readStringTracked(node, kAXIdentifierAttribute)
-            let title = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : identifier)
-            let label = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : (!help.isEmpty ? help : identifier))
-
-            let metaPaymentHint = [title, label, description, identifier]
-                .contains(where: { Self.hasPaymentFieldHint($0) })
-            let shouldReadValue = !metaPaymentHint
-                && (Self.valueFieldRoles.contains(role) || Self.staticTextRoles.contains(role))
-            let val: String?
-            if shouldReadValue {
-                let (displayVal, valStatus) = node.displayValueWithStatus(role: role)
-                if valStatus == .error {
-                    truncated = true
+        // Collect inner (nearest) and outer (outermost) AXWebArea URLs.
+        var originInner = ""
+        var originOuter = ""
+        var inWebContent = false
+        for item in chainFromTarget {
+            if item.attrs.role.value == "AXWebArea" {
+                inWebContent = true
+                let urlStr = item.attrs.url.value ?? ""
+                if !urlStr.isEmpty {
+                    if originInner.isEmpty { originInner = urlStr }
+                    originOuter = urlStr
                 }
-                val = displayVal
-            } else {
-                val = nil
-            }
-
-            nodes.append(WindowContextNode(
-                role: role,
-                subrole: subrole,
-                title: title,
-                label: label,
-                description: description,
-                identifier: identifier,
-                value: val,
-                isSecure: false
-            ))
-
-            let (children, childStatus) = node.childrenWithStatus()
-            if childStatus == .error {
-                truncated = true
-            }
-            if children.count > maxChildrenPerNode {
-                truncated = true
-            }
-            for child in children.prefix(maxChildrenPerNode) {
-                if visited >= maxNodes {
-                    truncated = true
-                    break
-                }
-                walk(child, depth: depth + 1)
             }
         }
 
-        walk(root, depth: 0)
-        return Self.summarizeWindowContext(
-            windowTitle: windowTitle,
-            nodes: nodes,
-            truncated: truncated
+        // Choose nearest semantic container (skipping the target itself if it is a control).
+        var chosenIdx = chainFromTarget.count - 1
+        var outermostWebIdx: Int?
+        for (idx, item) in chainFromTarget.enumerated() {
+            let role = item.attrs.role.value ?? ""
+            let subrole = item.attrs.subrole.value ?? ""
+            if role == "AXWebArea" {
+                outermostWebIdx = idx
+            }
+            if idx == 0 && !item.node.isEqualNode(window) { continue }
+            if role == "AXSheet" {
+                chosenIdx = idx
+                break
+            }
+            if role == "AXWindow" && (subrole == "AXDialog" || subrole == "AXSystemDialog") {
+                chosenIdx = idx
+                break
+            }
+            if subrole == "AXApplicationDialog"
+                || subrole == "AXApplicationAlertDialog"
+                || subrole == "AXLandmarkForm"
+            {
+                chosenIdx = idx
+                break
+            }
+            if role == "AXGroup",
+               let t = item.attrs.title.value, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               nodeHasEditableDescendant(item.node, expectedPid: expectedPid, remainingDepth: 4)
+            {
+                chosenIdx = idx
+                break
+            }
+            if role == "AXToolbar" {
+                chosenIdx = idx
+                break
+            }
+        }
+        if chosenIdx == chainFromTarget.count - 1, let webIdx = outermostWebIdx {
+            chosenIdx = webIdx
+        }
+
+        // Build path from window down to chosen container.
+        var path: [[String: String]] = []
+        for idx in stride(from: chainFromTarget.count - 1, through: chosenIdx, by: -1) {
+            let a = chainFromTarget[idx].attrs
+            path.append([
+                "role": a.role.value ?? "",
+                "identifier": Self.cleanDisplayText(a.identifier.value ?? "", maxLen: 120),
+            ])
+        }
+        return (
+            container: chainFromTarget[chosenIdx].node,
+            containerPath: path,
+            originOuter: originOuter,
+            originInner: originInner,
+            inWebContent: inWebContent
         )
     }
 
-    func inspectWindowContext(
-        root: AXUIElement,
+    /// Two-pass scoped context scan producing pure v3 facts (no word-list decisions in Swift).
+    /// - Pass A walks the target's semantic container (1,500 nodes, depth 48, 400 ms); ANY unread
+    ///   node inside the container marks `containerRead = "partial"`.
+    /// - Pass B walks the rest of the window for payment fields (including nested `AXWebArea`s)
+    ///   plus whole-window inputs & selected rows (4,000 nodes, depth 48, 400 ms); outside sibling
+    ///   errors are tolerated up to `maxOutsideSiblingErrors` (16).
+    func inspectScopedContextNode(
+        target: any AXNode,
+        window: any AXNode,
         windowTitle: String,
         expectedPid: pid_t
-    ) -> WindowContextSummary {
-        inspectWindowContextNode(
-            root: RealAXNode(element: root, timeoutSeconds: axTimeoutSeconds),
+    ) -> ScopedContextSummary {
+        let resolved = resolveContainerAndOrigins(target: target, window: window, expectedPid: expectedPid)
+        let containerNode = resolved.container
+        let containerAttrs = containerNode.readBatchedAttrs()
+        let containerRole = containerAttrs.role.value ?? ""
+        let containerSubrole = containerAttrs.subrole.value ?? ""
+        let containerTitle = Self.cleanDisplayText(
+            containerAttrs.title.value ?? containerAttrs.description.value ?? "",
+            maxLen: 200
+        )
+        let windowEdited = window.isEdited()
+
+        // Resolve default button label inside container (if any).
+        var containerDefaultButton = ""
+        if let defBtn = containerNode.defaultButton(), defBtn.belongsToPid(expectedPid) {
+            let da = defBtn.readBatchedAttrs()
+            let lbl = da.title.value ?? da.description.value ?? da.identifier.value ?? ""
+            containerDefaultButton = Self.cleanDisplayText(lbl, maxLen: 200)
+        }
+
+        // --- Pass A: Container ---
+        var containerRead = containerAttrs.hasReadError ? "partial" : "complete"
+        var containerVisited = 0
+        let containerDeadline = Date().addingTimeInterval(maxContainerSeconds)
+        var containerButtons: [String] = []
+        var containerFieldHints: [FieldHintFact] = []
+        var containerTexts: [String] = []
+        var containerEditableValues: [[String: String]] = []
+        var fields: [[String: String]] = []
+        var windowInputs: [[String: String]] = []
+        var selectedRows: [String] = []
+
+        func walkContainer(_ node: any AXNode, rawDepth: Int) {
+            if Date() >= containerDeadline || rawDepth > maxTreeDepth || containerVisited >= maxContainerNodes {
+                containerRead = "partial"
+                return
+            }
+            guard node.belongsToPid(expectedPid) else {
+                containerRead = "partial"
+                return
+            }
+            containerVisited += 1
+            let attrs = node.readBatchedAttrs()
+            if attrs.hasReadError {
+                // Strict inside-container rule: ANY unread node inside container makes it Partial.
+                containerRead = "partial"
+                return
+            }
+            let role = attrs.role.value ?? ""
+            let rawTitle = attrs.title.value ?? ""
+            let desc = attrs.description.value ?? ""
+            let help = attrs.help.value ?? ""
+            let ident = attrs.identifier.value ?? ""
+            let placeholder = Self.cleanDisplayText(attrs.placeholder.value ?? "", maxLen: 200)
+            let linked = node.linkedLabelText(expectedPid: expectedPid) ?? ""
+            let keyLabel = Self.cleanDisplayText(
+                !rawTitle.isEmpty ? rawTitle
+                    : (!desc.isEmpty ? desc
+                        : (!linked.isEmpty ? linked : (!help.isEmpty ? help : ident))),
+                maxLen: 200
+            )
+
+            if Self.isSecureAttrs(attrs) {
+                let filled = node.secureFieldIsFilled()
+                containerFieldHints.append(FieldHintFact(
+                    label: keyLabel,
+                    id: Self.cleanDisplayText(ident, maxLen: 120),
+                    placeholder: placeholder,
+                    luhn: false,
+                    secure: true
+                ))
+                let entry: [String: String] = [
+                    "role": role,
+                    "label": keyLabel,
+                    "id": Self.cleanDisplayText(ident, maxLen: 120),
+                    "value": filled ? "filled" : "empty",
+                ]
+                containerEditableValues.append(entry)
+                if windowInputs.count < 40 { windowInputs.append(entry) }
+                return
+            }
+
+            if role == "AXButton" || role == "AXDefaultButton" || role == "AXMenuButton" {
+                if !keyLabel.isEmpty && containerButtons.count < 80 {
+                    containerButtons.append(keyLabel)
+                }
+                if !keyLabel.isEmpty && containerTexts.count < 120 {
+                    containerTexts.append(Self.redactLuhnCardNumbers(keyLabel))
+                }
+            } else if Self.staticTextRoles.contains(role) {
+                let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: 200)
+                if valSt == .error { containerRead = "partial" }
+                let text = Self.cleanDisplayText((valRaw?.isEmpty == false) ? valRaw! : rawTitle, maxLen: 200)
+                if !text.isEmpty && containerTexts.count < 120 {
+                    containerTexts.append(Self.redactLuhnCardNumbers(text))
+                }
+            } else if Self.valueFieldRoles.contains(role) {
+                let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: 500)
+                if valSt == .error { containerRead = "partial" }
+                let isLuhn = valRaw.map { Self.looksLikeLuhnCardNumber($0) } ?? false
+                containerFieldHints.append(FieldHintFact(
+                    label: keyLabel,
+                    id: Self.cleanDisplayText(ident, maxLen: 120),
+                    placeholder: placeholder,
+                    luhn: isLuhn,
+                    secure: false
+                ))
+                let safeVal = isLuhn ? "[card number]" : Self.redactLuhnCardNumbers(Self.cleanDisplayText(valRaw ?? "", maxLen: 200))
+                let entry: [String: String] = [
+                    "role": role,
+                    "label": keyLabel,
+                    "id": Self.cleanDisplayText(ident, maxLen: 120),
+                    "value": safeVal,
+                ]
+                containerEditableValues.append(entry)
+                if windowInputs.count < 40 { windowInputs.append(entry) }
+                if !isLuhn && !safeVal.isEmpty && fields.count < 20 {
+                    fields.append(["label": keyLabel.isEmpty ? role : keyLabel, "value": safeVal])
+                }
+            }
+
+            if matchesSelectedRow(role: role, attrs: attrs), !keyLabel.isEmpty, selectedRows.count < 40 {
+                selectedRows.append(keyLabel)
+            }
+
+            let (children, childStatus) = node.childrenWithStatus()
+            if childStatus == .error {
+                containerRead = "partial"
+                return
+            }
+            for child in children {
+                if Date() >= containerDeadline || containerVisited >= maxContainerNodes {
+                    containerRead = "partial"
+                    break
+                }
+                walkContainer(child, rawDepth: rawDepth + 1)
+            }
+        }
+
+        walkContainer(containerNode, rawDepth: 0)
+
+        // --- Pass B: Rest of Window (payment fields + whole-window inputs & selected rows) ---
+        var restRead = "complete"
+        var restFieldHints: [FieldHintFact] = []
+        if !containerNode.isEqualNode(window) {
+            var restVisited = 0
+            var outsideErrors = 0
+            let restDeadline = Date().addingTimeInterval(maxRestSeconds)
+
+            func walkRest(_ node: any AXNode, rawDepth: Int) {
+                if node.isEqualNode(containerNode) {
+                    return
+                }
+                if Date() >= restDeadline || rawDepth > maxTreeDepth || restVisited >= maxRestNodes {
+                    restRead = "partial"
+                    return
+                }
+                guard node.belongsToPid(expectedPid) else {
+                    restRead = "partial"
+                    return
+                }
+                restVisited += 1
+                let attrs = node.readBatchedAttrs()
+                if attrs.hasReadError {
+                    outsideErrors += 1
+                    if outsideErrors > maxOutsideSiblingErrors {
+                        restRead = "partial"
+                    }
+                    return
+                }
+                let role = attrs.role.value ?? ""
+                let rawTitle = attrs.title.value ?? ""
+                let desc = attrs.description.value ?? ""
+                let ident = attrs.identifier.value ?? ""
+                let placeholder = Self.cleanDisplayText(attrs.placeholder.value ?? "", maxLen: 200)
+                let linked = node.linkedLabelText(expectedPid: expectedPid) ?? ""
+                let keyLabel = Self.cleanDisplayText(
+                    !rawTitle.isEmpty ? rawTitle : (!desc.isEmpty ? desc : (!linked.isEmpty ? linked : ident)),
+                    maxLen: 200
+                )
+
+                if Self.isSecureAttrs(attrs) {
+                    let filled = node.secureFieldIsFilled()
+                    restFieldHints.append(FieldHintFact(
+                        label: keyLabel,
+                        id: Self.cleanDisplayText(ident, maxLen: 120),
+                        placeholder: placeholder,
+                        luhn: false,
+                        secure: true
+                    ))
+                    if windowInputs.count < 40 {
+                        windowInputs.append([
+                            "role": role,
+                            "label": keyLabel,
+                            "id": Self.cleanDisplayText(ident, maxLen: 120),
+                            "value": filled ? "filled" : "empty",
+                        ])
+                    }
+                    return
+                }
+
+                if Self.valueFieldRoles.contains(role) {
+                    let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: 500)
+                    if valSt == .error {
+                        outsideErrors += 1
+                        if outsideErrors > maxOutsideSiblingErrors { restRead = "partial" }
+                    }
+                    let isLuhn = valRaw.map { Self.looksLikeLuhnCardNumber($0) } ?? false
+                    restFieldHints.append(FieldHintFact(
+                        label: keyLabel,
+                        id: Self.cleanDisplayText(ident, maxLen: 120),
+                        placeholder: placeholder,
+                        luhn: isLuhn,
+                        secure: false
+                    ))
+                    if windowInputs.count < 40 {
+                        let safeVal = isLuhn ? "[card number]" : Self.redactLuhnCardNumbers(Self.cleanDisplayText(valRaw ?? "", maxLen: 200))
+                        windowInputs.append([
+                            "role": role,
+                            "label": keyLabel,
+                            "id": Self.cleanDisplayText(ident, maxLen: 120),
+                            "value": safeVal,
+                        ])
+                    }
+                } else if matchesSelectedRow(role: role, attrs: attrs), !keyLabel.isEmpty, selectedRows.count < 40 {
+                    selectedRows.append(keyLabel)
+                }
+
+                let (children, childStatus) = node.childrenWithStatus()
+                if childStatus == .error {
+                    outsideErrors += 1
+                    if outsideErrors > maxOutsideSiblingErrors {
+                        restRead = "partial"
+                    }
+                    return
+                }
+                for child in children {
+                    if Date() >= restDeadline || restVisited >= maxRestNodes {
+                        restRead = "partial"
+                        break
+                    }
+                    walkRest(child, rawDepth: rawDepth + 1)
+                }
+            }
+
+            walkRest(window, rawDepth: 0)
+        }
+
+        // Deterministic scoped state hash (excludes unrelated outside static prose).
+        var digestParts: [String] = [
+            "ax-window-state-v3",
+            containerRole,
+            containerSubrole,
+            containerTitle,
+            containerRead,
+            restRead,
+            resolved.originOuter,
+            resolved.originInner,
+        ]
+        for seg in resolved.containerPath {
+            digestParts.append("p:\(seg["role"] ?? ""):\(seg["identifier"] ?? "")")
+        }
+        for ev in containerEditableValues {
+            digestParts.append("v:\(ev["role"] ?? ""):\(ev["id"] ?? ""):\(ev["label"] ?? ""):\(Self.sha256Hex(ev["value"] ?? ""))")
+        }
+        for b in containerButtons {
+            digestParts.append("b:\(b)")
+        }
+        for wi in windowInputs {
+            digestParts.append("w:\(wi["id"] ?? ""):\(wi["label"] ?? ""):\(Self.sha256Hex(wi["value"] ?? ""))")
+        }
+        for sr in selectedRows {
+            digestParts.append("s:\(sr)")
+        }
+        let stateHash = Self.sha256Hex(digestParts.joined(separator: "\0"))
+
+        return ScopedContextSummary(
+            containerRole: containerRole,
+            containerSubrole: containerSubrole,
+            containerTitle: containerTitle,
+            containerPath: resolved.containerPath,
+            containerRead: containerRead,
+            containerButtons: containerButtons,
+            containerDefaultButton: containerDefaultButton,
+            containerFieldHints: containerFieldHints,
+            containerTexts: containerTexts,
+            containerEditableValues: containerEditableValues,
+            restRead: restRead,
+            restFieldHints: restFieldHints,
+            windowInputs: windowInputs,
+            selectedRows: selectedRows,
+            originOuter: resolved.originOuter,
+            originInner: resolved.originInner,
+            inWebContent: resolved.inWebContent,
+            windowEdited: windowEdited,
+            fields: fields,
+            windowStateHash: stateHash
+        )
+    }
+
+    private func matchesSelectedRow(role: String, attrs: BatchedNodeAttrs) -> Bool {
+        (role == "AXRow" || role == "AXOutlineRow" || role == "AXCell") && attrs.selected.value == true
+    }
+
+    func inspectScopedContext(
+        target: AXUIElement,
+        window: AXUIElement,
+        windowTitle: String,
+        expectedPid: pid_t
+    ) -> ScopedContextSummary {
+        inspectScopedContextNode(
+            target: RealAXNode(element: target, timeoutSeconds: axTimeoutSeconds),
+            window: RealAXNode(element: window, timeoutSeconds: axTimeoutSeconds),
             windowTitle: windowTitle,
             expectedPid: expectedPid
         )
     }
 
-    func computeWitness(
-        for node: any AXNode,
-        defaultButtons: [any AXNode] = []
+    func computeWitnessFromBatched(
+        node: any AXNode,
+        attrs: BatchedNodeAttrs,
+        linkedLabel: String = "",
+        defaultButtons: [any AXNode] = [],
+        cancelButtons: [any AXNode] = [],
+        closeButtons: [any AXNode] = [],
+        pageOrigin: String = "",
+        expectedPid: pid_t? = nil,
+        checkValueLuhn: Bool = false
     ) -> ElementWitness {
-        let role = node.stringAttribute(kAXRoleAttribute) ?? ""
-        let identifier = node.stringAttribute(kAXIdentifierAttribute) ?? ""
-        let rawTitle = node.stringAttribute(kAXTitleAttribute) ?? ""
-        let description = node.stringAttribute(kAXDescriptionAttribute) ?? ""
-        let help = node.stringAttribute(kAXHelpAttribute) ?? ""
+        let role = attrs.role.value ?? ""
+        let subrole = attrs.subrole.value ?? ""
+        let identifier = attrs.identifier.value ?? ""
+        let rawTitle = attrs.title.value ?? ""
+        let description = attrs.description.value ?? ""
+        let help = attrs.help.value ?? ""
         let title = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : identifier)
-        let label = !rawTitle.isEmpty ? rawTitle : (!description.isEmpty ? description : (!help.isEmpty ? help : identifier))
+        let label = !rawTitle.isEmpty ? rawTitle
+            : (!description.isEmpty ? description
+                : (!linkedLabel.isEmpty ? linkedLabel : (!help.isEmpty ? help : identifier)))
         let matchesDefault = defaultButtons.contains { node.isEqualNode($0) }
         let isDefault = Self.isDefaultButtonMatch(
             role: role,
             isWindowDefault: matchesDefault,
             isSheetDefault: false
         )
+        let isCancel = cancelButtons.contains { node.isEqualNode($0) }
+        let isClose = subrole == "AXCloseButton" || closeButtons.contains { node.isEqualNode($0) }
+
+        var parentRole = ""
+        var parentSubrole = ""
+        if let parent = node.parentNode() {
+            if expectedPid == nil || parent.belongsToPid(expectedPid!) {
+                let pa = parent.readBatchedAttrs()
+                parentRole = pa.role.value ?? ""
+                parentSubrole = pa.subrole.value ?? ""
+            }
+        }
+
+        let actionId = role == "AXMenuItem" ? identifier : ""
+        let shortcutChar = role == "AXMenuItem" ? (attrs.cmdChar.value ?? "") : ""
+        let shortcutMods = role == "AXMenuItem" ? attrs.cmdModifiers.value : nil
+
+        var linkSameOrigin: Bool?
+        var linkHasQuery: Bool?
+        var linkUrl: String?
+        if role == "AXLink", let urlStr = attrs.url.value, !urlStr.isEmpty {
+            linkUrl = urlStr
+            linkHasQuery = urlStr.contains("?")
+            if let lOrigin = Self.originKey(from: urlStr),
+               let pOrigin = Self.originKey(from: pageOrigin)
+            {
+                linkSameOrigin = (lOrigin == pOrigin)
+            } else {
+                linkSameOrigin = false
+            }
+        }
+
+        var valueLuhn = false
+        if checkValueLuhn && !Self.isSecureAttrs(attrs) && Self.valueFieldRoles.contains(role) {
+            if let val = node.displayValueWithStatus(role: role, maxLen: 200).0 {
+                valueLuhn = Self.looksLikeLuhnCardNumber(val)
+            }
+        }
+
         return ElementWitness(
             role: role,
+            subrole: subrole,
             title: title,
             label: label,
+            linkedLabel: linkedLabel,
             description: description,
             identifier: identifier,
-            frameHash: Self.frameHash(for: node.frame()),
-            isDefaultButton: isDefault
+            frameHash: Self.frameHash(for: attrs.frame),
+            isDefaultButton: isDefault,
+            isCancelButton: isCancel,
+            isCloseButton: isClose,
+            parentRole: parentRole,
+            parentSubrole: parentSubrole,
+            actionId: actionId,
+            shortcutChar: shortcutChar,
+            shortcutMods: shortcutMods,
+            linkSameOrigin: linkSameOrigin,
+            linkHasQuery: linkHasQuery,
+            linkUrl: linkUrl,
+            targetValueLuhn: valueLuhn
+        )
+    }
+
+    func computeWitness(
+        for node: any AXNode,
+        defaultButtons: [any AXNode] = [],
+        cancelButtons: [any AXNode] = [],
+        closeButtons: [any AXNode] = [],
+        pageOrigin: String = "",
+        expectedPid: pid_t? = nil,
+        checkValueLuhn: Bool = false
+    ) -> ElementWitness {
+        let attrs = node.readBatchedAttrs()
+        let linked = expectedPid.flatMap { node.linkedLabelText(expectedPid: $0) } ?? ""
+        return computeWitnessFromBatched(
+            node: node,
+            attrs: attrs,
+            linkedLabel: linked,
+            defaultButtons: defaultButtons,
+            cancelButtons: cancelButtons,
+            closeButtons: closeButtons,
+            pageOrigin: pageOrigin,
+            expectedPid: expectedPid,
+            checkValueLuhn: checkValueLuhn
         )
     }
 
     func computeWitness(
         for element: AXUIElement,
-        defaultButtons: [AXUIElement] = []
+        defaultButtons: [AXUIElement] = [],
+        cancelButtons: [AXUIElement] = [],
+        closeButtons: [AXUIElement] = [],
+        pageOrigin: String = "",
+        expectedPid: pid_t? = nil,
+        checkValueLuhn: Bool = false
     ) -> ElementWitness {
         computeWitness(
             for: RealAXNode(element: element, timeoutSeconds: axTimeoutSeconds),
-            defaultButtons: defaultButtons.map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) }
+            defaultButtons: defaultButtons.map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) },
+            cancelButtons: cancelButtons.map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) },
+            closeButtons: closeButtons.map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) },
+            pageOrigin: pageOrigin,
+            expectedPid: expectedPid,
+            checkValueLuhn: checkValueLuhn
         )
+    }
+
+    func scopedFactsDict(
+        witness: ElementWitness,
+        scopedCtx: ScopedContextSummary,
+        proc: VerifiedTargetProcess
+    ) -> [String: Any] {
+        let screen = Self.currentScreenState()
+        var out: [String: Any] = [
+            "facts_version": 3,
+            "pid_start_stamp": "\(proc.startStamp.sec).\(proc.startStamp.usec)",
+            "subrole": witness.subrole,
+            "linked_label": witness.linkedLabel,
+            "parent_role": witness.parentRole,
+            "parent_subrole": witness.parentSubrole,
+            "ax_action_id": witness.actionId,
+            "is_cancel_button": witness.isCancelButton,
+            "is_close_button": witness.isCloseButton,
+            "window_edited": scopedCtx.windowEdited,
+            "target_value_luhn": witness.targetValueLuhn,
+            "in_web_content": scopedCtx.inWebContent,
+            "screen_state": [
+                "on_console": screen.onConsole,
+                "screen_locked": screen.screenLocked,
+            ],
+            "container": [
+                "role": scopedCtx.containerRole,
+                "subrole": scopedCtx.containerSubrole,
+                "title": scopedCtx.containerTitle,
+                "path": scopedCtx.containerPath,
+                "read": scopedCtx.containerRead,
+                "buttons": scopedCtx.containerButtons,
+                "default_button": scopedCtx.containerDefaultButton,
+                "field_hints": scopedCtx.containerFieldHints.map { $0.toDict() },
+                "texts": scopedCtx.containerTexts,
+                "editable_values": scopedCtx.containerEditableValues,
+            ],
+            "rest": [
+                "read": scopedCtx.restRead,
+                "field_hints": scopedCtx.restFieldHints.map { $0.toDict() },
+            ],
+            "origin": [
+                "outer": scopedCtx.originOuter,
+                "inner": scopedCtx.originInner,
+            ],
+            "window_inputs": scopedCtx.windowInputs,
+            "selected_rows": scopedCtx.selectedRows,
+        ]
+        if !witness.shortcutChar.isEmpty {
+            out["shortcut"] = [
+                "char": witness.shortcutChar,
+                "mods": witness.shortcutMods ?? 0,
+            ]
+        }
+        if let url = witness.linkUrl {
+            out["link"] = [
+                "same_origin": witness.linkSameOrigin ?? false,
+                "has_query": witness.linkHasQuery ?? true,
+                "url": url,
+            ]
+        }
+        return out
     }
 
     func inspectPayload(
         proc: VerifiedTargetProcess,
         stored: StoredSnapshot,
         item: IndexedElement,
+        liveWitness: ElementWitness,
         liveWindowTitle: String,
-        windowCtx: WindowContextSummary,
+        scopedCtx: ScopedContextSummary,
         optionWitness: ElementWitness? = nil
     ) -> [String: Any] {
         let optSpec = optionWitness?.optionSpecString() ?? ""
-        let wh = item.witness.witnessHash(
+        let wh = liveWitness.witnessHash(
             bundleId: proc.bundleId,
             teamId: proc.teamId,
             windowTitle: liveWindowTitle,
-            windowStateHash: windowCtx.windowStateHash,
+            windowStateHash: scopedCtx.windowStateHash,
             optionSpec: optSpec
         )
         var payload: [String: Any] = [
@@ -664,19 +928,20 @@ extension AXEngine {
             "window_title": liveWindowTitle,
             "snapshot_id": stored.snapshotId,
             "index": Int(item.index),
-            "role": item.witness.role,
-            "title": item.witness.title,
-            "label": item.witness.label,
-            "description": item.witness.description,
-            "identifier": item.witness.identifier,
-            "frame_hash": item.witness.frameHash,
-            "is_default_button": item.witness.isDefaultButton,
-            "fields": windowCtx.fields,
-            "window_state_hash": windowCtx.windowStateHash,
-            "pay_context": windowCtx.payContext,
-            "truncated": windowCtx.truncated,
+            "role": liveWitness.role,
+            "title": liveWitness.title,
+            "label": liveWitness.label,
+            "description": liveWitness.description,
+            "identifier": liveWitness.identifier,
+            "frame_hash": liveWitness.frameHash,
+            "is_default_button": liveWitness.isDefaultButton,
+            "fields": scopedCtx.fields,
+            "window_state_hash": scopedCtx.windowStateHash,
             "witness_hash": wh,
         ]
+        for (k, v) in scopedFactsDict(witness: liveWitness, scopedCtx: scopedCtx, proc: proc) {
+            payload[k] = v
+        }
         if let elFrame = axFrame(item.element),
            let winFrame = axFrame(stored.windowElement),
            let ring = WitnessCapture.computeElementRing(elementFrame: elFrame, windowFrame: winFrame)
@@ -724,29 +989,19 @@ extension AXEngine {
     }
 
     static func runSelfTest(fixturesDir explicitDir: String?) throws {
-        // 1. Pure menu policy and Luhn checks (always deterministic, zero Accessibility calls).
+        // 1. Pure menu policy, Luhn redaction, screen-state fail-closed mapping, and per-caller LRU.
         do {
             try validateMenuPath(["Apple", "System Settings..."])
             throw HelperError.message("AXEngine self-test failed: Apple menu must be refused")
-        } catch HelperError.message(let msg) where msg.contains("Apple system menu") {
-            // expected
-        }
+        } catch HelperError.message(let msg) where msg.contains("Apple system menu") {}
         do {
             try validateMenuPath(["Notes", "서비스", "Open"])
             throw HelperError.message("AXEngine self-test failed: localized Services menu must be refused")
-        } catch HelperError.message(let msg) where msg.contains("Services submenu") {
-            // expected
-        }
+        } catch HelperError.message(let msg) where msg.contains("Services submenu") {}
         try validateMenuPath(["File", "New Window"])
         guard isForbiddenMenuChild(
-            depth: 1,
-            index: 2,
-            title: "OtherLocaleServices",
-            subrole: nil,
-            identifier: nil,
-            inAppMenu: true,
-            hasSubmenu: true,
-            cmdChar: nil
+            depth: 1, index: 2, title: "OtherLocaleServices",
+            subrole: nil, identifier: nil, inAppMenu: true, hasSubmenu: true, cmdChar: nil
         ) else {
             throw HelperError.message("AXEngine self-test failed: structural App-menu Services guard did not fire")
         }
@@ -756,170 +1011,278 @@ extension AXEngine {
         guard !looksLikeLuhnCardNumber("1234 5678 1234 5671") else {
             throw HelperError.message("AXEngine self-test failed: invalid Luhn vector must fail")
         }
+        guard redactLuhnCardNumbers("Card 1234 5678 1234 5670 end") == "Card [card number] end" else {
+            throw HelperError.message("AXEngine self-test failed: Luhn redaction did not mask card number")
+        }
+
+        // Screen-state parsing (fail-closed mapping).
+        let nilScreen = parseScreenState(from: nil)
+        guard !nilScreen.onConsole && nilScreen.screenLocked else {
+            throw HelperError.message("AXEngine self-test failed: nil CGSession dict must fail closed to locked")
+        }
+        let offConsole = parseScreenState(from: [kCGSessionOnConsoleKey as String: false])
+        guard !offConsole.onConsole && offConsole.screenLocked else {
+            throw HelperError.message("AXEngine self-test failed: off-console session must fail closed to locked")
+        }
+        let unlockedScreen = parseScreenState(from: [kCGSessionOnConsoleKey as String: true])
+        guard unlockedScreen.onConsole && !unlockedScreen.screenLocked else {
+            throw HelperError.message("AXEngine self-test failed: on-console unlocked session must report unlocked")
+        }
+        let lockedScreen = parseScreenState(from: [
+            kCGSessionOnConsoleKey as String: true,
+            "CGSSessionScreenIsLocked": true,
+        ])
+        guard lockedScreen.onConsole && lockedScreen.screenLocked else {
+            throw HelperError.message("AXEngine self-test failed: CGSSessionScreenIsLocked=true must report locked")
+        }
+
+        // Per-caller LRU isolation: 24 snapshots from bot B MUST NOT evict bot A's snapshots.
+        var lru = SnapshotLRUCache<Int>(maxPerCaller: 4, maxTotal: 32)
+        for i in 1...4 {
+            lru.insert(id: "a-\(i)", callerKey: "bot-a", value: i)
+        }
+        for i in 1...24 {
+            lru.insert(id: "b-\(i)", callerKey: "bot-b", value: i)
+        }
+        for i in 1...4 {
+            guard lru.lookup(id: "a-\(i)", callerKey: "bot-a") == i else {
+                throw HelperError.message("AXEngine self-test failed: bot-b evicted bot-a snapshot a-\(i)")
+            }
+        }
+        guard lru.callerCount("bot-b") == 4,
+              lru.wasEvicted(id: "b-1", callerKey: "bot-b"),
+              !lru.wasEvicted(id: "b-24", callerKey: "bot-b")
+        else {
+            throw HelperError.message("AXEngine self-test failed: bot-b per-caller cap/evicted tracking broken")
+        }
 
         // 2. JSON AXNode fixture tests.
         guard let fixturesDir = resolveFixturesDirectory(explicitPath: explicitDir) else {
-            throw HelperError.message(
-                "AXEngine self-test failed: helper/Fixtures directory not found (pass --fixtures <dir> or run from repo root)"
-            )
+            throw HelperError.message("AXEngine self-test failed: helper/Fixtures directory not found")
         }
-
         let engine = AXEngine.shared
 
-        // 2a. Finder-like multi-node fixture: interactive indexing, secure-field exclusion,
+        // 2a. Finder fixture: labels_only vs full read_text, secure stub with ZERO canary value/length,
         //     cross-PID isolation, and deterministic witness hashing.
         let finderFixture = try loadFixture(named: "finder-window.json", from: fixturesDir)
         let finderRoot = JSONAXNode(data: finderFixture.root, inheritedPid: finderFixture.pid)
-        let finderWalk = engine.walkSnapshotNodes(
-            root: finderRoot,
-            expectedPid: finderFixture.pid,
-            bundleId: finderFixture.bundleId,
-            teamId: finderFixture.teamId,
-            windowTitle: finderFixture.windowTitle,
-            includeTree: true
+        let finderLabelsOnly = engine.walkSnapshotNodes(
+            root: finderRoot, expectedPid: finderFixture.pid,
+            bundleId: finderFixture.bundleId, teamId: finderFixture.teamId,
+            windowTitle: finderFixture.windowTitle, includeTree: true, readText: false
         )
-        let finderTitles = finderWalk.elementsJson.compactMap { $0["title"] as? String }
-        guard finderWalk.elementsJson.count == 7 else {
-            throw HelperError.message(
-                "AXEngine self-test failed: finder fixture expected 7 indexed elements, got \(finderWalk.elementsJson.count): \(finderTitles)"
-            )
+        guard finderLabelsOnly.readMode == "labels_only",
+              finderLabelsOnly.textsJson.isEmpty,
+              !finderLabelsOnly.elementsJson.contains(where: { $0["value"] != nil })
+        else {
+            throw HelperError.message("AXEngine self-test failed: labels_only snapshot leaked text or value")
         }
-        guard finderTitles.contains("Compress"),
-              finderTitles.contains("Report.pdf"),
-              finderTitles.contains("Search") else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture missing expected interactive controls")
-        }
-        guard !finderTitles.contains("Remote Spy Button"),
-              !finderTitles.contains("Vault Passcode"),
-              !finderTitles.contains("Subrole Passcode"),
-              !finderTitles.contains("Secret Row"),
-              !finderTitles.contains("Row Password") else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture indexed forbidden cross-PID, secure, or secure-container node")
-        }
-        guard finderWalk.treeNode != nil else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture did not produce tree output")
-        }
-        // Determinism check: identical walk yields identical witness hashes.
-        let finderWalk2 = engine.walkSnapshotNodes(
-            root: finderRoot,
-            expectedPid: finderFixture.pid,
-            bundleId: finderFixture.bundleId,
-            teamId: finderFixture.teamId,
-            windowTitle: finderFixture.windowTitle,
-            includeTree: false
+        let finderFull = engine.walkSnapshotNodes(
+            root: finderRoot, expectedPid: finderFixture.pid,
+            bundleId: finderFixture.bundleId, teamId: finderFixture.teamId,
+            windowTitle: finderFixture.windowTitle, includeTree: true, readText: true
         )
-        let hashes1 = finderWalk.elementsJson.compactMap { $0["witness_hash"] as? String }
-        let hashes2 = finderWalk2.elementsJson.compactMap { $0["witness_hash"] as? String }
-        guard hashes1.count == 7 && hashes1 == hashes2 else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture witness hashes are not deterministic")
+        guard finderFull.readMode == "full",
+              finderFull.textsJson.contains(where: { ($0["text"] as? String) == "2 items, 48 GB available" }),
+              finderFull.elementsJson.contains(where: { ($0["title"] as? String) == "Search" && ($0["value"] as? String) == "quarterly" })
+        else {
+            throw HelperError.message("AXEngine self-test failed: full snapshot missing static text or field value")
         }
-        // Cross-PID node in the window causes `inspectWindowContextNode` to mark `truncated = true`,
-        // while keeping `payContext = false` and never exposing secure field values.
-        let finderCtx = engine.inspectWindowContextNode(
-            root: finderRoot,
-            windowTitle: finderFixture.windowTitle,
-            expectedPid: finderFixture.pid
-        )
-        guard !finderCtx.payContext else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture must not set payContext")
+        // Secure fields emit stubs with `secure: true, filled: true` and ZERO canary string in the full serialized JSON!
+        let secureStubs = finderFull.elementsJson.filter { ($0["secure"] as? Bool) == true }
+        guard secureStubs.count == 3,
+              secureStubs.allSatisfy({ ($0["filled"] as? Bool) == true && $0["value"] == nil && $0["length"] == nil })
+        else {
+            throw HelperError.message("AXEngine self-test failed: finder secure stubs malformed: \(secureStubs)")
         }
-        guard finderCtx.truncated else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture cross-PID node must mark truncated")
+        let fullSerialized = String(
+            data: try JSONSerialization.data(
+                withJSONObject: ["elements": finderFull.elementsJson, "texts": finderFull.textsJson],
+                options: []
+            ),
+            encoding: .utf8
+        ) ?? ""
+        for canary in ["fixture-secret-sentinel", "subrole-secret-sentinel", "row-secret-sentinel", "Remote Spy Button"] {
+            guard !fullSerialized.contains(canary) else {
+                throw HelperError.message("AXEngine self-test failed: canary `\(canary)` leaked into snapshot reply")
+            }
         }
-        let finderFieldValues = finderCtx.fields.compactMap { $0["value"] }
-        guard !finderFieldValues.contains(where: {
-            $0.contains("fixture-secret-sentinel")
-                || $0.contains("subrole-secret-sentinel")
-                || $0.contains("row-secret-sentinel")
-        }) else {
-            throw HelperError.message("AXEngine self-test failed: secure field value leaked into finder fields")
+        // Cross-PID node reported in truncated_by: ["other_process"].
+        guard finderFull.truncated && finderFull.truncatedBy.contains("other_process") else {
+            throw HelperError.message("AXEngine self-test failed: cross-PID node must set truncated_by other_process")
         }
 
-        // 2b. Checkout-like fixture with AXSheet, payment field redaction, and default-button tracking.
+        // 2b. 543-node Finder fixture: complete snapshot (truncated == false), row select indexed cleanly.
+        var rows543: [JSONAXNodeData] = []
+        for i in 0..<540 {
+            rows543.append(JSONAXNodeData(
+                id: "row-\(i)", pid: nil, role: "AXRow", subrole: "AXTableRow",
+                title: "File-\(i).txt", description: nil, help: nil, identifier: "file-row-\(i)",
+                placeholder: nil, value: nil, url: nil, enabled: true, selected: i == 0,
+                expanded: nil, focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil,
+                frame: [10, Double(40 + i * 20), 600, 18], defaultButtonId: nil, cancelButtonId: nil,
+                closeButtonId: nil, titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                children: nil, visibleChildren: nil
+            ))
+        }
+        let finder543Root = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "win543", pid: 4210, role: "AXWindow", subrole: nil, title: "Large Folder",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                cmdChar: nil, cmdModifiers: nil, frame: [0, 0, 800, 600],
+                defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                children: [
+                    JSONAXNodeData(
+                        id: "tbl543", pid: nil, role: "AXTable", subrole: nil, title: "Files",
+                        description: nil, help: nil, identifier: "files", placeholder: nil,
+                        value: nil, url: nil, enabled: true, selected: nil, expanded: nil,
+                        focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil,
+                        frame: [0, 40, 800, 560], defaultButtonId: nil, cancelButtonId: nil,
+                        closeButtonId: nil, titleUIElementId: nil, labelUIElementIds: nil,
+                        axError: false, children: rows543, visibleChildren: nil
+                    )
+                ],
+                visibleChildren: nil
+            ),
+            inheritedPid: 4210
+        )
+        let walk543 = engine.walkSnapshotNodes(
+            root: finder543Root, expectedPid: 4210,
+            bundleId: "com.apple.finder", teamId: "APPLE",
+            windowTitle: "Large Folder", includeTree: false, readText: true
+        )
+        guard !walk543.truncated && walk543.elementsJson.count == 540 else {
+            throw HelperError.message("AXEngine self-test failed: 543-node Finder fixture must be complete with 540 rows, got truncated=\(walk543.truncated) count=\(walk543.elementsJson.count)")
+        }
+
+        // 2c. Checkout fixture: two-pass scoped context finds card field in rest behind sheet,
+        //     redacts Luhn card number, and never leaks secure CVV.
         let checkoutFixture = try loadFixture(named: "checkout-window.json", from: fixturesDir)
         let checkoutRoot = JSONAXNode(data: checkoutFixture.root, inheritedPid: checkoutFixture.pid)
-        let checkoutWalk = engine.walkSnapshotNodes(
-            root: checkoutRoot,
-            expectedPid: checkoutFixture.pid,
-            bundleId: checkoutFixture.bundleId,
-            teamId: checkoutFixture.teamId,
-            windowTitle: checkoutFixture.windowTitle,
-            includeTree: false
+        guard let payBtnNode = checkoutRoot.findNode(byId: "pay-submit") else {
+            throw HelperError.message("AXEngine self-test failed: checkout fixture missing pay-submit")
+        }
+        let checkoutScoped = engine.inspectScopedContextNode(
+            target: payBtnNode, window: checkoutRoot,
+            windowTitle: checkoutFixture.windowTitle, expectedPid: checkoutFixture.pid
         )
-        guard let payBtn = checkoutWalk.elementsJson.first(where: { ($0["title"] as? String) == "Pay $49.99" }),
-              payBtn["is_default_button"] as? Bool == true else {
-            throw HelperError.message("AXEngine self-test failed: checkout fixture Pay button must be marked is_default_button")
+        guard checkoutScoped.containerRole == "AXSheet",
+              checkoutScoped.containerRead == "complete",
+              checkoutScoped.restRead == "complete",
+              checkoutScoped.restFieldHints.contains(where: { $0.id == "cc-number" && $0.luhn == true }),
+              checkoutScoped.restFieldHints.contains(where: { $0.id == "cvv-secure" && $0.secure == true })
+        else {
+            throw HelperError.message("AXEngine self-test failed: two-pass checkout context missing Pass B payment fields")
         }
-        guard !checkoutWalk.elementsJson.contains(where: { ($0["identifier"] as? String) == "cvv-secure" }) else {
-            throw HelperError.message("AXEngine self-test failed: checkout secure CVV field must not be indexed")
-        }
-        guard let sheetNode = checkoutRoot.findNode(byId: "confirm-sheet") else {
-            throw HelperError.message("AXEngine self-test failed: checkout fixture missing confirm-sheet node")
-        }
-        let sheetCtx = engine.inspectWindowContextNode(
-            root: sheetNode,
-            windowTitle: checkoutFixture.windowTitle,
-            expectedPid: checkoutFixture.pid
-        )
-        let parentCtx = engine.inspectWindowContextNode(
-            root: checkoutRoot,
-            windowTitle: checkoutFixture.windowTitle,
-            expectedPid: checkoutFixture.pid
-        )
-        let mergedCtx = mergeSheetAndParentContext(sheet: sheetCtx, parent: parentCtx)
-        guard mergedCtx.payContext else {
-            throw HelperError.message("AXEngine self-test failed: checkout fixture must detect payContext")
-        }
-        guard !mergedCtx.truncated else {
-            throw HelperError.message("AXEngine self-test failed: clean checkout fixture must not be truncated")
-        }
-        let checkoutValues = mergedCtx.fields.compactMap { $0["value"] }
-        guard checkoutValues.contains("Standard Shipping") else {
-            throw HelperError.message("AXEngine self-test failed: checkout non-payment field missing from summary")
-        }
-        guard !checkoutValues.contains(where: { $0.contains("1234 5678") || $0.contains("999") }) else {
-            throw HelperError.message("AXEngine self-test failed: payment card or CVV value leaked into checkout fields")
-        }
-        let hashA = computeElementWitnessHash(
-            bundleId: checkoutFixture.bundleId,
-            teamId: checkoutFixture.teamId,
-            windowTitle: checkoutFixture.windowTitle,
-            role: "AXButton",
-            title: "Pay $49.99",
-            label: "Pay $49.99",
-            description: "",
-            identifier: "pay-submit",
-            frameHash: payBtn["frame_hash"] as? String ?? "none",
-            isDefaultButton: true,
-            windowStateHash: mergedCtx.windowStateHash
-        )
-        let hashB = computeElementWitnessHash(
-            bundleId: checkoutFixture.bundleId,
-            teamId: checkoutFixture.teamId,
-            windowTitle: checkoutFixture.windowTitle + " (changed)",
-            role: "AXButton",
-            title: "Pay $49.99",
-            label: "Pay $49.99",
-            description: "",
-            identifier: "pay-submit",
-            frameHash: payBtn["frame_hash"] as? String ?? "none",
-            isDefaultButton: true,
-            windowStateHash: mergedCtx.windowStateHash
-        )
-        guard hashA != hashB else {
-            throw HelperError.message("AXEngine self-test failed: witness hash must bind window title")
+        let checkoutInputsJoined = checkoutScoped.windowInputs.compactMap { $0["value"] }.joined(separator: " ")
+        guard !checkoutInputsJoined.contains("1234 5678") && !checkoutInputsJoined.contains("999") else {
+            throw HelperError.message("AXEngine self-test failed: raw card or CVV leaked into window_inputs")
         }
 
-        // 2c. Clean window with a single `ax_error` child: must mark `truncated = true` solely due to AX read error.
+        // 2d. Electron depth-25 checkout fixture: single-child unlabeled AXGroup wrapper collapse
+        //     reaches depth 25 Pay button cleanly without depth truncation!
+        let electronFixture = try loadFixture(named: "electron-depth25-checkout.json", from: fixturesDir)
+        let electronRoot = JSONAXNode(data: electronFixture.root, inheritedPid: electronFixture.pid)
+        let electronWalk = engine.walkSnapshotNodes(
+            root: electronRoot, expectedPid: electronFixture.pid,
+            bundleId: electronFixture.bundleId, teamId: electronFixture.teamId,
+            windowTitle: electronFixture.windowTitle, includeTree: false, readText: true
+        )
+        guard !electronWalk.truncated,
+              electronWalk.elementsJson.contains(where: { ($0["title"] as? String) == "Pay $99.00" })
+        else {
+            throw HelperError.message("AXEngine self-test failed: Electron depth-25 Pay button was missed or truncated")
+        }
+
+        // 2e. Container error isolation: one unread (`ax_error`) node INSIDE target's container makes
+        //     `containerRead == "partial"`; one transient `ax_error` sibling OUTSIDE container keeps both complete,
+        //     while exceeding the outside tolerance marks `restRead == "partial"`.
         let axErrorFixture = try loadFixture(named: "ax-error-window.json", from: fixturesDir)
         let axErrorRoot = JSONAXNode(data: axErrorFixture.root, inheritedPid: axErrorFixture.pid)
-        let axErrorCtx = engine.inspectWindowContextNode(
-            root: axErrorRoot,
-            windowTitle: axErrorFixture.windowTitle,
-            expectedPid: axErrorFixture.pid
+        guard let saveBtn = axErrorRoot.findNode(byId: "save-btn") else {
+            throw HelperError.message("AXEngine self-test failed: ax-error fixture missing save-btn")
+        }
+        let axErrorScoped = engine.inspectScopedContextNode(
+            target: saveBtn, window: axErrorRoot,
+            windowTitle: axErrorFixture.windowTitle, expectedPid: axErrorFixture.pid
         )
-        guard axErrorCtx.truncated else {
-            throw HelperError.message("AXEngine self-test failed: ax_error fixture node must mark truncated = true")
+        guard axErrorScoped.containerRead == "partial" else {
+            throw HelperError.message("AXEngine self-test failed: unread node inside target container must mark container partial")
+        }
+        func makeOutsideErrorWindow(outsideErrorCount: Int) -> JSONAXNode {
+            var children: [JSONAXNodeData] = [
+                JSONAXNodeData(
+                    id: "clean-sheet", pid: nil, role: "AXSheet", subrole: nil, title: "Settings",
+                    description: nil, help: nil, identifier: "clean-sheet", placeholder: nil,
+                    value: nil, url: nil, enabled: true, selected: nil, expanded: nil, focused: nil,
+                    edited: nil, cmdChar: nil, cmdModifiers: nil, frame: [10, 10, 300, 200],
+                    defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                    titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                    children: [
+                        JSONAXNodeData(
+                            id: "sheet-btn", pid: nil, role: "AXButton", subrole: nil, title: "Close",
+                            description: nil, help: nil, identifier: "sheet-btn", placeholder: nil,
+                            value: nil, url: nil, enabled: true, selected: nil, expanded: nil,
+                            focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil,
+                            frame: [20, 150, 80, 24], defaultButtonId: nil, cancelButtonId: nil,
+                            closeButtonId: nil, titleUIElementId: nil, labelUIElementIds: nil,
+                            axError: false, children: nil, visibleChildren: nil
+                        )
+                    ],
+                    visibleChildren: nil
+                )
+            ]
+            for i in 0..<outsideErrorCount {
+                children.append(JSONAXNodeData(
+                    id: "outside-err-\(i)", pid: nil, role: "AXGroup", subrole: nil, title: nil,
+                    description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                    url: nil, enabled: nil, selected: nil, expanded: nil, focused: nil, edited: nil,
+                    cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                    cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                    labelUIElementIds: nil, axError: true, children: nil, visibleChildren: nil
+                ))
+            }
+            return JSONAXNode(
+                data: JSONAXNodeData(
+                    id: "outside-err-win", pid: 4211, role: "AXWindow", subrole: nil, title: "Prefs",
+                    description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                    url: nil, enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                    cmdChar: nil, cmdModifiers: nil, frame: [0, 0, 800, 600],
+                    defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                    titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                    children: children, visibleChildren: nil
+                ),
+                inheritedPid: 4211
+            )
+        }
+        let oneOutsideRoot = makeOutsideErrorWindow(outsideErrorCount: 1)
+        let oneOutsideScoped = engine.inspectScopedContextNode(
+            target: oneOutsideRoot.findNode(byId: "sheet-btn")!, window: oneOutsideRoot,
+            windowTitle: "Prefs", expectedPid: 4211
+        )
+        guard oneOutsideScoped.containerRead == "complete", oneOutsideScoped.restRead == "complete" else {
+            throw HelperError.message("AXEngine self-test failed: 1 transient outside error should keep both scopes complete")
+        }
+        let manyOutsideRoot = makeOutsideErrorWindow(outsideErrorCount: 17)
+        let manyOutsideScoped = engine.inspectScopedContextNode(
+            target: manyOutsideRoot.findNode(byId: "sheet-btn")!, window: manyOutsideRoot,
+            windowTitle: "Prefs", expectedPid: 4211
+        )
+        guard manyOutsideScoped.containerRead == "complete", manyOutsideScoped.restRead == "partial" else {
+            throw HelperError.message("AXEngine self-test failed: >16 outside errors must mark rest partial")
+        }
+
+        // 2f. Reply size cap marks `truncated_by: ["reply_size"]`.
+        let cappedWalk = engine.walkSnapshotNodes(
+            root: finder543Root, expectedPid: 4210,
+            bundleId: "com.apple.finder", teamId: "APPLE",
+            windowTitle: "Large Folder", includeTree: false, readText: false,
+            maxReplyBytesOverride: 2048
+        )
+        guard cappedWalk.truncated && cappedWalk.truncatedBy.contains("reply_size") else {
+            throw HelperError.message("AXEngine self-test failed: reply_size cap did not fire")
         }
     }
 }

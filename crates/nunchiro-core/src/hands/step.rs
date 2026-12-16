@@ -5,8 +5,8 @@
 mod witness;
 
 pub use witness::{
-    HandsLeaseTarget, HandsStepWitness, LiveElementWitness, clean_line, step_text, verb_summary,
-    witness_state_hash,
+    EditableFieldValue, HandsLeaseTarget, HandsStepWitness, LiveElementWitness, clean_line,
+    step_text, strip_unread_count, verb_summary, witness_state_hash, witness_state_hash_for_class,
 };
 
 use crate::browser::step::{FIELDS_MAX, Field, HandoffReason, STEP_EXPIRE_MS, STEP_SPEND_MS};
@@ -22,7 +22,6 @@ struct ApprovedStep {
     session_id: String,
     bundle_id: String,
     team_id: String,
-    snapshot_id: Option<String>,
     verb: HandVerb,
     state_hash: String,
     until_ms: u64,
@@ -62,7 +61,7 @@ pub fn approve_step(
     session_id: &str,
     bundle_id: &str,
     team_id: &str,
-    snapshot_id: Option<&str>,
+    _snapshot_id: Option<&str>,
     verb: &HandVerb,
     state_hash: &str,
     now_ms: u64,
@@ -76,7 +75,6 @@ pub fn approve_step(
         session_id: session_id.to_string(),
         bundle_id: bundle_id.to_string(),
         team_id: team_id.to_string(),
-        snapshot_id: snapshot_id.map(String::from),
         verb: verb.clone(),
         state_hash: state_hash.to_string(),
         until_ms: now_ms.saturating_add(STEP_SPEND_MS),
@@ -91,7 +89,7 @@ pub fn take_approval(
     session_id: &str,
     bundle_id: &str,
     team_id: &str,
-    snapshot_id: Option<&str>,
+    _snapshot_id: Option<&str>,
     verb: &HandVerb,
     now_ms: u64,
 ) -> Option<String> {
@@ -105,7 +103,6 @@ pub fn take_approval(
             a.session_id == session_id
                 && a.bundle_id.eq_ignore_ascii_case(bundle_id)
                 && a.team_id == team_id
-                && a.snapshot_id.as_deref() == snapshot_id
                 && a.verb == *verb
         })
         .map(|pos| b.approvals.remove(pos).state_hash);
@@ -189,6 +186,43 @@ pub fn build_lease_card(
     }
 }
 
+fn append_witness_card_fields(fields: &mut Vec<Field>, witness: &LiveElementWitness) {
+    for f in &witness.fields {
+        if fields.len() >= FIELDS_MAX {
+            break;
+        }
+        if nunchiro_safety::step::has_payment_field_hint(&f.label) {
+            continue;
+        }
+        fields.push(f.clone());
+    }
+    for wi in &witness.window_inputs {
+        if fields.len() >= FIELDS_MAX {
+            break;
+        }
+        if wi.value.is_empty() || nunchiro_safety::step::has_payment_field_hint(&wi.label) {
+            continue;
+        }
+        let lbl = if wi.label.is_empty() {
+            wi.role.clone()
+        } else {
+            wi.label.clone()
+        };
+        if !fields.iter().any(|f| f.label == lbl && f.value == wi.value) {
+            fields.push(Field {
+                label: lbl,
+                value: wi.value.clone(),
+            });
+        }
+    }
+    if !witness.selected_rows.is_empty() && fields.len() < FIELDS_MAX {
+        fields.push(Field {
+            label: "Selected".into(),
+            value: clean_line(&witness.selected_rows.join(", "), TEXT_MAX),
+        });
+    }
+}
+
 /// Builds a witnessed Mac-app `OwnerAsk::Step` card bound to the helper's live witness hash.
 #[allow(clippy::too_many_arguments)]
 pub fn build_step_card(
@@ -257,15 +291,7 @@ pub fn build_step_card(
             value: clean_line(text, TEXT_MAX),
         });
     }
-    for f in &witness.fields {
-        if fields.len() >= FIELDS_MAX {
-            break;
-        }
-        if nunchiro_safety::step::has_payment_field_hint(&f.label) {
-            continue;
-        }
-        fields.push(f.clone());
-    }
+    append_witness_card_fields(&mut fields, witness);
     let url = hands_witness
         .window_title
         .clone()

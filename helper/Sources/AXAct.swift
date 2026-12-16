@@ -6,6 +6,32 @@ import Foundation
 extension AXEngine {
     // MARK: - Element Preconditions & Act Verbs
 
+    private func collectCancelAndCloseButtons(
+        sheet: AXUIElement?,
+        window: AXUIElement,
+        expectedPid: pid_t
+    ) -> (cancel: [AXUIElement], close: [AXUIElement]) {
+        var cancelBtns: [AXUIElement] = []
+        var closeBtns: [AXUIElement] = []
+        let winNode = RealAXNode(element: window, timeoutSeconds: axTimeoutSeconds)
+        if let cb = winNode.cancelButton() as? RealAXNode, cb.belongsToPid(expectedPid) {
+            cancelBtns.append(cb.element)
+        }
+        if let cl = winNode.closeButton() as? RealAXNode, cl.belongsToPid(expectedPid) {
+            closeBtns.append(cl.element)
+        }
+        if let s = sheet {
+            let sNode = RealAXNode(element: s, timeoutSeconds: axTimeoutSeconds)
+            if let cb = sNode.cancelButton() as? RealAXNode, cb.belongsToPid(expectedPid) {
+                cancelBtns.append(cb.element)
+            }
+            if let cl = sNode.closeButton() as? RealAXNode, cl.belongsToPid(expectedPid) {
+                closeBtns.append(cl.element)
+            }
+        }
+        return (cancelBtns, closeBtns)
+    }
+
     func checkElementPreconditions(
         stored: StoredSnapshot,
         item: IndexedElement,
@@ -57,7 +83,7 @@ extension AXEngine {
                 "index": Int(item.index),
             ])
         }
-        if isSecureElementOrDescendant(item.element) {
+        if item.isSecure || isSecureElementOrDescendant(item.element) {
             return .refusal([
                 "handoff": true,
                 "reason": "secure_text_field_blocked",
@@ -69,8 +95,27 @@ extension AXEngine {
             window: stored.windowElement,
             expectedPid: stored.pid
         )
-        let liveWitness = computeWitness(for: item.element, defaultButtons: defButtons)
-        if liveWitness.frameHash == "none" || liveWitness != item.witness {
+        let (cancelBtns, closeBtns) = collectCancelAndCloseButtons(
+            sheet: sheet,
+            window: stored.windowElement,
+            expectedPid: stored.pid
+        )
+        let scopedCtx = inspectScopedContext(
+            target: item.element,
+            window: stored.windowElement,
+            windowTitle: liveWindowTitle,
+            expectedPid: stored.pid
+        )
+        let liveWitness = computeWitness(
+            for: item.element,
+            defaultButtons: defButtons,
+            cancelButtons: cancelBtns,
+            closeButtons: closeBtns,
+            pageOrigin: !scopedCtx.originInner.isEmpty ? scopedCtx.originInner : scopedCtx.originOuter,
+            expectedPid: stored.pid,
+            checkValueLuhn: true
+        )
+        if liveWitness.frameHash == "none" || !liveWitness.matchesCoreIdentity(item.witness) {
             return .refusal([
                 "handoff": true,
                 "reason": "ref_stale",
@@ -79,32 +124,12 @@ extension AXEngine {
                 "actual_frame_hash": liveWitness.frameHash,
             ])
         }
-        let windowCtx: WindowContextSummary
-        if let s = sheet {
-            let sheetCtx = inspectWindowContext(
-                root: s,
-                windowTitle: liveWindowTitle,
-                expectedPid: stored.pid
-            )
-            let parentCtx = inspectWindowContext(
-                root: stored.windowElement,
-                windowTitle: liveWindowTitle,
-                expectedPid: stored.pid
-            )
-            windowCtx = Self.mergeSheetAndParentContext(sheet: sheetCtx, parent: parentCtx)
-        } else {
-            windowCtx = inspectWindowContext(
-                root: stored.windowElement,
-                windowTitle: liveWindowTitle,
-                expectedPid: stored.pid
-            )
-        }
         if let expected = expectedWitnessHash {
             let liveHash = liveWitness.witnessHash(
                 bundleId: stored.bundleId,
                 teamId: stored.teamId,
                 windowTitle: liveWindowTitle,
-                windowStateHash: windowCtx.windowStateHash,
+                windowStateHash: scopedCtx.windowStateHash,
                 optionSpec: optionSpec
             )
             if liveHash != expected {
@@ -120,7 +145,7 @@ extension AXEngine {
         return .ok(
             liveWindowTitle: liveWindowTitle,
             liveWitness: liveWitness,
-            windowCtx: windowCtx,
+            scopedCtx: scopedCtx,
             defaultButtons: defButtons
         )
     }
@@ -135,12 +160,15 @@ extension AXEngine {
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
-        guard let (stored, item, proc) = try resolveVerifiedElement(
-            spec: spec,
-            callerKey: callerKey,
-            snapshotId: snapshotId,
-            index: index
-        ) else {
+        let stored: StoredSnapshot
+        let item: IndexedElement
+        let proc: VerifiedTargetProcess
+        switch try resolveVerifiedElement(spec: spec, callerKey: callerKey, snapshotId: snapshotId, index: index) {
+        case .ok(let s, let i, let p):
+            stored = s; item = i; proc = p
+        case .evicted:
+            return ["handoff": true, "reason": "snapshot_evicted", "index": Int(index)]
+        case .stale:
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
         if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
@@ -164,7 +192,7 @@ extension AXEngine {
             item: item,
             expectedWitnessHash: expectedWitnessHash
         )
-        guard case let .ok(liveWindowTitle, _, windowCtx, _) = preRes else {
+        guard case let .ok(liveWindowTitle, liveWitness, scopedCtx, _) = preRes else {
             if case let .refusal(ref) = preRes { return ref }
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
@@ -176,8 +204,9 @@ extension AXEngine {
                 proc: proc,
                 stored: stored,
                 item: item,
+                liveWitness: liveWitness,
                 liveWindowTitle: liveWindowTitle,
-                windowCtx: windowCtx
+                scopedCtx: scopedCtx
             )
         }
         try ensureNotKilled()
@@ -215,12 +244,15 @@ extension AXEngine {
             return ["handoff": true, "reason": "secure_input_enabled"]
         }
         try requireAccessibilityTrust()
-        guard let (stored, item, proc) = try resolveVerifiedElement(
-            spec: spec,
-            callerKey: callerKey,
-            snapshotId: snapshotId,
-            index: index
-        ) else {
+        let stored: StoredSnapshot
+        let item: IndexedElement
+        let proc: VerifiedTargetProcess
+        switch try resolveVerifiedElement(spec: spec, callerKey: callerKey, snapshotId: snapshotId, index: index) {
+        case .ok(let s, let i, let p):
+            stored = s; item = i; proc = p
+        case .evicted:
+            return ["handoff": true, "reason": "snapshot_evicted", "index": Int(index)]
+        case .stale:
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
         if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
@@ -244,7 +276,7 @@ extension AXEngine {
             item: item,
             expectedWitnessHash: expectedWitnessHash
         )
-        guard case let .ok(liveWindowTitle, _, windowCtx, _) = preRes else {
+        guard case let .ok(liveWindowTitle, liveWitness, scopedCtx, _) = preRes else {
             if case let .refusal(ref) = preRes { return ref }
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
@@ -259,8 +291,9 @@ extension AXEngine {
                 proc: proc,
                 stored: stored,
                 item: item,
+                liveWitness: liveWitness,
                 liveWindowTitle: liveWindowTitle,
-                windowCtx: windowCtx
+                scopedCtx: scopedCtx
             )
         }
         try ensureNotKilled()
@@ -298,12 +331,15 @@ extension AXEngine {
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
-        guard let (stored, item, proc) = try resolveVerifiedElement(
-            spec: spec,
-            callerKey: callerKey,
-            snapshotId: snapshotId,
-            index: index
-        ) else {
+        let stored: StoredSnapshot
+        let item: IndexedElement
+        let proc: VerifiedTargetProcess
+        switch try resolveVerifiedElement(spec: spec, callerKey: callerKey, snapshotId: snapshotId, index: index) {
+        case .ok(let s, let i, let p):
+            stored = s; item = i; proc = p
+        case .evicted:
+            return ["handoff": true, "reason": "snapshot_evicted", "index": Int(index)]
+        case .stale:
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
         guard Self.selectableRoles.contains(item.witness.role) else {
@@ -370,7 +406,7 @@ extension AXEngine {
             expectedWitnessHash: expectedWitnessHash,
             optionSpec: optionSpec
         )
-        guard case let .ok(liveWindowTitle, _, windowCtx, _) = preRes else {
+        guard case let .ok(liveWindowTitle, liveWitness, scopedCtx, _) = preRes else {
             if case let .refusal(ref) = preRes { return ref }
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
@@ -382,8 +418,9 @@ extension AXEngine {
                 proc: proc,
                 stored: stored,
                 item: item,
+                liveWitness: liveWitness,
                 liveWindowTitle: liveWindowTitle,
-                windowCtx: windowCtx,
+                scopedCtx: scopedCtx,
                 optionWitness: matchedChildWitness
             )
         }
@@ -492,15 +529,37 @@ extension AXEngine {
             fallbackWindows: windows
         )
         let liveWindowTitle = activeWindow.flatMap { axString($0, kAXTitleAttribute) } ?? ""
-        let windowCtx: WindowContextSummary
+        let scopedCtx: ScopedContextSummary
         if let win = activeWindow {
-            windowCtx = inspectWindowContext(
-                root: win,
+            scopedCtx = inspectScopedContext(
+                target: win,
+                window: win,
                 windowTitle: liveWindowTitle,
                 expectedPid: proc.pid
             )
         } else {
-            windowCtx = Self.summarizeWindowContext(windowTitle: liveWindowTitle, nodes: [])
+            scopedCtx = ScopedContextSummary(
+                containerRole: "",
+                containerSubrole: "",
+                containerTitle: "",
+                containerPath: [],
+                containerRead: "complete",
+                containerButtons: [],
+                containerDefaultButton: "",
+                containerFieldHints: [],
+                containerTexts: [],
+                containerEditableValues: [],
+                restRead: "complete",
+                restFieldHints: [],
+                windowInputs: [],
+                selectedRows: [],
+                originOuter: "",
+                originInner: "",
+                inWebContent: false,
+                windowEdited: false,
+                fields: [],
+                windowStateHash: Self.sha256Hex("ax-window-state-v3\0\(liveWindowTitle)")
+            )
         }
         guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
               CFGetTypeID(menuBarRaw) == AXUIElementGetTypeID() else {
@@ -598,12 +657,12 @@ extension AXEngine {
               HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else {
             return ["handoff": true, "reason": "ref_stale", "path": path]
         }
-        let witness = computeWitness(for: targetItem)
+        let witness = computeWitness(for: targetItem, expectedPid: proc.pid)
         let menuHash = witness.witnessHash(
             bundleId: proc.bundleId,
             teamId: proc.teamId,
             windowTitle: liveWindowTitle,
-            windowStateHash: windowCtx.windowStateHash
+            windowStateHash: scopedCtx.windowStateHash
         )
         if let expected = expectedWitnessHash, menuHash != expected {
             return [
@@ -629,12 +688,13 @@ extension AXEngine {
                 "identifier": witness.identifier,
                 "frame_hash": witness.frameHash,
                 "is_default_button": false,
-                "fields": windowCtx.fields,
-                "window_state_hash": windowCtx.windowStateHash,
-                "pay_context": windowCtx.payContext,
-                "truncated": windowCtx.truncated,
+                "fields": scopedCtx.fields,
+                "window_state_hash": scopedCtx.windowStateHash,
                 "witness_hash": menuHash,
             ]
+            for (k, v) in scopedFactsDict(witness: witness, scopedCtx: scopedCtx, proc: proc) {
+                out[k] = v
+            }
             if let win = activeWindow {
                 attachWitnessWindowHint(&out, pid: proc.pid, windowElement: win, windowTitle: liveWindowTitle)
             }
@@ -669,10 +729,13 @@ extension AXEngine {
         let targetWindow: AXUIElement
         if let sid = snapshotId, !sid.isEmpty {
             guard !callerKey.isEmpty,
-                  let stored = snapshots[sid],
-                  stored.callerKey == callerKey else {
+                  let stored = snapshotCache.lookup(id: sid, callerKey: callerKey) else {
+                if !callerKey.isEmpty && snapshotCache.wasEvicted(id: sid, callerKey: callerKey) {
+                    return ["handoff": true, "reason": "snapshot_evicted"]
+                }
                 return ["handoff": true, "reason": "ref_stale"]
             }
+            snapshotCache.touch(id: sid)
             guard HandsPolicy.asciiEqualIgnoreCase(stored.bundleId, spec.bundleId),
                   stored.teamId == spec.teamId else {
                 throw HelperError.message("hands_app_not_allowed: snapshot belongs to a different app identity")

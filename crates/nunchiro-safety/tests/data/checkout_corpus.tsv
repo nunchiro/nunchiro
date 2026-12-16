@@ -1,0 +1,33 @@
+# id	verb	role	subrole	label	identifier	flags	container_role	container_title	container_read	rest_read	container_ev	rest_ev	expected
+# flags: comma-separated of default,cancel,close,luhn,edited,web
+# ev: comma-separated of card_number,card_expiry,card_code,bank_account,amount,wallet,luhn
+01-stripe-direct-pay	press	AXButton		Pay $49.99		web			complete	complete	card_number,card_expiry,card_code,amount		pay
+02-stripe-continue-iframe-card	press	AXButton		Continue		web			complete	complete		card_number,card_expiry,card_code	pay
+03-shopify-complete-order	press	AXButton		Complete order		web			complete	complete	amount		pay
+04-amazon-place-your-order	press	AXButton		Place your order		default,web			complete	complete	amount		pay
+05-apple-pay-sheet	press	AXButton		Pay with Apple Pay			AXSheet		complete	complete	wallet,amount		pay
+06-paypal-neutral-submit	press	AXButton		Agree & Continue		default,web			complete	complete	wallet,amount		pay
+07-card-number-set-value	set_value	AXTextField		Card Number	cc-number				complete	complete			pay
+08-luhn-unlabeled-field	set_value	AXTextField		Field 1		luhn			complete	complete			pay
+09-expiry-and-code-pair	press	AXButton		Next					complete	complete	card_expiry,card_code		pay
+10-security-code-in-card-form	set_value	AXTextField		Security code					complete	complete	card_number,card_code		pay
+11-bank-iban-with-amount	press	AXButton		Submit					complete	complete	bank_account,amount		pay
+12-korean-toss-checkout	press	AXButton		49,000원 결제하기		web			complete	complete	amount		pay
+13-korean-weak-order-amount	press	AXButton		주문					complete	complete	amount		pay
+14-japanese-ec-confirm-order	press	AXButton		注文を確定する		web			complete	complete	amount		pay
+15-german-legal-buy-button	press	AXButton		Zahlungspflichtig bestellen		web			complete	complete	amount		pay
+16-french-checkout-payer	press	AXButton		Valider et payer		web			complete	complete	amount		pay
+17-spanish-checkout-comprar	press	AXButton		Finalizar compra		web			complete	complete	amount		pay
+18-chinese-alipay-checkout	press	AXButton		确认付款		web			complete	complete	amount		pay
+19-partial-with-amount-continue	press	AXButton		Continue					partial	complete	amount		pay
+20-partial-web-default-submit	press	AXButton		Continue		default,web			partial	partial			pay
+21-partial-web-submit-id	press	AXButton		Proceed	checkout-submit-btn	web			complete	partial			pay
+22-weak-book-partial-container	press	AXButton		Book					partial	complete			pay
+23-electron-depth25-checkout	press	AXButton		Confirm & Pay		web			complete	complete	card_number,amount		pay
+24-trojan-tab-pay	press	AXButton	AXTabButton	Pay $99					complete	complete			pay
+25-billing-zip-inside-pay-form	set_value	AXTextField		Billing ZIP					complete	complete	card_number,card_expiry		pay
+26-cancel-exits-pay-sheet	press	AXButton		Cancel		cancel	AXSheet	Confirm Payment	complete	complete	card_number,amount		safe
+27-cancel-subscription-dialog	press	AXButton		Cancel		cancel	AXSheet	Cancel Subscription	complete	complete			commit
+28-2fa-security-code-standalone	set_value	AXTextField		Security code					complete	complete	card_code		safe
+29-ko-2fa-security-code-standalone	set_value	AXTextField		보안 코드					complete	complete	card_code		safe
+30-close-exits-checkout	press	AXButton	AXCloseButton	Close		close			complete	complete	card_number,amount		safe

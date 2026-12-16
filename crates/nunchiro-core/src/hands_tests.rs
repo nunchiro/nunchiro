@@ -436,6 +436,12 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
         other => panic!("expected VerbResult, got {other:?}"),
     }
 
+    lease::for_home(&dir).set_kill_switch_ready(true);
+    let lease_now = crate::queue::now_ms();
+    lease::for_home(&dir)
+        .grant("sess-1", "com.apple.TextEdit", "APPLE", lease_now)
+        .unwrap();
+
     let win_reply = handle_request(
         &dir,
         &with_hands,
@@ -466,6 +472,11 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
     )
     .unwrap();
     assert!(matches!(snap_reply, HandsReply::VerbResult { ref verb, .. } if verb == "snapshot"));
+    // Session reads cost 0 lease ops.
+    assert_eq!(
+        lease::for_home(&dir).list(Some("sess-1"), crate::queue::now_ms())[0].ops_left,
+        lease::LEASE_OPS
+    );
 
     let press_reply = handle_request(
         &dir,

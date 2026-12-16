@@ -1,0 +1,70 @@
+{
+  "bundle_id": "com.example.electronstore",
+  "team_id": "TEAM987654",
+  "window_title": "Checkout — Electron App",
+  "pid": 4209,
+  "root": {
+    "id": "e-win",
+    "role": "AXWindow",
+    "title": "Checkout — Electron App",
+    "frame": [0, 0, 1024, 768],
+    "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+      { "role": "AXGroup", "children": [
+        {
+          "id": "e-web",
+          "role": "AXWebArea",
+          "url": "https://checkout.example.com/pay",
+          "frame": [0, 0, 1024, 768],
+          "children": [
+            {
+              "id": "e-form",
+              "role": "AXGroup",
+              "subrole": "AXLandmarkForm",
+              "title": "Payment",
+              "frame": [100, 100, 500, 400],
+              "children": [
+                {
+                  "id": "e-card",
+                  "role": "AXTextField",
+                  "title": "Card Number",
+                  "identifier": "cc-number",
+                  "placeholder": "4242 4242 ...",
+                  "frame": [120, 140, 300, 32]
+                },
+                {
+                  "id": "e-pay",
+                  "role": "AXButton",
+                  "title": "Pay $99.00",
+                  "identifier": "electron-pay-btn",
+                  "frame": [120, 220, 160, 40]
+                }
+              ]
+            }
+          ]
+        }
+      ]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}
+    ]
+  }
+}

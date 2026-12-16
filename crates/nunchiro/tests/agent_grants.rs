@@ -3580,3 +3580,92 @@ fn orchestration_guide_blocked_worker_commands_match_the_core() {
         "delivered"
     );
 }
+
+#[test]
+fn unreachable_session_prefix_matches_missing_prefix_byte_for_byte() {
+    let h = Harness::new();
+    let proj_a = h.home.join("proj-a");
+    let proj_b = h.home.join("proj-b");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+
+    let start_in = |dir: &PathBuf| -> String {
+        h.owner(json!({
+            "op": "start",
+            "session": {
+                "kind": "shell",
+                "project": dir,
+                "args": ["/bin/cat"]
+            }
+        }))
+        .unwrap()["session"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let visible_id = start_in(&proj_a);
+    let hidden_id = start_in(&proj_b);
+
+    let tok_out = h.cli(
+        None,
+        &[
+            "token",
+            "create",
+            "--scope",
+            "read",
+            "--project",
+            proj_a.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        tok_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tok_out.stderr)
+    );
+    let scoped_token = String::from_utf8(tok_out.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+
+    // Visible session resolves cleanly by 8-char prefix under the scoped token.
+    let visible_out = h.cli(
+        Some(&scoped_token),
+        &["agent", "get", &visible_id[..8], "--json"],
+    );
+    assert!(
+        visible_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&visible_out.stderr)
+    );
+    let visible_json: Value = serde_json::from_slice(&visible_out.stdout).unwrap();
+    assert_eq!(visible_json["id"], visible_id.as_str());
+
+    // Pick a guaranteed non-existent 8-char hex prefix distinct from both sessions.
+    let hidden_prefix = &hidden_id[..8];
+    let missing_prefix = ["00000000", "ffffffff", "12345678"]
+        .into_iter()
+        .find(|p| !visible_id.starts_with(p) && !hidden_id.starts_with(p))
+        .unwrap();
+
+    for args_for in [
+        (|p: &str| vec!["agent", "get", p, "--json"]) as fn(&str) -> Vec<&str>,
+        (|p: &str| vec!["agent", "read", p]) as fn(&str) -> Vec<&str>,
+    ] {
+        let unreachable = h.cli(Some(&scoped_token), &args_for(hidden_prefix));
+        let missing = h.cli(Some(&scoped_token), &args_for(missing_prefix));
+        assert!(!unreachable.status.success());
+        assert!(!missing.status.success());
+        assert_eq!(unreachable.status.code(), missing.status.code());
+        assert_eq!(
+            unreachable.stderr,
+            missing.stderr,
+            "stderr leaked grant boundary: unreachable={:?} vs missing={:?}",
+            String::from_utf8_lossy(&unreachable.stderr),
+            String::from_utf8_lossy(&missing.stderr)
+        );
+        assert_eq!(unreachable.stdout, missing.stdout);
+        let err = String::from_utf8_lossy(&unreachable.stderr);
+        assert!(err.contains("agent not found"), "{err}");
+        assert!(!err.contains("grants"), "{err}");
+    }
+}

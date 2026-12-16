@@ -169,41 +169,156 @@ fn first_wait_session(home: &Path, name: &str) -> Result<Session, String> {
     }
 }
 
-fn resolve(home: &Path, name: &str) -> Result<Session, String> {
-    let Reply::Snapshot { mut sessions, .. } =
-        super::call(home, Request::Session(SessionReq::Snapshot))?
-    else {
-        return Err("invalid snapshot reply".into());
-    };
+const NOT_FOUND: &str = "agent not found";
+const MIN_PREFIX_LEN: usize = 6;
+const MAX_AMBIGUOUS_LISTED: usize = 5;
+
+#[derive(Debug, PartialEq, Eq)]
+enum ResolveMiss {
+    NotFound,
+    Ambiguous(String),
+}
+
+fn is_id_prefix(name: &str) -> bool {
+    name.len() >= MIN_PREFIX_LEN
+        && name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        && name.bytes().any(|b| b.is_ascii_hexdigit())
+}
+
+fn sanitize_label(label: &str) -> String {
+    label.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn format_candidates(sessions: &[&Session]) -> String {
+    let mut ordered: Vec<&Session> = sessions.to_vec();
+    ordered.sort_by(|a, b| a.id.cmp(&b.id));
+    let max_id_len = ordered
+        .iter()
+        .map(|s| s.id.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut short_len = 8usize;
+    while short_len < max_id_len {
+        let mut seen = std::collections::HashSet::with_capacity(ordered.len());
+        if ordered
+            .iter()
+            .all(|s| seen.insert(s.id.chars().take(short_len).collect::<String>()))
+        {
+            break;
+        }
+        short_len = (short_len + 4).min(max_id_len);
+    }
+    let mut parts: Vec<String> = ordered
+        .iter()
+        .take(MAX_AMBIGUOUS_LISTED)
+        .map(|s| {
+            let short: String = s.id.chars().take(short_len).collect();
+            let label = sanitize_label(&s.label);
+            if label.is_empty() {
+                short
+            } else {
+                format!("{short} ({label})")
+            }
+        })
+        .collect();
+    if ordered.len() > MAX_AMBIGUOUS_LISTED {
+        parts.push(format!("+{} more", ordered.len() - MAX_AMBIGUOUS_LISTED));
+    }
+    parts.join(", ")
+}
+
+fn resolve_in_snapshot(mut sessions: Vec<Session>, name: &str) -> Result<Session, ResolveMiss> {
     if let Some(at) = sessions.iter().position(|s| s.id == name) {
         return Ok(sessions.swap_remove(at));
     }
     // Sixth look (Home, S2): a seat replaced for another level leaves its ended session under the same label, and
     // the lead's `agent send <label>` was refused as ambiguous. The one that runs is the one meant.
-    sessions.retain(|s| s.label == name);
-    if sessions.iter().any(|s| s.state == SessionState::Running) {
-        sessions.retain(|s| s.state == SessionState::Running);
+    let mut label_idx: Vec<usize> = sessions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| (s.label == name).then_some(i))
+        .collect();
+    if label_idx
+        .iter()
+        .any(|&i| sessions[i].state == SessionState::Running)
+    {
+        label_idx.retain(|&i| sessions[i].state == SessionState::Running);
     }
-    if sessions.len() > 1 {
-        return Err("ambiguous agent label; use session id".into());
+    let prefix_idx: Vec<usize> = if is_id_prefix(name) {
+        let lower = name.to_ascii_lowercase();
+        sessions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.id.to_ascii_lowercase().starts_with(&lower).then_some(i))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let extra_prefix: Vec<usize> = prefix_idx
+        .iter()
+        .copied()
+        .filter(|i| !label_idx.contains(i))
+        .collect();
+    if !label_idx.is_empty() && !extra_prefix.is_empty() {
+        let combined: Vec<&Session> = label_idx
+            .iter()
+            .chain(extra_prefix.iter())
+            .map(|&i| &sessions[i])
+            .collect();
+        return Err(ResolveMiss::Ambiguous(format!(
+            "ambiguous agent \"{name}\" matches both label and id prefix ({}); use full session id",
+            format_candidates(&combined)
+        )));
     }
-    if let Some(found) = sessions.pop() {
-        return Ok(found);
+    if label_idx.len() > 1 {
+        let refs: Vec<&Session> = label_idx.iter().map(|&i| &sessions[i]).collect();
+        return Err(ResolveMiss::Ambiguous(format!(
+            "ambiguous agent label \"{name}\" ({}); use session id",
+            format_candidates(&refs)
+        )));
     }
-    // Durable sticky routes survive a core restart before the first remote push populates Snapshot.
-    if is_id_shape(name) {
-        return match get(home, name) {
-            Ok(session) => Ok(session),
-            Err(e)
-                if (e.starts_with("session ") && e.contains(" is on "))
-                    || e.starts_with("machine ") =>
-            {
-                Err(e)
+    if let Some(&at) = label_idx.first() {
+        return Ok(sessions.swap_remove(at));
+    }
+    if prefix_idx.len() > 1 {
+        let refs: Vec<&Session> = prefix_idx.iter().map(|&i| &sessions[i]).collect();
+        return Err(ResolveMiss::Ambiguous(format!(
+            "ambiguous agent id prefix \"{name}\" ({}); use a longer prefix or full session id",
+            format_candidates(&refs)
+        )));
+    }
+    if let Some(&at) = prefix_idx.first() {
+        return Ok(sessions.swap_remove(at));
+    }
+    Err(ResolveMiss::NotFound)
+}
+
+fn resolve(home: &Path, name: &str) -> Result<Session, String> {
+    let Reply::Snapshot { sessions, .. } =
+        super::call(home, Request::Session(SessionReq::Snapshot))?
+    else {
+        return Err("invalid snapshot reply".into());
+    };
+    match resolve_in_snapshot(sessions, name) {
+        Ok(session) => Ok(session),
+        Err(ResolveMiss::Ambiguous(message)) => Err(message),
+        Err(ResolveMiss::NotFound) => {
+            // Durable sticky routes survive a core restart before the first remote push populates Snapshot.
+            if is_id_shape(name) {
+                return match get(home, name) {
+                    Ok(session) => Ok(session),
+                    Err(e)
+                        if (e.starts_with("session ") && e.contains(" is on "))
+                            || e.starts_with("machine ") =>
+                    {
+                        Err(e)
+                    }
+                    Err(_) => Err(NOT_FOUND.into()),
+                };
             }
-            Err(_) => Err("agent not found in grants".into()),
-        };
+            Err(NOT_FOUND.into())
+        }
     }
-    Err("agent not found in grants".into())
 }
 fn get(home: &Path, id: &str) -> Result<Session, String> {
     match super::call(
@@ -456,6 +571,7 @@ nunchiro agent list [--mine] [--json]
 nunchiro agent close <agent>
 nunchiro agent send-keys <agent> <key>...
 nunchiro agent cancel <agent> <send-id>
+<agent> and <seat> accept a full session id, label, or unique >= 6-char hex id prefix.
 The room (one quoted body after the options; `--` ends the options):
 nunchiro agent send [--to <seat>] [--thread <name>] <body>
 nunchiro agent ask [--to <seat>] [--thread <name>] [--wait [--timeout <s>]] <body>

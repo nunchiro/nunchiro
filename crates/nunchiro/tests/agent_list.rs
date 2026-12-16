@@ -271,3 +271,39 @@ fn a_label_shared_with_an_ended_session_names_the_running_one() {
         both[1].0
     );
 }
+
+#[test]
+fn agent_get_prompt_and_send_resolve_unique_eight_char_prefix_while_session_close_stays_exact() {
+    let h = Harness::new();
+    let (id, _) = h.start(None);
+    let prefix = &id[..8];
+
+    let got = h.json(None, &["agent", "get", prefix, "--json"]);
+    assert_eq!(got["id"], id.as_str());
+
+    let sent = h.json(None, &["agent", "send", prefix, "hello-send"]);
+    assert_eq!(sent["id"], id.as_str());
+
+    let prompted = h.json(None, &["agent", "prompt", prefix, "hello-prompt"]);
+    assert_eq!(prompted["id"], id.as_str());
+
+    // Prefix shorter than 6 characters is rejected without mentioning "grants".
+    let too_short = h.cli(None, &["agent", "get", &id[..5], "--json"]);
+    assert!(!too_short.status.success());
+    let short_err = String::from_utf8_lossy(&too_short.stderr);
+    assert!(short_err.contains("agent not found"), "{short_err}");
+    assert!(!short_err.contains("grants"), "{short_err}");
+
+    // Destructive `session close` stays exact-only: an 8-char prefix is refused.
+    let close_prefix = h.cli(None, &["session", "close", prefix]);
+    assert!(
+        !close_prefix.status.success(),
+        "session close unexpectedly accepted a short prefix"
+    );
+    let close_exact = h.cli(None, &["session", "close", &id]);
+    assert!(
+        close_exact.status.success(),
+        "{}",
+        String::from_utf8_lossy(&close_exact.stderr)
+    );
+}

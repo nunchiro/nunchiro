@@ -12,7 +12,7 @@ nunchiro agent send-keys <name> esc
 nunchiro session close <session-id>
 ```
 
-A name you did not give `agent start` (your own session too) is refused (`agent not found in grants`): expected.
+`<name>` accepts a full session id, a label, or a unique `>= 6`-char hex id prefix (ambiguous labels or prefixes are refused; `nunchiro session close` requires the exact full session id). An unreachable or unknown name is refused (`agent not found`).
 
 ## Run a worker
 

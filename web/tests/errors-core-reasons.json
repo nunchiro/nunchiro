@@ -553,7 +553,7 @@
  "a judge is one command line of at most {} characters": "guard: Settings > Team's Judge control sends only the default or none (lead/place.tsx); a custom judge comes from playbook.toml through its card",
  "required review paths are at most {} paths inside the project": "guard: Settings > Team's Add path keeps only up to 20 paths inside the project, 200 characters each (lead/place.tsx Paths), so it does not trip",
  "before an unattended run: card or act": "guard: Settings > Team's Before an unattended run control sends only card or act (lead/place.tsx), so it does not trip",
- "the coordinator turn budget is 100, 150, 300 or none": "guard: Settings > Team's Coordinator turn budget control sends only 100, 150, 300 or none (lead/place.tsx BUDGETS), so it does not trip",
+ "the coordinator turn budget is 1 to 1000, or none": "guard: Settings > Team's Lead turn budget control sends only 1 to 1000 or none (lead/place.tsx OptionalNumberStep), so it does not trip",
  "unknown rule": "internal: ledger/ops.rs `rule` is called only with the rule ops its own match arm lists",
  "playbook.toml does not read: {}": "internal: a playbook.toml that does not read is said on its Decisions card (playbook.rs `edited`); the card's yes re-reads the text that already read",
  "way_of_working is solo, team or strict": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",

@@ -160,23 +160,39 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         json!(false)
     );
     assert_eq!(
+        user("turn-budget", "200")["Ok"]["place"]["turn_budget"],
+        json!(200)
+    );
+    let bad_budget = task(
+        owner,
+        json!({"operation":"turn-budget","project":proj,"text":"5000"}),
+    );
+    assert!(
+        bad_budget["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("1 to 1000")),
+        "{bad_budget}"
+    );
+    assert_eq!(
         user("turn-budget", "300")["Ok"]["place"]["turn_budget"],
         json!(300)
     );
-    // The context handover: 80 by default, the listed shares only, and the user's choice written.
+    // The context handover: 80 by default, 50..=95 percent (or none/0), and the user's choice written.
     assert_eq!(place()["context_handover"], Value::Null, "80 by default");
+    assert_eq!(
+        user("context-handover", "85")["Ok"]["place"]["context_handover"],
+        json!(85)
+    );
     assert_eq!(
         user("context-handover", "70")["Ok"]["place"]["context_handover"],
         json!(70)
     );
     let odd = task(
         owner,
-        json!({"operation":"context-handover","project":proj,"text":"75"}),
+        json!({"operation":"context-handover","project":proj,"text":"30"}),
     );
     assert!(
-        odd["Err"]
-            .as_str()
-            .is_some_and(|e| e.contains("70, 80 or 90")),
+        odd["Err"].as_str().is_some_and(|e| e.contains("50 to 95")),
         "{odd}"
     );
     assert!(

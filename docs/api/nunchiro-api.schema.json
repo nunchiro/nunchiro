@@ -1569,6 +1569,13 @@
     },
     "AgyLimits": {
       "properties": {
+        "account_fingerprint": {
+          "description": "Optional non-secret cross-machine account fingerprint (16-char SHA-256 hex prefix) when reported by the CLI.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "groups": {
           "items": {
             "$ref": "#/$defs/AgyGroup"
@@ -11416,7 +11423,7 @@
           "type": "boolean"
         },
         "context_handover": {
-          "description": "Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).",
+          "description": "Percent of its context at which a coordinator hands over the same way (`50..=95`; 0 off).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -11554,7 +11561,7 @@
           ]
         },
         "turn_budget": {
-          "description": "Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.\nRead through `Ledger::coordinator_turn_budget`.",
+          "description": "Coordinator turns before a fresh session takes over with a checked handoff (`1..=1000`; 0 is none).\nRead through `Ledger::coordinator_turn_budget`.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -26118,6 +26125,13 @@
     },
     "UsageRow": {
       "properties": {
+        "account_fingerprint": {
+          "description": "Optional non-secret cross-machine account fingerprint (16-char SHA-256 hex prefix derived from status identity,\nnever containing tokens or raw email/org). Absent when unavailable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "agent": {
           "$ref": "#/$defs/AccountsAgent"
         },

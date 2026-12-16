@@ -416,14 +416,16 @@ pub(crate) fn rule(
             p.unattended = text.into();
         }
         "turn-budget" => {
-            let b = if text == "none" {
+            let trimmed = text.trim();
+            let b = if trimmed == "none" || trimmed == "0" {
                 0
             } else {
-                text.parse().unwrap_or(1)
+                trimmed
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (defaults::TURN_BUDGET_MIN..=defaults::TURN_BUDGET_MAX).contains(n))
+                    .ok_or("the coordinator turn budget is 1 to 1000, or none")?
             };
-            if !TURN_BUDGETS.contains(&b) {
-                return Err("the coordinator turn budget is 100, 150, 300 or none".into());
-            }
             p.turn_budget = b;
         }
         "context-handover" => p.context_handover = crate::team::turnover::context_choice(text)?,

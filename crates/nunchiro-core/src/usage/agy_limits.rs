@@ -56,6 +56,9 @@ pub struct AgyLimits {
     /// Unix epoch seconds when this snapshot was collected.
     pub updated_at: i64,
     pub groups: Vec<AgyGroup>,
+    /// Optional non-secret cross-machine account fingerprint (16-char SHA-256 hex prefix) when reported by the CLI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_fingerprint: Option<String>,
 }
 
 struct Cached {
@@ -144,6 +147,7 @@ pub fn parse_output(stdout: &[u8], now: i64) -> Option<AgyLimits> {
     (!groups.is_empty()).then_some(AgyLimits {
         updated_at: now,
         groups,
+        account_fingerprint: None,
     })
 }
 

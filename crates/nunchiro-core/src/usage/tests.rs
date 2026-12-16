@@ -1681,3 +1681,39 @@ fn symlinked_codex_sessions_outside_home_reads_cleanly_while_inner_symlinks_refu
     let _ = fs::remove_dir_all(&h2);
     let _ = fs::remove_dir_all(&external);
 }
+
+#[test]
+fn codex_row_populates_limits_at_from_scanned_record_timestamp() {
+    let h = home("codex-limits-at");
+    let codex_dir = h.join(".codex");
+    fs::create_dir_all(codex_dir.join("sessions/2026/10/28")).unwrap();
+    let t_session = epoch("2026-10-28T11:00:00Z").unwrap();
+    let t_weekly = epoch("2026-10-28T11:05:00Z").unwrap();
+    let resets_session = NOW + 3600;
+    let resets_weekly = NOW + 86_400;
+    fs::write(
+        codex_dir.join("sessions/2026/10/28/r.jsonl"),
+        format!(
+            concat!(
+                r#"{{"timestamp":"2026-10-28T11:00:00Z","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"primary":{{"used_percent":40.0,"resets_at":{rs},"window_minutes":300}}}}}}}}"#,
+                "\n",
+                r#"{{"timestamp":"2026-10-28T11:05:00Z","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"secondary":{{"used_percent":95.0,"resets_at":{rw},"window_minutes":10080}}}}}}}}"#,
+                "\n",
+            ),
+            rs = resets_session,
+            rw = resets_weekly,
+        ),
+    )
+    .unwrap();
+    let own = |a: Agent| (a == Agent::Codex).then(|| codex_dir.clone());
+    let r = rows(&h, &own, NOW, &seoul, &mut Budget::request()).unwrap();
+    let codex = r.iter().find(|x| x.agent == Agent::Codex).unwrap();
+    assert_eq!(codex.session.map(|l| l.left_pct), Some(60));
+    assert_eq!(codex.weekly.map(|l| l.left_pct), Some(5));
+    assert_eq!(
+        codex.limits_at,
+        Some(t_session.max(t_weekly)),
+        "Codex row must populate limits_at from the newest scanned limit record timestamp"
+    );
+    let _ = fs::remove_dir_all(&h);
+}

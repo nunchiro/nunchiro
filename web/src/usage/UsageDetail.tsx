@@ -948,13 +948,19 @@ function limitSourceLabel(
   freshness?: MachineFreshness,
   cachedAt?: number | null,
   showSource = false,
-): string | null {
+  machines?: string[],
+): { text: string; title?: string } | null {
   if (!machineName) return null;
   if (freshness === 'cached' && cachedAt != null) {
-    return t('usage.v5.fleet.cachedMachine', { machine: machineName, age: formatCacheAge(cachedAt, now, t) });
+    return {
+      text: t('usage.v5.fleet.cachedMachine', { machine: machineName, age: formatCacheAge(cachedAt, now, t) }),
+    };
   }
   if (showSource) {
-    return t('usage.v5.fleet.limitFrom', { machine: machineName });
+    if (machines && machines.length > 1) {
+      return { text: t('usage.v5.fleet.allMachines'), title: machines.join(', ') };
+    }
+    return { text: t('usage.v5.fleet.limitFrom', { machine: machineName }) };
   }
   return null;
 }
@@ -968,6 +974,7 @@ function AgyLimitsCard({
   accountLabel,
   machineId,
   machineName,
+  machines,
   freshness,
   cachedAt,
   showSource = false,
@@ -980,6 +987,7 @@ function AgyLimitsCard({
   accountLabel?: string;
   machineId?: string;
   machineName?: string;
+  machines?: string[];
   freshness?: MachineFreshness;
   cachedAt?: number | null;
   showSource?: boolean;
@@ -1007,7 +1015,7 @@ function AgyLimitsCard({
 
   const lang = document.documentElement.lang || undefined;
   const updatedTime = new Date(agyLimits.updated_at * 1000).toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' });
-  const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showSource);
+  const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showSource, machines);
   const isAhead = agyLimits.groups.some((g) =>
     g.buckets.some((b) => {
       if (b.disabled || b.resets_at == null || b.resets_at <= 0) return false;
@@ -1024,6 +1032,7 @@ function AgyLimitsCard({
       data-limit={cardKey}
       data-limit-source={machineId}
       data-limit-freshness={freshness}
+      data-limit-machines={machines?.length}
       tabIndex={-1}
     >
       <div className="u5-limit-head">
@@ -1034,8 +1043,8 @@ function AgyLimitsCard({
             {t('usage.v5.agyCliChip')}
           </span>
           {sourceChip && (
-            <span className="u5-chip" data-limit-source-chip>
-              {sourceChip}
+            <span className="u5-chip" data-limit-source-chip title={sourceChip.title}>
+              {sourceChip.text}
             </span>
           )}
           <span className="u5-updated" data-agy-updated>
@@ -1121,6 +1130,7 @@ export interface UsageLimitAccountItem {
   displayLabel?: string;
   machineId?: string;
   machineName?: string;
+  machines?: string[];
   local?: boolean;
   freshness?: MachineFreshness;
   cachedAt?: number | null;
@@ -1170,7 +1180,7 @@ export function UsageLimits({
   let renderedCodexPrefs = false;
   return (
     <div className="u5-limits-list" role="group" aria-label={t('usage.v4.limits')}>
-      {accounts.map(({ r, agent, title, key, displayLabel, machineId, machineName, local, freshness, cachedAt }) => {
+      {accounts.map(({ r, agent, title, key, displayLabel, machineId, machineName, machines, local, freshness, cachedAt }) => {
         const isLocal = local !== false;
         const readLine = agent === 'codex' && isLocal ? resets.lines[r.id]?.read : undefined;
         const sessionLim = readLine?.session ?? r.session;
@@ -1179,7 +1189,7 @@ export function UsageLimits({
         const hasAny = Boolean(sessionLim || weeklyLim || extraLims.length > 0);
         const showPrefs = agent === 'codex' && !renderedCodexPrefs;
         if (showPrefs) renderedCodexPrefs = true;
-        const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showMachineSource);
+        const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showMachineSource, machines);
 
         const isAhead = [
           sessionLim ? { lim: sessionLim, span: 5 * 3600 } : null,
@@ -1198,6 +1208,7 @@ export function UsageLimits({
             data-limit={key}
             data-limit-source={machineId}
             data-limit-freshness={freshness}
+            data-limit-machines={machines?.length}
             tabIndex={-1}
           >
             <div className="u5-limit-head">
@@ -1216,8 +1227,8 @@ export function UsageLimits({
                   )}
                 </span>
                 {sourceChip && (
-                  <span className="u5-chip" data-limit-source-chip>
-                    {sourceChip}
+                  <span className="u5-chip" data-limit-source-chip title={sourceChip.title}>
+                    {sourceChip.text}
                   </span>
                 )}
               </div>
@@ -1339,10 +1350,11 @@ export function UsageLimits({
               agyLimits={card.limits}
               now={now}
               onSpotlightAgy={onSpotlightAgy}
-              cardKey={agyCards.length === 1 && card.local ? 'antigravity:local' : card.key}
+              cardKey={agyCards.length === 1 && (card.hasLocal || card.local) ? 'antigravity:local' : card.key}
               accountLabel={card.accountLabel}
               machineId={card.machineId}
               machineName={card.machineName}
+              machines={card.machines}
               freshness={card.freshness}
               cachedAt={card.cachedAt}
               showSource={showMachineSource}

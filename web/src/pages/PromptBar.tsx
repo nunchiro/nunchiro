@@ -4,6 +4,7 @@ import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine } from '../errors';
 import type { T } from '../i18n';
+import { PLAIN } from '../plainText';
 import { askPage } from './pages';
 
 export function PromptBar({ core, t, page, bot }: { core: CoreClient; t: T; page: string; bot: string }) {
@@ -35,6 +36,7 @@ export function PromptBar({ core, t, page, bot }: { core: CoreClient; t: T; page
   return (
     <form className="page-ask" data-page-ask onSubmit={submit}>
       <textarea
+        {...PLAIN}
         className="page-ask-in"
         rows={2}
         value={text}

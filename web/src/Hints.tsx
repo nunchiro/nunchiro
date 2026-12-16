@@ -37,23 +37,79 @@ const SELECTOR = 'button:not(:disabled), a[href], input:not([type=hidden]):not(:
 // A git hash: 7-40 hex with at least one letter and one digit, so plain numbers and words are skipped.
 const HASH_RE = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g;
 
+const CLIP_OVERFLOW = new Set(['hidden', 'scroll', 'auto', 'clip']);
+const GRID_CAP = 5;
+
 /**
- * Seen by the user: the topmost thing at the centre or an inner corner of its on-screen part is the element, so a
- * scroll parent's clip or a dock over all of it hides it, and a half-clipped one still counts.
+ * Seen by the user: intersects the element's box with the viewport and any clipping containing-block ancestors, then
+ * probes the centre, edge midpoints, and inner corners (plus a bounded <= 25-point fallback grid when clipped) so a
+ * scroll parent's clip or a dock over all of it hides it, while a partially clipped control still counts in O(1) hit-test work.
  */
 function shown(el: HTMLElement, r: DOMRect) {
-  const l = Math.max(r.left, 0);
-  const t = Math.max(r.top, 0);
-  const rt = Math.min(r.right, innerWidth);
-  const b = Math.min(r.bottom, innerHeight);
+  if (el.closest('[inert]')) return false;
+  let l = Math.max(r.left, 0);
+  let t = Math.max(r.top, 0);
+  let rt = Math.min(r.right, innerWidth);
+  let b = Math.min(r.bottom, innerHeight);
   if (rt - l < 1 || b - t < 1) return false;
-  return [
-    [(l + rt) / 2, (t + b) / 2],
+  let clipped = l > r.left || t > r.top || rt < r.right || b < r.bottom;
+  let curCs = getComputedStyle(el);
+  for (let cur: HTMLElement = el; cur !== document.documentElement; ) {
+    // Fixed elements escape ancestor overflow; elementsFromPoint still rejects anything occluded by a transform/filter block.
+    if (curCs.position === 'fixed') break;
+    let p: HTMLElement | null = cur.parentElement;
+    let pCs = p && p !== document.documentElement ? getComputedStyle(p) : null;
+    if (curCs.position === 'absolute') {
+      while (p && p !== document.documentElement && pCs!.position === 'static') {
+        p = p.parentElement;
+        pCs = p && p !== document.documentElement ? getComputedStyle(p) : null;
+      }
+    }
+    if (!p || !pCs) break;
+    const clipX = CLIP_OVERFLOW.has(pCs.overflowX);
+    const clipY = CLIP_OVERFLOW.has(pCs.overflowY);
+    if (clipX || clipY) {
+      const pr = p.getBoundingClientRect();
+      if (clipX) {
+        if (pr.left > l) { l = pr.left; clipped = true; }
+        if (pr.right < rt) { rt = pr.right; clipped = true; }
+      }
+      if (clipY) {
+        if (pr.top > t) { t = pr.top; clipped = true; }
+        if (pr.bottom < b) { b = pr.bottom; clipped = true; }
+      }
+      if (rt - l < 1 || b - t < 1) return false;
+    }
+    cur = p;
+    curCs = pCs;
+  }
+  const cx = (l + rt) / 2;
+  const cy = (t + b) / 2;
+  const fast = [
+    [cx, cy],
+    [cx, t + 1],
+    [cx, b - 1],
+    [l + 1, cy],
+    [rt - 1, cy],
     [l + 1, t + 1],
     [rt - 1, t + 1],
     [l + 1, b - 1],
     [rt - 1, b - 1],
   ].some(([x, y]) => shownAt(el, x, y));
+  if (fast) return true;
+  if (!clipped) return false;
+  // Partially clipped targets (e.g. a few pixels of a rounded row at a scroll edge) may miss the 9 fixed points.
+  // Cap probes to GRID_CAP x GRID_CAP (<= 25) so worst-case work stays O(1) even for large covered elements.
+  const cols = Math.min(GRID_CAP, Math.max(1, Math.ceil((rt - l) / 6)));
+  const rows = Math.min(GRID_CAP, Math.max(1, Math.ceil((b - t) / 6)));
+  for (let row = 0; row < rows; row++) {
+    const y = t + ((row + 0.5) * (b - t)) / rows;
+    for (let col = 0; col < cols; col++) {
+      const x = l + ((col + 0.5) * (rt - l)) / cols;
+      if (shownAt(el, x, y)) return true;
+    }
+  }
+  return false;
 }
 // The prefix badge is still on screen while hints collect and gone once they show, so it hides nothing.
 const shownAt = (el: HTMLElement, x: number, y: number) => {

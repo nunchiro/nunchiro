@@ -275,6 +275,10 @@
   height: 28px;
   font-size: var(--fs-12);
 }
+/* Quiet chrome inside Settings: provider vector marks keep the tile's neutral ink rather than root ember. */
+.settings[role='region'] .prv-mark .agent-logo.claude {
+  color: inherit;
+}
 .mg-key {
   width: 13px;
   height: 13px;

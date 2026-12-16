@@ -6,6 +6,7 @@ import { CoreClient, type PrItem } from '../api';
 import type { Key, T } from '../i18n';
 import { ErrorLine, rawError } from '../errors';
 import { openExternal, webUrl } from '../sandbox/link';
+import { PLAIN } from '../plainText';
 import { sessionName } from '../sessionNames';
 import { openSetting } from '../settings/agents/open';
 import { useCoreFeature } from '../settings/useFeatureSetting';
@@ -190,7 +191,7 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
         )}
         <ErrorLine t={t} error={error} retry={() => setN(n + 1)} />
         <div className="prq-filter">
-          <input ref={search} type="search" className="sinp" aria-label={t('prQueue.search')} placeholder={t('prQueue.search')} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input {...PLAIN} ref={search} type="search" className="sinp" aria-label={t('prQueue.search')} placeholder={t('prQueue.search')} value={query} onChange={(e) => setQuery(e.target.value)} />
           <select className="sinp" aria-label={t('prQueue.state')} value={only} onChange={(e) => setOnly(e.target.value as QueueState | '')}>
             <option value="">{t('prQueue.allStates')}</option>
             {QUEUE_STATES.map((s) => (

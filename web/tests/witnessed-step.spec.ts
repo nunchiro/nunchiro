@@ -226,7 +226,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 const owner = (id: string, ask: object, text = '', after_reading?: string) => ({
   id, session_id: 's-bot', scope: 'owner', kind: 'owner', text, choices: [], sources: [], observed_at: Date.now(), actionable: true, owner: ask, after_reading,
 });
-async function wire(page: Page, cards: object[], shot: 'ok' | 'missing' = 'ok') {
+async function wire(page: Page, cards: object[] | (() => object[]), shot: 'ok' | 'missing' = 'ok') {
   const st = { answers: [] as Record<string, unknown>[], shots: [] as string[] };
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -240,7 +240,7 @@ async function wire(page: Page, cards: object[], shot: 'ok' | 'missing' = 'ok') 
     server.onMessage((m) => {
       if (typeof m !== 'string' || !m.includes('"event":"snapshot"')) return ws.send(m);
       const msg = JSON.parse(m);
-      msg.owner_decisions = [...(msg.owner_decisions ?? []), ...cards];
+      msg.owner_decisions = [...(msg.owner_decisions ?? []), ...(typeof cards === 'function' ? cards() : cards)];
       ws.send(JSON.stringify(msg));
     });
   });
@@ -298,10 +298,10 @@ test('step_lease_and_pay_cards_show_the_app_s_evidence_and_the_bot_apart', async
 // The yes waits for the picture: no picture, no yes. A held yes stops when the pointer is cancelled or the button loses
 // the focus, and the Mac's hold is 300 ms. The countdown moves on its own, and only an https link is a link.
 test('step_card_yes_waits_for_the_picture_and_a_held_yes_can_be_cancelled', async ({ app }) => {
-  const soon = { ...STEP, id: 'st2', observed_at: Date.now() - 30 * 60 * 1000 + 61_500 };
+  let at = 0;
   const bad = owner('py2', { type: 'handoff', space: 's-bot', reason: 'pay', label: 'Buy now', host: 'shop.example.com', link: 'javascript:alert(1)' });
   const design = { ...owner('dz1', { type: 'design', place: '/tmp/p', question: 'Which layout?', options: ['A', 'B'] }, 'q', 'web') };
-  const st = await wire(app, [soon, bad, design], 'missing');
+  const st = await wire(app, () => [{ ...STEP, id: 'st2', observed_at: (at ||= Date.now()) - 30 * 60 * 1000 + 62_500 }, bad, design], 'missing');
   await openWindow(app);
   await icon(app, 'right', 'Decisions').click();
   const step = app.locator('[data-step="s-bot"]');

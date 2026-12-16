@@ -1,0 +1,5 @@
+- Shell sessions now send space-only composer input instead of stripping it to an empty newline.
+- Opening the standalone Browser keeps the covered sidebar widget underneath so its icon or command brings it back cleanly, including when the sidebar is folded on a narrow window.
+- Crash screen error text is selectable again so it can be copied.
+- Settings now includes Reset buttons for idle tool auto-updates and agent browser defaults.
+- Folded sidebars stay folded when a side pane is maximized instead of unfolding into the maximized view.

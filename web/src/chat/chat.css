@@ -760,7 +760,7 @@ button.wline.ready {
   cursor: pointer;
 }
 button.wline.ready:hover {
-  color: var(--ink);
+  color: var(--text);
 }
 button.wline.ready:focus-visible {
   outline: 2px solid var(--accent);

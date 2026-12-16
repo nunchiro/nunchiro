@@ -70,7 +70,11 @@ test('artifacts widget lists a pasted image, an HTML artifact and a code edit in
   await expect(changed(page)).toHaveText([/site\/index\.html.*\+1 −0/, /src\/lib\.rs.*\+2 −1/]);
   // The same counts as Diff's own list.
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await expect(page.getByRole('list', { name: 'Changed files' }).locator('[data-path="src/lib.rs"]')).toContainText('+2 −1');
+  const diffDock = page.getByRole('complementary', { name: 'Diff' });
+  const diffList = diffDock.getByRole('list', { name: 'Changed files' });
+  await expect(diffDock.locator('.dpick').or(diffList)).toBeVisible();
+  if (!(await diffList.isVisible())) await diffDock.locator('.dpick').click();
+  await expect(diffList.locator('[data-path="src/lib.rs"]')).toContainText('+2 −1');
 });
 
 test('artifacts widget: each entry opens in one click', async ({ page, chatCore }) => {

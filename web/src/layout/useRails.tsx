@@ -224,6 +224,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   /** The pane widget hosted in side `sd` right now (when no bar widget or exclusive right view owns it), or null. */
   const paneOn = (sd: Side, b = bars): 'terminal' | 'browser' | 'preview' | null => {
     if (sd === 'right' && overSide) return null;
+    if (paneState.you && !paneSession && browserSide === sd) return 'browser';
     if (b.active[sd]) return null;
     return paneSide === sd ? paneKind : null;
   };
@@ -286,7 +287,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   useEffect(() => void (paneState.you && overSide && closeOver()), [paneState.you]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The single occupant shown in side `sd`'s slot, or null. Guarantees at most one lit icon per side. */
   const shownOn = (sd: Side, b = bars): string | null =>
-    sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : b.active[sd] ?? paneOn(sd, b);
+    sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : paneOn(sd, b) ?? b.active[sd];
   const pressed = (w: string) => {
     if (w === 'team') return teamSide;
     if (w === 'schedules') return schedSide;
@@ -358,15 +359,25 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       }
       if (browserTab) return openBrowserTab();
       if (paneOn(browserSide) === 'browser') return showYou(false);
-      clearBarSide(browserSide);
+      if (browserSide === 'right' && overSide) closeOver();
       return showYou(true);
     }
+    const sd = where(bars, w);
     const key = foldOf(w);
+    // Dismiss a covering view (Team/Schedules/History or standalone Browser) before unfolding so we reveal `w`, not its cover.
+    if (sd === 'right' && overSide && bars.active.right === w) {
+      closeOver();
+      if (key) fold.unfold(key);
+      return;
+    }
+    if (sd === browserSide && paneState.you && !paneSession && bars.active[sd] === w) {
+      showYou(false);
+      if (key) fold.unfold(key);
+      return;
+    }
     if (key) return fold.unfold(key); // a Board zone the user placed and the fold hid comes back first
     // V2.5-38: a board placed in its bar's sidebar collapses there like any bar widget; otherwise the Board modal (v25f).
     if (kindOf(w) === 'board' && !Object.values(bars.active).includes(w)) return toggleBoard();
-    const sd = where(bars, w);
-    if (sd === 'right' && overSide && bars.active.right === w) return closeOver(); // it was under the Team view (or Schedules)
     if (sd) closePaneOn(sd);
     if (kindOf(w) === 'diff' && sd && bars.active[sd] !== w) return openDiff();
     const opening = !pressed(w);
@@ -377,9 +388,19 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   };
   /** The commands of a widget open it (never collapse it), unfolding a folded sidebar. */
   const openCmd = (w: string, toggleIt = false) => () => {
+    const sd = where(bars, w);
     const key = foldOf(w);
+    if (sd === 'right' && overSide && bars.active.right === w) {
+      closeOver(); // look v10 N10-S2-1: it was under the Team view (or Schedules), as iconClick
+      if (key) fold.unfold(key);
+      return;
+    }
+    if (sd === browserSide && paneState.you && !paneSession && bars.active[sd] === w) {
+      showYou(false);
+      if (key) fold.unfold(key);
+      return;
+    }
     if (key) return fold.unfold(key);
-    if (where(bars, w) === 'right' && overSide && bars.active.right === w) closeOver(); // look v10 N10-S2-1: it was under the Team view (or Schedules), as iconClick
     showWidget(w, toggleIt);
   };
   showDecisions.current = openCmd('decisions');

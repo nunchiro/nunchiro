@@ -69,19 +69,20 @@ test('artifacts_widget_marks_the_report_the_preview_shows', async ({ page, chatC
   const s = gitChat(chatCore, 'mark-1088', null);
   append(s.file, written(s, 'w1', 'a.html', page1('Alpha')), written(s, 'w2', 'b.html', page1('Beta')));
   await openChat(page, s.id);
+  // Preview lives in the single right slot; move Artifacts to the left bar so both stay open side by side.
+  await page.getByRole('button', { name: 'Artifacts', exact: true }).click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Move to the other bar' }).click();
   await openWidget(page);
   const row = (title: string) => rows(page).filter({ hasText: title }).locator('button.it');
   await expect(row('Alpha')).not.toHaveAttribute('aria-current');
   await chat(page, s.id).locator('.acard[data-path="b.html"]').getByRole('button', { name: 'Open' }).click();
   await expect(page.locator('.preview .pv-frame')).toBeVisible();
-  await openWidget(page);
   await expect(row('Beta')).toHaveAttribute('aria-current', 'true');
   await expect(row('Alpha')).not.toHaveAttribute('aria-current');
   await expect.poll(() => row('Beta').evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(await row('Alpha').evaluate((e) => getComputedStyle(e).backgroundColor));
   await shot(page, 'widget-marks-open');
   await page.locator('.preview .pv-top').getByRole('button', { name: 'Close Preview' }).click();
   await expect(page.locator('.preview')).toHaveCount(0);
-  await openWidget(page);
   await expect(row('Beta')).not.toHaveAttribute('aria-current');
 });
 

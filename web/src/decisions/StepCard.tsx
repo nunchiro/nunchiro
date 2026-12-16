@@ -47,16 +47,22 @@ function useSend(d: Decision, onAnswer: OnAnswer) {
 /** Pressed and held for `HOLD_MS` (pointer, or Space): a click or Enter does nothing, so no quick key accepts it. */
 function HoldButton({ label, holding, disabled, onDone }: { label: string; holding: string; disabled: boolean; onDone: () => void }) {
   const [on, setOn] = useState(false);
+  const [holdWidth, setHoldWidth] = useState<number | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const start = () => {
+  // Callers must key StepCard by `d.id` so an in-flight hold timer/doneRef never fires for a different decision.
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  const start = (width?: number) => {
     if (disabled || timer.current) return;
+    if (width) setHoldWidth(width);
     setOn(true);
-    timer.current = setTimeout(() => ((timer.current = undefined), setOn(false), onDone()), HOLD_MS);
+    timer.current = setTimeout(() => ((timer.current = undefined), setOn(false), setHoldWidth(undefined), doneRef.current()), HOLD_MS);
   };
   const stop = () => {
     clearTimeout(timer.current);
     timer.current = undefined;
     setOn(false);
+    setHoldWidth(undefined);
   };
   useEffect(() => stop, []);
   useEffect(() => {
@@ -76,8 +82,8 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
       className={`b y hold${on ? ' on' : ''}`}
       data-act="hold-yes"
       disabled={disabled}
-      style={{ ['--hold-ms' as string]: `${HOLD_MS}ms` }}
-      onPointerDown={start}
+      style={{ ['--hold-ms' as string]: `${HOLD_MS}ms`, ...(holdWidth ? { minWidth: `${holdWidth}px` } : {}) }}
+      onPointerDown={(e) => start(e.currentTarget.offsetWidth)}
       onMouseDown={(e) => e.preventDefault()}
       onPointerUp={stop}
       onPointerLeave={stop}

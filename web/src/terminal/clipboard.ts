@@ -50,7 +50,7 @@ function execCopy(text: string): boolean {
   const back = document.activeElement as HTMLElement | null;
   // Page text selected outside a field is lost when the textarea takes the selection; a field keeps its own.
   const sel = document.getSelection();
-  const ranges = sel && !(back instanceof HTMLInputElement || back instanceof HTMLTextAreaElement) ? Array.from({ length: sel.rangeCount }, (_, i) => sel.getRangeAt(i)) : [];
+  const ranges = sel && !(back instanceof HTMLInputElement || back instanceof HTMLTextAreaElement) ? Array.from({ length: sel.rangeCount }, (_, i) => sel.getRangeAt(i).cloneRange()) : [];
   // Outside an open modal dialog everything is inert, so the textarea goes inside it.
   (back?.closest('dialog') ?? document.body).append(area);
   try {

@@ -120,6 +120,8 @@ function layoutProblems(rootSelector: string) {
     for (let j = i + 1; j < controls.length; j++) {
       const [a, b] = [controls[i], controls[j]];
       if (a.e.contains(b.e) || b.e.contains(a.e)) continue;
+      // Controls inside an open modal dialog sit on their own overlay layer above the dimmed page behind it.
+      if (a.e.closest('[role="dialog"][aria-modal="true"]') !== b.e.closest('[role="dialog"][aria-modal="true"]')) continue;
       const w = Math.min(a.v.r, b.v.r) - Math.max(a.v.l, b.v.l);
       const h = Math.min(a.v.b, b.v.b) - Math.max(a.v.t, b.v.t);
       if (w > 2 && h > 2) out.push(`overlap: ${name(a.e)} and ${name(b.e)}`);

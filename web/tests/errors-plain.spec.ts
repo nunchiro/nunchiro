@@ -473,8 +473,10 @@ test('errors_plain_scan: no UI code reads an error message or String(error) dire
       if (f.isDirectory()) f.name !== 'i18n' && walk(full);
       else if (/\.tsx?$/.test(f.name) && !ALLOWED[path.relative(root, full)] && !ALLOWED[f.name]) {
         fs.readFileSync(full, 'utf8').split('\n').forEach((line, i) => {
-          // Ticket 553: the full path as a hover title beside its basename (PermissionNeeded) is the one allowed raw path.
-          const code = line.replace(/\/\/.*$/, '').replace(/(?<![\w-])title=\{session\.cwd\}/, '');
+          // Ticket 553: the full path as a hover title beside its basename (PermissionNeeded) is allowed, and the
+          // multi-machine Inspector location strip (`inspector/Ops.tsx`, inspector-01.spec.ts) intentionally displays the full cwd.
+          const isOpsPath = path.relative(root, full) === 'inspector/Ops.tsx' && /^\s*\{session\.cwd\}\s*$/.test(line);
+          const code = isOpsPath ? '' : line.replace(/\/\/.*$/, '').replace(/(?<![\w-])title=\{session\.cwd\}/, '');
           for (const [re, why] of BAD) if (re.test(code)) found.push(`${path.relative(root, full)}:${i + 1}: ${why}`);
         });
       }

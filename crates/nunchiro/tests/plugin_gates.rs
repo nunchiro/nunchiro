@@ -861,3 +861,46 @@ fn a_setting_saved_while_a_switch_flips_keeps_both() {
         );
     }
 }
+
+#[test]
+fn a_check_waiting_for_its_turn_never_runs_after_plugin_off() {
+    let c = core("pgq");
+    plugin(
+        &c.home,
+        "session.start.before",
+        concat!(
+            "/bin/mkdir -p \"$NUNCHIRO_CACHE/marks\"\n",
+            "n=$(/bin/ls \"$NUNCHIRO_CACHE/marks\" | /usr/bin/wc -l | /usr/bin/tr -d ' ')\n",
+            ": > \"$NUNCHIRO_CACHE/marks/run-$n\"\n",
+            "/bin/sleep 10\n",
+        ),
+        "refuse",
+        true,
+    );
+    let marks = c.home.join("cache/plugins/guard/g/marks");
+    let req = json!({"op": "start", "session": {"kind": "claude", "project": user(&c.home)}});
+    let (h1, o1, r1) = (c.home.clone(), c.owner.clone(), req.clone());
+    let first = std::thread::spawn(move || call(&h1, &o1, r1));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !marks.join("run-0").exists() {
+        assert!(Instant::now() < end, "first check never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Second action enters `gates` while `guard` is still on and waits on `turn`.
+    let (h2, o2, r2) = (c.home.clone(), c.owner.clone(), req);
+    let second = std::thread::spawn(move || call(&h2, &o2, r2));
+    std::thread::sleep(Duration::from_millis(300));
+    // Owner turns `guard` off while Action 1 holds `turn`.
+    ok(&c.home, &["plugin", "off", "guard"]);
+    let _ = first.join().unwrap();
+    let second_reply = second.join().unwrap();
+    let count = std::fs::read_dir(&marks).unwrap().count();
+    assert_eq!(
+        count, 1,
+        "turned-off check spawned again after acquiring turn: {second_reply}"
+    );
+    assert!(
+        !second_reply.to_string().contains("stopped this start"),
+        "turned-off check must decide nothing: {second_reply}"
+    );
+}

@@ -346,6 +346,17 @@ struct Runs {
     closed: std::collections::BTreeSet<PathBuf>,
     /// The approval name each live group runs, so turning a plugin off stops its parts (`stop_subjects`).
     subjects: BTreeMap<i32, String>,
+    /// Incremented by `stop_subjects(home, prefix)` so a run already in flight (e.g. in `self_check`) never spawns after stop.
+    stopped_epochs: BTreeMap<(PathBuf, String), u64>,
+}
+impl Runs {
+    fn subject_epoch(&self, home: &Path, subject: &str) -> u64 {
+        self.stopped_epochs
+            .iter()
+            .filter(|((h, prefix), _)| h == home && subject.starts_with(prefix.as_str()))
+            .map(|(_, epoch)| *epoch)
+            .sum()
+    }
 }
 type Live = Mutex<Runs>;
 /// A run that ended: its group leaves the live list and its record on disk goes.
@@ -470,17 +481,32 @@ pub fn stop_all(home: &Path) {
     }
     live.closed.insert(home); // v1b-21 r3
 }
+/// Current stop epoch for `subject` at `home`; capture before checking `plugins::on` and pass to `run_env_at`
+/// so a `stop_subjects` between that check and spawn refuses to start the process.
+pub(crate) fn subject_epoch(home: &Path, subject: &str) -> u64 {
+    let owner = home.canonicalize().unwrap_or_else(|_| home.into());
+    live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .subject_epoch(&owner, subject)
+}
 /// Kills the live run groups at `home` whose subject name starts with `prefix` (a plugin turned off or removed).
 pub fn stop_subjects(home: &Path, prefix: &str) {
     let home = home.canonicalize().unwrap_or_else(|_| home.into());
-    let live = live().lock().unwrap_or_else(|e| e.into_inner());
-    for (pgid, _) in live
+    let mut live = live().lock().unwrap_or_else(|e| e.into_inner());
+    let pgids: Vec<i32> = live
         .groups
         .iter()
         .filter(|(g, h)| **h == home && live.subjects.get(g).is_some_and(|n| n.starts_with(prefix)))
-    {
-        kill_group(*pgid, Duration::from_millis(500));
+        .map(|(g, _)| *g)
+        .collect();
+    for pgid in pgids {
+        kill_group(pgid, Duration::from_millis(500));
     }
+    *live
+        .stopped_epochs
+        .entry((home, prefix.into()))
+        .or_default() += 1;
 }
 /// Run caches live under `<home>/cache` (`widgets/<name>`, `sources/<name>`, `plugins/<id>/<part>`), outside every
 /// approved folder, so a subject's whole folder is hashed and nothing a run writes is ever in it.
@@ -610,28 +636,44 @@ pub fn sweep(home: &Path) {
     }
 }
 
-fn execute(
+fn spawn_registered(
     mut c: Command,
-    timeout: Duration,
-    limit: usize,
-    owner: Option<&Path>, // v1b-21 r2: the core home of a subject run; none for the self-check
+    owner: Option<&Path>,
     subject: Option<&str>,
-) -> Result<Vec<u8>, String> {
+    start_epoch: Option<u64>,
+) -> Result<std::process::Child, String> {
     // v1b-21 r3: spawned and registered under the live lock, so a stopping core either finds the group or refuses
     // the spawn; never a run it cannot see.
     let mut runs = live().lock().unwrap_or_else(|e| e.into_inner());
     if owner.is_some_and(|home| runs.closed.contains(home)) {
         return Err("core is stopping; nothing ran".into());
     }
-    let mut child = c.spawn().map_err(|e| format!("sandbox spawn: {e}"))?;
-    let pid = child.id();
+    if let (Some(home), Some(name), Some(before)) = (owner, subject, start_epoch)
+        && runs.subject_epoch(home, name) != before
+    {
+        return Err("subject was stopped; nothing ran".into());
+    }
+    let child = c.spawn().map_err(|e| format!("sandbox spawn: {e}"))?;
+    let pid = child.id() as i32;
     if let Some(home) = owner {
-        runs.groups.insert(pid as i32, home.to_path_buf());
+        runs.groups.insert(pid, home.to_path_buf());
     }
     if let Some(name) = subject {
-        runs.subjects.insert(pid as i32, name.into());
+        runs.subjects.insert(pid, name.into());
     }
-    drop(runs);
+    Ok(child)
+}
+
+fn execute(
+    c: Command,
+    timeout: Duration,
+    limit: usize,
+    owner: Option<&Path>, // v1b-21 r2: the core home of a subject run; none for the self-check
+    subject: Option<&str>,
+    start_epoch: Option<u64>,
+) -> Result<Vec<u8>, String> {
+    let mut child = spawn_registered(c, owner, subject, start_epoch)?;
+    let pid = child.id();
     let record = owner.map(|home| {
         let record = home.join(RECORDS).join(pid.to_string());
         if let Some((s, u)) = group_start(pid as i32)
@@ -755,10 +797,10 @@ fn self_check(p: &Profile, policy: &str, port: u16) -> Result<(), String> {
         return Err("sandbox self-check: nc missing".into());
     }
     c.args(["/bin/sh","-c","if /usr/bin/touch \"$1\" 2>/dev/null; then exit 11; fi; /usr/bin/nc -z -w 1 127.0.0.1 \"$2\" 2>/dev/null && exit 12; exit 0","self-check"]).arg(&denied).arg(target.to_string());
-    let result = execute(c, Duration::from_secs(3), 8192, None, None).and_then(|_| {
+    let result = execute(c, Duration::from_secs(3), 8192, None, None, None).and_then(|_| {
         let mut c=base(p,policy,port,&p.cache,empty)?;
         c.args(["/usr/bin/perl","-MPOSIX","-e","my $p=fork(); defined($p) or exit 15; if($p==0){POSIX::setsid()==-1 or exit 13; defined(POSIX::setpgid(0,0)) and exit 14; syscall(244,0,0,0,0,0,0); $!==1 or exit 16; exit 0}; wait; exit($? >> 8)"]);
-        execute(c,Duration::from_secs(3),8192,None,None).map(|_|())
+        execute(c,Duration::from_secs(3),8192,None,None,None).map(|_|())
     });
     let wrote = denied.exists();
     if wrote {
@@ -788,6 +830,15 @@ pub fn run_env(
     proof: &Proof,
     extra: &[(&str, std::ffi::OsString)],
 ) -> Result<Vec<u8>, String> {
+    run_env_at(p, proof, extra, None)
+}
+/// `run_env` guarded by a stop epoch captured before the caller's `plugins::on` / approval check.
+pub(crate) fn run_env_at(
+    p: &Profile,
+    proof: &Proof,
+    extra: &[(&str, std::ffi::OsString)],
+    start_epoch: Option<u64>,
+) -> Result<Vec<u8>, String> {
     if let Some((key, _)) = extra.iter().find(|(k, _)| !EXTRA_ENV.contains(k)) {
         return Err(format!("sandbox environment key {key} not allowed"));
     }
@@ -815,6 +866,13 @@ pub fn run_env(
             }
         }
     }
+    let owner = p.home.canonicalize().unwrap_or_else(|_| p.home.clone()); // v1b-21 r2
+    let start_epoch = start_epoch.unwrap_or_else(|| {
+        live()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .subject_epoch(&owner, proof.name())
+    });
     let _guard = RunGuard(running, key);
     private(&p.cache)?;
     let mut resolved = p.clone();
@@ -866,13 +924,13 @@ pub fn run_env(
     let mut c = base(p, &policy, proxy.port, &dir, &home)?;
     c.envs(extra.iter().map(|(k, v)| (k, v))); // v1b-19
     c.args(proof.argv());
-    let owner = p.home.canonicalize().unwrap_or_else(|_| p.home.clone()); // v1b-21 r2
     execute(
         c,
         p.timeout,
         p.output_limit,
         Some(&owner),
         Some(proof.name()),
+        Some(start_epoch),
     )
 }
 
@@ -949,3 +1007,5 @@ mod tests {
         }
     }
 }
+#[cfg(test)]
+mod stop_tests;

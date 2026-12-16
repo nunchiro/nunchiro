@@ -63,6 +63,7 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
         ws.send(binaryOutputFrame('remote-1', 'remote-pty$ ready\n'));
         return;
       }
+      if (msg.ack === 'remote-1' || msg.unwatch === 'remote-1') return;
 
       if (r?.op === 'session_context' && r.id === 'remote-1') {
         frames.push(msg);
@@ -390,6 +391,7 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
         ws.send(binaryOutputFrame('remote-old', 'older-remote$ fallback ok\n'));
         return;
       }
+      if (msg.ack === 'remote-old' || msg.unwatch === 'remote-old') return;
       if (msg.request?.op === 'send_text' && msg.request?.id === 'remote-old') {
         sentKeys.push(String(msg.request.text));
         ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'ack' } } }));

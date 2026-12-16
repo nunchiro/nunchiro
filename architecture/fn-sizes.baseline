@@ -46,7 +46,7 @@
 127 crates/nunchiro/src/main.rs::parse
 130 crates/nunchiro-core/src/chat/legacy.rs::migrate
 125 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
-127 crates/nunchiro-core/src/plugins.rs::gates
+116 crates/nunchiro-core/src/plugins.rs::gates
 126 crates/nunchiro-core/src/store.rs::load_main
 126 crates/nunchiro-core/src/team.rs::fresh_lead
 125 crates/nunchiro-core/src/chat/handoff.rs::build
@@ -65,7 +65,6 @@
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
 107 crates/nunchiro-core/src/machines/channel.rs::stream
 110 crates/nunchiro-core/src/problems.rs::ended
-110 crates/nunchiro-core/src/sandbox/mod.rs::execute
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
 105 crates/nunchiro-core/src/widgets/act.rs::web_act
 104 crates/nunchiro-core/src/tree.rs::Tree::edited

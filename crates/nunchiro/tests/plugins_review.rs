@@ -254,10 +254,25 @@ fn a_draft_for_the_message_box_is_checked() {
     }
 }
 
+fn stopped_error(r: &Value) -> Result<&str, String> {
+    let err = r["Ok"]["run"]["error"]
+        .as_str()
+        .ok_or_else(|| format!("expected stop error, got {r}"))?;
+    let stopped = !err.starts_with("timed out after")
+        && (err.starts_with("sandbox command failed:")
+            || err == "subject was stopped; nothing ran"
+            || err == "plugin p is off");
+    if stopped {
+        Ok(err)
+    } else {
+        Err(format!("expected stop/kill/off error, not {err:?}: {r}"))
+    }
+}
+
 #[test]
 fn off_stops_a_running_part_and_remove_forgets_the_approval() {
     let c = core("pro");
-    let dir = plugin(&c.home, "note", "/bin/sleep 4; echo late", "");
+    let dir = plugin(&c.home, "note", "/bin/sleep 20; echo late", "");
     ok(&c.home, &["plugin", "allow", "p"]);
     ok(&c.home, &["plugin", "on", "p"]);
     assert_eq!(run(&c, false)["Ok"]["run"]["running"], true);
@@ -265,14 +280,20 @@ fn off_stops_a_running_part_and_remove_forgets_the_approval() {
     ok(&c.home, &["plugin", "off", "p"]);
     let mut r = run(&c, true);
     while r["Ok"]["run"]["running"] == true {
+        assert!(
+            t.elapsed() < Duration::from_secs(15),
+            "the part was not stopped: {:?}",
+            t.elapsed()
+        );
         std::thread::sleep(Duration::from_millis(100));
         r = run(&c, true);
     }
     assert!(
-        t.elapsed() < Duration::from_secs(3),
+        t.elapsed() < Duration::from_secs(15),
         "the part was not stopped: {:?}",
         t.elapsed()
     );
+    stopped_error(&r).unwrap_or_else(|e| panic!("{e}"));
     assert!(r["Ok"]["run"]["output"]["text"] != "late\n", "{r}");
     ok(&c.home, &["plugin", "remove", "p"]);
     let moved = std::fs::read_dir(c.home.join("plugins/.removed"))
@@ -283,6 +304,25 @@ fn off_stops_a_running_part_and_remove_forgets_the_approval() {
         .path();
     std::fs::rename(moved, &dir).unwrap();
     assert!(ok(&c.home, &["plugin", "list"]).contains("not approved"));
+}
+
+#[test]
+fn stopped_error_rejects_sandbox_timeout() {
+    let timeout = json!({"Ok": {"run": {"running": false, "error": "timed out after 5 s"}}});
+    assert!(
+        stopped_error(&timeout).is_err(),
+        "5 s sandbox timeout must not pass as a stop: {timeout}"
+    );
+    let ok_run = json!({"Ok": {"run": {"running": false, "output": {"text": "late\n"}}}});
+    assert!(stopped_error(&ok_run).is_err());
+    for err in [
+        "sandbox command failed: ",
+        "subject was stopped; nothing ran",
+        "plugin p is off",
+    ] {
+        let stopped = json!({"Ok": {"run": {"running": false, "error": err}}});
+        assert_eq!(stopped_error(&stopped), Ok(err));
+    }
 }
 
 #[test]

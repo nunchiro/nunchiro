@@ -638,3 +638,57 @@ fn close_during_pending_enter_cancels_attempting_row_and_clears_exit_blockers() 
     assert_eq!(logged.status, "canceled");
     assert_eq!(f.core.exit_blockers(0), 0);
 }
+
+#[test]
+fn close_cancels_queued_sends_synchronously_without_flush() {
+    let mut f = unobserved("char-close-sync-cancel", &composer_bytes("", false));
+    f.core.observe().unwrap();
+    f.core
+        .queue
+        .observe(
+            &f.id,
+            "UserPromptSubmit",
+            &serde_json::json!({}),
+            "hook",
+            queue::now_ms(),
+        )
+        .unwrap();
+
+    let Reply::Delivery { send } = f
+        .core
+        .handle(Request::Session(SessionReq::AgentPrompt {
+            id: f.id.clone(),
+            text: "queued before close".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected queued delivery reply");
+    };
+    assert_eq!(send.status, "queued");
+    f.core
+        .send_meta
+        .widget_hashes
+        .insert(send.id.clone(), "hash-1".into());
+
+    // Close must cancel queued sends synchronously before returning Ack (no tick / flush_delivery needed).
+    f.core
+        .handle(Request::Session(SessionReq::Close { id: f.id.clone() }))
+        .unwrap();
+
+    let entry = &f.core.entries[&f.id];
+    assert!(
+        entry.meta.send_queue.is_empty(),
+        "close must drain send_queue synchronously"
+    );
+    let logged = entry
+        .meta
+        .send_log
+        .iter()
+        .find(|s| s.id == send.id)
+        .expect("canceled row must be in send_log immediately after close");
+    assert_eq!(logged.status, "canceled");
+    assert!(
+        !f.core.send_meta.widget_hashes.contains_key(&send.id),
+        "widget hash must be pruned on close"
+    );
+}

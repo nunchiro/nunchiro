@@ -1,0 +1,3 @@
+{
+  "subject was stopped; nothing ran": "internal: returned inside the sandbox runner when a plugin is turned off or removed before a pending run spawns; recorded on the aborted run rather than returned as a window request refusal"
+}

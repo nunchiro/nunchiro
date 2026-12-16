@@ -817,6 +817,18 @@ impl Sessions {
         }
     }
 }
+/// Closes the session's decision queue and cancels any queued/attempting sends synchronously.
+pub(super) fn close_session_queues(sessions: &mut Sessions, id: &str) {
+    close_queue(&mut sessions.queue, id, false);
+    if let Some(entry) = sessions.entries.get_mut(id) {
+        let canceled: Vec<String> = entry.meta.send_queue.iter().map(|s| s.id.clone()).collect();
+        cancel_queue(entry);
+        cap_log(&mut entry.meta.send_log);
+        for send_id in canceled {
+            sessions.send_meta.widget_hashes.remove(&send_id);
+        }
+    }
+}
 /// The session's own files in the core home: its hooks settings and its agent-ended marker (ticket 286).
 /// Q9 psn-J4-2: a queue save that fails in `refresh` is logged, as Close's: the pass still saves the scrollback, the
 /// rows and the ended card.

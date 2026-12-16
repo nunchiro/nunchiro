@@ -6,6 +6,7 @@ import { ErrorLine } from '../errors';
 import type { T } from '../i18n';
 import { PLAIN } from '../plainText';
 import { askPage } from './pages';
+import { imeKey } from '../keys';
 
 export function PromptBar({ core, t, page, bot }: { core: CoreClient; t: T; page: string; bot: string }) {
   const [text, setText] = useState('');
@@ -29,7 +30,7 @@ export function PromptBar({ core, t, page, bot }: { core: CoreClient; t: T; page
   };
   const submit = (e: FormEvent) => (e.preventDefault(), void send());
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+    if (e.key !== 'Enter' || e.shiftKey || imeKey(e)) return;
     e.preventDefault();
     void send();
   };

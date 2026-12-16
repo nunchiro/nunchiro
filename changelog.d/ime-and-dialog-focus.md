@@ -1,0 +1,3 @@
+- Typing Korean or Japanese in text fields outside Settings: the Enter or Escape that finishes a syllable no longer sends, saves or closes anything.
+- Dialogs keep the Tab key inside them and give focus back when they close; the bot template gallery and the pull request view now close with Escape at once.
+- The Digest shows a loading line and a Try again button, and keeps its text readable in a narrow window. The selected template filter and the Board search are easier to read.

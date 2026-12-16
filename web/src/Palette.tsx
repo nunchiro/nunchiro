@@ -8,6 +8,7 @@ import { commandTitle, commandWords, pageWord } from './i18n/lib/commandTitle';
 import { pageFocus } from './pane/browser/view/bridge';
 import { usePaletteDismiss } from './chrome/paletteDismiss';
 import { MENU_ONLY } from './menu/surfaces';
+import { trapTab } from './useTrap';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
@@ -134,7 +135,7 @@ export function Palette({ commands, recent, bindings, onClose, t, early }: { com
     setTimeout(() => c.run(), 0);
   };
   return (
-    <div ref={root} className="palette glass" role="dialog" aria-modal="true" aria-label={t('palette.dialog')}>
+    <div ref={root} className="palette glass" role="dialog" aria-modal="true" aria-label={t('palette.dialog')} onKeyDown={(e) => trapTab(e.currentTarget, e)}>
       <input {...PLAIN}
         ref={input}
         role="combobox"

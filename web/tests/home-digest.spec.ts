@@ -5,6 +5,7 @@
 import { expect, openWindow, test } from './fixtures';
 import { digestLine } from './digest-seed';
 import { owner } from './leader-990';
+import type { Page } from '@playwright/test';
 import { closeSettings, openSettings } from './settings-modal';
 
 const item = (id: string, text: string, own: object) => ({ id, session_id: 's', scope: 'owner', kind: 'owner', text, choices: [], sources: ['owner'], observed_at: Date.now() - 60_000, actionable: true, reconciled: false, hook_event_id: null, owner: own });
@@ -147,4 +148,70 @@ test('digest_line_actions: each moved kind keeps what its card said and did (fak
   await expect.poll(() => sent.find((r) => r.item === 'o-loop')).toMatchObject({ answer: { type: 'allow_once' } });
   await line('role').locator('[data-act="no"]').click();
   await expect.poll(() => sent.find((r) => r.item === 'o-role')).toMatchObject({ answer: { type: 'deny' } });
+});
+
+/** Answers the window's `daily` reads here while `set` says so; every other frame goes to the core. */
+async function dailyWire(app: Page, edit: (digest: Record<string, unknown[]>) => void = () => {}) {
+  let mode: 'pass' | 'hold' | 'fail' = 'pass';
+  const held: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.response?.Ok?.type === 'daily') edit(msg.response.Ok.digest);
+      ws.send(msg ? JSON.stringify(msg) : m);
+    });
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.operation !== 'daily' || mode === 'pass') return server.send(m);
+      if (mode === 'fail') return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'the digest could not be read' } }));
+      held.push(() => server.send(m));
+    });
+  });
+  return (next: typeof mode) => {
+    mode = next;
+    if (next === 'pass') held.splice(0).forEach((send) => send());
+  };
+}
+
+test('digest_first_load: a loading line while the first read is out, and Retry after it fails', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  // The tab left open at the last quit: the page mounts with nothing read yet.
+  await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ features: { 'digest.at': { open: true } } })));
+  const set = await dailyWire(app);
+  set('fail');
+  await openWindow(app, {}, core);
+  await app.locator('[data-digest-tab]').click();
+  const page = app.locator('.dgv');
+  await expect(page.getByRole('alert')).toBeVisible();
+  set('hold');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('status')).toHaveText('Loading…');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  set('pass');
+  await expect(page.locator('.dg-h h2')).toHaveText('Digest');
+});
+
+test('digest_narrow_korean: at 1024px a three-button receipt leaves the text its own column', async ({ app, core }) => {
+  const alpha = core.project('alpha');
+  core.shell(alpha, 'a1');
+  await dailyWire(app, (d) => {
+    d.receipts = [{ id: 'r1', at: Date.now() - 60_000, group: 'schedules', kind: 'schedule_failed', text: '일정을 다시 실행하지 못했습니다: 매일 아침 릴리스 노트 정리', detail: '담당 팀원을 찾을 수 없어 실행하지 않았습니다', place: alpha, task: 't1', entry: 'e1', wrong: true }];
+  });
+  await app.setViewportSize({ width: 1024, height: 768 });
+  await openWindow(app, {}, core);
+  await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
+  await app.reload();
+  await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
+  await app.locator('[data-digest-row]').click();
+  const line = app.locator('.dg-receipt');
+  await expect(line.locator('.dg-a')).toHaveCount(3);
+  // A right widget beside the page is the narrow case.
+  await app.locator('#icon-decisions').click();
+  await expect(app.locator('.dw')).toBeVisible();
+  const [page, text, acts] = await Promise.all(['.dgv', '.dg-receipt .dg-t', '.dg-receipt .dg-acts'].map(async (s) => (await app.locator(s).boundingBox())!));
+  test.info().annotations.push({ type: 'widths', description: `page ${page.width} text ${text.width} acts ${acts.width}` });
+  await app.screenshot({ path: test.info().outputPath('digest-1024-ko.png') });
+  expect(acts.y, `text ${Math.round(text.width)}px of ${Math.round(page.width)}px`).toBeGreaterThanOrEqual(text.y + text.height - 1);
+  expect(text.width).toBeGreaterThan(page.width * 0.7);
 });

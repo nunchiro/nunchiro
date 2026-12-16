@@ -7,6 +7,7 @@ import { draftOf, saveOp } from '../features/team';
 import type { T } from '../i18n';
 import { setTeam as shareTeam, type Team, type Teammate } from '../lead/lead';
 import { PLAIN } from '../plainText';
+import { imeKey } from '../keys';
 
 /** Ticket 1034: names the Home lead through `team_save`, which starts nothing. With no Home lead yet it adds one (a
  *  Claude seat, the default job, leading Home); with one it changes only the name. The tree and the headers follow at once. */
@@ -41,7 +42,12 @@ export function ChiefName({ core, t, lead, children }: { core: CoreClient; t: T;
           onChange={(e) => setName(e.target.value)}
           onBlur={commit}
           // Esc with a changed name only puts it back; the overlay's own Esc waits for the next press.
-          onKeyDown={(e) => (e.key === 'Enter' ? e.currentTarget.blur() : e.key === 'Escape' && name !== lead.name && (e.stopPropagation(), setName(lead.name)))}
+          onKeyDown={(e) => {
+            // A composing Escape stops here: the window behind knows only `isComposing` and would close.
+            if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
+            if (e.key === 'Enter') e.currentTarget.blur();
+            else if (e.key === 'Escape' && name !== lead.name) (e.stopPropagation(), setName(lead.name));
+          }}
         />
         {children}
       </h2>

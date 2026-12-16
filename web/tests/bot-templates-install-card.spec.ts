@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
+import { type Core, expect, nunchiro, openWindow, test, tabStaysIn } from './fixtures';
 import { repo, tokenClaude } from './leader-990';
+import { contrast } from '../src/themes/derive';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
@@ -212,4 +213,48 @@ test('bot_import_install_card_requires_review_all: shows dropped files, full SOU
   await expect(manyCard).toBeVisible();
   await expect(manyCard.locator('[data-install-dropped] .tpl-label')).toContainText('70');
   await expect(manyCard.locator('[data-install-dropped]')).toContainText('and 6 more');
+});
+
+test('modal_focus_template_gallery: Escape closes at once, Tab stays inside, focus goes back to the opener; the chosen filter reads at 4.5:1', async ({ app, core }) => {
+  tokenClaude(core);
+  await openWindow(app, {}, core);
+  await openBots(app);
+  const opener = app.locator('[data-bots] [data-bots-templates]');
+  const gallery = app.locator('[data-templates-gallery]');
+  await opener.focus();
+  await app.keyboard.press('Enter');
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await expect(gallery).toBeFocused();
+  await app.keyboard.press('Escape');
+  await expect(gallery).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  await app.keyboard.press('Enter');
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await tabStaysIn(app, gallery);
+  // The sheet replaces the focused card: Escape still reaches the dialog and goes back to the list.
+  await gallery.locator('[data-template-pick="morning-chief"]').focus();
+  await app.keyboard.press('Enter');
+  await expect(gallery.locator('[data-template-sheet="morning-chief"]')).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+
+  for (const scheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme: scheme });
+    const [fg, bg] = await gallery.locator('[data-template-group="all"]').evaluate((el) => {
+      // Canvas composites each translucent layer as the screen does, from the page's own surface up to the pill.
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      const stack: Element[] = [];
+      for (let e: Element | null = el; e; e = e.parentElement) stack.unshift(e);
+      const hex = () => '#' + [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
+      for (const e of stack) ((ctx.fillStyle = getComputedStyle(e).backgroundColor), ctx.fillRect(0, 0, 1, 1));
+      const under = hex();
+      ctx.fillStyle = getComputedStyle(el).color;
+      ctx.fillRect(0, 0, 1, 1);
+      return [hex(), under];
+    });
+    expect(contrast(fg, bg), `${scheme}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+  }
+  await gallery.getByRole('button', { name: 'Close' }).click();
+  await expect(gallery).toHaveCount(0);
 });

@@ -1,6 +1,6 @@
 // V1A-54 item 5 (owner pass 2026-10-26): the palette input shows no autocorrect or spelling marks, and after Esc the
 // keyboard reaches the terminal again without a click.
-import { expect, openWindow, terminalText, test } from './fixtures';
+import { expect, openWindow, terminalText, test, tabStaysIn } from './fixtures';
 
 test('palette-esc-focus: the search field turns autocorrect, autocapitalise and spellcheck off', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
@@ -42,4 +42,13 @@ test('palette-focus-ring: the focused search field shows the shared focus ring',
     return { style: s.outlineStyle, width: s.outlineWidth };
   });
   expect(ring).toEqual({ style: 'solid', width: '2px' });
+});
+
+test('modal_focus_palette: Tab stays in the palette', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await app.keyboard.press('Meta+KeyK');
+  const dlg = app.getByRole('dialog', { name: 'Command palette' });
+  await expect(dlg.getByRole('combobox')).toBeFocused();
+  await tabStaysIn(app, dlg, 8);
 });

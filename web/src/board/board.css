@@ -142,7 +142,7 @@ button.bproj:focus-visible,
 }
 .bpnone {
   padding: 3px 6px;
-  color: var(--dim);
+  color: var(--muted);
 }
 .bsearch {
   flex: 0 1 150px;
@@ -170,12 +170,12 @@ button.bproj:focus-visible,
   padding: 1px 0;
 }
 .bsearch input::placeholder {
-  color: var(--dim);
+  color: var(--muted);
 }
 .bsclear {
   flex: none;
   font: inherit;
-  color: var(--dim);
+  color: var(--muted);
   background: none;
   border: 0;
   padding: 0 0 0 4px;

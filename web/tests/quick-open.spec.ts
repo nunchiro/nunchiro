@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, openWindow, REPO, test } from './fixtures';
+import { expect, openWindow, REPO, test, tabStaysIn } from './fixtures';
 import { put, setup } from './quick-open-seed';
 
 const finder = (app: Page) => app.getByRole('dialog', { name: 'Go to file' });
@@ -69,4 +69,13 @@ test('quick_open_is_in_the_palette_by_name_and_rebindable', async ({ app, core }
   await expect(first).toHaveAttribute('data-command', 'files.quickOpen');
   await first.click();
   await expect(finder(app)).toBeVisible();
+});
+
+test('modal_focus_quick_open: Tab stays in the file finder', async ({ app, core }) => {
+  setup(core);
+  await openWindow(app);
+  await app.keyboard.press('Meta+KeyP');
+  const dlg = app.getByRole('dialog', { name: 'Go to file' });
+  await expect(app.getByRole('combobox').first()).toBeFocused();
+  await tabStaysIn(app, dlg, 4);
 });

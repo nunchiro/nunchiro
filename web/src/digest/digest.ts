@@ -102,16 +102,18 @@ export async function fetchDaily(core: CoreClient, since?: number): Promise<Dail
 export function useDaily(core: CoreClient, since?: number) {
   const [d, setD] = useState<Daily | null>(last);
   const [err, setErr] = useState<unknown>(null);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
     const get = () => void fetchDaily(core, since).then((x) => live && (setD(x), setErr(null)), (e) => live && setErr(e));
     get();
     const timer = setInterval(get, 60_000);
     return () => ((live = false), clearInterval(timer));
-  }, [core, since]);
+  }, [core, since, tries]);
   // A switch elsewhere (Settings) sends a page of its own: only its modes and counts of cards are taken here.
   useEffect(() => onDaily(() => setD((p) => (p && last ? { ...p, modes: last.modes, shows: last.shows, cards: last.cards, receipts: last.receipts ?? p.receipts } : last))), []);
-  return { d, err, set: setD };
+  const retry = () => (setErr(null), setTries((n) => n + 1));
+  return { d, err, set: setD, retry };
 }
 /** The user's switch (Settings > General > What comes to you); the core refuses it from an agent. */
 export const setMode = async (core: CoreClient, group: Group, mode: 'card' | 'digest') =>

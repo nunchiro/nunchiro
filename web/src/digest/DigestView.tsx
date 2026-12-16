@@ -30,11 +30,22 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
   const [since, setSince] = useState<'left' | 'today'>('left');
   const dayStart = new Date(new Date().setHours(0, 0, 0, 0)).getTime();
   const left = readAt();
-  const { d, err, set } = useDaily(core, since === 'today' ? dayStart : left || dayStart);
+  const { d, err, set, retry } = useDaily(core, since === 'today' ? dayStart : left || dayStart);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
-  if (!d) return <div className="dgv">{err ? <ErrorLine t={t} error={err} className="dc-hint err" /> : null}</div>;
+  if (!d)
+    return (
+      <div className="dgv">
+        {err ? (
+          <ErrorLine t={t} error={err} retry={retry} className="dc-hint err" />
+        ) : (
+          <p className="dg-empty" role="status">
+            {t('mw.diff.loading')}
+          </p>
+        )}
+      </div>
+    );
   // Only configurable groups can move to Decisions; receipt-kind groups stay visible in Digest even under legacy card mode.
   const lines = d.lines.filter((l) => !CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card');
   const receipts = d.receipts ?? [];

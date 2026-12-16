@@ -3,7 +3,7 @@
 // proxy counts requests and holds or replaces replies where a test needs a busy core or out-of-order replies.
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, goTab, openWindow, test } from './fixtures';
+import { expect, goTab, openWindow, test, imeKeydown } from './fixtures';
 import { physical, view } from './fixtures/files/harness';
 import { field, hit, hits, KOREAN_NAME, listed, panel, proxy, search, setup, status } from './fixtures/search/harness';
 import { makeT, mergeAreas } from '../src/i18n';
@@ -339,4 +339,33 @@ test('search widget: the gallery lists Search and a placed widget searches the f
   await expect(view(app, 'notes.md')).toBeVisible();
   await app.locator('nav[data-bar="right"] .lay').click();
   await expect(app.locator('.lcard[data-card="search"]')).toBeVisible();
+});
+
+test('ime_search_field: the Enter that commits a syllable runs no search of its own', async ({ app, core }) => {
+  const { wire } = await setup(app, core);
+  await field(app).fill('needle');
+  await expect(hits(app)).toHaveCount(NEEDLE.length);
+  const sent = wire.searches.length;
+  await imeKeydown(field(app), 'Enter');
+  await app.waitForTimeout(300);
+  expect(wire.searches).toHaveLength(sent);
+  await field(app).press('Enter');
+  await expect.poll(() => wire.searches.length).toBe(sent + 1);
+  // The guard is for Enter: an arrow still moves into the hits when it reports 229.
+  await expect(hits(app)).toHaveCount(NEEDLE.length);
+  await field(app).focus();
+  await physical(app, { code: 'ArrowDown', key: 'ArrowDown', keyCode: 229 });
+  await expect(hits(app).first()).toBeFocused();
+});
+
+test('ime_guard_bindings: prefix f and the hint keys still work when every key reports keyCode 229', async ({ app, core }) => {
+  await setup(app, core);
+  await field(app).fill('needle');
+  await expect(hits(app)).toHaveCount(NEEDLE.length);
+  await physical(app, { code: 'Space', key: 'Process', ctrlKey: true, keyCode: 229 });
+  await physical(app, { code: 'KeyF', key: 'Process', keyCode: 229 });
+  await expect(app.locator('.hint').first()).toBeVisible();
+  const first = (await app.locator('.hint').first().getAttribute('data-keys'))!;
+  for (const k of first.split(' ')) await physical(app, { code: /\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`, key: 'Process', keyCode: 229 });
+  await expect(app.locator('.hint')).toHaveCount(0);
 });

@@ -13,6 +13,8 @@ import { buildFixBrokenChecksPrompt } from './fixPrompt'; // ticket 373
 import { ErrorLine, rawError } from '../errors';
 import { IssueDetail, IssueList } from './Issues';
 import { Off, OFF } from './Off';
+import { imeKey } from '../keys';
+import { useTrap } from '../useTrap';
 
 /** Ticket 373: the session the view was opened from; Fix with agent asks its agent. */
 export type PrFrom = { id: string; shell: boolean };
@@ -269,6 +271,7 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState('');
   const [n, setN] = useState(0);
+  const trap = useTrap();
   useEffect(() => {
     if (!core || !shown) return;
     let alive = true;
@@ -283,14 +286,14 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
     };
   }, [core, shown, n]);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !imeKey(e) && !e.defaultPrevented && onClose();
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [onClose]);
   if (!core) return null;
   const box = (
     <div className="pr-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="pr-view" role="dialog" aria-modal="true" aria-label={t('pr.dialog')}>
+      <div ref={trap.ref} tabIndex={-1} className="pr-view" role="dialog" aria-modal="true" aria-label={t('pr.dialog')} onKeyDown={trap.onKeyDown}>
         <header>
           <div role="tablist">
             <button role="tab" aria-selected={tab === 'this'} aria-disabled={shown ? undefined : 'true'} onClick={() => shown && setTab('this')}>

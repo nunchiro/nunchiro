@@ -1,6 +1,7 @@
 /* Lead structure m5 F3: the Digest page (mockup docs/design/lead-structure-m5, F3 frame 1). Read once; never the
    needs-you colour. */
 .dgv {
+  container: digest / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
@@ -123,6 +124,21 @@
   display: flex;
   gap: var(--sp-8);
   white-space: nowrap;
+}
+/* Beside a side panel the page is narrow, and three Korean actions in a column of their own left the text a few words
+   wide: there the actions take a row of their own under the text. */
+@container digest (max-width: 640px) {
+  .dg-line {
+    grid-template-columns: 3.2em 16px 1fr;
+    row-gap: var(--sp-3);
+  }
+  .dg-acts {
+    grid-column: 3;
+    flex-wrap: wrap;
+  }
+  .dg-acts:empty {
+    display: none;
+  }
 }
 .dg-a {
   padding: 0;

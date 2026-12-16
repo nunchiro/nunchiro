@@ -1,6 +1,6 @@
 // Each test gets its own real core (`nunchiro serve`) with a private NUNCHIRO_HOME under .scratch and a
 // fake `claude` on PATH, so no test touches ~/.claude, ~/.codex or a real agent.
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -607,3 +607,17 @@ export async function showComposer(page: Page, { focus = true } = {}) {
   await expect(page.locator('.cbox textarea').first()).toBeVisible();
 }
 
+
+/** The key press that commits a Korean or Japanese syllable as WebKit sends it: keyCode 229 with `isComposing` false.
+ *  True when the page stopped the browser's own action. */
+export const imeKeydown = (field: Locator, key: 'Enter' | 'Escape') =>
+  field.evaluate((e, key) => !e.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, keyCode: 229, bubbles: true, cancelable: true })), key);
+
+/** Tab and Shift+Tab never take the focus out of a modal. */
+export async function tabStaysIn(page: Page, dialog: Locator, times = 30) {
+  for (const key of ['Tab', 'Shift+Tab'])
+    for (let i = 1; i <= times; i++) {
+      await page.keyboard.press(key);
+      expect(await dialog.evaluate((d) => d.contains(document.activeElement)), `${key} ${i}`).toBe(true);
+    }
+}

@@ -1,6 +1,7 @@
 // V2.5-8/9 (ticket 149): the PR view from the chip, the PRs tab by merge readiness, merge behind a confirm step.
 // The real core runs a `gh` shim on its PATH; the shim logs every argv line, so a test sees exactly what gh was asked.
 import { append, openChat, rec, test, expect } from './fixtures/chat/harness';
+import { imeKeydown, tabStaysIn } from './fixtures';
 import { byReadiness } from '../src/pr/readiness';
 import { HEAD, item, LIST, shim, URL } from './pr-shim';
 
@@ -74,4 +75,39 @@ test('merge_needs_confirm: Merge… asks first; Cancel sends nothing; Merge now 
   await dlg.getByRole('button', { name: 'Merge…' }).click();
   await dlg.getByRole('button', { name: 'Merge now' }).click();
   await expect.poll(() => runs().filter((l) => l.startsWith('pr|merge'))).toEqual([`pr|merge|${URL}|--rebase|--match-head-commit|${HEAD}|`]);
+});
+
+test('modal_focus_pr_view: Escape closes at once, Tab stays inside, and focus goes back to the chip', async ({ page, chatCore }) => {
+  const { chip } = await chipChat(page, chatCore);
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  await chip.focus();
+  await page.keyboard.press('Enter');
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  await expect(chip).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(dlg.getByRole('button', { name: 'Turn on' })).toBeVisible();
+  await tabStaysIn(page, dlg);
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await expect(chip).toBeFocused();
+});
+
+test('ime_pr_view_escape: a composing Escape, or one a control already took, keeps the view', async ({ page, chatCore }) => {
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  await expect(dlg).toBeVisible();
+  await imeKeydown(dlg, 'Escape');
+  await dlg.evaluate((d) => {
+    const taken = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    taken.preventDefault();
+    d.dispatchEvent(taken);
+  });
+  await page.waitForTimeout(200);
+  await expect(dlg).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
 });

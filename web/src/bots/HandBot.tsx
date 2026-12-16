@@ -2,7 +2,7 @@
 // the bot's chat and hands the worktree over as its next prompt (`bot_hand`); with nothing said, the bot asks. A
 // worktree handed to its own project's Lead also joins that Lead's team, as "Hand to the lead" in the Lead's header
 // does (the tree and the task list follow). No bot yet: the dialog offers to make one.
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
@@ -13,6 +13,8 @@ import { askNewBot, eyesOf, onHand, type Bot } from './bots';
 import { Face } from './Face';
 import { PLAIN } from '../plainText';
 import './bots.css';
+import { useTrap } from '../useTrap';
+import { imeKey } from '../keys';
 
 type Props = { core: CoreClient; t: T; list: ListedWorktree[]; sessions: Session[]; team: (path: string, lead: string) => Promise<unknown>; open: (id: string) => void };
 
@@ -34,12 +36,7 @@ function Dialog({ core, t, sessions, team: join, open, worktree, onClose }: Prop
   const [goal, setGoal] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>('');
-  const box = useRef<HTMLFormElement>(null);
-  const back = useRef<Element | null>(document.activeElement);
-  useEffect(() => {
-    const prev = back.current;
-    return () => (prev as HTMLElement | null)?.focus?.();
-  }, []);
+  const { ref: box, onKeyDown: trap } = useTrap<HTMLFormElement>();
   const bot = bots.find((b) => b.id === picked) ?? bots[0];
   const name = worktree.label || worktree.branch || basename(worktree.path);
   const title = t('bots.hand.title', { name });
@@ -59,13 +56,13 @@ function Dialog({ core, t, sessions, team: join, open, worktree, onClose }: Prop
     }
   };
   const key = (e: KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Tab' ? e.nativeEvent.isComposing : imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
     if (e.key === 'Escape') return (e.preventDefault(), e.stopPropagation(), onClose());
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return (e.preventDefault(), box.current?.requestSubmit());
   };
   return (
     <div className="rmscrim" onPointerDown={(e) => e.target === e.currentTarget && !goal && onClose()}>
-      <form ref={box} className="newbot handbot" data-hand-bot role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={key}>
+      <form ref={box} className="newbot handbot" data-hand-bot role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} tabIndex={-1} onSubmit={(e) => void submit(e)} onKeyDown={(e) => (key(e), trap(e))}>
         <h2>{title}</h2>
         <p className="nb-note">{t('bots.hand.note')}</p>
         {bots.length === 0 ? (

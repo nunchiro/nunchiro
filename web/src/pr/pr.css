@@ -18,6 +18,9 @@
   /* ticket 1041: solid, no border (owner 15.1 item 6) */
   box-shadow: var(--shadow-float);
   font-size: var(--fs-13);}
+.pr-view:focus {
+  outline: none;
+}
 .pr-view header {
   display: flex;
   justify-content: space-between;

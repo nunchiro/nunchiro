@@ -8,6 +8,7 @@ import { Decoration, EditorView, keymap, lineNumbers, type DecorationSet, type P
 import { useEffect, useRef } from 'react';
 import { makeT, type Lang } from '../i18n';
 import { useQuoteGutter } from './quoteGutter';
+import { imeKey } from '../keys';
 
 const setSpans = StateEffect.define<DecorationSet>();
 const spans = StateField.define<DecorationSet>({
@@ -156,7 +157,7 @@ class FindPanel implements Panel {
     this.relabel();
     this.field.addEventListener('input', () => this.commit(this.query.caseSensitive, true));
     this.dom.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
+      if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
       if (e.key === 'Enter' && e.target === this.field) (e.preventDefault(), (e.shiftKey ? findPrevious : findNext)(view));
       else if (e.key === 'Escape') (e.preventDefault(), closeSearchPanel(view)); // the library hands focus back to the text
     });

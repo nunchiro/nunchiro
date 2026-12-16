@@ -16,6 +16,7 @@ declare module '../index' {
     'rest.st.closeEsc': true;
     'rest.st.chooser': true;
     'rest.st.terminal': true;
+    'rest.st.agentTerminal': true;
     'rest.st.noteAgent': true;
     'rest.st.noteShell': true;
     'rest.st.noteMine': true;
@@ -66,6 +67,7 @@ export const en = {
   'rest.st.closeEsc': 'Close (Esc)',
   'rest.st.chooser': 'Open in this split',
   'rest.st.terminal': 'Terminal',
+  'rest.st.agentTerminal': 'Agent terminal',
   'rest.st.noteAgent': 'new agent session in this folder',
   'rest.st.noteShell': 'new shell in this folder',
   'rest.st.noteMine': 'my widget',

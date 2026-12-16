@@ -1,4 +1,7 @@
 /* Ticket 990 (leader and room, docs/design/leader-room/index.html H2): the leader dialog, header, band and room pane. */
+.ldlg:focus {
+  outline: none;
+}
 .ldlg label {
   display: grid;
   gap: var(--sp-4);

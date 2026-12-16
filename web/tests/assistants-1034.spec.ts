@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { expect, openWindow, test, type Core, imeKeydown } from './fixtures';
 import { mates, roster, sessions } from './leader-990';
 import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -185,4 +185,21 @@ test('legacy_connectors_section_removed: Permissions & Approvals has no connecto
   await expect(app.locator('.settings #h-home-chief')).toHaveText('Home chief of staff');
   await expect(app.locator('.settings #assistants-connectors')).toHaveCount(0);
   await expect(app.locator('input[data-setting="homeConnectors"]')).toHaveCount(0);
+});
+
+test('ime_assistant_name: the Enter and Escape that commit a syllable neither save nor revert the name', async ({ app, core }) => {
+  core.project('nunchiro');
+  mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'approvals');
+  await chiefPage(app);
+  await botName(app).fill('자비스');
+  await imeKeydown(botName(app), 'Enter');
+  await imeKeydown(botName(app), 'Escape');
+  await expect(botName(app)).toBeFocused();
+  await expect(botName(app)).toHaveValue('자비스');
+  expect(team(core)[0]?.name).toBe('Chief');
+  await botName(app).press('Enter');
+  await expect.poll(() => team(core)[0]?.name).toBe('자비스');
 });

@@ -247,7 +247,7 @@ test('chooser_choices', async ({ app, core }) => {
   await app.keyboard.press('Meta+KeyD');
   const options = chooser(app).getByRole('option');
   await expect(options.filter({ hasText: 'mine' })).toHaveCount(1);
-  expect(await options.locator('b').allInnerTexts()).toEqual(['Claude', 'Codex', 'Terminal', 'Agent terminal (PTY)', ...ENTRIES.filter((e) => e.kind !== 'terminal').map((e) => e.title), 'mine']);
+  expect(await options.locator('b').allInnerTexts()).toEqual(['Claude', 'Codex', 'Terminal', 'Agent terminal', ...ENTRIES.filter((e) => e.kind !== 'terminal').map((e) => e.title), 'mine']);
   // Ticket 991 A17: the agents show their logos, as the tab "+" menu does; the terminal its terminal icon.
   await expect(options.nth(0).locator('svg.agent-logo.claude')).toHaveCount(1);
   await expect(options.nth(1).locator('svg.agent-logo')).toHaveCount(1);
@@ -275,13 +275,13 @@ test('one_view_per_pty', async ({ app, core }) => {
   await expect(app.locator(`${SIDE} .term[data-session="${a.id}"]`)).toBeVisible();
   await app.locator('.cbox textarea').focus();
   await app.keyboard.press('Meta+KeyD');
-  await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
+  await chooser(app).getByRole('option', { name: /Agent terminal/ }).click();
   await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toBeVisible();
   await expect(app.locator(`.term[data-session="${a.id}"]`)).toHaveCount(1);
   // Opening a second Agent terminal (PTY) split must not mount the same PTY twice.
   await app.locator('.cbox textarea').focus();
   await app.keyboard.press('Meta+KeyD');
-  await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
+  await chooser(app).getByRole('option', { name: /Agent terminal/ }).click();
   await expect(splits(app)).toHaveCount(2);
   await expect(app.locator(`.term[data-session="${a.id}"]`)).toHaveCount(1);
   await expect(splits(app).locator('.empty')).toContainText('in a split');
@@ -601,7 +601,7 @@ test('agent_pty_split_is_an_explicit_choice', async ({ app, core }) => {
   await open(app, a.id);
   await app.locator('.cbox textarea').focus();
   await app.keyboard.press('Meta+KeyD');
-  const opt = chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ });
+  const opt = chooser(app).getByRole('option', { name: /Agent terminal/ });
   await expect(opt).toHaveCount(1);
   await opt.click();
   await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toBeVisible();
@@ -619,7 +619,7 @@ test('pseudo_split_has_no_pin', async ({ app, core }) => {
   await dropOn(app, 'Browser', 'right');
   await app.locator('.cbox textarea').focus();
   await app.keyboard.press('Meta+KeyD');
-  await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
+  await chooser(app).getByRole('option', { name: /Agent terminal/ }).click();
   const diffSplit = splits(app).filter({ has: app.locator('.sph b', { hasText: 'Diff' }) });
   const browserSplit = splits(app).filter({ has: app.locator('.sph b', { hasText: 'Browser' }) });
   const ptySplit = splits(app).filter({ has: app.locator(`.term[data-session="${a.id}"]`) });

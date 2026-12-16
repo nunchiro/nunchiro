@@ -1,5 +1,5 @@
 // Ticket v1a-35: a find bar over the focused terminal (@xterm/addon-search), over the window's 2000-line copy.
-import { expect, openWindow, test } from './fixtures';
+import { expect, openWindow, test, imeKeydown } from './fixtures';
 
 // 400 lines: the 1440x900 window shows 53 rows, so 300 left line 250 on screen; 400 keeps it in the scrollback (still 11 'line 25' matches).
 const LINES = "/usr/bin/seq -f 'line %g' 1 400; exec cat";
@@ -49,4 +49,25 @@ test('find bar: the find key is a listed, rebindable command', async ({ app, cor
   await app.keyboard.press('Meta+KeyK');
   await app.keyboard.insertText('Find in the terminal');
   await expect(app.getByRole('option', { name: /Find in the terminal/ })).toContainText('⌘F');
+});
+
+test('ime_terminal_find: a composing Enter does not jump and a composing Escape does not close the bar', async ({ app, core }) => {
+  const s = core.shell(core.project('demo'), 'numbers', '/bin/sh', '-c', LINES);
+  await openWindow(app);
+  await expect(app.locator(`.term[data-session="${s.id}"] .xterm-rows`)).toContainText('line 400');
+  await app.locator(`.term[data-session="${s.id}"]`).click();
+  await app.keyboard.press('Meta+KeyF');
+  const bar = app.getByRole('search', { name: 'Find in terminal' });
+  const field = bar.getByRole('searchbox', { name: 'Find in terminal' });
+  await field.fill('line 25');
+  await expect(bar.getByRole('status')).toHaveText(/^\d+ of 11$/);
+  const before = await bar.getByRole('status').textContent();
+  await imeKeydown(field, 'Enter');
+  await imeKeydown(field, 'Escape');
+  await app.waitForTimeout(300);
+  await expect(bar.getByRole('status')).toHaveText(before!);
+  await field.press('Enter');
+  await expect(bar.getByRole('status')).not.toHaveText(before!);
+  await field.press('Escape');
+  await expect(bar).toHaveCount(0);
 });

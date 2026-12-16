@@ -2,7 +2,7 @@
 // window (name, agent, model, effort: the Team form's own fields) that saves a teammate leading that project, opens its seat
 // through the core's team_open and shows its tab. The dialog kit is the tree's centred sheet (tree/remove.css).
 import { PLAIN } from '../plainText';
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useId, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ErrorLine, docT, rawError } from '../errors';
@@ -16,6 +16,8 @@ import { UNDO_MS, pause, push, resume, run, useUndo } from '../undo/store';
 import { freshSeats, leadOf, liveSeat, openFresh, openSeat, setTeam, undoFresh, type Team, type Teammate } from './lead';
 import { teamToTab } from './team';
 import './lead.css';
+import { imeKey } from '../keys';
+import { useTrap } from '../useTrap';
 
 let asked: string | null = null;
 const subs = new Set<() => void>();
@@ -159,9 +161,10 @@ function FreshSheet({ t, state }: { t: T; state: Fresh }) {
   const name = state.mate.name;
   const title = state.mate.lead ? t('lead.freshTitle', { project: basename(state.project) }) : t('lead.newConvWith', { name });
   const again = () => void runFresh(state.mate, state.project, 'close');
+  const trap = useTrap();
   return (
     <div className="rmscrim">
-      <div className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={state.phase === 'wait' || undefined} onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>
+      <div ref={trap.ref} tabIndex={-1} className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={state.phase === 'wait' || undefined} onKeyDown={(e) => (trap.onKeyDown(e), e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close()))}>
         <h2>{title}</h2>
         {state.phase === 'wait' && <p className="rmmuted">{t('lead.freshWait', { name })}</p>}
         {state.phase === 'stuck' && <p className="rmmuted">{t(state.agentStuck ? 'lead.freshAgentStuck' : state.handed ? 'lead.freshStuckHanded' : 'lead.freshStuck', { name, minutes: state.minutes ?? '' })}</p>}
@@ -188,11 +191,7 @@ function AddLeader({ core, t, project, onClose }: { core: CoreClient; t: T; proj
   const nameTaken = !!error && /^a teammate named .+ already exists$/.test(rawError(error));
   const nameWhy = useId();
   const [busy, setBusy] = useState(false);
-  const back = useRef<Element | null>(document.activeElement);
-  useEffect(() => {
-    const prev = back.current;
-    return () => (prev as HTMLElement | null)?.focus?.();
-  }, []);
+  const trap = useTrap<HTMLFormElement>();
   const title = t('lead.addTitle', { project: basename(project) });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -214,12 +213,12 @@ function AddLeader({ core, t, project, onClose }: { core: CoreClient; t: T; proj
   };
   return (
     <div className="rmscrim">
-      <form className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), onClose())}>
+      <form ref={trap.ref} tabIndex={-1} className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={(e) => (trap.onKeyDown(e), e.key === 'Escape' && (e.stopPropagation(), imeKey(e) || (e.preventDefault(), onClose())))}>
         <h2>{title}</h2>
         <p className="rmmuted">{t('lead.addNote', { project: basename(project) })}</p>
         <label>
           <span>{t('team.name')}</span>
-          <input {...PLAIN} aria-label={t('team.name')} aria-invalid={nameTaken || undefined} aria-describedby={nameTaken ? nameWhy : undefined} value={draft.name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => (setDraft({ ...draft, name: e.target.value }), nameTaken && setError(''))} />
+          <input {...PLAIN} aria-label={t('team.name')} aria-invalid={nameTaken || undefined} aria-describedby={nameTaken ? nameWhy : undefined} value={draft.name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => (setDraft({ ...draft, name: e.target.value }), nameTaken && setError(''))} onKeyDown={(e) => e.key === 'Enter' && imeKey(e) && e.preventDefault()} />
         </label>
         {/* Home N-A (look 1117 v4f): a name already taken here is said by the name field, in plain words. */}
         {nameTaken && <div id={nameWhy}><ErrorLine t={t} error={rawError(error)} /></div>}

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { expect, openWindow, test, type Core, imeKeydown, tabStaysIn } from './fixtures';
 import { added, openQuiet, seed } from './tree-seed';
 
 const grp = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"]`);
@@ -159,4 +159,25 @@ test('project_menu_items_hold_under_the_press: with no active session the items 
   expect(await ids(app)).toEqual(before);
   await app.mouse.up();
   await expect(app.getByRole('dialog')).toBeVisible(); // Rename…, the item pressed
+});
+
+test('ime_add_leader_and_modal_focus: a composing Escape keeps the dialog; Tab stays in the dialogs', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  await openWindow(app, {}, core);
+  await head(app, 'alpha').click({ button: 'right' });
+  await pick(app, 'lead.add');
+  const dlg = app.locator('form.ldlg');
+  const name = dlg.getByRole('textbox', { name: 'Name' });
+  await name.fill('달수');
+  await imeKeydown(name, 'Escape');
+  await expect(dlg).toBeVisible();
+  await tabStaysIn(app, dlg);
+  await name.press('Escape');
+  await expect(dlg).toHaveCount(0);
+
+  await head(app, 'alpha').click({ button: 'right' });
+  await pick(app, 'project.rename');
+  const rename = app.getByRole('dialog').filter({ has: app.locator('input') });
+  await expect(rename.locator('input')).toBeFocused();
+  await tabStaysIn(app, rename, 3);
 });

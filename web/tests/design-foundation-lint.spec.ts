@@ -248,7 +248,6 @@ test('arcspin_runs_only_in_plan_strip: no other stylesheet may animate with it',
  *  a new undefined token never belongs here. */
 const KNOWN_UNDEFINED = new Set([
   'bots/templates.css --fg',
-  'board/board.css --dim',
   'chat/chat.css --dim',
   'chat/chat.css --border',
   'settings/shell/shell.css --warn-bg',

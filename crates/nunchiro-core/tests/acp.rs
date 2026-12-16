@@ -75,6 +75,7 @@ impl Core {
             .arg("serve")
             .env("NUNCHIRO_HOME", &self.home)
             .env("CLAUDE_CONFIG_DIR", self.home.join("claude-home"))
+            .env("CODEX_HOME", self.home.join("codex-home"))
             .env("PATH", "/usr/bin:/bin")
             .env("ACP_TEST_ALLOWED", "yes")
             .env("ACP_TEST_SECRET", "must-not-reach-the-agent")

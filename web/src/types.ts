@@ -201,6 +201,15 @@ export interface ChildCounts {
   failed: number;
 }
 
+/** UX-MID-01: model/effort switch queued during a turn, applying, or failed (api.rs `PendingSwitch`). */
+export interface PendingSwitch {
+  model?: string | null;
+  effort?: string | null;
+  state: string;
+  error?: string | null;
+  at: number;
+}
+
 export interface Session {
   side_chat?: boolean;
   side_parent?: string;
@@ -312,8 +321,14 @@ export interface Session {
   ended_ask?: string;
   /** The core's send queue (api.rs `send_queue`): rows not delivered yet, by any sender. */
   send_queue?: SendRow[];
+  /** True while a newly started/restarted session is still starting up (api.rs `starting`). */
+  starting?: boolean;
+  /** True while a newly started/restarted Codex session waits out start prompts (api.rs `start_held`). */
+  start_held?: boolean;
   /** Why each queued row waits, by send id (api.rs `send_waits`, snapshot only). */
   send_waits?: Record<string, string>;
+  /** UX-MID-01: pending mid-turn model/effort switch (api.rs `pending_switch`, snapshot only). */
+  pending_switch?: PendingSwitch | null;
   /** The agent's input box is on a current screen and nothing asks (api.rs `at_box`, snapshot only). */
   at_box?: boolean;
   /** Words the core took out of the agent's box for this composer (api.rs `draft_home`); answered with `draft_taken`. */

@@ -11560,6 +11560,7 @@ mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod agent_update_tests; // idle auto-update live-session guards, agents.off, and launch gate
 mod budget_tests; // a goal run's and a day's budget
 mod caps_mode_tests; // ORCH-2 K3 step 5 inside a session: a mode change meets the ceiling
+mod carry_over_tests; // UX-MID-01 §5.4: restart carry_over for Codex and Claude fast
 mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
@@ -11577,6 +11578,7 @@ mod interrupt_mark_tests; // an interrupt key ends only the turn it stopped
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
 mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;
+mod next_switch_tests; // UX-MID-01 §5.1-5.3, §6.4: mid-turn pending switches and steer invariants
 mod o2_08_r2_tests; // Carbon audit MF-2, MF-4: K4 counts every live writer, read-only kept
 mod o2_10_r1_tests; // ORCH-2 O2-10 R1: regression tests for U-MF-1..U-MF-11
 mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, agent failover

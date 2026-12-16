@@ -23,6 +23,7 @@ declare module '../index' {
     "composer.steerNowTitle": true;
     // Ticket 1056: Send now for Claude, and a row it took into its turn (English only until ticket 1035).
     "composer.steerNowTitleClaude": true;
+    "composer.steerNowTitleAcp": true;
     "composer.queue.sentWaiting": true;
     // Ticket 1087: the composer's shell look (English only until ticket 1035).
     "composer.shell": true;
@@ -159,6 +160,7 @@ export const en = {
   "composer.steerNow": "Send now",
   "composer.steerNowTitle": "Send now. The running turn stops and this message is sent.",
   "composer.steerNowTitleClaude": "Send now. The message goes in at the agent's next step; the turn goes on.",
+  "composer.steerNowTitleAcp": "Send now. The agent is asked to stop its turn, then this message goes in.",
   "composer.queue.sentWaiting": "Sent. Waiting for the agent to take it.",
   "composer.shell": "Shell",
   "composer.shellHint": "Runs as a shell command in {folder}",

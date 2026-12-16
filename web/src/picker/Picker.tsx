@@ -4,7 +4,7 @@
 import { docT, ErrorDetails, isLowMemory, plainError, rawError, startOp } from '../errors';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import type { AcpRow, CoreClient } from '../api';
-import type { Session } from '../types';
+import { shownStatus, status, type Session } from '../types';
 import { blocked } from './blocked';
 import { CLAUDE_ORDER, effortLabel, efforts, fastModel, modelLabel, modelText, models, reportedLabel, type Option, type Pick } from './catalog';
 import { claudeDefault, familyOf, refreshSeen } from './seenModels';
@@ -144,9 +144,27 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   // Ticket 358: a switch walks Claude's own picker, which lists only its models, so a custom id is shown under More models, dimmed.
   const switchable = (v: Pick) => kind !== 'claude' || models(kind).some((b) => b.value === v);
 
+  const acpEfforts = acp?.efforts ?? [];
+  const pending = s.pending_switch;
+  const pendingState: 'queued' | 'applying' | 'failed' | null =
+    !pending ? null : pending.state === 'applying' || pending.state === 'failed' ? pending.state : 'queued';
+  const pendingModel: Pick = pending?.model ?? null;
+  const pendingEffort: Pick = pending?.effort ?? null;
+  const activeModel: Pick = pendingState === 'queued' || pendingState === 'applying' ? pendingModel : model;
+  const activeEffort: Pick = pendingState === 'queued' || pendingState === 'applying' ? pendingEffort : effort;
+  const st = status(s);
+  const isBusy = st === 'working' || st === 'waiting';
+
   const choose = async (next: { model: Pick; effort: Pick; fast?: boolean; ultracode?: boolean }) => {
     setOpen(null);
-    if (next.model === model && next.effort === effort && next.fast === undefined && next.ultracode === undefined) return;
+    if (
+      pendingState !== 'failed' &&
+      next.model === activeModel &&
+      next.effort === activeEffort &&
+      next.fast === undefined &&
+      next.ultracode === undefined
+    )
+      return;
     setMsg(null);
     setBusy('pending');
     // Ticket 1019: Claude records the toggle as a typed command; the chat event drawn now marks where its record comes after.
@@ -163,8 +181,18 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       setMsg({ text: plainError(docT(), e), error: true, details: rawError(e) });
     }
   };
-  const pickModel = (m: Pick) => choose({ model: m, effort: efforts(kind, m).some((e) => e.value === effort) ? effort : null });
-  const pickEffort = (e: Pick) => choose({ model, effort: e });
+  // ACP `acpEfforts` describes only the currently running model; when switching to a different ACP model,
+  // omit effort (`null`) so an incompatible level from the old model never causes a false Failed chip.
+  const keepEffort = (m: Pick) => {
+    if (kind === 'acp') {
+      if (m !== model) return null;
+      const candidate = activeEffort ?? effort;
+      return acpEfforts.some((e) => e.value === candidate) ? candidate : null;
+    }
+    return efforts(kind, m).some((e) => e.value === activeEffort) ? activeEffort : null;
+  };
+  const pickModel = (m: Pick) => choose({ model: m, effort: keepEffort(m) });
+  const pickEffort = (e: Pick) => choose({ model: activeModel, effort: e });
   // Ticket 358: a custom id Claude's picker cannot switch to starts a new Claude session in this folder on it.
   // A low-memory hold offers Start anyway, the same start past it.
   const startOn = async (m: Pick, anyway = false) => {
@@ -325,15 +353,16 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   // W35-picker2 S3: the Default pill sits on the model the user's own settings name; the tick on the model this session
   // runs (its reported one when it was started on Default).
   const defaultAlias = kind === 'claude' ? claudeDefault() : '';
-  const current = kind === 'claude' && model === null ? (running && familyOf(running)) || null : model;
+  const current = kind === 'claude' && activeModel === null ? (running && familyOf(running)) || null : activeModel;
   const handoffs = kind === 'acp' ? [] : AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli));
   const modelMenu = (
     <ul className="pk-menu" role="menu" data-menu="model" aria-label={t('mw.picker.modelMenu')} onKeyDown={keys('model')}>
+      {isBusy && help('next-turn', t(kind === 'codex' ? 'pk.nextTurnCodex' : 'pk.nextTurn'))}
       {group('who', t('mw.picker.modelGroup', { who }))}
       {main.map((o, i) =>
-        radio(o, i + 1, current, (v) => (kind === 'claude' && model === null && v === current ? setOpen(null) : pickModel(v)), {
+        radio(o, i + 1, current, (v) => (kind === 'claude' && activeModel === null && v === current ? setOpen(null) : pickModel(v)), {
           pill: (kind === 'claude' ? o.value === defaultAlias : false) && pill(t('mw.picker.defaultRow')),
-          value: kind === 'codex' && o.value === null && model === null && running ? reportedLabel(kind, running) : undefined,
+          value: kind === 'codex' && o.value === null && activeModel === null && running ? reportedLabel(kind, running) : undefined,
         }),
       )}
       {(yours.length > 0 || kind !== 'acp') && (
@@ -381,12 +410,12 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
         <>
           {sep('s3')}
           {group('fast', t('pk.fastGroup'))}
-          {toggle('fast', t('pk.fastEnable'), fastOn, (!fastOk && !fastOn) || firstReply, () => (typed ? (setConfirmFast(true), focusLater('model', '[data-item="fast-restart"]')) : void choose({ model, effort, fast: !fastOn })), fastOn && pill(t('pk.credits'), true))}
+          {toggle('fast', t('pk.fastEnable'), fastOn, (!fastOk && !fastOn) || firstReply || isBusy, () => (typed ? (setConfirmFast(true), focusLater('model', '[data-item="fast-restart"]')) : void choose({ model, effort, fast: !fastOn })), fastOn && pill(t('pk.credits'), true))}
           {/* Ticket 1010: Claude's own words under the switch: why it turned fast mode off, or the pause and its end. */}
           {!fastOn && modes.fast_note && help('fast-note', modes.fast_note, true)}
           {cooldown && help('fast-cooldown', !cooldown.text ? t('pk.fastCooldown') : cooldown.until ? t('pk.fastCooldownUntil', { why: cooldown.text, time: resetTime(cooldown.until) }) : cooldown.text, true)}
           {/* Codex round-6 MUST: before the first reply there is no conversation to resume (the core refuses too). */}
-          {!fastOk && !fastOn ? help('fast-why', t('pk.fastWrongModel'), true) : firstReply ? help('fast-first', t('pk.fastFirstReply')) : help('fast-restart-why', t('pk.fastRestart'))}
+          {!fastOk && !fastOn ? help('fast-why', t('pk.fastWrongModel'), true) : firstReply ? help('fast-first', t('pk.fastFirstReply')) : isBusy ? help('fast-busy', t('walk10.picker.notIdle', { status: t(`mw.status.${shownStatus(s)}`) }), true) : help('fast-restart-why', t('pk.fastRestart'))}
           {/* A draft in the window's box: one confirm first, as the restart replaces this session's tab. */}
           {confirmFast && help('fast-draft', t('pk.fastDraft'))}
           {confirmFast && item('fast-restart', t('pk.fastRestartGo'), () => void choose({ model, effort, fast: !fastOn }))}
@@ -397,20 +426,21 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
 
   // Effort menu (frames C, D): Claude's levels with the Ultracode toggle; Codex's per-model reasoning levels ("ultra" is a
   // level); an ACP agent's listed thought levels only (ticket 994).
-  const acpEfforts = acp?.efforts ?? [];
-  const levels: Option[] = kind === 'acp' ? acpEfforts : efforts(kind, model).filter((o) => kind !== 'claude' || o.value !== null);
+  const levels: Option[] = kind === 'acp' ? acpEfforts : efforts(kind, activeModel).filter((o) => kind !== 'claude' || o.value !== null);
   const fastest = kind === 'claude' ? 'max' : 'ultra';
   const effortMenu = (
     <ul className="pk-menu pk-effort" role="menu" data-menu="effort" aria-label={t('mw.picker.effortMenu')} onKeyDown={keys('effort')}>
+      {isBusy && help('next-turn', t(kind === 'codex' ? 'pk.nextTurnCodex' : 'pk.nextTurn'))}
       {kind === 'claude' && help('help', t('pk.effortHelp'))}
       {kind === 'codex' && group('reasoning', t('pk.reasoning'))}
       {kind === 'codex' && help('help', t('pk.codexHelp'))}
       {kind === 'acp' && group('thinking', t('pk.thinking'))}
-      {levels.map((o, i) => radio(o, i + 1, effort ?? (ranAt || null), pickEffort, /* S3: the reported level ticks too */ { pill: kind !== 'acp' && o.value === fastest && pill(`⚠ ${t('pk.fastest')}`, true) }))}
+      {levels.map((o, i) => radio(o, i + 1, activeEffort ?? (ranAt || null), pickEffort, /* S3: the reported level ticks too */ { pill: kind !== 'acp' && o.value === fastest && pill(`⚠ ${t('pk.fastest')}`, true) }))}
       {kind === 'claude' && (
         <>
           {sep('s1')}
-          {toggle('ultracode', 'Ultracode', modes.ultracode, false, () => void choose({ model, effort, ultracode: modes.ultracode !== true }))}
+          {toggle('ultracode', 'Ultracode', modes.ultracode, isBusy, () => void choose({ model, effort, ultracode: modes.ultracode !== true }))}
+          {isBusy && help('ultra-busy', t('walk10.picker.notIdle', { status: t(`mw.status.${shownStatus(s)}`) }), true)}
           {modes.ultracode === true && help('ultra-why', t('pk.ultracodeOn'))}
           {modes.note && help('ultra-note', modes.note)}
         </>
@@ -423,6 +453,25 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const word = kind === 'acp' ? acpWord : effortWord;
   const effortText = t('mw.picker.effortChip', { level: word });
   const hasEffort = kind !== 'acp' || (acpEfforts.length > 0 && !!word);
+  const nameModel = (m: Pick, rep?: string) => modelLabel(kind, m, choices) || reportedLabel(kind, m ?? rep ?? '') || m || t('mw.picker.default');
+  const nameEffort = (m: Pick, e: Pick) =>
+    e ? (kind === 'acp' ? (acpEfforts.find((o) => o.value === e)?.label ?? e) : effortLabel(kind, m, e)) : t('mw.picker.default');
+  const pendingNote = (() => {
+    if (!pending || !pendingState) return null;
+    const fromModel = nameModel(model, running);
+    const toModel = nameModel(pendingModel);
+    const modelChanged = pendingModel !== model;
+    const effortChanged = pendingEffort !== effort && !(kind === 'acp' && pendingEffort === null);
+    const from = modelChanged ? fromModel : word || t('mw.picker.default');
+    const to = modelChanged && effortChanged ? `${toModel} · ${nameEffort(pendingModel, pendingEffort)}` : modelChanged ? toModel : nameEffort(pendingModel, pendingEffort);
+    const text =
+      pendingState === 'applying'
+        ? t('pk.pendingApplying', { to })
+        : pendingState === 'failed'
+          ? t('pk.pendingFailed', { reason: pending.error ?? docT()('picker.switchFailed'), model: from })
+          : t('pk.pendingNext', { from, to });
+    return { text, keep: t('pk.keepModel', { model: from }) };
+  })();
   return (
     <div className="pk" ref={root}>
       {msg && (
@@ -436,7 +485,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
           <ErrorDetails t={docT()} details={msg.details} />
         </span>
       )}
-      {busy && (
+      {busy && !pendingState && (
         <span className="pk-msg" role="status">
           {t('mw.picker.switching')}
         </span>
@@ -456,6 +505,22 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
         <span className="pk-anchor">
           {chip('effort', effortText, t('mw.picker.effort'), Math.max(0, effortText.lastIndexOf(word)), modes.ultracode === true && kind === 'claude' && <span className="pk-ultra"> · ultracode</span>, modes.ultracode === true && kind === 'claude' ? ' · ultracode' : '')}
           {open === 'effort' && effortMenu}
+        </span>
+      )}
+      {pendingNote && pendingState && (
+        <span className="pk-pend" role="status" data-pending-switch={pendingState} title={pendingNote.text}>
+          <span className="pk-pend-t">{pendingNote.text}</span>
+          <button
+            type="button"
+            className="pk-x"
+            aria-label={pendingNote.keep}
+            title={pendingNote.keep}
+            disabled={pendingState === 'applying' || busy !== null}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void choose({ model, effort })}
+          >
+            ×
+          </button>
         </span>
       )}
     </div>

@@ -694,6 +694,8 @@ impl Sessions {
             .is_some_and(|e| e.agent_ended && e.card_due.is_none());
         meta.agent_ended = shell_left;
         let live = meta.state == SessionState::Running && !shell_left;
+        meta.pending_switch =
+            next_switch::wire(self, &meta.id).filter(|ps| live || ps.state == "failed");
         self.snapshot_mode_fields(&mut meta, live, allow_full, ledger);
         meta.limit = self.session_limit(&meta.id, live, queue::now_ms() as i64 / 1000); // ticket 372
         // Look 1117 v13 (Home S3-5): only an ended local row is looked at, so a live one costs no stat per snapshot.
@@ -744,22 +746,28 @@ impl Sessions {
                     && !e.observer.behind
                     && composer(&e.observer.screen.text(), e.meta.kind).is_some()
             });
-        meta.send_waits = (meta.send_queue.iter())
-            .filter(|s| s.status == "queued")
-            .filter_map(|s| {
-                let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
-                    .or_else(|| self.gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content))
-                    .or_else(|| blocked.then_some("dialog"))
-                    .or_else(|| meta.attention.working.then_some("turn"))?;
-                Some((s.id.clone(), why.to_string()))
-            })
-            .collect();
+        meta.send_waits = send_waits_of(self, &meta, blocked);
         // V2-5b: the cards of states v1a-33 and V2-1b keep.
         if meta.problem.is_none() {
             meta.problem = crate::problems::kept(&meta);
         }
         meta
     }
+}
+
+fn send_waits_of(sessions: &Sessions, meta: &Session, blocked: bool) -> BTreeMap<String, String> {
+    (meta.send_queue.iter())
+        .filter(|s| s.status == "queued")
+        .filter_map(|s| {
+            let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
+                .or_else(|| acp_steer::send_wait(sessions, &meta.id, &s.id))
+                .or_else(|| next_switch::send_wait(sessions, &meta.id))
+                .or_else(|| sessions.gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content))
+                .or_else(|| blocked.then_some("dialog"))
+                .or_else(|| meta.attention.working.then_some("turn"))?;
+            Some((s.id.clone(), why.to_string()))
+        })
+        .collect()
 }
 /// Look 11-17 v8 (area B S2-1): how long a question a hook or the transcript made is kept from the window while the
 /// screen has not brought its choices yet (Claude and Codex draw their dialog a moment after the hook; the choices'

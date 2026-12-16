@@ -31,6 +31,7 @@ import { ImageChips } from '../images/Chips';
 import { useSideChats } from './useSideChats';
 import { boxText, useComposerSend } from './useComposerSend';
 import { useRefs } from './contextRefs';
+import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
 import { busyRow, takeRow, useQueue } from './queued';
@@ -231,6 +232,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const id = target.id;
     return core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
+        clearPendingSteer(id, row.id);
         forgetPrompt(row.id); // the start screen's prompt: its words are in a box again
         if ((box.dataset.draftFor ?? id) === id) return toBox(box, row.content); // a box with no draftFor is not the shared one
         // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so a held message and a draft
@@ -245,20 +247,26 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   };
   const stopShows = !!target && connected && agentState(target) === 'running' && status(target) === 'working'; // CHAT-STOP
   // Ticket 517: on Steer, Enter and the send-now chord trade places while the agent works; idle keys stay as they were.
-  // Not for ACP agents and shells: the core refuses send-now for them (sessions.rs steer_now), so Enter queues as on Queue.
-  const swap = useFeatureSetting(FOLLOWUP)[0] === 'steer' && stopShows && target.kind !== 'shell' && target.kind !== 'acp';
+  // Not for shells: a shell has no turn to interrupt, so Enter queues as on Queue.
+  const swap = useFeatureSetting(FOLLOWUP)[0] === 'steer' && stopShows && target.kind !== 'shell';
   // Enter steers only plain text: send carries images, a handoff and a retry (ticket 526: the hint must say the same).
   const plain = !!target && !images.of(target.id).length && (handoff?.fork?.id ?? handoff?.from) !== target.id && !pendingEnter[target.id];
   const rowAct = stopShows ? t('composer.steerNow') : t('composer.queue.send');
-  // Ticket 1056: Claude takes a send-now at its next step; other agents stop the turn first.
-  const rowTip = !stopShows ? t('composer.queue.sendTitle') : target?.kind === 'claude' ? t('composer.steerNowTitleClaude') : t('composer.steerNowTitle');
+  // Ticket 1056: Claude takes a send-now at its next step; ACP asks the agent to stop then sends; others stop the turn first.
+  const rowTip = !stopShows ? t('composer.queue.sendTitle') : target?.kind === 'claude' ? t('composer.steerNowTitleClaude') : target?.kind === 'acp' ? t('composer.steerNowTitleAcp') : t('composer.steerNowTitle');
   // Ticket 1056: a held row says why it waits: a question or permission, rows ahead of it in the core's queue, or the turn.
   // The queue's own order: send_log is sorted by time, and a user row goes ahead of older wake lines.
   const heldLog = ((target as (Session & { send_queue?: { id: string; status: string; settle?: string | null }[] }) | null)?.send_queue ?? []).filter((r) => r.status === 'queued');
   // Ticket 1121: rows the core will not paste again (dropped past its re-paste bound, or no clean box read).
   const stopped = (target as (Session & { stopped_sends?: string[] }) | null)?.stopped_sends ?? [];
+  const sendWaits = target?.send_waits ?? {};
+  const stoppingTurn = Object.values(sendWaits).some((w) => w === 'stopping' || w === 'stop_slow');
   const heldWhy = (id?: string) => {
     if (target && stuckAgent(target)) return t('chat.held.stuck'); // ticket 1191: held in the core, never pasted
+    const wait = id ? sendWaits[id] : undefined;
+    if (wait === 'stopping') return t('chat.held.stopping');
+    if (wait === 'stop_slow') return t('chat.held.stopSlow');
+    if (wait === 'switch') return t('chat.held.switch');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
     if (id && stopped.includes(id)) return t('chat.held.stopped');
@@ -398,7 +406,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
                 {r.sent && <span className="qn qsent" role="status">{t('composer.queue.sentWaiting')}</span>}
                 <button className="qa" type="button" disabled={off} aria-label={name(t('composer.queue.edit'))} onClick={(e) => editRow(r.id, e.currentTarget)}>{t('composer.queue.edit')}</button>
                 <button className="qa" type="button" disabled={off} aria-label={name(t('composer.queue.remove'))} onClick={() => takeRow(target.id, r.id)}>{t('composer.queue.remove')}</button>
-                <button className="qa" type="button" disabled={off || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
+                <button className="qa" type="button" disabled={off || (stopShows && stoppingTurn) || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
               </div>
             );
           })}

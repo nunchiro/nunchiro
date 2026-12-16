@@ -18,7 +18,7 @@ mod seat_env; // S-m1, ticket 1002
 mod start_worktree; // w35: a worktree start's base and branch
 pub(crate) use room::open_ask; // ticket 990 slice g: a task's open questions
 mod switch_hooks; // Q9 en-b-J7-2
-pub(crate) use switch_hooks::switch_model;
+pub(crate) use switch_hooks::{switch_model, switch_model_checked};
 pub(crate) mod skill;
 mod tokens; // ticket 573
 mod wake; // ticket 159
@@ -31,6 +31,7 @@ use std::{
 };
 // Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
 mod account_use;
+mod acp_steer;
 mod agent_calls;
 pub(crate) mod answer;
 mod close;
@@ -51,6 +52,7 @@ pub(crate) mod machine_links;
 mod machines;
 pub(crate) mod memory;
 pub(crate) mod model_mode;
+pub(crate) mod next_switch;
 mod observe;
 mod outbox;
 mod pages;
@@ -163,9 +165,7 @@ struct Entry {
     stale: Option<Stale>,
     observer: waiting::Observer,
     delivery: EntryDelivery,
-    // v1a-10: a Claude model switch in flight, advanced by `tick` from what the screen shows; the launch's
-    // extra args, which a Codex restart passes again. `None` when not known: a session restored from disk or
-    // started as a resume (the conversation's first launch args are gone).
+    // v1a-10: Claude switch in flight (`tick`); launch extra args (`None` on restored/resumed).
     switch: Option<Switch>,
     args: Option<Vec<String>>,
     read_only: bool, // ORCH-2 K3: preserved when `--env` or `resume` clears `args`

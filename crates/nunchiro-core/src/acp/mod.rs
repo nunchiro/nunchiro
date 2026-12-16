@@ -18,6 +18,9 @@ mod outside;
 pub mod probe;
 pub(crate) use outside::runs_of;
 use outside::{call_reads, terminal_reads};
+mod steer;
+pub(crate) use steer::StopPhase;
+mod switch;
 pub(crate) mod turn;
 
 use crate::{
@@ -574,6 +577,12 @@ pub(crate) struct Acp {
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
     /// a time, each once the agent has listed its options. A prompt waits for it (`ready`).
     want: Option<(Option<String>, Option<String>)>,
+    /// True when the active `want`/`setting` came from an owner `switch()` (vs a seat's start-time `want()`).
+    owner_switch: bool,
+    /// Last error from an owner `switch()` (or its 15 s timeout), read once by `next_switch::advance`.
+    switch_error: Option<String>,
+    /// Set once when an owner switch errors or times out so the registry bumps its snapshot revision.
+    switch_dirty: bool,
     /// The agent's session id once the handshake finished.
     session: Option<String>,
     /// By queue item id.
@@ -593,6 +602,9 @@ pub(crate) struct Acp {
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
     prompting: bool,
+    prompt_id: u64,
+    steer: Option<steer::Steer>,
+    steer_dirty: bool,
     /// When this registry first saw the agent exited.
     exited: Option<std::time::Instant>,
     /// The turn ended while a request of it was still open: done once the last one is answered.
@@ -689,6 +701,9 @@ impl Acp {
             spawned_with_skip,
             setting: None,
             want: None,
+            owner_switch: false,
+            switch_error: None,
+            switch_dirty: false,
             session: None,
             asks: BTreeMap::new(),
             home_lock: daily_sandbox.is_some() || crate::home_lock::in_home(home, root),
@@ -699,6 +714,9 @@ impl Acp {
             tool_kinds: BTreeMap::new(),
             chunk: None,
             prompting: false,
+            prompt_id: 0,
+            steer: None,
+            steer_dirty: false,
             exited: None,
             ended: false,
             spawned_args: args,
@@ -814,6 +832,7 @@ impl Acp {
         self.last_ceiling = (ceiling, allow_full);
         self.expire_startup_mode_timeout();
         self.expire_mode_timeout(Some(meta));
+        self.tick_steer_slow();
         let id = meta.id.clone();
         let runs = runs_of(meta);
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
@@ -874,9 +893,15 @@ impl Acp {
                     self.apply_want(meta);
                     self.apply_startup_mode_if_idle(meta, ceiling);
                 }
-                Event::TurnEnd(end) => {
+                Event::TurnEnd { prompt, end } => {
                     self.flush();
                     self.prompting = false;
+                    if self.prompt_id == prompt {
+                        self.prompt_id = 0;
+                    }
+                    if self.steer.as_ref().is_some_and(|s| s.prompt == prompt) {
+                        self.steer = None;
+                    }
                     let state = match &end {
                         Ok((reason, _)) if reason == "cancelled" => "interrupted",
                         Ok(_) => "completed",
@@ -930,32 +955,6 @@ impl Acp {
         let now = crate::queue::now_ms() as i64 / 1000;
         crate::usage::record_turn(&self.home, tm, &mut self.usage_tracker, usage, now);
     }
-    fn handle_config_set(
-        &mut self,
-        meta: &mut Session,
-        answer: Result<Value, String>,
-        ceiling: crate::api::PermissionChoice,
-        allow_full: bool,
-    ) {
-        let set = self.setting.take();
-        let effort = set.as_ref().is_some_and(|(effort, _, _)| *effort);
-        match answer {
-            Ok(config) if config.is_array() => self.config(meta, &config, ceiling, allow_full),
-            Ok(_) => match set {
-                Some((true, value, _)) => meta.effort = Some(value),
-                Some((false, value, _)) => meta.model = Some(value),
-                None => {}
-            },
-            Err(error) => {
-                let what = if effort { "Thinking level" } else { "Model" };
-                self.flush();
-                self.push(json!({"kind":"message","role":"assistant","notice":true,
-                    "text":format!("{what} change failed: {error}")}));
-            }
-        }
-        self.apply_want(meta);
-        self.apply_startup_mode_if_idle(meta, ceiling);
-    }
     #[allow(clippy::too_many_arguments)]
     fn handle_ask(
         &mut self,
@@ -967,6 +966,17 @@ impl Acp {
         params: Value,
         auto_allow: bool,
     ) {
+        // UX-MID-01 §4.3: a turn being stopped for a steer must get no new permission (before auto-allow, no card).
+        if self.steer.is_some() {
+            let ask = Ask {
+                rpc,
+                options: (method == "session/request_permission")
+                    .then(|| params["options"].as_array().cloned().unwrap_or_default()),
+                terminal: (method == "terminal/create").then_some(params),
+            };
+            let _ = self.refuse(&ask);
+            return;
+        }
         // An elicitation is answered like a permission (allow once or reject once), under the same rule
         // for session callers (`grants::check_answer`).
         let terminal = (method == "terminal/create").then(|| params.clone());
@@ -1187,101 +1197,6 @@ impl Acp {
         }
     }
 
-    /// The agent's option for the model (ticket 358) or the thinking level (ticket 994), when it listed `value` in it:
-    /// only a value the agent itself listed is ever sent back.
-    fn listed(&self, effort: bool, value: &str) -> Result<&ModelOption, String> {
-        let has = |o: &&ModelOption| o.models.iter().any(|m| m.value == value);
-        if effort {
-            // The refusal an ACP effort always got stays for what the agent did not list.
-            return self
-                .efforts
-                .as_ref()
-                .filter(has)
-                .ok_or_else(|| "an ACP agent's effort is set in the agent".to_string());
-        }
-        let option = self.models.as_ref().ok_or("this agent reports no models")?;
-        if !has(&option) {
-            return Err("this agent did not report that model".into());
-        }
-        Ok(option)
-    }
-    /// Ticket 358: asks the agent to run `model`, which must be one it reported; ticket 994: and at `effort`, which
-    /// must be a thinking level it listed. Refused before anything is sent; the session's model and effort change when
-    /// the agent answers.
-    pub fn switch(
-        &mut self,
-        meta: &Session,
-        model: Option<String>,
-        effort: Option<String>,
-    ) -> Result<(), String> {
-        self.expire_startup_mode_timeout();
-        self.expire_mode_timeout(Some(meta));
-        self.session.as_ref().ok_or("agent is starting")?;
-        if self.prompting
-            || !self.asks.is_empty()
-            || self.setting.is_some()
-            || self.want.is_some()
-            || self.modes.in_flight()
-        {
-            return Err("switch when the agent is idle".into());
-        }
-        for (effort, value) in [(false, &model), (true, &effort)] {
-            if let Some(value) = value {
-                self.listed(effort, value)?;
-            }
-        }
-        self.want(meta, model, effort);
-        Ok(())
-    }
-    /// Ticket 994: a seat's level slot, set once the agent has listed its options (`apply_want`): at its handshake, or
-    /// at once when the handshake already ended (a fast agent answers before the seat's start asks), so no prompt
-    /// waits on a want nothing would apply.
-    pub fn want(&mut self, meta: &Session, model: Option<String>, effort: Option<String>) {
-        self.want = (model.is_some() || effort.is_some()).then_some((model, effort));
-        self.apply_want(meta);
-    }
-    /// Sends the next part of `want`, the model first (an agent's thinking levels may follow its model), each after the
-    /// answer to the one before. A part the agent does not list, or cannot take now, is said in the chat and left as
-    /// the agent has it.
-    fn apply_want(&mut self, meta: &Session) {
-        if self.modes.in_flight() {
-            return;
-        }
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        while self.setting.is_none() {
-            let Some((model, effort)) = self.want.as_mut() else {
-                return;
-            };
-            let Some((effort, value)) = model
-                .take()
-                .map(|m| (false, m))
-                .or_else(|| effort.take().map(|e| (true, e)))
-            else {
-                self.want = None;
-                return;
-            };
-            let now = if effort { &meta.effort } else { &meta.model };
-            if now.as_deref() == Some(value.as_str()) {
-                continue;
-            }
-            let sent = self
-                .listed(effort, &value)
-                .map(|o| o.id.clone())
-                .and_then(|option| self.client.set_config_option(&session, &option, &value));
-            match sent {
-                Ok(()) => self.setting = Some((effort, value, std::time::Instant::now())),
-                Err(error) => {
-                    let what = if effort { "thinking level" } else { "model" };
-                    self.flush();
-                    self.push(json!({"kind":"message","role":"assistant","notice":true,
-                        "text":format!("The {what} {value} was not set ({error}); this agent runs on its own choice.")}));
-                }
-            }
-        }
-    }
-
     /// Sends the user's prompt as one turn.
     pub fn prompt(&mut self, meta: &Session, queue: &mut Queue, text: &str) -> Result<(), String> {
         self.expire_startup_mode_timeout();
@@ -1293,31 +1208,11 @@ impl Acp {
         self.flush();
         self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));
         self.push(json!({"kind":"message","role":"user","text":text}));
-        self.client.prompt(&session, text)?;
+        let prompt_id = self.client.prompt(&session, text)?;
+        self.prompt_id = prompt_id;
         self.prompting = true;
         self.ended = false;
         queue.acp_turn(&meta.id, true)
-    }
-
-    /// Cancels the turn: every open permission answers `cancelled` (an elicitation `cancel`), then `session/cancel`.
-    /// Requests the agent makes after this reach the queue like any other.
-    pub fn cancel(&mut self, queue: &mut Queue) -> Result<(), String> {
-        let session = self.session.clone().ok_or("agent is starting")?;
-        for (item, ask) in std::mem::take(&mut self.asks) {
-            // Removed durably before answering: a crash can lose an answer, never replay one.
-            queue.remove(&item)?;
-            self.refuse(&ask)?;
-        }
-        self.client.cancel(&session)
-    }
-    /// What an unanswerable, cancelled or denied request gets: `refusal`, or (ticket 1149) an error for a terminal.
-    fn refuse(&self, ask: &Ask) -> Result<(), String> {
-        match ask.terminal {
-            Some(_) => self.client.refuse(&ask.rpc, NOT_ALLOWED),
-            None => self
-                .client
-                .respond(&ask.rpc, refusal(ask.options.is_some())),
-        }
     }
 
     /// Answers the agent's request behind queue item `item`: allow once or reject once only, never an always.

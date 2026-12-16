@@ -570,6 +570,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             send_queue: vec![],
             model: None,
             effort: None,
+            pending_switch: None,
             start_commit: None,
             artifacts: None,     // v1b-07
             blocked: None,       // v1a-33

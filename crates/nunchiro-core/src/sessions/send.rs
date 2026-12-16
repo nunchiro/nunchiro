@@ -128,43 +128,7 @@ impl Sessions {
         submit: bool,
         status: &str,
     ) -> Result<crate::delivery::Send, String> {
-        self.touch_input(id); // ticket 992: a prompt or keys on their way into the box
-        let attention = self.queue.attention(id);
-        let send = crate::delivery::Send {
-            completion_seq: attention.completion_seq,
-            last_activity: attention.last_activity,
-            id: store::new_id()?,
-            sender: sender.into(),
-            at: queue::now_ms(),
-            content: content.clone(),
-            keys,
-            submit,
-            status: status.into(),
-            settle: None, // v1a-15
-            // Ticket 76: the flush reads this, not the lasting set (a peer may later forward under the same id).
-            remote: (sender != "user").then(|| self.grants.remote.contains(sender)),
-            replaced: crate::plugins::take_replaced(sender, id, &content),
-        };
-        // Ticket 1056: the user's words go ahead of every queued worker wake line, whatever its age.
-        let wake_rows = &self.wake_rows;
-        let ahead = (sender == "user")
-            .then(|| {
-                self.entries
-                    .get(id)?
-                    .meta
-                    .send_queue
-                    .iter()
-                    .position(|s| s.status == "queued" && wake_rows.contains(&s.id))
-            })
-            .flatten();
-        let queue = &mut self.entry(id)?.meta.send_queue;
-        let at = ahead.unwrap_or(queue.len());
-        queue.insert(at, send.clone());
-        if let Err(e) = self.save() {
-            self.entry(id)?.meta.send_queue.remove(at);
-            return Err(e);
-        }
-        Ok(send)
+        begin_send_at(self, sender, id, content, keys, submit, status, None)
     }
     pub(super) fn finish_send(&mut self, id: &str, send: &str, status: &str) -> Result<(), String> {
         mark_send(self, id, send, status)?;
@@ -378,7 +342,15 @@ impl Sessions {
                 ),
                 _ => (None, None),
             };
-            self.typed_changed(sender, id, &said, crate::room::By::Agent, row, changed);
+            typed_changed(
+                self,
+                sender,
+                id,
+                &said,
+                crate::room::By::Agent,
+                row,
+                changed,
+            );
         }
         Ok(reply)
     }
@@ -394,40 +366,7 @@ impl Sessions {
         by: crate::room::By,
         send: Option<String>,
     ) {
-        self.typed_changed(sender, id, text, by, send, None)
-    }
-    /// `typed` for a line a plugin's check changed: the room's copy names the plugin (`changed_by`).
-    fn typed_changed(
-        &mut self,
-        sender: &str,
-        id: &str,
-        text: &str,
-        by: crate::room::By,
-        send: Option<String>,
-        changed: Option<String>,
-    ) {
-        if sender == id || !self.entries.contains_key(sender) {
-            return;
-        }
-        let Some(room) = self
-            .room_project(id)
-            .filter(|r| self.room_project(sender).as_ref() == Some(r))
-        else {
-            return;
-        };
-        let line = String::from_utf8_lossy(&crate::logs::mask(text.trim().as_bytes())).into_owned();
-        let cut: String = line.chars().take(2000).collect();
-        let body = if cut.len() < line.len() {
-            cut + "…"
-        } else {
-            cut
-        };
-        if let Err(e) = crate::room::Log::open(&self.home, &room)
-            .changed_by(changed)
-            .typed(sender, id, body, by, send)
-        {
-            eprintln!("typed line not kept in the room: {e}");
-        }
+        typed_changed(self, sender, id, text, by, send, None)
     }
     /// A line the core itself types into an agent's input box: a worker's finish line, the room's notice. A Claude or
     /// Codex box takes no other session's line while it holds words or keys typed by hand (`delivery::EDITED`). Such a line is
@@ -472,12 +411,7 @@ impl Sessions {
             return Err("agent is not running".into());
         }
         crate::delivery::check_text(meta.kind, &text)?;
-        // Ticket 1002 lane 1 (Fable check M5d): agent-sent text never opens a locked seat's bash mode (`!`), a slash
-        // command, a memory line or a background run.
-        if sender != "user" && meta.home_lock && text.trim_start().starts_with(['!', '/', '#', '&'])
-        {
-            return Err("text for the chief of staff's seat may not start with ! / # or &".into());
-        }
+        check_home_lock_prefix(sender, meta.home_lock, &text)?;
         if keys.len() > 100 {
             return Err("too many keys".into());
         }
@@ -531,8 +465,7 @@ impl Sessions {
         let ready = interrupt
             || self.send_ready(&meta.id, &snapshot)?
                 && self.delivery_open(id, &snapshot)
-                && self.entry(&meta.id)?.switch.is_none() // v1a-10: no typing into the picker
-                && !held // CHAT-MODELIST r2: nor into a walk's passing modes
+                && (walking || !next_switch::input_held(self, &meta.id))
                 && !waiting
                 && !unread
                 && !behind
@@ -637,10 +570,12 @@ impl Sessions {
         if !self.entry(id)?.agent_live() {
             return Err("agent is not running".into());
         }
-        // A kind with no interrupt to press keeps the queue and says so: an ACP agent takes keys only to cancel, the
-        // delivery path refuses more than one prompt, and a shell has no turn to interrupt.
-        if self.entry(id)?.acp.is_some() || meta.kind == AgentKind::Shell {
+        // A shell has no turn to interrupt; an ACP agent queues the steer row and sends `session/cancel`.
+        if meta.kind == AgentKind::Shell {
             return Err(crate::delivery::NO_INTERRUPT.into());
+        }
+        if self.entry(id)?.acp.is_some() {
+            return acp_steer::acp_steer(self, sender, id, text);
         }
         crate::delivery::check_text(meta.kind, &text)?;
         self.current(id)?;
@@ -956,6 +891,53 @@ pub(super) fn key_bytes(key: &str) -> Result<Vec<u8>, String> {
     })
 }
 
+/// `typed` for a line a plugin's check changed: the room's copy names the plugin (`changed_by`).
+pub(super) fn typed_changed(
+    sessions: &mut Sessions,
+    sender: &str,
+    id: &str,
+    text: &str,
+    by: crate::room::By,
+    send: Option<String>,
+    changed: Option<String>,
+) {
+    if sender == id || !sessions.entries.contains_key(sender) {
+        return;
+    }
+    let Some(room) = sessions
+        .room_project(id)
+        .filter(|r| sessions.room_project(sender).as_ref() == Some(r))
+    else {
+        return;
+    };
+    let line = String::from_utf8_lossy(&crate::logs::mask(text.trim().as_bytes())).into_owned();
+    let cut: String = line.chars().take(2000).collect();
+    let body = if cut.len() < line.len() {
+        cut + "…"
+    } else {
+        cut
+    };
+    if let Err(e) = crate::room::Log::open(&sessions.home, &room)
+        .changed_by(changed)
+        .typed(sender, id, body, by, send)
+    {
+        eprintln!("typed line not kept in the room: {e}");
+    }
+}
+
+/// Ticket 1002 lane 1 (Fable check M5d): agent-sent text never opens a locked seat's bash mode (`!`), a slash
+/// command, a memory line or a background run. Shared by `send_inner` and `acp_steer`.
+pub(super) fn check_home_lock_prefix(
+    sender: &str,
+    home_lock: bool,
+    text: &str,
+) -> Result<(), String> {
+    if sender != "user" && home_lock && text.trim_start().starts_with(['!', '/', '#', '&']) {
+        return Err("text for the chief of staff's seat may not start with ! / # or &".into());
+    }
+    Ok(())
+}
+
 /// CHAT-PERMCHIP: Shift+Tab cycles Claude's permission mode (it can reach bypass), so only the user's own click
 /// presses it, and only into Claude; every other key keeps today's rule.
 pub(super) fn check_key(sender: &str, kind: AgentKind, key: &str) -> Result<(), String> {
@@ -1107,6 +1089,9 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
         crate::record::count(&sessions.home, false, false, true);
     }
     sessions.finish_send(id, send, "canceled")?;
+    if let Some(acp) = sessions.entries.get_mut(id).and_then(|e| e.acp.as_mut()) {
+        acp.steer_drop(send);
+    }
     Ok(Reply::Ack)
 }
 
@@ -1143,6 +1128,19 @@ fn composer_send_text(
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
+    // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying.
+    if next_switch::input_held(sessions, id) {
+        let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+        if !words.trim().is_empty() {
+            crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
+            sessions.begin_send("user", id, words, vec![], true, "queued")?;
+            if !plain.ends_with('\r') {
+                sessions.entry(id)?.delivery.held_enter = true;
+            }
+            return Ok(Some(Reply::Ack));
+        }
+    }
     // Gap rule: nothing is typed behind text in the agent's box, and a prompt with attached
     // messages is joined with them by the delivery walk.
     let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
@@ -1162,6 +1160,60 @@ fn composer_send_text(
     Ok(None)
 }
 
+const ACP_NO_TERMINAL: &str =
+    "an ACP agent has no terminal: send words, or use send-keys <id> esc to stop its turn";
+
+/// Non-composer `SendText` on an ACP session (§5.6): one `send-text` is one whole prompt,
+/// `\x1b` alone stops a running turn (`Ack` at rest), terminal reports are `Ack` no-ops,
+/// and blank/control text returns a clear error instead of `session is not running`.
+fn acp_send_text(sessions: &mut Sessions, id: &str, text: &str) -> Response {
+    let entry = sessions.entry(id)?;
+    if !entry.agent_live() || entry.acp.is_none() {
+        return Err("agent is not running".into());
+    }
+    if terminal_report(text) {
+        return Ok(Reply::Ack);
+    }
+    if text == "\x1b" {
+        let prompting = entry.acp.as_ref().is_some_and(crate::acp::Acp::prompting);
+        if !prompting {
+            return Ok(Reply::Ack);
+        }
+        return sessions.send("user", id, String::new(), vec!["esc".into()], false);
+    }
+    let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+    if words.trim().is_empty() || crate::delivery::check_text(AgentKind::Acp, &words).is_err() {
+        return Err(ACP_NO_TERMINAL.into());
+    }
+    let reply = sessions.send("user", id, words.clone(), vec![], true)?;
+    sessions.entry(id)?.delivery.held_enter = !plain.ends_with('\r');
+    sessions.told(id, &words);
+    Ok(reply)
+}
+
+/// Non-composer `SendKeys` on an ACP session (§5.6): `esc`/`ctrl+c` stops a running turn,
+/// `enter` alone right after `send-text` consumes `held_enter` (`Ack`), any other key errors clearly.
+fn acp_send_keys(sessions: &mut Sessions, id: &str, keys: &[String]) -> Response {
+    let entry = sessions.entry(id)?;
+    if !entry.agent_live() || entry.acp.is_none() {
+        return Err("agent is not running".into());
+    }
+    if interrupt_key(keys) {
+        let prompting = entry.acp.as_ref().is_some_and(crate::acp::Acp::prompting);
+        if !prompting {
+            return Ok(Reply::Ack);
+        }
+        return sessions.send("user", id, String::new(), keys.to_vec(), false);
+    }
+    if matches!(keys, [k] if k.eq_ignore_ascii_case("enter"))
+        && std::mem::take(&mut sessions.entry(id)?.delivery.held_enter)
+    {
+        return Ok(Reply::Ack);
+    }
+    Err(ACP_NO_TERMINAL.into())
+}
+
 /// Raw terminal / composer `SendText` handler extracted from `Sessions::handle`.
 pub(super) fn handle_send_text(
     sessions: &mut Sessions,
@@ -1170,8 +1222,19 @@ pub(super) fn handle_send_text(
     seen: Vec<String>,
     composer: bool,
 ) -> Response {
-    // Enter or a letter in an open model picker would save a default model.
-    if sessions.entry(&id)?.switch.is_some() && text != "\x1b" {
+    // Enter or a letter in an open model picker would save a default model; raw terminal input and
+    // blank composer text are refused while a switch is applying (non-empty composer text is held
+    // in `composer_send_text`).
+    let composer_words = composer
+        && !text
+            .replace("\x1b[200~", "")
+            .replace("\x1b[201~", "")
+            .trim()
+            .is_empty();
+    if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
+        && !composer_words
+        && text != "\x1b"
+    {
         return Err("model switch in progress".into());
     }
     // Nothing is typed while a mode walk passes through modes the owner did not pick.
@@ -1182,6 +1245,9 @@ pub(super) fn handle_send_text(
     sessions.lead_enter(&id, &text)?;
     if composer && let Some(reply) = composer_send_text(sessions, &id, &text, &seen)? {
         return Ok(reply);
+    }
+    if !composer && sessions.entry(&id)?.meta.kind == AgentKind::Acp {
+        return acp_send_text(sessions, &id, &text);
     }
     // Terminal reports (focus, mouse, device/mode answers) are not user input and must not mark
     // the input box as hand-edited (otherwise focus reports block automatic wake lines).
@@ -1315,11 +1381,20 @@ pub(super) fn handle_send_keys(
         return sessions.agent_keys("user", &id, keys, true);
     }
     let is_esc = matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("esc"));
-    if sessions.entry(&id)?.switch.is_some() && !is_esc {
+    let held_enter = (composer || sessions.entry(&id)?.meta.kind == AgentKind::Acp)
+        && matches!(keys.as_slice(), [k] if k.eq_ignore_ascii_case("enter"))
+        && sessions.entry(&id)?.delivery.held_enter;
+    if (sessions.entry(&id)?.switch.is_some() || next_switch::is_applying(sessions, &id))
+        && !is_esc
+        && !held_enter
+    {
         return Err("model switch in progress".into());
     }
     if sessions.walk_hold(&id) && !is_esc {
         return Err(MODE_BUSY.into());
+    }
+    if !composer && sessions.entry(&id)?.meta.kind == AgentKind::Acp {
+        return acp_send_keys(sessions, &id, &keys);
     }
     let mut data = Vec::new();
     for key in &keys {
@@ -1448,6 +1523,63 @@ pub(super) fn mark_send(
     }
     row.status = status.into();
     Ok(())
+}
+
+/// `begin_send` with an optional explicit queue index (used by `acp_steer` to order steer rows).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn begin_send_at(
+    sessions: &mut Sessions,
+    sender: &str,
+    id: &str,
+    content: String,
+    keys: Vec<String>,
+    submit: bool,
+    status: &str,
+    explicit_at: Option<usize>,
+) -> Result<crate::delivery::Send, String> {
+    sessions.touch_input(id); // ticket 992: a prompt or keys on their way into the box
+    let attention = sessions.queue.attention(id);
+    let send = crate::delivery::Send {
+        completion_seq: attention.completion_seq,
+        last_activity: attention.last_activity,
+        id: store::new_id()?,
+        sender: sender.into(),
+        at: queue::now_ms(),
+        content: content.clone(),
+        keys,
+        submit,
+        status: status.into(),
+        settle: None, // v1a-15
+        // Ticket 76: the flush reads this, not the lasting set (a peer may later forward under the same id).
+        remote: (sender != "user").then(|| sessions.grants.remote.contains(sender)),
+        replaced: crate::plugins::take_replaced(sender, id, &content),
+    };
+    let at = match explicit_at {
+        Some(pos) => pos.min(sessions.entry(id)?.meta.send_queue.len()),
+        None => {
+            // Ticket 1056: the user's words go ahead of every queued worker wake line, whatever its age.
+            let wake_rows = &sessions.wake_rows;
+            let ahead = (sender == "user")
+                .then(|| {
+                    sessions
+                        .entries
+                        .get(id)?
+                        .meta
+                        .send_queue
+                        .iter()
+                        .position(|s| s.status == "queued" && wake_rows.contains(&s.id))
+                })
+                .flatten();
+            ahead.unwrap_or_else(|| sessions.entries[id].meta.send_queue.len())
+        }
+    };
+    let queue = &mut sessions.entry(id)?.meta.send_queue;
+    queue.insert(at, send.clone());
+    if let Err(e) = sessions.save() {
+        sessions.entry(id)?.meta.send_queue.remove(at);
+        return Err(e);
+    }
+    Ok(send)
 }
 
 /// Cancels an ended session's queued sends in FIFO order through `retire_send`.

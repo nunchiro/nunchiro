@@ -575,8 +575,27 @@ fn picker_codex_refused_while_working_or_waiting() {
         payload: serde_json::json!({}),
     }))
     .unwrap();
-    let err = core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap_err();
-    assert!(err.contains("working"), "{err}");
+    // Part D: mid-turn pick queues a pending switch without restarting during the turn.
+    assert!(matches!(
+        core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap(),
+        Reply::Ack
+    ));
+    let during_work = core.session(&s.id).unwrap();
+    assert_eq!(during_work.pid, s.pid, "no restart while working");
+    assert_eq!(
+        during_work
+            .pending_switch
+            .as_ref()
+            .map(|p| p.state.as_str()),
+        Some("queued")
+    );
+    // Cancel pending switch by picking the running pair, then enter idle -> waiting decision.
+    assert!(matches!(
+        core.switch(&s.id, Some("gpt-6-luna"), Some("medium"))
+            .unwrap(),
+        Reply::Ack
+    ));
+    assert!(core.session(&s.id).unwrap().pending_switch.is_none());
     core.request(Request::Session(SessionReq::Hook {
         id: s.id.clone(),
         event: "Stop".into(),
@@ -589,10 +608,19 @@ fn picker_codex_refused_while_working_or_waiting() {
         payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"true"}}),
     }))
     .unwrap();
-    let err = core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap_err();
-    assert!(err.contains("waiting decision"), "{err}");
+    assert!(matches!(
+        core.switch(&s.id, Some("gpt-5.6-luna"), Some("high"))
+            .unwrap(),
+        Reply::Ack
+    ));
     let now = core.session(&s.id).unwrap();
-    assert_eq!(now.pid, s.pid, "no restart");
+    assert_eq!(now.pid, s.pid, "no restart while waiting decision");
+    assert_eq!(
+        now.pending_switch
+            .as_ref()
+            .and_then(|p| p.effort.as_deref()),
+        Some("high")
+    );
 }
 
 #[test]

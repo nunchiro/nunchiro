@@ -74,3 +74,12 @@ export function setDraft(id: string, text: string) {
   clearTimeout(timer);
   timer = setTimeout(flushDrafts, WAIT_MS);
 }
+
+/** Moves an unsent draft from a replaced session to its replacement; keeps any non-empty draft already on `newId`. */
+export function moveDraft(oldId: string, newId: string) {
+  if (oldId === newId) return;
+  const draft = getDraft(oldId);
+  if (!draft) return;
+  if (!getDraft(newId)) setDraft(newId, draft);
+  setDraft(oldId, '');
+}

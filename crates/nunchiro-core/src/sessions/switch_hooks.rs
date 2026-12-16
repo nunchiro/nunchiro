@@ -12,6 +12,14 @@ pub(super) type Key = (PathBuf, PathBuf, Option<PathBuf>, bool);
 /// command the restart will start (`restart_resumed`'s account, approved command and folder, read the same way). A no
 /// or no answer refuses the switch before the running agent is touched; `spawn` starts only the Codex that said yes.
 pub(crate) fn switch_model(registry: &std::sync::Mutex<Sessions>, request: Request) -> Response {
+    {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if let Some(reply) = super::next_switch::try_queue_or_cancel(&mut sessions, &request) {
+            return reply;
+        }
+    }
     switch_model_checked(registry, request, |_| Ok(()))
 }
 

@@ -51,6 +51,29 @@ fn off_lock_watches(sessions: &Arc<Mutex<Sessions>>) {
     crate::team::turnover::watch(sessions);
     // VC1: a new agent version's own delivery turn, on a thread of its own.
     crate::agent_canary::turn_watch(sessions);
+    // UX-MID-01: off-lock Codex restart for pending mid-turn model switches.
+    let due = sessions
+        .lock()
+        .map(|s| crate::sessions::next_switch::take_due_codex(&s))
+        .unwrap_or_default();
+    for job in due {
+        let reg = Arc::clone(sessions);
+        let _ = thread::Builder::new()
+            .name(format!("codex-switch-{}", job.nonce))
+            .spawn(move || {
+                let _guard = job.guard;
+                let reply = crate::sessions::switch_model_checked(&reg, job.request, |s| {
+                    crate::sessions::next_switch::check_codex_job(s, &job.id, job.nonce)
+                });
+                if let Err(err) = reply
+                    && let Ok(mut s) = reg.lock()
+                {
+                    crate::sessions::next_switch::finish_codex_job_err(
+                        &mut s, &job.id, job.nonce, err,
+                    );
+                }
+            });
+    }
 }
 fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     let sock = home.join("core.sock");

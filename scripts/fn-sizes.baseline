@@ -88,7 +88,6 @@
 108 crates/nunchiro-core/src/queue/screen.rs::screen
 108 crates/nunchiro-core/src/sessions/folders.rs::advance_grant
 108 crates/nunchiro-core/src/sessions/outbox.rs::expire_outbox
-107 crates/nunchiro-core/src/sessions/model_mode.rs::advance_switches
 105 crates/nunchiro-core/src/outbox.rs::check
 104 app/src-tauri/src/browser/mod.rs::selftest
 104 crates/nunchiro-core/src/approval/manifest.rs::parse

@@ -41,6 +41,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             send_queue: vec![],
             model: None,
             effort: None,
+            pending_switch: None,
             start_commit: None,
             artifacts: None,     // v1b-07
             blocked: None,       // v1a-33

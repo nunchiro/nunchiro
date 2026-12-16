@@ -1,0 +1,75 @@
+{
+  "bundle_id": "com.example.store",
+  "team_id": "TEAM123456",
+  "window_title": "Order Summary",
+  "pid": 4202,
+  "root": {
+    "id": "checkout-win",
+    "role": "AXWindow",
+    "title": "Order Summary",
+    "frame": [160, 120, 720, 560],
+    "children": [
+      {
+        "id": "summary-heading",
+        "role": "AXStaticText",
+        "title": "Order Total: $49.99",
+        "value": "Order Total: $49.99",
+        "frame": [192, 160, 320, 28]
+      },
+      {
+        "id": "shipping-note",
+        "role": "AXTextField",
+        "title": "Shipping Note",
+        "identifier": "shipping-note",
+        "value": "Standard Shipping",
+        "frame": [192, 204, 400, 28]
+      },
+      {
+        "id": "card-number",
+        "role": "AXTextField",
+        "title": "Card Number",
+        "identifier": "cc-number",
+        "value": "1234 5678 1234 5670",
+        "frame": [192, 248, 400, 28]
+      },
+      {
+        "id": "cvv-secure",
+        "role": "AXSecureTextField",
+        "title": "Security Code",
+        "identifier": "cvv-secure",
+        "value": "999",
+        "frame": [192, 292, 120, 28]
+      },
+      {
+        "id": "confirm-sheet",
+        "role": "AXSheet",
+        "title": "Confirm Payment",
+        "default_button_id": "pay-submit",
+        "frame": [240, 220, 560, 240],
+        "children": [
+          {
+            "id": "sheet-prompt",
+            "role": "AXStaticText",
+            "title": "Confirm purchase of $49.99?",
+            "value": "Confirm purchase of $49.99?",
+            "frame": [272, 256, 480, 24]
+          },
+          {
+            "id": "cancel-btn",
+            "role": "AXButton",
+            "title": "Cancel",
+            "identifier": "sheet-cancel",
+            "frame": [560, 404, 96, 32]
+          },
+          {
+            "id": "pay-submit",
+            "role": "AXButton",
+            "title": "Pay $49.99",
+            "identifier": "pay-submit",
+            "frame": [668, 404, 108, 32]
+          }
+        ]
+      }
+    ]
+  }
+}

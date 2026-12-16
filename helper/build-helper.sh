@@ -65,6 +65,9 @@ swiftc -O \
   "$root/helper/Sources/LiveStream.swift" \
   "$root/helper/Sources/WitnessCapture.swift" \
   "$root/helper/Sources/AXEngine.swift" \
+  "$root/helper/Sources/AXRead.swift" \
+  "$root/helper/Sources/AXFacts.swift" \
+  "$root/helper/Sources/AXAct.swift" \
   "$root/helper/Sources/CalendarBridge.swift" \
   "$root/helper/Sources/RemindersBridge.swift" \
   "$root/helper/Sources/NotesBridge.swift" \

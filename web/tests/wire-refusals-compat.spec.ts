@@ -429,7 +429,7 @@ test('unknown_decision_kind_unknown_owner_ask_and_unknown_owner_card_fail_closed
 
 test('rust_and_ts_refusal_code_lists_stay_in_exact_parity', () => {
   const refusalRs = fs.readFileSync(new URL('../../crates/nunchiro-wire/src/refusal.rs', import.meta.url), 'utf8');
-  const handsRs = fs.readFileSync(new URL('../../crates/nunchiro-wire/src/hands.rs', import.meta.url), 'utf8');
+  const handsRs = fs.readFileSync(new URL('../../crates/nunchiro-wire/src/hands/refusal.rs', import.meta.url), 'utf8');
 
   const extractQuoted = (block: string) => [...block.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
 

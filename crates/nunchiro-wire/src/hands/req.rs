@@ -1,0 +1,365 @@
+//! Hands domain request enum and co-located exhaustive default-deny `AccessRow` table (ADR 0002).
+use super::HandVerb;
+use nunchiro_vocab::{
+    AccessRow, AgentAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind, OwnerAccess,
+};
+use serde_json::Value;
+
+/// Exact list of valid `op` discriminator values for `HandsReq`.
+pub const HANDS_ALL_OPS: &[&str] = &[
+    "hands_ping",
+    "hands_status",
+    "hands_capabilities",
+    "hands_tcc_check",
+    "hands_next",
+    "hands_done",
+    "hands_calendar_list",
+    "hands_calendar_get",
+    "hands_reminders_list",
+    "hands_notes_search",
+    "hands_notes_read",
+    "hands_shortcut_list",
+    "hands_bridge_stage",
+    "hands_bridge_execute",
+    "hands_bridge_reconcile",
+    "hands_shortcut_allow",
+    "hands_shortcut_revoke",
+    "hands_shortcut_allowlist",
+    "hands_verb",
+    "hands_app_allow",
+    "hands_app_revoke",
+    "hands_app_allowlist",
+    "hands_lease_request",
+    "hands_lease_list",
+    "hands_lease_revoke",
+    "hands_pane_state",
+    "hands_kill_switch",
+    "hands_witness_shot",
+    "hands_witness_pick",
+    "hands_live_stream_start",
+    "hands_live_stream_stop",
+    "hands_live_frame",
+    "hands_live_frame_push",
+];
+
+/// Local-only request sub-enum for the hands helper and Layer 1 bridges.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HandsReq {
+    /// Lightweight liveness probe for the local hands helper.
+    Ping,
+    /// Query helper availability, version, and granted desktop apps.
+    Status,
+    /// Query supported operations, optionally scoped to one target app bundle id.
+    Capabilities { target: Option<String> },
+    /// Read-only check of whether the main app or core holds forbidden macOS TCC grants.
+    TccCheck,
+    /// Helper-only long-poll for the next queued bridge job (requires verified peer signature).
+    HelperNext {
+        helper_version: Option<String>,
+        granted_apps: Vec<String>,
+        protocol_version: Option<u32>,
+        kill_switch_ready: Option<bool>,
+        control_only: bool,
+    },
+    /// Helper-only completion report for one queued bridge job (requires verified peer signature).
+    HelperDone {
+        id: u64,
+        ok: bool,
+        result: Option<Value>,
+        error: Option<String>,
+    },
+    /// Free read (`private` Reach): list Calendar events in a date window.
+    CalendarList {
+        from: Option<String>,
+        to: Option<String>,
+        calendar: Option<String>,
+    },
+    /// Free read (`private` Reach): fetch one Calendar event by identifier.
+    CalendarGet {
+        event_id: String,
+        calendar: Option<String>,
+    },
+    /// Free read (`private` Reach): list Reminders items.
+    RemindersList {
+        list: Option<String>,
+        include_completed: bool,
+    },
+    /// Free read (`private` Reach): search Notes via in-process helper Apple Events.
+    NotesSearch { query: String, limit: Option<u32> },
+    /// Free read (`private` Reach): read one Note by identifier via in-process helper Apple Events.
+    NotesRead { note_id: String },
+    /// Free read (`private` Reach): list macOS Shortcuts and their content SHA-256 digests.
+    ShortcutList,
+    /// Stage one Exact-card Layer 1 bridge write in the Outbox and Effect State Machine.
+    BridgeStage {
+        op: String,
+        args: Value,
+        source: Option<String>,
+    },
+    /// Spend an approved Exact-card permit and dispatch the write through the Effect State Machine.
+    BridgeExecute {
+        effect_id: String,
+        op: String,
+        args: Value,
+    },
+    /// Owner-only reconciliation of an `Unknown` effect record.
+    BridgeReconcile { effect_id: String, applied: bool },
+    /// Owner-only: pin a Shortcut name to its SHA-256 content hash on the allowlist.
+    ShortcutAllow {
+        name: String,
+        content_sha256: String,
+    },
+    /// Owner-only: revoke a Shortcut from the allowlist.
+    ShortcutRevoke { name: String },
+    /// Owner-only: list allowlisted and revoked Shortcut pins.
+    ShortcutAllowlist,
+    /// Execute one closed Layer 2 `HandVerb` on an allowlisted Mac app via `Nunchiro Hands.app`.
+    Verb {
+        target: Option<String>,
+        snapshot_id: Option<String>,
+        verb: HandVerb,
+    },
+    /// Owner-only: allowlist a Mac app by verified code-sign `(bundle_id, team_id)` pair.
+    AppAllow {
+        bundle_id: String,
+        team_id: String,
+        electron: bool,
+        allow_browser: bool,
+    },
+    /// Owner-only: revoke a Mac app from the Hands allowlist.
+    AppRevoke { bundle_id: String },
+    /// Owner-only: list allowlisted and revoked Mac app entries.
+    AppAllowlist,
+    /// Request a time- and op-bounded per-app Hands lease (raises a Mac-only `OwnerAsk::Lease` card).
+    LeaseRequest {
+        bundle_id: String,
+        note: Option<String>,
+    },
+    /// List active non-expired Hands leases (owner sees all; agent session sees own leases only).
+    LeaseList,
+    /// Owner-only: immediately revoke one Hands lease by id, or all active leases when `None`.
+    LeaseRevoke { lease_id: Option<String> },
+    /// Owner-only: read Hands Control Pane state (leases, kill-switch readiness, AX outline, step log, witness ref).
+    PaneState,
+    /// Owner or verified helper: emergency stop ending all leases, purging approvals, aborting in-flight jobs, and exiting the helper.
+    KillSwitch { reason: Option<String> },
+    /// Owner-only: read one validated witness PNG by SHA-256 digest (`image/png` base64).
+    WitnessShot { sha: String },
+    /// Owner-window-only: trigger streamless `SCContentSharingPicker` for an active Hands lease
+    /// and capture a verified target window PNG witness.
+    WitnessPick {
+        bundle_id: String,
+        window_id: Option<u32>,
+    },
+    /// Owner-window-only: start a throttled single-window `SCStream` reusing an already-picked
+    /// verified `SCContentFilter` for an active Hands lease.
+    LiveStreamStart {
+        bundle_id: String,
+        window_id: Option<u32>,
+    },
+    /// Owner-window-only: stop an active single-window `SCStream` and clear in-memory live frames.
+    LiveStreamStop { bundle_id: Option<String> },
+    /// Owner-window-only: read the latest ephemeral in-memory live frame and synthetic bot cursor.
+    LiveFrame { bundle_id: Option<String> },
+    /// Helper-only: push one downscaled single-window live frame (requires verified peer signature).
+    LiveFramePush {
+        bundle_id: String,
+        window_title: String,
+        content_type: String,
+        frame_b64: String,
+        sha256: String,
+        width: u32,
+        height: u32,
+        seq: u64,
+        stopped: bool,
+    },
+}
+
+const OWNER_IDLE_READ: AccessRow = AccessRow {
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const OWNER_OFFLOCK_WRITE: AccessRow = AccessRow {
+    lock_kind: LockKind::OffLock,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const OWNER_WINDOW_OFFLOCK_WRITE: AccessRow = AccessRow {
+    owner: OwnerAccess::WindowOnly,
+    lock_kind: LockKind::OffLock,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const OWNER_WINDOW_IDLE_READ: AccessRow = AccessRow {
+    owner: OwnerAccess::WindowOnly,
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const HELPER_POLL: AccessRow = AccessRow {
+    owner: OwnerAccess::SocketOnly,
+    hands: HandsAccess::Allow,
+    lock_kind: LockKind::PreLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const HELPER_DONE: AccessRow = AccessRow {
+    owner: OwnerAccess::SocketOnly,
+    hands: HandsAccess::Allow,
+    lock_kind: LockKind::PreLock,
+    idle_read: false,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const PRIVATE_READ: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const BRIDGE_STAGE: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::Locked,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const BRIDGE_EXECUTE: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const HANDS_VERB: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const HANDS_LEASE_LIST: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const HANDS_KILL_SWITCH: AccessRow = AccessRow {
+    owner: OwnerAccess::Any,
+    hands: HandsAccess::Allow,
+    lock_kind: LockKind::PreLock,
+    idle_read: false,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+impl HandsReq {
+    /// Exhaustive flat-wire `op` tag for this request variant.
+    pub const fn op_name(&self) -> &'static str {
+        match self {
+            Self::Ping => "hands_ping",
+            Self::Status => "hands_status",
+            Self::Capabilities { .. } => "hands_capabilities",
+            Self::TccCheck => "hands_tcc_check",
+            Self::HelperNext { .. } => "hands_next",
+            Self::HelperDone { .. } => "hands_done",
+            Self::CalendarList { .. } => "hands_calendar_list",
+            Self::CalendarGet { .. } => "hands_calendar_get",
+            Self::RemindersList { .. } => "hands_reminders_list",
+            Self::NotesSearch { .. } => "hands_notes_search",
+            Self::NotesRead { .. } => "hands_notes_read",
+            Self::ShortcutList => "hands_shortcut_list",
+            Self::BridgeStage { .. } => "hands_bridge_stage",
+            Self::BridgeExecute { .. } => "hands_bridge_execute",
+            Self::BridgeReconcile { .. } => "hands_bridge_reconcile",
+            Self::ShortcutAllow { .. } => "hands_shortcut_allow",
+            Self::ShortcutRevoke { .. } => "hands_shortcut_revoke",
+            Self::ShortcutAllowlist => "hands_shortcut_allowlist",
+            Self::Verb { .. } => "hands_verb",
+            Self::AppAllow { .. } => "hands_app_allow",
+            Self::AppRevoke { .. } => "hands_app_revoke",
+            Self::AppAllowlist => "hands_app_allowlist",
+            Self::LeaseRequest { .. } => "hands_lease_request",
+            Self::LeaseList => "hands_lease_list",
+            Self::LeaseRevoke { .. } => "hands_lease_revoke",
+            Self::PaneState => "hands_pane_state",
+            Self::KillSwitch { .. } => "hands_kill_switch",
+            Self::WitnessShot { .. } => "hands_witness_shot",
+            Self::WitnessPick { .. } => "hands_witness_pick",
+            Self::LiveStreamStart { .. } => "hands_live_stream_start",
+            Self::LiveStreamStop { .. } => "hands_live_stream_stop",
+            Self::LiveFrame { .. } => "hands_live_frame",
+            Self::LiveFramePush { .. } => "hands_live_frame_push",
+        }
+    }
+
+    /// Co-located exhaustive static access policy (ADR 0002).
+    ///
+    /// No `_` wildcard arm: adding a new `HandsReq` variant forces an explicit classification at
+    /// compile time. Every operation is strictly `LocalOnly` with `TokenAccess::Never` and
+    /// `BrowserAccess::Deny`.
+    pub const fn access(&self) -> AccessRow {
+        match self {
+            Self::Ping
+            | Self::Status
+            | Self::Capabilities { .. }
+            | Self::TccCheck
+            | Self::PaneState
+            | Self::WitnessShot { .. } => OWNER_IDLE_READ,
+            Self::ShortcutAllowlist | Self::AppAllowlist => OWNER_IDLE_READ,
+            Self::HelperNext { .. } => HELPER_POLL,
+            Self::HelperDone { .. } | Self::LiveFramePush { .. } => HELPER_DONE,
+            Self::KillSwitch { .. } => HANDS_KILL_SWITCH,
+            Self::CalendarList { .. }
+            | Self::CalendarGet { .. }
+            | Self::RemindersList { .. }
+            | Self::NotesSearch { .. }
+            | Self::NotesRead { .. }
+            | Self::ShortcutList => PRIVATE_READ,
+            Self::BridgeStage { .. } => BRIDGE_STAGE,
+            Self::BridgeExecute { .. } => BRIDGE_EXECUTE,
+            Self::Verb { .. } | Self::LeaseRequest { .. } => HANDS_VERB,
+            Self::LeaseList => HANDS_LEASE_LIST,
+            Self::BridgeReconcile { .. }
+            | Self::ShortcutAllow { .. }
+            | Self::ShortcutRevoke { .. }
+            | Self::AppAllow { .. }
+            | Self::AppRevoke { .. }
+            | Self::LeaseRevoke { .. } => OWNER_OFFLOCK_WRITE,
+            Self::WitnessPick { .. }
+            | Self::LiveStreamStart { .. }
+            | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
+            Self::LiveFrame { .. } => OWNER_WINDOW_IDLE_READ,
+        }
+    }
+}
+
+impl nunchiro_vocab::ClassifiedRequest for HandsReq {
+    fn access(&self) -> AccessRow {
+        HandsReq::access(self)
+    }
+}

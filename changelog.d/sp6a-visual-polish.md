@@ -1,0 +1,3 @@
+- A long "Not switched" reason or a long queued model name beside the model picker now wraps onto more lines instead of being cut off.
+- In a narrow pane such as Side chat, the empty chat's headline now stays inside the pane, even with a long project name.
+- A long model name no longer runs out of a narrow message box; it ends with an ellipsis.

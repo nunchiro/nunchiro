@@ -308,20 +308,26 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  height: 28px;
+  min-height: 28px;
+  max-width: 100%;
   padding: 0 var(--sp-2);
   border-radius: var(--r-8);
   font-size: var(--fs-12);
   color: var(--muted);
-  white-space: nowrap;
-  max-width: 300px;
 }
 .pk-pend[data-pending-switch='failed'] {
   color: var(--error);
 }
 .pk-pend-t {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A failure reason or two long model names are longer than the row: the picker stops holding its one-line width, so
+   the pending text wraps instead of being cut. */
+.composer .pk:has(.pk-pend) {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .pk-x {
   display: inline-flex;

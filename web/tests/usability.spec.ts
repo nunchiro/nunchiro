@@ -195,7 +195,7 @@ test('board-header-state-agree: the board card and the session header show the s
   const header = app.locator('.shead');
   await expect(header).toContainText('same');
   const headerState = await header.locator('.st').getAttribute('data-s');
-  const word = (await header.locator('.dim').first().innerText()).split(' · ').pop();
+  const word = (await header.locator('.dim').first().innerText()).split(' · ')[0];
   const card = app.locator('.board .bcard').filter({ hasText: 'same' });
   await expect(card).toBeVisible();
   // Board draft B (needs 155): a session card says it is automatic and carries its state as a chip; the project is its lane.

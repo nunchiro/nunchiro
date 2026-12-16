@@ -761,7 +761,7 @@ button:disabled {
    give way (the chip keeps its faces and cuts its count). */
 .shead > b {
   flex: 0 0 auto;
-  max-width: 50%;
+  max-width: min(50%, 100% - 190px); /* the buttons after it need about 190px: a header under 400px overflowed */
 }
 /* Look v14 Home S3: shrinking by size cut the chip ("1 needs y") while the place text still had words to give. The details
    take only the room left (from 0, up to their own width), so the chip is cut only once they are gone. */

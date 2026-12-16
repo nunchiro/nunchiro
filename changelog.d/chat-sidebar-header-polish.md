@@ -1,0 +1,2 @@
+- Chat, sidebar and header polish: the header says the state first and names the agent, a PR question keeps its answers in view, and the line above the composer marks who needs you and shows that it opens. A held message shows its reason, its words and Cancel apart; a narrow Side chat or tray no longer cuts its hint, card name or button; a row's menu no longer covers its time.
+- Korean headlines in an empty chat break between words, and a long project name breaks after a hyphen or underscore first.

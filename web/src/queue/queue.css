@@ -19,7 +19,7 @@
 }
 .strip .qcards {
   order: -1;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 0 0 0 12px;
 }
@@ -40,6 +40,30 @@
 }
 .strip .sh {
   height: auto;
+  flex: none;
+}
+.strip .sh .kbd {
+  color: var(--text); /* --muted is 4.48:1 on the key's tint over the tray's wash */
+}
+/* What the key does gives way first, so a narrow tray keeps the card's name and button. Whole or gone, as the sidebar's
+   role tag: one line high, and words that do not fit beside the empty first item wrap below it, out of sight. */
+.strip .qto {
+  flex: 0 1000000 auto;
+  display: flex;
+  flex-wrap: wrap;
+  height: var(--sp-16);
+  line-height: var(--sp-16);
+  min-width: 0;
+  margin-left: calc(-1 * var(--sp-4));
+  padding-right: var(--sp-12);
+  overflow: hidden;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.strip .qto::before {
+  content: '';
+  height: 100%;
 }
 .strip .sh .sp {
   display: none;
@@ -120,7 +144,7 @@ button.qnew-btn:hover {
 .qcard .dim {
   font-size: var(--fs-10);
   color: var(--muted);
-  flex: 0 1 auto;
+  flex: 0 1000 auto; /* the project gives way before the name and the question */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

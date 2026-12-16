@@ -31,7 +31,7 @@ import { noCheckout, shownStatus, statusKey, type Session } from '../types';
 import { NotifyLevel, useNotifications } from '../queue/notify';
 import { Landing } from '../firstrun/Landing';
 import { useInterviewSeen } from '../firstrun/interview';
-import { chain, tabStatus } from '../chat/conversation';
+import { agentName, chain, tabStatus } from '../chat/conversation';
 import { askNew } from '../NewSession';
 import { openDiff } from '../diff/Diff';
 import { FileView } from '../files/FileView';
@@ -187,6 +187,14 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
 const openerHolds = (el: Element | null) =>
   !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, .tabs[role="tablist"], .chat, .cbox') && !el.closest('.peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
 
+/** The header's words after the name: the state first, as a narrow header cuts the end; then the place and the agent.
+ *  claude and codex are program names; shell is a word, so it takes the catalogue's; an ACP agent reads as its own name. */
+const headDetails = (t: T, s: Session, place: string, lead: boolean, firstChat: boolean) => {
+  const state = shownStatus(s) === 'ready' ? readyLine(t, s, lead) : t(statusKey(s));
+  const agent = s.kind === 'shell' ? t('firstrun.shell') : s.kind === 'acp' ? agentName('acp', s.acp_agent) : s.kind;
+  return [state, place, agent, ...(firstChat ? [t('bots.first.tag')] : [])].join(' · ');
+};
+
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
 export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, chatComposer, chatStrip, composer, pinned }: Props) {
@@ -249,6 +257,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const leadBot = leadMate ? team.bots?.find((b) => b.id === leadMate.id) : undefined; // ticket 1168
   const seatBot = current?.teammate ? team.bots?.find((b) => b.id === current.teammate) : undefined;
   const firstChat = useFirstChat(current?.teammate); // a new bot's first chat (bots/FirstChat.tsx)
+  const details = current ? headDetails(t, current, placeText(current), !!leadMate || coordinates(team, sessions, current), !!firstChat) : '';
   const needsYou = teamWaiting(deciding, owner, leadFolder, !(leadMate ?? tabLead)?.project); // q67 look (new 2): the tab's badge and the chip say the Team view's number
   // An ask to show the Team tab ("Open as a tab", the chip, the icon) waits until the tab is drawn: the move is a settings write.
   const [wantTab, setWantTab] = useState<string | null>(null);
@@ -725,10 +734,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {leadMate && <span className="lead-tag">{t('lead.tag')}</span>}
           {/* Ticket 992: a seat's level, and the menu for the bot's next task. */}
           {current.teammate && current.level && <LevelChip t={t} core={core} session={current} />}
-          <span className="dim">
-            {/* Ticket 790: claude and codex are program names; shell is a word, so it takes the catalogue's. */}
-            {placeText(current)} · {current.kind === 'shell' ? t('firstrun.shell') : current.kind} · {shownStatus(current) === 'ready' ? readyLine(t, current, !!leadMate || coordinates(team, sessions, current)) : t(statusKey(current))}
-            {firstChat && ` · ${t('bots.first.tag')}`}
+          <span className="dim" data-tip={details} data-tip-clip>
+            {details}
           </span>
           {/* Lead structure F1: the coordinator's badge; the session's own name stays as the user named it. A lead bot's
               seat already says Lead beside its name. */}

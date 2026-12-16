@@ -4,7 +4,7 @@ import { Icon } from '../icons/Icon';
 import { claimReturn, seenCursor, STOP_RETURN_EVENT, stoppedAt } from './stopped';
 import { claimControls } from './commandRecord';
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { parseRefusalCode, type Boot } from '../api';
 import { Tr, type T } from '../i18n';
 import { ErrorDetails, plainError, rawError } from '../errors';
@@ -30,7 +30,7 @@ import { doneJump, useJump } from '../search/jump'; // v2-7
 import { agentName, chain, handOff, type Member } from './conversation'; // v2-3b
 import { RowIcon, StatusMark } from '../tree/RowIcon'; // v25-design-chat: the tree's working arc
 import { openInspector } from '../inspector/open';
-import { readyLine } from './readyLine';
+import { readyParts, type ReadyPart } from './readyLine';
 import './chat.css';
 import './handoff.css'; // v2-3b
 import { keyText } from '../keys';
@@ -154,12 +154,37 @@ function Compacting({ t }: { t: T }) {
 }
 
 /** Static ready-to-chat strip above the composer while active descendants work or wait on a person; no timer. */
-function ReadyStrip({ text, onOpen }: { text: string; onOpen: () => void }) {
+function ReadyStrip({ parts, onOpen }: { parts: ReadyPart[]; onOpen: () => void }) {
   return (
     <button type="button" className="wline ready" onClick={onOpen}>
       <StatusMark state="idle" />
-      <span>{text}</span>
+      <span>
+        {parts.map((p, i) => (
+          <Fragment key={i}>
+            {i > 0 && ' · '}
+            {p.need ? <span className="ready-need">{p.text}</span> : p.text}
+          </Fragment>
+        ))}
+      </span>
+      <span className="ready-go">
+        <Icon name="chevron-right" size={12} />
+      </span>
     </button>
+  );
+}
+
+/** A headline holding a project's name: a name longer than the line breaks after its own "-" or "_" before it breaks
+ *  inside a word. */
+function Headline({ text }: { text: string }) {
+  return (
+    <h3>
+      {text.split(/([-_]+)/).map((part, i) => (
+        <Fragment key={i}>
+          {part}
+          {i % 2 === 1 && <wbr />}
+        </Fragment>
+      ))}
+    </h3>
   );
 }
 
@@ -232,7 +257,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   // Look 1117 v13 B N13-S3-1: a turn blocked in `agent ask --wait` waits for an answer, as the tab and header say: no timer either.
   const working = main && !readOnly && session.attention.working && !session.attention.asking && session.state === 'running' && !asks;
   const compacting = main && !readOnly && !!session.attention.compacting && session.state === 'running';
-  const ready = main && !readOnly && shownStatus(session) === 'ready' ? readyLine(t, session, !!isLead?.(session)) : null;
+  const ready = main && !readOnly && shownStatus(session) === 'ready' ? readyParts(t, session, !!isLead?.(session)) : null;
   const pending = useMemo(() => ({ session, boot, matched: matches(built, session.pending) }), [session, boot, built]);
   const was = kept.get(session.id);
   const follow = useRef(was?.follow ?? true);
@@ -388,11 +413,23 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
     };
   }, [session.id]);
 
-  // The box changes height (the answer strip appears or goes, V1A-60b): a chat that follows stays at the bottom.
+  // The box changes height (the answer strip appears or goes, V1A-60b) or width (the lines under the rows wrap taller, and
+  // the rows' total does not say so): a chat that follows stays at the bottom.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
+    // Reading scrollHeight here lays the page out again. While a lazy stylesheet loads, WebKit holds style changes back from
+    // its own frames, so that layout applies the waiting ones and resizes other observed boxes in the same pass: WebKit then
+    // reports a ResizeObserver loop. The first report carries no change (the chat is already placed), so it reads nothing.
+    let height = el.offsetHeight;
+    let width = el.offsetWidth;
+    const ro = new ResizeObserver(([entry]) => {
+      const box = entry.borderBoxSize[0];
+      const nextHeight = box?.blockSize ?? el.offsetHeight;
+      const nextWidth = box?.inlineSize ?? el.offsetWidth;
+      if (Math.abs(nextHeight - height) < 1 && Math.abs(nextWidth - width) < 1) return;
+      height = nextHeight;
+      width = nextWidth;
       if (!follow.current) return;
       el.scrollTop = el.scrollHeight;
       lastTop.current = el.scrollTop;
@@ -473,7 +510,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
               {/* Verify look 11-16 (A9, C7): an agent that asks before anything else (Claude's folder-trust question)
                   left "What should we build?" over a composer that could not send; a teammate's seat is asked what
                   it should do, not what to build in its folder. */}
-              <h3>{stateOf(session) === 'waiting' ? t('chat.empty.waitTitle', { name: session.label || t('chat.theAgent') }) : session.teammate ? t('chat.empty.seatTitle', { name: session.label || t('chat.theAgent') }) : t('chat.empty.title', { project: baseName(session.project) })}</h3>
+              <Headline text={stateOf(session) === 'waiting' ? t('chat.empty.waitTitle', { name: session.label || t('chat.theAgent') }) : session.teammate ? t('chat.empty.seatTitle', { name: session.label || t('chat.theAgent') }) : t('chat.empty.title', { project: baseName(session.project) })} />
               {/* Ticket 1097: the terminal at the side opens only for what the card above the composer cannot answer (pane/store.ts blocked). */}
               {/* Ticket 1130 B-L3: a conversation "New conversation" just opened says what it keeps (the mockup's quiet line). */}
               <p>{stateOf(session) !== 'waiting' && freshSeats.has(session.id) ? t('lead.newConvSame', { name: session.label || t('chat.theAgent') }) : t(stateOf(session) !== 'waiting' ? 'chat.empty.hint' : session.pending.some((d) => d.kind === 'question' || d.kind === 'permission') && !blocked(session) ? 'chat.empty.waitCard' : session.pending.some((d) => trustYes(d) >= 0) && !blocked(session) ? 'chat.empty.waitAnswer' : 'chat.empty.waitHint')}</p>
@@ -514,7 +551,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
       </div>
       {!compacting && !(working && !emptyChat) && ready && (
         <ReadyStrip
-          text={ready}
+          parts={ready}
           onOpen={() => {
             onSelect?.(session.id);
             openInspector('lineage');

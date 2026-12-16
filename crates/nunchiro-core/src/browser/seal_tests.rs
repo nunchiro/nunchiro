@@ -219,6 +219,51 @@ fn session_cannot_write_agent_default() {
 }
 
 #[test]
+fn existing_install_list_omits_seal_agent_browser_for_v010_compat() {
+    let home = temp_home("existing-v010-compat");
+    std::fs::write(home.join("core.token"), "existing-v010-token").unwrap();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    assert!(read_features(&mut core)["browser.agent_default"].is_null());
+    // Startup queues SealAgentBrowser immediately so the window WS snapshot always sees it.
+    assert!(
+        core.queue
+            .owner_items()
+            .iter()
+            .any(|d| matches!(d.owner, Some(crate::queue::OwnerAsk::SealAgentBrowser)))
+    );
+    match core.snapshot(&crate::queue::view::Device::MAC).unwrap() {
+        Reply::Snapshot {
+            owner_decisions, ..
+        } => assert!(
+            owner_decisions
+                .iter()
+                .any(|d| matches!(d.owner, Some(crate::queue::OwnerAsk::SealAgentBrowser))),
+            "WS snapshot path must include seal_agent_browser: {owner_decisions:?}"
+        ),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+    // v0.1.0 CLI List / AgentList replies omit SealAgentBrowser so typed decoding never fails.
+    for req in [
+        Request::Session(crate::api::SessionReq::List),
+        Request::Session(crate::api::SessionReq::AgentList { mine: false }),
+    ] {
+        match core.handle(req).unwrap() {
+            Reply::Snapshot {
+                owner_decisions, ..
+            } => assert!(
+                owner_decisions
+                    .iter()
+                    .all(|d| !matches!(d.owner, Some(crate::queue::OwnerAsk::SealAgentBrowser))),
+                "List/AgentList reply must omit seal_agent_browser for v0.1.0 compat: {owner_decisions:?}"
+            ),
+            other => panic!("unexpected reply: {other:?}"),
+        }
+    }
+    drop(core);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn you_space_still_refuses_verbs() {
     let home = temp_home("you-refuses-verbs");
     for space in [YOU, "you:a1", "you:tab99", ""] {

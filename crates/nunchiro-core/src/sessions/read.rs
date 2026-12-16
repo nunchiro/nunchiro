@@ -487,6 +487,30 @@ impl Sessions {
                 .or_else(|| crate::agent_canary::problem(&self.home)),
         })
     }
+}
+
+/// Builds a `Reply::Snapshot` for local owner `List` and `AgentList` requests, omitting
+/// post-`v0.1.0` `OwnerAsk` variants from `owner_decisions` so an older `v0.1.0` CLI
+/// (`update install`, `session list`, `agent list`) can decode the typed reply during an in-app
+/// upgrade even when an open window or prior rollback already persisted newer owner cards.
+/// `Request::Session(SessionReq::Snapshot)` (`nunchiro snapshot --json`) and `Sessions::snapshot` (the web UI WebSocket)
+/// remain unfiltered.
+pub(super) fn v010_list_snapshot(sessions: &mut Sessions) -> Response {
+    let mut reply = sessions.snapshot(&queue::view::Device::MAC)?;
+    if let Reply::Snapshot {
+        owner_decisions, ..
+    } = &mut reply
+    {
+        owner_decisions.retain(|d| {
+            d.owner
+                .as_ref()
+                .is_none_or(crate::queue::OwnerAsk::known_in_v010)
+        });
+    }
+    Ok(reply)
+}
+
+impl Sessions {
     /// The coordinator's part of a snapshot row: its turnover (team/turnover.rs), design first's line on the place's
     /// current coordinator, and the start line's Undo only until the next write to the project notes.
     fn turnover_shown(&self, meta: &mut Session, live: bool) {

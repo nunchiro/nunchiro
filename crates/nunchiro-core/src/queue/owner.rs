@@ -347,6 +347,43 @@ impl OwnerAsk {
                 | OwnerAsk::NightTidy { .. }
         )
     }
+    /// Whether `v0.1.0` (`b2cccee3b`) defines this `OwnerAsk` variant and can deserialize it in a
+    /// typed `Reply::Snapshot` (`v0.1.0` had no `#[serde(other)] Unknown`). Exhaustive so every
+    /// newly added variant must be classified explicitly as `false`.
+    pub(crate) fn known_in_v010(&self) -> bool {
+        match self {
+            OwnerAsk::Approval { .. }
+            | OwnerAsk::PermissionAnswers { .. }
+            | OwnerAsk::LeadAccounts
+            | OwnerAsk::Setup { .. }
+            | OwnerAsk::CodexReset { .. }
+            | OwnerAsk::Merge { .. }
+            | OwnerAsk::Goal { .. }
+            | OwnerAsk::Stall { .. }
+            | OwnerAsk::Schedule { .. }
+            | OwnerAsk::Outward { .. }
+            | OwnerAsk::Loop { .. }
+            | OwnerAsk::Tidy { .. }
+            | OwnerAsk::NightTidy { .. }
+            | OwnerAsk::SessionClose { .. }
+            | OwnerAsk::Trigger { .. }
+            | OwnerAsk::Playbook { .. }
+            | OwnerAsk::Roadmap { .. }
+            | OwnerAsk::Design { .. }
+            | OwnerAsk::GoalEnd { .. }
+            | OwnerAsk::Bot { .. } => true,
+            OwnerAsk::ItemAsk { .. }
+            | OwnerAsk::SealAgentBrowser
+            | OwnerAsk::FaceOffer { .. }
+            | OwnerAsk::SkillDiff { .. }
+            | OwnerAsk::Install { .. }
+            | OwnerAsk::Step { .. }
+            | OwnerAsk::Lease { .. }
+            | OwnerAsk::Handoff { .. }
+            | OwnerAsk::MachinePolicy { .. }
+            | OwnerAsk::Unknown => false,
+        }
+    }
 }
 /// The sentence an owner item says, from what it asks.
 fn owner_text(ask: &OwnerAsk) -> String {

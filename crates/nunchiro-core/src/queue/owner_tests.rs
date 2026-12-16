@@ -578,3 +578,106 @@ fn a_stored_role_ask_still_loads() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
+    let p = PathBuf::from("/tmp/p");
+    // v0.1.0-known variants
+    assert!(widget("a").known_in_v010());
+    assert!(outward("x").known_in_v010());
+    assert!(OwnerAsk::LeadAccounts.known_in_v010());
+    assert!(OwnerAsk::PermissionAnswers { project: p.clone() }.known_in_v010());
+    assert!(
+        OwnerAsk::Setup {
+            path: p.clone(),
+            hash: "h".into()
+        }
+        .known_in_v010()
+    );
+    // All post-v0.1.0 variants + Unknown must return false so v0.1.0 Request::List never fails.
+    let post_v010 = [
+        OwnerAsk::SealAgentBrowser,
+        OwnerAsk::ItemAsk {
+            task: "t".into(),
+            title: "T".into(),
+            place: p.clone(),
+            ask_id: "a".into(),
+            text: "q".into(),
+            options: vec![],
+            by: "w".into(),
+        },
+        OwnerAsk::FaceOffer {
+            bot: "b".into(),
+            bot_name: "B".into(),
+            from: "f".into(),
+            place: p.clone(),
+            stage: None,
+            sha256: None,
+            accent: None,
+            extra: None,
+        },
+        OwnerAsk::SkillDiff {
+            name: "s".into(),
+            base: None,
+            next: String::new(),
+            hunks: vec![],
+            item: None,
+            outside: false,
+            revert: false,
+            staged: String::new(),
+        },
+        OwnerAsk::Install {
+            key: "k".into(),
+            name: "N".into(),
+            job: "J".into(),
+            group: crate::templates::TemplateGroup::Daily,
+            place: p.clone(),
+            hash: "h".into(),
+            source_dir: None,
+            parts: vec![],
+            reach: crate::caps::Reach::default(),
+            staged_by_owner: false,
+            staged_by_label: None,
+            details: crate::templates::InstallDetails::default(),
+            imported: false,
+            dropped: vec![],
+        },
+        OwnerAsk::Step {
+            space: "sp".into(),
+            verb: crate::browser::Verb::Tabs {},
+            label: "L".into(),
+            fields: vec![],
+            url: "https://example.com".into(),
+            shot: "s".into(),
+            state: "st".into(),
+            note: None,
+            hands: None,
+        },
+        OwnerAsk::Lease {
+            space: "sp".into(),
+            host: "example.com".into(),
+            note: None,
+            hands: None,
+        },
+        OwnerAsk::Handoff {
+            space: "sp".into(),
+            reason: crate::browser::step::HandoffReason::Pay,
+            label: "Pay".into(),
+            host: "example.com".into(),
+            link: None,
+            hands: None,
+        },
+        OwnerAsk::MachinePolicy {
+            target: crate::machines::meta::MetaTarget::ThisMac,
+            patch: crate::machines::policy::PolicyPatch::default(),
+            reason: "r".into(),
+            summary: "s".into(),
+            from: "f".into(),
+            place: p,
+        },
+        OwnerAsk::Unknown,
+    ];
+    for ask in &post_v010 {
+        assert!(!ask.known_in_v010(), "must be filtered for v0.1.0: {ask:?}");
+    }
+}

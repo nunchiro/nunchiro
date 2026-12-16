@@ -668,10 +668,10 @@ impl Sessions {
                 Err("the starts waiting for memory are the owner's".into())
             }
             // The owner socket is the owner's Mac (the local CLI); a window connection reads its own (`http::answer`).
-            Request::Session(SessionReq::List | SessionReq::Snapshot) => self.snapshot(&queue::view::Device::MAC),
+            Request::Session(SessionReq::Snapshot) => self.snapshot(&queue::view::Device::MAC),
             // V2.5-30: the owner outside every session has no children of its own.
             Request::Session(SessionReq::AgentList { mine: true }) => Err("agent list --mine runs inside a session".into()),
-            Request::Session(SessionReq::AgentList { mine: false }) => self.snapshot(&queue::view::Device::MAC),
+            Request::Session(SessionReq::List | SessionReq::AgentList { mine: false }) => read::v010_list_snapshot(self),
             // Ticket 571: outside every session the sender is the person.
             request @ (Request::RoomSend { .. }
             | Request::RoomReply { .. }

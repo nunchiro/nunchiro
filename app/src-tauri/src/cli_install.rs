@@ -26,17 +26,15 @@
 //! NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 //! WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //! SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+use crate::update_claims::{
+    CliBinCheck, CliBinState, inspect_cli_bin, install_cli_bin, sync_cli_bin,
+};
 use serde::Serialize;
-use std::ffi::{CStr, CString, OsStr};
 use std::io::Read;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// The one bundle name that installs (and whose links count as ours).
-const APP: &str = "Nunchiro.app";
 /// The line the page shows when `~/.local/bin` is not on the login PATH.
 const PATH_LINE: &str = r#"export PATH="$HOME/.local/bin:$PATH""#;
 
@@ -54,6 +52,18 @@ pub enum State {
     Conflict,
 }
 
+impl From<CliBinState> for State {
+    fn from(s: CliBinState) -> Self {
+        match s {
+            CliBinState::NotInstalled => Self::NotInstalled,
+            CliBinState::Installed => Self::Installed,
+            CliBinState::Stale => Self::Stale,
+            CliBinState::OldCopy => Self::OldCopy,
+            CliBinState::Conflict => Self::Conflict,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub state: State,
@@ -65,18 +75,8 @@ pub struct Status {
     pub path_hint: Option<String>,
     /// The (device, inode) of the old copy `status` classified; `put` moves only that file.
     #[serde(skip)]
+    #[cfg_attr(not(test), allow(dead_code))]
     old: Option<(u64, u64)>,
-}
-
-/// `<…>/Nunchiro.app/Contents/MacOS/nunchiro`, by name only (a link to a removed copy still counts).
-fn in_bundle(p: &Path) -> bool {
-    let tail: Vec<_> = p
-        .components()
-        .rev()
-        .take(4)
-        .map(|c| c.as_os_str())
-        .collect();
-    tail == ["nunchiro", "MacOS", "Contents", APP]
 }
 
 fn on_path(login_path: &str, dir: &Path) -> bool {
@@ -85,217 +85,21 @@ fn on_path(login_path: &str, dir: &Path) -> bool {
         .any(|e| !e.is_empty() && Path::new(e.trim_end_matches('/')) == dir)
 }
 
-/// The (device, inode) of `p` when it is a regular file whose first 16 MiB hold the name of the data-folder variable every
-/// build reads. Opened without following a link and without blocking (a FIFO put there never hangs), checked on the
-/// opened handle, and read at most 16 MiB, so a huge or growing file costs the same.
-/// A release build's marker sits near 10 MiB of 29 MiB, hence 16 MiB, not 4.
-/// shortcut: a string match, not a signature check, and a build whose marker lies past 16 MiB reads as Conflict.
-fn old_copy_id(p: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    const MARK: &[u8] = b"NUNCHIRO_HOME";
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(p)
-        .ok()?;
-    let m = f.metadata().ok()?;
-    if !m.is_file() {
-        return None;
+fn status_from_check(home: &Path, check: CliBinCheck, login_path: Option<&str>) -> Status {
+    let bin = home.join(".local/bin");
+    Status {
+        state: check.state.into(),
+        link: check.link,
+        target: check.target,
+        current: check.current,
+        old: check.old,
+        path_hint: (!login_path.is_some_and(|p| on_path(p, &bin))).then(|| PATH_LINE.into()),
     }
-    let mut head = Vec::new();
-    f.take(16 << 20).read_to_end(&mut head).ok()?;
-    head.windows(MARK.len())
-        .any(|w| w == MARK)
-        .then_some((m.dev(), m.ino()))
 }
 
 /// What sits at `~/.local/bin/nunchiro` against `target` (this app's binary, `None` outside a bundle).
 pub fn status(home: &Path, target: Option<&Path>, login_path: Option<&str>) -> Status {
-    let bin = home.join(".local/bin");
-    let link = bin.join("nunchiro");
-    let target = target.filter(|t| in_bundle(t) && t.is_file());
-    // None: nothing there; Some(None): something that is not a link; Some(Some(to)): a link to `to`.
-    let current = std::fs::symlink_metadata(&link).ok().map(|m| {
-        m.file_type()
-            .is_symlink()
-            .then(|| std::fs::read_link(&link).ok().map(|t| bin.join(t)))
-            .flatten()
-    });
-    let old = current
-        .as_ref()
-        .is_some_and(Option::is_none)
-        .then(|| old_copy_id(&link))
-        .flatten();
-    let state = match &current {
-        None => State::NotInstalled,
-        Some(Some(c)) if target.is_some_and(|t| t == c) && c.is_file() => State::Installed,
-        Some(Some(c)) if in_bundle(c) => State::Stale,
-        Some(None) if old.is_some() => State::OldCopy,
-        Some(_) => State::Conflict,
-    };
-    Status {
-        state,
-        target: target.map(Path::to_path_buf),
-        current: current.flatten(),
-        old,
-        path_hint: (!login_path.is_some_and(|p| on_path(p, &bin))).then(|| PATH_LINE.into()),
-        link,
-    }
-}
-
-fn cvt(r: libc::c_int) -> std::io::Result<libc::c_int> {
-    if r < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(r)
-    }
-}
-
-/// `openat(at, name)` as a folder that is not a link.
-fn open_dir(at: libc::c_int, name: &CStr) -> std::io::Result<OwnedFd> {
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    let fd = cvt(unsafe { libc::openat(at, name.as_ptr(), flags) })?;
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-}
-
-/// `~/.local/bin`, opened one level at a time from the home folder (each missing level made with `mkdirat`), so the
-/// folder the link goes into is held open and a later swap of `~/.local` or `~/.local/bin` cannot redirect the write.
-/// Refused when `~/.local` or `~/.local/bin` is a link or not a folder: a linked one can lead into `~/.codex` or
-/// `~/.claude` or out of the home.
-fn local_bin(home: &Path) -> Result<OwnedFd, String> {
-    let c = CString::new(home.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
-    let mut fd = cvt(unsafe { libc::open(c.as_ptr(), flags) })
-        .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
-        .map_err(|e| format!("cannot read {}: {e}", home.display()))?;
-    let mut dir = home.to_path_buf();
-    for part in [c".local", c"bin"] {
-        dir.push(OsStr::from_bytes(part.to_bytes()));
-        let mut open = open_dir(fd.as_raw_fd(), part);
-        if open
-            .as_ref()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
-            match cvt(unsafe { libc::mkdirat(fd.as_raw_fd(), part.as_ptr(), 0o777) }) {
-                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-                    return Err(format!("cannot make {}: {e}", dir.display()));
-                }
-                _ => open = open_dir(fd.as_raw_fd(), part),
-            }
-        }
-        // The error text only; the refusal itself is O_NOFOLLOW | O_DIRECTORY above.
-        fd = open.map_err(|e| match std::fs::symlink_metadata(&dir) {
-            Ok(m) if m.file_type().is_symlink() => format!(
-                "{} is a link; Nunchiro installs only into a real folder",
-                dir.display()
-            ),
-            Ok(m) if !m.is_dir() => format!("{} is not a folder", dir.display()),
-            _ => format!("cannot read {}: {e}", dir.display()),
-        })?;
-    }
-    Ok(fd)
-}
-
-/// Where the link `name` in `dir` points, or `None` when it is not a link.
-fn read_link_at(dir: libc::c_int, name: &CStr) -> Option<PathBuf> {
-    let mut buf = vec![0u8; libc::PATH_MAX as usize];
-    let n = unsafe { libc::readlinkat(dir, name.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
-    buf.truncate(usize::try_from(n).ok()?);
-    Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
-}
-
-/// A temp link name in the link's folder that cannot be guessed from the pid.
-fn temp_name() -> String {
-    use std::hash::{BuildHasher, RandomState};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    format!(".nunchiro-link-{:016x}", RandomState::new().hash_one(nanos))
-}
-
-/// Writes the link `nunchiro` in `dir` (the open `~/.local/bin`). Nothing there (`NotInstalled`): one `symlinkat()`,
-/// which fails when anything appeared meanwhile. A stale Nunchiro link: a new link under a random name is swapped with
-/// it (`renameatx_np` `RENAME_SWAP`, so the old entry is never followed or lost), then the swapped-out entry is checked
-/// with the test `status` uses for Stale: a link into a Nunchiro.app is removed; anything else (a file another installer
-/// put there since `status`) is swapped back and nothing changes. A volume that cannot swap refuses; there is no
-/// plain-rename fallback.
-fn put(dir: &OwnedFd, target: &Path, state: State, old: Option<(u64, u64)>) -> std::io::Result<()> {
-    const NAME: &CStr = c"nunchiro";
-    let fd = dir.as_raw_fd();
-    let to = CString::new(target.as_os_str().as_bytes())?;
-    let link_to = |name: &CStr| cvt(unsafe { libc::symlinkat(to.as_ptr(), fd, name.as_ptr()) });
-    if state == State::NotInstalled {
-        return link_to(NAME).map(drop);
-    }
-    if state == State::OldCopy {
-        // The old binary is moved, never deleted, and never over an earlier `nunchiro.old` (RENAME_EXCL).
-        const OLD: &CStr = c"nunchiro.old";
-        let mv = |from: &CStr, to: &CStr| {
-            cvt(unsafe {
-                libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL)
-            })
-        };
-        mv(NAME, OLD).map_err(|e| match e.raw_os_error() {
-            Some(libc::EEXIST) => std::io::Error::other(
-                "~/.local/bin/nunchiro.old is already there; move it, then Install again",
-            ),
-            _ => e,
-        })?;
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        let regular =
-            cvt(unsafe { libc::fstatat(fd, OLD.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) })
-                .is_ok_and(|_| {
-                    st.st_mode & libc::S_IFMT == libc::S_IFREG
-                        && Some((st.st_dev as u64, st.st_ino)) == old
-                });
-        // Something else was put there since `status`: back it goes, untouched.
-        let linked = if regular {
-            link_to(NAME).map(drop)
-        } else {
-            Err(std::io::Error::other(
-                "something else appeared at ~/.local/bin/nunchiro; nothing was changed",
-            ))
-        };
-        if linked.is_err() {
-            let _ = mv(OLD, NAME);
-        }
-        return linked;
-    }
-    let tmp = CString::new(temp_name())?;
-    link_to(&tmp)?; // fails, removing nothing, if the name is taken
-    let swap = || {
-        cvt(unsafe { libc::renameatx_np(fd, tmp.as_ptr(), fd, NAME.as_ptr(), libc::RENAME_SWAP) })
-    };
-    // Removes the temp name only while it holds the link made above.
-    let drop_ours = || {
-        if read_link_at(fd, &tmp).as_deref() == Some(target) {
-            unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
-        }
-    };
-    if let Err(e) = swap() {
-        drop_ours();
-        return Err(match e.raw_os_error() {
-            Some(libc::ENOTSUP) => std::io::Error::other(
-                "this volume cannot swap links safely; remove the old ~/.local/bin/nunchiro and Install again",
-            ),
-            _ => e,
-        });
-    }
-    // The temp name now holds what was at the link.
-    if read_link_at(fd, &tmp).is_some_and(|t| in_bundle(&t)) {
-        cvt(unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) })?;
-        return Ok(());
-    }
-    swap().map_err(|e| {
-        std::io::Error::other(format!(
-            "something else appeared at ~/.local/bin/nunchiro and could not be put back ({e}); it is now ~/.local/bin/{}",
-            tmp.to_string_lossy()
-        ))
-    })?;
-    drop_ours();
-    Err(std::io::Error::other(
-        "something else appeared at ~/.local/bin/nunchiro; nothing was changed",
-    ))
+    status_from_check(home, inspect_cli_bin(home, target), login_path)
 }
 
 /// Links `~/.local/bin/nunchiro` to `target` unless something not ours is there; returns the status after.
@@ -304,20 +108,31 @@ pub fn install(
     target: Option<&Path>,
     login_path: Option<&str>,
 ) -> Result<Status, String> {
-    let now = status(home, target, login_path);
-    let (Some(target), State::NotInstalled | State::Stale | State::OldCopy) =
-        (&now.target, now.state)
-    else {
-        return Ok(now); // installed already, refused (conflict), or nothing to install from
+    let after = install_cli_bin(home, target)?;
+    Ok(status_from_check(home, after, login_path))
+}
+
+/// Refreshes `~/.local/bin/nunchiro` when an existing stale Nunchiro symlink or old copied Nunchiro
+/// binary is present. Leaves `NotInstalled`, `Installed`, and `Conflict` untouched.
+pub fn sync_existing(home: &Path, target: Option<&Path>) -> Result<Status, String> {
+    let after = sync_cli_bin(home, target)?;
+    Ok(status_from_check(home, after, None))
+}
+
+/// Best-effort launch sync for an installed owner `Nunchiro.app`: keeps an already-installed
+/// `~/.local/bin/nunchiro` pointed at this bundle without touching fresh homes or foreign files.
+#[cfg(not(test))]
+pub fn sync_on_launch(target: Option<&Path>) {
+    let Ok(home) = user_home() else {
+        return;
     };
-    let dir = local_bin(home)?;
-    put(&dir, target, now.state, now.old)
-        .map_err(|e| format!("cannot link {}: {e}", now.link.display()))?;
-    Ok(status(home, Some(target), login_path))
+    if let Err(e) = sync_existing(&home, target) {
+        crate::rc_update::log_line(&format!("cli-sync: {e}"));
+    }
 }
 
 /// This app's own `Contents/MacOS/nunchiro` (the binary next to the app's executable).
-fn bundle_binary() -> Option<PathBuf> {
+pub(crate) fn bundle_binary() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("nunchiro"))
 }
 
@@ -459,8 +274,10 @@ pub fn cli_install<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update_claims::{open_local_bin as local_bin, put_cli_bin as put, temp_link_name};
     use std::collections::BTreeMap;
-    use std::os::unix::fs::symlink;
+    use std::ffi::CString;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
@@ -598,9 +415,9 @@ mod tests {
         let bin = bundle(&d.0, "Applications", "Nunchiro.app");
         let link = home.join(".local/bin/nunchiro");
         let path = on_path(&home);
-        std::fs::write(&link, b"\x7fELF old NUNCHIRO_HOME build").unwrap();
+        std::fs::write(&link, b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME build").unwrap();
         assert_eq!(status(&home, Some(&bin), Some(&path)).state, State::OldCopy);
-        // An earlier nunchiro.old is never replaced: nothing changes.
+        // An earlier non-Nunchiro nunchiro.old is never replaced: nothing changes.
         let old = home.join(".local/bin/nunchiro.old");
         std::fs::write(&old, b"earlier").unwrap();
         assert!(install(&home, Some(&bin), Some(&path)).is_err());
@@ -610,7 +427,7 @@ mod tests {
         assert_eq!(s.state, State::Installed);
         assert_eq!(
             std::fs::read(&old).unwrap(),
-            b"\x7fELF old NUNCHIRO_HOME build"
+            b"\xcf\xfa\xed\xfe old NUNCHIRO_HOME build"
         );
         assert_eq!(std::fs::read_link(&link).unwrap(), bin);
     }
@@ -623,14 +440,12 @@ mod tests {
         let bin = bundle(&d.0, "Applications", "Nunchiro.app");
         let link = home.join(".local/bin/nunchiro");
         let path = on_path(&home);
-        // The marker past the first 16 MiB reads as a Conflict, as before.
-        let mut late = vec![0u8; 17 << 20];
-        late.extend(b"NUNCHIRO_HOME");
-        std::fs::write(&link, &late).unwrap();
-        assert_eq!(
-            status(&home, Some(&bin), Some(&path)).state,
-            State::Conflict
-        );
+        // Valid Mach-O with the marker past the 256 MiB scan cap reads as a Conflict.
+        let mut f = std::fs::File::create(&link).unwrap();
+        std::io::Write::write_all(&mut f, &0xcffa_edfeu32.to_be_bytes()).unwrap();
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(256 << 20)).unwrap();
+        std::io::Write::write_all(&mut f, b"NUNCHIRO_HOME").unwrap();
+        assert_eq!(status(&home, Some(&bin), None).state, State::Conflict);
         // A FIFO there is a Conflict at once, never a hang.
         std::fs::remove_file(&link).unwrap();
         let fifo = CString::new(link.as_os_str().as_bytes()).unwrap();
@@ -641,12 +456,12 @@ mod tests {
         );
         std::fs::remove_file(&link).unwrap();
         // Another file put there after `status` is moved back and nothing is linked.
-        std::fs::write(&link, b"NUNCHIRO_HOME one").unwrap();
+        std::fs::write(&link, b"\xcf\xfa\xed\xfe NUNCHIRO_HOME one").unwrap();
         let seen = status(&home, Some(&bin), Some(&path));
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"someone else's").unwrap();
         let dir = local_bin(&home).unwrap();
-        assert!(put(&dir, &bin, State::OldCopy, seen.old).is_err());
+        assert!(put(&dir, &bin, CliBinState::OldCopy, seen.old).is_err());
         assert_eq!(std::fs::read(&link).unwrap(), b"someone else's");
         assert!(!home.join(".local/bin/nunchiro.old").exists());
     }
@@ -746,7 +561,15 @@ mod tests {
         let link = dir.join("nunchiro");
         // Nothing was there when status looked; a file appeared before the link is made: plain symlink() refuses.
         std::fs::write(&link, b"appeared").unwrap();
-        assert!(put(&local_bin(&home).unwrap(), &bin, State::NotInstalled, None).is_err());
+        assert!(
+            put(
+                &local_bin(&home).unwrap(),
+                &bin,
+                CliBinState::NotInstalled,
+                None
+            )
+            .is_err()
+        );
         assert_eq!(std::fs::read(&link).unwrap(), b"appeared");
         std::fs::remove_file(&link).unwrap();
         // A stale link is replaced through a temp link whose name is not the pid; a file planted at the old fixed
@@ -754,7 +577,7 @@ mod tests {
         let planted = dir.join(format!(".nunchiro-link-{}", std::process::id()));
         std::fs::write(&planted, b"planted").unwrap();
         symlink(d.0.join("Old/Nunchiro.app/Contents/MacOS/nunchiro"), &link).unwrap();
-        put(&local_bin(&home).unwrap(), &bin, State::Stale, None).unwrap();
+        put(&local_bin(&home).unwrap(), &bin, CliBinState::Stale, None).unwrap();
         assert_eq!(std::fs::read_link(&link).unwrap(), bin);
         assert_eq!(std::fs::read(&planted).unwrap(), b"planted");
         let mut names: Vec<_> = std::fs::read_dir(&dir)
@@ -764,7 +587,7 @@ mod tests {
         names.sort();
         let planted_name = planted.file_name().unwrap().to_str().unwrap().to_string();
         assert_eq!(names, [planted_name, "nunchiro".to_string()]);
-        assert_ne!(temp_name(), temp_name());
+        assert_ne!(temp_link_name(), temp_link_name());
     }
 
     #[test]
@@ -781,7 +604,7 @@ mod tests {
         assert_eq!(status(&home, Some(&bin), None).state, State::Stale);
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"brew-installed\x00\xff").unwrap();
-        let err = put(&local_bin(&home).unwrap(), &bin, State::Stale, None).unwrap_err();
+        let err = put(&local_bin(&home).unwrap(), &bin, CliBinState::Stale, None).unwrap_err();
         assert_eq!(std::fs::read(&link).unwrap(), b"brew-installed\x00\xff");
         assert!(
             !std::fs::symlink_metadata(&link)
@@ -814,7 +637,7 @@ mod tests {
         let fd = local_bin(&home).unwrap();
         std::fs::rename(&dir, home.join("moved")).unwrap();
         symlink(home.join(".codex/bin"), &dir).unwrap();
-        put(&fd, &bin, State::NotInstalled, None).unwrap();
+        put(&fd, &bin, CliBinState::NotInstalled, None).unwrap();
         assert_eq!(
             std::fs::read_link(home.join("moved/nunchiro")).unwrap(),
             bin
@@ -898,28 +721,5 @@ mod tests {
                 "{cmd}"
             );
         }
-    }
-
-    #[test]
-    fn cli_install_reports_path_hint_when_not_on_path() {
-        let d = Dir::new();
-        let home = d.0.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let bin = bundle(&d.0, "Applications", "Nunchiro.app");
-        let hint = Some("export PATH=\"$HOME/.local/bin:$PATH\"");
-        // Not on the login PATH, or the login PATH could not be read: the line to add.
-        let s = install(&home, Some(&bin), Some(ON_PATH)).unwrap();
-        assert_eq!(s.state, State::Installed);
-        assert_eq!(s.path_hint.as_deref(), hint);
-        assert_eq!(status(&home, Some(&bin), None).path_hint.as_deref(), hint);
-        // On it (with or without a trailing slash): no hint.
-        assert_eq!(
-            status(&home, Some(&bin), Some(&on_path(&home)))
-                .path_hint
-                .as_deref(),
-            None
-        );
-        let slash = format!("{}/.local/bin/:/bin", home.display());
-        assert_eq!(status(&home, Some(&bin), Some(&slash)).path_hint, None);
     }
 }

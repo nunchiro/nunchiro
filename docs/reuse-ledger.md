@@ -80,6 +80,7 @@ written). Shipped bundle notices stay in `THIRD_PARTY_NOTICES.md` and `licenses/
 | `web/src/pr/fixPrompt.ts` | code | Orca | `src/shared/pr-checks-fix-prompt.ts` | local source copy (no commit) | MIT |
 | `crates/nunchiro-core/src/pr/mod.rs` | idea | Orca | `src/main/github/client/lookup/pr-branch-lookup.ts`, `src/main/github/client/check/pr-checks-response-mapping.ts` | local source copy (no commit) | MIT |
 | `app/src-tauri/src/cli_install.rs` | code | Orca | `src/main/cli/cli-command-inspection.ts`, `src/shared/cli-install-types.ts` | local source copy (no commit) | MIT |
+| `crates/nunchiro/src/update_claims.rs` | code | Orca | `src/main/cli/cli-command-inspection.ts`, `src/shared/cli-install-types.ts` | local source copy (no commit) | MIT |
 | `app/src-tauri/src/permissions.rs` | code | Orca | `src/main/macos-full-disk-access-status.ts` | local source copy (no commit) | MIT |
 | `web/src/board/prFacts.ts` | code | T3 Code | `apps/web/src/components/pullRequest/pullRequestIcons.tsx` | `d14ace8233ad3cf7856b6b834824f888240d67a1` | MIT |
 | `web/src/board/prFacts.ts` | code | Orca | `src/renderer/src/components/pr-check-counts.ts` | `2eb0bb637dff41925d8ffa22ff9054ab656e4816` | MIT |

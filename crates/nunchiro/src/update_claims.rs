@@ -263,3 +263,488 @@ fn unlinked(dir: &Path) -> Result<fs::File, String> {
     let _ = fs::remove_file(&path);
     Ok(file)
 }
+
+/// The one bundle name whose CLI binary may own `~/.local/bin/nunchiro`.
+const CLI_BUNDLE_APP: &str = "Nunchiro.app";
+
+/// Classification of what currently sits at `~/.local/bin/nunchiro` against a target bundle CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // variants read across the CLI and app crates
+pub enum CliBinState {
+    NotInstalled,
+    Installed,
+    Stale,
+    OldCopy,
+    Conflict,
+}
+
+/// Inspection result for `~/.local/bin/nunchiro`.
+#[derive(Debug, Clone)]
+#[allow(dead_code)] // fields read across the CLI and app crates
+pub struct CliBinCheck {
+    pub state: CliBinState,
+    pub link: PathBuf,
+    pub target: Option<PathBuf>,
+    pub current: Option<PathBuf>,
+    pub old: Option<(u64, u64)>,
+}
+
+/// `<…>/Nunchiro.app/Contents/MacOS/nunchiro`, by name only (a link to a removed copy still counts).
+pub fn in_nunchiro_bundle(p: &Path) -> bool {
+    let tail: Vec<_> = p
+        .components()
+        .rev()
+        .take(4)
+        .map(|c| c.as_os_str())
+        .collect();
+    tail == ["nunchiro", "MacOS", "Contents", CLI_BUNDLE_APP]
+}
+
+fn is_build_bundle(p: &Path) -> bool {
+    p.ancestors()
+        .nth(4)
+        .is_some_and(|parent| parent.ends_with("bundle/macos"))
+}
+
+fn is_readonly_mount(p: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: `statfs` is a plain C struct safe to zero-initialize.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a valid NUL-terminated path and `st` is a valid writable `statfs`.
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return true;
+    }
+    (st.f_flags & libc::MNT_RDONLY as u32) != 0
+}
+
+fn is_installed_applications_dir(home: &Path, p: &Path) -> bool {
+    if p.components()
+        .any(|c| c.as_os_str() == std::ffi::OsStr::new("AppTranslocation"))
+    {
+        return false;
+    }
+    let Some(parent) = p.ancestors().nth(4) else {
+        return false;
+    };
+    parent == Path::new("/Applications") || parent == home.join("Applications")
+}
+
+/// Whether `p` is an installed `Nunchiro.app` CLI binary eligible for automatic symlink sync:
+/// excludes `Nunchiro RC.app`, cargo `bundle/macos` builds, DMG `/Volumes/...` mounts,
+/// `/AppTranslocation/...`, and read-only filesystems.
+fn is_syncable_bundle(home: &Path, p: &Path) -> bool {
+    in_nunchiro_bundle(p)
+        && !is_build_bundle(p)
+        && is_installed_applications_dir(home, p)
+        && p.is_file()
+        && !is_readonly_mount(p)
+}
+
+fn has_macho_magic(bytes: &[u8; 4]) -> bool {
+    matches!(
+        u32::from_be_bytes(*bytes),
+        0xfeed_face
+            | 0xcefa_edfe
+            | 0xfeed_facf
+            | 0xcffa_edfe
+            | 0xcafe_babe
+            | 0xbeba_feca
+            | 0xcafe_babf
+            | 0xbfba_feca
+    )
+}
+
+/// Shipped release CLI binaries are ~72 MiB with `NUNCHIRO_HOME` near ~32 MiB; scanning up to
+/// 256 MiB (including the initial 4 Mach-O magic bytes) in streaming 64 KiB chunks gives ample
+/// headroom without loading the file into RAM.
+const OLD_COPY_SCAN_CAP: u64 = 256 * 1024 * 1024;
+const OLD_COPY_CHUNK_BYTES: usize = 64 * 1024;
+
+fn contains_bytes(mut hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    while hay.len() >= needle.len() {
+        // SAFETY: `hay` is valid for `hay.len()` bytes; `memchr` only reads within that range.
+        let found =
+            unsafe { libc::memchr(hay.as_ptr().cast(), libc::c_int::from(first), hay.len()) };
+        if found.is_null() {
+            return false;
+        }
+        let offset = (found as usize) - (hay.as_ptr() as usize);
+        let after = &hay[offset + 1..];
+        if after.starts_with(rest) {
+            return true;
+        }
+        hay = after;
+    }
+    false
+}
+
+/// Verifies an already-opened descriptor is a regular Mach-O binary whose first 256 MiB hold
+/// `NUNCHIRO_HOME`, returning its `(device, inode)`.
+fn verify_nunchiro_macho(mut f: fs::File) -> Option<(u64, u64)> {
+    const MARK: &[u8] = b"NUNCHIRO_HOME";
+    const OVERLAP: usize = MARK.len() - 1;
+    let m = f.metadata().ok()?;
+    if !m.is_file() {
+        return None;
+    }
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).ok()?;
+    if !has_macho_magic(&magic) {
+        return None;
+    }
+    let mut remaining = OLD_COPY_SCAN_CAP - magic.len() as u64;
+    let mut buf = vec![0u8; OVERLAP + OLD_COPY_CHUNK_BYTES];
+    let mut carry = 0usize;
+    while remaining > 0 {
+        let to_read = (OLD_COPY_CHUNK_BYTES as u64).min(remaining) as usize;
+        let n = match f.read(&mut buf[carry..carry + to_read]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        remaining -= n as u64;
+        let len = carry + n;
+        if contains_bytes(&buf[..len], MARK) {
+            return Some((m.dev(), m.ino()));
+        }
+        let keep = OVERLAP.min(len);
+        buf.copy_within(len - keep..len, 0);
+        carry = keep;
+    }
+    None
+}
+
+/// The (device, inode) of `p` when it is a regular Mach-O binary whose first 256 MiB hold
+/// `NUNCHIRO_HOME`. Opened without following links and without blocking (a FIFO never hangs),
+/// verified on the fd.
+fn old_cli_copy_id(p: &Path) -> Option<(u64, u64)> {
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(p)
+        .ok()?;
+    verify_nunchiro_macho(f)
+}
+
+fn old_cli_copy_id_at(dir: libc::c_int, name: &std::ffi::CStr) -> Option<(u64, u64)> {
+    use std::os::fd::FromRawFd;
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: `dir` is an open directory fd and `name` is a valid NUL-terminated entry name.
+    let fd = cvt_libc(unsafe { libc::openat(dir, name.as_ptr(), flags) }).ok()?;
+    // SAFETY: `fd` was just returned by `openat` and is owned exclusively by this `File`.
+    let file = unsafe { fs::File::from_raw_fd(fd) };
+    verify_nunchiro_macho(file)
+}
+
+/// Inspects `~/.local/bin/nunchiro` against `target` (`None` outside an installed `Nunchiro.app`).
+pub fn inspect_cli_bin(home: &Path, target: Option<&Path>) -> CliBinCheck {
+    let bin = home.join(".local/bin");
+    let link = bin.join("nunchiro");
+    let target = target.filter(|t| in_nunchiro_bundle(t) && !is_build_bundle(t) && t.is_file());
+    let current = fs::symlink_metadata(&link).ok().map(|m| {
+        m.file_type()
+            .is_symlink()
+            .then(|| fs::read_link(&link).ok().map(|t| bin.join(t)))
+            .flatten()
+    });
+    let old = current
+        .as_ref()
+        .is_some_and(Option::is_none)
+        .then(|| old_cli_copy_id(&link))
+        .flatten();
+    let state = match &current {
+        None => CliBinState::NotInstalled,
+        Some(Some(c)) if target.is_some_and(|t| t == c) && c.is_file() => CliBinState::Installed,
+        Some(Some(c)) if in_nunchiro_bundle(c) => CliBinState::Stale,
+        Some(None) if old.is_some() => CliBinState::OldCopy,
+        Some(_) => CliBinState::Conflict,
+    };
+    CliBinCheck {
+        state,
+        link,
+        target: target.map(Path::to_path_buf),
+        current: current.flatten(),
+        old,
+    }
+}
+
+fn cvt_libc(r: libc::c_int) -> std::io::Result<libc::c_int> {
+    if r < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
+}
+
+fn open_dir_nofollow(
+    at: libc::c_int,
+    name: &std::ffi::CStr,
+) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `at` is an open directory fd and `name` is a valid NUL-terminated path component.
+    let fd = cvt_libc(unsafe { libc::openat(at, name.as_ptr(), flags) })?;
+    // SAFETY: `fd` was just returned by `openat` and is not aliased.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// Opens `~/.local/bin` step by step from `home` with `O_NOFOLLOW | O_DIRECTORY`, creating missing
+/// levels with `mkdirat`, refusing any symlinked `.local` or `.local/bin`.
+pub fn open_local_bin(home: &Path) -> Result<std::os::fd::OwnedFd, String> {
+    use std::ffi::{CString, OsStr};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(home.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    // SAFETY: `c` is a valid NUL-terminated path; the returned fd is owned exclusively by `OwnedFd`.
+    let mut fd = cvt_libc(unsafe { libc::open(c.as_ptr(), flags) })
+        .map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+        .map_err(|e| format!("cannot read {}: {e}", home.display()))?;
+    let mut dir = home.to_path_buf();
+    for part in [c".local", c"bin"] {
+        dir.push(OsStr::from_bytes(part.to_bytes()));
+        let mut open = open_dir_nofollow(fd.as_raw_fd(), part);
+        if open
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            // SAFETY: `fd` is an open directory fd and `part` is a valid NUL-terminated component.
+            match cvt_libc(unsafe { libc::mkdirat(fd.as_raw_fd(), part.as_ptr(), 0o777) }) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(format!("cannot make {}: {e}", dir.display()));
+                }
+                _ => open = open_dir_nofollow(fd.as_raw_fd(), part),
+            }
+        }
+        fd = open.map_err(|e| match fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_symlink() => format!(
+                "{} is a link; Nunchiro installs only into a real folder",
+                dir.display()
+            ),
+            Ok(m) if !m.is_dir() => format!("{} is not a folder", dir.display()),
+            _ => format!("cannot read {}: {e}", dir.display()),
+        })?;
+    }
+    Ok(fd)
+}
+
+fn read_link_at_fd(dir: libc::c_int, name: &std::ffi::CStr) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `dir` is an open directory fd, `name` is NUL-terminated, and `buf` has `buf.len()` writable bytes.
+    let n = unsafe { libc::readlinkat(dir, name.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+    buf.truncate(usize::try_from(n).ok()?);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+/// Unpredictable temporary symlink name inside `~/.local/bin`.
+pub fn temp_link_name() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(".nunchiro-link-{:016x}", RandomState::new().hash_one(nanos))
+}
+
+fn is_regular_at_id(dir: libc::c_int, name: &std::ffi::CStr, expected: (u64, u64)) -> bool {
+    // SAFETY: `libc::stat` is a plain C struct safe to zero-initialize.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir` is an open directory fd, `name` is NUL-terminated, and `st` is writable.
+    cvt_libc(unsafe { libc::fstatat(dir, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) })
+        .is_ok_and(|_| {
+            st.st_mode & libc::S_IFMT == libc::S_IFREG && (st.st_dev as u64, st.st_ino) == expected
+        })
+}
+
+fn put_old_copy(
+    fd: libc::c_int,
+    to: &std::ffi::CStr,
+    target: &Path,
+    old: Option<(u64, u64)>,
+) -> std::io::Result<()> {
+    const NAME: &std::ffi::CStr = c"nunchiro";
+    const OLD: &std::ffi::CStr = c"nunchiro.old";
+    let tmp = std::ffi::CString::new(temp_link_name())?;
+    // SAFETY: `to` and `tmp` are valid NUL-terminated strings and `fd` is an open directory fd.
+    cvt_libc(unsafe { libc::symlinkat(to.as_ptr(), fd, tmp.as_ptr()) })?;
+    let swap = |a: &std::ffi::CStr, b: &std::ffi::CStr| {
+        // SAFETY: `fd` is an open directory fd and both `a` and `b` are valid NUL-terminated entry names.
+        cvt_libc(unsafe { libc::renameatx_np(fd, a.as_ptr(), fd, b.as_ptr(), libc::RENAME_SWAP) })
+    };
+    let drop_ours = || {
+        if read_link_at_fd(fd, &tmp).as_deref() == Some(target) {
+            // SAFETY: `fd` is an open directory fd and `tmp` is a valid NUL-terminated entry name.
+            unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
+        }
+    };
+    let rollback_name = |reason: &str| -> std::io::Result<()> {
+        swap(&tmp, NAME).map_err(|e| {
+            std::io::Error::other(format!(
+                "{reason} and could not be put back ({e}); it is now ~/.local/bin/{}",
+                tmp.to_string_lossy()
+            ))
+        })?;
+        drop_ours();
+        Ok(())
+    };
+    if let Err(e) = swap(&tmp, NAME) {
+        drop_ours();
+        return Err(match e.raw_os_error() {
+            Some(libc::ENOTSUP) => std::io::Error::other(
+                "this volume cannot swap links safely; remove the old ~/.local/bin/nunchiro and Install again",
+            ),
+            _ => e,
+        });
+    }
+    if !old.is_some_and(|id| is_regular_at_id(fd, &tmp, id)) {
+        rollback_name("something else appeared at ~/.local/bin/nunchiro")?;
+        return Err(std::io::Error::other(
+            "something else appeared at ~/.local/bin/nunchiro; nothing was changed",
+        ));
+    }
+    // SAFETY: `fd` is an open directory fd and `tmp`/`OLD` are valid NUL-terminated entry names.
+    match cvt_libc(unsafe {
+        libc::renameatx_np(fd, tmp.as_ptr(), fd, OLD.as_ptr(), libc::RENAME_EXCL)
+    }) {
+        Ok(_) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {
+            let eexist_err = || {
+                std::io::Error::other(
+                    "~/.local/bin/nunchiro.old is already there; move it, then Install again",
+                )
+            };
+            let Some(prev_old_id) = old_cli_copy_id_at(fd, OLD) else {
+                rollback_name("~/.local/bin/nunchiro.old is already there")?;
+                return Err(eexist_err());
+            };
+            if let Err(swap_err) = swap(&tmp, OLD) {
+                rollback_name("could not move ~/.local/bin/nunchiro aside")?;
+                return Err(swap_err);
+            }
+            if is_regular_at_id(fd, &tmp, prev_old_id) {
+                // SAFETY: `fd` is an open directory fd and `tmp` holds the verified superseded backup.
+                // Both `nunchiro` and `nunchiro.old` are already in place, so cleanup is best-effort.
+                let _ = unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
+                Ok(())
+            } else {
+                swap(&tmp, OLD).map_err(|e| {
+                    std::io::Error::other(format!(
+                        "something else appeared at ~/.local/bin/nunchiro.old and could not be put back ({e}); it is now ~/.local/bin/{}",
+                        tmp.to_string_lossy()
+                    ))
+                })?;
+                rollback_name("~/.local/bin/nunchiro.old is already there")?;
+                Err(eexist_err())
+            }
+        }
+        Err(e) => {
+            rollback_name("could not move ~/.local/bin/nunchiro aside")?;
+            Err(e)
+        }
+    }
+}
+
+fn put_stale_link(fd: libc::c_int, to: &std::ffi::CStr, target: &Path) -> std::io::Result<()> {
+    const NAME: &std::ffi::CStr = c"nunchiro";
+    let tmp = std::ffi::CString::new(temp_link_name())?;
+    // SAFETY: `to` and `tmp` are valid NUL-terminated strings and `fd` is an open directory fd.
+    cvt_libc(unsafe { libc::symlinkat(to.as_ptr(), fd, tmp.as_ptr()) })?;
+    let swap = || {
+        // SAFETY: `fd` is an open directory fd and `tmp`/`NAME` are valid NUL-terminated entry names.
+        cvt_libc(unsafe {
+            libc::renameatx_np(fd, tmp.as_ptr(), fd, NAME.as_ptr(), libc::RENAME_SWAP)
+        })
+    };
+    let drop_ours = || {
+        if read_link_at_fd(fd, &tmp).as_deref() == Some(target) {
+            // SAFETY: `fd` is an open directory fd and `tmp` is a valid NUL-terminated entry name.
+            unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
+        }
+    };
+    if let Err(e) = swap() {
+        drop_ours();
+        return Err(match e.raw_os_error() {
+            Some(libc::ENOTSUP) => std::io::Error::other(
+                "this volume cannot swap links safely; remove the old ~/.local/bin/nunchiro and Install again",
+            ),
+            _ => e,
+        });
+    }
+    if read_link_at_fd(fd, &tmp).is_some_and(|t| in_nunchiro_bundle(&t)) {
+        // SAFETY: `fd` is an open directory fd and `tmp` holds the verified stale Nunchiro symlink.
+        cvt_libc(unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) })?;
+        return Ok(());
+    }
+    swap().map_err(|e| {
+        std::io::Error::other(format!(
+            "something else appeared at ~/.local/bin/nunchiro and could not be put back ({e}); it is now ~/.local/bin/{}",
+            tmp.to_string_lossy()
+        ))
+    })?;
+    drop_ours();
+    Err(std::io::Error::other(
+        "something else appeared at ~/.local/bin/nunchiro; nothing was changed",
+    ))
+}
+
+/// Atomically writes or replaces `nunchiro` inside an already-opened `~/.local/bin` directory fd.
+pub fn put_cli_bin(
+    dir: &std::os::fd::OwnedFd,
+    target: &Path,
+    state: CliBinState,
+    old: Option<(u64, u64)>,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    const NAME: &std::ffi::CStr = c"nunchiro";
+    let fd = dir.as_raw_fd();
+    let to = std::ffi::CString::new(target.as_os_str().as_bytes())?;
+    match state {
+        CliBinState::NotInstalled => {
+            // SAFETY: `to` and `NAME` are valid NUL-terminated strings and `fd` is an open directory fd.
+            cvt_libc(unsafe { libc::symlinkat(to.as_ptr(), fd, NAME.as_ptr()) }).map(drop)
+        }
+        CliBinState::OldCopy => put_old_copy(fd, &to, target, old),
+        CliBinState::Stale => put_stale_link(fd, &to, target),
+        CliBinState::Installed | CliBinState::Conflict => Ok(()),
+    }
+}
+
+/// Explicit CLI install: links `~/.local/bin/nunchiro` when missing, stale, or an old Nunchiro copy.
+/// Never clobbers an unrelated file (`Conflict`).
+#[allow(dead_code)] // called from the app's explicit Install command
+pub fn install_cli_bin(home: &Path, target: Option<&Path>) -> Result<CliBinCheck, String> {
+    let now = inspect_cli_bin(home, target);
+    let (Some(target), CliBinState::NotInstalled | CliBinState::Stale | CliBinState::OldCopy) =
+        (&now.target, now.state)
+    else {
+        return Ok(now);
+    };
+    let dir = open_local_bin(home)?;
+    put_cli_bin(&dir, target, now.state, now.old)
+        .map_err(|e| format!("cannot link {}: {e}", now.link.display()))?;
+    Ok(inspect_cli_bin(home, Some(target)))
+}
+
+/// Automatic CLI sync on app update or launch: refreshes `~/.local/bin/nunchiro` ONLY when an
+/// existing stale Nunchiro symlink or old copied Nunchiro binary is present there, and ONLY when
+/// `target` is inside an installed Applications `Nunchiro.app` on a writable mount. Never creates
+/// a new symlink when `NotInstalled` and never clobbers an unrelated user file (`Conflict`).
+pub fn sync_cli_bin(home: &Path, target: Option<&Path>) -> Result<CliBinCheck, String> {
+    let target = target.filter(|t| is_syncable_bundle(home, t));
+    let now = inspect_cli_bin(home, target);
+    let (Some(target), CliBinState::Stale | CliBinState::OldCopy) = (&now.target, now.state) else {
+        return Ok(now);
+    };
+    let dir = open_local_bin(home)?;
+    put_cli_bin(&dir, target, now.state, now.old)
+        .map_err(|e| format!("cannot link {}: {e}", now.link.display()))?;
+    Ok(inspect_cli_bin(home, Some(target)))
+}

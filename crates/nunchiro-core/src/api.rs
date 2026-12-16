@@ -42,6 +42,8 @@ pub use session::{SESSION_ALL_OPS, SessionReq};
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
+mod snapshot_compat_tests;
+#[cfg(test)]
 mod wire_corpus_tests;
 
 /// Concise placement provenance captured when a session is placed by a non-default rule.

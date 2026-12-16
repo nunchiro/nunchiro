@@ -207,6 +207,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
     {
         log_line(&format!("update claim: {e}"));
     }
+    #[cfg(not(test))]
+    if let Err(e) = std::thread::Builder::new()
+        .name("cli-bin-sync".into())
+        .spawn(|| {
+            crate::cli_install::sync_on_launch(crate::cli_install::bundle_binary().as_deref());
+        })
+    {
+        log_line(&format!("cli-sync spawn: {e}"));
+    }
     app.manage(Updates {
         exe,
         cli: crate::own_cli(),

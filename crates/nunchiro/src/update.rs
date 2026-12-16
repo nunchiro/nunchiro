@@ -86,11 +86,34 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {
             install(home, &bundle, from, running()?, update_repo(REPO)?, || {
                 sessions(home)
             })?;
+            if let Some(user_home) = cli_sync_home()
+                && let Err(e) = sync_installed_cli(&user_home, &bundle)
+            {
+                eprintln!("nunchiro: warning: could not sync ~/.local/bin/nunchiro: {e}");
+            }
             println!("replaced");
             Ok(())
         }
         _ => Err(USAGE.into()),
     }
+}
+
+fn cli_sync_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(crate::passwd::passwd_home)
+}
+
+/// Refreshes an existing stale `~/.local/bin/nunchiro` symlink or old copied Nunchiro binary so it
+/// points at `bundle/Contents/MacOS/nunchiro`. Never creates a new link when absent and never
+/// clobbers unrelated files.
+pub(crate) fn sync_installed_cli(
+    user_home: &Path,
+    bundle: &Path,
+) -> Result<crate::update_claims::CliBinCheck, String> {
+    let target = bundle.join("Contents/MacOS/nunchiro");
+    crate::update_claims::sync_cli_bin(user_home, Some(&target))
 }
 
 /// A session may not swap the owner's app: an agent's `nunchiro` carries its session token.

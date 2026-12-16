@@ -104,6 +104,7 @@ export function checkOwn(core: CoreClient, agent: AccountAgent, force = false, s
 async function ask(core: CoreClient, agent: AccountAgent, force: boolean): Promise<Account | null> {
   let { account } = await core.checkAccount(agent, force);
   for (let n = 0; account.checking && n < RE_ASKS; n++) {
+    if (pages.size === 0) return null;
     await new Promise((done) => setTimeout(done, RE_ASK_MS));
     if (pages.size === 0) return null;
     ({ account } = await core.checkAccount(agent));

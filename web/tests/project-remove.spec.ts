@@ -278,21 +278,24 @@ for (const [filing, edits] of [
   test(`closing_the_last_live_session_keeps_the_head: ${filing} stays, an unfiled project stays too`, async ({ app, core }) => {
     // `beta` lies outside `.scratch`, where the other test projects are: the core does not keep an unfiled scratch folder.
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-unfiled-')));
-    const [alpha, beta] = [core.project('alpha'), path.join(outside, 'beta')];
-    fs.mkdirSync(beta);
-    const [filed, loose] = [core.shell(alpha, 'filed'), core.shell(beta, 'loose')];
-    seed(core, ...edits(alpha));
-    openQuiet(core, 'Web');
-    await openWindow(app, {}, core);
-    await expect(grp(app, 'alpha')).toHaveCount(1);
-    await expect(grp(app, 'beta')).toHaveCount(1);
-    core.windowClose(filed.id); // ticket 1013 F6: the window's own Close keeps the done tab
-    core.windowClose(loose.id); // ticket 1013 F6: the window's own Close keeps the done tab
-    await expect.poll(() => [stateOf(core, filed.id), stateOf(core, loose.id)]).toEqual(['closed', 'closed']);
-    await expect.poll(() => fs.readFileSync(`${core.home}/tree.toml`, 'utf8')).toContain(beta); // filed as added: it stays after a restart too
-    await expect(grp(app, 'beta')).toHaveCount(1);
-    await expect(grp(app, 'alpha')).toHaveCount(1);
-    fs.rmSync(outside, { recursive: true });
+    try {
+      const [alpha, beta] = [core.project('alpha'), path.join(outside, 'beta')];
+      fs.mkdirSync(beta);
+      const [filed, loose] = [core.shell(alpha, 'filed'), core.shell(beta, 'loose')];
+      seed(core, ...edits(alpha));
+      openQuiet(core, 'Web');
+      await openWindow(app, {}, core);
+      await expect(grp(app, 'alpha')).toHaveCount(1);
+      await expect(grp(app, 'beta')).toHaveCount(1);
+      core.windowClose(filed.id); // ticket 1013 F6: the window's own Close keeps the done tab
+      core.windowClose(loose.id); // ticket 1013 F6: the window's own Close keeps the done tab
+      await expect.poll(() => [stateOf(core, filed.id), stateOf(core, loose.id)]).toEqual(['closed', 'closed']);
+      await expect.poll(() => fs.readFileSync(`${core.home}/tree.toml`, 'utf8')).toContain(beta); // filed as added: it stays after a restart too
+      await expect(grp(app, 'beta')).toHaveCount(1);
+      await expect(grp(app, 'alpha')).toHaveCount(1);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 }
 

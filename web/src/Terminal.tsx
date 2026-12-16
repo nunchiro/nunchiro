@@ -216,7 +216,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
     term.focus = () => (opened ? focusNow() : void (wanted = { from: document.activeElement }));
     // Told by focusin, not read at open: what the focus moved to can be gone by then (a split's chooser), which leaves it on
     // the page again, and a late terminal then took it from the shell that the chooser opened.
-    const focusMoved = (e: FocusEvent) => void (wanted && (wanted.moved = e.target !== wanted.from));
+    const focusMoved = (e: FocusEvent) => void (wanted && e.target !== wanted.from && (wanted.moved = true));
     document.addEventListener('focusin', focusMoved);
     // A press on the box before it opens is such an ask too: on WebKit a click just after the pane showed focused the pane,
     // and the keys typed next went nowhere. Asked after the press's own focus move, so a later move elsewhere still wins.
@@ -228,7 +228,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
       clearTimeout(waiting);
       term.open(el);
       document.removeEventListener('focusin', focusMoved);
-      if (wanted && !wanted.moved) focusNow();
+      if (wanted && !wanted.moved && (document.activeElement === wanted.from || document.activeElement === document.body || !document.activeElement)) focusNow();
       setSearch({ term, addon: finder });
       setReady(true);
       if (late && wide.delete(term)) {

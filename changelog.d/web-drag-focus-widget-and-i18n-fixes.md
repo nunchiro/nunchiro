@@ -1,0 +1,5 @@
+- Dragging a project header in the sidebar now works cleanly past its menu button instead of dropping on hover.
+- Reading a project's widget list now surfaces load errors instead of silently treating a failed read as empty.
+- Terminal focus requested before a pane opens is preserved at open without stealing focus if you already moved focus elsewhere (including into an embedded frame).
+- Account sign-in status re-checks stop promptly once Settings is closed instead of continuing in the background while the start screen stays mounted.
+- Updated Simplified and Traditional Chinese Machines view labels for workers to match the rest of the locale glossary.

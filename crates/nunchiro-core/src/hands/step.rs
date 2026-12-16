@@ -5,8 +5,9 @@
 mod witness;
 
 pub use witness::{
-    EditableFieldValue, HandsLeaseTarget, HandsStepWitness, LiveElementWitness, clean_line,
-    step_text, strip_unread_count, verb_summary, witness_state_hash, witness_state_hash_for_class,
+    EditableFieldValue, HandsLeaseTarget, HandsStepWitness, LiveElementWitness, TargetAncestor,
+    clean_line, step_text, strip_unread_count, verb_summary, witness_state_hash,
+    witness_state_hash_for_class,
 };
 
 use crate::browser::step::{FIELDS_MAX, Field, HandoffReason, STEP_EXPIRE_MS, STEP_SPEND_MS};
@@ -193,13 +194,33 @@ fn is_text_input_role(role: &str) -> bool {
     )
 }
 
+fn format_selected_rows_display(rows: &[String], total_count: Option<usize>) -> String {
+    let total = total_count.unwrap_or(rows.len()).max(rows.len());
+    if rows.is_empty() {
+        return if total > 0 {
+            format!("{total} selected")
+        } else {
+            String::new()
+        };
+    }
+    let extra = total.saturating_sub(rows.len());
+    let joined = clean_line(&rows.join(", "), TEXT_MAX);
+    if extra == 0 {
+        return joined;
+    }
+    let suffix = format!(" (+{extra} more)");
+    let budget = TEXT_MAX.saturating_sub(suffix.chars().count());
+    let prefix: String = joined.chars().take(budget).collect();
+    format!("{}{suffix}", prefix.trim_end_matches([',', ' ']))
+}
+
 fn append_witness_card_fields(fields: &mut Vec<Field>, witness: &LiveElementWitness) {
     // 1. Show enclosing row/ancestor context first (row-shift protection on Destructive/Outward).
     if fields.len() < FIELDS_MAX
         && let Some(row_txt) = witness
             .target_ancestors
             .iter()
-            .map(|(_, _, txt)| txt.as_str())
+            .map(|anc| anc.text.as_str())
             .find(|t| !t.is_empty())
         && !nunchiro_safety::step::contains_luhn_card_number(row_txt)
     {
@@ -208,15 +229,24 @@ fn append_witness_card_fields(fields: &mut Vec<Field>, witness: &LiveElementWitn
             value: clean_line(row_txt, TEXT_MAX),
         });
     }
-    // 2. Always preserve Selected rows ahead of noisy container fields.
-    if !witness.selected_rows.is_empty() && fields.len() < FIELDS_MAX {
+    // 2. Always preserve Selected rows ahead of noisy container fields (showing `(+N more)` when capped).
+    let sel_total = witness
+        .selected_rows_count
+        .unwrap_or(witness.selected_rows.len());
+    if (!witness.selected_rows.is_empty() || sel_total > 0) && fields.len() < FIELDS_MAX {
         fields.push(Field {
             label: "Selected".into(),
-            value: clean_line(&witness.selected_rows.join(", "), TEXT_MAX),
+            value: format_selected_rows_display(
+                &witness.selected_rows,
+                witness.selected_rows_count,
+            ),
         });
     }
-    // 3. Warn when whole-window scan was incomplete.
-    if (witness.rest_read.is_incomplete() || witness.window_inputs_complete == Some(false))
+    // 3. Warn when container or whole-window scan was incomplete.
+    if (witness.container_read.is_incomplete()
+        || witness.rest_read.is_incomplete()
+        || witness.container_values_complete == Some(false)
+        || witness.window_inputs_complete == Some(false))
         && fields.len() < FIELDS_MAX
     {
         fields.push(Field {

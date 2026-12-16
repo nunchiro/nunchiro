@@ -152,12 +152,17 @@ struct ScopedContextSummary: Equatable {
     let containerFieldHints: [FieldHintFact]
     let containerTexts: [String]
     let containerEditableValues: [[String: String]]
+    let containerValuesDigest: String
+    let containerValuesCount: Int
+    let containerValuesComplete: Bool
     let restRead: String
     let restFieldHints: [FieldHintFact]
     let windowInputs: [[String: String]]
     let windowInputsDigest: String
     let windowInputsComplete: Bool
     let selectedRows: [String]
+    let selectedRowsCount: Int
+    let selectedRowsDigest: String
     let originOuter: String
     let originInner: String
     let pageUrl: String
@@ -697,12 +702,13 @@ final class AXEngine: @unchecked Sendable {
         }.value
         switch picked {
         case let .captured(pngData, sha, w, h, wid, winTitle):
+            let cleanWinTitle = Self.cleanAndRedactText(winTitle, maxLen: 200)
             return [
                 "ok": true,
                 "bundle_id": bundleId,
                 "window_id": UInt32(wid),
-                "window": winTitle,
-                "window_title": winTitle,
+                "window": cleanWinTitle,
+                "window_title": cleanWinTitle,
                 "png_b64": pngData.base64EncodedString(),
                 "png_sha256": sha,
                 "width": w,
@@ -734,7 +740,7 @@ final class AXEngine: @unchecked Sendable {
             return prep
         }
         let bundleId = prep["bundle_id"] as? String ?? ""
-        let windowTitle = prep["window_title"] as? String ?? windowQuery
+        let windowTitle = Self.cleanAndRedactText(prep["window_title"] as? String ?? windowQuery, maxLen: 200)
         guard let winID = prep["window_id"] as? UInt32,
               winID != kCGNullWindowID,
               let frameArr = prep["window_frame"] as? [Double],
@@ -781,11 +787,12 @@ final class AXEngine: @unchecked Sendable {
     }
 
     private func prepareScreenshotTarget(args: [String: Any], windowQuery: String) throws -> [String: Any] {
+        let cleanQuery = Self.cleanAndRedactText(windowQuery, maxLen: 200)
         if let handoff = preflightActiveDisplay() {
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
-                "window": windowQuery,
+                "window": cleanQuery,
                 "detail": handoff["detail"] ?? "No active display detected.",
             ]
         }
@@ -800,7 +807,7 @@ final class AXEngine: @unchecked Sendable {
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
-                "window": windowQuery,
+                "window": cleanQuery,
                 "detail": "Accessibility permission required to verify target window bounds",
             ]
         }
@@ -810,15 +817,16 @@ final class AXEngine: @unchecked Sendable {
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
-                "window": windowQuery,
+                "window": cleanQuery,
                 "detail": "target window not found",
             ]
         }
+        let cleanTitle = Self.cleanAndRedactText(title, maxLen: 200)
         if isWindowMinimizedFailClosed(winEl) {
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
-                "window": title,
+                "window": cleanTitle,
                 "detail": "Target window is minimized; pixel witness unavailable.",
             ]
         }
@@ -830,13 +838,13 @@ final class AXEngine: @unchecked Sendable {
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
-                "window": title,
+                "window": cleanTitle,
                 "detail": "unable to uniquely bind target window CGWindowID",
             ]
         }
         return [
             "bundle_id": proc.bundleId,
-            "window_title": title,
+            "window_title": cleanTitle,
             "window_id": UInt32(windowID),
             "window_frame": [
                 Double(windowFrame.origin.x),

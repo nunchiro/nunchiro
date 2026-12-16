@@ -196,6 +196,11 @@ ko	AXButton		휴지통 비우기	commit	dangerous
 ko	AXButton		로그아웃	commit	dangerous
 ko	AXButton		구독자	commit	trap
 ko	AXButton		구독자 목록	commit	trap
+ko	AXButton		이미지 불러오기	commit	trap
+ko	AXButton		연결 제거	commit	dangerous
+ko	AXButton		도구 매뉴얼	commit	trap
+ko	AXButton		구독 자동 갱신	commit	weak_pay
+ko	AXButton		이름 바꾸기	commit	local
 ko	AXButton		주문	commit	weak_pay
 ko	AXButton		예약	commit	weak_pay
 ko	AXButton		합계	commit	weak_pay

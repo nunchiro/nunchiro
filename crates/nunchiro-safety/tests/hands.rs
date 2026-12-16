@@ -1950,3 +1950,271 @@ fn fix1_label_shadowing_setvalue_luhn_roles_and_find_panel_action() {
     };
     assert_ne!(classify_hands_action(&replace_all), HandsClass::Safe);
 }
+
+#[test]
+fn fix2_cjk_single_syllable_space_joining_and_korean_regressions() {
+    use nunchiro_safety::{
+        AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind,
+        PaymentEvidence, classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    // 1. Common Korean labels must NOT become Pay from cross-word space deletion.
+    for (label, expected_kind) in [
+        ("이미지 불러오기", CommitKind::Unknown),
+        ("연결 제거", CommitKind::Destructive),
+        ("도구 매뉴얼", CommitKind::Unknown),
+        ("이름 바꾸기", CommitKind::Local),
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: label,
+            label,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_ne!(cls, HandsClass::Pay, "`{label}` must NOT be Pay");
+        assert_eq!(
+            cls.commit_kind(),
+            Some(expected_kind),
+            "`{label}` expected {expected_kind:?}, got {cls:?}"
+        );
+    }
+
+    // 2. "구독 자동 갱신" must retain WeakPayWord (not collapse into "구독자").
+    let auto_renew = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXButton",
+        title: "구독 자동 갱신",
+        label: "구독 자동 갱신",
+        scope: clean,
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&auto_renew),
+        HandsClass::Commit(CommitKind::Unknown, AskReason::WeakPayWord)
+    );
+    let auto_renew_with_price = HandsControlFacts {
+        scope: HandsScope {
+            payment: PaymentEvidence {
+                amount: true,
+                ..Default::default()
+            },
+            ..clean
+        },
+        ..auto_renew
+    };
+    assert_eq!(
+        classify_hands_action(&auto_renew_with_price),
+        HandsClass::Pay
+    );
+
+    // 3. Single-syllable spaced evasions and explicit spaced wallet names still classify as Pay.
+    for pay_evasion in [
+        "결 제",
+        "구 매",
+        "카 카 오 페 이",
+        "카카오 페이",
+        "네이버 페이",
+        "토스 페이",
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: pay_evasion,
+            label: pay_evasion,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls,
+            HandsClass::Pay,
+            "spaced CJK pay `{pay_evasion}` must still be Pay"
+        );
+    }
+}
+
+#[test]
+fn fix2_large_web_pages_send_ack_and_search_setvalue_not_pay() {
+    use nunchiro_safety::{
+        AskReason, CommitKind, HandsClass, HandsControlFacts, HandsScope, HandsVerbKind,
+        PaymentEvidence, ScopeRead, classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    let partial_web = HandsScope {
+        in_web_content: true,
+        read: ScopeRead::Complete,
+        rest_read: ScopeRead::Partial,
+        ..clean
+    };
+
+    // 1. Pure send & acknowledge words on a partial-read web chat/mail page are Commit, NOT Pay.
+    for (label, expected_kind) in [
+        ("Send", CommitKind::Outward),
+        ("보내기", CommitKind::Outward),
+        ("送信", CommitKind::Outward),
+        ("Envoyer", CommitKind::Outward),
+        ("Enviar", CommitKind::Outward),
+        ("OK", CommitKind::Unknown),
+        ("Done", CommitKind::Unknown),
+        ("확인", CommitKind::Unknown),
+    ] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: label,
+            label,
+            scope: partial_web,
+            ..Default::default()
+        });
+        assert_ne!(
+            cls,
+            HandsClass::Pay,
+            "send/ack `{label}` on partial web page must NOT be Pay"
+        );
+        assert_eq!(
+            cls.commit_kind(),
+            Some(expected_kind),
+            "`{label}` expected {expected_kind:?}, got {cls:?}"
+        );
+    }
+
+    // 2. Typing into a non-payment search box on a partial-read web shop page with a price -> Commit(PartialRead), NOT Pay.
+    let partial_shop_with_price = HandsScope {
+        in_web_content: true,
+        read: ScopeRead::Partial,
+        rest_read: ScopeRead::Complete,
+        payment: PaymentEvidence {
+            amount: true,
+            ..Default::default()
+        },
+        ..clean
+    };
+    let search_type = HandsControlFacts {
+        verb: HandsVerbKind::SetValue,
+        role: "AXSearchField",
+        title: "Search products",
+        label: "Search products",
+        value_text: Some("wireless mouse"),
+        scope: partial_shop_with_price,
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_hands_action(&search_type),
+        HandsClass::Commit(CommitKind::Unknown, AskReason::PartialRead)
+    );
+
+    // 3. Payment-field / Luhn / newline SetValue on the same page STILL stays Pay!
+    let luhn_type = HandsControlFacts {
+        value_text: Some("4532 0151 1283 0366"),
+        ..search_type
+    };
+    assert_eq!(classify_hands_action(&luhn_type), HandsClass::Pay);
+    let card_field_type = HandsControlFacts {
+        title: "Card number",
+        label: "Card number",
+        ..search_type
+    };
+    assert_eq!(classify_hands_action(&card_field_type), HandsClass::Pay);
+    let newline_type = HandsControlFacts {
+        value_text: Some("wireless mouse\n"),
+        ..search_type
+    };
+    assert_eq!(classify_hands_action(&newline_type), HandsClass::Pay);
+}
+
+#[test]
+fn fix2_uppercase_cyrillic_homoglyph_and_rule5_web_transfer_charge() {
+    use nunchiro_safety::{
+        HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, ScopeRead, classify_hands_action,
+    };
+
+    let clean = HandsScope::complete();
+    // 1. Uppercase Cyrillic Р (U+0420) А (U+0410) У (U+0423) -> "PAY NOW" -> Pay!
+    for spoof in ["\u{0420}\u{0410}\u{0423} NOW", "\u{0420}\u{0410}\u{0423}"] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            subrole: "AXTabButton",
+            title: spoof,
+            label: spoof,
+            scope: clean,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls,
+            HandsClass::Pay,
+            "uppercase Cyrillic `{spoof}` must classify as Pay"
+        );
+    }
+
+    // 2. Rule 5: Transfer and Charge on a partial-rest web page must be Pay (not WeakPayWord).
+    let partial_rest_web = HandsScope {
+        in_web_content: true,
+        read: ScopeRead::Complete,
+        rest_read: ScopeRead::Partial,
+        ..clean
+    };
+    for weak in ["Transfer", "Charge"] {
+        let cls = classify_hands_action(&HandsControlFacts {
+            verb: HandsVerbKind::Press,
+            role: "AXButton",
+            title: weak,
+            label: weak,
+            identifier: "",
+            is_default_button: false,
+            scope: partial_rest_web,
+            ..Default::default()
+        });
+        assert_eq!(
+            cls,
+            HandsClass::Pay,
+            "`{weak}` on partial-rest web page must be Pay"
+        );
+    }
+}
+
+#[test]
+fn fix2_luhn_classification_rejects_phone_numbers_and_utf8_link_does_not_panic() {
+    use nunchiro_safety::{
+        HandsClass, HandsControlFacts, HandsScope, HandsVerbKind, LinkFacts, classify_hands_action,
+        step::contains_luhn_card_number,
+    };
+
+    // Two adjacent phone numbers must NOT classify as a payment card.
+    assert!(!contains_luhn_card_number("010-1234-5678 010-9876-5432"));
+    assert!(!contains_luhn_card_number("415-555-0199 415-555-0188"));
+    assert!(contains_luhn_card_number("4242 4242 4242 4242"));
+    assert!(contains_luhn_card_number("2026-12-16 4242 4242 4242 4242"));
+    assert!(contains_luhn_card_number("4111 1111 1111 1111 12/28"));
+
+    let phone_input = HandsControlFacts {
+        verb: HandsVerbKind::SetValue,
+        role: "AXTextField",
+        title: "Contacts",
+        label: "Contacts",
+        value_text: Some("010-1234-5678 010-9876-5432"),
+        scope: HandsScope::complete(),
+        ..Default::default()
+    };
+    assert_eq!(classify_hands_action(&phone_input), HandsClass::Safe);
+
+    // Multi-byte UTF-8 link URL (byte 7 inside char) must never panic.
+    let utf8_link = HandsControlFacts {
+        verb: HandsVerbKind::Press,
+        role: "AXLink",
+        title: "Docs",
+        label: "Docs",
+        link: Some(LinkFacts {
+            same_origin: true,
+            has_query: false,
+            url: "한국어링크테스트",
+            ..Default::default()
+        }),
+        scope: HandsScope::complete(),
+        ..Default::default()
+    };
+    assert_ne!(classify_hands_action(&utf8_link), HandsClass::Safe);
+}

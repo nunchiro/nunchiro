@@ -155,25 +155,23 @@ fn strip_and_compose_nfd(text: &str) -> Vec<char> {
     out
 }
 
-/// Folds Cyrillic and Greek Latin-lookalike homoglyphs to ASCII for risk-raising matching ONLY.
+/// Folds case-specific uppercase Greek lookalikes whose lowercase glyphs look like different
+/// Latin letters (`Η`->`h`, `Ν`->`n`, `Υ`->`y`, `Ζ`->`z`) before general lowercasing.
+fn fold_uppercase_confusable_before_lower(ch: char) -> char {
+    match ch {
+        '\u{0396}' => 'z', // Ζ
+        '\u{0397}' => 'h', // Η
+        '\u{039D}' => 'n', // Ν
+        '\u{03A5}' => 'y', // Υ
+        other => other,
+    }
+}
+
+/// Folds lowercase Cyrillic and Greek Latin-lookalike homoglyphs to ASCII for risk-raising
+/// matching ONLY (called after `.to_lowercase()`, so uppercase Cyrillic `У`/`А`/`Е`/`О`/`Р`/`С`/`Т`/`Х`
+/// and uppercase Greek `Α`/`Β`/`Ε`/`Ι`/`Κ`/`Μ`/`Ο`/`Ρ`/`Τ`/`Χ` all fold cleanly).
 fn fold_confusable_for_risk(ch: char) -> char {
     match ch {
-        // Uppercase Cyrillic lookalikes
-        '\u{0410}' => 'a', // А
-        '\u{0412}' => 'b', // В
-        '\u{0421}' => 'c', // С
-        '\u{0415}' => 'e', // Е
-        '\u{041D}' => 'h', // Н
-        '\u{0406}' => 'i', // І
-        '\u{0408}' => 'j', // Ј
-        '\u{041A}' => 'k', // К
-        '\u{041C}' => 'm', // М
-        '\u{041E}' => 'o', // О
-        '\u{0420}' => 'p', // Р
-        '\u{0405}' => 's', // Ѕ
-        '\u{0422}' => 't', // Т
-        '\u{0425}' => 'x', // Х
-        '\u{04AE}' => 'y', // Ү
         // Lowercase Cyrillic lookalikes
         '\u{0430}' => 'a',                           // а
         '\u{0432}' => 'b',                           // в
@@ -190,25 +188,10 @@ fn fold_confusable_for_risk(ch: char) -> char {
         '\u{0440}' => 'p',                           // р
         '\u{0455}' => 's',                           // ѕ
         '\u{0442}' => 't',                           // т
-        '\u{0443}' | '\u{04AF}' => 'y',              // у, ү
+        '\u{0443}' | '\u{04AF}' => 'y',              // у (from У/у), ү (from Ү/ү)
         '\u{0445}' => 'x',                           // х
         '\u{0475}' => 'v',                           // ѵ
         '\u{051D}' => 'w',                           // ԝ
-        // Uppercase Greek lookalikes
-        '\u{0391}' => 'a', // Α
-        '\u{0392}' => 'b', // Β
-        '\u{0395}' => 'e', // Ε
-        '\u{0396}' => 'z', // Ζ
-        '\u{0397}' => 'h', // Η
-        '\u{0399}' => 'i', // Ι
-        '\u{039A}' => 'k', // Κ
-        '\u{039C}' => 'm', // Μ
-        '\u{039D}' => 'n', // Ν
-        '\u{039F}' => 'o', // Ο
-        '\u{03A1}' => 'p', // Ρ
-        '\u{03A4}' => 't', // Τ
-        '\u{03A5}' => 'y', // Υ
-        '\u{03A7}' => 'x', // Χ
         // Lowercase Greek lookalikes
         '\u{03B1}' => 'a',              // α
         '\u{03B2}' => 'b',              // β
@@ -252,28 +235,78 @@ fn is_cjk_char(ch: char) -> bool {
         || (0xFF65..=0xFF9F).contains(&v)
 }
 
-/// Removes internal whitespace between adjacent CJK/Hangul/Kana characters so spaced evasions
-/// such as `"결 제"`, `"구 매"`, and `"카카오 페이"` still match CJK substrings.
+/// Joins ONLY runs of 2+ single-syllable CJK/Hangul/Kana tokens separated by whitespace
+/// (e.g. `"결 제"` -> `"결제"`, `"구 매"` -> `"구매"`, `"카 카 오 페 이"` -> `"카카오페이"`),
+/// preserving spaces between multi-syllable words so `"이미지 불러오기"`, `"연결 제거"`,
+/// `"도구 매뉴얼"`, `"구독 자동 갱신"`, and `"이름 바꾸기"` are never corrupted across word boundaries.
 pub(crate) fn compact_cjk_spaces(text: &str) -> String {
+    enum Seg {
+        Space(String),
+        Token { text: String, single_cjk: bool },
+    }
+    let mut segs: Vec<Seg> = Vec::new();
     let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
+        let start = i;
         if chars[i].is_whitespace() {
-            let start = i;
             while i < chars.len() && chars[i].is_whitespace() {
                 i += 1;
             }
-            let prev_cjk = out.chars().last().is_some_and(is_cjk_char);
-            let next_cjk = chars.get(i).copied().is_some_and(is_cjk_char);
-            if !(prev_cjk && next_cjk) {
-                for &ws in &chars[start..i] {
-                    out.push(ws);
-                }
-            }
+            segs.push(Seg::Space(chars[start..i].iter().collect()));
         } else {
-            out.push(chars[i]);
-            i += 1;
+            while i < chars.len() && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            let single_cjk = (i - start == 1) && is_cjk_char(chars[start]);
+            segs.push(Seg::Token {
+                text: chars[start..i].iter().collect(),
+                single_cjk,
+            });
+        }
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut idx = 0;
+    while idx < segs.len() {
+        if let Seg::Token {
+            text: first_tok,
+            single_cjk: true,
+        } = &segs[idx]
+        {
+            // Scan maximal alternating run: SingleCjk, Space, SingleCjk, ...
+            let mut end = idx;
+            while end + 2 < segs.len()
+                && matches!(segs[end + 1], Seg::Space(_))
+                && matches!(
+                    segs[end + 2],
+                    Seg::Token {
+                        single_cjk: true,
+                        ..
+                    }
+                )
+            {
+                end += 2;
+            }
+            if end > idx {
+                let mut k = idx;
+                while k <= end {
+                    if let Seg::Token { text: tok, .. } = &segs[k] {
+                        out.push_str(tok);
+                    }
+                    k += 2;
+                }
+                idx = end + 1;
+                continue;
+            }
+            out.push_str(first_tok);
+            idx += 1;
+        } else {
+            match &segs[idx] {
+                Seg::Space(ws) => out.push_str(ws),
+                Seg::Token { text: tok, .. } => out.push_str(tok),
+            }
+            idx += 1;
         }
     }
     out
@@ -304,18 +337,18 @@ fn fold_latin_diacritic(ch: char, out: &mut String) {
 }
 
 /// Normalizes text for risk-raising matching: strips invisible/format/combining marks, composes
-/// macOS NFD Hangul and Kana, folds Cyrillic/Greek homoglyphs, Math Alphanumerics, fullwidth
-/// ASCII/currency, small dollar, lowercases, and folds Latin diacritics.
+/// macOS NFD Hangul and Kana, folds Math Alphanumerics and fullwidth ASCII/currency, lowercases
+/// BEFORE Cyrillic/Greek homoglyph folding, and folds Latin diacritics.
 pub(crate) fn normalize_for_risk(text: &str) -> String {
     let composed = strip_and_compose_nfd(text);
     let mut out = String::with_capacity(text.len());
     for raw in composed {
-        let mapped = fold_confusable_for_risk(raw);
-        let folded_width = if let Some(math_ascii) = fold_math_alphanumeric(mapped) {
+        let pre = fold_uppercase_confusable_before_lower(raw);
+        let folded_width = if let Some(math_ascii) = fold_math_alphanumeric(pre) {
             math_ascii
         } else {
-            match mapped {
-                '\u{FF01}'..='\u{FF5E}' => char::from_u32(mapped as u32 - 0xFEE0).unwrap_or(mapped),
+            match pre {
+                '\u{FF01}'..='\u{FF5E}' => char::from_u32(pre as u32 - 0xFEE0).unwrap_or(pre),
                 '\u{3000}' => ' ',
                 '\u{FE69}' => '$',
                 '￥' => '¥',
@@ -326,7 +359,8 @@ pub(crate) fn normalize_for_risk(text: &str) -> String {
             }
         };
         for lc in folded_width.to_lowercase() {
-            fold_latin_diacritic(lc, &mut out);
+            let mapped = fold_confusable_for_risk(lc);
+            fold_latin_diacritic(mapped, &mut out);
         }
     }
     out

@@ -23,8 +23,8 @@ pub use structure::{
     is_wallet_button_text, record_field_hint,
 };
 use structure::{
-    classify_local_or_unknown, has_cancel_commitment_noun, has_cancel_word, is_safe_pay_exit,
-    is_structural_safe, is_web_submit_button,
+    classify_local_or_unknown, has_cancel_commitment_noun, has_cancel_word,
+    is_plain_text_set_value, is_safe_pay_exit, is_structural_safe, is_web_submit_button,
 };
 
 /// Refusal prefix when a previously approved Step no longer matches the live page.
@@ -599,14 +599,14 @@ fn check_payment_rules(
         }
     }
 
-    // 5. Weak pay word + payment evidence / amount / incomplete container / incomplete web submit -> Pay.
+    // 5. Weak pay word + payment evidence / amount / incomplete container / incomplete web rest -> Pay.
     let has_weak_pay = target_texts(facts).any(has_weak_pay_signal);
     if has_weak_pay {
         let elevated = facts.scope.payment.amount
             || facts.scope.payment.has_any_evidence()
             || facts.scope.rest_payment.has_any_evidence()
             || facts.scope.read.is_incomplete()
-            || (facts.scope.rest_read.is_incomplete() && is_web_submit_button(facts));
+            || (facts.scope.rest_read.is_incomplete() && facts.scope.in_web_content);
         if elevated {
             return Some(HandsClass::Pay);
         }
@@ -614,8 +614,15 @@ fn check_payment_rules(
 
     // 7. Container or rest is Partial/Unread + target is commit/unknown + (amount or web submit).
     // Evaluated BEFORE Step 6's Commit(WeakPayWord) return to preserve monotonicity.
+    // Non-payment plain text-role SetValue (e.g. typing into a search box on a partial-read page
+    // with a price) falls through to Commit(PartialRead) instead of Pay; payment-field/Luhn/newline
+    // SetValue is already caught by Rules 1-3 or excluded by `is_plain_text_set_value`.
     let any_incomplete = facts.scope.read.is_incomplete() || facts.scope.rest_read.is_incomplete();
-    if any_incomplete && !safe_exit {
+    let plain_text_edit = is_plain_text_set_value(facts)
+        && commit == TextCommitLevel::None
+        && !facts.is_default_button
+        && !has_weak_pay;
+    if any_incomplete && !safe_exit && !plain_text_edit {
         let is_known_nav = !facts.scope.in_web_content
             && facts.role != "AXLink"
             && !is_web_submit_button(facts)

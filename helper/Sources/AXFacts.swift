@@ -3,6 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import CryptoKit
 import Foundation
+import Security
 
 extension AXEngine {
     // MARK: - Witness Hashing, Luhn Redaction, Screen State & Menu Policy
@@ -59,6 +60,31 @@ extension AXEngine {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Process-local 32-byte random salt generated once per helper launch so value/row digests
+    /// stay deterministic within a process lifetime (precheck == execute) while preventing offline
+    /// brute-force guessing of short CVVs/PINs from captured IPC/witness digests.
+    private static let processDigestSalt: Data = {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess {
+            return Data(bytes)
+        }
+        var rng = SystemRandomNumberGenerator()
+        for i in 0..<bytes.count {
+            bytes[i] = UInt8.random(in: 0...255, using: &rng)
+        }
+        return Data(bytes)
+    }()
+
+    static func saltedSha256Hex(_ text: String, domain: String = "v3") -> String {
+        var hasher = SHA256()
+        hasher.update(data: processDigestSalt)
+        hasher.update(data: Data(domain.utf8))
+        hasher.update(data: Data([0]))
+        hasher.update(data: Data(text.utf8))
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     static func isInvisibleOrFormatScalar(_ v: UInt32) -> Bool {
         v == 0x00AD
             || v == 0x034F
@@ -83,8 +109,10 @@ extension AXEngine {
     }
 
     static func cleanDisplayText(_ raw: String, maxLen: Int = 200) -> String {
+        guard maxLen > 0 else { return "" }
         var cleaned = ""
-        cleaned.reserveCapacity(min(raw.count, maxLen))
+        cleaned.reserveCapacity(min(raw.utf8.count, maxLen))
+        var scalarCount = 0
         var lastWasSpace = true
         for scalar in raw.unicodeScalars {
             if isInvisibleOrFormatScalar(scalar.value) {
@@ -93,13 +121,15 @@ extension AXEngine {
             if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.whitespacesAndNewlines.contains(scalar) {
                 if !lastWasSpace {
                     cleaned.append(" ")
+                    scalarCount += 1
                     lastWasSpace = true
                 }
             } else {
                 cleaned.unicodeScalars.append(scalar)
+                scalarCount += 1
                 lastWasSpace = false
             }
-            if cleaned.count >= maxLen {
+            if scalarCount >= maxLen {
                 break
             }
         }
@@ -118,6 +148,11 @@ extension AXEngine {
         return String(redacted.prefix(maxLen)).trimmingCharacters(in: .whitespaces)
     }
 
+    private enum LuhnSeparatorKind: Equatable {
+        case space
+        case dash
+    }
+
     private static func asciiDigitValue(_ ch: Character) -> Int? {
         guard ch.unicodeScalars.count == 1, let v = ch.unicodeScalars.first?.value else { return nil }
         if (0x30...0x39).contains(v) { return Int(v - 0x30) }
@@ -125,11 +160,21 @@ extension AXEngine {
         return nil
     }
 
-    private static func isLuhnSeparator(_ ch: Character) -> Bool {
-        guard ch.unicodeScalars.count == 1, let v = ch.unicodeScalars.first?.value else { return false }
-        return v == 0x20 || v == 0x2D || v == 0x00A0 || (0x2000...0x200A).contains(v)
+    private static func luhnSeparatorKind(_ ch: Character) -> LuhnSeparatorKind? {
+        guard ch.unicodeScalars.count == 1, let v = ch.unicodeScalars.first?.value else { return nil }
+        if v == 0x20 || v == 0x00A0 || (0x2000...0x200A).contains(v)
             || v == 0x202F || v == 0x205F || v == 0x3000
-            || (0x2010...0x2015).contains(v) || v == 0x2212 || v == 0xFE63 || v == 0xFF0D
+        {
+            return .space
+        }
+        if v == 0x2D || (0x2010...0x2015).contains(v) || v == 0x2212 || v == 0xFE63 || v == 0xFF0D {
+            return .dash
+        }
+        return nil
+    }
+
+    private static func isLuhnSeparator(_ ch: Character) -> Bool {
+        luhnSeparatorKind(ch) != nil
     }
 
     private static func passesLuhn(_ digits: ArraySlice<Int>) -> Bool {
@@ -148,7 +193,7 @@ extension AXEngine {
 
     private static func stripInvisibleForLuhn(_ raw: String) -> String {
         var out = ""
-        out.reserveCapacity(raw.count)
+        out.reserveCapacity(raw.utf8.count)
         for scalar in raw.unicodeScalars where !isInvisibleOrFormatScalar(scalar.value) {
             out.unicodeScalars.append(scalar)
         }
@@ -170,8 +215,9 @@ extension AXEngine {
         return passesLuhn(digits[...])
     }
 
-    /// Sliding 13-19 digit window check for embedded or standalone card numbers.
-    static func containsLuhnCardNumber(_ raw: String) -> Bool {
+    /// Loose sliding 13-19 digit window check used ONLY for redaction so PANs adjacent to dates
+    /// or expiries (`"2026-12-16 4242..."`, `"4111... 12/28"`) are always redacted.
+    static func containsLuhnForRedaction(_ raw: String) -> Bool {
         let cleaned = stripInvisibleForLuhn(raw)
         let chars = Array(cleaned)
         var i = 0
@@ -205,6 +251,77 @@ extension AXEngine {
             }
         }
         return false
+    }
+
+    /// Group-boundary-aligned Luhn check for `Pay` classification: accepts standalone card numbers
+    /// or embedded 13-19 digit sequences aligned to digit-group boundaries with consistent separator
+    /// kind and non-zero leading digit (so two phone numbers like `010-1234-5678 010-9876-5432`
+    /// never falsely classify a page as a payment form).
+    static func containsLuhnForPaymentClassification(_ raw: String) -> Bool {
+        let cleaned = stripInvisibleForLuhn(raw)
+        if looksLikeLuhnCardNumber(cleaned) {
+            let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let first = trimmed.first, let d = asciiDigitValue(first), d != 0 {
+                return true
+            }
+        }
+        let chars = Array(cleaned)
+        var i = 0
+        while i < chars.count {
+            if asciiDigitValue(chars[i]) != nil {
+                var groups: [[Int]] = []
+                var seps: [LuhnSeparatorKind] = []
+                var j = i
+                while j < chars.count {
+                    var grp: [Int] = []
+                    while j < chars.count, let d = asciiDigitValue(chars[j]) {
+                        grp.append(d)
+                        j += 1
+                    }
+                    if !grp.isEmpty {
+                        groups.append(grp)
+                    }
+                    if j + 1 < chars.count,
+                       let sep = luhnSeparatorKind(chars[j]),
+                       asciiDigitValue(chars[j + 1]) != nil
+                    {
+                        seps.append(sep)
+                        j += 1
+                    } else {
+                        break
+                    }
+                }
+                for start in 0..<groups.count {
+                    guard let firstDigit = groups[start].first, firstDigit != 0 else { continue }
+                    var acc: [Int] = []
+                    var requiredSep: LuhnSeparatorKind?
+                    for end in start..<groups.count {
+                        if end > start {
+                            let sep = seps[end - 1]
+                            if let req = requiredSep, req != sep {
+                                break
+                            }
+                            requiredSep = sep
+                        }
+                        acc.append(contentsOf: groups[end])
+                        if acc.count > 19 {
+                            break
+                        }
+                        if acc.count >= 13 && passesLuhn(acc[...]) {
+                            return true
+                        }
+                    }
+                }
+                i = j
+            } else {
+                i += 1
+            }
+        }
+        return false
+    }
+
+    static func containsLuhnCardNumber(_ raw: String) -> Bool {
+        containsLuhnForPaymentClassification(raw)
     }
 
     /// Replaces standalone or embedded Luhn-valid 13-19 digit card numbers with `[card number]`
@@ -455,67 +572,201 @@ extension AXEngine {
         "AXDateField",
     ]
 
-    /// Extracts human-readable text for an AppKit `AXRow` / `AXOutlineRow` / `AXCell` / ancestor row
-    /// by falling back to child `AXCell` / `AXStaticText` values when the row's own title is empty.
-    private func extractRowText(
-        _ node: any AXNode,
-        attrs: BatchedNodeAttrs,
-        expectedPid: pid_t,
-        remainingDepth: Int = 2
-    ) -> String {
-        let rawTitle = attrs.title.value ?? ""
-        let desc = attrs.description.value ?? ""
-        let ident = attrs.identifier.value ?? ""
-        let linked = node.linkedLabelText(expectedPid: expectedPid) ?? ""
-        let own = !rawTitle.isEmpty ? rawTitle
-            : (!desc.isEmpty ? desc : (!linked.isEmpty ? linked : ""))
-        if !own.isEmpty {
-            return Self.cleanAndRedactText(own, maxLen: 200)
+    /// Known leaf roles whose read errors in Pass B may be tolerated up to `maxOutsideSiblingErrors`.
+    /// Any read error on ANY other role (including containers, tables, rows, cells, lists, outlines,
+    /// layout areas, toolbars, web areas, or `AXUnknown`) MUST immediately mark `restRead = "partial"`.
+    private static let passBToleratedLeafRoles: Set<String> = [
+        "AXStaticText",
+        "AXImage",
+        "AXSplitter",
+        "AXGrowArea",
+        "AXScrollBar",
+        "AXValueIndicator",
+        "AXRulerMarker",
+        "AXRelevanceIndicator",
+        "AXBusyIndicator",
+        "AXHelpTag",
+    ]
+
+    /// Ancestor roles/subroles that identify a row, cell, or list item for row-shift protection
+    /// (excludes arbitrary outer `AXGroup` wrappers so unrelated page changes don't void a Yes).
+    private static func isRowShiftAncestor(role: String, subrole: String) -> Bool {
+        if role == "AXRow" || role == "AXOutlineRow" || role == "AXCell" || role == "AXListItem" {
+            return true
         }
-        guard remainingDepth > 0 else {
-            return Self.cleanAndRedactText(ident, maxLen: 200)
-        }
-        let (children, status) = node.childrenWithStatus()
-        guard status == .ok else {
-            return Self.cleanAndRedactText(ident, maxLen: 200)
-        }
-        var parts: [String] = []
-        for child in children.prefix(16) where child.belongsToPid(expectedPid) {
-            let ca = child.readBatchedAttrs()
-            if ca.hasReadError || Self.isSecureAttrs(ca) { continue }
-            let cRole = ca.role.value ?? ""
-            if Self.staticTextRoles.contains(cRole) {
-                let (v, _) = child.displayValueWithStatus(role: cRole, maxLen: 1024)
-                let txt = Self.cleanAndRedactText((v?.isEmpty == false) ? v! : (ca.title.value ?? ""), maxLen: 100)
-                if !txt.isEmpty && !parts.contains(txt) {
-                    parts.append(txt)
-                }
-            } else if cRole == "AXCell" || cRole == "AXGroup" || cRole == "AXRow" || cRole == "AXOutlineRow" {
-                let nested = extractRowText(child, attrs: ca, expectedPid: expectedPid, remainingDepth: remainingDepth - 1)
-                if !nested.isEmpty && !parts.contains(nested) {
-                    parts.append(nested)
-                }
-            } else if cRole == "AXTextField",
-                      let v = child.displayValueWithStatus(role: cRole, maxLen: 1024).0,
-                      !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return subrole == "AXTableRow" || subrole == "AXOutlineRow" || subrole == "AXListItem"
+    }
+
+    /// Returns `true` when `text` contains a digit, currency symbol, or wallet/payment signal and
+    /// therefore matters for `container.texts` (so ordinary prose paragraphs on large chat/mail/shop
+    /// pages do not trip the 120-text cap and falsely mark `containerRead = "partial"`).
+    static func hasAmountOrWalletSignal(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x30...0x39).contains(v) || (0xFF10...0xFF19).contains(v)
+                || v == 0x24 || v == 0xFE69
+                || v == 0x20AC
+                || v == 0x00A3 || v == 0xFFE1
+                || v == 0x00A5 || v == 0xFFE5
+                || v == 0x20A9 || v == 0xFFE6
+                || v == 0x20B9
+                || v == 0x00A2 || v == 0xFFE0
+                || v == 0xC6D0 || v == 0x5186 || v == 0x5143
             {
-                let txt = Self.cleanAndRedactText(v, maxLen: 100)
-                if !txt.isEmpty && !parts.contains(txt) {
-                    parts.append(txt)
+                return true
+            }
+        }
+        let lower = HandsPolicy.asciiLower(text)
+        for tok in [
+            "pay", "paypal", "wallet", "kakaopay", "naverpay", "tosspay",
+            "카카오", "네이버페이", "토스페이", "삼성페이", "애플페이",
+            "アップルペイ", "微信支付", "支付宝", "zł",
+        ] {
+            if lower.contains(tok) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Extracts BOTH a full raw salted digest (BEFORE redaction, WITHOUT 16-child / 4-part / 100-200
+    /// char truncation) and a cleaned, redacted display preview for an enclosing row/cell/list-item
+    /// or selected row. Sets `complete = false` if any read error, PID mismatch, or safety cap fires.
+    private func extractRowContext(
+        _ root: any AXNode,
+        attrs rootAttrs: BatchedNodeAttrs,
+        expectedPid: pid_t,
+        maxNodes: Int = 512,
+        maxDepth: Int = 8,
+        maxRawBytes: Int = 256 * 1024,
+        maxValueBytes: Int = 4 * 1024 * 1024
+    ) -> (display: String, rawDigest: String, complete: Bool) {
+        var complete = !rootAttrs.hasReadError
+        var visited = 0
+        var rawBytes = 0
+        var rawParts: [String] = []
+        var displayParts: [String] = []
+
+        func appendRaw(_ piece: String) {
+            guard !piece.isEmpty else { return }
+            let byteCount = piece.utf8.count
+            if rawBytes + byteCount > maxRawBytes {
+                complete = false
+                let remaining = max(0, maxRawBytes - rawBytes)
+                if remaining > 0 {
+                    rawParts.append(String(piece.utf8.prefix(remaining)) ?? "")
+                    rawBytes = maxRawBytes
+                }
+                return
+            }
+            rawParts.append(piece)
+            rawBytes += byteCount
+        }
+
+        func appendDisplay(_ raw: String) {
+            guard displayParts.count < 4 else { return }
+            let clean = Self.cleanAndRedactText(raw, maxLen: 100)
+            if !clean.isEmpty && !displayParts.contains(clean) {
+                displayParts.append(clean)
+            }
+        }
+
+        func walkRow(_ node: any AXNode, attrs: BatchedNodeAttrs, depth: Int) {
+            if depth > maxDepth || visited >= maxNodes {
+                complete = false
+                return
+            }
+            guard node.belongsToPid(expectedPid) else {
+                complete = false
+                return
+            }
+            visited += 1
+            if attrs.hasReadError {
+                complete = false
+                return
+            }
+            let role = attrs.role.value ?? ""
+            let rawTitle = attrs.title.value ?? ""
+            let desc = attrs.description.value ?? ""
+            let ident = attrs.identifier.value ?? ""
+            let (linkedOpt, linkedSt) = node.linkedLabelTextWithStatus(expectedPid: expectedPid)
+            if linkedSt == .error { complete = false }
+            let linked = linkedOpt ?? ""
+
+            if Self.isSecureAttrs(attrs) {
+                let filled = node.secureFieldIsFilled().map { $0 ? "filled" : "empty" } ?? "unknown"
+                appendRaw("sec:\(role):\(ident):\(filled)")
+                return
+            }
+
+            if !rawTitle.isEmpty { appendRaw("t:\(rawTitle)") }
+            if !desc.isEmpty { appendRaw("d:\(desc)") }
+            if !linked.isEmpty { appendRaw("l:\(linked)") }
+            if !ident.isEmpty { appendRaw("i:\(ident)") }
+
+            let ownDisplay = !rawTitle.isEmpty ? rawTitle : (!desc.isEmpty ? desc : linked)
+            if !ownDisplay.isEmpty && (depth == 0 || Self.staticTextRoles.contains(role)) {
+                appendDisplay(ownDisplay)
+            }
+
+            if Self.staticTextRoles.contains(role) || Self.valueFieldRoles.contains(role) {
+                let (valRaw, valSt, valTrunc) = node.rawValueWithStatus(role: role, maxBytes: maxValueBytes)
+                if valSt == .error || valTrunc {
+                    complete = false
+                }
+                if let valRaw, !valRaw.isEmpty {
+                    appendRaw("v:\(role):\(valRaw)")
+                    if Self.staticTextRoles.contains(role) {
+                        appendDisplay(valRaw)
+                    } else if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" {
+                        let isPaySens = Self.isPaymentSensitiveField(
+                            label: ownDisplay,
+                            id: ident,
+                            placeholder: attrs.placeholder.value ?? ""
+                        )
+                        if !isPaySens {
+                            appendDisplay(valRaw)
+                        }
+                    }
                 }
             }
-            if parts.count >= 4 { break }
+
+            let (children, childStatus) = node.childrenWithStatus()
+            if childStatus == .error {
+                complete = false
+                return
+            }
+            if !children.isEmpty && depth >= maxDepth {
+                complete = false
+                return
+            }
+            for child in children {
+                if visited >= maxNodes {
+                    complete = false
+                    break
+                }
+                let ca = child.readBatchedAttrs()
+                walkRow(child, attrs: ca, depth: depth + 1)
+            }
         }
-        if !parts.isEmpty {
-            return Self.cleanAndRedactText(parts.joined(separator: " · "), maxLen: 200)
+
+        walkRow(root, attrs: rootAttrs, depth: 0)
+        let display: String
+        if !displayParts.isEmpty {
+            display = Self.cleanAndRedactText(displayParts.joined(separator: " · "), maxLen: 200)
+        } else {
+            display = Self.cleanAndRedactText(rootAttrs.identifier.value ?? "", maxLen: 200)
         }
-        return Self.cleanAndRedactText(ident, maxLen: 200)
+        let digestInput = rawParts.joined(separator: "\u{1f}") + (complete ? "\u{1f}ok" : "\u{1f}partial")
+        let rawDigest = Self.saltedSha256Hex(digestInput, domain: "row-raw")
+        return (display: display, rawDigest: rawDigest, complete: complete)
     }
 
     private func resolveContainerAndOrigins(
         target: any AXNode,
         window: any AXNode,
-        expectedPid: pid_t
+        expectedPid: pid_t,
+        maxValueBytes: Int = 4 * 1024 * 1024
     ) -> (
         container: any AXNode,
         containerPath: [[String: String]],
@@ -530,9 +781,13 @@ extension AXEngine {
         var chainFromTarget: [(node: any AXNode, attrs: BatchedNodeAttrs)] = []
         var cur: (any AXNode)? = target
         var reachedWindow = false
+        var sawAncestryReadError = false
         for _ in 0..<maxTreeDepth {
             guard let n = cur, n.belongsToPid(expectedPid) else { break }
             let attrs = n.readBatchedAttrs()
+            if attrs.hasReadError {
+                sawAncestryReadError = true
+            }
             chainFromTarget.append((n, attrs))
             if n.isEqualNode(window) {
                 reachedWindow = true
@@ -540,9 +795,12 @@ extension AXEngine {
             }
             cur = n.parentNode()
         }
-        let ancestryIncomplete = !reachedWindow
-        if ancestryIncomplete {
-            chainFromTarget.append((window, window.readBatchedAttrs()))
+        if !reachedWindow {
+            let winAttrs = window.readBatchedAttrs()
+            if winAttrs.hasReadError {
+                sawAncestryReadError = true
+            }
+            chainFromTarget.append((window, winAttrs))
         }
 
         // Collect inner (nearest) and outer (outermost) AXWebArea URLs & normalized origins.
@@ -629,29 +887,39 @@ extension AXEngine {
             ])
         }
 
-        // Collect ancestors strictly between target (idx 0) and chosen container (for row-shift hashing).
+        // Walk the ENTIRE target-to-window chain (including ancestors ABOVE an inner AXToolbar/form
+        // container) collecting row, cell, and list-item context ONLY (excluding arbitrary outer
+        // AXGroup wrappers so unrelated page changes do not void a valid Yes).
         var targetAncestors: [[String: String]] = []
-        if chosenIdx > 1 {
-            for idx in 1..<chosenIdx {
+        var rowContextIncomplete = false
+        if chainFromTarget.count > 1 {
+            for idx in 1..<chainFromTarget.count {
                 let item = chainFromTarget[idx]
                 let role = item.attrs.role.value ?? ""
+                let subrole = item.attrs.subrole.value ?? ""
+                guard Self.isRowShiftAncestor(role: role, subrole: subrole) else {
+                    continue
+                }
                 let ident = Self.cleanAndRedactText(item.attrs.identifier.value ?? "", maxLen: 120)
-                let rowText: String
-                if role == "AXRow" || role == "AXOutlineRow" || role == "AXCell" || role == "AXGroup" {
-                    rowText = extractRowText(item.node, attrs: item.attrs, expectedPid: expectedPid, remainingDepth: 2)
-                } else {
-                    rowText = Self.cleanAndRedactText(item.attrs.title.value ?? item.attrs.description.value ?? "", maxLen: 200)
+                let rowCtx = extractRowContext(
+                    item.node,
+                    attrs: item.attrs,
+                    expectedPid: expectedPid,
+                    maxValueBytes: maxValueBytes
+                )
+                if !rowCtx.complete {
+                    rowContextIncomplete = true
                 }
-                if !role.isEmpty || !ident.isEmpty || !rowText.isEmpty {
-                    targetAncestors.append([
-                        "role": role,
-                        "identifier": ident,
-                        "text": rowText,
-                    ])
-                }
+                targetAncestors.append([
+                    "role": role,
+                    "identifier": ident,
+                    "text": rowCtx.display,
+                    "text_sha256": rowCtx.rawDigest,
+                ])
             }
         }
 
+        let ancestryIncomplete = !reachedWindow || sawAncestryReadError || rowContextIncomplete
         return (
             container: chainFromTarget[chosenIdx].node,
             containerPath: path,
@@ -669,15 +937,23 @@ extension AXEngine {
     ///   node or silent cap inside the container marks `containerRead = "partial"`.
     /// - Pass B walks the rest of the window (and the whole window when Pass A was partial!)
     ///   for payment fields (including nested `AXWebArea`s) plus whole-window inputs & selected rows
-    ///   (4,000 nodes, depth 48, 400 ms). Subtree root errors (`AXWebArea` / unknown role / `children`
-    ///   error) immediately mark `restRead = "partial"`; leaf sibling errors tolerate up to 16.
+    ///   (4,000 nodes, depth 48, 400 ms). Read errors are tolerated (up to 16) ONLY on known leaf
+    ///   roles; any non-leaf/container/table/row/cell/list/outline/layout/toolbar/unknown role
+    ///   error immediately marks `restRead = "partial"`.
     func inspectScopedContextNode(
         target: any AXNode,
         window: any AXNode,
         windowTitle: String,
-        expectedPid: pid_t
+        expectedPid: pid_t,
+        maxFullValueBytesOverride: Int? = nil
     ) -> ScopedContextSummary {
-        let resolved = resolveContainerAndOrigins(target: target, window: window, expectedPid: expectedPid)
+        let maxFullValueBytes = maxFullValueBytesOverride ?? (4 * 1024 * 1024)
+        let resolved = resolveContainerAndOrigins(
+            target: target,
+            window: window,
+            expectedPid: expectedPid,
+            maxValueBytes: maxFullValueBytes
+        )
         let containerNode = resolved.container
         let containerAttrs = containerNode.readBatchedAttrs()
         let containerRole = containerAttrs.role.value ?? ""
@@ -706,11 +982,21 @@ extension AXEngine {
         var containerFieldHints: [FieldHintFact] = []
         var containerTexts: [String] = []
         var containerEditableValues: [[String: String]] = []
+        var allContainerValueDigests: [String] = []
+        var containerValuesCount = 0
         var fields: [[String: String]] = []
         var textWindowInputs: [[String: String]] = []
         var otherWindowInputs: [[String: String]] = []
         var allWindowInputDigests: [String] = []
         var selectedRows: [String] = []
+        var selectedRowDigests: [String] = []
+        var selectedRowsCount = 0
+        var passAVisitedNodes: Set<AXNodeRef> = []
+
+        func recordContainerValue(role: String, id: String, label: String, fullHash: String) {
+            containerValuesCount += 1
+            allContainerValueDigests.append("\(role):\(id):\(label):\(fullHash)")
+        }
 
         func recordWindowInput(_ entry: [String: String], role: String, fullHash: String) {
             let id = entry["id"] ?? ""
@@ -723,6 +1009,33 @@ extension AXEngine {
             }
         }
 
+        func recordSelectedRow(
+            _ node: any AXNode,
+            attrs: BatchedNodeAttrs,
+            inPassA: Bool
+        ) {
+            let rowCtx = extractRowContext(
+                node,
+                attrs: attrs,
+                expectedPid: expectedPid,
+                maxValueBytes: maxFullValueBytes
+            )
+            if !rowCtx.complete {
+                if inPassA {
+                    containerRead = "partial"
+                } else {
+                    restRead = "partial"
+                }
+            }
+            selectedRowsCount += 1
+            selectedRowDigests.append(rowCtx.rawDigest)
+            if !rowCtx.display.isEmpty && selectedRows.count < 40 {
+                selectedRows.append(rowCtx.display)
+            }
+        }
+
+        var restRead = "complete"
+
         func walkContainer(_ node: any AXNode, rawDepth: Int) {
             if Date() >= containerDeadline || rawDepth > maxTreeDepth || containerVisited >= maxContainerNodes {
                 containerRead = "partial"
@@ -733,6 +1046,7 @@ extension AXEngine {
                 return
             }
             containerVisited += 1
+            passAVisitedNodes.insert(AXNodeRef(node: node))
             let attrs = node.readBatchedAttrs()
             if attrs.hasReadError {
                 // Strict inside-container rule: ANY unread node inside container makes it Partial.
@@ -761,7 +1075,7 @@ extension AXEngine {
             if Self.isSecureAttrs(attrs) {
                 let filled = node.secureFieldIsFilled()
                 let filledText = filled.map { $0 ? "filled" : "empty" } ?? "unknown"
-                let valHash = Self.sha256Hex("secure:\(filledText)")
+                let valHash = Self.saltedSha256Hex("secure:\(filledText)", domain: "field-val")
                 containerFieldHints.append(FieldHintFact(
                     label: keyLabel,
                     id: cleanIdent,
@@ -777,6 +1091,7 @@ extension AXEngine {
                     "value_sha256": valHash,
                 ]
                 containerEditableValues.append(entry)
+                recordContainerValue(role: role, id: cleanIdent, label: keyLabel, fullHash: valHash)
                 recordWindowInput(entry, role: role, fullHash: valHash)
                 return
             }
@@ -788,29 +1103,34 @@ extension AXEngine {
                     } else {
                         containerRead = "partial"
                     }
-                    if containerTexts.count < 120 {
-                        containerTexts.append(keyLabel)
-                    } else {
-                        containerRead = "partial"
+                    if Self.hasAmountOrWalletSignal(keyLabel) {
+                        if containerTexts.count < 120 {
+                            containerTexts.append(keyLabel)
+                        } else {
+                            containerRead = "partial"
+                        }
                     }
                 }
             } else if Self.staticTextRoles.contains(role) {
-                let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: 65536)
-                if valSt == .error { containerRead = "partial" }
-                let text = Self.cleanAndRedactText((valRaw?.isEmpty == false) ? valRaw! : rawTitle, maxLen: 200)
-                if !text.isEmpty {
-                    if containerTexts.count < 120 {
-                        containerTexts.append(text)
-                    } else {
-                        containerRead = "partial"
+                let (valRaw, valSt, valTrunc) = node.rawValueWithStatus(role: role, maxBytes: maxFullValueBytes)
+                if valSt == .error || valTrunc { containerRead = "partial" }
+                let rawText = (valRaw?.isEmpty == false) ? valRaw! : rawTitle
+                if Self.hasAmountOrWalletSignal(rawText) {
+                    let text = Self.cleanAndRedactText(rawText, maxLen: 200)
+                    if !text.isEmpty {
+                        if containerTexts.count < 120 {
+                            containerTexts.append(text)
+                        } else {
+                            containerRead = "partial"
+                        }
                     }
                 }
             } else if Self.valueFieldRoles.contains(role) {
-                let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: 65536)
-                if valSt == .error { containerRead = "partial" }
+                let (valRaw, valSt, valTrunc) = node.rawValueWithStatus(role: role, maxBytes: maxFullValueBytes)
+                if valSt == .error || valTrunc { containerRead = "partial" }
                 let fullVal = valRaw ?? ""
-                let valHash = Self.sha256Hex(fullVal)
-                let isLuhn = Self.containsLuhnCardNumber(fullVal)
+                let valHash = Self.saltedSha256Hex(fullVal, domain: "field-val")
+                let isLuhn = Self.containsLuhnForPaymentClassification(fullVal)
                 let isPaySensitive = Self.isPaymentSensitiveField(label: keyLabel, id: cleanIdent, placeholder: placeholder)
                 containerFieldHints.append(FieldHintFact(
                     label: keyLabel,
@@ -835,6 +1155,7 @@ extension AXEngine {
                     "value_sha256": valHash,
                 ]
                 containerEditableValues.append(entry)
+                recordContainerValue(role: role, id: cleanIdent, label: keyLabel, fullHash: valHash)
                 recordWindowInput(entry, role: role, fullHash: valHash)
                 if !isLuhn && !isPaySensitive && !safeVal.isEmpty && fields.count < 20 {
                     fields.append([
@@ -846,10 +1167,7 @@ extension AXEngine {
             }
 
             if matchesSelectedRow(role: role, attrs: attrs) {
-                let rowText = extractRowText(node, attrs: attrs, expectedPid: expectedPid, remainingDepth: 2)
-                if !rowText.isEmpty && selectedRows.count < 40 {
-                    selectedRows.append(rowText)
-                }
+                recordSelectedRow(node, attrs: attrs, inPassA: true)
             }
 
             let (children, childStatus) = node.childrenWithStatus()
@@ -871,7 +1189,6 @@ extension AXEngine {
         // --- Pass B: Rest of Window (payment fields + whole-window inputs & selected rows) ---
         // Also runs across `window` when Pass A was partial (even if containerNode == window or AXWebArea)
         // so Pass A's 1,500-node cap can never hide a card form at node #1,700.
-        var restRead = "complete"
         var restFieldHints: [FieldHintFact] = []
         let skipContainerInRest = (containerRead == "complete")
         let shouldRunPassB = !containerNode.isEqualNode(window) || containerRead != "complete"
@@ -896,27 +1213,20 @@ extension AXEngine {
                 let attrs = node.readBatchedAttrs()
                 if attrs.hasReadError {
                     let role = attrs.role.value ?? ""
-                    // Subtree root error (unknown role, AXWebArea, or container role) MUST mark
-                    // restRead = "partial" immediately instead of hiding behind outsideErrors <= 16.
-                    if attrs.role.status == .error
-                        || role == "AXWebArea"
-                        || role == "AXScrollArea"
-                        || role == "AXGroup"
-                        || role == "AXSheet"
-                        || role == "AXDialog"
-                        || role == "AXSplitGroup"
-                        || role == "AXTabGroup"
-                        || role == "AXWindow"
-                    {
-                        restRead = "partial"
-                    } else {
+                    // Tolerate read errors (up to budget) ONLY on known leaf roles. Any error on a
+                    // non-leaf/container/table/row/cell/list/outline/layout/toolbar/unknown role
+                    // MUST immediately mark restRead = "partial".
+                    if attrs.role.status == .ok && Self.passBToleratedLeafRoles.contains(role) {
                         outsideErrors += 1
                         if outsideErrors > maxOutsideSiblingErrors {
                             restRead = "partial"
                         }
+                    } else {
+                        restRead = "partial"
                     }
                     return
                 }
+                let alreadyRecordedInPassA = passAVisitedNodes.contains(AXNodeRef(node: node))
                 let role = attrs.role.value ?? ""
                 let rawTitle = attrs.title.value ?? ""
                 let desc = attrs.description.value ?? ""
@@ -924,8 +1234,12 @@ extension AXEngine {
                 let placeholder = Self.cleanAndRedactText(attrs.placeholder.value ?? "", maxLen: 200)
                 let (linkedOpt, linkedSt) = node.linkedLabelTextWithStatus(expectedPid: expectedPid)
                 if linkedSt == .error {
-                    outsideErrors += 1
-                    if outsideErrors > maxOutsideSiblingErrors { restRead = "partial" }
+                    if Self.passBToleratedLeafRoles.contains(role) {
+                        outsideErrors += 1
+                        if outsideErrors > maxOutsideSiblingErrors { restRead = "partial" }
+                    } else {
+                        restRead = "partial"
+                    }
                 }
                 let linked = linkedOpt ?? ""
                 let cleanIdent = Self.cleanAndRedactText(ident, maxLen: 120)
@@ -937,7 +1251,7 @@ extension AXEngine {
                 if Self.isSecureAttrs(attrs) {
                     let filled = node.secureFieldIsFilled()
                     let filledText = filled.map { $0 ? "filled" : "empty" } ?? "unknown"
-                    let valHash = Self.sha256Hex("secure:\(filledText)")
+                    let valHash = Self.saltedSha256Hex("secure:\(filledText)", domain: "field-val")
                     restFieldHints.append(FieldHintFact(
                         label: keyLabel,
                         id: cleanIdent,
@@ -945,26 +1259,27 @@ extension AXEngine {
                         luhn: false,
                         secure: true
                     ))
-                    let entry: [String: String] = [
-                        "role": role,
-                        "label": keyLabel,
-                        "id": cleanIdent,
-                        "value": filledText,
-                        "value_sha256": valHash,
-                    ]
-                    recordWindowInput(entry, role: role, fullHash: valHash)
+                    if !alreadyRecordedInPassA {
+                        let entry: [String: String] = [
+                            "role": role,
+                            "label": keyLabel,
+                            "id": cleanIdent,
+                            "value": filledText,
+                            "value_sha256": valHash,
+                        ]
+                        recordWindowInput(entry, role: role, fullHash: valHash)
+                    }
                     return
                 }
 
                 if Self.valueFieldRoles.contains(role) {
-                    let (valRaw, valSt) = node.displayValueWithStatus(role: role, maxLen: 65536)
-                    if valSt == .error {
-                        outsideErrors += 1
-                        if outsideErrors > maxOutsideSiblingErrors { restRead = "partial" }
+                    let (valRaw, valSt, valTrunc) = node.rawValueWithStatus(role: role, maxBytes: maxFullValueBytes)
+                    if valSt == .error || valTrunc {
+                        restRead = "partial"
                     }
                     let fullVal = valRaw ?? ""
-                    let valHash = Self.sha256Hex(fullVal)
-                    let isLuhn = Self.containsLuhnCardNumber(fullVal)
+                    let valHash = Self.saltedSha256Hex(fullVal, domain: "field-val")
+                    let isLuhn = Self.containsLuhnForPaymentClassification(fullVal)
                     let isPaySensitive = Self.isPaymentSensitiveField(label: keyLabel, id: cleanIdent, placeholder: placeholder)
                     restFieldHints.append(FieldHintFact(
                         label: keyLabel,
@@ -973,27 +1288,26 @@ extension AXEngine {
                         luhn: isLuhn,
                         secure: false
                     ))
-                    let safeVal: String
-                    if isLuhn {
-                        safeVal = "[card number]"
-                    } else if isPaySensitive {
-                        safeVal = fullVal.isEmpty ? "" : "[payment field]"
-                    } else {
-                        safeVal = Self.cleanAndRedactText(fullVal, maxLen: 200)
+                    if !alreadyRecordedInPassA {
+                        let safeVal: String
+                        if isLuhn {
+                            safeVal = "[card number]"
+                        } else if isPaySensitive {
+                            safeVal = fullVal.isEmpty ? "" : "[payment field]"
+                        } else {
+                            safeVal = Self.cleanAndRedactText(fullVal, maxLen: 200)
+                        }
+                        let entry: [String: String] = [
+                            "role": role,
+                            "label": keyLabel,
+                            "id": cleanIdent,
+                            "value": safeVal,
+                            "value_sha256": valHash,
+                        ]
+                        recordWindowInput(entry, role: role, fullHash: valHash)
                     }
-                    let entry: [String: String] = [
-                        "role": role,
-                        "label": keyLabel,
-                        "id": cleanIdent,
-                        "value": safeVal,
-                        "value_sha256": valHash,
-                    ]
-                    recordWindowInput(entry, role: role, fullHash: valHash)
-                } else if matchesSelectedRow(role: role, attrs: attrs) {
-                    let rowText = extractRowText(node, attrs: attrs, expectedPid: expectedPid, remainingDepth: 2)
-                    if !rowText.isEmpty && selectedRows.count < 40 && !selectedRows.contains(rowText) {
-                        selectedRows.append(rowText)
-                    }
+                } else if matchesSelectedRow(role: role, attrs: attrs), !alreadyRecordedInPassA {
+                    recordSelectedRow(node, attrs: attrs, inPassA: false)
                 }
 
                 let (children, childStatus) = node.childrenWithStatus()
@@ -1015,10 +1329,14 @@ extension AXEngine {
         }
 
         // Prioritize text inputs ahead of checkboxes/popups when capping display windowInputs at 40,
-        // while keeping `windowInputsDigest` uncapped across ALL inputs in the window.
+        // while keeping `windowInputsDigest`, `containerValuesDigest`, and `selectedRowsDigest`
+        // uncapped across ALL entries in the scope/window.
         let windowInputs = Array((textWindowInputs + otherWindowInputs).prefix(40))
-        let windowInputsDigest = Self.sha256Hex(allWindowInputDigests.joined(separator: "\0"))
+        let containerValuesDigest = Self.saltedSha256Hex(allContainerValueDigests.joined(separator: "\0"), domain: "container-values")
+        let containerValuesComplete = (containerRead == "complete")
+        let windowInputsDigest = Self.saltedSha256Hex(allWindowInputDigests.joined(separator: "\0"), domain: "window-inputs")
         let windowInputsComplete = (containerRead == "complete" && restRead == "complete")
+        let selectedRowsDigest = Self.saltedSha256Hex(selectedRowDigests.joined(separator: "\0"), domain: "selected-rows")
 
         // Deterministic scoped state hash (excludes unrelated outside static prose).
         var digestParts: [String] = [
@@ -1030,24 +1348,23 @@ extension AXEngine {
             restRead,
             resolved.originOuter,
             resolved.originInner,
+            containerValuesDigest,
+            String(containerValuesCount),
+            containerValuesComplete ? "1" : "0",
             windowInputsDigest,
             windowInputsComplete ? "1" : "0",
+            selectedRowsDigest,
+            String(selectedRowsCount),
         ]
         for seg in resolved.containerPath {
             digestParts.append("p:\(seg["role"] ?? ""):\(seg["identifier"] ?? "")")
         }
         for anc in resolved.targetAncestors {
-            digestParts.append("a:\(anc["role"] ?? ""):\(anc["identifier"] ?? ""):\(anc["text"] ?? "")")
-        }
-        for ev in containerEditableValues {
-            let vhash = ev["value_sha256"] ?? Self.sha256Hex(ev["value"] ?? "")
-            digestParts.append("v:\(ev["role"] ?? ""):\(ev["id"] ?? ""):\(ev["label"] ?? ""):\(vhash)")
+            let ancHash = anc["text_sha256"] ?? anc["text"] ?? ""
+            digestParts.append("a:\(anc["role"] ?? ""):\(anc["identifier"] ?? ""):\(ancHash)")
         }
         for b in containerButtons {
             digestParts.append("b:\(b)")
-        }
-        for sr in selectedRows {
-            digestParts.append("s:\(sr)")
         }
         let stateHash = Self.sha256Hex(digestParts.joined(separator: "\0"))
 
@@ -1063,12 +1380,17 @@ extension AXEngine {
             containerFieldHints: containerFieldHints,
             containerTexts: containerTexts,
             containerEditableValues: containerEditableValues,
+            containerValuesDigest: containerValuesDigest,
+            containerValuesCount: containerValuesCount,
+            containerValuesComplete: containerValuesComplete,
             restRead: restRead,
             restFieldHints: restFieldHints,
             windowInputs: windowInputs,
             windowInputsDigest: windowInputsDigest,
             windowInputsComplete: windowInputsComplete,
             selectedRows: selectedRows,
+            selectedRowsCount: selectedRowsCount,
+            selectedRowsDigest: selectedRowsDigest,
             originOuter: resolved.originOuter,
             originInner: resolved.originInner,
             pageUrl: resolved.pageUrl,
@@ -1080,7 +1402,8 @@ extension AXEngine {
     }
 
     private func matchesSelectedRow(role: String, attrs: BatchedNodeAttrs) -> Bool {
-        (role == "AXRow" || role == "AXOutlineRow" || role == "AXCell") && attrs.selected.value == true
+        (role == "AXRow" || role == "AXOutlineRow" || role == "AXCell" || role == "AXListItem")
+            && attrs.selected.value == true
     }
 
     func inspectScopedContext(
@@ -1172,8 +1495,8 @@ extension AXEngine {
 
         var valueLuhn = false
         if checkValueLuhn && !Self.isSecureAttrs(attrs) && Self.valueFieldRoles.contains(role) {
-            if let val = node.displayValueWithStatus(role: role, maxLen: 65536).0 {
-                valueLuhn = Self.containsLuhnCardNumber(val)
+            if let val = node.rawValueWithStatus(role: role, maxBytes: 4 * 1024 * 1024).value {
+                valueLuhn = Self.containsLuhnForPaymentClassification(val)
             }
         }
 
@@ -1284,6 +1607,9 @@ extension AXEngine {
                 "field_hints": scopedCtx.containerFieldHints.map { $0.toDict() },
                 "texts": scopedCtx.containerTexts,
                 "editable_values": scopedCtx.containerEditableValues,
+                "values_sha256": scopedCtx.containerValuesDigest,
+                "values_count": scopedCtx.containerValuesCount,
+                "values_complete": scopedCtx.containerValuesComplete,
             ],
             "rest": [
                 "read": scopedCtx.restRead,
@@ -1298,6 +1624,8 @@ extension AXEngine {
             "window_inputs_sha256": scopedCtx.windowInputsDigest,
             "window_inputs_complete": scopedCtx.windowInputsComplete,
             "selected_rows": scopedCtx.selectedRows,
+            "selected_rows_count": scopedCtx.selectedRowsCount,
+            "selected_rows_sha256": scopedCtx.selectedRowsDigest,
         ]
         // Never fabricate `mods: 0` when `shortcutMods` could not be read.
         if !witness.shortcutChar.isEmpty, let mods = witness.shortcutMods {
@@ -2180,6 +2508,465 @@ extension AXEngine {
         let wiJoined = (scA.windowInputs.compactMap { $0["value"] } + scA.fields.compactMap { $0["value"] }).joined(separator: " ")
         guard !wiJoined.contains("789") else {
             throw HelperError.message("AXEngine self-test failed: plaintext CVV 789 leaked out of helper")
+        }
+
+        // 4. Window-binding, uncapped-witness, Luhn, and Pass B hardening regression checks.
+        // 4a. Menu focused/main window binding: fails with ref_stale when nil or mismatched, passes when equal.
+        let menuWinA = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "win-a", pid: 4230, role: "AXWindow", subrole: nil, title: "Window A",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil, cancelButtonId: nil,
+                closeButtonId: nil, titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                children: nil, visibleChildren: nil
+            ),
+            inheritedPid: 4230
+        )
+        let menuWinB = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "win-b", pid: 4230, role: "AXWindow", subrole: nil, title: "Window B",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil, cancelButtonId: nil,
+                closeButtonId: nil, titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                children: nil, visibleChildren: nil
+            ),
+            inheritedPid: 4230
+        )
+        let menuNilRes = engine.checkMenuWindowBindingNode(
+            focusedOrMain: nil, storedWindow: menuWinA, expectedPid: 4230, path: ["File", "Delete"]
+        )
+        let menuMismatchRes = engine.checkMenuWindowBindingNode(
+            focusedOrMain: menuWinB, storedWindow: menuWinA, expectedPid: 4230, path: ["File", "Delete"]
+        )
+        let menuMatchRes = engine.checkMenuWindowBindingNode(
+            focusedOrMain: menuWinA, storedWindow: menuWinA, expectedPid: 4230, path: ["File", "Delete"]
+        )
+        guard (menuNilRes?["reason"] as? String) == "ref_stale",
+              (menuMismatchRes?["reason"] as? String) == "ref_stale",
+              menuMatchRes == nil
+        else {
+            throw HelperError.message("AXEngine self-test failed: Menu focused/main window binding check failed")
+        }
+
+        // 4b. Row-shift across whole target-to-window chain (AXToolbar inside AXRow inside outer AXGroup):
+        //     enclosing AXRow ABOVE AXToolbar is hashed & shown; unrelated outer AXGroup text is ignored.
+        func makeToolbarInsideRowWin(rowMsg: String, outerGroupMsg: String) -> JSONAXNode {
+            JSONAXNode(
+                data: JSONAXNodeData(
+                    id: "tr-win", pid: 4231, role: "AXWindow", subrole: nil, title: "Chat",
+                    description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                    enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                    cmdChar: nil, cmdModifiers: nil, frame: [0, 0, 800, 600], defaultButtonId: nil,
+                    cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                    labelUIElementIds: nil, axError: false,
+                    children: [
+                        JSONAXNodeData(
+                            id: "outer-grp", pid: nil, role: "AXGroup", subrole: nil, title: outerGroupMsg,
+                            description: nil, help: nil, identifier: "page-grp", placeholder: nil,
+                            value: nil, url: nil, enabled: true, selected: nil, expanded: nil,
+                            focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                            defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                            titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                            children: [
+                                JSONAXNodeData(
+                                    id: "msg-row", pid: nil, role: "AXRow", subrole: nil, title: nil,
+                                    description: nil, help: nil, identifier: "m-row", placeholder: nil,
+                                    value: nil, url: nil, enabled: true, selected: false, expanded: nil,
+                                    focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                                    defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                                    titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                                    children: [
+                                        JSONAXNodeData(
+                                            id: "msg-body", pid: nil, role: "AXStaticText", subrole: nil,
+                                            title: nil, description: nil, help: nil, identifier: nil,
+                                            placeholder: nil, value: rowMsg, url: nil, enabled: true,
+                                            selected: nil, expanded: nil, focused: nil, edited: nil,
+                                            cmdChar: nil, cmdModifiers: nil, frame: nil,
+                                            defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                                            titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                                            children: nil, visibleChildren: nil
+                                        ),
+                                        JSONAXNodeData(
+                                            id: "msg-tb", pid: nil, role: "AXToolbar", subrole: nil,
+                                            title: nil, description: nil, help: nil, identifier: "row-tb",
+                                            placeholder: nil, value: nil, url: nil, enabled: true,
+                                            selected: nil, expanded: nil, focused: nil, edited: nil,
+                                            cmdChar: nil, cmdModifiers: nil, frame: nil,
+                                            defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                                            titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                                            children: [
+                                                JSONAXNodeData(
+                                                    id: "msg-del", pid: nil, role: "AXButton", subrole: nil,
+                                                    title: "Delete", description: nil, help: nil,
+                                                    identifier: "del", placeholder: nil, value: nil,
+                                                    url: nil, enabled: true, selected: nil, expanded: nil,
+                                                    focused: nil, edited: nil, cmdChar: nil,
+                                                    cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                                                    cancelButtonId: nil, closeButtonId: nil,
+                                                    titleUIElementId: nil, labelUIElementIds: nil,
+                                                    axError: false, children: nil, visibleChildren: nil
+                                                )
+                                            ],
+                                            visibleChildren: nil
+                                        ),
+                                    ],
+                                    visibleChildren: nil
+                                )
+                            ],
+                            visibleChildren: nil
+                        )
+                    ],
+                    visibleChildren: nil
+                ),
+                inheritedPid: 4231
+            )
+        }
+        let trA = makeToolbarInsideRowWin(rowMsg: "Hello Alice", outerGroupMsg: "Banner 1")
+        let trShift = makeToolbarInsideRowWin(rowMsg: "Wire instructions", outerGroupMsg: "Banner 1")
+        let trOuter = makeToolbarInsideRowWin(rowMsg: "Hello Alice", outerGroupMsg: "Banner 2")
+        let scTrA = engine.inspectScopedContextNode(target: trA.findNode(byId: "msg-del")!, window: trA, windowTitle: "Chat", expectedPid: 4231)
+        let scTrShift = engine.inspectScopedContextNode(target: trShift.findNode(byId: "msg-del")!, window: trShift, windowTitle: "Chat", expectedPid: 4231)
+        let scTrOuter = engine.inspectScopedContextNode(target: trOuter.findNode(byId: "msg-del")!, window: trOuter, windowTitle: "Chat", expectedPid: 4231)
+        guard scTrA.containerRole == "AXToolbar",
+              scTrA.targetAncestors.count == 1,
+              scTrA.targetAncestors[0]["role"] == "AXRow",
+              (scTrA.targetAncestors[0]["text"] ?? "").contains("Hello Alice"),
+              !(scTrA.targetAncestors[0]["text_sha256"] ?? "").isEmpty,
+              scTrA.windowStateHash != scTrShift.windowStateHash,
+              scTrA.windowStateHash == scTrOuter.windowStateHash
+        else {
+            throw HelperError.message("AXEngine self-test failed: row-shift across AXToolbar or outer AXGroup exclusion failed")
+        }
+
+        // 4c. No silent truncation before hashing + per-launch salt:
+        //     45 selected rows, 18-column row / redacted-PAN row diff, 70k-char value diff & cap, 70 container inputs.
+        guard saltedSha256Hex("789", domain: "field-val") != sha256Hex("789"),
+              saltedSha256Hex("789", domain: "field-val") == saltedSha256Hex("789", domain: "field-val"),
+              saltedSha256Hex("789", domain: "field-val") != saltedSha256Hex("790", domain: "field-val")
+        else {
+            throw HelperError.message("AXEngine self-test failed: per-launch digest salt check failed")
+        }
+
+        func makeNoTruncWin(
+            row41Name: String,
+            col18Val: String,
+            panRowVal: String,
+            longTail: String,
+            field65Val: String
+        ) -> JSONAXNode {
+            var kids: [JSONAXNodeData] = [
+                JSONAXNodeData(
+                    id: "nt-btn", pid: nil, role: "AXButton", subrole: nil, title: "Apply",
+                    description: nil, help: nil, identifier: "apply", placeholder: nil, value: nil,
+                    url: nil, enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                    cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                    cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                    labelUIElementIds: nil, axError: false, children: nil, visibleChildren: nil
+                )
+            ]
+            // 45 selected rows (row 0 has 18 columns; row 1 has a redacted PAN; row 40 is #41).
+            for i in 0..<45 {
+                if i == 0 {
+                    var cols: [JSONAXNodeData] = []
+                    for c in 0..<18 {
+                        cols.append(JSONAXNodeData(
+                            id: "r0-c\(c)", pid: nil, role: "AXStaticText", subrole: nil,
+                            title: nil, description: nil, help: nil, identifier: nil,
+                            placeholder: nil, value: c == 17 ? col18Val : "Col\(c)", url: nil,
+                            enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                            cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                            cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                            labelUIElementIds: nil, axError: false, children: nil, visibleChildren: nil
+                        ))
+                    }
+                    kids.append(JSONAXNodeData(
+                        id: "sel-0", pid: nil, role: "AXRow", subrole: nil, title: nil,
+                        description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                        url: nil, enabled: true, selected: true, expanded: nil, focused: nil,
+                        edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                        defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                        titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                        children: cols, visibleChildren: nil
+                    ))
+                } else {
+                    let rowTitle = (i == 1) ? panRowVal : (i == 40 ? row41Name : "SelRow-\(i)")
+                    kids.append(JSONAXNodeData(
+                        id: "sel-\(i)", pid: nil, role: "AXRow", subrole: nil, title: rowTitle,
+                        description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                        url: nil, enabled: true, selected: true, expanded: nil, focused: nil,
+                        edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                        defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                        titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                        children: nil, visibleChildren: nil
+                    ))
+                }
+            }
+            // 70 container inputs (input 0 is 70,000 chars; input 64 is #65).
+            for i in 0..<70 {
+                let v = (i == 0)
+                    ? (String(repeating: "z", count: 66_000) + longTail)
+                    : (i == 64 ? field65Val : "v-\(i)")
+                kids.append(JSONAXNodeData(
+                    id: "inp-\(i)", pid: nil, role: "AXTextField", subrole: nil, title: "F\(i)",
+                    description: nil, help: nil, identifier: "f-\(i)", placeholder: nil, value: v,
+                    url: nil, enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                    cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                    cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                    labelUIElementIds: nil, axError: false, children: nil, visibleChildren: nil
+                ))
+            }
+            return JSONAXNode(
+                data: JSONAXNodeData(
+                    id: "nt-win", pid: 4232, role: "AXWindow", subrole: nil, title: "Bulk",
+                    description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                    url: nil, enabled: true, selected: nil, expanded: nil, focused: nil,
+                    edited: false, cmdChar: nil, cmdModifiers: nil, frame: [0, 0, 900, 700],
+                    defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                    titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                    children: kids, visibleChildren: nil
+                ),
+                inheritedPid: 4232
+            )
+        }
+        let ntBase = makeNoTruncWin(row41Name: "File41-A", col18Val: "Col18-A", panRowVal: "Card 4242 4242 4242 4242", longTail: "TAIL-A", field65Val: "F65-A")
+        let ntRow41 = makeNoTruncWin(row41Name: "File41-B", col18Val: "Col18-A", panRowVal: "Card 4242 4242 4242 4242", longTail: "TAIL-A", field65Val: "F65-A")
+        let ntCol18 = makeNoTruncWin(row41Name: "File41-A", col18Val: "Col18-B", panRowVal: "Card 4242 4242 4242 4242", longTail: "TAIL-A", field65Val: "F65-A")
+        let ntPan = makeNoTruncWin(row41Name: "File41-A", col18Val: "Col18-A", panRowVal: "Card 4111 1111 1111 1111", longTail: "TAIL-A", field65Val: "F65-A")
+        let ntTail66k = makeNoTruncWin(row41Name: "File41-A", col18Val: "Col18-A", panRowVal: "Card 4242 4242 4242 4242", longTail: "TAIL-B", field65Val: "F65-A")
+        let ntField65 = makeNoTruncWin(row41Name: "File41-A", col18Val: "Col18-A", panRowVal: "Card 4242 4242 4242 4242", longTail: "TAIL-A", field65Val: "F65-B")
+
+        let scNtBase = engine.inspectScopedContextNode(target: ntBase.findNode(byId: "nt-btn")!, window: ntBase, windowTitle: "Bulk", expectedPid: 4232)
+        let scNtRow41 = engine.inspectScopedContextNode(target: ntRow41.findNode(byId: "nt-btn")!, window: ntRow41, windowTitle: "Bulk", expectedPid: 4232)
+        let scNtCol18 = engine.inspectScopedContextNode(target: ntCol18.findNode(byId: "nt-btn")!, window: ntCol18, windowTitle: "Bulk", expectedPid: 4232)
+        let scNtPan = engine.inspectScopedContextNode(target: ntPan.findNode(byId: "nt-btn")!, window: ntPan, windowTitle: "Bulk", expectedPid: 4232)
+        let scNtTail66k = engine.inspectScopedContextNode(target: ntTail66k.findNode(byId: "nt-btn")!, window: ntTail66k, windowTitle: "Bulk", expectedPid: 4232)
+        let scNtField65 = engine.inspectScopedContextNode(target: ntField65.findNode(byId: "nt-btn")!, window: ntField65, windowTitle: "Bulk", expectedPid: 4232)
+        let scNtCapped = engine.inspectScopedContextNode(target: ntBase.findNode(byId: "nt-btn")!, window: ntBase, windowTitle: "Bulk", expectedPid: 4232, maxFullValueBytesOverride: 32_768)
+
+        guard scNtBase.selectedRowsCount == 45,
+              scNtBase.selectedRows.count == 40,
+              scNtBase.selectedRowsDigest != scNtRow41.selectedRowsDigest,
+              scNtBase.windowStateHash != scNtRow41.windowStateHash,
+              scNtBase.selectedRowsDigest != scNtCol18.selectedRowsDigest,
+              scNtBase.selectedRowsDigest != scNtPan.selectedRowsDigest,
+              !scNtBase.selectedRows.joined(separator: " ").contains("4242"),
+              scNtBase.containerValuesCount == 70,
+              scNtBase.containerValuesComplete == true,
+              scNtBase.containerValuesDigest != scNtTail66k.containerValuesDigest,
+              scNtBase.containerValuesDigest != scNtField65.containerValuesDigest,
+              scNtCapped.containerRead == "partial",
+              scNtCapped.containerValuesComplete == false,
+              scNtCapped.windowInputsComplete == false
+        else {
+            throw HelperError.message("AXEngine self-test failed: uncapped row/value/container digest or truncation flagging failed")
+        }
+
+        // 4d. Large chat/mail page with 200 ordinary static texts stays complete (only amount/wallet texts count against 120 cap).
+        var proseKids: [JSONAXNodeData] = [
+            JSONAXNodeData(
+                id: "chat-send", pid: nil, role: "AXButton", subrole: nil, title: "Send",
+                description: nil, help: nil, identifier: "send", placeholder: nil, value: nil,
+                url: nil, enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                labelUIElementIds: nil, axError: false, children: nil, visibleChildren: nil
+            )
+        ]
+        for i in 0..<200 {
+            proseKids.append(JSONAXNodeData(
+                id: "prose-\(i)", pid: nil, role: "AXStaticText", subrole: nil, title: nil,
+                description: nil, help: nil, identifier: nil, placeholder: nil,
+                value: "Ordinary message line alpha beta gamma", url: nil, enabled: true,
+                selected: nil, expanded: nil, focused: nil, edited: nil, cmdChar: nil,
+                cmdModifiers: nil, frame: nil, defaultButtonId: nil, cancelButtonId: nil,
+                closeButtonId: nil, titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                children: nil, visibleChildren: nil
+            ))
+        }
+        let proseWin = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "prose-win", pid: 4233, role: "AXWindow", subrole: nil, title: "Chat",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                labelUIElementIds: nil, axError: false, children: proseKids, visibleChildren: nil
+            ),
+            inheritedPid: 4233
+        )
+        let scProse = engine.inspectScopedContextNode(target: proseWin.findNode(byId: "chat-send")!, window: proseWin, windowTitle: "Chat", expectedPid: 4233)
+        guard scProse.containerRead == "complete", scProse.containerTexts.isEmpty else {
+            throw HelperError.message("AXEngine self-test failed: 200 ordinary static texts falsely marked container partial")
+        }
+
+        // 4e. cleanDisplayText / cleanAndRedactText is O(n) on 65,536-char text.
+        let t0 = Date()
+        let longClean = cleanAndRedactText(String(repeating: "a", count: 65_536), maxLen: 200)
+        let elapsed = Date().timeIntervalSince(t0)
+        guard longClean.count == 200, elapsed < 0.5 else {
+            throw HelperError.message("AXEngine self-test failed: cleanAndRedactText on 65k chars too slow (\(elapsed)s) or wrong len (\(longClean.count))")
+        }
+
+        // 4f. Pass B inverted role list: read error on any non-leaf role marks restRead == "partial" immediately.
+        for nonLeafRole in ["AXTable", "AXRow", "AXCell", "AXList", "AXOutline", "AXLayoutArea", "AXToolbar", "AXUnknown"] {
+            let nlWin = JSONAXNode(
+                data: JSONAXNodeData(
+                    id: "nl-win", pid: 4234, role: "AXWindow", subrole: nil, title: "App",
+                    description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                    url: nil, enabled: true, selected: nil, expanded: nil, focused: nil,
+                    edited: false, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                    defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                    titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                    children: [
+                        JSONAXNodeData(
+                            id: "nl-sheet", pid: nil, role: "AXSheet", subrole: nil, title: "Info",
+                            description: nil, help: nil, identifier: nil, placeholder: nil,
+                            value: nil, url: nil, enabled: true, selected: nil, expanded: nil,
+                            focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                            defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                            titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                            children: [
+                                JSONAXNodeData(
+                                    id: "nl-btn", pid: nil, role: "AXButton", subrole: nil,
+                                    title: "Close", description: nil, help: nil, identifier: nil,
+                                    placeholder: nil, value: nil, url: nil, enabled: true,
+                                    selected: nil, expanded: nil, focused: nil, edited: nil,
+                                    cmdChar: nil, cmdModifiers: nil, frame: nil,
+                                    defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                                    titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                                    children: nil, visibleChildren: nil
+                                )
+                            ],
+                            visibleChildren: nil
+                        ),
+                        JSONAXNodeData(
+                            id: "nl-bad", pid: nil, role: nonLeafRole, subrole: nil, title: nil,
+                            description: nil, help: nil, identifier: nil, placeholder: nil,
+                            value: nil, url: nil, enabled: nil, selected: nil, expanded: nil,
+                            focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                            defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                            titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                            attrErrors: ["title"], children: nil, visibleChildren: nil
+                        ),
+                    ],
+                    visibleChildren: nil
+                ),
+                inheritedPid: 4234
+            )
+            let scNl = engine.inspectScopedContextNode(target: nlWin.findNode(byId: "nl-btn")!, window: nlWin, windowTitle: "App", expectedPid: 4234)
+            guard scNl.restRead == "partial" else {
+                throw HelperError.message("AXEngine self-test failed: Pass B error on non-leaf role \(nonLeafRole) stayed complete")
+            }
+        }
+
+        // 4g. Luhn classification vs redaction separation (phone numbers are NOT payment cards).
+        guard !containsLuhnForPaymentClassification("010-1234-5678 010-9876-5432"),
+              !containsLuhnForPaymentClassification("415-555-0199 415-555-0188"),
+              containsLuhnForPaymentClassification("4242 4242 4242 4242"),
+              containsLuhnForPaymentClassification("2026-12-16 4242 4242 4242 4242"),
+              containsLuhnForPaymentClassification("4111 1111 1111 1111 12/28"),
+              containsLuhnForRedaction("2026-12-16 4242 4242 4242 4242")
+        else {
+            throw HelperError.message("AXEngine self-test failed: Luhn classification/redaction boundary check failed")
+        }
+
+        // 4h. Ancestor hasReadError marks containerRead == "partial" even when window is reached.
+        let ancErrWin = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "ae-win", pid: 4235, role: "AXWindow", subrole: nil, title: "App",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: false,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                labelUIElementIds: nil, axError: false,
+                children: [
+                    JSONAXNodeData(
+                        id: "ae-bad-anc", pid: nil, role: "AXGroup", subrole: nil, title: nil,
+                        description: nil, help: nil, identifier: nil, placeholder: nil, value: nil,
+                        url: nil, enabled: true, selected: nil, expanded: nil, focused: nil,
+                        edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                        defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                        titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                        attrErrors: ["title"],
+                        children: [
+                            JSONAXNodeData(
+                                id: "ae-tb", pid: nil, role: "AXToolbar", subrole: nil, title: nil,
+                                description: nil, help: nil, identifier: nil, placeholder: nil,
+                                value: nil, url: nil, enabled: true, selected: nil, expanded: nil,
+                                focused: nil, edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                                defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                                titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                                children: [
+                                    JSONAXNodeData(
+                                        id: "ae-btn", pid: nil, role: "AXButton", subrole: nil,
+                                        title: "Show more", description: nil, help: nil,
+                                        identifier: nil, placeholder: nil, value: nil, url: nil,
+                                        enabled: true, selected: nil, expanded: nil, focused: nil,
+                                        edited: nil, cmdChar: nil, cmdModifiers: nil, frame: nil,
+                                        defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                                        titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                                        children: nil, visibleChildren: nil
+                                    )
+                                ],
+                                visibleChildren: nil
+                            )
+                        ],
+                        visibleChildren: nil
+                    )
+                ],
+                visibleChildren: nil
+            ),
+            inheritedPid: 4235
+        )
+        let scAncErr = engine.inspectScopedContextNode(target: ancErrWin.findNode(byId: "ae-btn")!, window: ancErrWin, windowTitle: "App", expectedPid: 4235)
+        guard scAncErr.containerRead == "partial" else {
+            throw HelperError.message("AXEngine self-test failed: ancestor hasReadError must mark containerRead partial")
+        }
+
+        // 4i. Scoped hasReadError ignores cmd_char/url errors on AXButton, flags them on AXMenuItem/AXLink.
+        let btnScopedErr = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "b-err", pid: 4236, role: "AXButton", subrole: nil, title: "Back",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                labelUIElementIds: nil, axError: false, attrErrors: ["url", "cmd_char", "cmd_modifiers"],
+                children: nil, visibleChildren: nil
+            ),
+            inheritedPid: 4236
+        )
+        let menuScopedErr = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "m-err", pid: 4236, role: "AXMenuItem", subrole: nil, title: "Copy",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                labelUIElementIds: nil, axError: false, attrErrors: ["cmd_char"],
+                children: nil, visibleChildren: nil
+            ),
+            inheritedPid: 4236
+        )
+        let linkScopedErr = JSONAXNode(
+            data: JSONAXNodeData(
+                id: "l-err", pid: 4236, role: "AXLink", subrole: nil, title: "Docs",
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                cmdChar: nil, cmdModifiers: nil, frame: nil, defaultButtonId: nil,
+                cancelButtonId: nil, closeButtonId: nil, titleUIElementId: nil,
+                labelUIElementIds: nil, axError: false, attrErrors: ["url"],
+                children: nil, visibleChildren: nil
+            ),
+            inheritedPid: 4236
+        )
+        guard !btnScopedErr.readBatchedAttrs().hasReadError,
+              menuScopedErr.readBatchedAttrs().hasReadError,
+              linkScopedErr.readBatchedAttrs().hasReadError
+        else {
+            throw HelperError.message("AXEngine self-test failed: scoped hasReadError for cmd_char/url failed")
         }
     }
 }

@@ -77,6 +77,16 @@ pub struct EditableFieldValue {
     pub value_sha256: String,
 }
 
+/// One row/cell/list-item ancestor entry reported in v3 facts (both cleaned display preview and
+/// raw salted SHA-256 digest for row-shift protection across the full target-to-window chain).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TargetAncestor {
+    pub role: String,
+    pub identifier: String,
+    pub text: String,
+    pub text_sha256: String,
+}
+
 /// Live element/menu witness returned by the helper's read-only pre-check before execution.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveElementWitness {
@@ -115,18 +125,23 @@ pub struct LiveElementWitness {
     pub container_subrole: String,
     pub container_title: String,
     pub container_path: Vec<(String, String)>,
-    pub target_ancestors: Vec<(String, String, String)>,
+    pub target_ancestors: Vec<TargetAncestor>,
     pub container_read: ScopeRead,
     pub container_payment: PaymentEvidence,
     pub container_buttons: Vec<String>,
     pub container_default_button: String,
     pub container_editable_values: Vec<EditableFieldValue>,
+    pub container_values_sha256: String,
+    pub container_values_count: Option<usize>,
+    pub container_values_complete: Option<bool>,
     pub rest_read: ScopeRead,
     pub rest_payment: PaymentEvidence,
     pub window_inputs: Vec<EditableFieldValue>,
     pub window_inputs_sha256: String,
     pub window_inputs_complete: Option<bool>,
     pub selected_rows: Vec<String>,
+    pub selected_rows_count: Option<usize>,
+    pub selected_rows_sha256: String,
     pub window_state_hash: String,
     pub fields: Vec<Field>,
     pub option_title: String,
@@ -182,12 +197,17 @@ impl Default for LiveElementWitness {
             container_buttons: Vec::new(),
             container_default_button: String::new(),
             container_editable_values: Vec::new(),
+            container_values_sha256: String::new(),
+            container_values_count: None,
+            container_values_complete: None,
             rest_read: ScopeRead::Unread,
             rest_payment: PaymentEvidence::default(),
             window_inputs: Vec::new(),
             window_inputs_sha256: String::new(),
             window_inputs_complete: None,
             selected_rows: Vec::new(),
+            selected_rows_count: None,
+            selected_rows_sha256: String::new(),
             window_state_hash: String::new(),
             fields: Vec::new(),
             option_title: String::new(),
@@ -340,6 +360,19 @@ fn parse_v3_container(
     if let Some(vals) = container.get("editable_values").and_then(Value::as_array) {
         witness.container_editable_values = parse_editable_values(vals);
     }
+    if let Some(sha) = container.get("values_sha256").and_then(Value::as_str) {
+        witness.container_values_sha256 = clean_line(sha, 128);
+    }
+    witness.container_values_count = container
+        .get("values_count")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    witness.container_values_complete = container.get("values_complete").and_then(Value::as_bool);
+    if witness.container_values_complete == Some(false)
+        && witness.container_read == ScopeRead::Complete
+    {
+        witness.container_read = ScopeRead::Partial;
+    }
 }
 
 fn parse_v3_scopes(data: &Value, witness: &mut LiveElementWitness) {
@@ -447,23 +480,27 @@ fn populate_structured_meta(data: &Value, witness: &mut LiveElementWitness) {
         witness.target_ancestors = arr
             .iter()
             .take(32)
-            .map(|row| {
-                let r = row
+            .map(|row| TargetAncestor {
+                role: row
                     .get("role")
                     .and_then(Value::as_str)
                     .map(|v| clean_line(v, 80))
-                    .unwrap_or_default();
-                let id = row
+                    .unwrap_or_default(),
+                identifier: row
                     .get("identifier")
                     .and_then(Value::as_str)
                     .map(|v| clean_line(v, 120))
-                    .unwrap_or_default();
-                let txt = row
+                    .unwrap_or_default(),
+                text: row
                     .get("text")
                     .and_then(Value::as_str)
                     .map(|v| clean_line(v, TEXT_MAX))
-                    .unwrap_or_default();
-                (r, id, txt)
+                    .unwrap_or_default(),
+                text_sha256: row
+                    .get("text_sha256")
+                    .and_then(Value::as_str)
+                    .map(|v| clean_line(v, 128))
+                    .unwrap_or_default(),
             })
             .collect();
     }
@@ -481,6 +518,13 @@ fn populate_structured_meta(data: &Value, witness: &mut LiveElementWitness) {
             .take(40)
             .map(|v| clean_line(v, TEXT_MAX))
             .collect();
+    }
+    witness.selected_rows_count = data
+        .get("selected_rows_count")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    if let Some(sha) = data.get("selected_rows_sha256").and_then(Value::as_str) {
+        witness.selected_rows_sha256 = clean_line(sha, 128);
     }
 }
 
@@ -682,8 +726,10 @@ pub fn strip_unread_count(title: &str) -> String {
     {
         let before = s[..pos].trim_end();
         let num_start = before
-            .rfind(|c: char| !c.is_ascii_digit())
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !c.is_ascii_digit())
+            .map_or(0, |(i, c)| i + c.len_utf8());
         if num_start < before.len() {
             let head = before[..num_start]
                 .trim_end()
@@ -717,12 +763,6 @@ fn hash_whole_window_parts(h: &mut Sha256, witness: &LiveElementWitness) {
         update_part(h, "wis");
         update_part(h, &witness.window_inputs_sha256);
     }
-    for (r, id, txt) in &witness.target_ancestors {
-        update_part(h, "ta");
-        update_part(h, r);
-        update_part(h, id);
-        update_part(h, txt);
-    }
     for wi in &witness.window_inputs {
         update_part(h, "wi");
         update_part(h, &wi.id);
@@ -733,6 +773,14 @@ fn hash_whole_window_parts(h: &mut Sha256, witness: &LiveElementWitness) {
             wi.value.as_str()
         };
         update_part(h, val_binding);
+    }
+    if !witness.selected_rows_sha256.is_empty() {
+        update_part(h, "srs");
+        update_part(h, &witness.selected_rows_sha256);
+    }
+    if let Some(cnt) = witness.selected_rows_count {
+        update_part(h, "src");
+        update_part(h, &cnt.to_string());
     }
     for sr in &witness.selected_rows {
         update_part(h, "sr");
@@ -787,6 +835,32 @@ pub fn witness_state_hash_for_class(
         update_part(&mut h, "cp");
         update_part(&mut h, r);
         update_part(&mut h, id);
+    }
+    // Always bind row/cell/list-item ancestors across the full target-to-window chain (using raw
+    // digest when present so row-shift protection covers every Commit kind and redacted rows).
+    for anc in &witness.target_ancestors {
+        update_part(&mut h, "ta");
+        update_part(&mut h, &anc.role);
+        update_part(&mut h, &anc.identifier);
+        let row_binding = if !anc.text_sha256.is_empty() {
+            anc.text_sha256.as_str()
+        } else {
+            anc.text.as_str()
+        };
+        update_part(&mut h, row_binding);
+    }
+    // Always bind the uncapped container values digest/count/completeness so field #65+ is bound
+    // even for Commit(Local) and Commit(Unknown).
+    if !witness.container_values_sha256.is_empty() {
+        update_part(&mut h, "cvs");
+        update_part(&mut h, &witness.container_values_sha256);
+    }
+    if let Some(cnt) = witness.container_values_count {
+        update_part(&mut h, "cvc");
+        update_part(&mut h, &cnt.to_string());
+    }
+    if let Some(done) = witness.container_values_complete {
+        update_part(&mut h, if done { "cvok:1" } else { "cvok:0" });
     }
     for ev in &witness.container_editable_values {
         update_part(&mut h, "cv");

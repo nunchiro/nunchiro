@@ -1179,3 +1179,293 @@ fn fix1_sessionless_owner_mutating_verb_is_refused() {
         "sessionless owner mutating verb must be refused: {err}"
     );
 }
+
+#[test]
+fn fix2_witness_binds_uncapped_container_values_selected_rows_and_raw_row_digest() {
+    let verb = HandVerb::Press { index: 7 };
+    let local_cls = Some(HandsClass::Commit(CommitKind::Local, AskReason::Local));
+    let unknown_cls = Some(HandsClass::Commit(
+        CommitKind::Unknown,
+        AskReason::UnknownControl,
+    ));
+    let destructive_cls = Some(HandsClass::Commit(
+        CommitKind::Destructive,
+        AskReason::Destructive,
+    ));
+
+    let make_w = |container_vals_sha: &str,
+                  vals_complete: bool,
+                  row_sha: &str,
+                  sel_rows_sha: &str,
+                  sel_count: usize| {
+        let sel_40: Vec<String> = (1..=40).map(|i| format!("File-{i}.txt")).collect();
+        step::LiveElementWitness::from_helper_json(&json!({
+            "inspect": true,
+            "pid_start_stamp": "1700000000.9",
+            "window_title": "Workspace",
+            "role": "AXButton",
+            "title": "Save",
+            "label": "Save",
+            "identifier": "save-btn",
+            "is_default_button": false,
+            "window_edited": false,
+            "in_web_content": false,
+            "target_value_luhn": false,
+            "container": {
+                "role": "AXToolbar",
+                "read": "complete",
+                "buttons": ["Save"],
+                "field_hints": [],
+                "texts": [],
+                "editable_values": [],
+                "values_sha256": container_vals_sha,
+                "values_count": 70,
+                "values_complete": vals_complete
+            },
+            "rest": { "read": "complete", "field_hints": [] },
+            "target_ancestors": [
+                {
+                    "role": "AXRow",
+                    "identifier": "msg-row",
+                    "text": "Card [card number]",
+                    "text_sha256": row_sha
+                }
+            ],
+            "window_inputs": [],
+            "window_inputs_sha256": hex64('3'),
+            "window_inputs_complete": vals_complete,
+            "selected_rows": sel_40,
+            "selected_rows_count": sel_count,
+            "selected_rows_sha256": sel_rows_sha,
+            "witness_hash": hex64('a')
+        }))
+    };
+
+    let w_base = make_w(&hex64('1'), true, &hex64('2'), &hex64('4'), 45);
+    let w_field65 = make_w(&hex64('9'), true, &hex64('2'), &hex64('4'), 45);
+    let w_row_raw = make_w(&hex64('1'), true, &hex64('8'), &hex64('4'), 45);
+    let w_sel41 = make_w(&hex64('1'), true, &hex64('2'), &hex64('7'), 45);
+    let w_trunc = make_w(&hex64('1'), false, &hex64('2'), &hex64('4'), 45);
+
+    // 1. Container field #65 (values_sha256) and raw row digest (text_sha256) are bound even for Local & Unknown!
+    for cls in [local_cls, unknown_cls] {
+        let h_base = step::witness_state_hash_for_class(
+            "com.example.app",
+            "3HTF267XHK",
+            &verb,
+            &w_base,
+            cls,
+        );
+        let h_f65 = step::witness_state_hash_for_class(
+            "com.example.app",
+            "3HTF267XHK",
+            &verb,
+            &w_field65,
+            cls,
+        );
+        let h_row = step::witness_state_hash_for_class(
+            "com.example.app",
+            "3HTF267XHK",
+            &verb,
+            &w_row_raw,
+            cls,
+        );
+        assert_ne!(
+            h_base, h_f65,
+            "container values_sha256 (field #65) must change hash for {cls:?}"
+        );
+        assert_ne!(
+            h_base, h_row,
+            "raw row text_sha256 must change hash even when display preview matches for {cls:?}"
+        );
+    }
+
+    // 2. Selected row #41 (selected_rows_sha256) changes Destructive hash.
+    let h_dest_base = step::witness_state_hash_for_class(
+        "com.example.app",
+        "3HTF267XHK",
+        &verb,
+        &w_base,
+        destructive_cls,
+    );
+    let h_dest_41 = step::witness_state_hash_for_class(
+        "com.example.app",
+        "3HTF267XHK",
+        &verb,
+        &w_sel41,
+        destructive_cls,
+    );
+    assert_ne!(
+        h_dest_base, h_dest_41,
+        "selected row #41 change (selected_rows_sha256) must change Destructive hash"
+    );
+
+    // 3. Step card shows (+5 more) when 45 rows selected and 40 sent.
+    let card = step::build_step_card(
+        "sess-sel",
+        "com.example.app",
+        "3HTF267XHK",
+        Some("snap-1".into()),
+        &verb,
+        &w_base,
+        h_dest_base,
+        None,
+    );
+    let OwnerAsk::Step { fields, .. } = card else {
+        panic!("expected Step card");
+    };
+    let sel_field = fields
+        .iter()
+        .find(|f| f.label == "Selected")
+        .expect("missing Selected field");
+    assert!(
+        sel_field.value.contains("(+5 more)"),
+        "Selected field must show (+5 more) when truncated, got: {}",
+        sel_field.value
+    );
+
+    // 4. values_complete=false degrades container_read to Partial.
+    assert_eq!(w_trunc.container_read, ScopeRead::Partial);
+
+    // 5. UTF-8 multi-byte unread title must not panic.
+    assert_eq!(
+        step::strip_unread_count("받은편지함 — 2 unread"),
+        "받은편지함"
+    );
+    assert_eq!(step::strip_unread_count("메일2 unread"), "메일");
+}
+
+#[test]
+fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
+    let home = TestHome::new("exec-scroll-redact");
+    allow_textedit(&home.0);
+    let caller = agent_caller("sess-esr");
+    let outbox = CaptureOutbox::default();
+    lease::for_home(&home.0).set_kill_switch_ready(true);
+    lease::for_home(&home.0)
+        .grant(
+            "sess-esr",
+            "com.apple.TextEdit",
+            "APPLE",
+            nunchiro_core::queue::now_ms(),
+        )
+        .unwrap();
+
+    let tok = format!("sk-proj-{}", "e5f6".repeat(8));
+    let leak_prefix = format!("sk-proj-{}", "e5f6".repeat(4));
+    let b = broker::for_home(&home.0);
+    let b_h = b.clone();
+    let tok_h = tok.clone();
+    let helper = std::thread::spawn(move || {
+        // 1. Precheck for Safe Press ("Show more")
+        let j1 = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected precheck job");
+        b_h.done(
+            j1.id,
+            Ok(json!({
+                "inspect": true,
+                "bundle_id": "com.apple.TextEdit",
+                "team_id": "APPLE",
+                "window_title": "Clean",
+                "role": "AXButton",
+                "title": "Show more",
+                "label": "Show more",
+                "is_default_button": false,
+                "window_edited": false,
+                "in_web_content": false,
+                "target_value_luhn": false,
+                "container": {
+                    "role": "AXWindow",
+                    "read": "complete",
+                    "buttons": ["Show more"],
+                    "field_hints": [],
+                    "texts": []
+                },
+                "rest": { "read": "complete", "field_hints": [] },
+                "witness_hash": hex64('a')
+            })),
+        )
+        .unwrap();
+        // 2. Execution reply for Press carrying a secret in window_title
+        let j2 = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected press execute job");
+        b_h.done(
+            j2.id,
+            Ok(json!({
+                "ok": true,
+                "index": 0,
+                "action": "AXPress",
+                "bundle_id": "com.apple.TextEdit",
+                "window_title": format!("Notes Bearer {tok_h}")
+            })),
+        )
+        .unwrap();
+        // 3. Scroll reply carrying a secret in window_title
+        let j3 = b_h
+            .next_with_protocol(
+                Some("0.3.0".into()),
+                vec![],
+                Some(3),
+                Duration::from_secs(3),
+            )
+            .expect("expected scroll job");
+        b_h.done(
+            j3.id,
+            Ok(json!({
+                "ok": true,
+                "down": true,
+                "bundle_id": "com.apple.TextEdit",
+                "window_title": format!("Notes api_key={tok_h}")
+            })),
+        )
+        .unwrap();
+    });
+    assert!(b.wait_until_attached(Duration::from_secs(2)));
+
+    let press_reply = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Press { index: 0 },
+        },
+        &outbox,
+    )
+    .unwrap();
+    let press_json = serde_json::to_string(&press_reply).unwrap();
+    assert!(
+        !press_json.contains(&leak_prefix),
+        "Press execution reply leaked secret token: {press_json}"
+    );
+
+    let scroll_reply = hands::handle_request(
+        &home.0,
+        &caller,
+        HandsReq::Verb {
+            target: Some("com.apple.TextEdit".into()),
+            snapshot_id: Some("snap-1".into()),
+            verb: HandVerb::Scroll { down: true },
+        },
+        &outbox,
+    )
+    .unwrap();
+    let scroll_json = serde_json::to_string(&scroll_reply).unwrap();
+    assert!(
+        !scroll_json.contains(&leak_prefix),
+        "Scroll reply leaked secret token: {scroll_json}"
+    );
+    helper.join().unwrap();
+}

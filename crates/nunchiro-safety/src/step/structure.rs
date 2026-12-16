@@ -132,44 +132,93 @@ fn luhn_check(digits: &[u8]) -> bool {
     sum.is_multiple_of(10)
 }
 
-/// Returns `true` when `text` contains any Luhn-valid 13-19 digit payment card number
-/// (normalizing NBSP/thin spaces, Unicode dashes, fullwidth/math digits, and using a
-/// sliding 13-19 digit window so adjacent dates/ZIPs cannot mask a card number).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LuhnSep {
+    Space,
+    Dash,
+}
+
+fn luhn_sep(ch: char) -> Option<LuhnSep> {
+    match ch {
+        ' ' | '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => {
+            Some(LuhnSep::Space)
+        }
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => Some(LuhnSep::Dash),
+        _ => None,
+    }
+}
+
+/// Returns `true` when `text` contains a Luhn-valid 13-19 digit payment card number aligned to
+/// digit-group boundaries with consistent separator kind and non-zero leading digit (so two
+/// adjacent phone numbers like `010-1234-5678 010-9876-5432` do not falsely classify as `Pay`).
 pub fn contains_luhn_card_number(text: &str) -> bool {
     let norm = normalize_for_risk(text);
-    let chars: Vec<char> = norm
-        .chars()
-        .map(|c| match c {
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => ' ',
-            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => '-',
-            other => other,
-        })
-        .collect();
+    let trimmed = norm.trim();
+    if !trimmed.is_empty() {
+        let mut standalone = Vec::new();
+        let mut only_card_chars = true;
+        for c in trimmed.chars() {
+            if c.is_ascii_digit() {
+                standalone.push(c as u8 - b'0');
+            } else if luhn_sep(c).is_none() {
+                only_card_chars = false;
+                break;
+            }
+        }
+        if only_card_chars
+            && standalone.first().copied().unwrap_or(0) != 0
+            && luhn_check(&standalone)
+        {
+            return true;
+        }
+    }
+    let chars: Vec<char> = norm.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         if chars[i].is_ascii_digit() {
-            let mut digits: Vec<u8> = Vec::new();
+            let mut groups: Vec<Vec<u8>> = Vec::new();
+            let mut seps: Vec<LuhnSep> = Vec::new();
             let mut j = i;
             while j < chars.len() {
-                let c = chars[j];
-                if c.is_ascii_digit() {
-                    digits.push(c as u8 - b'0');
+                let mut grp = Vec::new();
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    grp.push(chars[j] as u8 - b'0');
                     j += 1;
-                } else if (c == ' ' || c == '-')
+                }
+                if !grp.is_empty() {
+                    groups.push(grp);
+                }
+                if let Some(sep) = chars.get(j).copied().and_then(luhn_sep)
                     && chars.get(j + 1).is_some_and(char::is_ascii_digit)
                 {
+                    seps.push(sep);
                     j += 1;
                 } else {
                     break;
                 }
             }
-            if digits.len() >= 13 {
-                for start in 0..digits.len() {
-                    let max_len = (digits.len() - start).min(19);
-                    for len in 13..=max_len {
-                        if luhn_check(&digits[start..start + len]) {
-                            return true;
+            for start in 0..groups.len() {
+                if groups[start].first().copied().unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut acc: Vec<u8> = Vec::new();
+                let mut req_sep: Option<LuhnSep> = None;
+                for end in start..groups.len() {
+                    if end > start {
+                        let sep = seps[end - 1];
+                        if let Some(req) = req_sep
+                            && req != sep
+                        {
+                            break;
                         }
+                        req_sep = Some(sep);
+                    }
+                    acc.extend_from_slice(&groups[end]);
+                    if acc.len() > 19 {
+                        break;
+                    }
+                    if acc.len() >= 13 && luhn_check(&acc) {
+                        return true;
                     }
                 }
             }
@@ -448,11 +497,17 @@ pub fn is_wallet_button_text(text: &str) -> bool {
     let cjk = compact_cjk_spaces(&norm);
     const WALLET_CJK: &[&str] = &[
         "카카오페이",
+        "카카오 페이",
         "네이버페이",
+        "네이버 페이",
         "토스페이",
+        "토스 페이",
         "삼성페이",
+        "삼성 페이",
         "애플페이",
+        "애플 페이",
         "アップルペイ",
+        "アップル ペイ",
         "微信支付",
         "支付宝",
     ];
@@ -581,6 +636,23 @@ fn has_any_homoglyph_script(facts: &HandsControlFacts<'_>) -> bool {
     .any(contains_homoglyph_confusable_script)
 }
 
+/// Returns `true` when `facts` is a non-newline `SetValue` targeting a plain editable text role
+/// (never secure/password fields or non-text controls like checkboxes/switches).
+pub(crate) fn is_plain_text_set_value(facts: &HandsControlFacts<'_>) -> bool {
+    if facts.verb != HandsVerbKind::SetValue {
+        return false;
+    }
+    let has_newline = facts
+        .value_text
+        .is_some_and(|v| v.contains('\r') || v.contains('\n'));
+    let is_editable_text_role = matches!(
+        facts.role,
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+    ) && !facts.subrole.eq_ignore_ascii_case("AXSecureTextField")
+        && !facts.subrole.eq_ignore_ascii_case("AXPasswordField");
+    !has_newline && is_editable_text_role
+}
+
 /// Language-independent structural `Safe` rules (evaluated ONLY after all Pay and Commit word
 /// checks have passed, and only when container and rest reads are `Complete`).
 pub(crate) fn is_structural_safe(facts: &HandsControlFacts<'_>) -> bool {
@@ -589,18 +661,7 @@ pub(crate) fn is_structural_safe(facts: &HandsControlFacts<'_>) -> bool {
     }
     match facts.verb {
         HandsVerbKind::Scroll => true,
-        HandsVerbKind::SetValue => {
-            let has_newline = facts
-                .value_text
-                .is_some_and(|v| v.contains('\r') || v.contains('\n'));
-            let is_editable_text_role =
-                matches!(
-                    facts.role,
-                    "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
-                ) && !facts.subrole.eq_ignore_ascii_case("AXSecureTextField")
-                    && !facts.subrole.eq_ignore_ascii_case("AXPasswordField");
-            !has_newline && is_editable_text_role
-        }
+        HandsVerbKind::SetValue => is_plain_text_set_value(facts),
         HandsVerbKind::Menu => {
             SAFE_APPKIT_ACTIONS.contains(&facts.action_id)
                 || facts.shortcut.is_some_and(is_safe_menu_shortcut)
@@ -622,9 +683,12 @@ pub(crate) fn is_same_origin_no_query_link(link: LinkFacts<'_>) -> bool {
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.ends_with('#') {
         return false;
     }
-    let lower_prefix = trimmed.as_bytes();
-    let is_http = (lower_prefix.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://"))
-        || (lower_prefix.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://"));
+    let is_http = trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
     if !is_http {
         return false;
     }
@@ -700,7 +764,7 @@ fn is_structural_safe_press(facts: &HandsControlFacts<'_>) -> bool {
 }
 
 const WEB_SUBMIT_WORDS: &[&str] = &[
-    // EN
+    // EN (excludes pure send/acknowledge words: send, ok, done)
     "submit",
     "continue",
     "proceed",
@@ -715,17 +779,11 @@ const WEB_SUBMIT_WORDS: &[&str] = &[
     "checkout",
     "agree",
     "accept",
-    "send",
-    "ok",
-    "done",
     // DE
     "weiter",
     "fortfahren",
-    "absenden",
-    "abschicken",
     "bestatigen",
     "abschliessen",
-    "fertig",
     "bestellen",
     "buchen",
     "zustimmen",
@@ -734,7 +792,6 @@ const WEB_SUBMIT_WORDS: &[&str] = &[
     "suivant",
     "valider",
     "confirmer",
-    "envoyer",
     "soumettre",
     "terminer",
     "commander",
@@ -745,7 +802,6 @@ const WEB_SUBMIT_WORDS: &[&str] = &[
     "siguiente",
     "avancar",
     "proximo",
-    "enviar",
     "confirmar",
     "finalizar",
     "completar",
@@ -760,7 +816,6 @@ const WEB_SUBMIT_WORDS: &[&str] = &[
     // IT
     "continua",
     "avanti",
-    "invia",
     "conferma",
     "completa",
     "procedi",
@@ -768,26 +823,22 @@ const WEB_SUBMIT_WORDS: &[&str] = &[
 ];
 
 const WEB_SUBMIT_CJK: &[&str] = &[
-    // KO
+    // KO (excludes pure send/acknowledge words: 확인, 보내기)
     "제출",
     "계속",
     "다음",
     "진행",
-    "확인",
     "완료",
     "주문",
     "예약",
     "구독",
     "동의",
     "수락",
-    "보내기",
     "등록",
-    // JA
-    "送信",
+    // JA (excludes pure send/acknowledge words: 送信, 確認)
     "続行",
     "次へ",
     "進む",
-    "確認",
     "確定",
     "完了",
     "提出",
@@ -796,7 +847,7 @@ const WEB_SUBMIT_CJK: &[&str] = &[
     "同意",
     "申し込む",
     "申込",
-    // ZH
+    // ZH (excludes pure send words: 发送, 發送)
     "提交",
     "继续",
     "繼續",
@@ -806,8 +857,6 @@ const WEB_SUBMIT_CJK: &[&str] = &[
     "完成",
     "下单",
     "下單",
-    "发送",
-    "發送",
     "同意",
     "确定",
     "確定",

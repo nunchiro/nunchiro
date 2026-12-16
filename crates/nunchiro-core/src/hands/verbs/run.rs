@@ -125,7 +125,7 @@ pub(super) fn dispatch_targeted_verb(
     );
     if matches!(verb, HandVerb::Snapshot { .. }) {
         redact_snapshot_reply(&mut data);
-    } else if matches!(verb, HandVerb::Windows { .. }) {
+    } else {
         redact_json_reply(&mut data);
     }
     Ok(HandsReply::VerbResult {
@@ -247,6 +247,7 @@ pub(super) fn handle_screenshot(
             obj.entry("reason".to_string())
                 .or_insert_with(|| json!("pixel_witness_unavailable"));
         }
+        redact_json_reply(&mut data);
         return Ok(HandsReply::VerbResult {
             verb: "screenshot".to_string(),
             data,
@@ -264,6 +265,7 @@ pub(super) fn handle_screenshot(
         obj.insert("ok".into(), json!(true));
         obj.insert("png_sha256".into(), json!(sha));
     }
+    redact_json_reply(&mut data);
     Ok(HandsReply::VerbResult {
         verb: "screenshot".to_string(),
         data,
@@ -360,6 +362,7 @@ fn execute_witnessed_verb(
     {
         obj.remove("png_sha256");
     }
+    redact_json_reply(&mut data);
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
         data,
@@ -505,6 +508,7 @@ fn dispatch_scroll_verb(
     {
         obj.remove("png_sha256");
     }
+    redact_json_reply(&mut data);
     Ok(HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
         data,

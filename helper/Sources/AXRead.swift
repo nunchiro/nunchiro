@@ -37,6 +37,46 @@ struct BatchedNodeAttrs {
     let cmdChar: AXAttrResult<String>
     let cmdModifiers: AXAttrResult<Int>
     let hasReadError: Bool
+
+    /// Scopes attribute read-error tracking so irrelevant attribute errors (e.g. `cmdChar` on a
+    /// plain button or `url` on a checkbox) do not mark clean windows `partial`.
+    static func computeHasReadError(
+        role: AXAttrResult<String>,
+        subrole: AXAttrResult<String>,
+        title: AXAttrResult<String>,
+        description: AXAttrResult<String>,
+        help: AXAttrResult<String>,
+        identifier: AXAttrResult<String>,
+        placeholder: AXAttrResult<String>,
+        selected: AXAttrResult<Bool>,
+        url: AXAttrResult<String>,
+        cmdChar: AXAttrResult<String>,
+        cmdModifiers: AXAttrResult<Int>
+    ) -> Bool {
+        if role.status == .error
+            || subrole.status == .error
+            || title.status == .error
+            || description.status == .error
+            || help.status == .error
+            || identifier.status == .error
+            || placeholder.status == .error
+            || selected.status == .error
+        {
+            return true
+        }
+        let r = role.value ?? ""
+        if (r == "AXMenuItem" || r == "AXMenuBarItem" || r == "AXMenuButton")
+            && (cmdChar.status == .error || cmdModifiers.status == .error)
+        {
+            return true
+        }
+        if (r == "AXLink" || r == "AXWebArea" || r == "AXTextField" || r == "AXComboBox" || r == "AXGroup")
+            && url.status == .error
+        {
+            return true
+        }
+        return false
+    }
 }
 
 /// Minimal read-only Accessibility node protocol shared by live `AXUIElement` trees
@@ -46,6 +86,7 @@ protocol AXNode {
     func readBatchedAttrs() -> BatchedNodeAttrs
     func stringAttributeWithStatus(_ attr: String) -> (String?, AXAttrStatus)
     func displayValueWithStatus(role: String, maxLen: Int) -> (String?, AXAttrStatus)
+    func rawValueWithStatus(role: String, maxBytes: Int) -> (value: String?, status: AXAttrStatus, truncated: Bool)
     func secureFieldIsFilled() -> Bool?
     func frame() -> CGRect?
     func childrenWithStatus() -> ([any AXNode], AXAttrStatus)
@@ -57,6 +98,20 @@ protocol AXNode {
     func closeButton() -> (any AXNode)?
     func isEditedWithStatus() -> (Bool, AXAttrStatus)
     func isEqualNode(_ other: any AXNode) -> Bool
+    func hashNode(into hasher: inout Hasher)
+}
+
+/// Hashable identity wrapper over `any AXNode` for exact Pass A / Pass B deduplication.
+struct AXNodeRef: Hashable {
+    let node: any AXNode
+
+    static func == (lhs: AXNodeRef, rhs: AXNodeRef) -> Bool {
+        lhs.node.isEqualNode(rhs.node)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        node.hashNode(into: &hasher)
+    }
 }
 
 extension AXNode {
@@ -209,17 +264,19 @@ struct RealAXNode: AXNode {
         let url = Self.decodeString(arr[13])
         let cmdChar = Self.decodeString(arr[14])
         let cmdModifiers = Self.decodeInt(arr[15])
-        let anyErr = role.status == .error
-            || subrole.status == .error
-            || title.status == .error
-            || description.status == .error
-            || help.status == .error
-            || identifier.status == .error
-            || placeholder.status == .error
-            || selected.status == .error
-            || url.status == .error
-            || cmdChar.status == .error
-            || cmdModifiers.status == .error
+        let anyErr = BatchedNodeAttrs.computeHasReadError(
+            role: role,
+            subrole: subrole,
+            title: title,
+            description: description,
+            help: help,
+            identifier: identifier,
+            placeholder: placeholder,
+            selected: selected,
+            url: url,
+            cmdChar: cmdChar,
+            cmdModifiers: cmdModifiers
+        )
         return BatchedNodeAttrs(
             role: role,
             subrole: subrole,
@@ -252,27 +309,43 @@ struct RealAXNode: AXNode {
         return (nil, Self.mapStatus(err))
     }
 
-    func displayValueWithStatus(role: String, maxLen: Int) -> (String?, AXAttrStatus) {
+    func rawValueWithStatus(role: String, maxBytes: Int) -> (value: String?, status: AXAttrStatus, truncated: Bool) {
         AXUIElementSetMessagingTimeout(element, timeoutSeconds)
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
         let status = Self.mapStatus(err)
         guard err == .success, let raw = value else {
-            return (nil, status)
+            return (nil, status, false)
         }
         if let s = raw as? String {
-            return (String(s.prefix(maxLen)), status)
+            if maxBytes > 0 && s.utf8.count > maxBytes {
+                return (String(s.utf8.prefix(maxBytes)) ?? String(s.prefix(maxBytes)), status, true)
+            }
+            return (s, status, false)
         }
         if let b = raw as? Bool {
-            return (b ? "on" : "off", status)
+            return (b ? "on" : "off", status, false)
         }
         if let n = raw as? NSNumber {
             if role == "AXCheckBox" || role == "AXRadioButton" {
-                return (n.boolValue ? "on" : "off", status)
+                return (n.boolValue ? "on" : "off", status, false)
             }
-            return (String(n.stringValue.prefix(maxLen)), status)
+            let str = n.stringValue
+            if maxBytes > 0 && str.utf8.count > maxBytes {
+                return (String(str.prefix(maxBytes)), status, true)
+            }
+            return (str, status, false)
         }
-        return (nil, status)
+        return (nil, status, false)
+    }
+
+    func displayValueWithStatus(role: String, maxLen: Int) -> (String?, AXAttrStatus) {
+        let (val, st, _) = rawValueWithStatus(role: role, maxBytes: 4 * 1024 * 1024)
+        guard let val else { return (nil, st) }
+        if val.utf8.count <= maxLen {
+            return (val, st)
+        }
+        return (String(val.prefix(maxLen)), st)
     }
 
     /// Checks whether a secure field is non-empty without EVER requesting `kAXValueAttribute`.
@@ -472,6 +545,10 @@ struct RealAXNode: AXNode {
     func isEqualNode(_ other: any AXNode) -> Bool {
         guard let rhs = other as? RealAXNode else { return false }
         return CFEqual(element, rhs.element)
+    }
+
+    func hashNode(into hasher: inout Hasher) {
+        hasher.combine(CFHash(element))
     }
 }
 
@@ -713,10 +790,19 @@ final class JSONAXNode: AXNode {
         let urlRes = optStr("url", url)
         let cmdRes = optStr("cmd_char", cmdChar)
         let modRes = optInt("cmd_modifiers", cmdModifiers)
-        let anyErr = roleRes.status == .error || subroleRes.status == .error || titleRes.status == .error
-            || descRes.status == .error || helpRes.status == .error || identRes.status == .error
-            || phRes.status == .error || selRes.status == .error || urlRes.status == .error
-            || cmdRes.status == .error || modRes.status == .error
+        let anyErr = BatchedNodeAttrs.computeHasReadError(
+            role: roleRes,
+            subrole: subroleRes,
+            title: titleRes,
+            description: descRes,
+            help: helpRes,
+            identifier: identRes,
+            placeholder: phRes,
+            selected: selRes,
+            url: urlRes,
+            cmdChar: cmdRes,
+            cmdModifiers: modRes
+        )
         return BatchedNodeAttrs(
             role: roleRes,
             subrole: subroleRes,
@@ -756,10 +842,22 @@ final class JSONAXNode: AXNode {
         return (nil, .absent)
     }
 
+    func rawValueWithStatus(role: String, maxBytes: Int) -> (value: String?, status: AXAttrStatus, truncated: Bool) {
+        if axError || attrErrors.contains("value") { return (nil, .error, false) }
+        guard let v = value else { return (nil, .absent, false) }
+        if maxBytes > 0 && v.utf8.count > maxBytes {
+            return (String(v.utf8.prefix(maxBytes)) ?? String(v.prefix(maxBytes)), .ok, true)
+        }
+        return (v, .ok, false)
+    }
+
     func displayValueWithStatus(role: String, maxLen: Int) -> (String?, AXAttrStatus) {
-        if axError { return (nil, .error) }
-        guard let v = value else { return (nil, .absent) }
-        return (String(v.prefix(maxLen)), .ok)
+        let (val, st, _) = rawValueWithStatus(role: role, maxBytes: 4 * 1024 * 1024)
+        guard let val else { return (nil, st) }
+        if val.utf8.count <= maxLen {
+            return (val, st)
+        }
+        return (String(val.prefix(maxLen)), st)
     }
 
     func secureFieldIsFilled() -> Bool? {
@@ -861,6 +959,10 @@ final class JSONAXNode: AXNode {
     func isEqualNode(_ other: any AXNode) -> Bool {
         guard let rhs = other as? JSONAXNode else { return false }
         return self === rhs
+    }
+
+    func hashNode(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(self))
     }
 }
 
@@ -1673,21 +1775,22 @@ extension AXEngine {
             return [
                 "handoff": true,
                 "reason": "window_not_found",
-                "window": windowQuery,
+                "window": Self.cleanAndRedactText(windowQuery, maxLen: 200),
             ]
         }
+        let cleanTitle = Self.cleanAndRedactText(windowTitle, maxLen: 200)
         guard axString(windowEl, kAXRoleAttribute) != nil else {
             return [
                 "handoff": true,
                 "reason": "ref_stale",
-                "window": windowTitle,
+                "window": cleanTitle,
             ]
         }
         if isWindowMinimizedFailClosed(windowEl) {
             return [
                 "handoff": true,
                 "reason": "window_minimized",
-                "window": windowTitle,
+                "window": cleanTitle,
             ]
         }
 
@@ -1719,7 +1822,6 @@ extension AXEngine {
         storeSnapshot(stored)
         keptSnapshot = true
 
-        let cleanTitle = Self.cleanAndRedactText(windowTitle, maxLen: 200)
         var out: [String: Any] = [
             "snapshot_id": snapId,
             "bundle_id": proc.bundleId,

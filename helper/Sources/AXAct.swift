@@ -59,7 +59,7 @@ extension AXEngine {
             return .refusal([
                 "handoff": true,
                 "reason": "window_minimized",
-                "window": stored.windowTitle,
+                "window": Self.cleanAndRedactText(stored.windowTitle, maxLen: 200),
             ])
         }
         let liveWindowTitle = axString(stored.windowElement, kAXTitleAttribute) ?? ""
@@ -68,8 +68,8 @@ extension AXEngine {
                 "handoff": true,
                 "reason": "ref_stale",
                 "index": Int(item.index),
-                "expected_window_title": stored.windowTitle,
-                "actual_window_title": liveWindowTitle,
+                "expected_window_title": Self.cleanAndRedactText(stored.windowTitle, maxLen: 200),
+                "actual_window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
             ])
         }
         setAXTimeout(item.element)
@@ -494,6 +494,43 @@ extension AXEngine {
         ]
     }
 
+    /// Verifies that the app's live focused/main window equals the snapshotted window so `Menu`
+    /// facts are never witnessed on window A while `AXPress` acts on window B.
+    func checkMenuWindowBindingNode(
+        focusedOrMain: (any AXNode)?,
+        storedWindow: any AXNode,
+        expectedPid: pid_t,
+        path: [String]
+    ) -> [String: Any]? {
+        guard storedWindow.belongsToPid(expectedPid),
+              let active = focusedOrMain,
+              active.belongsToPid(expectedPid),
+              active.isEqualNode(storedWindow)
+        else {
+            return ["handoff": true, "reason": "ref_stale", "path": path]
+        }
+        return nil
+    }
+
+    private func checkLiveMenuWindowBinding(
+        appElement: AXUIElement,
+        storedWindow: AXUIElement,
+        expectedPid: pid_t,
+        path: [String]
+    ) -> [String: Any]? {
+        let activeWin = focusedOrMainWindow(
+            of: appElement,
+            expectedPid: expectedPid,
+            fallbackWindows: []
+        )
+        return checkMenuWindowBindingNode(
+            focusedOrMain: activeWin.map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) },
+            storedWindow: RealAXNode(element: storedWindow, timeoutSeconds: axTimeoutSeconds),
+            expectedPid: expectedPid,
+            path: path
+        )
+    }
+
     func runMenu(
         spec: AllowlistSpec,
         callerKey: String,
@@ -546,45 +583,21 @@ extension AXEngine {
                 "actual_window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
             ]
         }
-        let cleanWindowTitle = Self.cleanAndRedactText(liveWindowTitle, maxLen: 200)
-        let activeWindow: AXUIElement? = targetWindow
-        let scopedCtx: ScopedContextSummary
-        if let win = activeWindow {
-            scopedCtx = inspectScopedContext(
-                target: win,
-                window: win,
-                windowTitle: liveWindowTitle,
-                expectedPid: proc.pid
-            )
-        } else {
-            // Unreadable window fails closed as unread + edited (never complete).
-            scopedCtx = ScopedContextSummary(
-                containerRole: "",
-                containerSubrole: "",
-                containerTitle: "",
-                containerPath: [],
-                targetAncestors: [],
-                containerRead: "unread",
-                containerButtons: [],
-                containerDefaultButton: "",
-                containerFieldHints: [],
-                containerTexts: [],
-                containerEditableValues: [],
-                restRead: "unread",
-                restFieldHints: [],
-                windowInputs: [],
-                windowInputsDigest: Self.sha256Hex("unread"),
-                windowInputsComplete: false,
-                selectedRows: [],
-                originOuter: "",
-                originInner: "",
-                pageUrl: "",
-                inWebContent: false,
-                windowEdited: true,
-                fields: [],
-                windowStateHash: Self.sha256Hex("ax-window-state-v3\0unread\0\(cleanWindowTitle)")
-            )
+        if let stale = checkLiveMenuWindowBinding(
+            appElement: appEl,
+            storedWindow: targetWindow,
+            expectedPid: proc.pid,
+            path: path
+        ) {
+            return stale
         }
+        let cleanWindowTitle = Self.cleanAndRedactText(liveWindowTitle, maxLen: 200)
+        let scopedCtx = inspectScopedContext(
+            target: targetWindow,
+            window: targetWindow,
+            windowTitle: liveWindowTitle,
+            expectedPid: proc.pid
+        )
         guard let menuBarRaw = axAttribute(appEl, kAXMenuBarAttribute),
               CFGetTypeID(menuBarRaw) == AXUIElementGetTypeID() else {
             return ["handoff": true, "reason": "menu_unavailable", "path": path]
@@ -720,10 +733,17 @@ extension AXEngine {
             for (k, v) in scopedFactsDict(witness: witness, scopedCtx: scopedCtx, proc: proc) {
                 out[k] = v
             }
-            if let win = activeWindow {
-                attachWitnessWindowHint(&out, pid: proc.pid, windowElement: win, windowTitle: liveWindowTitle)
-            }
+            attachWitnessWindowHint(&out, pid: proc.pid, windowElement: targetWindow, windowTitle: liveWindowTitle)
             return out
+        }
+        // Re-verify focused/main window binding immediately before performing AXPress (TOCTOU defense).
+        if let stale = checkLiveMenuWindowBinding(
+            appElement: appEl,
+            storedWindow: targetWindow,
+            expectedPid: proc.pid,
+            path: path
+        ) {
+            return stale
         }
         try ensureNotKilled()
         let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
@@ -736,9 +756,7 @@ extension AXEngine {
             ]
         }
         var out: [String: Any] = ["ok": true, "path": path, "bundle_id": proc.bundleId, "window_title": cleanWindowTitle]
-        if let win = activeWindow {
-            attachWitnessWindowHint(&out, pid: proc.pid, windowElement: win, windowTitle: liveWindowTitle)
-        }
+        attachWitnessWindowHint(&out, pid: proc.pid, windowElement: targetWindow, windowTitle: liveWindowTitle)
         return out
     }
 
@@ -811,7 +829,8 @@ extension AXEngine {
             ]
         }
         let winTitle = axString(targetWindow, kAXTitleAttribute) ?? ""
-        var out: [String: Any] = ["ok": true, "down": down, "bundle_id": proc.bundleId, "window_title": winTitle]
+        let cleanWinTitle = Self.cleanAndRedactText(winTitle, maxLen: 200)
+        var out: [String: Any] = ["ok": true, "down": down, "bundle_id": proc.bundleId, "window_title": cleanWinTitle]
         attachWitnessWindowHint(&out, pid: proc.pid, windowElement: targetWindow, windowTitle: winTitle)
         return out
     }

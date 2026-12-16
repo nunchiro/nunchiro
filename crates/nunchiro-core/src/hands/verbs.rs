@@ -154,9 +154,11 @@ fn dispatch_apps_verb(home: &Path, caller: &HandsCaller) -> Result<HandsReply, S
     });
     stage::ensure_helper_running(home);
     let raw = broker::for_home(home).run("hands_verb", payload, broker::BRIDGE_WAIT)?;
+    let mut filtered = filter_apps_reply(raw, &active);
+    facts::redact_json_reply(&mut filtered);
     Ok(HandsReply::VerbResult {
         verb: "apps".to_string(),
-        data: filter_apps_reply(raw, &active),
+        data: filtered,
     })
 }
 

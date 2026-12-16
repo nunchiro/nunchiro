@@ -118,16 +118,16 @@ final class AXEngine: @unchecked Sendable {
     let electronPopulatePollInterval: TimeInterval = 0.04
 
     // Accessed exclusively on `workerQueue`.
-    var snapshotOrder: [String] = []
-    var snapshots: [String: StoredSnapshot] = [:]
+    private var snapshotOrder: [String] = []
+    private(set) var snapshots: [String: StoredSnapshot] = [:]
     // Guarded by `manualAXLock` (independent of `workerQueue`) so KillSwitch can restore
     // `AXManualAccessibility = false` immediately even while an AX verb is stuck on `workerQueue`.
-    let manualAXLock = NSLock()
-    var enabledManualAX: Set<ProcessKey> = []
+    private let manualAXLock = NSLock()
+    private var enabledManualAX: Set<ProcessKey> = []
     // Set immediately when KillSwitch fires (from hotkey, menu bar, control poller, or SIGTERM)
     // and checked right before every AXUIElementPerformAction / AXUIElementSetAttributeValue.
-    let killedLock = NSLock()
-    var killed = false
+    private let killedLock = NSLock()
+    private var killed = false
 
     static let witnessAttachVerbs: Set<String> = [
         "press",

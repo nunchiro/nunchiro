@@ -15,7 +15,6 @@ enum AXAttrStatus: Equatable {
 protocol AXNode {
     func belongsToPid(_ expectedPid: pid_t) -> Bool
     func stringAttributeWithStatus(_ attr: String) -> (String?, AXAttrStatus)
-    func boolAttribute(_ attr: String) -> Bool?
     func displayValueWithStatus(role: String) -> (String?, AXAttrStatus)
     func frame() -> CGRect?
     func childrenWithStatus() -> ([any AXNode], AXAttrStatus)
@@ -55,16 +54,6 @@ struct RealAXNode: AXNode {
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(element, attr as CFString, &value)
         return (err == .success ? value as? String : nil, Self.mapStatus(err))
-    }
-
-    func boolAttribute(_ attr: String) -> Bool? {
-        AXUIElementSetMessagingTimeout(element, timeoutSeconds)
-        var value: CFTypeRef?
-        let err = AXUIElementCopyAttributeValue(element, attr as CFString, &value)
-        guard err == .success, let raw = value else { return nil }
-        if let b = raw as? Bool { return b }
-        if let n = raw as? NSNumber { return n.boolValue }
-        return nil
     }
 
     func displayValueWithStatus(role: String) -> (String?, AXAttrStatus) {
@@ -166,12 +155,11 @@ struct JSONAXNodeData: Decodable {
     let value: String?
     let frame: [Double]?
     let defaultButtonId: String?
-    let minimized: Bool?
     let axError: Bool?
     let children: [JSONAXNodeData]?
 
     enum CodingKeys: String, CodingKey {
-        case id, pid, role, subrole, title, description, help, identifier, value, frame, minimized, children
+        case id, pid, role, subrole, title, description, help, identifier, value, frame, children
         case defaultButtonId = "default_button_id"
         case axError = "ax_error"
     }
@@ -190,7 +178,6 @@ final class JSONAXNode: AXNode {
     let value: String?
     let rect: CGRect?
     let defaultButtonId: String?
-    let minimized: Bool?
     let axError: Bool
     let children: [JSONAXNode]
 
@@ -211,7 +198,6 @@ final class JSONAXNode: AXNode {
             self.rect = nil
         }
         self.defaultButtonId = data.defaultButtonId
-        self.minimized = data.minimized
         self.axError = data.axError ?? false
         self.children = (data.children ?? []).map { JSONAXNode(data: $0, inheritedPid: resolvedPid) }
     }
@@ -244,12 +230,6 @@ final class JSONAXNode: AXNode {
         }
         if let raw { return (raw, .ok) }
         return (nil, .absent)
-    }
-
-    func boolAttribute(_ attr: String) -> Bool? {
-        if axError { return nil }
-        if attr == kAXMinimizedAttribute { return minimized }
-        return nil
     }
 
     func displayValueWithStatus(role: String) -> (String?, AXAttrStatus) {
@@ -361,10 +341,6 @@ extension AXEngine {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    func frameHash(for element: AXUIElement) -> String {
-        Self.frameHash(for: axFrame(element))
-    }
-
     func isSingleSecureNode(_ node: any AXNode) -> Bool {
         let role = HandsPolicy.asciiLower(node.stringAttribute(kAXRoleAttribute) ?? "")
         if Self.secureRoleTokens.contains(role) { return true }
@@ -374,11 +350,7 @@ extension AXEngine {
     }
 
     func isSingleSecureElement(_ element: AXUIElement) -> Bool {
-        let role = HandsPolicy.asciiLower(axString(element, kAXRoleAttribute) ?? "")
-        if Self.secureRoleTokens.contains(role) { return true }
-        let subrole = HandsPolicy.asciiLower(axString(element, kAXSubroleAttribute) ?? "")
-        if Self.secureRoleTokens.contains(subrole) { return true }
-        return false
+        isSingleSecureNode(RealAXNode(element: element, timeoutSeconds: axTimeoutSeconds))
     }
 
     func containsSecureChildNode(_ node: any AXNode, remainingDepth: Int) -> Bool {
@@ -396,20 +368,10 @@ extension AXEngine {
     }
 
     func containsSecureChild(_ element: AXUIElement, remainingDepth: Int) -> Bool {
-        guard remainingDepth > 0 else { return false }
-        guard let children = axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] else {
-            return false
-        }
-        for child in children.prefix(64) {
-            setAXTimeout(child)
-            if isSingleSecureElement(child) {
-                return true
-            }
-            if remainingDepth > 1 && containsSecureChild(child, remainingDepth: remainingDepth - 1) {
-                return true
-            }
-        }
-        return false
+        containsSecureChildNode(
+            RealAXNode(element: element, timeoutSeconds: axTimeoutSeconds),
+            remainingDepth: remainingDepth
+        )
     }
 
     /// Returns `true` if `element` itself, any ancestor up to `maxTreeDepth + 4` levels, or
@@ -483,23 +445,6 @@ extension AXEngine {
             buttons.append(sheetBtn)
         }
         return (sheet, buttons)
-    }
-
-    func axDisplayValue(_ element: AXUIElement, role: String) -> String? {
-        guard let raw = axAttribute(element, kAXValueAttribute) else { return nil }
-        if let s = raw as? String {
-            return String(s.prefix(500))
-        }
-        if let b = raw as? Bool {
-            return b ? "on" : "off"
-        }
-        if let n = raw as? NSNumber {
-            if role == "AXCheckBox" || role == "AXRadioButton" {
-                return n.boolValue ? "on" : "off"
-            }
-            return n.stringValue
-        }
-        return nil
     }
 
     func focusedOrMainWindow(

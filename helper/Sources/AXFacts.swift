@@ -790,8 +790,11 @@ extension AXEngine {
             throw HelperError.message("AXEngine self-test failed: finder fixture missing expected interactive controls")
         }
         guard !finderTitles.contains("Remote Spy Button"),
-              !finderTitles.contains("Vault Passcode") else {
-            throw HelperError.message("AXEngine self-test failed: finder fixture indexed forbidden cross-PID or secure node")
+              !finderTitles.contains("Vault Passcode"),
+              !finderTitles.contains("Subrole Passcode"),
+              !finderTitles.contains("Secret Row"),
+              !finderTitles.contains("Row Password") else {
+            throw HelperError.message("AXEngine self-test failed: finder fixture indexed forbidden cross-PID, secure, or secure-container node")
         }
         guard finderWalk.treeNode != nil else {
             throw HelperError.message("AXEngine self-test failed: finder fixture did not produce tree output")
@@ -824,7 +827,11 @@ extension AXEngine {
             throw HelperError.message("AXEngine self-test failed: finder fixture cross-PID node must mark truncated")
         }
         let finderFieldValues = finderCtx.fields.compactMap { $0["value"] }
-        guard !finderFieldValues.contains(where: { $0.contains("fixture-secret-sentinel") }) else {
+        guard !finderFieldValues.contains(where: {
+            $0.contains("fixture-secret-sentinel")
+                || $0.contains("subrole-secret-sentinel")
+                || $0.contains("row-secret-sentinel")
+        }) else {
             throw HelperError.message("AXEngine self-test failed: secure field value leaked into finder fields")
         }
 
@@ -901,6 +908,18 @@ extension AXEngine {
         )
         guard hashA != hashB else {
             throw HelperError.message("AXEngine self-test failed: witness hash must bind window title")
+        }
+
+        // 2c. Clean window with a single `ax_error` child: must mark `truncated = true` solely due to AX read error.
+        let axErrorFixture = try loadFixture(named: "ax-error-window.json", from: fixturesDir)
+        let axErrorRoot = JSONAXNode(data: axErrorFixture.root, inheritedPid: axErrorFixture.pid)
+        let axErrorCtx = engine.inspectWindowContextNode(
+            root: axErrorRoot,
+            windowTitle: axErrorFixture.windowTitle,
+            expectedPid: axErrorFixture.pid
+        )
+        guard axErrorCtx.truncated else {
+            throw HelperError.message("AXEngine self-test failed: ax_error fixture node must mark truncated = true")
         }
     }
 }

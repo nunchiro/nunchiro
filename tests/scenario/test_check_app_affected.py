@@ -7,9 +7,9 @@ import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 # Every input the app check reads (scripts/check-app.sh APP_INPUTS): one file per entry.
-INPUTS = ["app/src-tauri/a.rs", "scripts/gen-notices.sh", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
-          "licenses/x.txt", "LICENSE", "THIRD_PARTY_NOTICES.md", "web/package.json", "pnpm-lock.yaml",
-          "pnpm-workspace.yaml"]
+INPUTS = ["app/src-tauri/a.rs", "helper/Sources/AXRead.swift", "scripts/gen-notices.sh", "Cargo.toml", "Cargo.lock",
+          "rust-toolchain.toml", "licenses/x.txt", "LICENSE", "THIRD_PARTY_NOTICES.md", "web/package.json",
+          "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 
 
 def git(d, *a):
@@ -80,6 +80,16 @@ class CheckAppAffected(unittest.TestCase):
             f.write("n\n")
         r = self.run_check(d)
         self.assertTrue(os.path.exists(os.path.join(d, ".reached")), r.stdout + r.stderr)
+
+    def test_helper_only_diff_marks_app_ci_needed(self):
+        d = self.repo()
+        with open(os.path.join(d, "helper", "Sources", "AXRead.swift"), "a") as f:
+            f.write("// change\n")
+        git(d, "commit", "-qam", "helper only")
+        env = {"PATH": f"{d}/.bin:/usr/bin:/bin", "HOME": d}
+        r = subprocess.run(["sh", "scripts/check-app.sh", "--needed", "base"], cwd=d, capture_output=True,
+                           text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

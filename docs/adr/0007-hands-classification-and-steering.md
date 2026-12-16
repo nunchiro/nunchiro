@@ -5,7 +5,7 @@
 
 ## Context
 
-In the initial Layer 2 Hands implementation, action safety classification split word heuristics between Swift (`helper/Sources/AXEngine.swift`) and Rust (`crates/nunchiro-safety`), treated any truncated window scan as payment context (`Pay`), and relied on English-centric harmless word lists. In everyday desktop workflows this caused frequent false payment walls (for example, on non-English apps, large Finder trees, or benign labels such as "Compress"), while unrelated UI text changes invalidated pending owner approvals and left no single clock tying owner messages, queued helper jobs, and open approval cards together.
+In the initial Layer 2 Hands implementation, action safety classification split word heuristics between Swift (`helper/Sources/AXFacts.swift`) and Rust (`crates/nunchiro-safety`), treated any truncated window scan as payment context (`Pay`), and relied on English-centric harmless word lists. In everyday desktop workflows this caused frequent false payment walls (for example, on non-English apps, large Finder trees, or benign labels such as "Compress"), while unrelated UI text changes invalidated pending owner approvals and left no single clock tying owner messages, queued helper jobs, and open approval cards together.
 
 Extending `OwnerAsk::Handoff.reason` (`HandoffReason`) with new variants would also break downgrade compatibility, because older builds reject the entire `queue.json` file when deserializing an unrecognized enum variant inside an existing card type.
 

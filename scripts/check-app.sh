@@ -7,7 +7,7 @@
 # the files outside app/ that the app compiles or its tests read (#[path], include_str!).
 set -eu
 cd "$(dirname "$0")/.."
-APP_INPUTS="app/ scripts/check-app.sh scripts/gen-notices.sh Cargo.toml Cargo.lock rust-toolchain.toml .cargo/
+APP_INPUTS="app/ helper/ scripts/check-app.sh scripts/gen-notices.sh Cargo.toml Cargo.lock rust-toolchain.toml .cargo/
 licenses/ LICENSE THIRD_PARTY_NOTICES.md web/package.json pnpm-lock.yaml pnpm-workspace.yaml
 crates/nunchiro/src/update_claims.rs NOTICES docs/reuse-ledger.md web/src/settings.ts
 web/src/chrome/commands.ts web/src/chrome/useGlobalKeys.ts web/src/tree/worktrees.tsx web/src/styles.css"

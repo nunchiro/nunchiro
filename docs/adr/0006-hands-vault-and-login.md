@@ -12,12 +12,13 @@ Nunchiro also maintains strict packaging invariants: the outer `Nunchiro.app` ca
 ## Decision
 
 1. **Helper-local Keychain ACL boundary (zero new entitlements):**
-   - Optional owner-saved logins and TOTP seeds are stored exclusively by `Nunchiro Hands.app` as `kSecClassGenericPassword` items under service `dev.nunchiro.app.hands.vault`, using the helper code-signature ACL pattern already established in `crates/nunchiro-core/src/start_secrets.rs`.
+   - Optional owner-saved logins and TOTP seeds are stored exclusively by `Nunchiro Hands.app` as `kSecClassGenericPassword` items under service `<helper bundle id>.vault` (separating RC and release builds by bundle identifier), using the helper code-signature ACL pattern already established in `crates/nunchiro-core/src/start_secrets.rs`.
    - This avoids the Data Protection Keychain and requires zero new entitlements in `helper/Hands.entitlements` and zero provisioning profiles.
    - Items are non-synchronizable (excluded from iCloud Keychain), excluded from bot export/templates, and scoped strictly to Nunchiro's own service name; the helper never reads third-party password managers, browser stores, or unrelated OS Keychain items.
    - All vault management operations are strictly Mac-window-only (`OwnerAccess::WindowOnly`).
 
-2. **Zero plaintext outside the helper:**
+2. **Zero plaintext outside the helper (Nunchiro boundary):**
+   - No Nunchiro process except the helper, and no model request, log or socket made by Nunchiro, contains the plaintext. The target app or page receives it.
    - Plaintext passwords, session secrets, and TOTP seeds never enter `nunchiro-core`, `nunchiro-wire` (whose request/reply types derive `Debug`), the Unix socket, the Tauri/React web process, crash diagnostics, logs, or any LLM context.
    - `nunchiro-core` holds only an in-memory metadata index (opaque handle, display name, bound place, and whether TOTP is configured).
    - Secret entry uses a native helper `NSPanel` with `NSSecureTextField`, returning only an opaque handle to the composer.
@@ -27,6 +28,7 @@ Nunchiro also maintains strict packaging invariants: the outer `Nunchiro.app` ca
 3. **Honest security boundary disclosures:**
    - **Swift `CFString` memory lifetime:** Helper secret buffers wipe their own backing storage on drop, but `AXUIElementSetAttributeValue` requires passing a `CFString`, whose heap allocation persists until Cocoa/CoreFoundation releases and reuses it. This boundary defends against cross-process and agent/core/log exposure, not against a compromised local macOS user account or the target application itself.
    - **Code-level Touch ID check:** Prompting via `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` before inspecting, editing, or first using a vault item in a helper run is an in-process helper check rather than a hardware-sealed Keychain access-control item. Migrating to hardware-sealed storage later remains isolated behind the helper vault module.
+   - **Concealed clipboard copy panel local-process visibility:** When the owner uses the helper's concealed copy panel for a one-time code, writing to `NSPasteboard` with `.currentHostOnly` and concealed/transient markers prevents Universal Clipboard sync and well-behaved clipboard history tools, and auto-clears after 30 s, but any local process running as the same macOS user can still read the pasteboard during that window. The panel therefore also displays the code directly so the owner can type it without using the clipboard.
 
 4. **Verified-origin handoff (`VerifiedPlace`):**
    - Every sign-in handoff card, credential fill confirmation, native secret sheet, and in-app browser hand-back banner displays a helper- or app-verified destination (`VerifiedPlace`: verified app signature or exact HTTPS origin from both inner and outer `AXWebArea.AXURL`, with punycode/confusable warnings for non-ASCII IDNs) prominently at the top.

@@ -8,7 +8,6 @@
     "role": "AXWindow",
     "title": "Order Summary",
     "frame": [160, 120, 720, 560],
-    "minimized": false,
     "children": [
       {
         "id": "summary-heading",

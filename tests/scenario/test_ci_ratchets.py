@@ -114,6 +114,17 @@ class Wired(unittest.TestCase):
         self.assertIn('git log -1 --format=%B > "$RUNNER_TEMP/landing-message"', step)
         self.assertIn('scripts/check-messages.sh "$RUNNER_TEMP/landing-message"', step)
 
+    def test_helper_only_diff_triggers_app_job_and_swift_self_test(self):
+        changes = self.job("changes")
+        app_change = next(s for s in self.steps(changes) if s.startswith("id: app"))
+        self.assertIn('scripts/check-app.sh --needed "origin/$BASE"', app_change)
+        check_app = (ROOT / "scripts/check-app.sh").read_text()
+        inputs = re.search(r'APP_INPUTS="([^"]+)"', check_app).group(1).split()
+        self.assertIn("helper/", inputs)
+        app_job = self.job("app")
+        self.assertIn("sh helper/build-helper.sh", app_job)
+        self.assertIn("--self-test --fixtures helper/Fixtures", app_job)
+
     # The QUEUE_MAC_JOBS switch: the two merge-queue jobs a self-hosted MacBook may take, each with the step list of its
     # GitHub-hosted twin (a YAML alias).
     MAC = {"rust-mac": ("rust", "rust-build", "rust_build_steps"), "web-mac": ("web", "web", "web_steps")}

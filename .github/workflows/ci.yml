@@ -426,9 +426,6 @@ jobs:
             rc=0
             scripts/check-app.sh --needed "origin/$BASE" || rc=$?
             case $rc in 0) ;; 1) needed=false ;; *) echo "check-app.sh --needed exited $rc" >&2; exit 1 ;; esac
-            if [ "$needed" = false ] && ! git diff --quiet "origin/$BASE...HEAD" -- helper; then
-              needed=true
-            fi
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:

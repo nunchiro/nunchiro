@@ -1,1 +1,0 @@
-- Split the `Nunchiro Hands.app` Accessibility engine and Rust Hands core/wire modules into focused submodules with zero behavior or wire-format change, added offline JSON Accessibility fixture self-tests and macOS CI build/self-test coverage for the Swift helper, and drafted ADRs 0006 and 0007 for Hands authentication, classification, and steering.

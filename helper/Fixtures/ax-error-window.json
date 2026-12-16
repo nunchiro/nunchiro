@@ -1,0 +1,28 @@
+{
+  "bundle_id": "com.example.notes",
+  "team_id": "TEAM123456",
+  "window_title": "Draft",
+  "pid": 4203,
+  "root": {
+    "id": "notes-win",
+    "role": "AXWindow",
+    "title": "Draft",
+    "frame": [120, 120, 640, 480],
+    "children": [
+      {
+        "id": "save-btn",
+        "role": "AXButton",
+        "title": "Save",
+        "identifier": "save-btn",
+        "frame": [140, 160, 80, 28]
+      },
+      {
+        "id": "unreadable-child",
+        "role": "AXGroup",
+        "title": "Unreadable Panel",
+        "ax_error": true,
+        "frame": [140, 200, 400, 200]
+      }
+    ]
+  }
+}

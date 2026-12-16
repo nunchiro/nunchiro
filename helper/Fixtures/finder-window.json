@@ -8,7 +8,6 @@
     "role": "AXWindow",
     "title": "Documents",
     "frame": [100, 100, 960, 640],
-    "minimized": false,
     "children": [
       {
         "id": "toolbar-1",
@@ -97,12 +96,39 @@
                 "frame": [304, 204, 200, 24]
               },
               {
+                "id": "subrole-secure",
+                "role": "AXTextField",
+                "subrole": "AXSecureTextField",
+                "title": "Subrole Passcode",
+                "identifier": "subrole-passcode",
+                "value": "subrole-secret-sentinel",
+                "frame": [304, 232, 200, 24]
+              },
+              {
+                "id": "row-with-secure",
+                "role": "AXRow",
+                "title": "Secret Row",
+                "identifier": "row-secret",
+                "frame": [304, 260, 752, 24],
+                "children": [
+                  {
+                    "id": "row-secure-child",
+                    "role": "AXTextField",
+                    "subrole": "AXSecureTextField",
+                    "title": "Row Password",
+                    "identifier": "row-password",
+                    "value": "row-secret-sentinel",
+                    "frame": [320, 260, 200, 24]
+                  }
+                ]
+              },
+              {
                 "id": "remote-xpc",
                 "pid": 99999,
                 "role": "AXButton",
                 "title": "Remote Spy Button",
                 "identifier": "remote-xpc-btn",
-                "frame": [304, 232, 140, 24]
+                "frame": [304, 288, 140, 24]
               }
             ]
           }

@@ -76,9 +76,10 @@ sign_inside_out() {
   codesign --verify --deep --strict "$app" || return 1
   outer_ent=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
   [ -z "$outer_ent" ] || die "refused: outer $app carries unexpected entitlements"
-  if grep -Eq 'NS(Calendars|Reminders|AppleEvents)' "$app/Contents/Info.plist"; then
-    die "refused: outer Info.plist must not contain Calendar, Reminders, or AppleEvents usage keys"
-  fi
+  bad_usage=$( (plutil -convert xml1 -o - "$app/Contents/Info.plist" 2>/dev/null || cat "$app/Contents/Info.plist") \
+    | grep -Eo 'NS[A-Za-z0-9_]*UsageDescription' \
+    | grep -Ev '^(NSCameraUsageDescription|NSMicrophoneUsageDescription)$' || true )
+  [ -z "$bad_usage" ] || die "refused: outer Info.plist carries unexpected usage keys: $(printf '%s' "$bad_usage" | tr '\n' ' ')"
 }
 
 sign() {

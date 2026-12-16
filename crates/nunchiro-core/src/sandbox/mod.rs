@@ -481,6 +481,15 @@ pub fn stop_all(home: &Path) {
     }
     live.closed.insert(home); // v1b-21 r3
 }
+/// Current stop epoch for `subject` at `home`; capture before checking `plugins::on` and pass to `run_env_at`
+/// so a `stop_subjects` between that check and spawn refuses to start the process.
+pub(crate) fn subject_epoch(home: &Path, subject: &str) -> u64 {
+    let owner = home.canonicalize().unwrap_or_else(|_| home.into());
+    live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .subject_epoch(&owner, subject)
+}
 /// Kills the live run groups at `home` whose subject name starts with `prefix` (a plugin turned off or removed).
 pub fn stop_subjects(home: &Path, prefix: &str) {
     let home = home.canonicalize().unwrap_or_else(|_| home.into());
@@ -821,6 +830,15 @@ pub fn run_env(
     proof: &Proof,
     extra: &[(&str, std::ffi::OsString)],
 ) -> Result<Vec<u8>, String> {
+    run_env_at(p, proof, extra, None)
+}
+/// `run_env` guarded by a stop epoch captured before the caller's `plugins::on` / approval check.
+pub(crate) fn run_env_at(
+    p: &Profile,
+    proof: &Proof,
+    extra: &[(&str, std::ffi::OsString)],
+    start_epoch: Option<u64>,
+) -> Result<Vec<u8>, String> {
     if let Some((key, _)) = extra.iter().find(|(k, _)| !EXTRA_ENV.contains(k)) {
         return Err(format!("sandbox environment key {key} not allowed"));
     }
@@ -849,10 +867,12 @@ pub fn run_env(
         }
     }
     let owner = p.home.canonicalize().unwrap_or_else(|_| p.home.clone()); // v1b-21 r2
-    let start_epoch = live()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .subject_epoch(&owner, proof.name());
+    let start_epoch = start_epoch.unwrap_or_else(|| {
+        live()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .subject_epoch(&owner, proof.name())
+    });
     let _guard = RunGuard(running, key);
     private(&p.cache)?;
     let mut resolved = p.clone();

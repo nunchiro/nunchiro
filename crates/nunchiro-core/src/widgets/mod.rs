@@ -332,6 +332,17 @@ pub(crate) fn cached_output(
         .flatten()
 }
 
+struct Release((PathBuf, String));
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Ok(mut all) = states().lock()
+            && let Some(s) = all.get_mut(&self.0)
+        {
+            s.running = false;
+        }
+    }
+}
+
 /// Runs `name` for `project` when it is approved and due; otherwise returns the cached run.
 pub fn run(
     home: &Path,
@@ -346,6 +357,7 @@ pub fn run(
     if let Some(reason) = unavailable(config) {
         return Err(reason);
     }
+    let start_epoch = crate::sandbox::subject_epoch(home, name);
     crate::plugins::on(home, name)?;
     let proof = approval::check(home, name).map_err(|e| format!("needs approval: {e}"))?;
     if proof.manifest().kind != "script" {
@@ -385,20 +397,18 @@ pub fn run(
         }
         state.running = true;
     }
-    struct Release((PathBuf, String));
-    impl Drop for Release {
-        fn drop(&mut self) {
-            if let Ok(mut all) = states().lock()
-                && let Some(s) = all.get_mut(&self.0)
-            {
-                s.running = false;
-            }
-        }
-    }
     let _release = Release(key.clone());
     let started = Instant::now();
     let ran_at_ms = crate::queue::now_ms();
-    let result = execute(home, config, &proof, project.as_ref(), context, None);
+    let result = execute(
+        home,
+        config,
+        &proof,
+        project.as_ref(),
+        context,
+        None,
+        Some(start_epoch),
+    );
     if let Err(e) = &result
         && e.starts_with("script widgets unavailable")
     {
@@ -446,10 +456,19 @@ pub(crate) fn run_now(
     if let Some(reason) = unavailable(config) {
         return Err(reason);
     }
+    let start_epoch = crate::sandbox::subject_epoch(home, name);
     crate::plugins::on(home, name)?;
     let proof = approval::check(home, name).map_err(|e| format!("needs approval: {e}"))?;
     let ran_at_ms = crate::queue::now_ms();
-    let (output, error) = match execute(home, config, &proof, project.as_ref(), context, None) {
+    let (output, error) = match execute(
+        home,
+        config,
+        &proof,
+        project.as_ref(),
+        context,
+        None,
+        Some(start_epoch),
+    ) {
         Ok(o) => (Some(o), None),
         Err(e) => (None, Some(e)),
     };
@@ -480,6 +499,7 @@ pub(crate) fn execute(
     project: Option<&Project>,
     context: &Context,
     extra: Option<&serde_json::Value>,
+    start_epoch: Option<u64>,
 ) -> Result<Output, String> {
     let cache = &cache_dir(home, proof.name());
     // Every folder from the home down to the cache stays a real folder.
@@ -533,7 +553,7 @@ pub(crate) fn execute(
             .collect(),
     );
     let limit = profile.output_limit;
-    let bytes = crate::sandbox::run_env(&profile, proof, &env).map_err(|e| {
+    let bytes = crate::sandbox::run_env_at(&profile, proof, &env, start_epoch).map_err(|e| {
         if e.starts_with("sandbox self-check") || e.starts_with("sandbox spawn") {
             format!("script widgets unavailable: {e}")
         } else if e == "sandbox output cap exceeded" {

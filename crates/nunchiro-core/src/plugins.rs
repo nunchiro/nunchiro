@@ -1256,6 +1256,7 @@ pub fn trial(home: &Path, id: &str) -> Result<(Plugin, Vec<Tried>), String> {
                     None,
                     &widgets::Context::default(),
                     sample.as_ref(),
+                    None,
                 )
                 .map(|o| match o {
                     widgets::Output::Text { text } | widgets::Output::Json { text } => text,
@@ -1407,29 +1408,18 @@ fn gates(
                     *n.entry((home.to_path_buf(), id.clone())).or_default() += 1;
                 }
             }
-            let ran = got.filter(|_| !left.is_zero()).and_then(|_turn| {
-                let config = widgets::Config {
-                    timeout: config.timeout.min(left),
-                    ..config.clone()
-                };
-                approval::check(home, &name)
-                    .and_then(|proof| {
-                        widgets::execute(
-                            home,
-                            &config,
-                            &proof,
-                            None,
-                            &widgets::Context::default(),
-                            Some(&event),
-                        )
-                    })
-                    .ok()
-                    .and_then(|o| match o {
-                        widgets::Output::Text { text } | widgets::Output::Json { text } => {
-                            answer(&text)
-                        }
-                    })
-            });
+            let ran = match got.filter(|_| !left.is_zero()) {
+                None => GateRun::Ran(None),
+                Some(_turn) => run_gate(home, &id, &name, &config, left, &event),
+            };
+            let ran = match ran {
+                GateRun::Skip => continue,
+                GateRun::Blocked(why) if g.on_error == OnError::Refuse => {
+                    return Err((p.name, format!("blocked by its catalogue: {why}")));
+                }
+                GateRun::Blocked(_) => continue,
+                GateRun::Ran(answer) => answer,
+            };
             match ran {
                 Some(Answer {
                     allow: false,
@@ -1465,6 +1455,60 @@ fn gates(
         }
     }
     Ok(replaced)
+}
+
+enum GateRun {
+    Skip,
+    Blocked(String),
+    Ran(Option<Answer>),
+}
+/// Runs one gate after acquiring its `turn` lock: captures the stop epoch before re-checking on/blocked/approval
+/// so a plugin turned off, removed, or kill-listed while waiting never spawns.
+fn run_gate(
+    home: &Path,
+    id: &str,
+    name: &str,
+    config: &widgets::Config,
+    left: std::time::Duration,
+    event: &Value,
+) -> GateRun {
+    let start_epoch = crate::sandbox::subject_epoch(home, name);
+    if let Some(why) = blocked(home, id) {
+        return GateRun::Blocked(why);
+    }
+    if !load(home).on.contains(id) {
+        return GateRun::Skip;
+    }
+    let Ok(proof) = approval::check(home, name) else {
+        return GateRun::Skip;
+    };
+    let config = widgets::Config {
+        timeout: config.timeout.min(left),
+        ..config.clone()
+    };
+    match widgets::execute(
+        home,
+        &config,
+        &proof,
+        None,
+        &widgets::Context::default(),
+        Some(event),
+        Some(start_epoch),
+    ) {
+        Ok(widgets::Output::Text { text } | widgets::Output::Json { text }) => {
+            GateRun::Ran(answer(&text))
+        }
+        Err(e) if e == "subject was stopped; nothing ran" => {
+            if let Some(why) = blocked(home, id) {
+                GateRun::Blocked(why)
+            } else if !load(home).on.contains(id) {
+                GateRun::Skip
+            } else {
+                GateRun::Ran(None)
+            }
+        }
+        Err(_) => GateRun::Ran(None),
+    }
 }
 
 /// Checks skipped for want of time since this core started, by plugin (the Plugins page shows the count).

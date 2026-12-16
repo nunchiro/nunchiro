@@ -309,11 +309,17 @@ export class Core {
       if (this.proc.exitCode === null && this.proc.signalCode === null) {
         const exited = new Promise<void>((resolve) => this.proc.once('exit', () => resolve()));
         const gone = await Promise.race([exited.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 10_000))]);
-        if (!gone) this.proc.kill('SIGKILL');
+        if (!gone) {
+          this.proc.kill('SIGKILL');
+          await exited;
+          throw new Error(`recovery core for ${this.home} did not exit after serve stop`);
+        }
         await exited;
       }
-    } catch {
+    } catch (e) {
       if (this.proc.exitCode === null && this.proc.signalCode === null) this.proc.kill('SIGKILL');
+      // Leave holder sockets intact on failure so web-test-homes.sh still reports orphaned holders.
+      throw new Error(`failed to stop orphaned holders for ${this.home}: ${String(e)}`);
     }
     for (const sock of holderSockets(this.home)) fs.rmSync(sock, { force: true });
   }
@@ -338,10 +344,18 @@ export class Core {
       }
       await exited; // the core must stop writing before its home is removed
     }
-    if (!stopped) await this.stopOrphanedHolders();
+    let orphanError: unknown;
+    if (!stopped && !refused) {
+      try {
+        await this.stopOrphanedHolders();
+      } catch (e) {
+        orphanError = e;
+      }
+    }
     const leaked = leakedWorktrees(this.home); // read before the home goes
     await removeHome(this.home);
     if (refused) throw refused;
+    if (orphanError) throw orphanError;
     // Ticket 991: a test that added a worktree of the real repository fails here (its project was no repository of its own).
     if (leaked.length) throw new Error(`this test registered ${leaked.length} worktree(s) of the repository around .scratch: make its project a repository (fixtures.ts ownRepo): ${leaked[0]}`);
   }

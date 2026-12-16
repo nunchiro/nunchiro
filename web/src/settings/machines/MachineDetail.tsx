@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LinkView, MachinePolicyView } from '../../api';
 import { Icon } from '../../icons/Icon';
+import { lineError } from '../../errors';
 import { accessLabel, isTailscaleMachine, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
 import { PLAIN } from '../../plainText';
@@ -61,9 +62,9 @@ function NumberStep({ id, label, value, placeholder, min, max, busy, lower, rais
   };
   return (
     <div className="mach-step">
-      <button type="button" aria-label={lower} disabled={busy || value == null} onClick={() => step(-1)}>−</button>
+      <button type="button" tabIndex={-1} aria-label={lower} disabled={busy || value == null} aria-busy={busy || undefined} onClick={() => step(-1)}>−</button>
       <input {...PLAIN} id={id} type="number" inputMode="numeric" min={min} max={max} aria-label={label} placeholder={placeholder} disabled={busy} value={shown} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft !== null && commit(draft)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), commit(shown))} />
-      <button type="button" aria-label={raise} disabled={busy} onClick={() => step(1)}>+</button>
+      <button type="button" tabIndex={-1} aria-label={raise} disabled={busy} aria-busy={busy || undefined} onClick={() => step(1)}>+</button>
     </div>
   );
 }
@@ -140,7 +141,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
         setRenameError(t('machineUi.renameFailed'));
       }
     } catch (e) {
-      setRenameError(e instanceof Error ? e.message : String(e));
+      setRenameError(lineError(t, e));
     }
   };
   const closeMenu = (refocus = false) => {

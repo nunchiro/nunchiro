@@ -5,26 +5,26 @@
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  --u-accent: var(--you-text);
-  --u-accent-soft: color-mix(in srgb, var(--light-you) 15%, transparent);
-  --u-avg-line: color-mix(in srgb, var(--light-you) 52%, transparent);
+  --u-accent: var(--text);
+  --u-accent-soft: var(--tint-2);
+  --u-avg-line: color-mix(in srgb, var(--muted) 65%, transparent);
   --u-ok-soft: color-mix(in srgb, var(--light-done) 14%, transparent);
   --u-track: var(--tint-2);
   --u-wknd: color-mix(in srgb, var(--text) 4%, transparent);
-  --u-claude: var(--light-you);
-  --u-claude-bright: color-mix(in srgb, var(--light-you) 80%, var(--text));
-  --u-claude-soft: color-mix(in srgb, var(--light-you) 24%, transparent);
-  --u-claude-spot: color-mix(in srgb, var(--light-you) 56%, transparent);
-  --u-codex: var(--light-run);
-  --u-codex-bright: color-mix(in srgb, var(--light-run) 80%, var(--text));
-  --u-codex-soft: color-mix(in srgb, var(--light-run) 22%, transparent);
-  --u-codex-spot: color-mix(in srgb, var(--light-run) 54%, transparent);
+  --u-claude: var(--tool-skill);
+  --u-claude-bright: color-mix(in srgb, var(--tool-skill) 80%, var(--text));
+  --u-claude-soft: color-mix(in srgb, var(--tool-skill) 24%, transparent);
+  --u-claude-spot: color-mix(in srgb, var(--tool-skill) 56%, transparent);
+  --u-codex: var(--tool-plugin);
+  --u-codex-bright: color-mix(in srgb, var(--tool-plugin) 80%, var(--text));
+  --u-codex-soft: color-mix(in srgb, var(--tool-plugin) 22%, transparent);
+  --u-codex-spot: color-mix(in srgb, var(--tool-plugin) 54%, transparent);
   --u-agy: var(--nav-tone-purple);
   --u-agy-bright: color-mix(in srgb, var(--nav-tone-purple) 80%, var(--text));
   --u-agy-soft: color-mix(in srgb, var(--nav-tone-purple) 22%, transparent);
   --u-agy-spot: color-mix(in srgb, var(--nav-tone-purple) 56%, transparent);
-  --u-m-in: var(--light-run);
-  --u-m-out: var(--light-you);
+  --u-m-in: var(--tool-plugin);
+  --u-m-out: var(--tool-skill);
   --u-m-cw: var(--light-warn);
   --u-m-cr: var(--light-done);
 }
@@ -149,7 +149,7 @@
   box-sizing: border-box;
   background: var(--raised);
   color: var(--text);
-  border: 1px solid var(--line);
+  border: 1px solid var(--faint);
   border-radius: var(--r-7);
   padding: 4px 22px 4px 9px;
   font-size: var(--fs-meta);
@@ -190,7 +190,7 @@
 
 .usage4 .u5-kicker {
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: var(--tracking-cap);
@@ -276,7 +276,7 @@
 
 .usage4 .u5-spot-clear {
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 500;
   line-height: 1.2;
   color: var(--u-accent);
@@ -411,7 +411,7 @@
 
 .usage4 .u5-prov-pct {
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   line-height: 1.2;
   color: var(--muted);
   margin-top: 2px;
@@ -426,7 +426,7 @@
   margin-top: var(--sp-4);
 }
 
-/* A cached quota is not faded (10px text must keep 4.5:1); a dashed edge drawn inside the chip says so. */
+/* A cached quota is not faded (11px text must keep 4.5:1); a dashed edge drawn inside the chip says so. */
 .usage4 .u5-prov-quota.is-stale .u5-prov-quota-chip {
   outline: 1px dashed var(--faint);
   outline-offset: -1px;
@@ -440,7 +440,7 @@
   background: var(--u-agy-soft);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 500;
   line-height: 1.3;
   overflow: hidden;
@@ -454,7 +454,7 @@
   max-width: 100%;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -484,7 +484,7 @@
   background: var(--raised);
   color: var(--u-accent);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -742,18 +742,18 @@
 
 .usage4 .u5-avg-lbl {
   fill: var(--u-accent);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-family: var(--font-mono);
 }
 
 .usage4 .u5-axis-lbl {
   fill: var(--muted);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-family: var(--font-mono);
 }
 
 .usage4 .u5-peak-lbl {
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 600;
   font-family: var(--font-mono);
 }
@@ -796,7 +796,7 @@
 
 .usage4 .u5-tip-date {
   color: var(--muted);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
 }
 
 .usage4 .u5-tip-total {
@@ -909,7 +909,7 @@
 
 .usage4 .u5-peak-pill {
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 500;
   line-height: 1.2;
   padding: 2px 7px;
@@ -960,7 +960,7 @@
   text-align: left;
   padding: 6px 8px;
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 600;
   line-height: 1.1;
   letter-spacing: 0.05em;
@@ -1148,7 +1148,7 @@
   padding: 2px 7px;
   border-radius: var(--r-pill);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-weight: 500;
   line-height: 1.3;
   background: var(--raised);

@@ -138,10 +138,23 @@ impl Harness {
             thread::sleep(Duration::from_millis(20));
         }
     }
+    /// Best-effort stop for teardown: unlike `call`, a core that already closed its socket while shutting down is fine.
+    fn try_stop(&self) {
+        let Ok(token) = fs::read_to_string(self.home.join("core.token")) else {
+            return;
+        };
+        let Ok(mut s) = UnixStream::connect(self.home.join("core.sock")) else {
+            return;
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = writeln!(s, "{}", json!({"token": token, "request": {"op": "stop"}}));
+        let mut line = String::new();
+        let _ = BufReader::new(s).read_line(&mut line);
+    }
 }
 impl Drop for Harness {
     fn drop(&mut self) {
-        let _ = self.owner(json!({"op":"stop"}));
+        self.try_stop();
         let until = Instant::now() + Duration::from_secs(5);
         while self.core.try_wait().unwrap().is_none() && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
@@ -188,6 +201,27 @@ fn call_to_a_core_that_never_answers_panics() {
 #[should_panic(expected = "core closed the connection without a reply to")]
 fn call_to_a_core_that_closes_without_a_reply_panics() {
     call_against_silent_core(true);
+}
+#[test]
+fn harness_drop_tolerates_core_closing_without_reply_to_stop() {
+    let home = std::env::temp_dir().join(format!("ns-drop-eof-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("core.token"), "tok").unwrap();
+    let sock = home.join("core.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let t = thread::spawn(move || {
+        let held = listener.accept();
+        let _ = fs::remove_file(&sock);
+        drop(held);
+    });
+    {
+        let _h = Harness {
+            home: home.clone(),
+            core: Command::new("true").spawn().unwrap(),
+        };
+    }
+    t.join().unwrap();
 }
 #[test]
 fn session_token_cannot_send_to_unowned_sessions_or_forge_authority() {

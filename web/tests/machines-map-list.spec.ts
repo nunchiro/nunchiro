@@ -353,10 +353,10 @@ test('chat_header_pill_renders_in_session_header: a session on macbook shows the
   await expect(pill).toBeVisible();
   await expect(pill).toHaveAttribute('aria-label', 'Runs on macbook');
   await expect(pill.locator('.mach-dot')).toHaveCount(1);
-  await expect(app.locator('[data-machine-pill]')).toHaveCount(1);
+  await expect(app.locator('.centre .shead [data-machine-pill]')).toHaveCount(1);
   await app.locator(`.tab[data-tab="${here.id}"]`).click();
   await expect(app.locator('.centre .shead')).toContainText('here');
-  await expect(app.locator('[data-machine-pill]')).toHaveCount(0);
+  await expect(app.locator('.centre .shead [data-machine-pill]')).toHaveCount(0);
 });
 
 test('one_machine_install_has_no_pill_and_no_folder_count: with This Mac alone, no header pill and no Folders column', async ({ app, core }) => {

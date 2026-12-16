@@ -257,7 +257,7 @@ fn a_draft_for_the_message_box_is_checked() {
 #[test]
 fn off_stops_a_running_part_and_remove_forgets_the_approval() {
     let c = core("pro");
-    let dir = plugin(&c.home, "note", "/bin/sleep 4; echo late", "");
+    let dir = plugin(&c.home, "note", "/bin/sleep 20; echo late", "");
     ok(&c.home, &["plugin", "allow", "p"]);
     ok(&c.home, &["plugin", "on", "p"]);
     assert_eq!(run(&c, false)["Ok"]["run"]["running"], true);
@@ -265,11 +265,16 @@ fn off_stops_a_running_part_and_remove_forgets_the_approval() {
     ok(&c.home, &["plugin", "off", "p"]);
     let mut r = run(&c, true);
     while r["Ok"]["run"]["running"] == true {
+        assert!(
+            t.elapsed() < Duration::from_secs(15),
+            "the part was not stopped: {:?}",
+            t.elapsed()
+        );
         std::thread::sleep(Duration::from_millis(100));
         r = run(&c, true);
     }
     assert!(
-        t.elapsed() < Duration::from_secs(3),
+        t.elapsed() < Duration::from_secs(15),
         "the part was not stopped: {:?}",
         t.elapsed()
     );

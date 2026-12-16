@@ -84,7 +84,7 @@
 .mach-lane.dimmed .mach-edge { opacity: 0.35; }
 .mach-lane.dimmed .mach-node-wrap { opacity: 0.55; }
 .mach-node-wrap { position: relative; display: inline-flex; align-items: center; }
-.mach-map-home .mach-node-wrap { margin-right: var(--sp-12); }
+.mach-map-home .mach-node-wrap { gap: var(--sp-6); margin-right: var(--sp-6); }
 .mach-node-wrap.match .mach-node {
   border-color: var(--run);
   box-shadow: var(--ring-accent);
@@ -108,12 +108,10 @@
 .mach-node-meta { display: flex; align-items: center; gap: var(--sp-6); min-width: 0; font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 .mach-node-sub { padding-left: var(--sp-12); font-size: var(--fs-11); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mach-node-links { color: var(--muted); }
-/* This Mac's quick link: an accent circle centred on the card's right border, where its links leave. */
+/* This Mac's quick link: an accent circle right beside the card where its links leave, clear of the card's hit box. */
 .mach-node-add {
-  position: absolute;
-  right: calc(var(--hit) / -2);
-  top: 50%;
-  transform: translateY(-50%);
+  position: relative;
+  flex: none;
   z-index: 3;
   display: inline-flex;
   align-items: center;
@@ -131,7 +129,7 @@
   transition: transform var(--motion-fast) var(--ease-out);
 }
 .mach-node-add svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; }
-.mach-node-add:hover { transform: translateY(-50%) scale(1.08); }
+.mach-node-add:hover { transform: scale(1.08); }
 .mach-node-add:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .mach-cells { display: inline-flex; gap: 1px; }
 .mach-cells i { width: 6px; height: 8px; border-radius: var(--r-2); background: color-mix(in srgb, var(--muted) 30%, transparent); }

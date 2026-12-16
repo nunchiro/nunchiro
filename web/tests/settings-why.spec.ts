@@ -247,11 +247,13 @@ test('why_every_page_failed: a provider that failed to start and a machine whose
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.request?.op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines } } }));
+      else if (msg.request?.op === 'machine_status')
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: machines.map((m) => ({ machine: m.machine, status: 'x', channel: m.channel, projects: {} })) } } }));
       else server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
   });
   expect(await walkBare(app)).toEqual([]);
   await goPage(app, 'machines');
-  await expect(app.locator('[data-machine="down"]')).toBeVisible();
+  await expect(app.locator('[data-machine-node="down"]')).toBeVisible();
 });

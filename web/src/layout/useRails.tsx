@@ -338,12 +338,13 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       handBackFromBar(paneSession.id);
       if (w === 'browser') return;
     }
-    if (w === 'team') return teamAt.tab ? showTeamTab(teamFolder!) : teamSide ? putTeam({ open: false }) : (closePaneOn('right'), putTeam({ open: true }), focusTeam());
-    if (w === 'schedules') return schedAt.tab ? showSchedTab() : schedSide ? putSched({ open: false }) : (closePaneOn('right'), putSched({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.schedv button')?.focus()));
-    if (w === 'history') return histAt.tab ? showHistTab() : histSide ? putHist({ open: false }) : (closePaneOn('right'), putHist({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.histv-q input')?.focus()));
+    if (w === 'team') return teamAt.tab ? showTeamTab(teamFolder!) : teamSide ? putTeam({ open: false }) : (closePaneOn('right'), fold.unfold(DOCKS.right), putTeam({ open: true }), focusTeam());
+    if (w === 'schedules') return schedAt.tab ? showSchedTab() : schedSide ? putSched({ open: false }) : (closePaneOn('right'), fold.unfold(DOCKS.right), putSched({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.schedv button')?.focus()));
+    if (w === 'history') return histAt.tab ? showHistTab() : histSide ? putHist({ open: false }) : (closePaneOn('right'), fold.unfold(DOCKS.right), putHist({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.histv-q input')?.focus()));
     if (kindOf(w) === 'terminal' && paneSession) {
       if (paneOn(termSide) === 'terminal') return paneClose(paneSession.id);
       clearBarSide(termSide);
+      fold.unfold(DOCKS[termSide]);
       open(paneSession.id);
       if (blocked(paneSession)) return paneShow(paneSession.id, 'pty', true);
       return showShell(core, paneSession, sessions, (n) => arrange.notify(typeof n === 'string' ? n : n.text));
@@ -353,6 +354,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       if (paneSession) {
         if (paneOn(browserSide) === 'browser') return paneClose(paneSession.id);
         clearBarSide(browserSide);
+        fold.unfold(DOCKS[browserSide]);
         showYou(false);
         open(paneSession.id);
         return paneShow(paneSession.id, 'browser');
@@ -360,6 +362,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       if (browserTab) return openBrowserTab();
       if (paneOn(browserSide) === 'browser') return showYou(false);
       if (browserSide === 'right' && overSide) closeOver();
+      fold.unfold(DOCKS[browserSide]);
       return showYou(true);
     }
     const sd = where(bars, w);
@@ -381,6 +384,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (sd) closePaneOn(sd);
     if (kindOf(w) === 'diff' && sd && bars.active[sd] !== w) return openDiff();
     const opening = !pressed(w);
+    if (sd && opening) fold.unfold(DOCKS[sd]);
     showWidget(w, true);
     // rc2b-fb (coordinator item 8): the Search icon opens the panel with its field focused, as the palette's Search does;
     // Search is lazy-loaded, so signal Search's own autoFocus effect instead of querying before Suspense mounts.

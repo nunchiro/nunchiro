@@ -128,6 +128,31 @@ export function checkSocketPath(home: string) {
   return sock;
 }
 
+function holderSockets(home: string): string[] {
+  const out: string[] = [];
+  const local = path.join(home, 'holders');
+  if (fs.existsSync(local)) {
+    for (const f of fs.readdirSync(local)) if (f.endsWith('.sock')) out.push(path.join(local, f));
+  }
+  const uid = process.getuid?.();
+  if (uid !== undefined) {
+    const tmp = `/tmp/nunchiro-${uid}`;
+    if (fs.existsSync(tmp) && !fs.lstatSync(tmp).isSymbolicLink()) {
+      const keys = new Set([home]);
+      try {
+        keys.add(fs.realpathSync(home));
+      } catch {
+        // Home may already be gone.
+      }
+      const prefixes = [...keys].map((k) => `${createHash('sha256').update(k).digest('hex').slice(0, 12)}-`);
+      for (const f of fs.readdirSync(tmp)) {
+        if (f.endsWith('.sock') && prefixes.some((p) => f.startsWith(p))) out.push(path.join(tmp, f));
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Removes a test home. The core is gone by now, but what it started can outlive it for a moment and still add a file:
  * a session's holder and agent (they outlive their core by design), a git call, an account probe. A removal that meets
@@ -270,10 +295,34 @@ export class Core {
   screen(id: string): string {
     return this.run(['agent', 'read', id]);
   }
+  private async stopOrphanedHolders() {
+    if (!holderSockets(this.home).length) return;
+    // A spec that killed its core (`SIGKILL`, e.g. terminal.spec.ts) leaves detached session holders alive; on long
+    // checkout paths their sockets live in `/tmp/nunchiro-<uid>/<sha12>-*.sock`, where `removeHome` never sees them.
+    // Boot a brief core so `Sessions::stop` sends STOP to every holder, then unlink any socket still left.
+    try {
+      fs.rmSync(path.join(this.home, 'core.sock'), { force: true });
+      fs.rmSync(path.join(this.home, 'window.json'), { force: true });
+      this.proc = this.spawnCore();
+      await this.ready();
+      this.run(['serve', 'stop'], 10_000);
+      if (this.proc.exitCode === null && this.proc.signalCode === null) {
+        const exited = new Promise<void>((resolve) => this.proc.once('exit', () => resolve()));
+        const gone = await Promise.race([exited.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 10_000))]);
+        if (!gone) this.proc.kill('SIGKILL');
+        await exited;
+      }
+    } catch {
+      if (this.proc.exitCode === null && this.proc.signalCode === null) this.proc.kill('SIGKILL');
+    }
+    for (const sock of holderSockets(this.home)) fs.rmSync(sock, { force: true });
+  }
   async stop() {
     let refused: unknown;
+    let stopped = false;
     try {
       this.run(['serve', 'stop'], 10_000);
+      stopped = true;
     } catch (e) {
       if (/must be this test's folder/.test(String(e))) refused = e; // a broken env still fails the test, after cleanup
       // Otherwise already gone.
@@ -283,9 +332,13 @@ export class Core {
       // `serve stop` answers before the core exits; its exit ends the account probes still running (stop_probes). A
       // SIGKILL before that orphans a hung probe, and a fake agent's probe loops forever, slowing every later test.
       const gone = await Promise.race([exited.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 10_000))]);
-      if (!gone) this.proc.kill('SIGKILL');
+      if (!gone) {
+        this.proc.kill('SIGKILL');
+        stopped = false;
+      }
       await exited; // the core must stop writing before its home is removed
     }
+    if (!stopped) await this.stopOrphanedHolders();
     const leaked = leakedWorktrees(this.home); // read before the home goes
     await removeHome(this.home);
     if (refused) throw refused;

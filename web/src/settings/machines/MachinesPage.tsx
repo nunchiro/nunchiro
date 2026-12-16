@@ -7,6 +7,7 @@ import './machines.css';
 import { Icon } from '../../icons/Icon';
 import { PageActions, PageSummary } from '../shell/PageActions';
 import { ErrorLine, rawError } from '../../errors';
+import { PLAIN } from '../../plainText';
 import { copyText } from '../../terminal/clipboard';
 import { askNew } from '../../NewSession';
 import { fleetFrom, setFleet, type Fleet, type FleetMachine, type StatusReply } from '../../machines/fleet';
@@ -212,6 +213,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
         <h3>{t('page.machines')}</h3>
         <div className="mach-sh-tools">
           <input
+            {...PLAIN}
             className="sinp mach-find"
             type="search"
             aria-label={t('machineUi.search')}

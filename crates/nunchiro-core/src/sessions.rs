@@ -1031,7 +1031,7 @@ impl Sessions {
         if let Some(mut acp) = entry.acp.take() {
             acp.stop();
         }
-        close_queue(&mut self.queue, id, false);
+        close::close_session_queues(self, id);
         let home = self.home.clone();
         let entry = self.entry(id)?;
         if let Some(token) = &entry.token {

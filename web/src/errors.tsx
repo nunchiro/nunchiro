@@ -307,6 +307,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],
   [/^step_superseded: /, 'step.err.handsSuperseded'],
   [/^the approved action did not start, so nothing ran: /, 'step.err.handsNotStarted'],
+  // hands/taint.rs: Clear sign-in lock could not write the list of locks.
+  [/^the sign-in lock stays: /, 'step.err.handsLockStays'],
   // Older remote cores return this wording when refusing a Side chat on an unsupported agent kind.
   [/^Side chat requires Claude or Codex$/, 'err.h.notFor'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).

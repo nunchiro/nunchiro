@@ -50,6 +50,7 @@ declare module '../index' {
     'step.err.handsBusy': true;
     'step.err.handsSuperseded': true;
     'step.err.handsNotStarted': true;
+    'step.err.handsLockStays': true;
   }
 }
 
@@ -102,6 +103,7 @@ export const en = {
   'step.err.handsBusy': '{chat} is using {app} now. This card stays here. Answer it again when that chat is done.',
   'step.err.handsSuperseded': 'The agent has moved on since this card was made, so nothing was pressed.',
   'step.err.handsNotStarted': 'The action could not start, so nothing was pressed. The agent has to ask again.',
+  'step.err.handsLockStays': 'The sign-in lock could not be cleared, so agents still cannot see or use the app. Check that the disk has free space, then try again.',
 };
 
 export const ko = {

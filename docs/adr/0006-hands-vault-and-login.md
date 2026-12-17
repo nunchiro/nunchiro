@@ -41,8 +41,26 @@ Nunchiro also maintains strict packaging invariants: the outer `Nunchiro.app` ca
    - The marker never ends on a timer, when the helper exits or restarts, when the core restarts, or when the owner hands the app back. It ends only when (a) the process has exited, judged by process id and start time together, so that a reused process id neither ends nor inherits a marker; (b) the helper proves that the sign-in form is gone and that no value of it is left in the process, which needs a form with a password field, only one such form during the takeover, every window of the process listed and read to its end, and neither a browser nor a window with tabs, because a tab that does not show is not listed; or (c) the owner selects "Clear sign-in lock" in the Nunchiro window on this Mac.
    - **What the marker cannot do:** an older Nunchiro core, from before this marker, cannot be protected by it, because it does not know the file. When the owner goes back to such a version while an app is still signed in on screen, that version reads and pictures the app as before. Quit the app, or finish the sign-in and leave its page, before you go back to an older version.
 
+6. **How a saved sign-in is filled:**
+   - **One rule:** `nunchiro_safety::secret::decide_fill` is the only place that allows a fill. It returns a permit that no other code can make, and only when every fact holds: the app is not a browser and the owner did not let agents use it as one; the page, if there is one, is in an Electron app and its form and the page around it have the same `https` address; the field is an `AXSecureTextField`; the item belongs to this app, this signing team and this address; the owner confirmed; and the marker of section 5 is written.
+   - **The session names a field, never an item.** It gets no list, no label and no id. The owner picks on a card, in the window on this Mac only.
+   - **One click for one attempt:** the owner's click also covers the other part of the same sign-in (the code after the password), once, for two minutes. It is bound to the session, its steering epoch, the app and the address. A stop, Esc, a takeover, a new message or another address ends it. There is no setting that fills without a click.
+   - **Order:** everything is read again after the click; then the marker is written, the live picture ends and every view of the app is dropped; only then does the helper write, once. The marker goes again only when it is certain that nothing was written.
+   - **Focus first:** a SwiftUI password field ignores a value that is set while it has no focus, so the helper sets the focus through accessibility before it writes. It never types keys.
+   - **Web pages in other apps:** in a `WKWebView`, a page that keeps its own state (React and similar) drops a value that accessibility sets, at its next render. Such pages are never filled; the owner signs in by hand. After each fill the helper compares the length of what the field shows, and an app that did not keep the value is reported as such.
+   - **A code field that is not secure** gets nothing by itself. It needs an empty field of one line that is not for a search, a message or a payment, and the owner's own click, "Put the code here", for exactly that field. The other way is the helper's code panel while the owner has the app.
+   - **One code, one use:** the helper records the time step of a code before it uses the code. With less than 5 seconds left it waits for the next one.
+
+7. **What the vault cannot do:**
+   - The Keychain hands out a `CFData` and AppKit's password field keeps its own string. Both live in the helper's memory until the system frees them, as the `CFString` of section 3 does.
+   - Items open only for a helper that the same team signed, at the place where it was when it saved them. A build without such a signature, or one that was made by hand, gets an error and never a system dialog. After the app is moved, delete the saved sign-ins and save them again.
+   - One item that cannot be opened stops the list, so that it is never silently left out; "Delete all" still works.
+   - After a fill the agent cannot press the sign-in button, because the app is locked for it. The owner presses it.
+
 ## Consequences
 
 - Agents can request authenticated workflows without ever observing credentials, while owners retain verified destination visibility and manual takeover as the default path.
 - Helper code stays self-contained with zero new entitlements, and a future move to hardware-sealed Keychain storage requires changes only inside the helper vault boundary.
 - Vault implementation remains gated behind explicit owner approval of this ADR; verified-origin banners and the persistent taint/capture fence can land independently beforehand.
+- Saved sign-ins are deleted with "Delete all" in Settings or with the command in `docs/first-run.md`. Removing the app alone leaves them in the login keychain.
+- A sign-in that is filled without a click, for a run that nobody watches, is not part of this decision.

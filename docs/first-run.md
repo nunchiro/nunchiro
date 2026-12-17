@@ -174,6 +174,16 @@ rm -f ~/.local/bin/nunchiro
 rm -f ~/Library/LaunchAgents/dev.nunchiro.app.login.plist   # only if you turned on start-at-login
 ```
 
+Sign-ins that you saved for Mac apps are in your login keychain. Delete them in the app before you remove it, with
+Settings > Permissions & Approvals > Mac apps > "Delete all", or here afterwards:
+
+```sh
+# One item goes with each run; the loop ends when none is left.
+while security delete-generic-password -s dev.nunchiro.app.hands.vault >/dev/null 2>&1; do :; done
+# Only if you also ran a release candidate:
+while security delete-generic-password -s dev.nunchiro.app.rc.hands.vault >/dev/null 2>&1; do :; done
+```
+
 Warning: `~/.nunchiro` holds session records, and `~/.nunchiro/worktrees` may hold uncommitted
 work from agent worktrees. Check each before you delete anything there, and check `worktrees_dir` in `~/.nunchiro/settings.json` if you set it.
 Removing a worktree folder by hand leaves a stale entry; run `git worktree prune` in the source repo.

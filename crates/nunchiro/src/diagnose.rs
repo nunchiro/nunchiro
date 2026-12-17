@@ -22,7 +22,7 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 /// A state file or settings read stops here; the core's own files are far smaller.
 const READ_MAX: u64 = 16 * 1024 * 1024;
 const VERSION_MAX: usize = 200;
-const SUMMARY_VERSION_MAX: usize = 80;
+const SUMMARY_VERSION_MAX: usize = 32;
 const USAGE: &str = "usage: nunchiro diagnose [--summary]";
 
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
@@ -118,43 +118,92 @@ fn summarize_logs(home: &Path) -> LogSummary {
     out
 }
 
-/// Counts configured machines directly from raw `settings.json` (valid alias + JSON object),
-/// independent of the narrow bundle filter so multi-field machine configs are counted accurately.
+/// Counts configured machines directly from raw `settings.json` validated against the core's
+/// `machines::Config` schema (valid alias + typed config fields, `deny_unknown_fields`).
 fn count_configured_machines(raw_settings: Option<&Value>) -> usize {
     raw_settings
         .and_then(|s| s["machines"].as_object())
         .map_or(0, |m| {
             m.iter()
-                .filter(|(k, v)| nunchiro_core::machines::valid_alias(k).is_ok() && v.is_object())
+                .filter(|(k, v)| {
+                    nunchiro_core::machines::valid_alias(k).is_ok()
+                        && nunchiro_core::machines::valid_config(v)
+                })
                 .count()
         })
 }
 
-/// Strips ANSI escapes, control/non-ASCII bytes, hex secrets, and path-like tokens so version
-/// probe strings stay strictly ASCII-printable and path/secret-free in `--summary`.
-fn sanitize_version(raw: &str) -> String {
-    let stripped = strip_ansi_and_controls(raw);
-    let redacted = logs::redact(stripped.as_bytes());
-    let masked = mask_hex(&redacted);
-    let clean = String::from_utf8_lossy(&masked);
-    let kept: Vec<&str> = clean
-        .split_whitespace()
-        .filter(|tok| {
-            !tok.contains('/')
-                && !tok.contains('\\')
-                && !tok.contains("[hex-redacted]")
-                && !tok.contains("[redacted:")
-        })
-        .collect();
-    let joined = kept.join(" ");
-    let bounded = match joined.char_indices().nth(SUMMARY_VERSION_MAX) {
-        Some((i, _)) => &joined[..i],
-        None => joined.as_str(),
+fn is_numeric_release(s: &str) -> bool {
+    let mut parts = s.split('.');
+    let Some(major) = parts.next() else {
+        return false;
     };
-    if bounded.is_empty() {
-        "unavailable".into()
-    } else {
-        bounded.to_string()
+    let Some(minor) = parts.next() else {
+        return false;
+    };
+    let patch = parts.next();
+    if parts.next().is_some() {
+        return false;
+    }
+    let valid_part =
+        |p: &str| !p.is_empty() && p.len() <= 8 && p.bytes().all(|b| b.is_ascii_digit());
+    valid_part(major) && valid_part(minor) && patch.is_none_or(valid_part)
+}
+
+fn extract_semver_token(tok: &str) -> Option<&str> {
+    let s = tok.strip_prefix('v').unwrap_or(tok);
+    if s.is_empty() || s.len() > SUMMARY_VERSION_MAX {
+        return None;
+    }
+    let (core, suffix) = match s.find(['-', '+']) {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
+    };
+    if !is_numeric_release(core) {
+        return None;
+    }
+    if let Some(suf) = suffix {
+        if suf.is_empty()
+            || suf.len() > 16
+            || !suf.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+            || suf.split('.').any(str::is_empty)
+        {
+            return None;
+        }
+        // Reject hex-like suffixes of >= 16 hex chars (e.g. a commit or token digest).
+        let hex_run = suf
+            .split('.')
+            .any(|seg| seg.len() >= 16 && seg.bytes().all(|b| b.is_ascii_hexdigit()));
+        let all_hex = suf.bytes().filter(u8::is_ascii_hexdigit).count() >= 16;
+        if hex_run || all_hex {
+            return None;
+        }
+    }
+    Some(s)
+}
+
+/// Strict closed SemVer grammar for tool versions (`nunchiro`, `claude`, `codex`): extracts only
+/// the first `^\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.]{1,16})?$` token (optional leading `v`,
+/// rejecting hex-like suffixes >= 16 hex chars, max 32 chars); drops every other word/token.
+fn sanitize_tool_version(raw: &str) -> String {
+    let stripped = strip_ansi_and_controls(raw);
+    stripped
+        .split_whitespace()
+        .find_map(extract_semver_token)
+        .map(str::to_string)
+        .unwrap_or_else(|| "unavailable".into())
+}
+
+/// Strict closed OS release grammar: accepts only `^(Darwin|Linux) \d+\.\d+(?:\.\d+)?$` from the
+/// first two whitespace tokens; otherwise returns `"unavailable"`.
+fn sanitize_os_version(raw: &str) -> String {
+    let stripped = strip_ansi_and_controls(raw);
+    let mut toks = stripped.split_whitespace();
+    match (toks.next(), toks.next()) {
+        (Some(os @ ("Darwin" | "Linux")), Some(ver)) if is_numeric_release(ver) => {
+            format!("{os} {ver}")
+        }
+        _ => "unavailable".into(),
     }
 }
 
@@ -235,10 +284,12 @@ pub fn summary(home: &Path) -> Result<(), String> {
         utc_iso(secs)
     ));
     out.push_str("Versions:\n");
-    for key in ["nunchiro", "claude", "codex", "os"] {
-        let val = sanitize_version(vers[key].as_str().unwrap_or("unavailable"));
+    for key in ["nunchiro", "claude", "codex"] {
+        let val = sanitize_tool_version(vers[key].as_str().unwrap_or(""));
         out.push_str(&format!("  {key}: {val}\n"));
     }
+    let os_val = sanitize_os_version(vers["os"].as_str().unwrap_or(""));
+    out.push_str(&format!("  os: {os_val}\n"));
     out.push_str("State:\n");
     out.push_str(&format!("  core_socket: {core_socket}\n"));
     out.push_str(&format!(
@@ -269,55 +320,147 @@ pub fn summary(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn c_path(path: &Path) -> Result<CString, String> {
-    CString::new(path.as_os_str().as_bytes()).map_err(|_| "path contains interior NUL".into())
+fn normalize_system_prefix(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        for (alias, real) in [
+            ("/var", "/private/var"),
+            ("/tmp", "/private/tmp"),
+            ("/etc", "/private/etc"),
+        ] {
+            if let Ok(rest) = path.strip_prefix(alias) {
+                return Path::new(real).join(rest);
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
-/// Opens `$NUNCHIRO_HOME/diagnose` without following symlinks and enforces mode `0o700` on its fd.
-fn open_diagnose_root(home: &Path) -> Result<OwnedFd, String> {
-    let home_c = c_path(home)?;
-    // SAFETY: `home_c` is a valid NUL-terminated path; fd is checked >= 0 before wrapping in OwnedFd.
-    let home_fd = unsafe {
-        libc::open(
-            home_c.as_ptr(),
+fn fstat_dir(fd: &OwnedFd) -> Result<libc::stat, String> {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is a valid open descriptor and `st` is valid writable memory.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err("expected a directory".into());
+    }
+    Ok(st)
+}
+
+fn check_owned_dir(fd: &OwnedFd, label: &str) -> Result<libc::stat, String> {
+    let st = fstat_dir(fd)?;
+    // SAFETY: `geteuid` has no preconditions.
+    if st.st_uid != unsafe { libc::geteuid() } {
+        return Err(format!("{label} is not owned by the current user"));
+    }
+    Ok(st)
+}
+
+fn openat_dir_nofollow(parent: &OwnedFd, name: &CString) -> Result<OwnedFd, std::io::Error> {
+    // SAFETY: `parent` and `name` are valid; O_NOFOLLOW rejects any symlink component atomically.
+    let raw = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
             libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
         )
     };
-    if home_fd < 0 {
-        return Err(format!(
-            "{}: {}",
-            home.display(),
-            std::io::Error::last_os_error()
-        ));
+    if raw < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        // SAFETY: `raw` is a newly opened valid file descriptor.
+        Ok(unsafe { OwnedFd::from_raw_fd(raw) })
     }
-    // SAFETY: `home_fd` is a newly opened valid file descriptor.
-    let home_fd = unsafe { OwnedFd::from_raw_fd(home_fd) };
-    // SAFETY: `home_fd` is valid and `"diagnose"` is a valid NUL-terminated static string.
-    if unsafe { libc::mkdirat(home_fd.as_raw_fd(), c"diagnose".as_ptr(), 0o700) } != 0 {
+}
+
+/// Anchors `home` component-by-component from `/` with `O_NOFOLLOW`, creating missing trailing
+/// components only inside an owner-owned (or sticky world-writable temp) parent, verifies
+/// ownership on `home`, and opens/creates `$NUNCHIRO_HOME/diagnose` at mode `0o700`.
+fn open_diagnose_root(home: &Path) -> Result<OwnedFd, String> {
+    if !home.is_absolute()
+        || home
+            .to_string_lossy()
+            .split('/')
+            .any(|s| s == "." || s == "..")
+    {
+        return Err("NUNCHIRO_HOME must be a normalized absolute path".into());
+    }
+    let normalized = normalize_system_prefix(home);
+    // SAFETY: static NUL-terminated `"/"`; fd checked >= 0 before wrapping in OwnedFd.
+    let root_raw = unsafe {
+        libc::open(
+            c"/".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if root_raw < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: `root_raw` is a newly opened valid file descriptor.
+    let mut cur = unsafe { OwnedFd::from_raw_fd(root_raw) };
+    // SAFETY: `geteuid` has no preconditions.
+    let euid = unsafe { libc::geteuid() };
+
+    for comp in normalized.components() {
+        let std::path::Component::Normal(part) = comp else {
+            continue;
+        };
+        let c_part = CString::new(part.as_bytes()).map_err(|_| "path contains interior NUL")?;
+        cur = match openat_dir_nofollow(&cur, &c_part) {
+            Ok(next) => next,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let parent_st = fstat_dir(&cur)?;
+                let sticky_tmp =
+                    (parent_st.st_mode & libc::S_ISVTX) != 0 && (parent_st.st_mode & 0o002) != 0;
+                if parent_st.st_uid != euid && !sticky_tmp {
+                    return Err(format!(
+                        "refusing to create {} inside directory not owned by current user",
+                        home.display()
+                    ));
+                }
+                // SAFETY: `cur` and `c_part` are valid; mkdirat creates only in the opened parent.
+                if unsafe { libc::mkdirat(cur.as_raw_fd(), c_part.as_ptr(), 0o700) } != 0 {
+                    let err = std::io::Error::last_os_error();
+                    if err.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(format!("{}: {err}", home.display()));
+                    }
+                }
+                let next = openat_dir_nofollow(&cur, &c_part).map_err(|err| {
+                    if err.raw_os_error() == Some(libc::ELOOP) {
+                        "diagnose home path must not traverse a symlink".into()
+                    } else {
+                        format!("{}: {err}", home.display())
+                    }
+                })?;
+                let _ = check_owned_dir(&next, "NUNCHIRO_HOME")?;
+                next
+            }
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+                return Err("diagnose home path must not traverse a symlink".into());
+            }
+            Err(e) => return Err(format!("{}: {e}", home.display())),
+        };
+    }
+    let _ = check_owned_dir(&cur, "NUNCHIRO_HOME")?;
+
+    // SAFETY: `cur` is valid; `"diagnose"` is a valid NUL-terminated static string.
+    if unsafe { libc::mkdirat(cur.as_raw_fd(), c"diagnose".as_ptr(), 0o700) } != 0 {
         let err = std::io::Error::last_os_error();
         if err.kind() != std::io::ErrorKind::AlreadyExists {
             return Err(err.to_string());
         }
     }
-    // SAFETY: `home_fd` is valid; O_NOFOLLOW atomically rejects a symlink at `diagnose`.
-    let diag_fd = unsafe {
-        libc::openat(
-            home_fd.as_raw_fd(),
-            c"diagnose".as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if diag_fd < 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(if err.raw_os_error() == Some(libc::ELOOP) {
+    let diag_c = CString::new("diagnose").map_err(|e| e.to_string())?;
+    let diag_fd = openat_dir_nofollow(&cur, &diag_c).map_err(|err| {
+        if err.raw_os_error() == Some(libc::ELOOP) {
             "diagnose folder must not be a symlink".into()
         } else {
             err.to_string()
-        });
-    }
-    // SAFETY: `diag_fd` is a newly opened valid file descriptor.
-    let diag_fd = unsafe { OwnedFd::from_raw_fd(diag_fd) };
-    // SAFETY: `diag_fd` is a valid open directory descriptor.
+        }
+    })?;
+    let _ = check_owned_dir(&diag_fd, "diagnose folder")?;
+    // SAFETY: `diag_fd` is a valid open directory descriptor owned by the current user.
     if unsafe { libc::fchmod(diag_fd.as_raw_fd(), 0o700) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }

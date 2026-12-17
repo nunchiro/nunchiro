@@ -134,6 +134,53 @@ fn diagnose_bundle_path_validation_enforces_containment_and_no_symlinks() {
         )
         .is_err()
     );
+
+    // Intermediate symlink `/safe/link/home` is rejected by component-by-component O_NOFOLLOW walk.
+    let safe = d.0.join("safe");
+    std::fs::create_dir_all(&safe).unwrap();
+    let real_parent = d.0.join("real-parent");
+    let real_nested = real_parent.join("home/diagnose/20261218T000003Z");
+    std::fs::create_dir_all(&real_nested).unwrap();
+    symlink(&real_parent, safe.join("link")).unwrap();
+    let via_link_home = safe.join("link/home");
+    assert!(
+        validate_bundle_path(
+            &via_link_home,
+            &via_link_home
+                .join("diagnose/20261218T000003Z")
+                .display()
+                .to_string()
+        )
+        .is_err()
+    );
+
+    // Foreign-owned directory is rejected by ownership check.
+    assert!(
+        crate::cli_install::check_owned_dir_stat(libc::S_IFDIR | 0o700, 9999, 1000, "test")
+            .is_err()
+    );
+    assert!(
+        crate::cli_install::check_owned_dir_stat(libc::S_IFREG | 0o600, 1000, 1000, "test")
+            .is_err()
+    );
+    assert!(
+        crate::cli_install::check_owned_dir_stat(libc::S_IFDIR | 0o700, 1000, 1000, "test").is_ok()
+    );
+}
+
+#[test]
+fn diagnose_run_bounded_kills_descendant_process_group_and_joins_reader() {
+    let mut cmd = std::process::Command::new("/bin/sh");
+    // Spawn a background descendant holding stdout open so only process-group kill closes the pipe.
+    cmd.args(["-c", "sleep 20 & echo started; wait"]);
+    let started = std::time::Instant::now();
+    let res = crate::cli_install::run_bounded(cmd, std::time::Duration::from_millis(200), 4096);
+    assert!(res.is_err(), "{res:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

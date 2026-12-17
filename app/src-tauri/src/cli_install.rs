@@ -292,16 +292,23 @@ fn diagnose_cli_cmd(data_home: Option<&Path>) -> Command {
     cmd
 }
 
-/// Runs `cmd` with null stdin/stderr, bounded stdout (`cap` bytes), and bounded wall-clock timeout.
-/// Excess stdout past `cap` is drained so the child never blocks on a full pipe; on timeout the
-/// child is killed and reaped before waiting briefly for the reader thread to exit cleanly.
-fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String, String> {
-    let mut child = cmd
+/// Runs `cmd` in its own process group with null stdin/stderr, bounded stdout (`cap` bytes), and
+/// bounded wall-clock timeout. On timeout or error the entire process group is killed before reaping
+/// so descendant stdout holders close immediately and the reader thread always joins cleanly.
+pub(crate) fn run_bounded(
+    mut cmd: Command,
+    timeout: Duration,
+    cap: usize,
+) -> Result<String, String> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot run nunchiro CLI: {e}"))?;
+    let pid = child.id();
     let mut stdout = child
         .stdout
         .take()
@@ -313,6 +320,18 @@ fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String
         let _ = std::io::copy(&mut stdout, &mut std::io::sink());
         let _ = tx.send(kept);
     });
+    let kill_group = |child: &mut std::process::Child| {
+        if let Ok(pgid) = libc::pid_t::try_from(pid)
+            && pgid > 0
+        {
+            // SAFETY: `child` was placed in process group `pid` via `process_group(0)` and has not been reaped yet.
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
     let deadline = std::time::Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -324,23 +343,26 @@ fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String
         }
     };
     let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
-        if rx.recv_timeout(Duration::from_millis(200)).is_ok() {
-            let _ = reader.join();
-        }
+        kill_group(&mut child);
+        let _ = reader.join();
         return Err("nunchiro diagnose timed out".into());
     };
     if !status.success() {
-        if rx.recv_timeout(Duration::from_millis(200)).is_ok() {
-            let _ = reader.join();
-        }
+        kill_group(&mut child);
+        let _ = reader.join();
         return Err(format!("nunchiro diagnose exited with {status}"));
     }
-    let out = rx
-        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-        .map_err(|_| "nunchiro diagnose output timed out".to_string())?;
-    let _ = reader.join();
+    let out = match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+        Ok(out) => {
+            let _ = reader.join();
+            out
+        }
+        Err(_) => {
+            kill_group(&mut child);
+            let _ = reader.join();
+            return Err("nunchiro diagnose output timed out".into());
+        }
+    };
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -437,10 +459,35 @@ pub(crate) fn scrub_home_paths(
     out
 }
 
-fn c_path(path: &Path) -> Result<std::ffi::CString, String> {
-    use std::os::unix::ffi::OsStrExt;
-    std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| "invalid diagnostics bundle path".into())
+fn normalize_system_prefix(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        for (alias, real) in [
+            ("/var", "/private/var"),
+            ("/tmp", "/private/tmp"),
+            ("/etc", "/private/etc"),
+        ] {
+            if let Ok(rest) = path.strip_prefix(alias) {
+                return Path::new(real).join(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn check_owned_dir_stat(
+    st_mode: libc::mode_t,
+    st_uid: libc::uid_t,
+    expected_uid: libc::uid_t,
+    label: &str,
+) -> Result<(), String> {
+    if (st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err(format!("{label} must be a regular directory"));
+    }
+    if st_uid != expected_uid {
+        return Err(format!("{label} is not owned by the current user"));
+    }
+    Ok(())
 }
 
 fn fstat_owned_dir(fd: &std::os::fd::OwnedFd, label: &str) -> Result<libc::stat, String> {
@@ -453,14 +500,58 @@ fn fstat_owned_dir(fd: &std::os::fd::OwnedFd, label: &str) -> Result<libc::stat,
             std::io::Error::last_os_error()
         ));
     }
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
-        return Err(format!("{label} must be a regular directory"));
-    }
     // SAFETY: `geteuid` has no preconditions.
-    if st.st_uid != unsafe { libc::geteuid() } {
-        return Err(format!("{label} is not owned by the current user"));
-    }
+    check_owned_dir_stat(st.st_mode, st.st_uid, unsafe { libc::geteuid() }, label)?;
     Ok(st)
+}
+
+fn open_dir_nofollow_walk(dir: &Path) -> Result<std::os::fd::OwnedFd, String> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    };
+    if !dir.is_absolute()
+        || dir
+            .to_string_lossy()
+            .split('/')
+            .any(|s| s == "." || s == "..")
+    {
+        return Err("diagnostics home must be a normalized absolute path".into());
+    }
+    let normalized = normalize_system_prefix(dir);
+    // SAFETY: static NUL-terminated `"/"`; fd checked >= 0 before wrapping in OwnedFd.
+    let root_raw = unsafe {
+        libc::open(
+            c"/".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if root_raw < 0 {
+        return Err("cannot open root directory".into());
+    }
+    // SAFETY: `root_raw` is a newly opened valid file descriptor.
+    let mut cur = unsafe { OwnedFd::from_raw_fd(root_raw) };
+    for comp in normalized.components() {
+        let std::path::Component::Normal(part) = comp else {
+            continue;
+        };
+        let c_part = std::ffi::CString::new(part.as_bytes())
+            .map_err(|_| "invalid diagnostics home path".to_string())?;
+        // SAFETY: `cur` and `c_part` are valid; O_NOFOLLOW rejects every intermediate or leaf symlink.
+        let next = unsafe {
+            libc::openat(
+                cur.as_raw_fd(),
+                c_part.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next < 0 {
+            return Err("diagnostics home must be a regular directory with no symlinks".into());
+        }
+        // SAFETY: `next` is a newly opened valid file descriptor.
+        cur = unsafe { OwnedFd::from_raw_fd(next) };
+    }
+    Ok(cur)
 }
 
 fn extract_bundle_child<'a>(home: &Path, raw: &'a str) -> Result<&'a str, String> {
@@ -475,9 +566,10 @@ fn extract_bundle_child<'a>(home: &Path, raw: &'a str) -> Result<&'a str, String
     if !path.is_absolute() {
         return Err("invalid diagnostics bundle path".into());
     }
-    let base = home.join("diagnose");
+    let norm_home = normalize_system_prefix(home);
     let rel = path
-        .strip_prefix(&base)
+        .strip_prefix(home.join("diagnose"))
+        .or_else(|_| path.strip_prefix(norm_home.join("diagnose")))
         .map_err(|_| "diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".to_string())?;
     let mut comps = rel.components();
     let Some(std::path::Component::Normal(child)) = comps.next() else {
@@ -500,25 +592,13 @@ fn extract_bundle_child<'a>(home: &Path, raw: &'a str) -> Result<&'a str, String
     Ok(child)
 }
 
-/// Validates via POSIX directory-descriptor-relative `O_NOFOLLOW` opens (`open` → `openat` → `fstat`)
-/// that the path printed by `nunchiro diagnose` is an owned non-symlink directory directly inside
-/// an owned non-symlink `$NUNCHIRO_HOME/diagnose/` directory.
+/// Validates via component-by-component POSIX `O_NOFOLLOW` descriptor walks (`open` → `openat` →
+/// `fstat`) that the path printed by `nunchiro diagnose` is an owned non-symlink directory directly
+/// inside an owned non-symlink `$NUNCHIRO_HOME/diagnose/` directory.
 pub(crate) fn validate_bundle_path(home: &Path, raw: &str) -> Result<PathBuf, String> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let child = extract_bundle_child(home, raw)?;
-    let home_c = c_path(home)?;
-    // SAFETY: `home_c` is a valid NUL-terminated path; fd is checked >= 0 before wrapping in OwnedFd.
-    let home_raw = unsafe {
-        libc::open(
-            home_c.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if home_raw < 0 {
-        return Err("diagnostics home must be a regular directory".into());
-    }
-    // SAFETY: `home_raw` is a newly opened valid file descriptor.
-    let home_fd = unsafe { OwnedFd::from_raw_fd(home_raw) };
+    let home_fd = open_dir_nofollow_walk(home)?;
     let _ = fstat_owned_dir(&home_fd, "diagnostics home")?;
 
     // SAFETY: `home_fd` is valid; O_NOFOLLOW atomically refuses a symlink at `diagnose`.

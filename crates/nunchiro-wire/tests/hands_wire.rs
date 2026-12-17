@@ -193,6 +193,34 @@ export type HandsReq =
       readonly bundle_id: string;
     }}
   | {{ readonly op: 'hands_clear_sign_in_lock'; readonly bundle_id: string }}
+  | {{
+      readonly op: 'hands_fill_request';
+      readonly bundle_id: string;
+      readonly snapshot_id: string;
+      readonly index: number;
+      readonly kind: FillKind;
+      readonly note?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_fill_allow';
+      readonly card_id: string;
+      readonly item: string;
+    }}
+  | {{
+      readonly op: 'hands_secret_sheet';
+      readonly session_id: string;
+      readonly bundle_id: string;
+    }}
+  | {{ readonly op: 'hands_secret_sheet_state'; readonly sheet: string }}
+  | {{
+      readonly op: 'hands_code_panel';
+      readonly session_id: string;
+      readonly bundle_id: string;
+      readonly item: string;
+    }}
+  | {{ readonly op: 'hands_vault_list'; readonly card_id?: string | null }}
+  | {{ readonly op: 'hands_vault_remove'; readonly id: string }}
+  | {{ readonly op: 'hands_vault_wipe' }}
   | {{ readonly op: 'hands_owner_stop'; readonly caller_key: string }}
   | {{
       readonly op: 'hands_witness_shot';
@@ -249,6 +277,22 @@ export interface VerifiedPlace {{
   }};
 }}
 
+export type FillKind = 'password' | 'code';
+
+/** A saved sign-in by name. Its password and the key of its codes never leave the helper. */
+export interface VaultItem {{
+  readonly id: string;
+  readonly label: string;
+  readonly app_bundle_id: string;
+  readonly team_id: string;
+  readonly origin?: string;
+  readonly has_password: boolean;
+  readonly has_totp: boolean;
+  readonly once?: boolean;
+  readonly created_at_ms: number;
+  readonly used_at_ms?: number;
+}}
+
 export type KnownHandsReplyType =
   | 'hands_pong'
   | 'hands_status'
@@ -265,6 +309,8 @@ export type KnownHandsReplyType =
   | 'hands_lease_list'
   | 'hands_pane_state'
   | 'hands_sign_in_place'
+  | 'hands_vault_list'
+  | 'hands_secret_sheet'
   | 'hands_kill_switch'
   | 'hands_witness_shot'
   | 'hands_witness_pick'
@@ -353,6 +399,16 @@ export type KnownHandsReply =
       readonly place: VerifiedPlace;
       readonly moved: boolean;
       readonly in_control: boolean;
+    }}
+  | {{
+      readonly type: 'hands_vault_list';
+      readonly items: readonly VaultItem[];
+    }}
+  | {{
+      readonly type: 'hands_secret_sheet';
+      readonly sheet: string;
+      readonly state: string;
+      readonly item?: VaultItem;
     }}
   | {{
       readonly type: 'hands_kill_switch';
@@ -1024,6 +1080,8 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         "hands_app_allowlist",
         "hands_pane_state",
         "hands_sign_in_place",
+        "hands_vault_list",
+        "hands_secret_sheet",
         "hands_kill_switch",
         "hands_witness_shot",
         "hands_witness_pick",
@@ -1066,7 +1124,7 @@ fn hands_refusal_code_rejects_non_string_non_object_and_duplicate_keys() {
 }
 
 fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
-    vec![
+    let mut all = vec![
         ("Ping", HandsReq::Ping),
         ("Status", HandsReq::Status),
         ("Capabilities", HandsReq::Capabilities { target: None }),
@@ -1298,7 +1356,151 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 stopped: false,
             },
         ),
+    ];
+    // After the sign-in lock, as in `HANDS_ALL_OPS`.
+    let at = all.iter().position(|(n, _)| *n == "OwnerStop").unwrap();
+    let ask = HandsReq::FillRequest {
+        bundle_id: "com.example.app".into(),
+        snapshot_id: "snap-1".into(),
+        index: 4,
+        kind: nunchiro_vocab::FillKind::Password,
+        note: None,
+    };
+    all.splice(
+        at..at,
+        [("FillRequest", ask)]
+            .into_iter()
+            .chain(vault_window_reqs()),
+    );
+    all
+}
+
+/// The requests of saved sign-ins that only the window on this Mac may send.
+fn vault_window_reqs() -> Vec<(&'static str, HandsReq)> {
+    vec![
+        (
+            "FillAllow",
+            HandsReq::FillAllow {
+                card_id: "card-1".into(),
+                item: "item-1".into(),
+            },
+        ),
+        (
+            "SecretSheet",
+            HandsReq::SecretSheet {
+                session_id: "sess-1".into(),
+                bundle_id: "com.example.app".into(),
+            },
+        ),
+        (
+            "SecretSheetState",
+            HandsReq::SecretSheetState {
+                sheet: "sheet-1".into(),
+            },
+        ),
+        (
+            "CodePanel",
+            HandsReq::CodePanel {
+                session_id: "sess-1".into(),
+                bundle_id: "com.example.app".into(),
+                item: "item-1".into(),
+            },
+        ),
+        ("VaultList", HandsReq::VaultList { card_id: None }),
+        (
+            "VaultRemove",
+            HandsReq::VaultRemove {
+                id: "item-1".into(),
+            },
+        ),
+        ("VaultWipe", HandsReq::VaultWipe),
     ]
+}
+
+fn saved_item() -> nunchiro_vocab::VaultItem {
+    nunchiro_vocab::VaultItem {
+        id: "item-1".into(),
+        label: "Work".into(),
+        app_bundle_id: "com.example.app".into(),
+        team_id: "ABCDE12345".into(),
+        origin: Some("https://a.com".into()),
+        has_password: true,
+        has_totp: false,
+        once: true,
+        created_at_ms: 1,
+        used_at_ms: None,
+    }
+}
+
+#[test]
+fn saved_sign_ins_round_trip_and_never_carry_a_secret() {
+    let mut reqs: Vec<HandsReq> = vault_window_reqs().into_iter().map(|(_, r)| r).collect();
+    reqs.push(HandsReq::VaultList {
+        card_id: Some("card-1".into()),
+    });
+    for note in [None, Some("to read the board".to_string())] {
+        reqs.push(HandsReq::FillRequest {
+            bundle_id: "com.example.app".into(),
+            snapshot_id: "snap-1".into(),
+            index: 4,
+            kind: nunchiro_vocab::FillKind::Code,
+            note,
+        });
+    }
+    for req in reqs {
+        let line = serde_json::to_string(&req).unwrap();
+        assert_eq!(serde_json::from_str::<HandsReq>(&line).unwrap(), req);
+        for word in [
+            "password", "secret", "totp", "seed", "code", "value", "text", "item",
+        ] {
+            let mut more: Value = serde_json::from_str(&line).unwrap();
+            if more.get(word).is_none() {
+                more[word] = json!("hunter2");
+                assert!(
+                    serde_json::from_value::<HandsReq>(more).is_err(),
+                    "{line} must refuse `{word}`"
+                );
+            }
+        }
+    }
+    for reply in [
+        HandsReply::VaultList {
+            items: vec![saved_item()],
+        },
+        HandsReply::SecretSheet {
+            sheet: "sheet-1".into(),
+            state: "once".into(),
+            item: Some(saved_item()),
+        },
+        HandsReply::SecretSheet {
+            sheet: "sheet-1".into(),
+            state: "open".into(),
+            item: None,
+        },
+    ] {
+        let line = serde_json::to_string(&reply).unwrap();
+        assert_eq!(serde_json::from_str::<HandsReply>(&line).unwrap(), reply);
+    }
+    // What a helper adds beside the known fields is dropped on the way in.
+    let item = json!({
+        "id": "i", "label": "l", "app_bundle_id": "b", "team_id": "t", "created_at_ms": 1, "password": "hunter2",
+    });
+    let read: nunchiro_vocab::VaultItem = serde_json::from_value(item).unwrap();
+    assert!(!serde_json::to_string(&read).unwrap().contains("hunter2"));
+}
+
+#[test]
+fn only_the_window_on_this_mac_reaches_the_saved_sign_ins() {
+    for (_, req) in vault_window_reqs() {
+        let row = req.access();
+        assert_eq!(row.owner, OwnerAccess::WindowOnly, "{req:?}");
+        assert_eq!(row.agent_session, AgentAccess::Deny, "{req:?}");
+        assert_eq!(row.home_locked, HomeLockedAccess::Deny, "{req:?}");
+        assert_eq!(row.paired_browser, BrowserAccess::Deny, "{req:?}");
+        assert_eq!(row.token_session, TokenAccess::Never, "{req:?}");
+        assert_eq!(row.peer_machine, PeerAccess::LocalOnly, "{req:?}");
+        assert_eq!(row.hands, HandsAccess::Deny, "{req:?}");
+    }
 }
 
 #[test]

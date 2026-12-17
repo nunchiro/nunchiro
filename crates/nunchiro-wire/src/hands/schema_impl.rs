@@ -1,5 +1,5 @@
 use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
-use nunchiro_vocab::VerifiedPlace;
+use nunchiro_vocab::{FillKind, VaultItem, VerifiedPlace};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Serialize;
 use serde_json::Value;
@@ -172,6 +172,39 @@ pub(super) enum HandsReqMirror {
     },
     #[serde(rename = "hands_clear_sign_in_lock")]
     ClearSignInLock { bundle_id: String },
+    #[serde(rename = "hands_fill_request")]
+    FillRequest {
+        bundle_id: String,
+        snapshot_id: String,
+        index: u32,
+        kind: FillKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    #[serde(rename = "hands_fill_allow")]
+    FillAllow { card_id: String, item: String },
+    #[serde(rename = "hands_secret_sheet")]
+    SecretSheet {
+        session_id: String,
+        bundle_id: String,
+    },
+    #[serde(rename = "hands_secret_sheet_state")]
+    SecretSheetState { sheet: String },
+    #[serde(rename = "hands_code_panel")]
+    CodePanel {
+        session_id: String,
+        bundle_id: String,
+        item: String,
+    },
+    #[serde(rename = "hands_vault_list")]
+    VaultList {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        card_id: Option<String>,
+    },
+    #[serde(rename = "hands_vault_remove")]
+    VaultRemove { id: String },
+    #[serde(rename = "hands_vault_wipe")]
+    VaultWipe,
     #[serde(rename = "hands_owner_stop")]
     OwnerStop { caller_key: String },
     #[serde(rename = "hands_witness_shot")]
@@ -294,6 +327,15 @@ pub(super) enum HandsReplyMirror {
         moved: bool,
         in_control: bool,
     },
+    #[serde(rename = "hands_vault_list")]
+    VaultList { items: Vec<VaultItem> },
+    #[serde(rename = "hands_secret_sheet")]
+    SecretSheet {
+        sheet: String,
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        item: Option<VaultItem>,
+    },
     #[serde(rename = "hands_kill_switch")]
     KillSwitch {
         leases_ended: u32,
@@ -372,6 +414,8 @@ pub(super) enum HandsRefusalCodeMirror {
     AppDenied,
     #[serde(rename = "hands_handoff")]
     Handoff,
+    #[serde(rename = "hands_vault_locked")]
+    VaultLocked,
 }
 
 impl JsonSchema for HandsReq {

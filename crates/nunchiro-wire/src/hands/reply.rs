@@ -1,8 +1,8 @@
 //! Hands domain reply enum and forward-compatible flat-wire codecs (ADR 0004).
 use super::codec::{read_unique_map, take_opt_string, take_opt_typed, take_typed};
-use super::live_codec;
+use super::vault_codec;
 use crate::envelope::UnknownVariant;
-use nunchiro_vocab::VerifiedPlace;
+use nunchiro_vocab::{VaultItem, VerifiedPlace};
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -26,6 +26,8 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_lease_list",
     "hands_pane_state",
     "hands_sign_in_place",
+    "hands_vault_list",
+    "hands_secret_sheet",
     "hands_kill_switch",
     "hands_witness_shot",
     "hands_witness_pick",
@@ -108,6 +110,16 @@ pub enum HandsReply {
         /// The address is another one than when the owner began.
         moved: bool,
         in_control: bool,
+    },
+    /// Saved sign-ins by name. A password or the key of a code never leaves the helper.
+    VaultList {
+        items: Vec<VaultItem>,
+    },
+    /// The helper's window for a password: `open`, `saved`, `once`, `closed`, or why it did not save.
+    SecretSheet {
+        sheet: String,
+        state: String,
+        item: Option<VaultItem>,
     },
     KillSwitch {
         leases_ended: u32,
@@ -370,7 +382,7 @@ fn serialize_pane_reply<S: Serializer>(
             map.end()
         }
         HandsReply::Unknown(u) => serialize_unknown_reply(u, serializer),
-        other => live_codec::serialize_live_reply(other, serializer),
+        other => vault_codec::serialize_vault_reply(other, serializer),
     }
 }
 
@@ -467,7 +479,7 @@ fn decode_pane_or_unknown_reply<E: de::Error>(
             height: take_typed(&mut fields, "height")?,
         }),
         _ => {
-            if let Some(res) = live_codec::decode_live_reply(&kind, &mut fields) {
+            if let Some(res) = vault_codec::decode_vault_reply(&kind, &mut fields) {
                 return res;
             }
             let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);

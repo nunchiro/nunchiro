@@ -19,6 +19,7 @@ pub enum HandsRefusalCode {
     PeerUntrusted,
     AppDenied,
     Handoff,
+    VaultLocked,
     Unknown { kind: String, raw: Value },
 }
 
@@ -35,6 +36,7 @@ impl HandsRefusalCode {
         "hands_peer_untrusted",
         "hands_app_denied",
         "hands_handoff",
+        "hands_vault_locked",
     ];
 
     pub fn as_str(&self) -> &str {
@@ -50,6 +52,7 @@ impl HandsRefusalCode {
             Self::PeerUntrusted => "hands_peer_untrusted",
             Self::AppDenied => "hands_app_denied",
             Self::Handoff => "hands_handoff",
+            Self::VaultLocked => "hands_vault_locked",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -78,6 +81,7 @@ impl HandsRefusalCode {
             ("hands_peer_untrusted", Self::PeerUntrusted),
             ("hands_app_denied", Self::AppDenied),
             ("hands_handoff", Self::Handoff),
+            ("hands_vault_locked", Self::VaultLocked),
         ];
         for (prefix, code) in candidates {
             if err.starts_with(prefix) && err[prefix.len()..].starts_with(": ") {
@@ -100,6 +104,7 @@ impl HandsRefusalCode {
             "hands_peer_untrusted" => Some(Self::PeerUntrusted),
             "hands_app_denied" => Some(Self::AppDenied),
             "hands_handoff" => Some(Self::Handoff),
+            "hands_vault_locked" => Some(Self::VaultLocked),
             _ => None,
         }
     }

@@ -1,7 +1,8 @@
 //! Hands domain request enum and co-located exhaustive default-deny `AccessRow` table (ADR 0002).
 use super::HandVerb;
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind, OwnerAccess,
+    AccessRow, AgentAccess, FillKind, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind,
+    OwnerAccess,
 };
 use serde_json::Value;
 
@@ -43,6 +44,14 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_handoff_request",
     "hands_sign_in_place",
     "hands_clear_sign_in_lock",
+    "hands_fill_request",
+    "hands_fill_allow",
+    "hands_secret_sheet",
+    "hands_secret_sheet_state",
+    "hands_code_panel",
+    "hands_vault_list",
+    "hands_vault_remove",
+    "hands_vault_wipe",
     "hands_owner_stop",
     "hands_witness_shot",
     "hands_witness_pick",
@@ -191,6 +200,36 @@ pub enum HandsReq {
     },
     /// Owner-window-only: nothing secret is left on the screen of this app, so agents may read it again.
     ClearSignInLock { bundle_id: String },
+    /// Agent session: ask that a saved password or a one-time code goes into one field of its last snapshot. The agent
+    /// names the field only. Which sign-in is used, and whether, is the owner's click; `note` is the agent's own line.
+    FillRequest {
+        bundle_id: String,
+        snapshot_id: String,
+        index: u32,
+        kind: FillKind,
+        note: Option<String>,
+    },
+    /// Owner-window-only: Yes on a fill card, with the sign-in the owner picked.
+    FillAllow { card_id: String, item: String },
+    /// Owner-window-only: open the helper's own window in which the owner types a password for this app.
+    SecretSheet {
+        session_id: String,
+        bundle_id: String,
+    },
+    /// Owner-window-only: what became of that window.
+    SecretSheetState { sheet: String },
+    /// Owner-window-only: show a one-time code in the helper's own window while the owner works in the app.
+    CodePanel {
+        session_id: String,
+        bundle_id: String,
+        item: String,
+    },
+    /// Owner-window-only: the names of the saved sign-ins, all of them or those good for an open card.
+    VaultList { card_id: Option<String> },
+    /// Owner-window-only: delete one saved sign-in.
+    VaultRemove { id: String },
+    /// Owner-window-only: delete every saved sign-in.
+    VaultWipe,
     /// Verified-helper-only: the owner pressed Esc while this caller's verb, or its badge, was on the screen.
     OwnerStop { caller_key: String },
     /// Owner-only: read one validated witness PNG by SHA-256 digest (`image/png` base64).
@@ -367,6 +406,14 @@ impl HandsReq {
             Self::HandoffRequest { .. } => "hands_handoff_request",
             Self::SignInPlace { .. } => "hands_sign_in_place",
             Self::ClearSignInLock { .. } => "hands_clear_sign_in_lock",
+            Self::FillRequest { .. } => "hands_fill_request",
+            Self::FillAllow { .. } => "hands_fill_allow",
+            Self::SecretSheet { .. } => "hands_secret_sheet",
+            Self::SecretSheetState { .. } => "hands_secret_sheet_state",
+            Self::CodePanel { .. } => "hands_code_panel",
+            Self::VaultList { .. } => "hands_vault_list",
+            Self::VaultRemove { .. } => "hands_vault_remove",
+            Self::VaultWipe => "hands_vault_wipe",
             Self::OwnerStop { .. } => "hands_owner_stop",
             Self::WitnessShot { .. } => "hands_witness_shot",
             Self::WitnessPick { .. } => "hands_witness_pick",
@@ -406,6 +453,7 @@ impl HandsReq {
             Self::Verb { .. }
             | Self::LeaseRequest { .. }
             | Self::HandoffRequest { .. }
+            | Self::FillRequest { .. }
             | Self::LeaseDone { .. } => HANDS_VERB,
             Self::LeaseList | Self::CardWait { .. } => HANDS_LEASE_LIST,
             Self::BridgeReconcile { .. }
@@ -419,10 +467,18 @@ impl HandsReq {
             | Self::Takeover { .. }
             | Self::HandBack { .. }
             | Self::ClearSignInLock { .. }
+            | Self::FillAllow { .. }
+            | Self::SecretSheet { .. }
+            | Self::CodePanel { .. }
+            | Self::VaultRemove { .. }
+            | Self::VaultWipe
             | Self::WitnessPick { .. }
             | Self::LiveStreamStart { .. }
             | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
-            Self::LiveFrame { .. } | Self::SignInPlace { .. } => OWNER_WINDOW_IDLE_READ,
+            Self::LiveFrame { .. }
+            | Self::SignInPlace { .. }
+            | Self::SecretSheetState { .. }
+            | Self::VaultList { .. } => OWNER_WINDOW_IDLE_READ,
         }
     }
 }

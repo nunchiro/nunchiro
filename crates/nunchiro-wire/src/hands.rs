@@ -10,6 +10,7 @@ mod refusal;
 mod reply;
 mod req;
 mod req_codec;
+mod vault_codec;
 mod verb;
 
 #[cfg(feature = "schema")]

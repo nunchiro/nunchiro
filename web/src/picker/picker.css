@@ -15,7 +15,7 @@
   flex: 100000 1 calc(2 * (7ch + 24px) + 6px);
   max-width: max-content;
 }
-/* Narrow composer (needs 121): the picker gives way before the permission chip; only the chip's own text is cut. */
+/* Narrow composer: the picker gives way before the permission chip; only the chip's own text is cut. */
 .pk-anchor {
   position: relative;
   display: inline-flex;

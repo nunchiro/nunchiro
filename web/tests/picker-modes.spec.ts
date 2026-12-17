@@ -64,7 +64,7 @@ test('picker_modes_claude: chips, menus, digits, fast mode per session by a rest
   await expect(note(app, 'Fast mode is available after the first reply.')).toHaveCount(1);
   firstReply(core, s.id);
   await expect(fast).not.toHaveAttribute('aria-disabled', 'true');
-  // Help, five levels with max flagged, Ultracode off as Claude's settings start it (ticket 1018: no longer "not read yet").
+  // Help, five levels with max flagged, Ultracode off as Claude's settings start it (no longer "not read yet").
   await expect(note(app, 'uses your limits faster')).toHaveCount(1);
   expect((await rows(app, 'effort')).map((r) => r.trim())).toEqual(['Low', 'Medium', 'High ✓', 'Extra', 'Max ⚠ uses limits fastest']);
   const ultra = menu(app, 'effort').locator('[data-toggle="ultracode"]');
@@ -76,7 +76,7 @@ test('picker_modes_claude: chips, menus, digits, fast mode per session by a rest
   expect(sent[0]).toEqual({ op: 'switch_model', id: s.id, model: 'opus', effort: 'high', ultracode: true });
   await expect.poll(() => core.read(s.id)).toContain('SUBMIT:/effort ultracode on');
   await expect.poll(() => drawn(app)).toBe('Opus High · ultracode');
-  await expect(chip(app)).toHaveAttribute('title', /High · ultracode/); // SHOULD 4: the tooltip says it too
+  await expect(chip(app)).toHaveAttribute('title', /High · ultracode/); // the tooltip says it too
   await chip(app).click();
   await shot(app, 'ultracode-on');
   // Fast mode: the row says it restarts before the click; Claude restarts into this conversation with ↯ (nothing typed into it).
@@ -315,7 +315,7 @@ test('picker_modes_codex: Default and the models behind Show more, reasoning lev
   fakeAgents(core);
   start(core, 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium');
   await openWindow(app);
-  await expect.poll(() => drawn(app)).toBe('GPT-6.1-Sol Medium'); // ticket 1100: Codex's own name
+  await expect.poll(() => drawn(app)).toBe('GPT-6.1-Sol Medium'); // Codex's own name
   await chip(app).click();
   expect((await rows(app, 'model')).slice(0, 3)).toEqual(['Default', 'GPT-6.1 Terra', 'GPT-6.1-Sol ✓']);
   await expect(menu(app, 'model').locator('[role="menuitemradio"]')).toHaveCount(7);

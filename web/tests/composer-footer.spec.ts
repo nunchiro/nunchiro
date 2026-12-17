@@ -101,7 +101,7 @@ test('composer_chip_words_never_change_the_row_at_any_width', async ({ page, cha
       const [a, b] = [at('Auto'), at('Full access')];
       if (a !== b) out.push(`${w}px: ${a} vs ${b}`);
     }
-    // A wide composer has room for the whole label. Look 1117 v3: at 700 px the model chip keeps its words (B8),
+    // A wide composer has room for the whole label. At 700 px the model chip keeps its words,
     // so the longest mode may be cut there (its full text is the tooltip); the row still holds one line.
     cbox.style.cssText = 'width:760px;max-width:760px';
     words.textContent = 'Full access';

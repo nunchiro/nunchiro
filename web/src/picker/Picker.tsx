@@ -42,18 +42,18 @@ export type WithLog = Session & { model?: Pick; effort?: Pick; send_log?: Row[] 
 
 export function Picker({ core, session, connected, onReplaced, sessions = [], onManage, disabledReason, running, typed }: { typed?: boolean; running?: string; disabledReason?: string; core: CoreClient; session: Session | null; connected: boolean; onReplaced: (old: string, next: Session) => void; sessions?: Session[]; onManage?: () => void }) {
   const s = session as WithLog | null;
-  const t = useHtmlLangT(); // ticket 492: the composer's chips follow the window's language
+  const t = useHtmlLangT(); // the composer's chips follow the window's language
   const levelName = useLevelName();
-  const [off] = useFeatureSetting(MODELS_OFF); // ticket 380
-  const [agentsOff] = useFeatureSetting(AGENTS_OFF); // ticket 358
+  const [off] = useFeatureSetting(MODELS_OFF);
+  const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null); // the picks made in the open popover, sent when it closes
   const [confirmFast, setConfirmFast] = useState(false); // a fast toggle restarts Claude: asked once in the popover
   useEffect(() => {
     if (!open) setConfirmFast(false);
   }, [open]);
-  const custom = useCustomModels(core, open); // ticket 358: read again as the popover opens
-  // Ticket 454: the versions beside the Claude aliases, read when the window has a core and again as the popover opens.
+  const custom = useCustomModels(core, open); // read again as the popover opens
+  // The versions beside the Claude aliases, read when the window has a core and again as the popover opens.
   const [, setVersionsRead] = useState(0);
   useEffect(() => {
     if (connected) void refreshSeen(core).then(() => setVersionsRead((n) => n + 1));
@@ -65,14 +65,14 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const trigger = useRef<HTMLButtonElement>(null);
   const model = s?.model ?? null;
   const effort = s?.effort ?? null;
-  const ranAt = useReported(s?.id, 'effort'); // look v9 S2-6: the effort the agent reported, when none was picked
+  const ranAt = useReported(s?.id, 'effort'); // the effort the agent reported, when none was picked
   const why = disabledReason ?? blocked(t, s, connected, busy !== null);
-  // V2-4b: approved ACP agents have their own tabs (listed when the popover opens).
+  // Approved ACP agents have their own tabs (listed when the popover opens).
   const [acpAgents, setAcpAgents] = useState<AcpRow[]>(listed);
   useEffect(() => {
     if (!open && s?.kind !== 'acp') return;
     // The tabs list what is approved as the popover opens; an ACP chip uses the shared listing and reads it again only when
-    // the popover opens on a model the listing lacks (ticket 358).
+    // the popover opens on a model the listing lacks.
     const mine = listed.find((r) => r.name === s?.acp_agent)?.models;
     const again = !!open && (s?.kind !== 'acp' || !mine?.some((m) => m.value === s?.model));
     let live = true;
@@ -95,7 +95,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     setDraft(null); // picks made for another session are not this one's
     setMsg(null);
   }, [s?.id]);
-  // B8 (ticket 991): a "why not now" hint goes as soon as it no longer applies (the agent went idle); errors stay until the next pick.
+  // A "why not now" hint goes as soon as it no longer applies (the agent went idle); errors stay until the next pick.
   useEffect(() => setMsg((m) => (m && !m.error && m.text !== why ? null : m)), [why]);
   // A hand-off (from this popover, the palette or a chain link) moves on from this session: its stale message goes.
   useEffect(() => {
@@ -104,12 +104,12 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     window.addEventListener(HANDOFF_EVENT, on);
     return () => window.removeEventListener(HANDOFF_EVENT, on);
   }, [s?.id]);
-  // Fable SHOULD 1: Claude's own refusal of ultracode shows beside the chip, as a failed switch does.
+  // Claude's own refusal of ultracode shows beside the chip, as a failed switch does.
   const note = s?.modes?.note;
   useEffect(() => {
     if (note) setMsg({ text: note, error: true });
   }, [note]);
-  // Ticket 1010: and its refusal of fast mode for the account (the mockup's "Fast, account refuses").
+  // And its refusal of fast mode for the account.
   const fastNote = s?.modes?.fast_note;
   useEffect(() => {
     if (fastNote) setMsg({ text: fastNote, error: true });
@@ -117,14 +117,14 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
 
   if (!s || s.kind === 'shell') return null;
   const kind = s.kind;
-  // Ticket 358: an ACP session offers the models its agent reported (the core sends only those). The chip shows the running
+  // An ACP session offers the models its agent reported (the core sends only those). The chip shows the running
   // model before the listing arrives, or if it fails; an agent with no model has no chip. Its effort stays the agent's.
   const acp = kind === 'acp' ? acpAgents.find((r) => r.name === s.acp_agent) : undefined;
   const reported = acp?.models ?? [];
   if (kind === 'acp' && !model && !reported.length) return null;
   const who = acp?.label ?? agentName(kind, s.acp_agent);
   const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: idName(model) }, ...reported] : reported;
-  // Ticket 358: a switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.
+  // A switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.
   const switchable = (v: Pick) => kind !== 'claude' || models(kind).some((b) => b.value === v);
 
   const acpEfforts = acp?.efforts ?? [];
@@ -150,7 +150,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       return;
     setMsg(null);
     setBusy('pending');
-    // Ticket 1019: Claude records the toggle as a typed command; the chat event drawn now marks where its record comes after.
+    // Claude records the toggle as a typed command; the chat event drawn now marks where its record comes after.
     const after = seenAt(s.id);
     try {
       const reply = (await core.request({ op: 'switch_model', id: s.id, ...next })) as { type: string; send?: Row; session?: Session };
@@ -186,7 +186,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     }
     return efforts(kind, m).some((e) => e.value === wanted.effort) ? wanted.effort : null;
   };
-  // W35-picker2 S3: the Default pill sits on the model the user's own settings name; the tick on the model this session
+  // The Default pill sits on the model the user's own settings name; the tick on the model this session
   // runs (its reported one when it was started on Default).
   const defaultAlias = kind === 'claude' ? claudeDefault() : '';
   const ran = kind === 'claude' ? (running && familyOf(running)) || null : null;
@@ -196,7 +196,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     const next = kind === 'claude' && activeModel === null && m === ran ? null : m;
     setDraft({ model: next, effort: keepEffort(next) });
   };
-  // Ticket 358: a custom id Claude's picker cannot switch to starts a new Claude session in this folder on it.
+  // A custom id Claude's picker cannot switch to starts a new Claude session in this folder on it.
   // A low-memory hold offers Start anyway, the same start past it.
   const startOn = async (m: Pick, anyway = false) => {
     setMsg(null);
@@ -211,7 +211,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const modes = s.modes ?? {};
   const fastOk = fastModel(wanted.model, running);
   const fastOn = modes.fast === true;
-  // Ticket 1010: on but paused, as Claude's faint ↯ and its notice say; a paused mark never reads as on.
+  // On but paused, as Claude's faint ↯ and its notice say; a paused mark never reads as on.
   const cooldown = fastOn ? modes.fast_cooldown : undefined;
   const fastWord = t(cooldown ? 'pk.fastCooling' : 'pk.fastOn');
   const firstReply = kind === 'claude' && !s.completion_seq;
@@ -219,7 +219,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const levelWord = (e: string) => (kind === 'acp' ? (acpEfforts.find((o) => o.value === e)?.label ?? e) : levelName(e));
   const nameModel = (m: Pick, rep?: string) => modelLabel(kind, m, choices) || reportedLabel(kind, m ?? rep ?? '') || (kind === 'acp' && m ? idName(m) : m) || t('mw.picker.defaultRow');
 
-  // What the popover holds. Ticket 380: a model turned off leaves the list, except the one this session runs on.
+  // What the popover holds. A model turned off leaves the list, except the one this session runs on.
   const shown = choices.filter((o) => o.value === model || (!isOff(off, kind, o.value, s.acp_agent) && (kind !== 'claude' || o.value !== null)));
   const main = kind === 'claude' ? CLAUDE_ORDER.flatMap((a) => shown.filter((o) => o.value === a)) : shown;
   const yours = kind === 'claude' ? shown.filter((o) => !switchable(o.value)) : [];
@@ -245,7 +245,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     ),
     extra: yours.length ? { heading: t('pk.yourModels', { who }), rows: yours.map((o) => modelRow(o, o.value === model, act(() => o.value !== model && void startOn(o.value)))) } : undefined,
   };
-  // V2-3b: another agent's tab hands this chat over; choosing it starts nothing (Enter does).
+  // Another agent's tab hands this chat over; choosing it starts nothing (Enter does).
   const handTab = (id: string, name: string, logo: ReactNode, words: string, run: () => void): AgentTab => ({
     id,
     name,
@@ -261,7 +261,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       : [
           ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
             const last = lastOf(k, sessions);
-            // B21 (ticket 991): no model named leaves the model out ("Codex · Default · Default" read as two defaults).
+            // No model named leaves the model out ("Codex · Default · Default" read as two defaults).
             const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
             const words = [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · ');
             return handTab(k, agentName(k), <AgentLogo kind={k} size={18} />, words, () => handOff(s.id, k));
@@ -273,10 +273,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const tabs = [ownTab, ...handTabs].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
   // Levels: Claude's (no Default row: a running session cannot be sent back to it), Codex's per-model reasoning levels
-  // ("ultra" is one), or the thought levels an ACP agent listed for the model it runs (ticket 994).
+  // ("ultra" is one), or the thought levels an ACP agent listed for the model it runs.
   const levelList: Option[] = kind === 'acp' ? (wanted.model === model ? acpEfforts : []) : efforts(kind, wanted.model).filter((o) => kind !== 'claude' || o.value !== null);
   const fastest = kind === 'claude' ? 'max' : 'ultra';
-  const shownLevel = wanted.effort ?? (ranAt || null); // S3: the reported level ticks too
+  const shownLevel = wanted.effort ?? (ranAt || null); // the reported level ticks too
   const levels: LevelRow[] = levelList.map((o) => ({
     key: o.value ?? '',
     label: kind === 'acp' ? o.label : levelName(o.value),
@@ -302,7 +302,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       {text}
     </li>
   );
-  /** A note; `under`: the sentence of the row above it (the mockup's `.why`), set right under that row. */
+  /** A note; `under`: the sentence of the row above it, set right under that row. */
   const help = (key: string, text: string, under = false) => (
     <li key={key} role="presentation" className={under ? 'pk-help pk-why' : 'pk-help'}>
       {text}
@@ -335,7 +335,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
             },
             fastOn && pill(t('pk.credits'), true),
           )}
-          {/* Ticket 1010: Claude's own words under the switch: why it turned fast mode off, or the pause and its end. */}
+          {/* Claude's own words under the switch: why it turned fast mode off, or the pause and its end. */}
           {!fastOn && modes.fast_note && help('fast-note', modes.fast_note, true)}
           {cooldown && help('fast-cooldown', !cooldown.text ? t('pk.fastCooldown') : cooldown.until ? t('pk.fastCooldownUntil', { why: cooldown.text, time: resetTime(cooldown.until) }) : cooldown.text, true)}
           {/* Before the first reply there is no conversation to resume (the core refuses too). */}
@@ -366,7 +366,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const level = chipEffort ? levelWord(chipEffort) : reportedEffort ? levelWord(reportedEffort) : '';
   const fast = fastOn && kind === 'claude';
   const ultracode = modes.ultracode === true && kind === 'claude';
-  // `also`: what the chip draws after the name, in words, for the tooltip and the accessible name (Fable SHOULD 4).
+  // `also`: what the chip draws after the name, in words, for the tooltip and the accessible name.
   const also = `${fast ? ` · ${fastWord}` : ''}${level ? ` · ${t('mw.picker.effortChip', { level })}` : ''}${ultracode ? ' · ultracode' : ''}`;
   const label = t('mw.picker.model');
   const show = (keyboard: boolean) => {
@@ -434,7 +434,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
           {/* One line high and wrapping: in a narrow chip the level (or a mark) goes whole to the hidden second line, so the
               model's name keeps the room. */}
           <span className="pk-words">
-            {/* Look 1117 v6r (C S3-2): the name is drawn second in line order, so it never shares a cut with the word before it. */}
+            {/* The name is drawn second in line order, so it never shares a cut with the word before it. */}
             <span className="pk-text">
               {at > 0 && <span className="pk-agent">{text.slice(0, at)}</span>}
               <span className="pk-name">{text.slice(at)}</span>

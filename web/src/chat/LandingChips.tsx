@@ -210,7 +210,7 @@ function useAgentChoices({ core, connected, ordered, project, kind, picks }: Age
     const { entry, base } = baseOf(k);
     const own = acp.find((r) => r.name === entry);
     const listed = base === 'claude' ? modelChoices(base, custom) : null;
-    // Claude's in the composer's order (Opus first), Default ahead and the owner's own ids after.
+    // Claude's in the composer's order (Opus first), Default ahead and the added ids after.
     const all: Option[] = listed
       ? [...listed.filter((o) => o.value === null), ...CLAUDE_ORDER.flatMap((a) => listed.filter((o) => o.value === a)), ...listed.filter((o) => o.value !== null && !CLAUDE_ORDER.includes(o.value))]
       : base === 'acp' ? [{ value: null, label: '' }, ...(own?.models ?? [])] : base === 'shell' ? [] : modelChoices(base, custom);

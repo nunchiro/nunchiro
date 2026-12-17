@@ -124,7 +124,7 @@ test('picker: a Codex switch resumes the conversation and the tab follows it', a
   const s = start(core, 'codex', '--model', 'gpt-6-luna', '--effort', 'medium');
   await expect.poll(() => core.cli('snapshot', '--json').sessions[0].agent_session_id).toBe('FAKE-CODEX-123');
   await openWindow(app);
-  await expect(chip(app)).toHaveText('Codex · GPT-6-Luna Medium'); // ticket 1100: Codex's own name
+  await expect(chip(app)).toHaveText('Codex · GPT-6-Luna Medium'); // Codex's own name
   // AGENTVIEW: the agent redraws when the window fits its terminal, which lives in the side pane.
   await app.getByRole('button', { name: 'Terminal', exact: true }).click();
   await expect.poll(() => core.screen(s.id)).toContain('gpt-fixture redrawn');

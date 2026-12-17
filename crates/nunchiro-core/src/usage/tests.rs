@@ -1030,6 +1030,108 @@ fn limits_only_refresh_keeps_the_snapshot_when_the_probe_fails() {
 }
 
 #[test]
+fn a_kept_agy_snapshot_is_held_to_the_probe_answer_rules() {
+    use serde_json::json;
+    let h = home("agy-disk-check");
+    let bucket =
+        |id: &str, window: &str, left: u32| json!({"id": id, "window": window, "left_pct": left});
+    let group =
+        |name: &str, buckets: Vec<serde_json::Value>| json!({"name": name, "buckets": buckets});
+    let good = || vec![bucket("a", "5h", 41)];
+    let mut groups = vec![
+        group("", good()),
+        group("   ", good()),
+        group(&"x".repeat(129), good()),
+        group("No buckets", vec![]),
+        group(
+            "Gemini Models",
+            vec![
+                bucket("a", "5h", 41),
+                bucket("", "5h", 1),
+                bucket(&"i".repeat(65), "5h", 1),
+                bucket("b", "monthly", 10),
+                bucket("c", "weekly", 200),
+            ],
+        ),
+        group(
+            "Many",
+            (0..20).map(|i| bucket(&format!("m{i}"), "5h", 5)).collect(),
+        ),
+    ];
+    groups.extend((0..20).map(|i| group(&format!("G{i}"), good())));
+    let file = h.join("antigravity-limits.json");
+    fs::write(
+        &file,
+        json!({"updated_at": 1, "groups": groups}).to_string(),
+    )
+    .unwrap();
+
+    let kept = agy_limits::cached(&h).expect("the good groups stay");
+    assert_eq!(kept.groups.len(), 16);
+    assert_eq!(kept.groups[0].name, "Gemini Models");
+    assert_eq!(kept.groups[0].buckets.len(), 1);
+    assert_eq!(kept.groups[1].buckets.len(), 16);
+    assert_eq!(kept.groups[15].name, "G13");
+
+    fs::write(
+        &file,
+        json!({"updated_at": 1, "groups": [group("", good())]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        agy_limits::cached(&h),
+        None,
+        "nothing usable is no snapshot"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_failed_agy_probe_keeps_the_last_good_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("agy-keep-last");
+    let fail = h.join("fail");
+    let fake = h.join("fake-agy");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n[ -f \"{}\" ] && exit 1\ncat <<'EOF'\n{{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[{{\"name\":\"Gemini Models\",\"buckets\":[{{\"id\":\"g\",\"window\":\"5h\",\"remaining_fraction\":0.8}}]}}]}}}}}}\nEOF\n",
+            fail.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    // A folder where the file goes: the snapshot cannot be saved, so memory is the only copy.
+    fs::create_dir(h.join("antigravity-limits.json")).unwrap();
+    let good = agy_limits::read_with_bin(Some(&fake), &h, NOW, true).expect("first probe");
+    fs::write(&fail, "").unwrap();
+    assert_eq!(
+        agy_limits::read_with_bin(Some(&fake), &h, NOW + 10, true),
+        Some(good.clone()),
+        "a failed Refresh"
+    );
+    assert_eq!(
+        agy_limits::cached(&h),
+        Some(good.clone()),
+        "the next timer read"
+    );
+    assert_eq!(
+        agy_limits::read_with_bin(Some(&fake), &h, NOW + 500, false),
+        Some(good),
+        "a probe after the TTL"
+    );
+
+    // Nothing in memory yet: the snapshot on disk is the last good one.
+    let h2 = home("agy-keep-disk");
+    let kept = r#"{"updated_at":1,"groups":[{"name":"Gemini Models","buckets":[{"id":"g","window":"5h","left_pct":41}]}]}"#;
+    fs::write(h2.join("antigravity-limits.json"), kept).unwrap();
+    let shown = agy_limits::read_with_bin(Some(&fake), &h2, NOW, true);
+    assert_eq!(shown.map(|l| l.updated_at), Some(1));
+    let _ = fs::remove_dir_all(&h);
+    let _ = fs::remove_dir_all(&h2);
+}
+
+#[test]
 fn m2_acp_ledger_non_antigravity_providers_never_pollute_splits_or_drift_total() {
     let h = home("m2-provider-isolation");
     let codex_dir = h.join("codex");

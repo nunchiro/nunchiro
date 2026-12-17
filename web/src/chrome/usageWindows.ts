@@ -34,6 +34,9 @@ export function shortLeft(t: T, seconds: number) {
   return m >= 60 ? t('board.watch.ago.h', { n: Math.floor(m / 60) }) : t('board.watch.ago.m', { n: m });
 }
 
+const usedOf = (left_pct: number) => Math.max(0, Math.min(100, 100 - left_pct));
+const passed = (resets_at: number | undefined, now: number) => !!resets_at && resets_at > 0 && resets_at <= now;
+
 export const most = (ws: Window[]) => ws.reduce<Window | undefined>((a, w) => (!a || w.used > a.used ? w : a), undefined);
 
 const MODELS: [RegExp, string][] = [
@@ -50,27 +53,35 @@ function modelWindow(t: T, key: string, limit: UsageLimit, mins?: number): Windo
   const words = key.replace(/^(seven_day|five_hour)[_-]?/, '').split(/[_-]+/).filter(Boolean);
   const name = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || key;
   const span = mins ? (mins >= 1440 ? t('board.watch.ago.d', { n: Math.round(mins / 1440) }) : t('board.watch.ago.h', { n: Math.round(mins / 60) })) : '';
-  return { key, label: span ? `${name} (${span})` : name, tag: MODELS[rank(key)]?.[1] ?? name.slice(0, 3), kind: 'model', used: 100 - limit.left_pct, resets_at: limit.resets_at };
+  return { key, label: span ? `${name} (${span})` : name, tag: MODELS[rank(key)]?.[1] ?? name.slice(0, 3), kind: 'model', used: usedOf(limit.left_pct), resets_at: limit.resets_at };
 }
 
 export type Limits = { session?: Window; weekly?: Window; extras: Window[] };
-/** An account's windows; the model windows are the most used first, a tie going Fable, Opus, Sonnet. */
-export function accountWindows(t: T, row?: AccountUsage): Limits {
+/** An account's windows still ahead of `now`, so one leaves at the clock's tick after its reset; the model windows are
+ *  the most used first, a tie going Fable, Opus, Sonnet. */
+export function accountWindows(t: T, row: AccountUsage | undefined, now: number): Limits {
   const one = (kind: '5h' | '7d', label: string, l?: UsageLimit): Window | undefined =>
-    l && { key: kind, label, tag: label, kind, used: 100 - l.left_pct, resets_at: l.resets_at };
+    l && !passed(l.resets_at, now) ? { key: kind, label, tag: label, kind, used: usedOf(l.left_pct), resets_at: l.resets_at } : undefined;
   const extras = (row?.extra_limits ?? [])
+    .filter((e) => !passed(e.limit.resets_at, now))
     .map((e) => modelWindow(t, e.key, e.limit, e.window_mins))
     .sort((a, b) => b.used - a.used || rank(a.key) - rank(b.key));
   return { session: one('5h', t('usageBar.session'), row?.session), weekly: one('7d', t('usageBar.weekly'), row?.weekly), extras };
 }
 export const allWindows = ({ session, weekly, extras }: Limits) => [session, weekly, ...extras].filter((w): w is Window => !!w);
 
-/** The bar's two rows. Without a model window: 5 h over the week. With one: the week (or the 5 h window, when that one
- *  is near its limit and more used than the week, or is the only one) over the most used model window. */
+/** The bar's two rows. Without a model window: 5 h over the week. With one: the week (or a lone 5 h window) over the
+ *  most used model window. With all three and 5 h at 80 % or more: the two most used, so a near-limit 5 h window is
+ *  never behind a less used one. */
 export function barRows(limits: Limits): Window[] {
   const { session, weekly, extras } = limits;
-  if (!extras[0]) return allWindows(limits);
-  const base = session && (!weekly || (session.used >= 80 && session.used > weekly.used)) ? session : weekly;
+  const all = allWindows(limits);
+  if (!extras[0]) return all;
+  if (session && weekly && session.used >= 80) {
+    const top = [...all].sort((a, b) => b.used - a.used).slice(0, 2); // a tie keeps 5 h, the first
+    return all.filter((w) => top.includes(w));
+  }
+  const base = weekly ?? session;
   return base ? [base, extras[0]] : extras.slice(0, 2);
 }
 
@@ -92,15 +103,15 @@ export type AgyGroupView = {
 export function agyGroups(t: T, limits: AgyLimits | null, now: number): AgyGroupView[] {
   const out = (limits?.groups ?? []).map((g): AgyGroupView => {
     const gemini = /gemini/i.test(g.name);
-    const short = gemini ? 'Gem' : /claude|gpt/i.test(g.name) ? 'C·G' : g.name.slice(0, 3);
-    const letter = gemini ? 'G' : short[0].toUpperCase();
+    const short = gemini ? 'Gem' : /claude|gpt/i.test(g.name) ? 'C·G' : g.name.trim().slice(0, 3);
+    const letter = gemini ? 'G' : short.charAt(0).toUpperCase() || '?';
     const pick = (window: AgyLimitBucket['window']): Window | undefined => {
-      const live = g.buckets.filter((b) => b.window === window && !(b.resets_at && b.resets_at <= now));
+      const live = g.buckets.filter((b) => b.window === window && !passed(b.resets_at, now));
       if (!live.length) return undefined;
       const on = live.filter((b) => !b.disabled).sort((a, b) => a.left_pct - b.left_pct)[0];
       const b = on ?? live[0];
       const label = window === '5h' ? t('usageBar.session') : t('usageBar.weekly');
-      return { key: `${g.name}:${window}`, label, tag: label, kind: window === '5h' ? '5h' : gemini ? 'gem' : '7d', used: 100 - b.left_pct, resets_at: b.resets_at ?? 0, off: !on };
+      return { key: `${g.name}:${window}`, label, tag: label, kind: window === '5h' ? '5h' : gemini ? 'gem' : '7d', used: usedOf(b.left_pct), resets_at: b.resets_at ?? 0, off: !on };
     };
     const [h5, week] = [pick('5h'), pick('weekly')];
     const full = (w?: Window) => !!w && !w.off && w.used >= 100;
@@ -108,4 +119,11 @@ export function agyGroups(t: T, limits: AgyLimits | null, now: number): AgyGroup
     return { name: g.name, short, letter, gemini, h5, week, collapsed };
   });
   return out.filter((g) => g.h5 || g.week).sort((a, b) => Number(b.gemini) - Number(a.gemini));
+}
+
+/** The bar has room for two groups: the most used ones, in their usual order. The others are counted beside them. */
+export function barGroups(groups: AgyGroupView[]) {
+  const peak = (g: AgyGroupView) => Math.max(-1, ...[g.h5, g.week].map((w) => (w && !w.off ? w.used : -1)));
+  const top = [...groups].sort((a, b) => peak(b) - peak(a)).slice(0, 2);
+  return { shown: groups.filter((g) => top.includes(g)), hidden: groups.filter((g) => !top.includes(g)) };
 }

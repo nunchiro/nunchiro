@@ -5,8 +5,9 @@ import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import path from 'node:path';
+import { agyGroups } from '../src/chrome/usageWindows';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
-import { agyKept, bucket, codexRecord, GEMINI, THIRD, told, used } from './usage-seed';
+import { agyKept, bucket, codexRecord, GEMINI, now, THIRD, told, used } from './usage-seed';
 
 const HOUR = 3600;
 const DAY = 86_400;
@@ -51,7 +52,7 @@ test('usage_bar_claude_model_window: week over Fable, one shared reset tail; the
   await expect(row.locator('.u-m')).toHaveText([/^7d\s*77%\s*18h [12]m$/, /^Fable \(7d\)\s*42%\s*18h [12]m$/]);
 });
 
-test('usage_bar_claude_all_windows: the model window takes the 5 h row, unless 5 h is near its limit', async ({ app, core }) => {
+test('usage_bar_claude_all_windows: the model window takes the 5 h row, unless 5 h is near its limit and more used', async ({ app, core }) => {
   told(core, { session: used(30, 4 * HOUR), weekly: used(60, 6 * DAY), extra: { seven_day_sonnet: used(5, 6 * DAY), seven_day_opus: used(41, 6 * DAY) } });
   await open(app, core);
   await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['7d', 'Ops']);
@@ -59,7 +60,7 @@ test('usage_bar_claude_all_windows: the model window takes the 5 h row, unless 5
   await expect(pop(app).locator('[data-usage-row="claude:own"] .u-m .l')).toHaveText(['5h', '7d', 'Opus (7d)', 'Sonnet (7d)']);
   told(core, { session: used(93, 4 * HOUR), weekly: used(60, 6 * DAY), extra: { seven_day_opus: used(41, 6 * DAY) } });
   await pop(app).getByRole('button', { name: 'Refresh usage' }).click();
-  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['5h', 'Ops']);
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['5h', '7d']);
   await expect(claude(app).locator('.usg-row').first().locator('.usg-pct')).toHaveAttribute('data-tone', 'warn');
 });
 
@@ -159,6 +160,66 @@ test('usage_bar_old_record: the bar dims and says no time; the popover says as o
   await block(app).click();
   await expect(pop(app).locator('[data-usage-row="claude:own"] .u-line')).toHaveText(/^as of \d{1,2}:\d\d/);
   await expect(pop(app).locator('[data-usage-row="antigravity"] .u-top .u-reset')).toHaveText(/^as of \d{1,2}:\d\d/);
+});
+
+test('usage_bar_unnamed_group: a group with no name still gets a letter', () => {
+  const limits = { updated_at: 1, groups: [{ name: '', buckets: [{ id: 'a', window: '5h' as const, left_pct: 50 }] }] };
+  expect(agyGroups((k) => k, limits, 0).map((g) => g.letter)).toEqual(['?']);
+});
+
+test('usage_bar_near_limit_5h: at 80 % the 5 h window is one of the two most used rows', async ({ app, core }) => {
+  told(core, { session: used(85, 4 * HOUR), weekly: used(90, 6 * DAY), extra: { seven_day_fable: used(42, 6 * DAY) } });
+  await open(app, core);
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['5h', '7d']);
+  told(core, { session: used(85, 4 * HOUR), weekly: used(60, 6 * DAY), extra: { seven_day_fable: used(92, 6 * DAY) } });
+  await app.locator('footer.status button.usg-ref').click();
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['5h', 'Fbl']);
+});
+
+test('usage_bar_close_resets: 59m and 1h within a minute of each other keep their own labels', async ({ app, core }) => {
+  told(core, { session: { left_pct: 70, resets_at: now() + 3550 }, weekly: { left_pct: 40, resets_at: now() + 3605 } });
+  await open(app, core);
+  await expect(claude(app).locator('.usg-row')).toHaveText([/^5h\s*30%\s*59m$/, /^7d\s*60%\s*1h$/]);
+  await expect(claude(app).locator('.usg-tail')).toHaveCount(0);
+});
+
+test('usage_bar_expired_window: a window whose reset passes leaves the bar and the popover at the next tick', async ({ app, core }) => {
+  await app.clock.install();
+  told(core, { session: { left_pct: 70, resets_at: now() + 90 }, weekly: used(60, 6 * DAY), extra: { seven_day_fable: { left_pct: 58, resets_at: now() + 90 } } });
+  await open(app, core);
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['7d', 'Fbl']);
+  await app.clock.fastForward('02:00');
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['7d']);
+  await block(app).click();
+  await expect(pop(app).locator('[data-usage-row="claude:own"] .u-m .l')).toHaveText(['7d']);
+});
+
+test('usage_bar_many_groups: the two most used groups on the bar, the rest counted, all in the popover', async ({ app, core }) => {
+  agyKept(core, {
+    [GEMINI]: [bucket('5h', 10, 4 * HOUR), bucket('weekly', 20, 2 * DAY)],
+    [THIRD]: [bucket('5h', 15, 3 * HOUR), bucket('weekly', 30, 2 * DAY)],
+    'Image Models': [bucket('5h', 0, 3 * HOUR, true), bucket('weekly', 100, 2 * DAY)],
+    'Search Models': [bucket('5h', 40, 3 * HOUR), bucket('weekly', 90, 2 * DAY)],
+  });
+  await open(app, core);
+  const a = agy(app);
+  const more = a.locator('.usg-more');
+  await expect(a.locator('.usg-row')).toHaveText([/^5h\s*40%/, /^7d\s*90%/]);
+  await expect(a.locator('.usg-chip')).toHaveText([/^Ima\s*Image Models\s*100%/]);
+  await expect(more.locator('[aria-hidden]')).toHaveText('+2');
+  await expect(more).toHaveAttribute('data-tip', `${GEMINI}, ${THIRD}`);
+  await block(app).click();
+  await expect(pop(app).locator('[data-usage-row="antigravity"] .u-gname')).toHaveText([GEMINI, THIRD, 'Image Models', 'Search Models']);
+  await pop(app).getByRole('radio', { name: 'Compact' }).check();
+  await expect(a.locator('.usg-row')).toHaveText([/^I\s*100%/, /^S\s*90%/]);
+  await expect(more.locator('[aria-hidden]')).toHaveText('+2');
+});
+
+test('usage_bar_nothing_used: 0 % draws no fill', async ({ app, core }) => {
+  told(core, { weekly: used(0, 2 * DAY) });
+  await open(app, core);
+  await expect(claude(app).locator('.usg-pct')).toHaveText('0%');
+  expect(await claude(app).locator('.mini b').evaluate((e) => (e as HTMLElement).style.width)).toBe('0%');
 });
 
 for (const scheme of ['light', 'dark'] as const) {

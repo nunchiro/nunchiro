@@ -191,7 +191,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
           const a = list.find((x) => x.session_default) ?? list.find((x) => x.default) ?? list[0];
           if (!a) return null;
           const row = rowOf(a);
-          const limits = accountWindows(t, row);
+          const limits = accountWindows(t, row, now / 1000);
           const top = most(allWindows(limits));
           return (
             <ProviderBar
@@ -231,7 +231,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
             {AGENTS.flatMap(([agent, name]) =>
               mine(agent).map((a, i) => {
                 const row = rowOf(a);
-                const ws = allWindows(accountWindows(t, row));
+                const ws = allWindows(accountWindows(t, row, now / 1000));
                 const top = most(ws);
                 const soon = ws.reduce<Window | undefined>((x, w) => (!x || w.resets_at < x.resets_at ? w : x), undefined);
                 const line = resets.lines[a.id] ?? {};

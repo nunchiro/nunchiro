@@ -1,16 +1,17 @@
 // The status bar's part of the usage block (chrome/UsageBlock.tsx): one block per provider, its windows as two thin
-// rows (or one), and for Antigravity a shared 5h/7d grid of its groups, a used-up group shrinking to a chip.
+// rows (or one), and for Antigravity a shared 5h/7d grid of two groups, a used-up group shrinking to a chip and any
+// further group counted in a "+N" pill.
 import type { T } from '../i18n';
 import { AgentLogo } from '../tree/AgentLogo';
 import { resetCount, type ResetRead } from '../usage/CodexResets';
-import { shortLeft, type AgyGroupView, type Window } from './usageWindows';
+import { barGroups, shortLeft, type AgyGroupView, type Window } from './usageWindows';
 
 export const tone = (used: number) => (used >= 100 ? 'full' : used >= 80 ? 'warn' : undefined);
 
 /** A window's bar; the popover uses it too. */
 export const Meter = ({ w, cls }: { w: Window; cls: 'mini' | 'bar' }) => (
   <i className={cls} data-kind={w.kind} data-tone={tone(w.used)}>
-    <b style={{ width: `${Math.max(3, Math.min(100, w.used))}%` }} />
+    <b style={{ width: `${w.used > 0 ? Math.max(3, w.used) : 0}%` }} />
   </i>
 );
 
@@ -29,10 +30,10 @@ function Figures({ w, left }: { w: Window; left: string }) {
   );
 }
 
-/** One or two rows. When both reset at the same time, one tail on the right says it for both. */
+/** One or two rows. When both reset labels read the same, one tail on the right says it for both. */
 function Rows({ rows, left }: { rows: Window[]; left: Left }) {
   const [a, b] = rows;
-  const shared = !!b && !a.off && !b.off && !!a.resets_at && !!b.resets_at && (Math.abs(a.resets_at - b.resets_at) <= 60 || left(a) === left(b));
+  const shared = !!b && !a.off && !b.off && !!a.resets_at && !!b.resets_at && left(a) === left(b);
   return (
     <>
       <span className="usg-rows" data-shared={shared || undefined}>
@@ -111,11 +112,13 @@ function Chip({ group, left }: { group: AgyGroupView; left: Left }) {
  *  never a chip. */
 export function AgyBar({ t, groups, compact, stale, now }: { t: T; groups: AgyGroupView[]; compact: boolean; stale: boolean; now: number }) {
   const left: Left = (w) => shortLeft(t, w.resets_at - now);
-  const open = groups.length === 1 ? groups : groups.filter((g) => !g.collapsed);
-  const chips = groups.filter((g) => !open.includes(g));
+  const { shown, hidden } = barGroups(groups);
+  const open = shown.length === 1 ? shown : shown.filter((g) => !g.collapsed);
+  const chips = shown.filter((g) => !open.includes(g));
+  const more = hidden.map((g) => g.name).join(t('chrome.listSep'));
   const windows = (g: AgyGroupView) => [g.h5, g.week].filter((w): w is Window => !!w);
   // Compact: one row per group, its most used window, named by the group.
-  const short = groups.flatMap((g) => {
+  const short = shown.flatMap((g) => {
     const on = windows(g).filter((w) => !w.off);
     return on.length ? [{ ...on.reduce((a, w) => (w.used > a.used ? w : a)), tag: g.letter }] : [];
   });
@@ -127,7 +130,7 @@ export function AgyBar({ t, groups, compact, stale, now }: { t: T; groups: AgyGr
       </span>
       <span className="sr">Antigravity</span>
       {compact ? (
-        <Rows rows={short.slice(0, 2)} left={left} />
+        <Rows rows={short} left={left} />
       ) : (
         <>
           {open.length > 1 && <Matrix groups={open} left={left} />}
@@ -136,6 +139,12 @@ export function AgyBar({ t, groups, compact, stale, now }: { t: T; groups: AgyGr
             <Chip key={g.name} group={g} left={left} />
           ))}
         </>
+      )}
+      {hidden.length > 0 && (
+        <span className="usg-more" data-tip={more}>
+          <span aria-hidden="true">+{hidden.length}</span>
+          <span className="sr">{more}</span>
+        </span>
       )}
     </span>
   );

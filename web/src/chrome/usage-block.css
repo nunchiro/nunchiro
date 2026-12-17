@@ -39,9 +39,9 @@
   gap: 4px;
   flex: none;
 }
+/* Space, not a rule, parts the providers (book rule 3): 12 px with the block's gap. */
 .usg-p + .usg-p {
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
+  margin-left: 4px;
 }
 .usg-p .agent-logo:not(.claude) {
   color: var(--text);
@@ -116,10 +116,11 @@
 }
 .usg-tail {
   align-self: center;
-  padding-left: 4px;
-  border-left: 1px solid var(--line);
+  padding: 0 4px;
+  border-radius: var(--r-4);
+  background: var(--tint-2);
   font-size: var(--fs-10);
-  line-height: 18px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
 /* Antigravity's groups share the 5h / 7d labels; each cell is the same four columns, so the two rows line up. */
@@ -159,6 +160,16 @@
 .usg-chip-name,
 .usg-chip-pct {
   font-weight: 700;
+}
+.usg-more {
+  padding: 0 4px;
+  border-radius: var(--r-4);
+  background: var(--tint-2);
+  font-size: var(--fs-10);
+  line-height: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 .usg-pop .v[data-tone='warn'] {
   color: var(--warn);

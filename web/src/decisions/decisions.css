@@ -102,6 +102,21 @@
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
+/* "Do not ask again" on a Mac app step: the owner's choice, never ticked for them. */
+.sc-remember {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+  cursor: pointer;
+}
+.sc-remember input {
+  flex: none;
+  margin: 2px 0 0;
+}
+.sc-remember small {
+  display: block;
+  color: var(--muted);
+}
 /* Hold-to-Confirm: the fill runs for as long as the hold must last. */
 .b.hold {
   background-image: linear-gradient(to right, color-mix(in srgb, currentColor 25%, transparent) 50%, transparent 50%);

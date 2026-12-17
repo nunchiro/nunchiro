@@ -37,6 +37,7 @@ export function HandsLeaseCard({ d, core, who, onAnswer, t }: { d: Decision; cor
   if (d.owner?.type !== 'lease' || !app) return null;
   const title = t('hands.ask.title', { who: plain(who), app: appName(app) });
   const off = busy || allowing;
+  const profile = app.profile ?? 'careful';
   const allow = () => {
     setRefused('');
     setAllowing(true);
@@ -73,13 +74,13 @@ export function HandsLeaseCard({ d, core, who, onAnswer, t }: { d: Decision; cor
         </span>
       </label>
       <p className="hl-limit">
-        <b>{t('hands.ask.limit')}</b>
-        {t('hands.ask.limitWhy')}
+        <b>{t(`hands.ask.limit.${profile}`)}</b>
+        {t(profile === 'trusted_app' ? 'hands.ask.limitWhy.trusted_app' : 'hands.ask.limitWhy')}
       </p>
       <ErrorLine t={t} error={refused || err} className="dc-hint err" />
       <div className="dc-btns hl-btns">
         <button type="button" className="b y" data-act="yes" disabled={off} onClick={allow}>
-          {t('hands.ask.yes')}
+          {t(`hands.ask.yes.${profile}`)}
         </button>
         <button type="button" className="b" data-act="no" disabled={off} onClick={() => void send({ type: 'deny' }, false)}>
           {t('hands.ask.no')}

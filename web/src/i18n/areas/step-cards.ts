@@ -50,6 +50,8 @@ declare module '../index' {
     'step.err.handsBusy': true;
     'step.err.handsSuperseded': true;
     'step.err.handsNotStarted': true;
+    'step.err.handsGone': true;
+    'step.err.handsBotMayNot': true;
   }
 }
 
@@ -102,6 +104,8 @@ export const en = {
   'step.err.handsBusy': '{chat} is using {app} now. This card stays here. Answer it again when that chat is done.',
   'step.err.handsSuperseded': 'The agent has moved on since this card was made, so nothing was pressed.',
   'step.err.handsNotStarted': 'The action could not start, so nothing was pressed. The agent has to ask again.',
+  'step.err.handsGone': 'That app or bot is no longer there, so nothing changed.',
+  'step.err.handsBotMayNot': 'This bot may not use Mac apps, so nothing changed.',
 };
 
 export const ko = {

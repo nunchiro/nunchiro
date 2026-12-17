@@ -1,6 +1,7 @@
 // Mirrors crates/nunchiro-core/src/api.rs and queue/mod.rs (serde shapes).
 import type { Key } from './i18n';
 import type { InstallAsk } from './bots/templateTypes';
+import type { HandsProfile } from './wire/hands.gen';
 export * from './bots/templateTypes';
 export type AgentKind = 'claude' | 'codex' | 'shell' | 'acp';
 export type SessionState = 'running' | 'failed' | 'exited' | 'resumable' | 'closed';
@@ -115,6 +116,8 @@ export interface HandsLeaseTarget {
   personal?: boolean;
   /** How the "Read window text" box starts: off after the chat read the web or mail. */
   wants_read?: boolean;
+  /** How far the app's setting lets the chat go; absent: Careful. */
+  profile?: HandsProfile;
 }
 
 /** Witnessed Mac-app element/menu metadata attached to Hands commit Step cards (`hands/step.rs`). */
@@ -129,6 +132,8 @@ export interface HandsStepWitness {
   role?: string;
   identifier?: string;
   frame_hash?: string;
+  /** The owner may say that this button asks no more. */
+  can_remember?: boolean;
 }
 
 /** Structured display line on an Outbox card (crates/nunchiro-core/src/outbox.rs `Line`). */

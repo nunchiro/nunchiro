@@ -20,7 +20,7 @@ pub(crate) enum AnswerOrigin {
 }
 
 /// Raises a Hands card for a session. A Lease card gets its "Read window text" box here, where the chat's outside
-/// sources are known: a chat that read the web or mail starts without it. One card for a new app at a time.
+/// sources are known: a chat that read the web or mail, or whose reads the core cannot see, starts without it. One card for a new app at a time.
 pub(crate) fn ask_card(
     sessions: &mut Sessions,
     session_id: &str,
@@ -31,8 +31,7 @@ pub(crate) fn ask_card(
         ..
     } = &mut ask
     {
-        let outside = sessions.read_outside(session_id);
-        target.wants_read = outside.is_none_or(|s| s < crate::team::Source::Web);
+        target.wants_read = super::memory::hands_may_read(sessions, session_id);
         let other_new_app = |i: &crate::queue::Decision| {
             i.session_id == session_id
                 && matches!(&i.owner, Some(OwnerAsk::Lease { hands: Some(t), .. })
@@ -114,20 +113,28 @@ pub(crate) fn pending_hands_approval_for_request(
 
 /// Launches the helper if needed and arms the global kill-switch strictly OFF `Mutex<Sessions>`
 /// for a pending Hands `Lease` or `Step` approval. A card that a stop ended meanwhile starts nothing: the claim refuses
-/// its Yes.
+/// its Yes. The app check can take seconds, so the card and the helper's own stop are read again right before the arm.
 pub(crate) fn arm_hands_approval_off_lock(yes: &PendingYes) -> Result<(), String> {
     let (home, bundle_id) = (yes.home.as_path(), yes.bundle_id.as_str());
-    let holds = if yes.is_step {
-        crate::hands::step::is_open(home, &yes.item)
-    } else {
-        crate::hands::steer::lease_card_holds(home, &yes.session_id, &yes.item)
+    let holds = || match yes.is_step {
+        true => crate::hands::step::is_open(home, &yes.item),
+        false => crate::hands::steer::lease_card_holds(home, &yes.session_id, &yes.item),
     };
-    if !holds {
+    let arm = || {
+        if crate::hands::latch::marker_waits(home) {
+            return Err(crate::hands::latch::stopped());
+        }
+        match holds() {
+            true => crate::hands::lease::ensure_kill_switch_armed(home),
+            false => Ok(()),
+        }
+    };
+    if !holds() {
         return Ok(());
     }
     if yes.first_use && !crate::hands::first_use::listed(home, bundle_id) {
         crate::hands::first_use::same_app(home, bundle_id, &yes.team_id)?;
-        return crate::hands::lease::ensure_kill_switch_armed(home);
+        return arm();
     }
     // If the app was revoked or team_id changed while the card was open, let locked
     // `answer_hands_card` observe `AppNotAllowed` and retire the card cleanly.
@@ -140,7 +147,7 @@ pub(crate) fn arm_hands_approval_off_lock(yes: &PendingYes) -> Result<(), String
         return Ok(());
     }
     crate::hands::stage::ensure_helper_running(home);
-    crate::hands::lease::ensure_kill_switch_armed(home)
+    arm()
 }
 
 /// The refusal the owner reads when another chat has the app. The card stays, so the owner can answer it again.
@@ -615,7 +622,7 @@ fn settle_hands_card(
     use crate::hands::wait;
     let how = if yes { wait::How::Yes } else { wait::How::No };
     let outcome = wait::Outcome { how, line: said };
-    let unheard = wait::hand_over(&home, id, outcome).err();
+    let unheard = wait::hand_over(&home, &space, id, outcome).err();
     crate::hands::step::close(&home, id);
     if let Some(o) = unheard
         && let Err(e) = sessions.memory_line(&space, o.line)

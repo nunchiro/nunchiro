@@ -155,6 +155,67 @@ pub(super) fn redact_json_reply(value: &mut Value) {
     walk(value, None);
 }
 
+/// Whether the caller may see the window text of `bundle_id` now: the owner, and a session whose lease says so.
+pub(super) fn may_read_text(home: &Path, caller: &HandsCaller, bundle_id: &str) -> bool {
+    caller.session_id.as_deref().is_none_or(|sid| {
+        lease::for_home(home)
+            .list(Some(sid), crate::queue::now_ms())
+            .iter()
+            .any(|l| l.bundle_id.eq_ignore_ascii_case(bundle_id) && l.read_text)
+    })
+}
+
+/// Cuts the reply of a session's verb down to what the session may see. The owner's log has the whole reply already.
+pub(super) fn show_session(
+    caller: &HandsCaller,
+    reply: &mut Result<HandsReply, String>,
+    read_text: bool,
+) {
+    if caller.session_id.is_some()
+        && let Ok(HandsReply::VerbResult { data, .. }) = reply
+    {
+        session_view(data, read_text);
+    }
+}
+
+/// A picture's hash names a frame that only the
+/// owner's window may open. Without "Read window text" the window titles go too, since a title is window text (a mail's
+/// subject, a file's name), and so do the hashes that would confirm a guessed one.
+fn session_view(data: &mut Value, read_text: bool) {
+    let numbered = |t: &str| {
+        t.strip_prefix("Window ")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    match data {
+        Value::Object(map) => {
+            map.remove("png_b64");
+            map.remove("png_sha256");
+            map.remove("sha256");
+            if !read_text {
+                map.retain(|k, _| !k.ends_with("witness_hash"));
+            }
+            for (k, v) in map.iter_mut() {
+                let title = k == "window" || k.ends_with("window_title");
+                match v {
+                    Value::String(s) if title && !read_text && !numbered(s) => s.clear(),
+                    Value::Array(rows) if k == "windows" && !read_text => {
+                        for (i, row) in rows.iter_mut().enumerate() {
+                            if let Some(row) = row.as_object_mut() {
+                                let n = row.get("index").and_then(Value::as_u64);
+                                let n = n.unwrap_or(i as u64);
+                                row.insert("title".into(), json!(format!("Window {n}")));
+                            }
+                        }
+                    }
+                    _ => session_view(v, read_text),
+                }
+            }
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(|v| session_view(v, read_text)),
+        _ => {}
+    }
+}
+
 fn default_button_commit_flags(default_button: &str) -> (bool, bool) {
     if default_button.is_empty() {
         return (false, false);

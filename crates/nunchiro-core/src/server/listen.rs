@@ -181,6 +181,7 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
     record_start(home)?; // v1a-23 r2
     crate::images::clean(home); // v1b-05: parts of uploads an earlier core never finished
     crate::team::face::clean_uploads(home);
+    crate::hands::witness::sweep(home);
     // v2-2d: removed accounts past their 7 days; a failed sweep never stops the core.
     if let Err(e) = crate::accounts::sweep(home, std::time::SystemTime::now()) {
         eprintln!("account trash sweep: {e}");
@@ -211,8 +212,7 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
         sessions.clone(),
         stopping.clone(),
     )?); // v1a-13
-    let observer_registry = sessions.clone();
-    let observer_stopping = stopping.clone();
+    let (observer_registry, observer_stopping) = (sessions.clone(), stopping.clone());
     let observer = thread::spawn(move || {
         // S9 r3: as the tick: every TICK after output (`FastWindow`) or a transcript line, else every OBSERVER_IDLE.
         let wake = crate::pty::Wake::subscribe().ok();

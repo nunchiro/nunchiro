@@ -1024,7 +1024,14 @@ impl Acp {
             if auto_allow && crate::team::outside(&self.home, runs).is_none() {
                 auto_allow_option_with(&method, &params, opts, self.home_lock)
             } else if self.home_lock {
-                home_hands::allow_option(&self.home, id, &params, opts)
+                home_hands::allow_option(
+                    &self.home,
+                    id,
+                    &method,
+                    &params,
+                    opts,
+                    self.client.env_path(),
+                )
             } else {
                 None
             }

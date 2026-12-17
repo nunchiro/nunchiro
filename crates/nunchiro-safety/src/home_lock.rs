@@ -237,8 +237,14 @@ const HANDS_UNASKED: &[&str] = &[
 /// The only flags such a line may carry.
 const HANDS_FLAGS: &[&str] = &["--note", "--wait", "--window", "--tree"];
 
+/// A character the shell takes as itself, outside quotes too.
+fn bare(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._-:/,+@%=".contains(c)
+}
+
 /// A line's words as the shell reads them, for a line the shell can read one way only: ASCII letters, digits and
-/// `._-:/,+@%=` stand bare, and any other printable character is inside plain quotes.
+/// `._-:/,+@%=` stand bare, and any other printable character is inside plain quotes. A word never starts with a bare
+/// `=`: zsh reads `=name` as the path of the program `name`.
 fn strict_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -252,9 +258,8 @@ fn strict_words(command: &str) -> Option<Vec<String>> {
                 quote = Some(c);
                 word.get_or_insert_default();
             }
-            None if c.is_ascii_alphanumeric() || "._-:/,+@%=".contains(c) => {
-                word.get_or_insert_default().push(c);
-            }
+            None if c == '=' && word.as_deref().is_none_or(str::is_empty) => return None,
+            None if bare(c) => word.get_or_insert_default().push(c),
             None => return None,
         }
     }
@@ -272,14 +277,38 @@ pub fn hands_line(command: &str) -> bool {
     {
         return false;
     }
-    strict_words(command).is_some_and(|words| {
-        words
-            .get(2)
-            .is_some_and(|verb| HANDS_UNASKED.contains(&verb.as_str()))
-            && words[3..].iter().all(|w| {
-                !w.starts_with('-') || HANDS_FLAGS.contains(&w.split('=').next().unwrap_or(w))
-            })
-    })
+    strict_words(command).is_some_and(|words| hands_words(&words))
+}
+
+/// `nunchiro hands <verb>` of `HANDS_UNASKED` with known flags only, as the words the program gets.
+fn hands_words(words: &[impl AsRef<str>]) -> bool {
+    let mut words = words.iter().map(AsRef::as_ref);
+    words.next() == Some("nunchiro")
+        && words.next() == Some("hands")
+        && words
+            .next()
+            .is_some_and(|verb| HANDS_UNASKED.contains(&verb))
+        && words
+            .all(|w| !w.starts_with('-') || HANDS_FLAGS.contains(&w.split('=').next().unwrap_or(w)))
+}
+
+/// `hands_line` for a call that names the program and its arguments apart. `args` are never put through the shell
+/// rule above, which takes quotes away: they are read as they stand. Some agents still join them into one shell line,
+/// so an argument holds bare characters and spaces only, and its space-split words pass too.
+pub fn hands_args(args: &[&str]) -> bool {
+    let plain =
+        |a: &&str| !a.is_empty() && !a.starts_with('=') && a.chars().all(|c| bare(c) || c == ' ');
+    let whole: Vec<&str> = core::iter::once("nunchiro")
+        .chain(args.iter().copied())
+        .collect();
+    let split: Vec<&str> = whole
+        .iter()
+        .flat_map(|a| a.split(' ').filter(|w| !w.is_empty()))
+        .collect();
+    args.iter().all(plain)
+        && !split.iter().any(|w| w.starts_with('='))
+        && hands_words(&whole)
+        && hands_words(&split)
 }
 
 /// True for a plain-ASCII `nunchiro outbox stage` line.

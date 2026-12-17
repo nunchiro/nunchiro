@@ -15,8 +15,14 @@ const NOTES: &str = "com.apple.Notes";
 const CALC: &str = "com.apple.calculator";
 const CHROME: &str = "com.google.Chrome";
 
+/// Runs right before the helper answers a job, with the job's name.
+type Hook = Box<dyn FnMut(&str) + Send>;
+
 /// A helper that knows three apps. It keeps the arguments of every verb.
 struct Helper {
+    hook: Arc<Mutex<Option<Hook>>>,
+    /// What a verb gives back besides its snapshot.
+    seen: Arc<Mutex<Value>>,
     verbs: Arc<Mutex<Vec<Value>>>,
     team: Arc<Mutex<String>>,
     identified: Arc<Mutex<Vec<String>>>,
@@ -31,8 +37,11 @@ impl Helper {
         let identified: Arc<Mutex<Vec<String>>> = Arc::default();
         let team = Arc::new(Mutex::new("APPLE".to_string()));
         let end = Arc::new(AtomicBool::new(false));
+        let hook: Arc<Mutex<Option<Hook>>> = Arc::default();
+        let seen = Arc::new(Mutex::new(json!({})));
         let thread = {
             let (b, verbs, end) = (b.clone(), verbs.clone(), end.clone());
+            let (hook, seen) = (hook.clone(), seen.clone());
             let (team, identified) = (team.clone(), identified.clone());
             std::thread::spawn(move || {
                 while !end.load(Ordering::SeqCst) {
@@ -42,6 +51,9 @@ impl Helper {
                     };
                     if job.id == 0 {
                         continue;
+                    }
+                    if let Some(hook) = hook.lock().unwrap().as_mut() {
+                        hook(&job.op);
                     }
                     let reply = match job.op.as_str() {
                         "app_identify" => {
@@ -56,7 +68,10 @@ impl Helper {
                         }
                         "hands_verb" => {
                             verbs.lock().unwrap().push(job.args);
-                            json!({ "snapshot_id": "snap-1", "elements": [] })
+                            let mut out = json!({ "snapshot_id": "snap-1", "elements": [] });
+                            let more = seen.lock().unwrap().as_object().unwrap().clone();
+                            out.as_object_mut().unwrap().extend(more);
+                            out
                         }
                         _ => json!({ "armed": true }),
                     };
@@ -66,6 +81,8 @@ impl Helper {
         };
         assert!(b.wait_until_attached(Duration::from_secs(5)));
         Self {
+            hook,
+            seen,
             verbs,
             team,
             identified,
@@ -400,6 +417,54 @@ fn child_of_hands_false_parent_cannot_raise_card() {
     core.card("of-clerk", CALC);
 }
 
+/// A child is no way around what its parent may not do: the limits of everyone it comes from are its own.
+#[test]
+fn a_child_keeps_the_limits_of_the_sessions_it_comes_from() {
+    let core = Core::new();
+    core.allow(CALC, "APPLE", false);
+    core.allow(CHROME, "EQHXZ8M8AV", true);
+    let access = serde_json::to_value(crate::machines::MachineAccess::default()).unwrap();
+    for (parent, more) in [
+        ("worker", json!({ "remote_worker": true })),
+        ("mirror", json!({ "machine": "studio" })),
+        ("inbound", json!({ "machine_access": access })),
+        ("shell", json!({ "kind": "shell" })),
+    ] {
+        core.chat(parent, more);
+        let (child, deep) = (format!("of-{parent}"), format!("deep-{parent}"));
+        core.chat(&child, json!({ "parent": parent }));
+        core.chat(&deep, json!({ "side_chat": true, "side_parent": child }));
+        for id in [child, deep] {
+            refused(core.use_app(&id, CALC), HandsRefusalCode::ReachDenied);
+        }
+    }
+    // A shell is no Hands caller, also when a bot's Reach is on its record.
+    core.chat(
+        "bot-shell",
+        json!({ "kind": "shell", "reach": reach(true, true) }),
+    );
+    refused(
+        core.use_app("bot-shell", CALC),
+        HandsRefusalCode::ReachDenied,
+    );
+
+    // The Reach setting is off here: the record is still the owner's word on the chat and on what it starts.
+    assert!(!core.reg.lock().unwrap().reach_enabled());
+    core.chat("open", json!({ "reach": reach(false, true) }));
+    core.chat("private", json!({ "reach": reach(true, true) }));
+    core.chat("of-open", json!({ "parent": "open" }));
+    core.chat("of-private", json!({ "parent": "private" }));
+    for id in ["open", "of-open"] {
+        let err = refused(core.use_app(id, NOTES), HandsRefusalCode::ReachDenied);
+        assert!(err.contains("personal data"), "{err}");
+    }
+    for id in ["private", "of-private"] {
+        refused(core.use_app(id, CHROME), HandsRefusalCode::ReachDenied);
+    }
+    assert!(core.cards().is_empty());
+    core.card("of-private", NOTES);
+}
+
 #[test]
 fn never_writes_meta_reach() {
     let core = Core::new();
@@ -467,6 +532,145 @@ fn read_text_box_starts_empty_after_web_or_mail() {
             "{source:?}"
         );
     }
+}
+
+/// The box starts empty also where the core cannot say what was read: an agent it does not see, or any session the chat
+/// comes from that read the web or is such an agent.
+#[test]
+fn read_text_box_starts_empty_when_reads_are_not_seen() {
+    use crate::team::Source;
+    let core = Core::new();
+    core.chat("seen", json!({}));
+    core.chat("read-web", json!({}));
+    crate::team::mark_outside(&core.home, &core.id("read-web"), Source::Web).unwrap();
+    for (id, more, wants) in [
+        ("plain", json!({}), true),
+        ("acp", json!({ "kind": "acp" }), true),
+        ("of-seen", json!({ "parent": "seen" }), true),
+        ("codex", json!({ "kind": "codex" }), false),
+        ("hookless", json!({ "without_hooks": true }), false),
+        ("of-web", json!({ "parent": "read-web" }), false),
+        (
+            "side-of-web",
+            json!({ "side_chat": true, "side_parent": "read-web" }),
+            false,
+        ),
+        ("of-codex", json!({ "parent": "codex" }), false),
+    ] {
+        core.chat(id, more);
+        let card = core.card(id, NOTES);
+        let cards = core.cards();
+        let app = cards.iter().find(|c| c["id"] == card.as_str()).unwrap();
+        let got = app["owner"]["hands"]["wants_read"].as_bool();
+        assert_eq!(got.unwrap_or(false), wants, "{id}");
+    }
+}
+
+#[test]
+fn a_late_web_read_empties_the_box_of_the_open_card() {
+    use crate::team::Source;
+    let core = Core::new();
+    core.chat("head", json!({}));
+    core.chat("plain", json!({ "parent": "head" }));
+    core.card("plain", NOTES);
+    let wants = || {
+        let reg = core.reg.lock().unwrap();
+        let crate::api::Reply::Snapshot {
+            owner_decisions, ..
+        } = reg.snapshot(&crate::queue::view::Device::MAC).unwrap()
+        else {
+            panic!("no snapshot")
+        };
+        let card = serde_json::to_value(&owner_decisions[0]).unwrap();
+        card["owner"]["hands"]["wants_read"]
+            .as_bool()
+            .unwrap_or(false)
+    };
+    assert!(wants());
+    crate::team::mark_outside(&core.home, &core.id("head"), Source::Web).unwrap();
+    assert!(!wants(), "its parent read the web since");
+}
+
+/// A plain chat may hold an app with personal data, so it never gets the owner's browser beside it.
+#[test]
+fn a_plain_chat_cannot_use_an_opted_in_browser() {
+    let core = Core::new();
+    core.allow(CHROME, "EQHXZ8M8AV", true);
+    core.allow("com.example.surf", "ABCDE12345", true);
+    core.chat("plain", json!({}));
+    for app in [CHROME, "com.example.surf"] {
+        let err = refused(core.use_app("plain", app), HandsRefusalCode::AppNotAllowed);
+        assert!(err.contains("nunchiro browser"), "{err}");
+        refused(core.snapshot("plain", app), HandsRefusalCode::AppNotAllowed);
+    }
+    assert!(core.cards().is_empty());
+}
+
+/// Without "Read window text" a chat gets no window title and no picture, whatever the helper sends. With it, it does.
+#[test]
+fn a_labels_only_lease_gives_no_title_and_no_picture() {
+    const TITLE: &str = "Re: the offer";
+    let core = Core::new();
+    *core.helper.seen.lock().unwrap() = json!({
+        "window": TITLE,
+        "window_title": TITLE,
+        "elements": [{ "index": 0, "window_title": TITLE, "witness_hash": "ab" }],
+        "windows": [{ "index": 0, "title": TITLE }, { "index": 4, "title": TITLE }],
+    });
+    core.chat("plain", json!({}));
+    let verb = |verb: Value| {
+        let ask = json!({ "op": "hands_verb", "target": NOTES, "verb": verb });
+        core.ask("plain", ask)
+    };
+    let windows = || verb(json!({ "verb": "windows", "app": NOTES })).unwrap();
+    let shot = || verb(json!({ "verb": "screenshot", "window": "" }));
+    let read_text = || core.helper.verbs.lock().unwrap().last().unwrap()["read_text"].clone();
+
+    core.yes(&core.card("plain", NOTES), false).unwrap();
+    let list = windows();
+    assert_eq!(read_text(), false);
+    assert!(!list.to_string().contains(TITLE), "{list}");
+    assert_eq!(list["data"]["windows"][1]["title"], "Window 4");
+    let snap = core.snapshot("plain", NOTES).unwrap();
+    assert!(!snap.to_string().contains(TITLE), "{snap}");
+    assert!(!snap.to_string().contains("witness_hash"), "{snap}");
+    let asked = core.helper.verbs.lock().unwrap().len();
+    let err = refused(shot(), HandsRefusalCode::AppDenied);
+    assert!(err.contains("Read window text"), "{err}");
+    assert_eq!(
+        core.helper.verbs.lock().unwrap().len(),
+        asked,
+        "no picture was taken"
+    );
+
+    core.ask(
+        "plain",
+        json!({ "op": "hands_lease_done", "bundle_id": NOTES }),
+    )
+    .unwrap();
+    core.yes(&core.card("plain", NOTES), true).unwrap();
+    assert_eq!(windows()["data"]["windows"][0]["title"], TITLE);
+    assert_eq!(read_text(), true);
+    let snap = core.snapshot("plain", NOTES).unwrap();
+    assert_eq!(snap["data"]["window_title"], TITLE);
+    shot().unwrap();
+}
+
+/// The agent's words cannot push the box and the buttons of its card out of sight.
+#[test]
+fn the_note_on_a_card_is_one_short_line() {
+    let core = Core::new();
+    core.chat("plain", json!({}));
+    let note = format!("read\n\n\n the\tlist {}", "x".repeat(900));
+    core.ask(
+        "plain",
+        json!({ "op": "hands_lease_request", "bundle_id": NOTES, "note": note }),
+    )
+    .unwrap();
+    let cards = core.cards();
+    let shown = cards[0]["owner"]["note"].as_str().unwrap();
+    assert!(shown.starts_with("read the list x"), "{shown}");
+    assert!(shown.chars().count() <= 240, "{shown}");
 }
 
 #[test]
@@ -644,7 +848,7 @@ fn a_waiting_call_hears_the_answer_and_the_chat_is_not_told_twice() {
 
     let answer = std::thread::scope(|s| {
         let call = s.spawn(|| core.ask("plain", wait_for_card(&card, None)).unwrap());
-        while crate::hands::wait::Place::take(&core.home, &card).is_some() {
+        while crate::hands::wait::Place::take(&core.home, &core.id("plain"), &card).is_some() {
             std::thread::yield_now();
         }
         core.yes(&card, true).unwrap();
@@ -654,6 +858,120 @@ fn a_waiting_call_hears_the_answer_and_the_chat_is_not_told_twice() {
     let line = answer["data"]["line"].as_str().unwrap();
     assert!(line.contains("gave you a Hands lease"), "{line}");
     assert_eq!(core.heard("plain"), Vec::<String>::new());
+}
+
+/// Another chat that waits on the card too gets nothing, takes nothing and holds nobody up.
+#[test]
+fn another_chat_cannot_wait_on_a_card() {
+    let core = Core::new();
+    core.chat("plain", json!({}));
+    core.chat("other", json!({}));
+    for wait_ms in [None, Some(5_000)] {
+        let card = core.card("plain", NOTES);
+        let foreign = || {
+            let start = std::time::Instant::now();
+            let got = core.ask("other", wait_for_card(&card, wait_ms)).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(4), "it waited");
+            got["data"].clone()
+        };
+        let end = AtomicBool::new(false);
+        // The second time its call is there first, as one that has not looked at the card yet.
+        let first = wait_ms.map(|_| {
+            crate::hands::wait::Place::take(&core.home, &core.id("other"), &card).unwrap()
+        });
+        let answer = std::thread::scope(|s| {
+            assert_eq!(foreign(), json!({ "answer": "later", "line": "" }));
+            let call = s.spawn(|| core.ask("plain", wait_for_card(&card, None)).unwrap());
+            while crate::hands::wait::Place::take(&core.home, &core.id("plain"), &card).is_some() {
+                std::thread::yield_now();
+            }
+            let more = s.spawn(|| {
+                let mut all = vec![foreign()];
+                while !end.load(Ordering::SeqCst) {
+                    all.push(foreign());
+                }
+                all
+            });
+            core.yes(&card, true).unwrap();
+            let answer = call.join().unwrap();
+            end.store(true, Ordering::SeqCst);
+            for got in more.join().unwrap() {
+                assert_eq!(got, json!({ "answer": "later", "line": "" }));
+            }
+            answer
+        });
+        assert_eq!(answer["data"]["answer"], "yes", "{answer}");
+        drop(first);
+        let line = answer["data"]["line"].as_str().unwrap();
+        assert!(line.contains("gave you a Hands lease"), "{line}");
+        assert_eq!(core.heard("plain"), Vec::<String>::new());
+        assert_eq!(core.heard("other"), Vec::<String>::new());
+        let done = json!({ "op": "hands_lease_done", "bundle_id": NOTES });
+        core.ask("plain", done).unwrap();
+    }
+    // The owner's own socket is no session, so it has no card to wait for.
+    core.line("owner", wait_for_card("c", Some(0))).unwrap_err();
+}
+
+/// What ends the approval while the helper still answers for it. The Yes gives nothing and leaves nothing armed.
+#[test]
+fn a_yes_that_fails_while_the_helper_answers_leaves_nothing_armed() {
+    for (at, ends, arms) in [
+        // The check of the app finished after the card went, or after the helper stopped on the hotkey.
+        ("app_identify", "deny", 1),
+        ("app_identify", "marker", 0),
+        // The hotkey was being armed.
+        ("kill_switch_arm", "deny", 1),
+        ("kill_switch_arm", "marker", 1),
+        ("kill_switch_arm", "stop", 1),
+    ] {
+        let core = Core::new();
+        core.chat("plain", json!({}));
+        let card = core.card("plain", NOTES);
+        let leases = crate::hands::lease::for_home(&core.home);
+        leases.disarm_kill_switch();
+        let armed = Arc::new(Mutex::new(0));
+        let (reg, home, item, count) = (
+            core.reg.clone(),
+            core.home.clone(),
+            card.clone(),
+            armed.clone(),
+        );
+        let mut done = false;
+        *core.helper.hook.lock().unwrap() = Some(Box::new(move |op| {
+            if op == "kill_switch_arm" {
+                *count.lock().unwrap() += 1;
+            }
+            if op != at || std::mem::replace(&mut done, true) {
+                return;
+            }
+            match ends {
+                "deny" => {
+                    let deny = Request::Approval(crate::api::ApprovalReq::Answer {
+                        item: item.clone(),
+                        answer: crate::queue::Answer::Deny,
+                        confirmed: true,
+                    });
+                    reg.lock().unwrap().handle(deny).unwrap();
+                }
+                "marker" => {
+                    let file = home.join(crate::hands::latch::MARKER_FILE);
+                    std::fs::write(file, b"").unwrap();
+                }
+                _ => {
+                    let req = HandsReq::KillSwitch {
+                        reason: Some("pane_stop".into()),
+                    };
+                    handle_owner_window_hands(&reg, &home, req).unwrap();
+                }
+            }
+        }));
+        core.yes(&card, true).unwrap_err();
+        *core.helper.hook.lock().unwrap() = None;
+        assert!(!leases.is_kill_switch_ready(), "{ends} at {at}");
+        assert_eq!(*armed.lock().unwrap(), arms, "{ends} at {at}");
+        assert!(core.leases("plain").is_empty(), "{ends} at {at}");
+    }
 }
 
 #[test]

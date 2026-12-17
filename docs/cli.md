@@ -868,8 +868,11 @@ lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell
 with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
 seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
 A plain `nunchiro hands` line with `apps`, `use`, `windows`, `snapshot`, `press`, `select`, `menu`, `scroll`, `leases` or
-`done` runs unasked in every mode, for a Claude, a Codex and an ACP Home seat alike: the core asks the user before
-anything reaches a Mac app. `set`, another flag, a redirect, a pipe or a second command asks as any shell line does.
+`done` runs unasked in every mode for a Claude and a Codex Home seat: the core asks the user before anything reaches a
+Mac app. An ACP Home seat follows the same rule only when its agent was started with a `PATH` and its request is exactly
+that one shell line; every other request asks. A confined ACP Home seat's line can still fail after that, because its
+sandbox does not let it read the token the CLI needs to reach the core. `set`, another flag, a redirect, a pipe or a
+second command asks as any shell line does.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -2015,17 +2018,18 @@ Lists the apps lent to this session that are open (`apps`), or each loan with it
 
 ### `nunchiro hands use <app> [--note <why>] [--wait <0..45>]`
 Asks the owner to lend an app that is open on this Mac, with one line that says why. A yes lends it for 15 minutes or 40
-steps. The owner chooses on the card whether the session may read the window's text; without that a snapshot has labels
-only.
+steps. The owner chooses on the card whether the session may read the window's text. Without that the loan is labels
+only: a snapshot has the controls' labels, a window has its number and no title, and no picture is given.
 
 ### `nunchiro hands done <app>`
 Gives the app back before its time is up.
 
 ### `nunchiro hands windows <app>`
-Lists the app's windows.
+Lists the app's windows. With labels only, each is `Window <number>`.
 
-### `nunchiro hands snapshot <app> [--window <title>] [--tree]`
+### `nunchiro hands snapshot <app> [--window <title|number>] [--tree]`
 Prints one window's controls, each with its number, and its text when the owner allowed that. `--tree` adds the layout.
+With labels only, `--window` takes a number and no title.
 
 ### `nunchiro hands press <app> <snapshot> <index> [--wait <0..45>]`
 Presses a control. One that commits (send, delete, save) asks the owner first, and a yes runs it once. One that pays is

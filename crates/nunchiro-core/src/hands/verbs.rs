@@ -230,7 +230,9 @@ pub fn handle_verb(
         })
         .unwrap_or("")
         .to_string();
-    let res = match &verb {
+    // Read before the verb: its last action can end the lease.
+    let read_text = facts::may_read_text(home, caller, &log_bundle);
+    let mut res = match &verb {
         HandVerb::Handoff { reason } => {
             check_handoff(home, caller).map(|()| HandsReply::VerbResult {
                 verb: verb.verb_name().to_string(),
@@ -300,5 +302,6 @@ pub fn handle_verb(
         }
     };
     record_verb_outcome(home, caller, &log_bundle, &verb, &res, None);
+    facts::show_session(caller, &mut res, read_text);
     res
 }

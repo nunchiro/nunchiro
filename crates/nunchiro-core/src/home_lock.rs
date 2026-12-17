@@ -26,7 +26,7 @@ pub use crate::outward::{CALENDAR, MAIL};
 use nunchiro_safety::home_lock::GATED;
 pub use nunchiro_safety::home_lock::{
     ALLOW_HOME_CONNECTORS_FLAG, ASK_SHELL, Decision, Mode, NO_CARD, NO_HOME_CONNECTORS_FLAG,
-    NO_MCP_FLAG, hands_line, name, named, nunchiro_line, skill_get_line, stage_line,
+    NO_MCP_FLAG, hands_args, hands_line, name, named, nunchiro_line, skill_get_line, stage_line,
 };
 #[allow(unused_imports)]
 pub(crate) use nunchiro_safety::home_lock::{
@@ -185,6 +185,16 @@ pub fn hands_unasked(
     folders: &[std::path::PathBuf],
 ) -> bool {
     hands_line(command) && own_cli(command, path, exe, folders)
+}
+
+/// `hands_unasked` for a call that names `nunchiro` and its `args` apart (`hands_args`).
+pub(crate) fn hands_args_unasked(
+    args: &[&str],
+    path: Option<&std::ffi::OsStr>,
+    exe: &Path,
+    folders: &[std::path::PathBuf],
+) -> bool {
+    hands_args(args) && own_cli("nunchiro", path, exe, folders)
 }
 
 /// `command`, a `nunchiro` line (`nunchiro_line`, `hands_line`), with its first word replaced by the CLI the core ships (`exe`, by

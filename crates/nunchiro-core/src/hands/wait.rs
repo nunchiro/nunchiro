@@ -40,7 +40,8 @@ pub struct Outcome {
     pub line: String,
 }
 
-type Key = (PathBuf, String);
+/// `(home, session, card)`: a call waits at its own session's place, so no other chat can take it or its outcome.
+type Key = (PathBuf, String, String);
 static WAITING: Mutex<BTreeMap<Key, Option<Outcome>>> = Mutex::new(BTreeMap::new());
 static ANSWERED: Condvar = Condvar::new();
 
@@ -48,18 +49,21 @@ fn waiting() -> MutexGuard<'static, BTreeMap<Key, Option<Outcome>>> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn key(home: &Path, card_id: &str) -> Key {
-    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    (home, card_id.to_string())
+fn real(home: &Path) -> PathBuf {
+    home.canonicalize().unwrap_or_else(|_| home.to_path_buf())
+}
+
+fn key(home: &Path, session_id: &str, card_id: &str) -> Key {
+    (real(home), session_id.to_string(), card_id.to_string())
 }
 
 /// One call's place at a card. Made before the card is looked at, so an answer in between is not lost.
 pub struct Place(Option<Key>);
 
 impl Place {
-    /// `None` when another call waits for this card already.
-    pub fn take(home: &Path, card_id: &str) -> Option<Self> {
-        let key = key(home, card_id);
+    /// `None` when another call of this session waits for this card already.
+    pub fn take(home: &Path, session_id: &str, card_id: &str) -> Option<Self> {
+        let key = key(home, session_id, card_id);
         let mut all = waiting();
         if all.contains_key(&key) {
             return None;
@@ -94,14 +98,62 @@ impl Drop for Place {
     }
 }
 
-/// Gives the outcome to the call that waits for this card. `Err`: nobody waits, so it is the session's.
-pub fn hand_over(home: &Path, card_id: &str, outcome: Outcome) -> Result<(), Outcome> {
-    match waiting().get_mut(&key(home, card_id)) {
+/// Gives the outcome to the call of `session_id` that waits for this card. `Err`: nobody waits, so it is the session's.
+pub fn hand_over(
+    home: &Path,
+    session_id: &str,
+    card_id: &str,
+    outcome: Outcome,
+) -> Result<(), Outcome> {
+    match waiting().get_mut(&key(home, session_id, card_id)) {
         Some(slot @ None) => {
             *slot = Some(outcome);
             ANSWERED.notify_all();
             Ok(())
         }
         _ => Err(outcome),
+    }
+}
+
+/// The card is gone: a call that still waits for it has nothing more to wait for. An outcome already given stays.
+pub fn close_card(home: &Path, card_id: &str) {
+    let home = real(home);
+    for (_, slot) in waiting()
+        .iter_mut()
+        .filter(|((h, _, card), slot)| *h == home && card == card_id && slot.is_none())
+    {
+        *slot = Some(Outcome {
+            how: How::Later,
+            line: String::new(),
+        });
+    }
+    ANSWERED.notify_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_session_never_takes_a_place_or_its_outcome() {
+        let home = std::env::temp_dir().join("nunchiro-wait-places");
+        let yes = || Outcome {
+            how: How::Yes,
+            line: "lease".into(),
+        };
+        let other = Place::take(&home, "other", "card").unwrap();
+        assert!(
+            hand_over(&home, "plain", "card", yes()).is_err(),
+            "only the card's own session hears its outcome"
+        );
+        let plain = Place::take(&home, "plain", "card").expect("its place is free");
+        assert!(Place::take(&home, "plain", "card").is_none());
+        hand_over(&home, "plain", "card", yes()).unwrap();
+        close_card(&home, "card");
+        assert_eq!(plain.wait(Duration::from_secs(5)), Some(yes()));
+        assert_eq!(
+            other.wait(Duration::from_secs(5)).map(|o| o.how),
+            Some(How::Later)
+        );
     }
 }

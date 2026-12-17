@@ -11,7 +11,7 @@ import { goPage } from './settings-nav';
 import { enable, freePort, pair } from './web-access-shared';
 
 type Frame = { id: number; request?: { op: string; [k: string]: unknown } };
-type Snapshot = { sessions?: { id: string; parent?: string }[]; owner_decisions?: object[]; asks?: object[] };
+type Snapshot = { sessions?: { id: string; parent?: string; side_parent?: string }[]; owner_decisions?: object[]; asks?: object[] };
 
 const NOTES = { bundle_id: 'com.apple.Notes', team_id: 'APPLE', app_name: 'Notes', maker: 'Apple', first_use: true, personal: true, wants_read: true };
 const SLACK = { bundle_id: 'com.tinyspeck.slackmacgap', team_id: 'BQR82RBBHL', app_name: 'Slack', maker: 'Slack Technologies, Inc.', first_use: true, electron: true };
@@ -81,6 +81,43 @@ test('read_text_box_starts_empty_after_the_web_or_mail', async ({ page, chatCore
   await expect.poll(() => sent).toEqual([{ op: 'hands_lease_allow', card_id: 'hl1', read_text: false }]);
 });
 
+test('read_text_box_empties_when_the_chat_reads_the_web_while_the_card_waits', async ({ page, chatCore }) => {
+  const s = chatCore.chat('Calendar Bot');
+  let more: object = {};
+  const sent = await wire(page, (m) => (m.owner_decisions = [lease(s.id, NOTES, more)]), answers);
+  await openChat(page, s.id);
+  const card = docked(page);
+  const read = card.getByRole('checkbox');
+  await expect(read).toBeChecked();
+  for (const after_reading of ['web', 'mail']) {
+    more = { after_reading };
+    chatCore.chat(`Wake ${after_reading}`); // a new session makes the core send the next snapshot
+    await expect(card).toContainText(`after reading: ${after_reading}`);
+    await expect(read).not.toBeChecked();
+    await read.check(); // the owner's own tick, from before the next read
+  }
+  // The core says it too, for what a parent of this chat read.
+  more = { after_reading: 'mail', owner: { type: 'lease', space: s.id, host: 'app', hands: { ...NOTES, wants_read: undefined } } };
+  chatCore.chat('Wake core');
+  await expect(card).not.toContainText('The bot says:');
+  await read.uncheck();
+  await card.getByRole('button', { name: 'Allow & start 15m lease' }).click();
+  await expect.poll(() => sent).toEqual([{ op: 'hands_lease_allow', card_id: 'hl1', read_text: false }]);
+});
+
+test('a_long_note_stays_three_lines_so_the_box_and_the_buttons_stay_in_view', async ({ page, chatCore }) => {
+  const s = chatCore.chat('Calendar Bot');
+  const hosted = lease(s.id, NOTES);
+  hosted.owner.note = 'word '.repeat(400);
+  await wire(page, (m) => (m.owner_decisions = [hosted]), answers);
+  await openChat(page, s.id);
+  const note = docked(page).locator('.hl-bot');
+  const lines = await note.evaluate((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+  expect(Math.round(lines)).toBe(3);
+  await expect(docked(page).getByRole('checkbox')).toBeInViewport();
+  await expect(docked(page).getByRole('button', { name: 'Allow & start 15m lease' })).toBeInViewport();
+});
+
 test('a_refused_yes_says_why_and_deny_answers_no', async ({ page, chatCore }) => {
   const s = chatCore.chat('Calendar Bot');
   const sent = await wire(
@@ -98,13 +135,13 @@ test('a_refused_yes_says_why_and_deny_answers_no', async ({ page, chatCore }) =>
   await expect.poll(() => sent.at(-1)).toMatchObject({ op: 'answer', item: 'hl1', answer: { type: 'deny' } });
 });
 
-test('the_head_sees_one_line_that_opens_the_waiting_child_and_no_card', async ({ page, chatCore }) => {
+for (const link of ['parent', 'side_parent'] as const) test(`the_head_sees_one_line_that_opens_the_waiting_child_and_no_card (${link})`, async ({ page, chatCore }) => {
   const head = chatCore.chat('Lead');
   const child = chatCore.chat('Calendar Bot', true, false, 'Lead');
   await wire(
     page,
     (m) => {
-      for (const s of m.sessions ?? []) if (s.id === child.id) s.parent = head.id;
+      for (const s of m.sessions ?? []) if (s.id === child.id) s[link] = head.id;
       m.owner_decisions = [lease(child.id, NOTES)];
     },
     answers,

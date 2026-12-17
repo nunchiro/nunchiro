@@ -19,6 +19,8 @@ struct VerifiedTargetProcess {
     let isElectron: Bool
     let localizedName: String
     let executableName: String
+    /// The common name of the certificate that signed the verified process.
+    let certificateName: String?
 }
 
 /// Allowlist entry supplied by `nunchiro-core` for `apps` enumeration.
@@ -411,11 +413,12 @@ enum HandsPolicy {
 
     /// Verifies a live running process against both the immutable hard denylist and its
     /// code-signed `(expectedBundleId, expectedTeamId)` identity via macOS Security.framework.
+    /// Without an `expectedTeamId` the team is the one the validated signature names, and the same checks prove it.
     /// When `expectedStartStamp` is provided, also verifies the PID was not reused since snapshot.
     static func verifyLiveProcess(
         pid: pid_t,
         expectedBundleId: String,
-        expectedTeamId: String,
+        expectedTeamId knownTeamId: String?,
         electronHint: Bool,
         allowBrowser: Bool,
         expectedStartStamp: ProcStartStamp? = nil
@@ -423,7 +426,7 @@ enum HandsPolicy {
         guard isValidBundleId(expectedBundleId) else {
             throw HelperError.message("hands_app_not_allowed: invalid expected bundle_id")
         }
-        guard isValidTeamId(expectedTeamId) else {
+        guard knownTeamId.map(isValidTeamId) ?? true else {
             throw HelperError.message("hands_app_not_allowed: invalid expected team_id")
         }
         if let cat = hardDenylistCategory(bundleId: expectedBundleId, names: []) {
@@ -519,6 +522,10 @@ enum HandsPolicy {
         }
 
         // 5. Confirm team ID from validated guest info and verify against strict requirement.
+        let expectedTeamId = knownTeamId ?? (actualTeamId.isEmpty ? applePlatformTeamId : actualTeamId)
+        guard isValidTeamId(expectedTeamId) else {
+            throw HelperError.message("hands_app_not_allowed: code-signed team_id is invalid")
+        }
         let isAppleExpected = expectedTeamId == applePlatformTeamId
         if isAppleExpected {
             guard actualTeamId.isEmpty else {
@@ -559,6 +566,14 @@ enum HandsPolicy {
             guard staticValidSt == errSecSuccess else {
                 throw HelperError.message("hands_app_not_allowed: strict multi-arch static code signature check failed (OSStatus=\(staticValidSt))")
             }
+            // Every App Store app has the same Apple leaf certificate, so the requirement alone does not tell its team.
+            var staticInfoRef: CFDictionary?
+            let staticInfoSt = SecCodeCopySigningInformation(
+                staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &staticInfoRef)
+            let staticTeamId = (staticInfoRef as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+            guard staticInfoSt == errSecSuccess, (staticTeamId ?? "") == actualTeamId else {
+                throw HelperError.message("hands_app_not_allowed: static code-signed team_id mismatch")
+            }
             recordStaticCheckPassed(cacheKey)
         }
 
@@ -567,6 +582,10 @@ enum HandsPolicy {
             throw HelperError.message("hands_handoff: ref_stale: target pid \(pid) changed during signature check")
         }
 
+        var certificateName: CFString?
+        if let leaf = (info[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first {
+            SecCertificateCopyCommonName(leaf, &certificateName)
+        }
         let detectedElectron = electronHint || isElectronBundle(bundleURL: resolvedBundleURL)
         return VerifiedTargetProcess(
             pid: pid,
@@ -576,7 +595,8 @@ enum HandsPolicy {
             isApplePlatform: isAppleExpected,
             isElectron: detectedElectron,
             localizedName: localizedName,
-            executableName: execName
+            executableName: execName,
+            certificateName: certificateName as String?
         )
     }
 

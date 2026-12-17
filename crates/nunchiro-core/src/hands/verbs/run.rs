@@ -189,7 +189,8 @@ pub(super) fn dispatch_targeted_verb(
     {
         return Ok(held_reply(verb, held));
     }
-    let mut read_text = None;
+    // The owner's own list names the windows; a session's list does so only with "Read window text".
+    let mut read_text = matches!(verb, HandVerb::Windows { .. }).then_some(true);
     if matches!(verb, HandVerb::Snapshot { .. } | HandVerb::Windows { .. })
         && let Some(sid) = caller.session_id.as_deref()
     {
@@ -210,9 +211,7 @@ pub(super) fn dispatch_targeted_verb(
             crate::queue::now_ms(),
         )?;
         // The owner's choice on this lease's own card: another chat's lease for the same app says nothing here.
-        if matches!(verb, HandVerb::Snapshot { .. }) {
-            read_text = Some(lease.read_text);
-        }
+        read_text = Some(lease.read_text);
     }
     let (_, data) = run_helper_verb(
         home,
@@ -270,7 +269,8 @@ fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
     }
 }
 
-/// A session takes a picture only under its own live lease, with the kill-switch armed.
+/// A session takes a picture only under its own live lease that lets it read the window, with the kill-switch armed: a
+/// picture shows all of the window's text.
 fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<(), String> {
     lease::refresh_kill_switch_from_broker(home);
     let leases = lease::for_home(home);
@@ -280,9 +280,13 @@ fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<(
         stage::ensure_helper_running(home);
         lease::ensure_kill_switch_armed(home)?;
     }
-    leases
-        .check_active(sid, bundle, team, crate::queue::now_ms())
-        .map(drop)
+    let lease = leases.check_active(sid, bundle, team, crate::queue::now_ms())?;
+    if !lease.read_text {
+        return Err(HandsRefusalCode::AppDenied.format(
+            "this lease is labels only: the owner did not tick \"Read window text\", so it gives no picture of the window",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn handle_screenshot(

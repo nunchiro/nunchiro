@@ -1,7 +1,7 @@
 // A Mac app request (crates/nunchiro-core/src/hands/first_use.rs, sessions/hands.rs): one card says who asks, which app
 // it is and who signed it, and one click allows the app and starts its time. The yes goes through the window's own call
 // (`hands_lease_allow`), never through `answer`, so only this Mac can give it.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { AfterReading, Expiry, useSend } from '../decisions/StepCard';
@@ -25,9 +25,15 @@ export const isHandsLease = (d: Decision) => d.owner?.type === 'lease' && !!d.ow
 export function HandsLeaseCard({ d, core, who, onAnswer, t }: { d: Decision; core: CoreClient; who: string; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   const app = d.owner?.type === 'lease' ? d.owner.hands : undefined;
-  const [read, setRead] = useState(app?.wants_read === true);
+  const outside = d.after_reading === 'web' || d.after_reading === 'mail' ? d.after_reading : '';
+  const wants = app?.wants_read === true && !outside;
+  const [read, setRead] = useState(wants);
   const [allowing, setAllowing] = useState(false);
   const [refused, setRefused] = useState('');
+  // What the chat reads while its card waits empties the box, also one the owner ticked before that.
+  useEffect(() => {
+    if (!wants) setRead(false);
+  }, [wants, outside]);
   if (d.owner?.type !== 'lease' || !app) return null;
   const title = t('hands.ask.title', { who: plain(who), app: appName(app) });
   const off = busy || allowing;
@@ -88,14 +94,14 @@ export function HandsLeaseCard({ d, core, who, onAnswer, t }: { d: Decision; cor
   );
 }
 
-/** Mac app cards that wait in a session `session` started, directly or through another one. Its own cards are not here. */
+/** Mac app cards that wait in a session `session` started, directly or through another one, or in a side chat. Its own cards are not here. */
 export function childHandsAsks(session: Session, owner: Decision[], sessions: Session[]): { d: Decision; child: Session; app: HandsLeaseTarget }[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return owner.flatMap((d) => {
     const app = handsApp(d);
     const child = byId.get(d.session_id);
     let up = child;
-    for (let i = 0; i < 32 && up?.parent && up.id !== session.id; i++) up = byId.get(up.parent);
+    for (let i = 0; i < 32 && up && up.id !== session.id; i++) up = byId.get(up.parent || up.side_parent || '');
     return app && child && child.id !== session.id && up?.id === session.id ? [{ d, child, app }] : [];
   });
 }

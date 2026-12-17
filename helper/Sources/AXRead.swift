@@ -1221,28 +1221,42 @@ extension AXEngine {
         return raw.filter { elementBelongsToPid($0, expectedPid) }
     }
 
-    func findWindow(appElement: AXUIElement, expectedPid: pid_t, query: String) -> (AXUIElement, String)? {
+    func findWindow(appElement: AXUIElement, expectedPid: pid_t, query: String) -> (AXUIElement, String, Int)? {
         let windows = axWindows(of: appElement, expectedPid: expectedPid)
         if windows.isEmpty { return nil }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             let first = windows[0]
             setAXTimeout(first)
-            return (first, axString(first, kAXTitleAttribute) ?? "")
+            return (first, axString(first, kAXTitleAttribute) ?? "", 0)
         }
         if let idx = Int(trimmed), idx >= 0, idx < windows.count {
             let w = windows[idx]
             setAXTimeout(w)
-            return (w, axString(w, kAXTitleAttribute) ?? "")
+            return (w, axString(w, kAXTitleAttribute) ?? "", idx)
         }
-        for w in windows {
+        for (idx, w) in windows.enumerated() {
             setAXTimeout(w)
             let title = axString(w, kAXTitleAttribute) ?? ""
             if title == trimmed || title.localizedCaseInsensitiveContains(trimmed) {
-                return (w, title)
+                return (w, title, idx)
             }
         }
         return nil
+    }
+
+    /// The window title a reply carries. A title is window text (a mail's subject, a file's name), so without
+    /// `read_text` the window has only its number.
+    static func shownWindowTitle(_ title: String, index: Int, readText: Bool) -> String {
+        readText ? cleanAndRedactText(title, maxLen: 200) : "Window \(index)"
+    }
+
+    /// The window a snapshot without `read_text` may name: the front one, or one by its number (`2`, `Window 2`). Nil for
+    /// a title: whether one matches would tell the caller, part by part, the title the reply does not show.
+    static func labelsOnlyWindowQuery(_ query: String) -> String? {
+        var number = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if number.lowercased().hasPrefix("window ") { number = String(number.dropFirst(7)) }
+        return number.utf8.allSatisfy { (48...57).contains($0) } ? number : nil
     }
 
     func findVerticalScrollBar(
@@ -1315,7 +1329,7 @@ extension AXEngine {
         return ["apps": verifiedApps]
     }
 
-    func runWindows(spec: AllowlistSpec) throws -> [String: Any] {
+    func runWindows(spec: AllowlistSpec, readText: Bool) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
         let proc = try HandsPolicy.findAndVerifyApp(
@@ -1338,7 +1352,8 @@ extension AXEngine {
             setAXTimeout(w)
             var row: [String: Any] = [
                 "index": idx,
-                "title": Self.cleanAndRedactText(axString(w, kAXTitleAttribute) ?? "", maxLen: 200),
+                "title": Self.shownWindowTitle(
+                    axString(w, kAXTitleAttribute) ?? "", index: idx, readText: readText),
                 "minimized": isWindowMinimizedFailClosed(w),
                 "main": axBool(w, kAXMainAttribute) ?? false,
             ]
@@ -1384,6 +1399,7 @@ extension AXEngine {
         bundleId: String,
         teamId: String,
         windowTitle: String,
+        windowIndex: Int = 0,
         includeTree: Bool,
         readText: Bool = false,
         maxReplyBytesOverride: Int? = nil
@@ -1397,6 +1413,7 @@ extension AXEngine {
         var textsJson: [[String: Any]] = []
         var truncatedReasons: Set<String> = []
         let cleanWindowTitle = Self.cleanAndRedactText(windowTitle, maxLen: 200)
+        let shownWindowTitle = Self.shownWindowTitle(windowTitle, index: windowIndex, readText: readText)
         var focusedIndex: Int?
         var estimatedBytes = 512
         var replySizeExceeded = false
@@ -1621,7 +1638,7 @@ extension AXEngine {
                         "identifier": witness.identifier,
                         "frame_hash": witness.frameHash,
                         "is_default_button": witness.isDefaultButton,
-                        "window_title": cleanWindowTitle,
+                        "window_title": shownWindowTitle,
                         "witness_hash": wh,
                     ]
                     if !labelFrom.isEmpty {
@@ -1717,8 +1734,11 @@ extension AXEngine {
             guard includeTree else { return (nil, ownStaticText) }
             var outNode: [String: Any] = [
                 "role": witness.role,
-                "title": witness.title,
             ]
+            // Any other title is the window's text: what a status line says, a row's file or mail.
+            if readText || (assignedIndex != nil && Self.isControlRole(witness.role)) {
+                outNode["title"] = witness.title
+            }
             if let idx = assignedIndex {
                 outNode["index"] = Int(idx)
             }
@@ -1770,10 +1790,17 @@ extension AXEngine {
             }
         }
 
-        guard let (windowEl, windowTitle) = findWindow(
+        guard let query = readText ? windowQuery : Self.labelsOnlyWindowQuery(windowQuery) else {
+            return [
+                "handoff": true,
+                "reason": "window_not_found",
+                "detail": "this lease is labels only, so name the window by its number from `windows`",
+            ]
+        }
+        guard let (windowEl, windowTitle, windowIndex) = findWindow(
             appElement: appEl,
             expectedPid: proc.pid,
-            query: windowQuery
+            query: query
         ) else {
             return [
                 "handoff": true,
@@ -1781,7 +1808,7 @@ extension AXEngine {
                 "window": Self.cleanAndRedactText(windowQuery, maxLen: 200),
             ]
         }
-        let cleanTitle = Self.cleanAndRedactText(windowTitle, maxLen: 200)
+        let cleanTitle = Self.shownWindowTitle(windowTitle, index: windowIndex, readText: readText)
         guard axString(windowEl, kAXRoleAttribute) != nil else {
             return [
                 "handoff": true,
@@ -1804,6 +1831,7 @@ extension AXEngine {
             bundleId: proc.bundleId,
             teamId: proc.teamId,
             windowTitle: windowTitle,
+            windowIndex: windowIndex,
             includeTree: includeTree,
             readText: readText
         )

@@ -17,19 +17,44 @@ pub(super) fn seat_read_outside(
     settings: &Settings,
     meta: &Session,
 ) -> Option<Source> {
-    let seen =
-        meta.kind == AgentKind::Claude && !meta.without_hooks && !settings.disable_hook_injection;
     let marked = seat_marked_outside(home, meta);
-    match seen {
+    match seat_seen(settings, meta) {
         true => marked,
         false => marked.max(Some(Source::Tool)),
     }
+}
+
+/// Whether the core sees a seat's tool calls by its hooks.
+fn seat_seen(settings: &Settings, meta: &Session) -> bool {
+    meta.kind == AgentKind::Claude && !meta.without_hooks && !settings.disable_hook_injection
 }
 
 /// The marks written for a seat and the runs it continues, alone: for an ACP seat, whose core marks what its own
 /// tool-call stream reads (`acp::Acp::note_outside`), so a clean seat is not counted as one the core cannot see.
 pub(super) fn seat_marked_outside(home: &Path, meta: &Session) -> Option<Source> {
     crate::team::outside(home, &crate::acp::runs_of(meta))
+}
+
+/// Marks session `to` with what `from` passes on (`Sessions::passed_outside`).
+pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
+    if let Some(source) = sessions.passed_outside(from)
+        && let Err(e) = crate::team::mark_outside(&sessions.home, to, source)
+    {
+        eprintln!("session {to}: outside read not passed on: {e}");
+    }
+}
+
+/// Whether a Hands Lease card of `session` may start with "Read window text" ticked: every session it comes from is one
+/// whose reads the core sees, and none read the web or mail. A lower mark does not count on a seat the core sees, since
+/// every Hands verb of the seat itself writes one.
+pub(super) fn hands_may_read(sessions: &Sessions, session: &str) -> bool {
+    super::start::hands_lineage(sessions, session).is_some_and(|lineage| {
+        lineage.iter().all(|m| {
+            let marked = seat_marked_outside(&sessions.home, m);
+            let seen = m.kind == AgentKind::Acp || seat_seen(&sessions.settings, m);
+            seen && marked.is_none_or(|s| s < Source::Web)
+        })
+    })
 }
 
 /// Whether a session is a Home seat (locked or inside the Home folder); unknown sessions fail closed as Home.
@@ -198,11 +223,7 @@ impl Sessions {
             }
             _ => return,
         };
-        if let Some(source) = self.passed_outside(&from)
-            && let Err(e) = crate::team::mark_outside(&self.home, &to, source)
-        {
-            eprintln!("session {to}: outside read not passed on: {e}");
-        }
+        pass_on(self, &from, &to);
     }
 
     /// `check_agent` for a read the core serves off its lock (a transcript): a marked seat's transcript marks its reader.
@@ -270,10 +291,11 @@ pub(crate) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Val
     .chain(souls)
     .flat_map(|p| [any_case(&p), p])
     .collect();
-    let read_paths = [
-        any_case(crate::chat::recall::RULE),
-        crate::chat::recall::RULE.into(),
-    ];
+    // Window pictures live in the core's memory; the folder of an older version is no way to one either.
+    let read_paths = [crate::chat::recall::RULE, "hands-witness/**"]
+        .into_iter()
+        .flat_map(|p| [any_case(p), p.to_string()])
+        .collect::<Vec<_>>();
     let mut seen = std::collections::BTreeSet::new();
     let mut rules: Vec<serde_json::Value> = vec![];
     for spelling in crate::sessions::tokens::home_spellings(home) {

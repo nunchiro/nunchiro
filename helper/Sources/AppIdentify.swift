@@ -15,6 +15,7 @@ enum AppIdentify {
         }
         let candidates = NSWorkspace.shared.runningApplications.filter { app in
             !app.isTerminated
+                && app.activationPolicy == .regular
                 && app.bundleIdentifier.map { HandsPolicy.asciiEqualIgnoreCase($0, bundleId) } == true
         }
         var lastError: Error = HelperError.message(
@@ -33,12 +34,11 @@ enum AppIdentify {
         guard let stamp = HandsPolicy.processStartStamp(pid: pid) else {
             throw HelperError.message("hands_app_not_allowed: target application pid \(pid) is unavailable")
         }
-        let claim = try claimedSigner(pid: pid)
-        // The claim is only a guess until this proves it for the same process: every field below is of a verified app.
+        // Every field below is of the one signature this validates.
         let proc = try HandsPolicy.verifyLiveProcess(
             pid: pid,
             expectedBundleId: bundleId,
-            expectedTeamId: claim.teamId,
+            expectedTeamId: nil,
             electronHint: false,
             allowBrowser: true,
             expectedStartStamp: stamp
@@ -53,32 +53,10 @@ enum AppIdentify {
         ]
         if proc.isApplePlatform {
             out["maker"] = "Apple"
-        } else if let maker = makerName(certificateName: claim.certificateName, teamId: proc.teamId) {
+        } else if let maker = makerName(certificateName: proc.certificateName, teamId: proc.teamId) {
             out["maker"] = maker
         }
         return out
-    }
-
-    /// The signer the process names for itself. An empty team is Apple's own or no real signature; the check that
-    /// follows tells them apart.
-    private static func claimedSigner(pid: pid_t) throws -> (teamId: String, certificateName: String?) {
-        let attrs: NSDictionary = [kSecGuestAttributePid: NSNumber(value: pid)]
-        var guestCode: SecCode?
-        var infoRef: CFDictionary?
-        guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &guestCode) == errSecSuccess,
-              let guest = guestCode,
-              SecCodeCopySigningInformation(
-                  unsafeBitCast(guest, to: SecStaticCode.self),
-                  SecCSFlags(rawValue: kSecCSSigningInformation), &infoRef) == errSecSuccess,
-              let info = infoRef as? [String: Any] else {
-            throw HelperError.message("hands_app_not_allowed: target process has no verifiable code signature")
-        }
-        let team = (info[kSecCodeInfoTeamIdentifier as String] as? String) ?? ""
-        var name: CFString?
-        if let leaf = (info[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first {
-            SecCertificateCopyCommonName(leaf, &name)
-        }
-        return (team.isEmpty ? HandsPolicy.applePlatformTeamId : team, name as String?)
     }
 
     /// `Example Inc.` of `Developer ID Application: Example Inc. (ABCDE12345)`. Nil when the certificate does not name

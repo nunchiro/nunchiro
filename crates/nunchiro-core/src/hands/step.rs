@@ -166,15 +166,7 @@ pub fn close(home: &Path, card_id: &str) {
         give_back(home, card_id, open);
     }
     // Whoever closed the card told the session why; a call that still waits for it has nothing more to wait for.
-    let line = String::new();
-    let _ = wait::hand_over(
-        home,
-        card_id,
-        wait::Outcome {
-            how: wait::How::Later,
-            line,
-        },
-    );
+    wait::close_card(home, card_id);
 }
 
 /// Ends a Step that did not run.

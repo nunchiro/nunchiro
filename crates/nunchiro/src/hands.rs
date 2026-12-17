@@ -13,7 +13,7 @@ pub const USAGE: &str = "nunchiro hands apps|leases (the Mac apps lent to this s
 nunchiro hands use <app> [--note <why>] [--wait <0..45>] (ask the owner to lend a Mac app; a new app by its bundle id)\n\
 nunchiro hands done <app> (give the app back)\n\
 nunchiro hands windows <app>\n\
-nunchiro hands snapshot <app> [--window <title>] [--tree]\n\
+nunchiro hands snapshot <app> [--window <title|number>] [--tree]\n\
 nunchiro hands press <app> <snapshot> <index> [--wait <0..45>]\n\
 nunchiro hands set <app> <snapshot> <index> --text <text>|--stdin [--wait <0..45>]\n\
 nunchiro hands select <app> <snapshot> <index> <option> [--wait <0..45>]\n\

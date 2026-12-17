@@ -10,8 +10,8 @@ use nunchiro_safety::caps::{
 use nunchiro_safety::grants::{GrantsRefusal, LaunchGrantsInput, resolve_launch_grants};
 use nunchiro_safety::home_lock::{
     Decision, HomeLockFacts, HomeLockRefusal, Mode, args, decide_facts, decide_verdict,
-    deny_servers, effective, hands_line, locked, name as home_mode_name, named, nunchiro_line,
-    reads, skill_get_line, stage_line,
+    deny_servers, effective, hands_args, hands_line, locked, name as home_mode_name, named,
+    nunchiro_line, reads, skill_get_line, stage_line,
 };
 use nunchiro_safety::outward::{
     CALENDAR, Kind, MAIL, OutwardApproval, OutwardFacts, OutwardRefusal, OutwardSink,
@@ -2941,6 +2941,9 @@ fn home_seat_hands_lines_outside_the_strict_list_ask() {
         "/tmp/nunchiro hands apps",
         "nunchirox hands apps",
         "nunchiro handsx apps",
+        // zsh reads a bare `=name` as the path of that program.
+        "nunchiro hands use =ls",
+        "nunchiro hands use Notes --note ''=ls",
     ] {
         assert!(!hands_line(line), "{line}");
         for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full] {
@@ -2952,4 +2955,36 @@ fn home_seat_hands_lines_outside_the_strict_list_ask() {
     }
     // The strict list is its own: Hands never became one of the Full access verbs.
     assert!(!nunchiro_line("nunchiro hands apps"));
+    assert!(hands_line("nunchiro hands use Notes --note=x=y"));
+}
+
+#[test]
+fn hands_args_reads_each_argument_as_it_stands() {
+    for args in [
+        &["hands", "apps"][..],
+        &["hands", "use", "Notes", "--note", "Read the list"],
+        &["hands", "press", "Notes", "s1", "14", "--wait=5"],
+    ] {
+        assert!(hands_args(args), "{args:?}");
+    }
+    for args in [
+        &[][..],
+        &["hands"],
+        &["task", "list"],
+        &["hands", "set", "Notes", "s1", "4"],
+        &["hands", "use", "Notes", ""],
+        &["hands", "use", "Notes", "--out", "/tmp/x"],
+        // Quotes that a shell line would take away, with a flag between them.
+        &["hands", "use", "Notes", "--note=\"", "--unexpected", "\""],
+        &["hands", "use", "Notes", "--note", "\"a"],
+        // Safe as one argument, another command when the agent joins its arguments.
+        &["hands", "use", "Notes", "--note", "a --out /tmp/x"],
+        &["hands", "use", "Notes", "--note", "a; ls"],
+        &["hands", "use", "Notes", "--note", "a\nls"],
+        &["hands", "use", "Notes", "--note", "a =ls"],
+        &["hands", "use", "=ls"],
+        &["hands", "use", "*"],
+    ] {
+        assert!(!hands_args(args), "{args:?}");
+    }
 }

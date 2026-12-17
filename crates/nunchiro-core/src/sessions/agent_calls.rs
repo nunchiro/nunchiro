@@ -782,6 +782,8 @@ impl Sessions {
             self.lead_any_line(caller, launch, account)?;
         }
         let mut child = self.start_with_parent(launch, Some(&caller.id))?;
+        // The task is the caller's words, so what the caller read from outside comes with it.
+        super::memory::pass_on(self, &caller.id, &child.id);
         if let Some(cwd) = &seat_in {
             let seated = self.seat_child(&ledger, cwd, &child, read_only);
             match seated {

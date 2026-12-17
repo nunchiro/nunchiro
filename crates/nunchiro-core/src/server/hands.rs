@@ -65,36 +65,47 @@ fn resolve_live_reach(reg: &Sessions, home: &Path, session_id: &str) -> Option<R
     Some(effective)
 }
 
-/// Works out the door of session `session_id` from what the owner set, now. Anything that cannot be read shuts it.
+/// Works out the door of session `session_id` from what the owner set, now. Everyone the session comes from counts: a
+/// limit on any of them is a limit on it. Anything that cannot be read shuts the door.
 fn resolve_door(reg: &Sessions, home: &Path, session_id: &str) -> HandsDoor {
     let Some(lineage) = crate::sessions::hands_lineage(reg, session_id) else {
         return HandsDoor::Closed;
     };
-    let own = lineage[0];
+    if lineage
+        .iter()
+        .any(|m| m.kind == crate::api::AgentKind::Shell)
+    {
+        return HandsDoor::Closed;
+    }
     // With Reach on, a recorded Reach already carries the bot's, so a bot without a file of its own adds nothing.
-    let by_record = reg.reach_enabled() && own.reach.is_some();
-    let (mut private, mut has_bot) = (true, false);
+    let carried = reg.reach_enabled() && lineage[0].reach.is_some();
+    // A recorded Reach is the owner's word on the chat, also while the setting is off: no card widens it.
+    let mut by_reach = false;
+    let mut private = true;
     for m in &lineage {
         if let Some(r) = m.reach {
             if !r.hands {
                 return HandsDoor::Closed;
             }
+            by_reach = true;
             private &= r.private;
         }
         for bot in [&m.teammate, &m.grants_bot].into_iter().flatten() {
-            has_bot = true;
+            by_reach = true;
             match crate::team::reach::load(home, bot) {
                 Ok(Some(live)) if live.hands => private &= live.private,
-                Ok(None) if by_record => {}
+                Ok(None) if carried => {}
                 _ => return HandsDoor::Closed,
             }
         }
     }
-    let shell = own.kind == crate::api::AgentKind::Shell;
-    let remote = own.machine.is_some() || own.remote_worker || own.machine_access.is_some();
-    if by_record || (has_bot && !shell) {
+    let remote = reg.is_remote_session(session_id)
+        || lineage
+            .iter()
+            .any(|m| m.machine.is_some() || m.remote_worker || m.machine_access.is_some());
+    if by_reach {
         HandsDoor::ByReach { private }
-    } else if has_bot || shell || remote {
+    } else if remote {
         HandsDoor::Closed
     } else {
         HandsDoor::ByOwnerCard
@@ -579,31 +590,40 @@ fn answer_with_origin(
             }
             return Err(e);
         }
-        let claimed = {
-            let mut reg = registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?;
-            check_still_hands(&reg, &target)?;
-            // The helper can have stopped on the hotkey while it was armed for this Yes.
-            if crate::hands::latch::marker_waits(&target.home) {
-                return Err(crate::hands::latch::stopped());
-            }
-            let now_ms = crate::queue::now_ms();
-            crate::sessions::hands::claim_hands_yes(
-                &mut reg,
-                &target.item,
-                origin,
-                read_text,
-                now_ms,
-            )
-        };
+        let done = claim_armed(registry, &target, origin, read_text);
         crate::team::wake_goals(registry);
-        return match claimed? {
-            Claimed::Done(reply) => Ok(*reply),
-            Claimed::Run(run) => start_approved(registry, *run),
-        };
+        if done.is_err() {
+            // The hotkey was armed for a Yes that gave nothing.
+            crate::hands::lease::disarm_if_idle(&target.home);
+        }
+        return done;
     }
     crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
+}
+
+/// Claims the Yes the kill-switch was armed for, with everything checked again that can have changed meanwhile.
+fn claim_armed(
+    registry: &Registry,
+    target: &crate::sessions::hands::PendingYes,
+    origin: AnswerOrigin,
+    read_text: bool,
+) -> crate::api::Response {
+    let claimed = {
+        let mut reg = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        check_still_hands(&reg, target)?;
+        // The helper can have stopped on the hotkey while it was armed for this Yes.
+        if crate::hands::latch::marker_waits(&target.home) {
+            return Err(crate::hands::latch::stopped());
+        }
+        let now_ms = crate::queue::now_ms();
+        crate::sessions::hands::claim_hands_yes(&mut reg, &target.item, origin, read_text, now_ms)?
+    };
+    match claimed {
+        Claimed::Done(reply) => Ok(*reply),
+        Claimed::Run(run) => start_approved(registry, *run),
+    }
 }
 
 /// A session whose Hands Reach the owner took away while its card waited runs nothing on a Yes.
@@ -663,7 +683,9 @@ fn start_approved_with(
                 &outbox,
             );
             crate::hands::broker::for_home(&run.home).unpin_snapshot(&run.card_id);
-            if let Err(o) = crate::hands::wait::hand_over(&run.home, &run.card_id, outcome) {
+            let heard =
+                crate::hands::wait::hand_over(&run.home, &session_id, &run.card_id, outcome);
+            if let Err(o) = heard {
                 outbox.tell_session(&session_id, o.line);
             }
         }

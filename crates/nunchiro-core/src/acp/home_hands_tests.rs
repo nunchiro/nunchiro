@@ -13,21 +13,43 @@ fn ask(raw: Value) -> Value {
     json!({"toolCall": {"kind": "execute", "title": "Run command", "rawInput": raw}})
 }
 
-/// A home whose PATH, for `allow_option_on`, holds only the shipped CLI (this test binary).
+const ASK: &str = "session/request_permission";
+
+/// A home and a folder that holds only the shipped CLI (this test binary).
+struct Place {
+    root: std::path::PathBuf,
+    home: std::path::PathBuf,
+    bin: std::path::PathBuf,
+}
+
+impl Place {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "nunchiro-acp-hands-{}",
+            crate::store::new_id().unwrap()
+        ));
+        let (home, bin) = (root.join("home"), root.join("bin"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.join("nunchiro")).unwrap();
+        Self { root, home, bin }
+    }
+
+    fn allowed(&self, method: &str, params: &Value, path: Option<&OsStr>) -> Option<String> {
+        allow_option(&self.home, "s1", method, params, &options(), path).map(str::to_string)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The answer for an agent whose PATH is only the shipped CLI's folder.
 fn allowed(params: &Value) -> Option<String> {
-    let root = std::env::temp_dir().join(format!(
-        "nunchiro-acp-hands-{}",
-        crate::store::new_id().unwrap()
-    ));
-    let (home, bin) = (root.join("home"), root.join("bin"));
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.join("nunchiro")).unwrap();
-    let options = options();
-    let got = allow_option_on(&home, "s1", params, &options, Some(bin.as_os_str()));
-    let got = got.map(str::to_string);
-    std::fs::remove_dir_all(root).unwrap();
-    got
+    let place = Place::new();
+    place.allowed(ASK, params, Some(place.bin.as_os_str()))
 }
 
 #[test]
@@ -68,21 +90,144 @@ fn acp_home_seat_follows_the_strict_hands_rule() {
 
 #[test]
 fn acp_home_seat_hands_line_of_another_nunchiro_asks() {
+    let place = Place::new();
     let params = ask(json!({"command": "nunchiro hands apps"}));
-    let options = options();
-    let home = std::env::temp_dir();
-    let on = |path: Option<&str>| {
-        allow_option_on(
-            &home,
-            "s1",
-            &params,
-            &options,
-            path.map(std::ffi::OsStr::new),
-        )
-    };
-    assert_eq!(on(Some("/usr/bin:/bin")), None);
-    assert_eq!(on(Some("")), None);
-    assert_eq!(on(None), None);
+    for path in [Some("/usr/bin:/bin"), Some(""), None] {
+        assert_eq!(
+            place.allowed(ASK, &params, path.map(OsStr::new)),
+            None,
+            "{path:?}"
+        );
+    }
+}
+
+/// The PATH that counts is the one the agent was started with, never the core's own.
+#[test]
+fn the_agents_own_path_decides_which_nunchiro_runs() {
+    use crate::acp::client::path_of;
+    let place = Place::new();
+    let params = ask(json!({"command": "nunchiro hands apps"}));
+    let var = |name: &str, value: &Path| (name.to_string(), value.display().to_string());
+    let good = var("PATH", &place.bin);
+    let other = var("PATH", &place.root.join("other"));
+    for (env, want) in [
+        (vec![good.clone()], Some("once")),
+        (vec![other.clone(), good.clone()], Some("once")),
+        (vec![good, other], None),
+        (vec![var("HOME", &place.home)], None),
+        (vec![], None),
+    ] {
+        let got = place.allowed(ASK, &params, path_of(&env));
+        assert_eq!(got.as_deref(), want, "{env:?}");
+    }
+}
+
+#[test]
+fn only_a_shell_call_of_a_permission_request_runs_unasked() {
+    let place = Place::new();
+    let path = Some(place.bin.as_os_str());
+    let line = json!({"command": "nunchiro hands apps"});
+    assert!(place.allowed(ASK, &ask(line.clone()), path).is_some());
+    for method in [
+        "terminal/create",
+        "elicitation/create",
+        "",
+        "session/request_permission2",
+    ] {
+        assert_eq!(
+            place.allowed(method, &ask(line.clone()), path),
+            None,
+            "{method}"
+        );
+    }
+    for (key, value) in [
+        ("kind", json!("edit")),
+        ("kind", json!("other")),
+        ("kind", json!("fetch")),
+        ("kind", Value::Null),
+        ("name", json!("mcp__mail__send")),
+        ("name", json!("shell")),
+        ("toolName", json!("mcp__files__write")),
+        ("toolName", json!("run_command")),
+        // The title names another act than the input.
+        ("title", json!("osascript -e quit")),
+        ("title", json!("")),
+    ] {
+        let mut params = ask(line.clone());
+        params["toolCall"][key] = value.clone();
+        assert_eq!(place.allowed(ASK, &params, path), None, "{key}: {value}");
+    }
+    let mut params = ask(line);
+    params["toolCall"].as_object_mut().unwrap().remove("kind");
+    assert_eq!(place.allowed(ASK, &params, path), None, "no kind");
+}
+
+#[test]
+fn an_input_with_anything_more_than_the_line_asks() {
+    for raw in [
+        json!({"command": "nunchiro hands apps", "description": "List the apps"}),
+        json!({"CommandLine": "nunchiro hands apps", "toolSummary": "apps"}),
+        json!({"command": "nunchiro", "args": ["hands", "use", "Notes", "--note", "Read the list"], "description": "d"}),
+    ] {
+        assert_eq!(allowed(&ask(raw.clone())).as_deref(), Some("once"), "{raw}");
+    }
+    for (key, value) in [
+        ("to", json!("a@example.com")),
+        ("path", json!("/tmp/x")),
+        ("cwd", json!("/tmp")),
+        ("Cwd", json!("/tmp")),
+        ("env", json!({"PATH": "/tmp"})),
+        ("env", json!([])),
+        ("url", json!("https://example.com")),
+        ("attachments", json!(["/tmp/x"])),
+        ("script", json!("ls")),
+        ("CommandLine", json!("nunchiro hands apps")),
+        ("timeout", json!(5)),
+        ("description", json!({"cmd": "ls"})),
+        ("toolSummary", json!(["ls"])),
+    ] {
+        for raw in [
+            json!({"command": "nunchiro hands apps"}),
+            json!({"command": "nunchiro", "args": ["hands", "apps"]}),
+        ] {
+            let mut raw = raw;
+            raw[key] = value.clone();
+            assert_eq!(allowed(&ask(raw.clone())), None, "{raw}");
+        }
+    }
+}
+
+#[test]
+fn arguments_are_read_as_they_stand() {
+    for args in [
+        json!([
+            "hands",
+            "use",
+            "com.apple.Notes",
+            "--note=\"",
+            "--unexpected",
+            "\""
+        ]),
+        json!([
+            "hands",
+            "use",
+            "com.apple.Notes",
+            "--note",
+            "a --out /tmp/x"
+        ]),
+        json!(["hands", "use", "com.apple.Notes", ""]),
+        json!(["hands", "use", 3]),
+        json!(["hands", ["apps"]]),
+        json!([]),
+        json!("hands apps"),
+    ] {
+        let raw = json!({"command": "nunchiro", "args": args});
+        assert_eq!(allowed(&ask(raw.clone())), None, "{raw}");
+    }
+    for program in ["/tmp/nunchiro", "nunchiro hands", "nunchiro ", "sh"] {
+        let raw = json!({"command": program, "args": ["hands", "apps"]});
+        assert_eq!(allowed(&ask(raw.clone())), None, "{raw}");
+    }
 }
 
 /// The outward check runs beside this rule on Claude and Codex seats: it must not read a Hands line as a send.

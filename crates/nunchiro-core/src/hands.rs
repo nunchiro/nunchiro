@@ -820,6 +820,10 @@ fn handle_card_wait(
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     verbs::check_hands_caller(caller)?;
+    let Some(session_id) = caller.session_id.as_deref() else {
+        return Err(HandsRefusalCode::UnsupportedOp
+            .format("hands_card_wait must be called from an agent session"));
+    };
     let reply = |how: &str, line: &str| HandsReply::VerbResult {
         verb: "card_wait".into(),
         data: json!({ "answer": how, "line": line }),
@@ -833,7 +837,7 @@ fn handle_card_wait(
         false => wait::WAIT_DEFAULT,
     });
     let wait = asked.min(left).min(wait::WAIT_MAX);
-    let place = wait::Place::take(home, card_id);
+    let place = wait::Place::take(home, session_id, card_id);
     let open = outbox.card_is_open(card_id);
     let Some(place) = place.filter(|_| open || !wait.is_zero()) else {
         return Ok(still(open));

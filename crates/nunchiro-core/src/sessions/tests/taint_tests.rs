@@ -174,8 +174,10 @@ fn a_peer_caller_allows_by_what_its_core_sent() {
 /// on to the lead.
 #[test]
 fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
-    let (mut core, mut launches, [lead, worker, sub, other]) = family("taint-acp-pass");
+    let (mut core, mut launches, [lead, _, sub, other]) = family("taint-acp-pass");
     core.entries.get_mut(&lead.id).unwrap().meta.kind = AgentKind::Claude;
+    // Started by a clean lead the core sees: a start passes on what the starter read.
+    let worker = spawn(&mut core, &mut launches, Some(&lead));
     core.entries.get_mut(&worker.id).unwrap().meta.kind = AgentKind::Acp;
     core.entries.get_mut(&sub.id).unwrap().meta.kind = AgentKind::Codex;
     core.entries.get_mut(&other.id).unwrap().meta.kind = AgentKind::Claude;

@@ -1,4 +1,4 @@
-// Settings > Team: project rules (how each project's lead works) and levels / worker models.
+// Settings > Team: project rules (how each project's lead works) and the way to levels / worker models.
 // Bots themselves live in the Bots view (bots/BotsView.tsx); the shared level/model form controls
 // exported below (`Draft`, `draftOf`, `saveOp`, `UpTo`, `LevelRule`, `LevelTable`, `MatePicks`)
 // are reused by the Bots view, New bot dialog, and Leader dialog.
@@ -63,7 +63,6 @@ function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't
   const { project: scopeProject } = useScope();
   const [placeSum, setPlaceSum] = useState<{ project: string; place: Place } | null>(null); // ticket 1099
   const team = useTeam(core, true);
-  const { table } = useLevels(core, 'fresh');
   return (
     <div className="ssec-group">
       <PageActions>
@@ -72,7 +71,7 @@ function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't
       <PageSummary parts={[[t('summary.teammates'), team.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Project rules: how each project's lead works. */}
       <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
-      {/* Levels link to Bots view + worker model defaults. */}
+      {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
       <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
         <Row
           setting="levels"
@@ -83,7 +82,6 @@ function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't
             </button>
           }
         />
-        <WorkerModelRows t={t} table={table} />
       </Sec>
     </div>
   );

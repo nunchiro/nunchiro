@@ -1,6 +1,6 @@
 // The level table and Worker models moved from Settings > Team to the Bots view's Models and limits fold (with each
 // bot's own model controls), which keeps Settings > Team inside its fixed-word budget (team.spec.ts team_words_at_rest).
-// Settings > Team keeps one Levels line whose button opens the fold; both settings still write the same stored values.
+// Settings > Team keeps one Levels line whose button opens the fold; both settings write their stored values there.
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
@@ -17,10 +17,10 @@ test('levels_moved_to_bots: Settings > Team has a Levels line that opens Models 
   await openSettings(app);
   await goPage(app, 'team');
   const body = app.locator('.spage > .sbody');
-  // The page has the Levels link line and merged Workers & Bots card (FINAL-SPEC §3.4), not the full Levels table.
+  // The page has the Levels link line, not the full Levels table and no second copy of Worker models.
   await expect(body.locator('[data-row="levels"]')).toContainText('Levels');
   await expect(body.getByRole('region', { name: 'Levels', exact: true })).toHaveCount(0);
-  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toBeVisible();
+  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toHaveCount(0);
   await expect(body.locator('[data-open-levels]')).toHaveAccessibleName('Levels and worker models are in Bots, under Models and limits.');
 
   // The line's button opens the Bots view with the fold open.

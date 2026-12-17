@@ -1157,6 +1157,22 @@ button.lead-go {
   font-size: var(--fs-11);
 }
 
+/* The Bots head's way into the Bots view, beside its "+": an icon, so it draws no "+" of its own. */
+.tree .row.head > .botsgo {
+  width: 18px;
+}
+.tree .row.head > .botsgo::before {
+  content: none;
+}
+.tree .row.head > .botsgo > svg {
+  vertical-align: middle;
+}
+@media (hover: none) {
+  .tree .row.head:has(> .botsgo) > .padd:not(.botsgo) {
+    right: 26px;
+  }
+}
+
 /* Ticket 1032 (mockup docs/design/bot-statusbar-1121/index.html 3-5): the set-up row of a place with no assistant yet.
    Quiet: grey rail, muted name; "Set up" says what a press does, in the accent links take. */
 .home-setup > .row.wt2 .n {

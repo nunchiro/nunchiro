@@ -50,6 +50,7 @@ import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, useTeam } from './lead/lead'; // ticket 990
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
+import { onShowDigestTab } from './digest/digest';
 import { HandBot } from './bots/HandBot';
 import { NewBot } from './bots/NewBot';
 import { useProjectTree } from './tree/state';
@@ -94,7 +95,7 @@ import { useSideChats } from './chat/useSideChats'; // needs 183
 import { useTabs } from './chrome/useTabs'; // needs 183
 import { jumpChip, useHeldKeys } from './chrome/useHeldKeys'; // ticket 377
 import { useProjectTabs } from './chrome/useProjectTabs'; // ticket 570
-import { isViewTab } from './schedule/schedules'; // ticket 571, 993
+import { isViewTab, onOpenSchedules } from './schedule/schedules';
 import { load as loadWindow, save as saveWindow } from './chrome/windowState'; // v25-shell-chrome
 import { useDecisionJump } from './decisions/useDecisionJump'; // needs 183
 import { useGlobalKeys, useKeySink } from './chrome/useGlobalKeys'; // needs 183
@@ -148,6 +149,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const [overlay, setOverlay] = useState<OverlayKind>(loadOverlay);
   useEffect(() => saveOverlay(overlay), [overlay]); // a reload of this window keeps the modal open
   useEffect(() => onShowPageTab(() => setOverlay(null)), []); // a page opened from the Bots view shows in its tab
+  useEffect(() => onShowDigestTab(() => setOverlay(null)), []); // so does the Digest, opened from there or from Settings
+  useEffect(() => onOpenSchedules(() => setOverlay((o) => (o === 'bots' ? null : o))), []); // a bot's schedules open beside the chat, not under the view
   const openSettings = useCallback(() => setOverlay('settings'), []);
   // Ticket 1168: the Bots view, asked for from a Settings page, the lead's header or the palette; `botFirst` is the bot whose page it opens on.
   const [botFirst, setBotFirst] = useState<string | null>(null);

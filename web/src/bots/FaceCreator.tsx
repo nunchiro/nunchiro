@@ -193,7 +193,7 @@ export function FaceCreator({
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     if (!isAllowedFaceImage(file)) {
-      setErr('Portrait must be PNG, JPEG, WebP, or HEIC.');
+      setErr(t('bots.face.wrongType'));
       return;
     }
     setErr('');

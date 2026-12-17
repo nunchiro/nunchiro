@@ -42,7 +42,7 @@ import { closeTeamTab } from '../lead/team';
 import { closeSchedTab, NEW_SCHEDULE, openSchedules, SCHED_TAB } from '../schedule/schedules';
 import { closeNotes, notesCommands, NOTES_TAB } from '../projectnotes/projectNotes';
 import { closeHistTab, HIST_TAB, openHistory } from '../history/history';
-import { closeDigestTab, DIGEST_TAB } from '../digest/digest';
+import { closeDigestTab, DIGEST_TAB, openDigest } from '../digest/digest';
 import { closePage, PAGE_TAB } from '../pages/pages';
 import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { agentOff } from '../settings/agents/newDefaults';
@@ -77,6 +77,7 @@ import type { useAppSettings } from '../settings/useAppSettings';
 import type { useKeySink } from './useGlobalKeys';
 import type { Bars } from '../layout/bars';
 import { askNewBot } from '../bots/bots';
+import { chiefTitle } from '../bots/chiefTitle';
 import { openKnock } from '../queue/Knock';
 import { isDirect, setDirect } from '../terminal/direct';
 import { entryRow } from '../tree/keynav';
@@ -487,10 +488,11 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
       void Promise.all(closing.map((s) => closeEnded(core, s, t, setPaneNote))).then(() => wt.tidy(entries.filter((e) => !held.includes(e)).map((e) => e.l.path)));
     } },
     { id: 'history.open', title: t('history.open'), run: () => openHistory() }, // ticket 1073: History without its icon
+    { id: 'digest.open', title: t('digest.open'), run: () => openDigest() }, // the way back after Mark read
     // Ticket 1099 (feature cohesion): the places that had no palette row, each opened the way its icon or page opens it.
     ...(['usage', 'team'] as const).map((page): Command => ({ id: `${page}.page`, title: t(`coh.cmd.${page}Page`), run: () => (setSettings((s) => ({ ...s, settingsPage: page })), setOverlay('settings')) })),
     // SET-PARITY-01: the id stays (a user may have bound a key); the page it named is a section of Permissions & Approvals.
-    { id: 'assistants.page', title: t('approvals.chief.cmd'), run: () => openSetting('approvals', 'homeChief') },
+    { id: 'assistants.page', get title() { return t('approvals.chief.cmd', { title: chiefTitle(t) }); }, run: () => openSetting('approvals', 'homeChief') },
     // Instant from the palette or its key; the button on that page is the one that asks for a hold.
     { id: 'agents.pauseAll', title: t('approvals.pause.cmd'), run: () => void pauseEverything(core, sessions).then((r) => setPaneNote(pausedNote(t, r))) },
     { id: 'bots.open', title: t('bots.cmd.open'), run: () => setOverlay('bots') }, // ticket 1168

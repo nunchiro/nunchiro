@@ -14,10 +14,13 @@ import { draftOf, LevelRule, LevelTable as LevelsTable, MatePicks, saveOp, UpTo,
 import { openSeat, refreshTeam, setTeam, useTeam, type Team, type Teammate } from '../lead/lead';
 import { isLevel, pairText, slotText, useLevels, type LevelTable } from '../lead/level';
 import { openSchedules, useScheduleList, whenWords } from '../schedule/schedules';
+import { openDigest } from '../digest/digest';
 import { basename } from '../tree';
 import type { Session } from '../types';
 import { askTemplates, eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
 import { ChiefName } from './ChiefName';
+import { ChiefTitleChip } from './ChiefRole';
+import { useChiefTitle } from './chiefTitle';
 import { Face } from './Face';
 import { FaceCreator } from './FaceCreator';
 import { uploadBotFace } from './faceRpc';
@@ -29,7 +32,7 @@ import { BotPages } from '../pages/BotPages';
 import './bots.css';
 
 const agentWord = (bot: Bot) => (bot.agent === 'claude' ? 'Claude Code' : bot.agent === 'codex' ? 'Codex' : bot.agent.replace(/^acp:/, ''));
-const seatWord = (t: T, bot: Bot) => (bot.seat.kind === 'chief' ? t('bots.seat.chief') : bot.seat.kind === 'lead' ? t('bots.seat.lead', { project: basename(bot.seat.project) }) : '');
+const seatWord = (t: T, bot: Bot, chief: string) => (bot.seat.kind === 'chief' ? chief : bot.seat.kind === 'lead' ? t('bots.seat.lead', { project: basename(bot.seat.project) }) : '');
 /** "follows Claude Code", or "pinned: Opus · high" for a bot held to one model (its own, or a level's as the table has it now). */
 function modelLine(t: T, table: LevelTable, bot: Bot, mate: Teammate | undefined) {
   if (bot.model.rule === 'pinned') return t('bots.model.pinned', { model: mate ? pairText(t, mate.kind, bot.model, { agent: mate.agent }) : bot.model.model });
@@ -42,6 +45,7 @@ type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[];
 export function BotsView({ core, t, sessions, projects = [], first, open, onNew }: Props) {
   const team = useTeam(core, true);
   const { table, agents } = useLevels(core, true);
+  const chief = useChiefTitle(t);
   const [shown, setShown] = useState<string | null>(first === LEVELS_FOLD ? null : (first?.replace(MEMORY_TAB, '') ?? null));
   const bots = team.bots ?? [];
   const mates = new Map(team.teammates.map((m) => [m.id, m]));
@@ -84,13 +88,20 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
             {[t(bots.length === 1 ? 'bots.count.one' : 'bots.count.other', { n: bots.length }), n('look') && t('bots.sum.look', { n: n('look') }), n('work') && t('bots.sum.work', { n: n('work') }), n('rest') && t('bots.sum.rest', { n: n('rest') })].filter(Boolean).join(' · ')}
           </span>
           <span className="sp" />
+          <button type="button" className="btn q" data-open-digest onClick={() => openDigest()}>{t('digest.title')}</button>
           <button type="button" className="btn" data-bots-templates onClick={() => askTemplates()}>{t('templates.open')}</button>
           <button type="button" className="btn withicon" data-bots-new onClick={onNew}>
             <Icon name="plus" size={14} />
             {t('bots.new')}
           </button>
         </div>
-        {bots.length === 0 && <p className="bots-none">{t('bots.empty')}</p>}
+        {bots.length === 0 && (
+          <div className="bots-none">
+            <p>{t('bots.empty')}</p>
+            <button type="button" className="btn" onClick={() => askTemplates()}>{t('templates.browse')}</button>
+            <button type="button" className="btn p" onClick={onNew}>{t('bots.new')}</button>
+          </div>
+        )}
         {groups.map(
           ([key, title, note, list]) =>
             list.length > 0 && (
@@ -105,7 +116,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
                       <span>
                         <b className="bot-name">
                           <span className="wordcut">{b.name}</span>
-                          {b.seat.kind !== 'none' && <i className="bot-seat" data-seat={b.seat.kind}>{seatWord(t, b)}</i>}
+                          {b.seat.kind !== 'none' && <i className="bot-seat" data-seat={b.seat.kind}>{seatWord(t, b, chief)}</i>}
                         </b>
                         <span className="dim wordcut" data-bot-since>
                           {sinceLine(t, team.records?.[b.id])}
@@ -170,7 +181,8 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
   const [faceDrag, setFaceDrag] = useState(false);
   const faceInput = useRef<HTMLInputElement>(null);
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
-  const seat = bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>;
+  const chief = useChiefTitle(t);
+  const seat = bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot, chief)}</i>;
   const uploadFaceRef = useRef<(file: File | undefined) => Promise<void>>(async () => {});
   const uploadFace = async (file: File | undefined) => {
     if (!file || faceBusy) return;
@@ -209,7 +221,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     if (!isAllowedFaceImage(file)) {
-      setFaceErr('Portrait must be PNG, JPEG, WebP, or HEIC.');
+      setFaceErr(t('bots.face.wrongType'));
       return;
     }
     void uploadFace(file);
@@ -262,7 +274,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
           </div>
           <div>
             {bot.seat.kind === 'chief' && mate ? (
-              <ChiefName core={core} t={t} lead={mate}>{seat}</ChiefName>
+              <ChiefName core={core} t={t} lead={mate}><ChiefTitleChip t={t} /></ChiefName>
             ) : (
               <h2 tabIndex={-1}>
                 <span className="wordcut">{bot.name}</span>
@@ -320,13 +332,13 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
               </header>
               {schedules.length === 0 && <span className="bot-sched dim">{t('bots.schedules.none')}</span>}
               {schedules.map((s) => (
-                <div className="bot-sched" key={s.id} data-bot-schedule={s.id}>
+                <button type="button" className="bot-sched" key={s.id} data-bot-schedule={s.id} onClick={() => openSchedules(s.id)}>
                   <span className="wordcut">{(s.run.task ?? '').split('\n')[0]}</span>
                   <span className="dim">
                     {whenWords(t, s)}
                     {s.paused ? ` · ${t('bots.schedules.paused')}` : ''}
                   </span>
-                </div>
+                </button>
               ))}
             </section>
             <BotPages core={core} t={t} bot={bot.id} />

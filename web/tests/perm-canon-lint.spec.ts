@@ -1,6 +1,6 @@
 // English permission-mode vocabulary lint: keeps the Canonical 5 names across English UI copy.
 // Bans retired mode words across all English i18n area tables and enforces Canonical 5 names,
-// the locked Full access subtitle, and the explicit Home seat exception text.
+// the locked Full access subtitle, and the explicit exception text of the chief's seat.
 import { expect, test } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -117,8 +117,8 @@ test('canonical_five_labels_subtitle_and_home_exception_are_locked', () => {
   expect(t('providersManage.bypassOff')).toContain('Full access');
   expect(t('err.c.bypassOff')).toContain('Full access');
 
-  // Explicit Home seat exception text
+  // The chief's seat: its explicit exception text
   expect(t('assistants.modeDesc')).toContain(
-    'On a Home seat, Full access still asks before shell commands unless the chief mode is full-access-shell.',
+    'Full access still asks before shell commands unless the mode is Full access, shell included.',
   );
 });

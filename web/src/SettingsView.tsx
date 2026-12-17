@@ -15,6 +15,7 @@ import { KeysPage } from './settings/keys/KeysPage';
 import { AccountsPage } from './settings/accounts/AccountsPage';
 import { UsagePage } from './usage/UsagePage';
 import { openSchedules } from './schedule/schedules';
+import { openBots } from './bots/bots';
 import { LibsPage } from './settings/libs/LibsPage';
 import { MachinesPage } from './settings/machines/MachinesPage';
 import { GitPage } from './settings/git/GitPage'; // v25f F7
@@ -107,7 +108,8 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   terminal: 'History Scrollback Terminal history 터미널 기록',
   providers: 'Agents Accounts Sign in',
   usage: 'Tokens Cost Limits',
-  approvals: 'Assistants Full access Pause 비서',
+  approvals: 'Assistants Full access Pause 비서 Bots 봇',
+  team: 'Bots 봇',
   alerts: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
   keys: 'Keys Hints Shortcuts',
   machines: 'Machines SSH SSH machines SSH 머신 Remote',
@@ -238,8 +240,11 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // Ticket 993: Schedules left Settings for its own widget; a search for it offers the one result that opens it.
   const sched = !!q && fieldMatches(q, t('schedule.title'), 'Schedules Scheduled', '');
   const goSchedules = () => (onClose(), openSchedules());
+  // Bots is its own view too. The whole word only: a part of it ("o", "ot") is a word of many settings, and Enter is theirs.
+  const bots = !!q && ['bot', 'bots', '봇', 'ボット', '机器人', '機器人', t('bots.title').toLowerCase()].includes(q);
+  const goBots = () => (onClose(), openBots());
   const hits = q ? PAGES.filter((p) => wholePage(p) || matches.some((f) => f.page === p)) : PAGES;
-  const hitPages = !hits.length && sched ? PAGES : hits;
+  const hitPages = !hits.length && (sched || bots) ? PAGES : hits;
   // No match anywhere: the chosen page stays drawn (hidden), so a row only it marks (V1A-73) can still be found on it.
   const none = !hitPages.length;
   const groups = navGroups(hitPages, onboarding.placementDone);
@@ -327,9 +332,10 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-      if (!matches.length && !sched) return;
+      if (!matches.length && !sched && !bots) return;
       e.preventDefault();
       if (sched) goSchedules();
+      else if (bots) goBots();
       else openField(matches[0]);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.stopPropagation(); // not the page list's arrows (onNavKey)
@@ -400,12 +406,19 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
             />
             {searchKey ? <KeyChip binding={searchKey} bindings={bindings} /> : <span className="kbd" aria-hidden="true">/</span>}
           </div>
-          {(matches.length > 0 || sched) && (
+          {(matches.length > 0 || sched || bots) && (
             <ul className="smatches" aria-label={t('settings.matches')} ref={results} onKeyDown={onResultKey}>
               {sched && (
                 <li>
                   <button className="smatch" data-match="schedules" title={`${t('schedule.title')} · ${t('schedule.found')}`} onClick={goSchedules}>
                     {t('schedule.title')} <span className="dim">· {t('schedule.found')}</span>
+                  </button>
+                </li>
+              )}
+              {bots && (
+                <li>
+                  <button className="smatch" data-match="bots" title={t('bots.open')} onClick={goBots}>
+                    {t('bots.open')}
                   </button>
                 </li>
               )}

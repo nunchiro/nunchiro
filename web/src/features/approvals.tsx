@@ -1,23 +1,24 @@
 // Settings > Permissions & Approvals (SET-PARITY-01): the synced Allow Full access switch, Pause everything, the Mac's
-// hold time and Home chief of staff, which took the Assistants rail row. The chief section (ticket 1002 lane 1, mockup
+// hold time and the chief's section, which took the Assistants rail row. That section (mockup
 // docs/design/home-chief-of-staff-1120.html frame 5) picks the Home seat's mode (`home.chief_mode`, absent = Ask) and says
 // what is fixed; the limits are the core's launch flags and hook (crates/nunchiro-core/src/home_lock.rs), not words in the
 // brief. Owner decision B (2026-11-20): a fourth mode lets shell commands run without asking, with its warning line. The
-// chief's name is changed on its Bot page (bots/ChiefName.tsx).
+// chief's name and role title are changed on its Bot page (bots/ChiefName.tsx); the heading here is that title.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { TABLES } from '../i18n';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import { leadOf, type Team } from '../lead/lead';
 import { openSchedules } from '../schedule/schedules';
 import { readPermissions } from '../settings/agents/newDefaults';
-import { nameAssistant } from '../settings/agents/open';
 import { Reset, Row, Sec, Seg, Switch } from '../settings/shell/Row';
-import { PageSummary } from '../settings/shell/PageActions';
+import { PageActions, PageSummary } from '../settings/shell/PageActions';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsPage, type PageContext } from './registry';
-import { BotsMoved } from '../bots/BotsMoved'; // ticket 1168
-import { openBots } from '../bots/bots';
+import { OpenBots } from '../bots/BotsMoved';
+import { askNewBot, openBots } from '../bots/bots';
+import { useChiefTitle } from '../bots/chiefTitle';
 import { PauseRow } from '../settings/approvals/PauseRow';
 import { MacApps } from '../settings/approvals/MacApps';
 import { ReachOffRow } from '../settings/approvals/ReachOffRow';
@@ -80,14 +81,18 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
     ['full-access-shell', names['full-access-shell']],
   ];
   const value = MODES.includes(mode) ? (mode as Mode) : 'ask';
+  const title = useChiefTitle(t);
   return (
     <div>
+      <PageActions>
+        <OpenBots t={t} />
+      </PageActions>
       <PageSummary parts={[[t('approvals.sum.full'), full.on !== null && t(full.on ? 'approvals.sum.on' : 'approvals.sum.off')], [t('summary.mode'), modeRead && names[value]]]} />
       <ReachOffRow t={t} />
       <Sec label={t('approvals.full.section')}>
         <Row
           label={t('approvals.full.label')}
-          desc={`${t(allowFull ? 'approvals.full.onDesc' : 'approvals.full.offDesc')} ${t('approvals.full.home')}`}
+          desc={`${t(allowFull ? 'approvals.full.onDesc' : 'approvals.full.offDesc', { title })} ${t('approvals.full.home', { title })}`}
           // Back to on, the value a new install has.
           reset={full.on !== null && <Reset t={t} label={t('approvals.full.label')} show={!full.on} run={() => full.set(true)} />}
           extra={<ErrorLine t={t} error={full.error} retry={full.retry} className="err" />}
@@ -100,8 +105,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
         <Row setting="mac-hold" label={t('approvals.hold.label')} desc={t('approvals.hold.desc')} control={<span className="chip tag">{t('approvals.hold.value')}</span>} />
         <PauseRow core={core} t={t} sessions={sessions ?? []} />
       </Sec>
-      <BotsMoved t={t} />
-      <Sec id="h-home-chief" title={t('approvals.chief.section')}>
+      <Sec id="h-home-chief" title={t('approvals.chief.section', { title })}>
         <ErrorLine t={t} error={teamError} retry={loadTeam} className="err" />
         {/* Ticket 1034: the chief's job; with no chief yet, its set-up. The name is on the chief's Bot page. */}
         {lead ? (
@@ -118,7 +122,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
           <Row
             label={t('assistants.noLead')}
             control={
-              <button type="button" className="btn" onClick={nameAssistant}>
+              <button type="button" className="btn" onClick={() => (flushSync(() => closeSettings?.()), askNewBot('chief'))}>
                 {t('assistants.setUp')}
               </button>
             }

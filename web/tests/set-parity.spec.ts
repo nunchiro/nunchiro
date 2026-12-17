@@ -98,7 +98,7 @@ test('approvals_takes_the_assistants_row: the rail stays within 22 and the page 
   await expect(app.getByRole('checkbox', { name: 'Allow Full access' }).or(app.getByRole('switch', { name: 'Allow Full access' }))).toBeChecked();
   await expect(hold(app)).toHaveText('Hold to pause');
   await expect(app.locator('.settings [data-row="mac-hold"]')).toContainText('0.3s');
-  await expect(app.locator('#h-home-chief')).toHaveText('Home chief of staff');
+  await expect(app.locator('#h-home-chief')).toHaveText('Chief');
   const chief = app.locator('.settings section[aria-labelledby="h-home-chief"]');
   await expect(chief.locator('[data-setting="homeChief"]').first()).toBeVisible();
   await expect(chief.getByRole('button', { name: 'Set up', exact: true })).toBeVisible();

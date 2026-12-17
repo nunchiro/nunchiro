@@ -3,6 +3,7 @@
 declare module '../index' {
   interface AreaKeys {
     'digest.title': true;
+    'digest.open': true;
     'digest.countedBy': true;
     'digest.sinceAt': true;
     'digest.sinceDay': true;
@@ -120,6 +121,7 @@ declare module '../index' {
 
 export const en = {
   'digest.title': 'Digest',
+  'digest.open': 'Open Digest',
   'digest.countedBy': 'counted by Nunchiro',
   'digest.sinceAt': 'since you left at {at}',
   'digest.sinceDay': 'today so far',
@@ -235,6 +237,7 @@ export const en = {
 };
 export const ko = {
   'digest.title': '요약',
+  'digest.open': '요약 열기',
   'digest.countedBy': 'Nunchiro 집계',
   'digest.sinceAt': '{at}에 자리를 비운 뒤로',
   'digest.sinceDay': '오늘 지금까지',
@@ -350,6 +353,7 @@ export const ko = {
 };
 export const ja = {
   'digest.title': 'ダイジェスト',
+  'digest.open': 'ダイジェストを開く',
   'digest.countedBy': 'Nunchiro が集計',
   'digest.sinceAt': '{at} に離れてから',
   'digest.sinceDay': '今日これまで',
@@ -465,6 +469,7 @@ export const ja = {
 };
 export const zhHans = {
   'digest.title': '摘要',
+  'digest.open': '打开摘要',
   'digest.countedBy': '由 Nunchiro 统计',
   'digest.sinceAt': '自你 {at} 离开以来',
   'digest.sinceDay': '今天到目前为止',
@@ -580,6 +585,7 @@ export const zhHans = {
 };
 export const zhHant = {
   'digest.title': '摘要',
+  'digest.open': '打開摘要',
   'digest.countedBy': '由 Nunchiro 統計',
   'digest.sinceAt': '自你 {at} 離開以來',
   'digest.sinceDay': '今天到目前為止',
@@ -695,6 +701,7 @@ export const zhHant = {
 };
 export const es = {
   'digest.title': 'Resumen',
+  'digest.open': 'Abrir el resumen',
   'digest.countedBy': 'contado por Nunchiro',
   'digest.sinceAt': 'desde que te fuiste a las {at}',
   'digest.sinceDay': 'hoy hasta ahora',
@@ -810,6 +817,7 @@ export const es = {
 };
 export const fr = {
   'digest.title': 'Résumé',
+  'digest.open': 'Ouvrir le résumé',
   'digest.countedBy': 'compté par Nunchiro',
   'digest.sinceAt': 'depuis votre départ à {at}',
   'digest.sinceDay': 'aujourd’hui jusqu’ici',
@@ -925,6 +933,7 @@ export const fr = {
 };
 export const pt = {
   'digest.title': 'Resumo',
+  'digest.open': 'Abrir o resumo',
   'digest.countedBy': 'contado pelo Nunchiro',
   'digest.sinceAt': 'desde que você saiu às {at}',
   'digest.sinceDay': 'hoje até agora',

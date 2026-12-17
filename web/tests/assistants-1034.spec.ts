@@ -1,5 +1,6 @@
 // Tickets 1032 and 1034 (mockup docs/design/bot-statusbar-1121/index.html parts 2 and 3; owner 2026-11-21): the personal
-// assistants' group is named "Assistants", it shows before any assistant is set up (one quiet "Chief · Set up" row), the
+// assistants' group is named "Assistants", it shows before any assistant is set up (one quiet "Chief · Set up" row, which
+// opens New bot with the office notes chosen), the
 // onboarding step "Name your assistant" names the main assistant without starting it, and the name is changed later at the
 // head of its Bot page (SET-PARITY-01); the chief's settings are a section of Settings > Permissions & Approvals; an open
 // seat's tab and header follow a rename.
@@ -29,7 +30,7 @@ const onboarding = async (app: Page) => {
   await goPage(app, 'onboarding');
 };
 
-test('set_up_row (1032): with no assistant the tree shows the Assistants group with one quiet "Chief · Set up" row; a press opens the name field; folding hides the row', async ({ app, core }) => {
+test('set_up_row (1032): with no assistant the tree shows the Assistants group with one quiet "Chief · Set up" row; a press opens New bot; folding hides the row', async ({ app, core }) => {
   const project = core.project('nunchiro');
   core.shell(project, 'alpha');
   await openWindow(app, {}, core);
@@ -43,16 +44,14 @@ test('set_up_row (1032): with no assistant the tree shows the Assistants group w
   const heights = await row.evaluate((e) => [e.getBoundingClientRect().height, parseFloat(getComputedStyle(e).getPropertyValue('--row'))]);
   expect(heights[0]).toBe(heights[1]);
 
-  // The whole row is the button: it opens the step that names the assistant, with the default name selected.
+  // The whole row is the button: it opens New bot with the office notes chosen, and starts nothing.
   await row.click();
-  await expect(step(app, 'assistant')).toHaveAttribute('aria-current', 'step');
-  await expect(nameField(app)).toBeFocused();
-  await expect(nameField(app)).toHaveValue('Chief');
-  expect(await nameField(app).evaluate((e: HTMLInputElement) => [e.selectionStart, e.selectionEnd])).toEqual([0, 5]);
+  const made = app.getByRole('dialog', { name: 'New bot' });
+  await expect(made.locator('[data-template="chief"]')).toHaveAttribute('aria-pressed', 'true');
   expect(sessions(core).filter((s) => s.teammate)).toEqual([]);
 
   // Folding the group leaves only its head.
-  await closeSettings(app);
+  await made.getByRole('button', { name: 'Cancel', exact: true }).click();
   await group(app).locator('.chev').click();
   await expect(row).toHaveCount(0);
   await expect(group(app).locator('.row.head')).toBeVisible();
@@ -68,15 +67,18 @@ test('name_your_assistant (1034): the optional step before the first session sav
   await expect(panel(app).locator('h3')).toHaveText('Name your bot');
   await expect(panel(app)).toContainText('Optional.');
   await expect(panel(app).locator('.ob-pill')).toHaveText('Not done');
+  await expect(nameField(app)).toBeFocused();
   await expect(nameField(app)).toHaveValue('Chief');
+  expect(await nameField(app).evaluate((e: HTMLInputElement) => [e.selectionStart, e.selectionEnd])).toEqual([0, 5]);
   await expect(nameField(app)).toHaveAttribute('maxlength', '40');
   await expect(panel(app)).toContainText("The bot's seat is a Claude seat.");
   await expect(panel(app)).toContainText('Nothing starts until you open it.');
   await expect(panel(app).getByRole('button', { name: 'Skip', exact: true })).toBeVisible();
   // Mockup 3-1: the field and the "Runs on" value sit beside their labels, not on a line under them.
   const rows = panel(app).locator('.ob-rows .srow');
-  await expect(rows).toHaveCount(2);
-  for (const r of await rows.all()) {
+  await expect(rows).toHaveCount(3); // the name, the role title, what it runs on
+  // (The role title's presets and field are a line of their own under their label: they do not fit beside it.)
+  for (const r of await rows.filter({ hasNot: app.locator('[data-chief-pick]') }).all()) {
     const [lab, ctl] = [(await r.locator('.slab').boundingBox())!, (await r.locator('.sctl').boundingBox())!];
     expect(ctl.x).toBeGreaterThanOrEqual(lab.x + lab.width);
     expect(ctl.y).toBeLessThan(lab.y + lab.height);
@@ -182,7 +184,7 @@ test('legacy_connectors_section_removed: Permissions & Approvals has no connecto
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'approvals');
-  await expect(app.locator('.settings #h-home-chief')).toHaveText('Home chief of staff');
+  await expect(app.locator('.settings #h-home-chief')).toHaveText('Chief');
   await expect(app.locator('.settings #assistants-connectors')).toHaveCount(0);
   await expect(app.locator('input[data-setting="homeConnectors"]')).toHaveCount(0);
 });

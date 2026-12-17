@@ -33,7 +33,7 @@ test('approvals_legacy_connectors_removed_reach_off_kept: 4-row connectors card 
   // Core Permissions & Approvals controls remain intact.
   await expect(app.locator('.settings input[data-setting="allowFullAccess"]')).toBeChecked();
   await expect(app.locator('.settings [data-setting="pauseEverything"]')).toBeVisible();
-  await expect(app.locator('.settings #h-home-chief')).toHaveText('Home chief of staff');
+  await expect(app.locator('.settings #h-home-chief')).toHaveText('Chief');
   await expect(app.locator('.settings [data-setting="homeChief"]').first()).toBeVisible();
 
   // Clicking Edit job opens the chief's Bot page in Bots view with the job editor directly visible.
@@ -113,13 +113,13 @@ test('settings_team_slimmed_to_rules_and_levels: project rules and levels stay, 
   await goPage(app, 'team');
   await expect(app.locator('.settings .phd h1')).toHaveText('Team');
 
-  // Project rules and levels & worker models remain.
+  // Project rules and the Levels line remain; the worker model rows are in Bots, under Models and limits.
   const body = app.locator('.spage > .sbody');
   await expect(body.locator('#h-place')).toBeVisible();
   await expect(body.locator('#h-workers')).toBeVisible();
   await expect(body.locator('[data-setting="levels"]')).toBeVisible();
-  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toBeVisible();
-  await expect(body.getByRole('combobox', { name: 'Upper limit' })).toBeVisible();
+  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toHaveCount(0);
+  await expect(body.getByRole('combobox', { name: 'Upper limit' })).toHaveCount(0);
 
   // Single Open Bots button in PageActions opens the Bots view.
   await expect(app.locator('.settings [data-open-bots]')).toHaveCount(1);

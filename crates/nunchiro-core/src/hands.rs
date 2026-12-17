@@ -7,6 +7,8 @@
 //! - Exact-card Outbox + Effect State Machine (`outbox::effect`) for all 5 Layer 1 writes.
 //! - Shortcut owner allowlist + SHA-256 content-hash pinning with automatic revocation (`shortcuts`).
 pub mod allowlist;
+pub mod authority;
+pub(crate) mod autonomy;
 pub mod broker;
 mod door;
 pub mod fill;
@@ -16,6 +18,7 @@ pub mod lease;
 pub mod live;
 pub mod log;
 pub mod peer_sig;
+mod policy;
 pub mod shortcuts;
 pub mod signin;
 pub mod stage;
@@ -38,6 +41,13 @@ use serde_json::{Value, json};
 use sha2::Digest;
 use std::path::Path;
 use std::time::Duration;
+
+/// What Hands does once as the core starts: old pictures go, and the settings' Keychain key is read while this build may
+/// still read it.
+pub(crate) fn core_start(home: &Path) {
+    witness::sweep(home);
+    authority::warm(home);
+}
 
 /// Signing channel determining helper bundle ID and Application Support staging folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +169,19 @@ pub trait OutboxBridge {
     }
     /// Retires any open Hands owner cards targeting `bundle_id` (called on `AppRevoke`).
     fn retire_hands_cards_for_bundle(&self, _bundle_id: &str) {}
+    /// The bot whose own session calls, when its Reach lets it use Mac apps.
+    fn own_bot(&self) -> Option<autonomy::OwnBot> {
+        None
+    }
+    /// The caller, and every session it comes from, read nothing from the web or mail, and the core could tell. What
+    /// Hands itself read does not count.
+    fn reads_clean(&self) -> bool {
+        false
+    }
+    /// Puts the work of a run that ended into the owner's Digest.
+    fn record_run(&self, _session_id: &str, _log: lease::RunLog) {}
+    /// Too many misses in a minute set the session's Mac app work back to `Careful`: the owner hears it.
+    fn breaker_tripped(&self, _session_id: &str, _bundle_id: &str) {}
     /// Retires open Hands owner cards for `(session_id, bundle_id)` (called on targeted `LeaseRevoke`).
     fn retire_hands_cards_for_session_bundle(&self, _session_id: &str, _bundle_id: &str) -> u32 {
         0
@@ -172,33 +195,18 @@ pub trait OutboxBridge {
 /// The operations the window on this Mac may send: the Hands pane and the Mac apps list. Both places that take window
 /// requests ask here, so they cannot drift apart.
 pub(crate) fn is_owner_window_op(req: &HandsReq) -> bool {
-    matches!(
-        req,
-        HandsReq::PaneState
-            | HandsReq::Status
-            | HandsReq::KillSwitch { .. }
-            | HandsReq::Resume
-            | HandsReq::Takeover { .. }
-            | HandsReq::HandBack { .. }
-            | HandsReq::SignInPlace { .. }
-            | HandsReq::ClearSignInLock { .. }
-            | HandsReq::WitnessShot { .. }
-            | HandsReq::WitnessPick { .. }
-            | HandsReq::LiveStreamStart { .. }
-            | HandsReq::LiveStreamStop { .. }
-            | HandsReq::LiveFrame { .. }
-            | HandsReq::AppAllowlist
-            | HandsReq::AppAllow { .. }
-            | HandsReq::AppRevoke { .. }
-            | HandsReq::LeaseAllow { .. }
-            | HandsReq::FillAllow { .. }
-            | HandsReq::SecretSheet { .. }
-            | HandsReq::SecretSheetState { .. }
-            | HandsReq::CodePanel { .. }
-            | HandsReq::VaultList { .. }
-            | HandsReq::VaultRemove { .. }
-            | HandsReq::VaultWipe
-    )
+    // What only the window may send, and what it shares with the owner's socket.
+    req.access().owner == nunchiro_vocab::OwnerAccess::WindowOnly
+        || matches!(
+            req,
+            HandsReq::PaneState
+                | HandsReq::Status
+                | HandsReq::KillSwitch { .. }
+                | HandsReq::WitnessShot { .. }
+                | HandsReq::AppAllowlist
+                | HandsReq::AppRevoke { .. }
+                | HandsReq::LeaseRevoke { .. }
+        )
 }
 
 /// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
@@ -718,6 +726,7 @@ fn handle_lease_request(
             "hands_lease_request must be called from an agent session; the owner does not need a lease",
         ));
     };
+    lease::for_home(home).check_run(session_id)?;
     // The moment of the asking: a stop from here on ends the card.
     let stamp = steer::stamp(home, session_id);
     // Fail-closed "No kill-switch, no lease" gate before raising any lease request. After an owner Stop the helper is
@@ -732,6 +741,9 @@ fn handle_lease_request(
         .is_some()
     {
         return Err(lease::busy());
+    }
+    if let Some(started) = autonomy::start_unasked(home, caller, session_id, &target, outbox)? {
+        return Ok(started);
     }
     let card = step::lease_card(session_id, target, note.as_deref());
     let card_id = outbox.ask_hands_card(card)?;
@@ -754,9 +766,7 @@ fn handle_lease_revoke(
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     check_owner_not_under_holder(caller)?;
-    let now_ms = crate::queue::now_ms();
-    let leases = lease::for_home(home);
-    let revoked = leases.revoke(lease_id.as_deref());
+    let revoked = lease::for_home(home).revoke(lease_id.as_deref());
     // The revoked chat and app stay stopped: only the owner's Yes on a new card starts Hands for them again.
     let stops: Vec<latch::LatchScope> = revoked
         .iter()
@@ -780,31 +790,40 @@ fn handle_lease_revoke(
         }
         log::for_home(home).clear_all();
     } else {
-        for (sid, bid) in revoked {
-            step::invalidate_for(home, &sid, &bid);
-            // A verb of this session that already left for the helper must not land after the revoke.
-            let others = steer::advance(home, &sid, steer::Steer::Moved);
-            let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
-            close_others(
-                outbox,
-                &sid,
-                &others,
-                &format!("Your Hands lease for {bid} was revoked"),
-            );
-            if !leases.has_any_lease_for_bundle(&bid, now_ms) {
-                witness::clear_bundle(home, &bid);
-                let had_live = live::for_home(home).clear_bundle(&bid);
-                log::for_home(home).clear_outline_for_bundle(&bid);
-                let broker = broker::for_home(home);
-                broker.request_witness_evict(&bid);
-                if had_live {
-                    broker.request_live_stream_stop(Some(&bid));
-                }
-            }
-        }
+        drop_revoked(home, revoked, "was revoked", outbox);
     }
     lease::disarm_if_idle(home);
     Ok(HandsReply::Ack)
+}
+
+/// Cleans up after leases that the owner ended one by one: nothing that was asked under them lands any more.
+fn drop_revoked(
+    home: &Path,
+    revoked: Vec<(String, String)>,
+    how: &str,
+    outbox: &impl OutboxBridge,
+) {
+    let now_ms = crate::queue::now_ms();
+    let leases = lease::for_home(home);
+    policy::note_stopped(home, &revoked);
+    for (sid, bid) in revoked {
+        step::invalidate_for(home, &sid, &bid);
+        // A verb of this session that already left for the helper must not land after the revoke.
+        let others = steer::advance(home, &sid, steer::Steer::Moved);
+        let _ = outbox.retire_hands_cards_for_session_bundle(&sid, &bid);
+        let why = format!("Your Hands lease for {bid} {how}");
+        close_others(outbox, &sid, &others, &why);
+        if !leases.has_any_lease_for_bundle(&bid, now_ms) {
+            witness::clear_bundle(home, &bid);
+            let had_live = live::for_home(home).clear_bundle(&bid);
+            log::for_home(home).clear_outline_for_bundle(&bid);
+            let broker = broker::for_home(home);
+            broker.request_witness_evict(&bid);
+            if had_live {
+                broker.request_live_stream_stop(Some(&bid));
+            }
+        }
+    }
 }
 
 /// The session is done with an app: its own lease ends, with its open cards there. No stop, and no other app changes.
@@ -898,6 +917,10 @@ fn handle_app_revoke(
     // Also when the app was not on the list: nothing of it may stay.
     lost.extend(lease::cut_bundle(home, bundle_id));
     latch::forget_app(home, bundle_id);
+    if let Err(e) = authority::sweep(home) {
+        // Harmless: an entry counts for the very record it was made for, and that one is revoked.
+        eprintln!("hands: settings of {bundle_id} stay in the file: {e}");
+    }
     outbox.retire_hands_cards_for_bundle(bundle_id);
     for (sid, others) in lost {
         let why = format!("Access to {bundle_id} was revoked");
@@ -1000,6 +1023,10 @@ fn handle_verb_or_allowlist(
             bundle_id,
             window_id,
         } => handle_witness_pick(home, caller, bundle_id, window_id),
+        req @ (HandsReq::MacApps
+        | HandsReq::MacAppChange { .. }
+        | HandsReq::MacAppIcon { .. }
+        | HandsReq::RunningApps) => policy::handle(home, caller, req, outbox),
         other => live::handle_live_req(home, caller, other),
     }
 }

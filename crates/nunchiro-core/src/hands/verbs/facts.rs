@@ -325,6 +325,7 @@ pub(super) fn control_facts<'a>(
             in_web_content: witness.in_web_content,
             has_outward_default,
             has_destructive_default,
+            secure_field: witness.secure_field,
         },
         value_text,
         option,

@@ -1,4 +1,4 @@
-use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
+use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq, MacAppChange};
 use nunchiro_vocab::{FillKind, VaultItem, VerifiedPlace};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Serialize;
@@ -132,6 +132,16 @@ pub(super) enum HandsReqMirror {
     LeaseDone { bundle_id: String },
     #[serde(rename = "hands_lease_allow")]
     LeaseAllow { card_id: String, read_text: bool },
+    #[serde(rename = "hands_step_allow")]
+    StepAllow { card_id: String, remember: bool },
+    #[serde(rename = "hands_mac_apps")]
+    MacApps,
+    #[serde(rename = "hands_mac_app_change")]
+    MacAppChange { change: MacAppChange },
+    #[serde(rename = "hands_mac_app_icon")]
+    MacAppIcon { bundle_id: String },
+    #[serde(rename = "hands_running_apps")]
+    RunningApps,
     #[serde(rename = "hands_card_wait")]
     CardWait {
         card_id: String,
@@ -295,6 +305,8 @@ pub(super) enum HandsReplyMirror {
     VerbResult { verb: String, data: Value },
     #[serde(rename = "hands_app_allowlist")]
     AppAllowlist { entries: Vec<Value> },
+    #[serde(rename = "hands_mac_apps")]
+    MacApps { data: Value },
     #[serde(rename = "hands_lease_requested")]
     LeaseRequested {
         card_id: String,

@@ -481,7 +481,13 @@ pub(super) fn hide(data: &mut Value) {
             let secret = ["sha256", "witness_hash", "state_hash"];
             map.retain(|k, _| !k.starts_with("png_") && !secret.iter().any(|s| k.ends_with(s)));
             let role = map.get("role").and_then(Value::as_str).unwrap_or("");
-            let (typed, listed) = (TEXT_ROLES.contains(&role), LISTED_ROLES.contains(&role));
+            let typed = TEXT_ROLES.contains(&role);
+            // A tab of a window or a page is a radio button with a subrole. Where none is given it can be a tab.
+            let tab = match map.get("subrole").and_then(Value::as_str) {
+                Some(subrole) => subrole == "AXTabButton",
+                None => role == "AXRadioButton",
+            };
+            let listed = tab || LISTED_ROLES.contains(&role);
             if typed {
                 map.insert("value".into(), json!(taint::HIDDEN));
             }

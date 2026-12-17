@@ -430,8 +430,13 @@ final class AXEngine: @unchecked Sendable {
     /// Pressed like controls, but their title is what the app lists (a file, a mail), not a control's label.
     static let listItemRoles: Set<String> = ["AXRow", "AXCell", "AXOutlineRow"]
 
-    static func isControlRole(_ role: String) -> Bool {
-        interactiveRoles.contains(role) && !listItemRoles.contains(role)
+    /// A tab, whose title is that of its window or page. macOS gives most of them the role of a radio button.
+    static func isTabRole(_ role: String, subrole: String) -> Bool {
+        role == "AXTab" || subrole == "AXTabButton"
+    }
+
+    static func isControlRole(_ role: String, subrole: String) -> Bool {
+        interactiveRoles.contains(role) && !listItemRoles.contains(role) && !isTabRole(role, subrole: subrole)
     }
 
     static let selectableRoles: Set<String> = [

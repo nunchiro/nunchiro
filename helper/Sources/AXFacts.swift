@@ -1908,7 +1908,8 @@ extension AXEngine {
         }
         var probedTitleWithoutReadText = false
         let hiddenTitles = ["Code 482910"]
-        guard !Self.isControlRole("AXStaticText"), !Self.isControlRole("AXRow"), Self.isControlRole("AXButton"),
+        guard !Self.isControlRole("AXStaticText", subrole: ""), !Self.isControlRole("AXRow", subrole: ""),
+              Self.isControlRole("AXButton", subrole: ""),
               Self.shownWindowTitle("Re: the offer", index: 3, readText: false) == "Window 3",
               Self.shownWindowTitle("Re: the offer", index: 3, readText: true) == "Re: the offer",
               Self.labelsOnlyWindowQuery("") == "", Self.labelsOnlyWindowQuery(" 2 ") == "2",

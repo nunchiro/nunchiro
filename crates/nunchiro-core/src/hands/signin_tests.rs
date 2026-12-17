@@ -92,6 +92,38 @@ fn hide_takes_window_titles_row_names_and_the_hashes_of_them() {
     }
 }
 
+/// macOS calls the tab of a window or a page a radio button, and only its subrole tells them apart. The tree of an older
+/// helper names no subrole, so there every radio button can be a tab.
+#[test]
+fn hide_takes_the_names_of_tabs_that_look_like_radio_buttons() {
+    let named = |role: &str, subrole: Option<&str>, name: &str| {
+        let mut node = json!({ "role": role, "title": name, "label": name, "description": name });
+        if let Some(subrole) = subrole {
+            node["subrole"] = json!(subrole);
+        }
+        node
+    };
+    let tab = || named("AXRadioButton", Some("AXTabButton"), "CANARY");
+    let mut data = json!({
+        "elements": [tab(), named("AXRadioButton", Some(""), "Remember me")],
+        "tree": { "role": "AXWindow", "children": [
+            { "role": "AXTabGroup", "children": [tab(), named("AXRadioButton", None, "CANARY")] },
+        ] },
+    });
+    hide(&mut data);
+    assert!(!data.to_string().contains("CANARY"), "{data}");
+    let tabs = &data["tree"]["children"][0]["children"];
+    for node in [&data["elements"][0], &tabs[0], &tabs[1]] {
+        for key in ["title", "label", "description"] {
+            assert_eq!(node[key], taint::HIDDEN, "{key}");
+        }
+    }
+    assert_eq!(
+        data["elements"][1]["label"], "Remember me",
+        "a real radio button keeps its name"
+    );
+}
+
 /// A helper that ignores "labels only" still leaks nothing.
 #[test]
 fn hide_takes_every_text_and_picture_out() {

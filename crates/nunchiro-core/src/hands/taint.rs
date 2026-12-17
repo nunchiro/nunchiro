@@ -141,16 +141,21 @@ pub fn locked(home: &Path, bundle_id: &str) -> bool {
 
 /// Locks a process. `true`: it was not locked before. An error means that nothing is locked, so the owner must not be
 /// told to type. A lock keeps its form only while that is the only one: the proof that one form is gone says nothing
-/// about another, nor about what was typed before any form was seen.
-pub fn add(home: &Path, lock: Lock) -> Result<bool, String> {
+/// about another, nor about what was typed before any form was seen, as in a process that a lock waited for.
+pub fn add(home: &Path, mut lock: Lock) -> Result<bool, String> {
     let mut new = true;
     change(home, |locks| {
         // The process that a lock without one waited for.
+        let waited = locks.iter().any(|l| l.pid == 0 && l.of(&lock.bundle_id));
+        if waited {
+            new = false;
+            lock.form = None;
+        }
         locks.retain(|l| l.pid != 0 || !l.of(&lock.bundle_id));
         match locks.iter_mut().find(|l| l.same_process(&lock)) {
             Some(held) => {
                 new = false;
-                if lock.form.is_some() && lock.form != held.form {
+                if waited || (lock.form.is_some() && lock.form != held.form) {
                     held.form = None;
                 }
             }

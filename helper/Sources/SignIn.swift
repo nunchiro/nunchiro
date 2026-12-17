@@ -267,10 +267,13 @@ extension AXEngine {
             guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
             return RealAXNode(element: raw as! AXUIElement, timeoutSeconds: axTimeoutSeconds)
         }
-        let windows = axWindows(of: app, expectedPid: proc.pid)
+        let (raw, err) = axAttributeWithStatus(app, kAXWindowsAttribute)
+        let windows = (raw as? [AXUIElement] ?? []).filter { elementBelongsToPid($0, proc.pid) }
         let window = focusedOrMainWindow(of: app, expectedPid: proc.pid, fallbackWindows: windows)
             .map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) }
-        let page = signInPage(focused: focused, window: window, webExpected: proc.isElectron || browser)
+        let page = signInPage(
+            focused: focused, window: window,
+            webExpected: proc.isElectron || browser || Self.placeIsUnread(windows: err, focused: focused != nil))
         out["web"] = page.web
         if let near = page.nearest { out["nearest"] = near }
         if let outer = page.outermost { out["outermost"] = outer }
@@ -286,6 +289,12 @@ extension AXEngine {
             out["form_window"] = Int(wid)
         }
         return out
+    }
+
+    /// Whether nothing says where the owner is: an app whose windows cannot be read, with the keyboard nowhere, is not a
+    /// screen without a page.
+    static func placeIsUnread(windows: AXError, focused: Bool) -> Bool {
+        windows != .success && !focused
     }
 
     private func electronTreeIsReady(_ proc: VerifiedTargetProcess, _ app: AXUIElement) -> Bool {
@@ -418,6 +427,31 @@ extension AXEngine {
         let native = try window(name)
         try check(!engine.signInPage(focused: nil, window: native, webExpected: false).web, "a native screen has no page")
         try check(engine.signInPage(focused: nil, window: native, webExpected: true).web, "an Electron app always has one")
+        for err in [AXError.cannotComplete, .apiDisabled, .noValue] {
+            try check(Self.placeIsUnread(windows: err, focused: false), "windows that were not read can have a page")
+            try check(!Self.placeIsUnread(windows: err, focused: true), "the keyboard still says where the owner is")
+        }
+        try check(!Self.placeIsUnread(windows: .success, focused: false), "an app that lists its windows was read")
+        let nowhere = engine.signInPage(focused: nil, window: nil, webExpected: true)
+        try check(nowhere.web && nowhere.nearest == nil, "and then the address is unread")
+
+        // The snapshot of a locked app: a tab's title is that of its window or page, and the tree must not name it.
+        let tabbed = try window(
+            #"{"role":"AXTabGroup","children":["#
+                + #"{"role":"AXRadioButton","subrole":"AXTabButton","title":"CANARY window"},"#
+                + #"{"role":"AXTab","title":"CANARY page"},{"role":"AXRadioButton","title":"Remember me"}]}"#)
+        for readText in [false, true] {
+            let walked = engine.walkSnapshotNodes(
+                root: tabbed, expectedPid: 1, bundleId: "a", teamId: "b", windowTitle: "w", includeTree: true,
+                readText: readText)
+            let shown = String(describing: walked.treeNode ?? [:])
+            try check(shown.contains("CANARY") == readText, "the title of a tab in a labels-only tree: \(shown)")
+            try check(shown.contains("Remember me"), "a radio button keeps its label")
+            // The core hides these by the subrole.
+            try check(
+                walked.elementsJson.contains { ($0["subrole"] as? String) == "AXTabButton" }, "a tab is told by its subrole")
+        }
+
         let broken = try window(#"{"role":"AXGroup","ax_error":true}"#)
         try check(engine.signInPage(focused: nil, window: broken, webExpected: false).web, "a part that was not read can be one")
 

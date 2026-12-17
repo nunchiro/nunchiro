@@ -217,3 +217,21 @@ fn an_app_that_restarted_under_the_owner_stays_locked() {
     next.quit();
     assert!(!any(&h.0));
 }
+
+/// What the owner typed before the new process was seen has no proof, so the form that it shows first must not end the
+/// lock. A start that fails after that must not take the lock away either.
+#[test]
+fn a_lock_that_waited_for_its_process_never_gets_a_form() {
+    let h = Home::new("pending");
+    let app = App::start();
+    let with = |form: Option<Form>| Lock { form, ..app.lock() };
+    keep(&h.0, APP, 5).unwrap();
+    assert_eq!(
+        add(&h.0, with(form(8))),
+        Ok(false),
+        "the app was locked before"
+    );
+    assert_eq!(locks(&h.0).unwrap(), [with(None)]);
+    add(&h.0, with(form(8))).unwrap();
+    assert_eq!(locks(&h.0).unwrap(), [with(None)], "nor later");
+}

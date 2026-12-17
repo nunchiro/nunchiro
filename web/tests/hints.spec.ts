@@ -85,7 +85,7 @@ test('Settings > Keys > Hints: the alphabet typed in the field shows in the prev
   await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   const section = app.getByRole('region', { name: 'Hints' });
-  const preview = section.getByRole('img', { name: /preview/i });
+  const preview = section.getByRole('group', { name: /Hint preview/ });
   const field = section.getByRole('textbox', { name: 'Hint alphabet' });
   await expect(field).toHaveValue('asdfjklghewruiopqtyvcmnxzb1234567890');
   await expect(preview.locator('[data-hint-kind="left"]')).toHaveText(['a', 'd', 'f']);

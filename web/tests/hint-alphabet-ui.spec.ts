@@ -153,8 +153,7 @@ test('settings_field_and_drawing_edit_one_value', async ({ app, core }) => {
   await openWindow(app);
   const section = await openHintsSettings(app);
   const field = section.getByRole('textbox', { name: 'Hint alphabet' });
-  const board = app.getByRole('group', { name: 'Keyboard' });
-  await section.getByText('Advanced · key names, keyboard drawing').click(); // the drawing sits in the Advanced fold (ticket 250 r3)
+  const board = app.getByRole('group', { name: 'Keyboard', exact: true });
   await field.fill('jkmn');
   await expect(board.locator('[data-code="KeyJ"] .dot[data-type="index"]')).toHaveCount(1);
   await expect(board.locator('[data-code="Digit1"] .dot')).toHaveCount(0);
@@ -182,14 +181,22 @@ test('alphabet_duplicate_message', async ({ app, core }) => {
   await expect(section.getByRole('alert')).toHaveCount(0);
 });
 
-test('kind_key_greyed_used_as_kind_key', async ({ app, core }) => {
+test('kind_key_marked_on_the_drawing', async ({ app, core }) => {
   demo(core);
   await openWindow(app);
   const section = await openHintsSettings(app);
-  const used = section.getByRole('list', { name: 'Keys used in labels' }).locator('[data-used-as-kind]');
-  // Ticket 389: only the s and p prefix keys leave the labels; the Shift filter keys (t l r w f u h o) label too.
-  await expect(used).toHaveText(['s', 'p'].map((k) => new RegExp(`${k}\\s*used as kind key`)));
-  await expect(section.getByText('used as kind key').first()).toBeVisible();
+  const board = section.getByRole('group', { name: 'Keyboard', exact: true });
+  // Only the s and p prefix keys leave the labels: their keys carry a kind dot and no letter dot. The Shift filter keys
+  // (t l r w f u h o) are kind keys and label too, so they carry both.
+  for (const code of ['KeyS', 'KeyP']) {
+    await expect(board.locator(`[data-code="${code}"] .dot[data-type="kind"]`)).toHaveCount(1);
+    await expect(board.locator(`[data-code="${code}"] .dot[data-type="index"]`)).toHaveCount(0);
+  }
+  await expect(board.locator('[data-code="KeyT"] .dot')).toHaveCount(2);
+  // The letters in the field still hold them (the alphabet is stored whole); a click on one says why it is not a letter.
+  await expect(section.getByRole('textbox', { name: 'Hint alphabet' })).toHaveValue(/p.*s|s.*p/);
+  await board.locator('[data-code="KeyS"]').click();
+  await expect(section.getByRole('status').filter({ hasText: 's starts the labels for Sessions' })).toBeVisible();
 });
 
 test('kind_key_reassign', async ({ app, core }) => {
@@ -197,16 +204,23 @@ test('kind_key_reassign', async ({ app, core }) => {
   core.shell(core.project('second'), 'one'); // two projects, so a project kind key filters instead of picking
   await openWindow(app);
   const section = await openHintsSettings(app);
-  const projects = section.getByRole('textbox', { name: 'Projects kind key' });
-  const sessions = section.getByRole('textbox', { name: 'Sessions kind key' });
+  const projects = section.locator('.kr[data-kind="project"] .cap-k');
+  const sessions = section.locator('.kr[data-kind="session"] .cap-k');
+  const board = section.getByRole('group', { name: 'Keyboard', exact: true });
   // Taking another kind's key swaps: Sessions gets p.
-  await projects.fill('s');
-  await expect(projects).toHaveValue('s');
-  await expect(sessions).toHaveValue('p');
-  // A free key moves w out of the "used" set: j is not in the alphabet, 5 is.
-  await projects.fill('5');
-  await expect(section.getByRole('list', { name: 'Keys used in labels' }).locator('[data-used-as-kind]')).toContainText(['5']);
-  await projects.fill('k');
+  await projects.click();
+  await app.keyboard.press('KeyS');
+  await expect(projects).toHaveText('s');
+  await expect(sessions).toHaveText('p');
+  // A free key: 5 is in the alphabet, so its key now shows a kind dot and no letter dot.
+  await projects.click();
+  await app.keyboard.press('Digit5');
+  await expect(projects).toHaveText('5');
+  await expect(board.locator('[data-code="Digit5"] .dot[data-type="kind"]')).toHaveCount(1);
+  await expect(board.locator('[data-code="Digit5"] .dot[data-type="index"]')).toHaveCount(0);
+  await projects.click();
+  await app.keyboard.press('KeyK');
+  await expect(projects).toHaveText('k');
   await app.keyboard.press('Escape');
   await app.locator('.tab').first().click();
   await hints(app);

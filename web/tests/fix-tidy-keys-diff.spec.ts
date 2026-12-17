@@ -53,17 +53,16 @@ test('tidy_dirty_rows_keep_a_disabled_checkbox so every name starts at the same 
   await mockupShot(app, 'v2-drafts/ko/v2-8a-compare-r3.html', 'section[aria-labelledby="h-d3"] .dlg[aria-label^="정리 ·"]', 'tidy', 'light');
 });
 
-test('hints_alphabet_and_kind_keys_are_two_cards with the keyboard on the same screen', async ({ app, core }) => {
+test('hints_parts_with_the_keyboard_drawn_on_the_same_screen', async ({ app, core }) => {
   core.shell(core.project('nunchiro'), 'ux-fix-2');
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   const hints = app.getByRole('region', { name: 'Hints', exact: true });
-  // Two cards (the letter list, the kind keys), not one block: the mockup's 설정 › 키 › 힌트 columns.
-  await expect(hints.getByRole('region', { name: /^(Hint keys|Kind keys)$/ })).toHaveCount(2); // needs 192 (ticket 250 r3): the draft's cards
-  await app.locator('details.hk-adv > summary').click(); // final.html: the drawing is in the closed Advanced fold
-  // The large keyboard is drawn inside the fold.
+  // Three cards (the prefix and preview, the kind keys, the keyboard), not one block.
+  await expect(hints.getByRole('region', { name: /^(Prefix and hints|Kind keys|Keyboard)$/ })).toHaveCount(3);
+  // The large keyboard is drawn in the open, with no fold to open first.
   await expect(hints.getByRole('group', { name: 'Keyboard', exact: true })).toBeVisible();
   fs.mkdirSync(out, { recursive: true });
   await hints.screenshot({ path: path.join(out, 'hints-app-light.png') });

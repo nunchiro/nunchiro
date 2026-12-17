@@ -31,8 +31,10 @@ test('settings_brand_colours: zero banned warm or working-blue chrome, neutral i
       const running = probe('--light-run');
       const out: string[] = [];
       // Theme preview cards and explicit chat-accent colour swatches show theme/accent samples as content.
+      // Keyboard > Hints draws blue for a hint letter and orange for a kind key (dots, preview labels and kind caps): the colours
+      // are the content there, the same sample role as a theme card.
       const exempt = (el: HTMLElement) =>
-        !!el.closest('.theme-card, .tcard, .theme-swatches, [data-theme-preview], [data-swatch]');
+        !!el.closest('.theme-card, .tcard, .theme-swatches, [data-theme-preview], [data-swatch]') || (!!el.closest('.hints-set') && el.matches('.dot, .lt, .kd, .cap-k'));
       for (const el of document.querySelectorAll<HTMLElement>(".settings[role='region'] *")) {
         if (exempt(el)) continue;
         const r = el.getBoundingClientRect();

@@ -14,7 +14,7 @@ test('hints_settings_preview_string', async ({ app, core }) => {
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   const section = app.getByRole('region', { name: 'Hints' });
   const field = section.getByRole('textbox', { name: 'Hint alphabet' });
-  const preview = section.getByRole('img', { name: /preview/i });
+  const preview = section.getByRole('group', { name: /Hint preview/ });
   const text = (kind: string) => preview.locator(`[data-hint-kind="${kind}"]`);
   // Ticket 389: the new default alphabet; projects and sessions read p1 s1 (a tab shares its session's), the bars and the
   // composer one key from their own keyboard regions.

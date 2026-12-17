@@ -151,10 +151,10 @@ test('settings_shows_letters_and_no_layout_choice (shots)', async ({ app, core }
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click();
-  await app.locator('details.hk-adv > summary').click();
   // QWERTY is the only drawing; no Display layout choice remains (owner 11-10).
+  await expect(app.getByRole('group', { name: 'Keyboard', exact: true })).toBeVisible();
   await expect(app.locator('[data-setting="hintLayout"]')).toHaveCount(0);
-  await expect(app.getByRole('group', { name: 'Keyboard' }).locator('[data-code="KeyP"]')).toHaveText('p1');
+  await expect(app.getByRole('group', { name: 'Keyboard' }).locator('[data-code="KeyP"]')).toHaveText('p');
   await app.screenshot({ path: path.join(SHOTS, `settings-hints-${test.info().project.name}.png`), fullPage: true });
 });
 

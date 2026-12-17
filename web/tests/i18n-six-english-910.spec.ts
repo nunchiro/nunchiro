@@ -72,7 +72,7 @@ async function texts(page: Page, root: string): Promise<string[]> {
   return page.evaluate((root) => {
     const out: string[] = [];
     // Agent output, terminal content, code and the Settings samples (theme cards, the font sample, the hints drawing) are content.
-    const SKIP = 'code, kbd, .kbd, .mono, .machine-mono, .xterm, .term, .clist, .dcode, .dpath, .sr, script, style, .tcards, .fsample, .hk-board, .hk-what, [aria-hidden="true"]';
+    const SKIP = 'code, kbd, .kbd, .mono, .machine-mono, .xterm, .term, .clist, .dcode, .dpath, .sr, script, style, .tcards, .fsample, .hk-board, .hk-what, .hints-set .hp, [aria-hidden="true"]';
     const base = document.querySelector(root) ?? document.body;
     const walk = document.createTreeWalker(base, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {

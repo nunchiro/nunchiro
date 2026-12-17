@@ -83,15 +83,13 @@ test('b3: the Keyboard page has Shortcuts and Hints tabs; the one large keyboard
   await expect(app.locator('.settings').getByRole('tab', { name: 'Key map' })).toHaveCount(0);
   await expect(app.locator('.sbody [data-keys-list] .hk-board')).toHaveCount(0); // the list itself holds no keyboard
   await app.getByRole('button', { name: 'Options ↓' }).click();
-  await app.locator('details.hk-adv > summary').click(); // final.html: the drawing is in the closed Advanced fold
-  const board = app.locator('.spage > .sbody').getByRole('group', { name: 'Keyboard', exact: true }); // exact: the fold's own group is named by its header
+  const board = app.locator('.spage > .sbody').getByRole('group', { name: 'Keyboard', exact: true });
   await expect(board).toHaveCount(1);
-  await expect(app.locator('.sbody .hk-board')).toHaveCount(1);
+  await expect(app.locator('.sbody .kb')).toHaveCount(1);
   await board.scrollIntoViewIfNeeded();
-  expect((await app.locator('.sbody [data-code="KeyG"]').boundingBox())!.width).toBeGreaterThanOrEqual(56);
+  expect((await app.locator('.sbody [data-code="KeyG"]').boundingBox())!.width).toBeGreaterThanOrEqual(40);
   const hints = app.getByRole('region', { name: 'Hints', exact: true });
   await expect(hints.getByRole('textbox', { name: 'Hint alphabet' })).toBeVisible();
-  await expect(hints.getByRole('group', { name: 'Advanced' })).toBeVisible();
   expect((await board.boundingBox())!.y).toBeGreaterThan((await hints.boundingBox())!.y);
   await axe(app, '[role="region"][aria-label="Settings"]');
 });

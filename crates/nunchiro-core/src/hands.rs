@@ -715,11 +715,13 @@ fn handle_lease_request(
             "hands_lease_request must be called from an agent session; the owner does not need a lease",
         ));
     };
-    lease::for_home(home).check_run(session_id)?;
-    // The moment of the asking: a stop from here on ends the card.
+    // The moment of the asking: a stop from here on ends the card, and lets no bot start on its own.
     let stamp = steer::stamp(home, session_id);
-    let asked = request_lease(home, caller, session_id, &bundle_id, note, &stamp, outbox);
+    let asked = lease::for_home(home)
+        .check_run(session_id)
+        .and_then(|()| request_lease(home, caller, session_id, &bundle_id, note, &stamp, outbox));
     if asked.is_err() {
+        autonomy::end_if_over(home, session_id, outbox);
         // The hotkey was armed for a request that gave nothing.
         lease::disarm_if_idle(home);
     }
@@ -748,7 +750,9 @@ fn request_lease(
     {
         return Err(lease::busy());
     }
-    if let Some(started) = autonomy::start_unasked(home, caller, session_id, &target, outbox)? {
+    if let Some(started) =
+        autonomy::start_unasked(home, caller, session_id, &target, stamp, outbox)?
+    {
         return Ok(started);
     }
     if autonomy::unattended(home, session_id, outbox) {
@@ -775,24 +779,33 @@ fn handle_lease_revoke(
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     check_owner_not_under_holder(caller)?;
-    let revoked = lease::for_home(home).revoke(lease_id.as_deref());
+    let leases = lease::for_home(home);
     // The revoked chat and app stay stopped: only the owner's Yes on a new card starts Hands for them again.
-    let stops: Vec<latch::LatchScope> = revoked
-        .iter()
-        .flat_map(|(sid, bid)| {
+    let stay_stopped = |lost: &[(String, String)]| {
+        let stops = lost.iter().flat_map(|(sid, bid)| {
             [
                 latch::LatchScope::Session(sid.clone()),
                 latch::LatchScope::App(bid.clone()),
             ]
-        })
-        .collect();
-    if !stops.is_empty() {
-        latch::set(home, &stops);
-    }
+        });
+        let stops: Vec<_> = stops.collect();
+        if !stops.is_empty() {
+            latch::set(home, &stops);
+        }
+    };
+    // The stop stands before the leases go, so a request that is on its way takes none after that.
+    let mut revoked = leases.held_under(lease_id.as_deref());
+    stay_stopped(&revoked);
     if lease_id.is_none() {
+        steer::stop_all(home);
+    }
+    let late = leases.revoke(lease_id.as_deref());
+    if lease_id.is_none() {
+        // Also what a request got between the first look and the stop.
+        stay_stopped(&late);
+        revoked.extend(late);
         policy::note_stopped(home, &revoked);
         step::revoke_all(home);
-        steer::stop_all(home);
         let _ = outbox.retire_all_hands_cards("lease_revoked");
         witness::clear_all(home);
         if live::for_home(home).clear_all() {
@@ -1357,10 +1370,11 @@ fn stop_all(
     // acquiring the Sessions registry lock.
     let leases = lease::for_home(home);
     leases.disarm_kill_switch();
+    // Before the leases go, so a request that is on its way takes none after that.
+    latch::set(home, &[latch::LatchScope::All]);
     let revoked = leases.revoke(None);
     policy::note_stopped(home, &revoked);
     let leases_ended = revoked.len() as u32;
-    latch::set(home, &[latch::LatchScope::All]);
     let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);
     steer::stop_all(home);

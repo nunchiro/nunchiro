@@ -113,6 +113,10 @@ pub struct AllowedAppRecord {
     pub app_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maker: Option<String>,
+    /// The owner added it without a card, and what they read there was "Read text off". Kept here because the sealed
+    /// settings can be out of reach at that moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_off: bool,
     pub added_at_ms: u64,
     #[serde(default)]
     pub revoked: bool,
@@ -256,7 +260,7 @@ impl AllowlistStore {
             electron,
             allow_browser,
         };
-        self.allow_named(entry, None, None, now_ms)
+        self.allow_named(entry, None, None, false, now_ms)
     }
 
     /// `allow` with the names the owner read on the card.
@@ -265,6 +269,7 @@ impl AllowlistStore {
         entry: AllowedAppEntry,
         app_name: Option<String>,
         maker: Option<String>,
+        text_off: bool,
         now_ms: u64,
     ) -> Result<AllowedAppRecord, String> {
         validate_allowlist_entry(&entry).map_err(format_policy_refusal)?;
@@ -275,6 +280,7 @@ impl AllowlistStore {
             allow_browser: entry.allow_browser,
             app_name,
             maker,
+            text_off,
             added_at_ms: now_ms,
             revoked: false,
             revoked_at_ms: None,

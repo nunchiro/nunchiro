@@ -199,7 +199,7 @@ fn set_bot(
         let auto = start == BotStart::Auto;
         if auto {
             // No card shows this choice to the owner any more, so what the page shows now is what they chose.
-            d.setting_mut(app).read_text.get_or_insert(true);
+            d.setting_mut(app).read_text.get_or_insert(!app.text_off);
         }
         d.grants.push(BotGrant {
             bot: bot.to_string(),
@@ -233,13 +233,13 @@ fn helper(home: &Path) -> Result<std::sync::Arc<broker::Broker>, String> {
 fn add(home: &Path, bundle_id: &str) -> Result<(), String> {
     helper(home)?;
     let target = first_use::identify(home, bundle_id)?;
-    if !first_use::allow(home, &target, crate::queue::now_ms())? {
+    // Nobody read a card about this app, so it starts with its text off.
+    if !first_use::allow(home, &target, true, crate::queue::now_ms())? {
         return Ok(());
     }
     if authority::read(home).standing != Standing::Sealed {
         return Ok(());
     }
-    // Nobody read a card about this app, so it starts with its text off.
     let kept = set(home, &target.bundle_id, |d, app| {
         d.setting_mut(app).read_text = Some(false);
         Ok(())

@@ -187,6 +187,10 @@ pub(super) fn busy() -> String {
     )
 }
 
+fn before(end: (u64, Instant), now_mono: Instant, now_ms: u64) -> bool {
+    now_mono < end.1 && now_ms < end.0
+}
+
 impl LeaseRecord {
     fn view(&self) -> LeaseView {
         LeaseView {
@@ -206,7 +210,7 @@ impl LeaseRecord {
     }
 
     fn is_live(&self, now_mono: Instant, now_ms: u64) -> bool {
-        let before = |(ms, mono): (u64, Instant)| now_mono < mono && now_ms < ms;
+        let before = |end| before(end, now_mono, now_ms);
         let idle_end = (
             self.used.0.saturating_add(self.idle_ms),
             self.used.1 + Duration::from_millis(self.idle_ms),
@@ -323,6 +327,7 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
     state.last_wall_ms = now_ms.max(state.last_wall_ms);
     state.holds.retain(|h| now_ms < h.until_ms);
     let mut dropped_bundles = Vec::new();
+    let mut spent = Vec::new();
     let holds = &state.holds;
     state.leases.retain(|l| {
         // A lease whose last op is held is not over: the op may still come back.
@@ -330,9 +335,16 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
         let live = ops && l.is_live(now_mono, now_ms);
         if !live {
             dropped_bundles.push(l.bundle_id.clone());
+            // Not used for a while is no limit: what is left of the budget stays.
+            if !ops || !l.expires.is_none_or(|end| before(end, now_mono, now_ms)) {
+                spent.push(l.session_id.clone());
+            }
         }
         live
     });
+    for session_id in spent {
+        state.note_spent(&session_id);
+    }
     for bid in dropped_bundles {
         if !state
             .leases
@@ -702,12 +714,14 @@ impl LeaseManager {
             return true;
         };
         if end == OpEnd::NotStarted {
-            s.leases[idx].ops_left = s.leases[idx].ops_left.saturating_add(1);
+            let lease = &mut s.leases[idx];
+            lease.ops_left = lease.ops_left.saturating_add(1).min(lease.ops_total);
             s.note_auto_ops(idx);
         }
         let ended = s.leases[idx].ops_left == 0 && !s.holds.iter().any(|h| h.lease_id == lease_id);
         if ended {
             s.leases.remove(idx);
+            s.note_spent(&hold.session_id);
         }
         ended
     }
@@ -756,6 +770,18 @@ impl LeaseManager {
     /// pairs that lost something, so callers can close their cards.
     pub fn revoke(&self, lease_id: Option<&str>) -> Vec<(String, String)> {
         self.revoke_where(|id, _, _| lease_id.is_none_or(|want| want == id))
+    }
+
+    /// What `revoke(lease_id)` would end now.
+    pub(super) fn held_under(&self, lease_id: Option<&str>) -> Vec<(String, String)> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = |id: &str| lease_id.is_none_or(|want| want == id);
+        let leases = s.leases.iter().filter(|l| hit(&l.lease_id));
+        let holds = s.holds.iter().filter(|h| hit(&h.lease_id));
+        leases
+            .map(|l| (l.session_id.clone(), l.bundle_id.clone()))
+            .chain(holds.map(|h| (h.session_id.clone(), h.bundle_id.clone())))
+            .collect()
     }
 
     /// Immediately revokes all active leases targeting `bundle_id` and returns the sessions that lost something.

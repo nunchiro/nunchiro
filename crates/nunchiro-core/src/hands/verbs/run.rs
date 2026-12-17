@@ -563,6 +563,17 @@ impl Act<'_> {
         (end, res)
     }
 
+    /// Runs the verb without a card, on one op of the lease.
+    fn run_unasked(
+        &self,
+        witness: Option<&step::LiveElementWitness>,
+        outbox: &impl OutboxBridge,
+    ) -> Result<HandsReply, String> {
+        let (_, res) = self.run(self.reserve()?, witness, false);
+        autonomy::end_if_over(self.home, self.session_id, outbox);
+        Ok(self.reply(res?))
+    }
+
     fn ready(
         &self,
         hold: &OpHold,
@@ -713,8 +724,7 @@ fn dispatch_agent_mutating_verb(
         return Ok(held_reply(act.verb, held));
     }
     if matches!(act.kind, HandsVerbKind::Scroll) {
-        let (_, res) = act.run(act.reserve()?, None, false);
-        return Ok(act.reply(res?));
+        return act.run_unasked(None, outbox);
     }
     let Decided {
         witness,
@@ -748,10 +758,7 @@ fn dispatch_agent_mutating_verb(
             act.ask_step(&witness, state, ruling.can_remember, outbox)
         }
         StepDecision::Refuse(detail) => Ok(act.reply(ref_stale(&detail))),
-        StepDecision::Press(_) | StepDecision::Step(_) => {
-            let (_, res) = act.run(act.reserve()?, Some(&witness), false);
-            Ok(act.reply(res?))
-        }
+        StepDecision::Press(_) | StepDecision::Step(_) => act.run_unasked(Some(&witness), outbox),
     }
 }
 

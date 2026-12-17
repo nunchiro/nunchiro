@@ -149,6 +149,19 @@ impl LeaseState {
         }
     }
 
+    /// A lease ran out of actions or of time. A run nobody watches is over with it, for every app, so it cannot go on to
+    /// the next app with a whole budget.
+    pub(super) fn note_spent(&mut self, session_id: &str) {
+        let seat = self.seat(session_id);
+        let Some(run) = seat.run.as_mut().filter(|r| r.unattended) else {
+            return;
+        };
+        run.over = true;
+        if let Some(log) = &mut seat.log {
+            log.end = HandsEnd::LimitReached;
+        }
+    }
+
     pub(super) fn note_ran(&mut self, session_id: &str, now_ms: u64) {
         if let Some(log) = &mut self.seat(session_id).log {
             log.ops = log.ops.saturating_add(1);
@@ -285,7 +298,9 @@ impl LeaseManager {
             .collect()
     }
 
-    /// The lease of a bot the owner lets start in the app on its own: what is left of this run's one budget.
+    /// The lease of a bot the owner lets start in the app on its own: what is left of this run's one budget. `holds`:
+    /// the session may still start. It is asked under this lock, and every stop ends the leases only after it took
+    /// effect, so no lease is left behind by a request that was on its way. It may not use this manager.
     pub(crate) fn grant_auto(
         &self,
         session_id: &str,
@@ -293,9 +308,13 @@ impl LeaseManager {
         team_id: &str,
         terms: &Terms,
         now_ms: u64,
+        holds: impl FnOnce() -> bool,
     ) -> Result<Auto, String> {
         let now_mono = Instant::now();
         let mut s = self.locked();
+        if !holds() {
+            return Err(crate::hands::step::superseded());
+        }
         super::check_ready(&s)?;
         super::purge_stale(&mut s, now_mono, now_ms);
         if let Some(at) = super::live_lease(&s, session_id, bundle_id, team_id) {
@@ -500,8 +519,11 @@ impl LeaseState {
             if !hit(lease) || lease.profile <= profile {
                 continue;
             }
+            // What is set aside now can come back, so it counts as used until then.
+            let aside = self.holds.iter().filter(|h| h.lease_id == lease.lease_id);
+            let free = budget.ops.saturating_sub(aside.count() as u32);
             lease.profile = profile;
-            lease.ops_left = lease.ops_left.min(budget.ops);
+            lease.ops_left = lease.ops_left.min(free);
             lease.ops_total = lease.ops_total.min(budget.ops);
             lease.idle_ms = budget.idle_ms;
             if let Some(ms) = budget.lease_ms {

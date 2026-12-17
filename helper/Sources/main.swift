@@ -56,7 +56,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             KillSwitch.shared.onPause = { callers in
                 // Here and now: the core hears of it only after a round trip, and a write could land meanwhile.
-                for caller in callers { ActGate.shared.pause(callerKey: caller) }
+                ActGate.shared.pause(callers)
                 BotCursorOverlay.shared.hide()
                 for caller in callers {
                     Self.reportOwnerStop(caller, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)

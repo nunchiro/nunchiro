@@ -57,7 +57,8 @@ impl AppKey {
 pub struct AppSetting {
     pub app: AppKey,
     pub profile: HandsProfile,
-    /// Where "Read window text" starts. `None`: the owner never chose, so a card starts with it on.
+    /// Where "Read window text" starts. `None`: the owner never chose here, and the app's own
+    /// record (`AllowedAppRecord::text_off`) says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_text: Option<bool>,
 }

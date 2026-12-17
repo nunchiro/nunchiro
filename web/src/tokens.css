@@ -307,6 +307,7 @@
   --teal-600: #0f766e; /* derived: docs/design/design-book/tokens.css v0.5 plugin light */
   --violet-300: #a78bfa; /* derived: docs/design/design-book/tokens.css v0.5 MCP dark */
   --violet-600: #7c3aed; /* derived: docs/design/design-book/tokens.css v0.5 MCP light */
+  --tide-600: #4b79a0; /* derived: accent fill (light), --on-primary reads on it at 4.5:1; book-tokens.css --accent-fill points here */
   /* Tree row names: 13px at the 30px row (ko/hiderows-r6.html .n 13px), 12px at compact's 22px. */
   --nav-glyph: #ffffff; /* derived: approved mockup docs/design/settings-1122/index.html .nav i color, the glyph on a Settings page tile */
   --row-rule: inset 0 1px 0 var(--tint-1); /* derived: approved mockup docs/design/settings-1122/index.html .row+.row, the faint line between a card's rows */

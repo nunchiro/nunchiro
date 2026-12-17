@@ -57,6 +57,9 @@ function pairs(t: Record<string, string>): Pair[] {
   add('idle ring, control edge', v('--faint'), B3, 3);
   add('redline, near-limit arc', v('--light-warn'), [['page', page], ['raised', raised], ['chrome glass', gc]], 3);
   add('checked control (ink)', v('--text'), [['panel', panel], ['raised', raised]], 3);
+  // A checked switch and the Settings primary: the accent as a fill. The knob and the label are --on-primary.
+  add('accent fill label and switch knob', v('--on-primary'), [['accent fill', v('--accent-fill')]], 4.5);
+  add('checked switch track (accent fill)', v('--accent-fill'), [['panel', panel], ['raised', raised]], 3);
   add('tool symbol (command)', v('--tool-cmd'), S, 3);
   add('tool symbol (skill)', v('--tool-skill'), S, 3);
   add('tool symbol (plugin)', v('--tool-plugin'), S, 3);

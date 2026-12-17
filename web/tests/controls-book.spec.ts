@@ -1,6 +1,6 @@
 // Design book, buttons, fields and focus: controls are 28 high (small 24), radius 7. Primary is the warm fill, secondary
 // the --tint-2 soft fill, quiet only text. One warm primary per view. One focus ring: 2 px --accent (no second token).
-// Checked controls are ink (--text), never blue.
+// Checked controls outside Settings are ink (--text), never blue; a Settings switch and primary take the theme accent.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -53,15 +53,14 @@ async function seedSession(app: Page, core: Core) {
   await openWindow(app);
 }
 
-test('button_kinds: main window primary is warm fill, Settings primary is neutral ink, secondary is --tint-2, 28 high (small 24), radius 7', async ({ app, core }) => {
+test('button_kinds: main window primary is warm fill, Settings primary is the theme accent, secondary is --tint-2, 28 high (small 24), radius 7', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
   await goPage(app, 'keys');
-  const [primary, onPrimary, controlBg, controlText, tint2] = [
+  const [primary, onPrimary, accentFill, tint2] = [
     await token(app, '--primary'),
     await token(app, '--on-primary'),
-    await token(app, '--control-bg'),
-    await token(app, '--control-text'),
+    await token(app, '--accent-fill'),
     await token(app, '--tint-2'),
   ];
   // A secondary: the page header's Reset all to defaults.
@@ -92,8 +91,8 @@ test('button_kinds: main window primary is warm fill, Settings primary is neutra
     }, sel);
   // Main window: warm primary.
   expect(await probeBtn('body')).toEqual({ bg: primary, fg: onPrimary, h: '28px', r: '7px', qbg: 'rgba(0, 0, 0, 0)', smh: '24px' });
-  // Settings: neutral ink primary (v0.4 quiet-chrome contract).
-  expect(await probeBtn('.settings[role="region"]')).toEqual({ bg: controlBg, fg: controlText, h: '28px', r: '7px', qbg: 'rgba(0, 0, 0, 0)', smh: '24px' });
+  // Settings: the theme accent as a fill, never ember; the label is the same --on-primary.
+  expect(await probeBtn('.settings[role="region"]')).toEqual({ bg: accentFill, fg: onPrimary, h: '28px', r: '7px', qbg: 'rgba(0, 0, 0, 0)', smh: '24px' });
 });
 
 test('button_sizes_everywhere: every visible button on every Settings page is 24 or 28 high with radius 7', async ({ app, core }) => {
@@ -109,11 +108,10 @@ test('button_sizes_everywhere: every visible button on every Settings page is 24
   expect(bad).toEqual([]);
 });
 
-test('one_focus_ring: 2 px --accent in the window, neutral ink --control-bg in Settings, no var(--ring-focus) reads', async ({ app, core }) => {
+test('one_focus_ring: 2 px --accent in the window and in Settings, no var(--ring-focus) reads', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
   const accent = await token(app, '--accent');
-  const controlBg = await token(app, '--control-bg');
   // The second focus token has no use left: no stylesheet reads it (its alias stays in the token files only).
   const uses = fs
     .readdirSync(SRC, { recursive: true, encoding: 'utf8' })
@@ -121,7 +119,7 @@ test('one_focus_ring: 2 px --accent in the window, neutral ink --control-bg in S
     .filter((f) => fs.readFileSync(path.join(SRC, f), 'utf8').includes('var(--ring-focus)'));
   expect(uses).toEqual([]);
   expect(await token(app, '--focus-ring', 'body')).toBe(accent);
-  expect(await token(app, '--focus-ring', '.settings[role="region"]')).toBe(controlBg);
+  expect(await token(app, '--focus-ring', '.settings[role="region"]')).toBe(accent);
   await goPage(app, 'keys');
   const b = app.locator('.settings[role="region"] .btn:not(:disabled)').first();
   // Keyboard focus (:focus-visible): a key press after focus, as contrast.spec's keyFocus.
@@ -133,16 +131,16 @@ test('one_focus_ring: 2 px --accent in the window, neutral ink --control-bg in S
     await b.focus();
   }
   expect(await b.evaluate((e) => e.matches(':focus-visible'))).toBe(true);
-  expect(await css(b, 'outline-style', 'outline-width', 'outline-color', 'outline-offset')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': controlBg, 'outline-offset': '2px' });
+  expect(await css(b, 'outline-style', 'outline-width', 'outline-color', 'outline-offset')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': accent, 'outline-offset': '2px' });
   const f = app.locator('.settings[role="region"] > nav input').first();
   await f.focus();
-  expect(await css(f, 'outline-style', 'outline-width', 'outline-color', 'height', 'border-top-left-radius')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': controlBg, height: '28px', 'border-top-left-radius': '7px' });
+  expect(await css(f, 'outline-style', 'outline-width', 'outline-color', 'height', 'border-top-left-radius')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': accent, height: '28px', 'border-top-left-radius': '7px' });
 });
 
-test('checked_is_ink: a switch that is on and a checked segment are ink, not blue', async ({ app, core }) => {
+test('checked_is_accent: a switch that is on is the theme accent with the --on-primary knob; a checked segment keeps its height', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
-  const text = await token(app, '--text');
+  const [accentFill, onPrimary] = [await token(app, '--accent-fill'), await token(app, '--on-primary')];
   const on = app.locator('.settings[role="region"] input.stog:checked').first();
   for (const page of await allPageIds(app)) {
     await goPage(app, page);
@@ -150,7 +148,8 @@ test('checked_is_ink: a switch that is on and a checked segment are ink, not blu
   }
   await expect(on).toBeVisible();
   // The track is drawn by the switch's ::before; the input keeps a 24 high hit box.
-  expect(await on.evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(text);
+  expect(await on.evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(accentFill);
+  expect(await on.evaluate((e) => getComputedStyle(e, '::after').backgroundColor)).toBe(onPrimary);
   expect(await css(on, 'height')).toEqual({ height: '24px' });
   expect(await on.evaluate((e) => [getComputedStyle(e, '::before').width, getComputedStyle(e, '::before').height])).toEqual(['30px', '18px']);
   const seg = app.locator('.settings[role="region"] .sseg').first();
@@ -176,14 +175,14 @@ test('one_warm_primary_per_view: main window has at most one warm button; Settin
 
 test.describe('first run', () => {
   test.use({ firstRun: true });
-  test('one_warm_primary_onboarding: Settings onboarding primary uses neutral ink, never warm ember', async ({ app }) => {
+  test('one_warm_primary_onboarding: Settings onboarding primary uses the theme accent, never warm ember', async ({ app }) => {
     await app.goto('/');
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await expect(app.locator('.ob-step').first()).toBeVisible();
-    const [primary, controlBg] = [await token(app, '--primary'), await token(app, '--control-bg')];
+    const [primary, accentFill] = [await token(app, '--primary'), await token(app, '--accent-fill')];
     const w = await warm(app, primary, true);
     expect(w, w.join(' | ')).toEqual([]);
     // A retrying read: the first screen redraws its button as its checks answer, and a one-time read of a replaced element is ''.
-    await expect(app.locator(`${SETTINGS} .btn.p`)).toHaveCSS('background-color', controlBg);
+    await expect(app.locator(`${SETTINGS} .btn.p`)).toHaveCSS('background-color', accentFill);
   });
 });

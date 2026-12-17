@@ -218,7 +218,7 @@
 .pk-help.pk-why {
   padding-top: 0; /* mockup `.why`: a row's own sentence sits right under it */
 }
-/* A switch: on is the text colour, off the line colour, not read yet dashed, unavailable faded. */
+/* A switch: on is the theme accent, off the line colour, not read yet dashed, unavailable faded. */
 .pk-tg {
   position: relative;
   flex: none;
@@ -239,10 +239,11 @@
   box-shadow: var(--shadow-card);
 }
 .pk-tg.on {
-  background: var(--text);
+  background: var(--accent-fill);
 }
 .pk-tg.on::after {
   left: 14px;
+  background: var(--on-primary);
 }
 .pk-tg.unk {
   background: transparent;

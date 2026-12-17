@@ -134,6 +134,7 @@
   --glass-float: rgb(255 255 255 / 0.82); /* menus, tooltips, popovers */
   --glass-hi: rgb(255 255 255 / 0.7); /* the glass rim */
   --accent: var(--tide-550); /* focus ring, 3:1 */
+  --accent-fill: var(--tide-600); /* checked switch, Settings primary button: --on-primary on it, 4.5:1 */
   --light-run: var(--tide-500); /* working mark and bar, 3:1 */
   --light-you: var(--ember-500); /* needs-you mark, bar and ring, 3:1 */
   --you-glow: var(--ember-400); /* needs-you glow and wash: decoration only */
@@ -181,6 +182,7 @@
     --glass-float: rgb(29 32 38 / 0.8);
     --glass-hi: rgb(255 255 255 / 0.07);
     --accent: var(--tide-300);
+    --accent-fill: var(--tide-300);
     --light-run: var(--tide-300);
     --light-you: var(--ember-300);
     --you-glow: var(--ember-300);
@@ -225,6 +227,7 @@
   --glass-float: rgb(29 32 38 / 0.8);
   --glass-hi: rgb(255 255 255 / 0.07);
   --accent: var(--tide-300);
+  --accent-fill: var(--tide-300);
   --light-run: var(--tide-300);
   --light-you: var(--ember-300);
   --you-glow: var(--ember-300);

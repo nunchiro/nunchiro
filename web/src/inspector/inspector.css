@@ -333,13 +333,13 @@
   box-shadow: var(--shadow-knob);
 }
 .insp-switch[aria-checked='true']::before {
-  background: var(--text);
+  background: var(--accent-fill);
   box-shadow: none;
 }
 .insp-switch[aria-checked='true']::after {
   left: auto;
   right: var(--sp-2);
-  background: var(--panel); /* the light knob would vanish on the ink track in dark mode */
+  background: var(--on-primary); /* reads on the accent track at 4.5:1 in light and dark */
 }
 .insp-restart {
   padding: var(--sp-4);

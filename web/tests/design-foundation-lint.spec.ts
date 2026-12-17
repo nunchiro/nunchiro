@@ -5,8 +5,8 @@
 // 4. Locks Design Book v0.5 token sync in web/src/book-tokens.css and web/src/themes/nunchiro.ts.
 // 5. Locks Design Book M04 Idle/Resting icon (`#st-idle`) and proves all contrast pairs in docs/design/design-book/index.html pass.
 // 6. Enforces that every user-facing `Settings > <Title>` reference across web, Rust, and guides names a live Settings rail page.
-// 7. Bans `arcspin` outside its keyframes (styles.css) and PlanStrip (chat/plan-strip.css), and any `var(--x)` without a
-//    fallback when `--x` is defined nowhere in web/src.
+// 7. Bans `arcspin` outside its keyframes (styles.css) and PlanStrip (chat/plan-strip.css), and any `var(--x)`, with or
+//    without a fallback, when `--x` is defined nowhere in web/src.
 // 8. Locks the HIG polish rules that CSS alone carries: contrast of dimmed or disabled text, focus rings, the Design Book switch,
 //    the 24px target floor and the long machine name.
 import { expect, test } from '@playwright/test';
@@ -253,6 +253,9 @@ const KNOWN_UNDEFINED = new Set([
   'settings/shell/shell.css --warn-bg',
   'settings/shell/shell.css --err-bg',
   'settings/shell/shell.css --err',
+  // Read with a fallback, set nowhere: the fallback is the only value that ever applies.
+  'tree/tree.css --depth',
+  'bots/bots.css --sp-24',
 ]);
 
 function sourceFiles(dir: string): string[] {
@@ -261,26 +264,55 @@ function sourceFiles(dir: string): string[] {
   );
 }
 
-test('no_undefined_css_variable_without_fallback: every var(--x) names a token that web/src defines', () => {
-  // Defined = declared (`--x:`) in any stylesheet or source file, or named as a quoted key (`'--x'`) that code sets at run time.
+/** Every custom property web/src declares: `--x:` in a stylesheet or source file, or a quoted `'--x'` key that code sets at run
+ *  time (style={{ '--x': v }}, setProperty('--x', v), a derived token map). A commented-out declaration does not count. */
+function declaredVars(files: Record<string, string>): Set<string> {
   const defined = new Set<string>();
-  for (const file of sourceFiles(SRC)) {
-    // A commented-out `--x:` must not count as a definition.
-    const raw = readFileSync(file, 'utf8');
-    const text = file.endsWith('.css') ? stripComments(raw) : stripTsComments(raw);
+  for (const [name, raw] of Object.entries(files)) {
+    const text = name.endsWith('.css') ? stripComments(raw) : stripTsComments(raw);
     for (const m of text.matchAll(/(--[\w-]+)\s*:/g)) defined.add(m[1]);
     for (const m of text.matchAll(/['"`](--[\w-]+)['"`]/g)) defined.add(m[1]);
   }
+  return defined;
+}
+
+/** Each `var(--x)` or `var(--x, fallback)` in `css` (file name -> text) whose `--x` is declared nowhere. A fallback does not
+ *  excuse it: a name that nothing sets is a typo or a deleted token, and the fallback hides that. */
+function undefinedVars(css: Record<string, string>, defined: Set<string>, known = new Set<string>()): string[] {
   const bad: string[] = [];
-  for (const file of cssFiles(SRC)) {
-    const rel = relative(SRC, file);
-    stripComments(readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
-      for (const m of line.matchAll(/var\(\s*(--[\w-]+)\s*([,)])/g)) {
-        if (m[2] === ')' && !defined.has(m[1]) && !KNOWN_UNDEFINED.has(`${rel} ${m[1]}`)) bad.push(`${rel}:${i + 1}: ${m[1]} is defined nowhere and has no fallback`);
+  for (const [rel, text] of Object.entries(css)) {
+    stripComments(text).split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/var\(\s*(--[\w-]+)\s*[,)]/g)) {
+        if (!defined.has(m[1]) && !known.has(`${rel} ${m[1]}`)) bad.push(`${rel}:${i + 1}: ${m[1]} is declared nowhere in web/src`);
       }
     });
   }
-  expect(bad).toEqual([]);
+  return bad;
+}
+
+test('undefined_css_variable_lint_self_test: a var() of a name nothing declares is caught, with or without a fallback', () => {
+  const defined = declaredVars({
+    'a.css': '.a { --known: 1px; color: var(--known); } /* --ghost: 2px; */',
+    'b.tsx': "const s = { '--from-code': 1 }; el.style.setProperty('--set-at-run-time', v);",
+  });
+  expect([...defined].sort()).toEqual(['--from-code', '--known', '--set-at-run-time']);
+  const css = {
+    'ok.css': '.a { margin: var(--known) var(--from-code) var(--set-at-run-time, 1px); }',
+    'bad.css': '.a { color: var(--does-not-exist); }\n.b { color: var(--typo-with-fallback, red); }\n.c { color: var(--ghost); }\n.d { color: var(--outer-ghost, var(--known)); }',
+  };
+  expect(undefinedVars(css, defined)).toEqual([
+    'bad.css:1: --does-not-exist is declared nowhere in web/src',
+    'bad.css:2: --typo-with-fallback is declared nowhere in web/src',
+    'bad.css:3: --ghost is declared nowhere in web/src',
+    'bad.css:4: --outer-ghost is declared nowhere in web/src',
+  ]);
+  expect(undefinedVars(css, defined, new Set(['bad.css --outer-ghost', 'bad.css --ghost', 'bad.css --does-not-exist', 'bad.css --typo-with-fallback']))).toEqual([]);
+});
+
+test('no_undefined_css_variable: every var(--x) in web/src/**/*.css names a custom property that web/src declares', () => {
+  const sources = Object.fromEntries(sourceFiles(SRC).map((f) => [relative(SRC, f), readFileSync(f, 'utf8')]));
+  const css = Object.fromEntries(Object.entries(sources).filter(([name]) => name.endsWith('.css')));
+  expect(undefinedVars(css, declaredVars(sources), KNOWN_UNDEFINED)).toEqual([]);
 });
 
 /** The declarations of every rule in `file` (under web/src) whose selector list holds `selector`, as one line. */
@@ -324,8 +356,8 @@ test('hig_picker_menu_rows_draw_a_keyboard_ring_that_the_checked_fill_does_not_h
 test('hig_inspector_switch_matches_the_design_book_switch', () => {
   expect(decl(rule('inspector/inspector.css', '.insp-switch::before'), 'background')).toBe('var(--tint-3)');
   expect(decl(rule('inspector/inspector.css', '.insp-switch::before'), 'box-shadow')).toBe('var(--ring-faint)');
-  expect(decl(rule('inspector/inspector.css', ".insp-switch[aria-checked='true']::before"), 'background')).toBe('var(--text)');
-  expect(decl(rule('inspector/inspector.css', ".insp-switch[aria-checked='true']::after"), 'background')).toBe('var(--panel)');
+  expect(decl(rule('inspector/inspector.css', ".insp-switch[aria-checked='true']::before"), 'background')).toBe('var(--accent-fill)');
+  expect(decl(rule('inspector/inspector.css', ".insp-switch[aria-checked='true']::after"), 'background')).toBe('var(--on-primary)');
 });
 
 test('hig_small_targets_reach_the_24px_floor', () => {

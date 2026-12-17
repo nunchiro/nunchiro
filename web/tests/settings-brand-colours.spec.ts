@@ -1,12 +1,13 @@
-// T-4 (FINAL-SPEC §4.9, §7.5): Settings quiet-chrome colour guard.
-// No Settings page may paint root ember (--primary / --you / --light-you / --you-text) or working blue (--run),
-// nor running blue (--light-run) outside an active [data-running] indicator. Theme preview cards are exempt as content.
-// Keyboard focus rings and search [data-found] highlights inside Settings must resolve to neutral ink (--control-bg).
+// T-4 (FINAL-SPEC §4.9, §7.5): Settings colour guard.
+// No Settings page may paint root ember (--primary / --you / --light-you / --you-text) or working blue (--run). Theme preview
+// cards are exempt as content. Settings controls take the theme accent (--accent), so the working-dot colour (--light-run, the
+// same value in a derived theme) is no longer banned there. Keyboard focus rings and search [data-found] highlights inside
+// Settings must resolve to the accent.
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
 import { allPageIds, goPage } from './settings-nav';
 
-test('settings_brand_colours: zero banned warm or working-blue chrome, neutral ink focus and search highlight', async ({ app, core }) => {
+test('settings_brand_colours: zero banned ember or working-blue words, accent focus and search highlight', async ({ app, core }) => {
   core.shell(core.project('demo'), 'one');
   await openWindow(app);
   await openSettings(app);
@@ -27,8 +28,11 @@ test('settings_brand_colours: zero banned warm or working-blue chrome, neutral i
         e.remove();
         return c;
       };
-      const no = new Set(['--you', '--light-you', '--you-text', '--run', '--primary'].map(probe));
-      const running = probe('--light-run');
+      // --run is the accent in some schemes (dark), so it is banned only where it differs from the accent fill.
+      const fill = probe('--accent-fill');
+      const banned = ['--you', '--light-you', '--you-text', '--primary'];
+      if (probe('--run') !== fill) banned.push('--run');
+      const no = new Set(banned.map(probe));
       const out: string[] = [];
       // Theme preview cards and explicit chat-accent colour swatches show theme/accent samples as content.
       const exempt = (el: HTMLElement) =>
@@ -46,9 +50,6 @@ test('settings_brand_colours: zero banned warm or working-blue chrome, neutral i
           if (p === 'borderLeftColor' && s.borderLeftStyle === 'none') continue;
           const c = s[p];
           if (no.has(c)) out.push(`${el.tagName.toLowerCase()}.${el.className} ${p}=${c}`);
-          if (c === running && !el.closest('[data-running]')) {
-            out.push(`${el.tagName.toLowerCase()}.${el.className} ${p}=running-blue outside [data-running]`);
-          }
         }
       }
       return out;
@@ -57,11 +58,11 @@ test('settings_brand_colours: zero banned warm or working-blue chrome, neutral i
   }
   expect(violations).toEqual([]);
 
-  // Tab through Settings controls: every visible focus ring must be neutral ink (--control-bg).
+  // Tab through Settings controls: every visible focus ring must be the accent.
   await goPage(app, 'general');
-  const controlBg = await app.evaluate(() => {
+  const accent = await app.evaluate(() => {
     const e = document.createElement('i');
-    e.style.color = 'var(--control-bg)';
+    e.style.color = 'var(--accent)';
     document.body.append(e);
     const c = getComputedStyle(e).color;
     e.remove();
@@ -81,18 +82,18 @@ test('settings_brand_colours: zero banned warm or working-blue chrome, neutral i
       return { tag: a.tagName, cls: a.className, color: s.outlineColor };
     });
     if (ring) {
-      expect(ring.color, `${ring.tag}.${ring.cls}`).toBe(controlBg);
+      expect(ring.color, `${ring.tag}.${ring.cls}`).toBe(accent);
       checked++;
     }
   }
   expect(checked).toBeGreaterThan(0);
 
-  // Search highlight ([data-found]) outline is neutral ink.
+  // Search highlight ([data-found]) outline is the accent.
   await search.fill('Language');
   const hit = app.locator(".settings[role='region'] > nav .smatches button").first();
   await expect(hit).toBeVisible();
   await hit.click();
   const found = app.locator(".settings[role='region'] [data-found]").first();
   await expect(found).toBeVisible();
-  await expect(found).toHaveCSS('outline-color', controlBg);
+  await expect(found).toHaveCSS('outline-color', accent);
 });

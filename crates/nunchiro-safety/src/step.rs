@@ -811,7 +811,7 @@ impl AutonomyFacts {
         match classify_hands_action(facts) {
             HandsClass::Safe => true,
             HandsClass::Commit(CommitKind::Local, AskReason::Local)
-                if self.effective() == HandsProfile::TrustedApp =>
+                if self.effective() == HandsProfile::TrustedApp && means_what_it_says(facts) =>
             {
                 true
             }
@@ -823,6 +823,14 @@ impl AutonomyFacts {
             }
         }
     }
+}
+
+/// No popover asks about something else here, and no button beside this one sends or deletes on Return: a "Save" there can
+/// be the yes to more than saving.
+fn means_what_it_says(facts: &HandsControlFacts<'_>) -> bool {
+    facts.scope.role != "AXPopover"
+        && !facts.scope.has_outward_default
+        && !facts.scope.has_destructive_default
 }
 
 /// Whether the owner may be offered "Remember this button", and whether such a rule may match. Asked again on the live
@@ -847,8 +855,7 @@ pub fn may_remember(facts: &HandsControlFacts<'_>, web_app: bool) -> bool {
         && !facts.is_default_button
         // The same "Continue" answers another question in another dialog.
         && !facts.scope.in_sheet_or_dialog()
-        && !facts.scope.has_outward_default
-        && !facts.scope.has_destructive_default
+        && means_what_it_says(facts)
         && !facts.scope.in_web_content
         && !facts.scope.secure_field
         && !payment(facts.scope.payment)

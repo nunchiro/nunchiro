@@ -63,20 +63,16 @@ pub(crate) fn app_name(home: &Path, bundle_id: &str) -> String {
 }
 
 /// Whether "Read window text" starts ticked on the app's card, as far as the owner's settings say. Off while the
-/// settings wait to be confirmed: an "off" may be among them. Off too for an app on the list when no setting can be
-/// kept, since the "off" it was added with could not be.
+/// settings wait to be confirmed: an "off" may be among them. Without a choice it is what the owner read when they
+/// allowed the app.
 pub(crate) fn offers_text(home: &Path, bundle_id: &str) -> bool {
     let now = authority::read(home);
     if matches!(now.standing, Standing::Confirm(_)) {
         return false;
     }
     record_of(home, bundle_id).is_none_or(|app| {
-        now.standing != Standing::Unavailable
-            && now
-                .decisions
-                .setting(&app)
-                .and_then(|s| s.read_text)
-                .unwrap_or(true)
+        let chosen = now.decisions.setting(&app).and_then(|s| s.read_text);
+        chosen.unwrap_or(!app.text_off)
     })
 }
 
@@ -187,6 +183,13 @@ pub(super) fn end_unattended(
     json!({ "handoff": true, "reason": "needs_owner", "detail": lease::run_over() })
 }
 
+/// Closes the run when its budget ended it (`LeaseState::note_spent`): every app goes back and the Digest says so, once.
+pub(super) fn end_if_over(home: &Path, session_id: &str, outbox: &impl OutboxBridge) {
+    if lease::for_home(home).check_run(session_id).is_err() {
+        end_unattended(home, session_id, HandsEnd::LimitReached, outbox);
+    }
+}
+
 /// A run nobody watches asked for an app that only a card opens. Nobody is there to answer one, so the run ends here and
 /// the Digest says where. Returns what the bot hears.
 pub(super) fn keep_out(
@@ -220,29 +223,24 @@ pub(super) fn strike(
     }
 }
 
-/// A lease without a card, for a bot the owner lets start in this app on its own. `None`: the usual card decides.
-pub(super) fn start_unasked(
-    home: &Path,
-    caller: &HandsCaller,
-    session_id: &str,
-    target: &HandsLeaseTarget,
-    outbox: &impl OutboxBridge,
-) -> Result<Option<HandsReply>, String> {
-    let Some(app) = record_of(home, &target.bundle_id).filter(|_| !target.first_use) else {
-        return Ok(None);
-    };
-    // Any stop of the owner holds until they take it back themselves.
-    let stopped = latch::covers(home, session_id, &app.bundle_id)
+/// Any stop of the owner holds until they take it back themselves.
+fn stopped(home: &Path, session_id: &str, bundle_id: &str) -> bool {
+    latch::covers(home, session_id, bundle_id)
         || latch::all_stopped(home)
-        || steer::fenced(home, session_id, &app.bundle_id);
-    let Some(bot) = outbox.own_bot().filter(|_| !stopped) else {
-        return Ok(None);
-    };
+        || steer::fenced(home, session_id, bundle_id)
+}
+
+/// The app as it is on the owner's list, and what the session's bot starts with there. `None`: it does not start there
+/// on its own.
+fn own_terms(
+    home: &Path,
+    bundle_id: &str,
+    outbox: &impl OutboxBridge,
+) -> Option<(AllowedAppRecord, Terms)> {
+    let app = record_of(home, bundle_id)?;
+    let bot = outbox.own_bot()?;
     let now = authority::read(home);
-    if !now.decisions.grant(&bot.id, &app).is_some_and(|g| g.auto) {
-        return Ok(None);
-    }
-    caller.door.check_app(&app.bundle_id, app.allow_browser)?;
+    now.decisions.grant(&bot.id, &app).filter(|g| g.auto)?;
     let wants_text = now.decisions.setting(&app).and_then(|s| s.read_text);
     let terms = Terms {
         profile: profile_of(&now.decisions, &app),
@@ -252,10 +250,40 @@ pub(super) fn start_unasked(
         who: Some(bot.name),
         app_name: app.app_name.clone().unwrap_or(app.bundle_id.clone()),
     };
+    Some((app, terms))
+}
+
+/// A lease without a card, for a bot the owner lets start in this app on its own. `None`: the usual card decides.
+/// `stamp`: the moment the bot asked; what the owner stopped or took back since then counts.
+pub(super) fn start_unasked(
+    home: &Path,
+    caller: &HandsCaller,
+    session_id: &str,
+    target: &HandsLeaseTarget,
+    stamp: &steer::Stamp,
+    outbox: &impl OutboxBridge,
+) -> Result<Option<HandsReply>, String> {
+    if target.first_use || stopped(home, session_id, &target.bundle_id) {
+        return Ok(None);
+    }
+    let Some(own) = own_terms(home, &target.bundle_id, outbox) else {
+        return Ok(None);
+    };
+    let (app, terms) = &own;
+    caller.door.check_app(&app.bundle_id, app.allow_browser)?;
     let (bundle, team) = (&app.bundle_id, &app.team_id);
     let now_ms = crate::queue::now_ms();
-    match lease::for_home(home).grant_auto(session_id, bundle, team, &terms, now_ms)? {
+    let leases = lease::for_home(home);
+    let holds =
+        || steer::current(home, session_id, stamp) && !stopped(home, session_id, &app.bundle_id);
+    match leases.grant_auto(session_id, bundle, team, terms, now_ms, holds)? {
         Auto::Given(view) => {
+            // The settings have locks of their own, so a change of them is looked for after the grant: one that comes
+            // later finds the lease and ends it itself.
+            if view.auto && own_terms(home, &app.bundle_id, outbox).as_ref() != Some(&own) {
+                leases.revoke(Some(&view.lease_id));
+                return Err(step::superseded());
+            }
             let reads = match view.read_text {
                 true => "Snapshots show the text in its windows",
                 false => "Snapshots show labels only, not the text in its windows",

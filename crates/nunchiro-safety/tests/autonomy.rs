@@ -55,6 +55,27 @@ fn only_trusted_app_runs_a_local_change_unasked() {
 }
 
 #[test]
+fn a_trusted_app_asks_where_a_popover_or_the_default_button_means_more() {
+    type Spoil = fn(&mut HandsScope<'_>);
+    let spoils: [(&str, Spoil); 3] = [
+        ("popover", |s| s.role = "AXPopover"),
+        ("beside Send", |s| s.has_outward_default = true),
+        ("beside Delete", |s| s.has_destructive_default = true),
+    ];
+    for (what, spoil) in spoils {
+        for verb in [HandsVerbKind::Press, HandsVerbKind::Menu] {
+            let mut f = button("Save");
+            f.verb = verb;
+            assert!(trusted().runs_unasked(&f, false), "{verb:?}");
+            spoil(&mut f.scope);
+            for remembered in [false, true] {
+                assert!(!trusted().runs_unasked(&f, remembered), "{what}, {verb:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn web_outside_words_and_the_breaker_cap_a_trusted_app() {
     type Cap = fn(&mut AutonomyFacts);
     let caps: [(Cap, _); 5] = [

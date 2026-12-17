@@ -43,6 +43,18 @@ fn restart(home: &Path) {
     *slot(home).lock().unwrap() = None;
 }
 
+/// From now on this home's seal is kept, or it is kept nowhere. What the Keychain held before is gone either way.
+pub(crate) fn keep(home: &Path, kept: bool) {
+    let mut all = MEMORY.lock().unwrap();
+    match kept {
+        true => all.remove(&real(home)),
+        false => all.insert(real(home), Kept::Data(NOWHERE.to_vec())),
+    };
+    drop(all);
+    let _ = std::fs::remove_file(file(home));
+    restart(home);
+}
+
 fn home(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "nunchiro-authority-{name}-{}-{}",
@@ -63,7 +75,7 @@ pub(crate) fn list(home: &Path, bundle: &str, team: &str, at: u64) {
         electron: false,
         allow_browser: false,
     };
-    AllowlistStore::with_lock(home, |s| s.allow_named(entry, None, None, at)).unwrap();
+    AllowlistStore::with_lock(home, |s| s.allow_named(entry, None, None, false, at)).unwrap();
 }
 
 fn app(home: &Path, bundle: &str) -> AllowedAppRecord {
@@ -272,9 +284,6 @@ fn without_a_keychain_every_app_is_careful_and_nothing_is_saved() {
     restart(&home);
     assert_eq!(read(&home).standing, Standing::Unavailable);
     assert_eq!(profile(&home, NOTES), HandsProfile::Careful);
-    // What the owner reads when they add an app: its text is off. An app that is not on the list still has its card.
-    let offers = |app| crate::hands::autonomy::offers_text(&home, app);
-    assert!(!offers(NOTES) && offers("com.example.new"));
     assert!(change(&home, |_, _| Ok(())).is_err());
     assert!(confirm(&home, None).is_err());
 }

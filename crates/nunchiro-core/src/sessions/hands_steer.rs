@@ -33,13 +33,14 @@ pub(crate) fn seen(sessions: &mut Sessions, id: &str) {
 
 pub(crate) fn steered(sessions: &mut Sessions, id: &str, why: Steer) {
     let home = sessions.home().to_path_buf();
+    // Before the leases go: a request that is on its way takes none in the epoch that is over.
+    let mut gone = steer::advance(&home, id, why);
     match why {
         Steer::OwnerPrompt => begin_run(sessions, id, None),
         Steer::OwnerStop => crate::hands::lease::for_home(&home).stop_run(id),
         // A schedule's run begins where it fires (`Sessions::scheduled_run`). Nothing else asks for new work.
         Steer::Schedule | Steer::HandBack | Steer::Takeover | Steer::Moved => {}
     }
-    let mut gone = steer::advance(&home, id, why);
     if why == Steer::OwnerStop {
         // What a stopped session asked the owner to do by hand is over too, unless the owner is at it.
         gone.extend(sign_in_cards(sessions, |space, bundle| {

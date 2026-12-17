@@ -38,17 +38,18 @@ async function openBots(app: Page) {
 const faceOf = (l: Locator) => l.evaluate((e) => [e.getAttribute('data-shape'), e.getAttribute('data-tile'), e.getAttribute('data-eyes')]);
 
 // 8
-test('faces_header_only (1168): the tree has no face, the lead\'s header has one, and a lead that waits looks at you with an orange ring', async ({ app, core }) => {
+test('faces_header_only (1168): the tree shows faces on Lead and Home rows only, the lead\'s header has one, and a lead that waits looks at you with an orange ring', async ({ app, core }) => {
   const { set } = await office(app, core);
   const seat = await openSeat(app, core, 'Dalsu');
   // The lead's tree row is the bot's name; as a Lead it carries the bot's face with its state ring (the row grammar), and
-  // no other tree row has a face. The Home section keeps its name and its chip says Chief.
+  // so does each row of the Home section (its bot's face). No other tree row has a face. The chief's chip says Chief.
   const row = app.locator(`.tree button.row.wt2[data-menu-session="${seat}"]`);
   await expect(row.locator('.nm')).toHaveText('Dalsu');
   await expect(row.locator('.lface .face')).toHaveCount(1);
-  await expect(app.locator('.tree .face')).toHaveCount(1);
+  await expect(app.locator('.tree .face')).toHaveCount(2);
   await expect(app.locator('.tabs .face, .stab .face, .tab .face')).toHaveCount(0);
   const home = app.locator('.tree [data-mate="bot-mina"]');
+  await expect(home.locator('.lface .face')).toHaveCount(1);
   await expect(home.locator('.lead-tag')).toHaveText('Chief');
   await expect(app.locator('.tree').getByRole('button', { name: 'Bots', exact: true })).toBeVisible();
   // The header: exactly one face, where the letter circle stood (the chip keeps only its count).
@@ -77,7 +78,7 @@ test('faces_header_only (1168): the tree has no face, the lead\'s header has one
   });
   expect(await ring()).toEqual(['solid', you]);
   await expect(app.locator('.shead .face')).toHaveCount(1);
-  await expect(app.locator('.tree .face')).toHaveCount(1); // the Lead row's own face only
+  await expect(app.locator('.tree .face')).toHaveCount(2); // the Lead row's own face and the Home row's
 });
 
 /** Ori's page open, then Ori removed: the removal goes to the core over the window's own connection, as another window's

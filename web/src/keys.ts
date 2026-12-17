@@ -288,6 +288,7 @@ export const AREA: Record<string, Area> = {
   'bars.autohide': VIEWS,
   'tree.clear-finished': VIEWS,
   'history.open': VIEWS,
+  'digest.open': VIEWS,
   'bots.open': VIEWS, // ticket 1168: the Bots view
   'bots.new': VIEWS,
   'usage.page': WINDOW,

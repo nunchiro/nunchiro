@@ -8,7 +8,7 @@ import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { Reset, Row, Sec, Seg } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { CONFIGURABLE_GROUPS, fetchDaily, setMode, setShows, useDaily, type Group, type Shows } from './digest';
+import { CONFIGURABLE_GROUPS, fetchDaily, openDigest, setMode, setShows, useDaily, type Group, type Shows } from './digest';
 import '../lead/lead.css';
 import './digest.css';
 
@@ -139,6 +139,12 @@ export function DigestSettings({
       title={t('digest.set.reportingTitle')}
       help={t('digest.set.coreNote')}
       className="dg-set"
+      // The way back to the page after Mark read, when Home shows no Digest row.
+      action={
+        <button type="button" className="btn sm" data-open-digest onClick={() => openDigest()}>
+          {t('digest.open')}
+        </button>
+      }
     >
       {body}
     </Sec>

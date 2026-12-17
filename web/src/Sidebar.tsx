@@ -26,6 +26,7 @@ import { kidRow } from './inspector/rows';
 import { openInspector } from './inspector/open';
 import { multiMachine, THIS_MAC, useFleet } from './machines/fleet';
 import { MachinePill, StateDot, dotOf } from './machines/MachinePill';
+import { LEAD_FACE } from './bots/bots';
 import { Face } from './bots/Face';
 import { openHistory } from './history/history';
 import './tree/tp2.css';
@@ -50,7 +51,7 @@ import { useProjectDrag } from './tree/dragProject'; // needs 171
 const IDLE_MS = 5000;
 
 /** V2-9a: the context menu, the palette and the group dialogs are opened from the tree and ride on its freeze: moving into one is not leaving. */
-const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette');
+const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette, .tvpop');
 
 import { leadOf, leadSeatMate, refreshTeam, useTeam } from './lead/lead'; // ticket 990
 import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
@@ -1085,7 +1086,7 @@ export function Tree(p: Props) {
           <p className="empty">
             {t('tree.empty')}{' '}
             <button className="btn" onClick={() => askAddProject()}>
-              {t('tree.newSessionAction')}
+              {t('landing.addProject')}
             </button>
           </p>
         )}
@@ -1110,9 +1111,6 @@ const LEAD_OFF = 'nunchiro.leadSuggestOff';
 
 /** The row a bar jumps to glows in that bar's colour for a second (tree.css `[data-pulse]`). */
 const PULSE: Record<BarTone, Tone> = { need: 'o', fail: 'r', work: 'b', done: 'g' };
-
-/** A Lead with no bot record (a session that started children) wears the default face. */
-const LEAD_FACE = { shape: 'bot', tile: 'slate' };
 
 export function orderSessions(sessions: Session[], order: string[]) {
   const rank = new Map(order.map((id, i) => [id, i]));

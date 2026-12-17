@@ -153,7 +153,7 @@ test('no_bot: the empty Bots view says what a bot is; New bot opens its dialog',
   await openSettings(app);
   await goPage(app, 'team');
   await app.locator('.settings [data-open-bots]').click();
-  await expect(app.locator('[data-bots] .bots-none')).toHaveText('No bot yet. A bot is a name and one sentence about its job.');
+  await expect(app.locator('[data-bots] .bots-none p')).toHaveText('No bot yet. A bot is a name and one sentence about its job.');
   await app.locator('[data-bots] [data-bots-new]').click();
   await expect(app.getByRole('dialog', { name: 'New bot' })).toBeVisible();
 });

@@ -9,16 +9,3 @@ export const openAgents = (name?: string): void => void window.dispatchEvent(new
  *  `at` finds a field that is in no list (Providers' Use switch, from the Schedules widget's form). */
 export const SETTING_EVENT = 'nunchiro:settings.field';
 export const openSetting = (page: string, key: string, at?: string): void => void window.dispatchEvent(new CustomEvent(SETTING_EVENT, { detail: { page, key, at } }));
-/** Opens Settings on a page and presses one of its buttons once the page has drawn it (Team's Add, an onboarding step). */
-export const pressSetting = (page: string, key: string, button: string): void => {
-  openSetting(page, key);
-  let tries = 0;
-  const press = () => {
-    const b = document.querySelector<HTMLButtonElement>(`.settings ${button}`);
-    if (b) b.click();
-    else if (tries++ < 20) requestAnimationFrame(press);
-  };
-  requestAnimationFrame(press);
-};
-/** Tickets 1032, 1034: the "Name your assistant" step of Settings > Onboarding, where the main assistant is set up. */
-export const nameAssistant = (): void => pressSetting('onboarding', 'onboarding', '.ob-step[data-step="assistant"]');

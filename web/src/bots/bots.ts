@@ -32,6 +32,8 @@ export type TrackRecord = { since?: number | null; tasks: number; places: number
 
 /** What a face's eyes say: closed (resting), down and reading (working), on you (needs you). */
 export type Eyes = 'rest' | 'work' | 'look';
+/** A seat or a row with no bot record wears the default face. */
+export const LEAD_FACE: BotFace = { shape: 'bot', tile: 'slate' };
 /** The bot's state is its seat's: the session it sits in waits for the person, works, or neither (no seat runs: resting). */
 export function eyesOf(sessions: Session[], id: string): Eyes {
   const seat = sessions.find((s) => s.teammate === id && s.state === 'running');
@@ -83,9 +85,10 @@ export const useFirstChat = (id: string | null | undefined) =>
   );
 
 // The one-step dialog is the window's (App.tsx mounts it once): the Bots view and the palette ask for it.
-const news = new Set<() => void>();
-export const askNewBot = () => news.forEach((f) => f());
-export const onNewBot = (f: () => void) => (news.add(f), () => void news.delete(f));
+// `askNewBot('chief')` opens it with the office notes chosen. Anything else a press hands in is ignored.
+const news = new Set<(template?: 'chief') => void>();
+export const askNewBot = (template?: unknown) => news.forEach((f) => f(template === 'chief' ? 'chief' : undefined));
+export const onNewBot = (f: (template?: 'chief') => void) => (news.add(f), () => void news.delete(f));
 // Starter templates gallery modal: opened from Bots view or New bot dialog.
 const galleryAsks = new Set<() => void>();
 export const askTemplates = () => galleryAsks.forEach((f) => f());

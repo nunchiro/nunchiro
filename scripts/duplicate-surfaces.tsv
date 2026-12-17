@@ -17,7 +17,7 @@ session status dot (working, waiting, idle, done)	Board session card	web/src/boa
 session status dot (working, waiting, idle, done)	Tab bar tab dot	web/src/chrome/CentreView.tsx	className="tdot sdot"
 session status dot (working, waiting, idle, done)	Session header dot	web/src/chrome/CentreView.tsx	className="st"
 start a new session	Tree project "+" button	web/src/Sidebar.tsx	tree.newSession
-start a new session	Tree empty-state action	web/src/Sidebar.tsx	tree.newSessionAction
+start a new session	Tree empty-state action	web/src/Sidebar.tsx	landing.addProject
 start a new session	Tab bar "+" button	web/src/chrome/CentreView.tsx	chrome.newSession
 start a new session	Landing button	web/src/firstrun/Landing.tsx	landing.addProject
 start a new session	Command palette command	web/src/chrome/commands.ts	session.new

@@ -32,28 +32,31 @@ type Props = { core: CoreClient; t: T; projects: string[]; front: string | null;
 export function NewBot(props: Props) {
   const [n, setN] = useState(0);
   const [shown, setShown] = useState(false);
+  const [chief, setChief] = useState(false);
   const [galleryN, setGalleryN] = useState(0);
   const [showGallery, setShowGallery] = useState(false);
-  useEffect(() => onNewBot(() => (setShowGallery(false), setN((x) => x + 1), setShown(true))), []);
+  useEffect(() => onNewBot((template) => (setChief(template === 'chief'), setShowGallery(false), setN((x) => x + 1), setShown(true))), []);
   useEffect(() => onTemplates(() => (setShown(false), setGalleryN((x) => x + 1), setShowGallery(true))), []);
   return (
     <>
-      {shown && <Dialog key={n} {...props} onClose={() => setShown(false)} />}
+      {shown && <Dialog key={n} {...props} chief={chief} onClose={() => setShown(false)} />}
       {showGallery && <Gallery key={galleryN} core={props.core} t={props.t} projects={props.projects} front={props.front} onClose={() => setShowGallery(false)} />}
     </>
   );
 }
 
-function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { onClose: () => void }) {
+function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Props & { chief: boolean; onClose: () => void }) {
   const team = useTeam(core, true);
   const projects = listed.filter((p) => p !== team.home); // Home's own folder is no project: it is the first choice below
   const taken = useMemo(() => (team.bots ?? []).map((b) => b.face), [team.bots]);
   const [face, setFace] = useState<BotFace>(() => freeFace(taken, Math.floor(Math.random() * 36)));
   const [name, setName] = useState('');
-  const [job, setJob] = useState('');
+  const [job, setJob] = useState(() => (chief ? t('bots.tpl.chief.job') : ''));
+  // The seat the picked notes ask for. It stays while those notes are edited; only picking other notes replaces it.
+  const [seat, setSeat] = useState<'lead' | 'chief' | undefined>(chief ? 'chief' : undefined);
   const [picks, setPicks] = useState<Picks>({ kind: 'claude', agent: '', model: '', effort: '' });
-  // A bot works where it is made: the project in front, or Home when none is.
-  const [picked, setPlace] = useState(front ?? '');
+  // A bot works where it is made: the project in front, or Home when none is. The main bot works across all of them: Home.
+  const [picked, setPlace] = useState(chief ? '' : (front ?? ''));
   const place = projects.includes(picked) ? picked : '';
   const [change, setChange] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -85,7 +88,7 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
         ...(picks.effort ? { effort: picks.effort } : {}),
         ...(place ? { project: place } : {}),
         face,
-        ...(on && 'seat' in on ? { seat: on.seat } : {}),
+        ...(seat ? { seat } : {}),
       })) as Team & { made?: string };
       setTeam(got);
       made = got.made;
@@ -116,7 +119,7 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
   const model = picks.model ? t('bots.new.pinned', { model: pairText(t, picks.kind, { model: picks.model, effort: picks.effort || null }, { agent: picks.agent }) }) : t('bots.new.follows');
   return (
     // A press beside the dialog closes it only while nothing is typed: words are never lost to a stray click.
-    <div className="rmscrim" onPointerDown={(e) => e.target === e.currentTarget && !name && !job && onClose()}>
+    <div className="rmscrim" onPointerDown={(e) => e.target === e.currentTarget && !name && (!job || (chief && job === t('bots.tpl.chief.job'))) && onClose()}>
       <form ref={box} className="newbot" data-new-bot data-tile={face.tile} role="dialog" aria-modal="true" aria-label={t('bots.new.title')} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={key}>
         <h2>{t('bots.new.title')}</h2>
         <div className="nb-id">
@@ -139,7 +142,7 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
         </div>
         <div className="nb-tpl" role="group" aria-labelledby="nb-from">
           {TEMPLATES.map((tp) => (
-            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => setJob(t(`bots.tpl.${tp.key}.job`))}>
+            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => (setJob(t(`bots.tpl.${tp.key}.job`)), setSeat('seat' in tp ? tp.seat : undefined))}>
               {t(`bots.tpl.${tp.key}.set`)}
             </button>
           ))}

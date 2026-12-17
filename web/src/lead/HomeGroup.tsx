@@ -17,8 +17,11 @@ import { rowState, type RowState } from '../tree';
 import { shownStatus, status } from '../types';
 import { readyLine } from '../chat/readyLine';
 import { WtRow } from '../tree/RowIcon';
+import { ringOf } from '../tree/marks';
+import { askNewBot, LEAD_FACE, openBots } from '../bots/bots';
+import { Face } from '../bots/Face';
+import { useChiefTitle } from '../bots/chiefTitle';
 import type { Session } from '../types';
-import { nameAssistant } from '../settings/agents/open';
 import { openSeat, restKey, seatOf, type Team } from './lead';
 import { dueToday, openDigest, useDaily } from '../digest/digest';
 import './lead.css';
@@ -32,6 +35,7 @@ const kept = { folded: false, rest: false };
 export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; core: CoreClient; team: Team; sessions: Session[]; current: string | null; onOpen: (id: string) => void }) {
   const [folded, fold] = useState(kept.folded);
   const [rest, unfold] = useState(kept.rest);
+  const title = useChiefTitle(t);
   const setFolded = (v: boolean) => fold((kept.folded = v));
   const setRest = (v: boolean) => unfold((kept.rest = v));
   const mates = homeMates(team);
@@ -62,6 +66,10 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
         <button className="n" onClick={() => setFolded(!folded)}>
           <b>{name}</b>
         </button>
+        <button className="padd" aria-label={t('bots.new')} title={t('bots.new')} onClick={() => askNewBot()} />
+        <button className="padd botsgo" aria-label={t('bots.open')} title={t('bots.open')} onClick={() => openBots()}>
+          <Icon name="people" size={14} />
+        </button>
       </div>
       {/* The Digest's row and its once-a-day opening do not wait for the group to unfold. */}
       <DigestRow core={core} t={t} />
@@ -70,12 +78,15 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
           if (!rest && !active(i)) return null;
           const seat = seats[i];
           const kids = under(i);
+          const bot = team.bots?.find((b) => b.id === m.id);
+          const face = <Face t={t} face={bot?.face ?? LEAD_FACE} name={m.name} eyes={seat && shownStatus(seat) === 'working' ? 'work' : 'rest'} size={18} botId={m.id} sidecar={team.faces?.[m.id]} />;
           return (
             <div key={m.id} className="home-mate" data-mate={m.id}>
               <span className="wtwrap">
                 <WtRow
                   name={m.name}
-                  tag={m.lead ? t('bots.seat.chief') : undefined} // ticket 1168: the office's lead is the Chief; the section keeps its name
+                  lead={{ face, ring: seat ? ringOf(seat, [], Date.now()) : undefined }}
+                  tag={m.lead ? title : undefined} // the office's lead carries its role title; the section keeps its own name
                   note={seat ? undefined : t(restKey(sessions, m.id))}
                   seat={seat ?? undefined}
                   cacheIds={seat ? [seat.id] : undefined}
@@ -97,7 +108,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
         })}
       {!folded && !mates.length && (
         <span className="wtwrap home-setup">
-          <button className="row wt2 idle" data-home-setup onClick={nameAssistant}>
+          <button className="row wt2 idle" data-home-setup onClick={() => askNewBot('chief')}>
             <span className="n">
               <span className="nm">{t('assistants.defaultName')}</span>
             </span>

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { accountName, type Account, type AccountAgent, type AcpRow } from '../../api';
 import { saveAssistant } from '../../bots/ChiefName';
+import { ChiefTitlePick } from '../../bots/ChiefRole';
 import { readPermissions } from '../agents/newDefaults';
 import { ErrorLine, rawError } from '../../errors';
 import { NunchiroSwitches } from '../../features/extensions';
@@ -706,6 +707,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
                     // The default name comes selected, so typing replaces it.
                     control={<input {...PLAIN} className="sinp" data-assistant-name aria-label={t('team.name')} required autoFocus value={chief} maxLength={40} onFocus={(e) => e.currentTarget.select()} onChange={(e) => (setChief(e.target.value), setChiefError(''))} />}
                   />
+                  <Row className="ob-name" label={t('bots.role.label')} desc={t('bots.role.desc')} control={<ChiefTitlePick t={t} />} />
                   <Row className="ob-name" label={t('onboarding.assistant.runsOn')} desc={t('onboarding.assistant.runsOnDesc')} control={<span className="ob-runs">Claude{claudeAccount ? ` · ${accountName(t, claudeAccount)}` : ''}</span>} />
                 </div>
               )}

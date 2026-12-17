@@ -383,6 +383,43 @@
   color: var(--muted);
   line-height: 18px;
 }
+/* The chief's title, a badge that is also the way to change it (ChiefRole.tsx). */
+.bot-role-chip {
+  min-height: var(--hit);
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+.bot-role-chip:hover {
+  color: var(--text);
+  background: var(--tint-2);
+}
+.bot-head input.bot-role {
+  width: 26ch;
+  height: var(--hit);
+  padding: 0 var(--sp-8);
+  font: inherit;
+  font-size: var(--fs-12);
+}
+.bot-role-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+}
+/* As the In-app browser's site permissions read a choice that is on; the `.settings` scope beats the page's button fill. */
+.settings[role='region'] .bot-role-pick .btn[aria-pressed='false'] {
+  background: var(--tint-1);
+  color: var(--muted);
+}
+.settings[role='region'] .bot-role-pick .btn[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+  font-weight: 600;
+}
+.bot-role-pick input {
+  width: 16ch;
+}
 .bot-now {
   font-size: var(--fs-12);
   font-weight: 600;
@@ -398,9 +435,17 @@
   font-weight: 400;
 }
 .bots-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
   padding: var(--sp-16);
   color: var(--muted);
   font-size: var(--fs-12);
+}
+.bots-none p {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* One bot. */
@@ -536,6 +581,22 @@
   align-items: baseline;
   gap: var(--sp-8);
   font-size: var(--fs-13);
+}
+/* A schedule's row is its way into Schedules. */
+button.bot-sched {
+  min-height: var(--hit);
+  align-items: center;
+  border: 0;
+  border-radius: var(--r-6);
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.bot-sched:hover {
+  background: var(--tint-2);
 }
 .bot-sched .dim {
   color: var(--muted);

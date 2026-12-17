@@ -375,6 +375,7 @@ const RETIRED = [
   'tree.strip.open', 'tree.strip.next', 'tree.strip.above', 'tree.strip.below', 'tree.strip.scrollUp', 'tree.strip.scrollDown',
   'tree.subagents.count', 'tree.subagents.expand', 'tree.subagents.collapse',
   'tree.cleanup.summary', 'tree.cleanup.action', 'tree.needYou', 'tree.workers.badge', 'tree.workers.more', 'tree.workers.moreIdle',
+  'tree.newSessionAction', // the empty tree's button adds a project, and says so (landing.addProject)
 ];
 
 test('every_new_key_is_used: each key appears in an Own file, directly or as a plural base', () => {

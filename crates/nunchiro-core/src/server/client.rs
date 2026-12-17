@@ -64,14 +64,28 @@ pub fn call_hands(
     home: &Path,
     request: nunchiro_wire::HandsReq,
 ) -> nunchiro_wire::WireResponse<nunchiro_wire::HandsReply> {
+    call_hands_with_token(home, &hands_token(home)?, request)
+}
+fn hands_token(home: &Path) -> Result<String, String> {
     if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
         return Err(nunchiro_wire::HandsRefusalCode::LocalOnly
             .format("hands and Layer 1 bridge calls are local-only"));
     }
-    let token = std::env::var("NUNCHIRO_TOKEN")
+    std::env::var("NUNCHIRO_TOKEN")
         .or_else(|_| fs::read_to_string(home.join("core.token")))
-        .map_err(|e| e.to_string())?;
-    call_hands_with_token(home, &token, request)
+        .map_err(|e| e.to_string())
+}
+/// `call_hands` within `wait`. `Ok(None)`: the request went out and no answer came back, so what it asked may have run.
+pub fn call_hands_within(
+    home: &Path,
+    request: nunchiro_wire::HandsReq,
+    wait: Duration,
+) -> Result<Option<nunchiro_wire::WireResponse<nunchiro_wire::HandsReply>>, String> {
+    let bytes = wire_frame(&hands_token(home)?, request)?;
+    let stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    // A zero read timeout is an error, not "now".
+    let line = wire_exchange(stream, &bytes, wait.max(Duration::from_millis(1)));
+    Ok(line.ok().and_then(|l| serde_json::from_str(&l).ok()))
 }
 /// Local-only typed client for `nunchiro_wire::HandsReq` with an explicit caller token.
 pub fn call_hands_with_token(
@@ -118,7 +132,22 @@ fn call_wire_line<Req: serde::Serialize>(
     request: Req,
     wait: Duration,
 ) -> Result<String, String> {
-    let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    let stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    wire_exchange(stream, &wire_frame(token, request)?, wait)
+}
+fn wire_frame<Req: serde::Serialize>(token: &str, request: Req) -> Result<Vec<u8>, String> {
+    let env = nunchiro_wire::WireEnvelope {
+        token: token.into(),
+        request,
+    };
+    let mut bytes = serde_json::to_vec(&env).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 >= FRAME_BYTES {
+        return Err("request exceeds frame limit".into());
+    }
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+fn wire_exchange(mut stream: UnixStream, bytes: &[u8], wait: Duration) -> Result<String, String> {
     type TimeoutSetter = fn(&UnixStream, Option<Duration>) -> std::io::Result<()>;
     let set: [(TimeoutSetter, _); 2] = [
         (UnixStream::set_read_timeout, wait),
@@ -130,17 +159,8 @@ fn call_wire_line<Req: serde::Serialize>(
             _ => {}
         }
     }
-    let env = nunchiro_wire::WireEnvelope {
-        token: token.into(),
-        request,
-    };
-    let mut bytes = serde_json::to_vec(&env).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 >= FRAME_BYTES {
-        return Err("request exceeds frame limit".into());
-    }
-    bytes.push(b'\n');
     // Match `call_line_on`: a winding-down core replies NOT_SERVED and closes before reading a late request.
-    let written = stream.write_all(&bytes);
+    let written = stream.write_all(bytes);
     if let Err(e) = &written
         && !matches!(
             e.kind(),

@@ -108,6 +108,11 @@ pub struct AllowedAppRecord {
     pub electron: bool,
     #[serde(default)]
     pub allow_browser: bool,
+    /// The app's name and who signed it, as they were when the owner allowed it. Shown, never checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
     pub added_at_ms: u64,
     #[serde(default)]
     pub revoked: bool,
@@ -144,6 +149,12 @@ pub fn format_policy_refusal(refusal: HandsPolicyRefusal) -> String {
         }
         _ => HandsRefusalCode::AppNotAllowed.format(&refusal.to_string()),
     }
+}
+
+/// A web browser is never offered on a card: the agent has its own browser.
+pub(super) fn no_browser() -> String {
+    HandsRefusalCode::AppNotAllowed
+        .format("web browsers are not used through Hands; use `nunchiro browser` for web pages")
 }
 
 impl AllowlistStore {
@@ -245,12 +256,25 @@ impl AllowlistStore {
             electron,
             allow_browser,
         };
+        self.allow_named(entry, None, None, now_ms)
+    }
+
+    /// `allow` with the names the owner read on the card.
+    pub(crate) fn allow_named(
+        &mut self,
+        entry: AllowedAppEntry,
+        app_name: Option<String>,
+        maker: Option<String>,
+        now_ms: u64,
+    ) -> Result<AllowedAppRecord, String> {
         validate_allowlist_entry(&entry).map_err(format_policy_refusal)?;
         let record = AllowedAppRecord {
             bundle_id: entry.bundle_id,
             team_id: entry.team_id,
             electron: entry.electron,
             allow_browser: entry.allow_browser,
+            app_name,
+            maker,
             added_at_ms: now_ms,
             revoked: false,
             revoked_at_ms: None,
@@ -295,6 +319,29 @@ impl AllowlistStore {
         let home = self.path.parent();
         let lost = home.map(|home| super::lease::cut_bundle(home, target));
         Ok(Some(lost.unwrap_or_default()))
+    }
+
+    /// The owner's record for an app a chat asks for, `None` when the owner was never asked about it. Refuses what no
+    /// card may offer: a denied app, a web browser, a name that is no bundle id.
+    pub(crate) fn known(&self, bundle_id: &str) -> Result<Option<&AllowedAppRecord>, String> {
+        match self.lookup_active(bundle_id) {
+            Ok(entry) => Ok(self
+                .entries
+                .iter()
+                .find(|e| !e.revoked && e.bundle_id.eq_ignore_ascii_case(&entry.bundle_id))),
+            Err(e) if e == format_policy_refusal(HandsPolicyRefusal::BrowserNotOptedIn) => {
+                Err(no_browser())
+            }
+            Err(e) if e == format_policy_refusal(HandsPolicyRefusal::NotAllowlisted) => {
+                if nunchiro_safety::is_valid_bundle_id(bundle_id.trim()) {
+                    Ok(None)
+                } else {
+                    Err(HandsRefusalCode::AppNotAllowed
+                        .format("this is no app bundle id; name the app like com.apple.Notes"))
+                }
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Enforces immutable hard denylist FIRST, then resolves an active allowlist record for

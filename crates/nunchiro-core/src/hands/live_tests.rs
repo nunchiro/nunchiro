@@ -1,4 +1,5 @@
 use super::*;
+use crate::hands::HandsDoor;
 use crate::hands::witness::ElementRing;
 use sha2::{Digest, Sha256};
 
@@ -339,6 +340,7 @@ fn owner_window_caller() -> crate::hands::HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -355,6 +357,7 @@ fn verified_helper_caller() -> crate::hands::HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: true,

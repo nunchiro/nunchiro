@@ -30,6 +30,9 @@ export const HANDS_OPS = [
   'hands_lease_request',
   'hands_lease_list',
   'hands_lease_revoke',
+  'hands_lease_done',
+  'hands_lease_allow',
+  'hands_card_wait',
   'hands_pane_state',
   'hands_kill_switch',
   'hands_resume',
@@ -44,7 +47,7 @@ export const HANDS_OPS = [
   'hands_live_frame_push',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_resume' | 'hands_takeover' | 'hands_hand_back' | 'hands_owner_stop' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_lease_done' | 'hands_lease_allow' | 'hands_card_wait' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_resume' | 'hands_takeover' | 'hands_hand_back' | 'hands_owner_stop' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
 
 export type HandVerb =
   | { readonly verb: 'apps' }
@@ -149,6 +152,18 @@ export type HandsReq =
   | {
       readonly op: 'hands_lease_revoke';
       readonly lease_id?: string | null;
+    }
+  | { readonly op: 'hands_lease_done'; readonly bundle_id: string }
+  | {
+      readonly op: 'hands_lease_allow';
+      readonly card_id: string;
+      readonly read_text: boolean;
+    }
+  | {
+      readonly op: 'hands_card_wait';
+      readonly card_id: string;
+      readonly wait_ms?: number | null;
+      readonly left_ms: number;
     }
   | { readonly op: 'hands_pane_state' }
   | {

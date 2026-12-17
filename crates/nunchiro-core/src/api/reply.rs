@@ -1055,6 +1055,7 @@ fn lenient_asks<'de, D: serde::Deserializer<'de>>(
                         place: None,
                     },
                     kind: kind.to_string(),
+                    mac: None,
                 });
             }
             match serde_json::from_value(row.clone()) {

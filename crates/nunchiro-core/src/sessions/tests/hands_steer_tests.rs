@@ -495,7 +495,8 @@ fn words_after_the_yes_and_before_the_run_win() {
         &run.summary,
         &run.app,
         &f.bridge("one"),
-    );
+    )
+    .line;
     assert!(told.contains("did not run"), "{told}");
     assert_eq!(helper.acts(), 0);
     assert_eq!(f.ops("one"), lease::LEASE_OPS);
@@ -929,7 +930,8 @@ fn nothing_reaches_for_the_helper_after_stop_all() {
         &run.summary,
         &run.app,
         &f.bridge("one"),
-    );
+    )
+    .line;
     assert!(told.contains("step_superseded"), "{told}");
 
     let event = json!({

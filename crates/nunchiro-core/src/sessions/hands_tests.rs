@@ -5,8 +5,8 @@ use super::*;
 use crate::api::{Reply, Request};
 use crate::caps::{Reach, WebReach};
 use crate::hands::{
-    self, HandsCaller, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker, lease,
-    steer, step,
+    self, HandsCaller, HandsDoor, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker,
+    lease, steer, step,
 };
 use crate::queue::view::{Action, Device as ViewDevice, Tier, view};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
@@ -14,6 +14,21 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Gives a running test session the record fields in `more` and a token the test knows.
+pub(crate) fn recast_entry(
+    sessions: &mut Sessions,
+    id: &str,
+    more: &serde_json::Value,
+    token: &str,
+) {
+    let entry = sessions.entries.get_mut(id).unwrap();
+    let mut row = serde_json::to_value(&entry.meta).unwrap();
+    let more = more.as_object().unwrap().clone();
+    row.as_object_mut().unwrap().extend(more);
+    entry.meta = serde_json::from_value(row).unwrap();
+    entry.token = Some(token.into());
+}
 
 pub(crate) struct TempHome(pub(crate) PathBuf);
 
@@ -96,6 +111,7 @@ pub(crate) fn owner_caller() -> HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -116,6 +132,11 @@ pub(crate) fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
             web: WebReach::None,
             hands,
         }),
+        door: if hands {
+            HandsDoor::ByReach { private: false }
+        } else {
+            HandsDoor::Closed
+        },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -342,7 +363,7 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
         claim_hands_yes(
             &mut sessions.lock().unwrap(),
             &card_id,
-            AnswerOrigin::LocalWindow,
+            AnswerOrigin::LocalWindow, false,
             crate::queue::now_ms()
         )
         .unwrap(),
@@ -779,18 +800,20 @@ fn hands_cards_are_mac_only_expire_after_30_min_and_revoke_on_close() {
 
     assert!(step::waiting(&core.queue, "sess-mac"));
 
-    // Non-Mac phone projection is strictly Tier::MacOnly with HandleOnMac (never Yes).
+    // Non-Mac phone projection is strictly Tier::MacOnly with HandleOnMac (never Yes); a lease may be refused there.
     let phone_dev = ViewDevice {
         mac: false,
         outbox: true,
     };
-    for id in [&lease_card_id, &step_card_id] {
+    for (id, actions) in [
+        (&lease_card_id, vec![Action::No, Action::HandleOnMac]),
+        (&step_card_id, vec![Action::HandleOnMac]),
+    ] {
         let dec = core.queue.owner_decision(id).unwrap();
         let proj = view(&dec, &phone_dev);
         assert_eq!(proj.tier, Tier::MacOnly, "card {id} must be MacOnly");
         assert_eq!(
-            proj.actions,
-            vec![Action::HandleOnMac],
+            proj.actions, actions,
             "paired phone must never see Yes on Hands card {id}"
         );
     }
@@ -854,6 +877,7 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
         &mut core,
         &card_id,
         AnswerOrigin::LocalWindow,
+        false,
         crate::queue::now_ms(),
     )
     .unwrap_err();
@@ -869,6 +893,7 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
         &mut core,
         &card_id,
         AnswerOrigin::LocalWindow,
+        false,
         crate::queue::now_ms(),
     )
     .unwrap_err();
@@ -1646,6 +1671,7 @@ pub(crate) fn say_yes(sessions: &Mutex<Sessions>, card_id: &str) -> Result<Claim
         &mut sessions.lock().unwrap(),
         card_id,
         AnswerOrigin::LocalWindow,
+        false,
         crate::queue::now_ms(),
     )
 }
@@ -1655,7 +1681,7 @@ pub(crate) fn yes_and_run(bridge: &LiveQueueBridge, card_id: &str) -> String {
     let Claimed::Run(run) = say_yes(&bridge.sessions, card_id).unwrap() else {
         panic!("a Step's Yes runs it");
     };
-    hands::verbs::run_approved(&run.home, run.open, &run.summary, &run.app, bridge)
+    hands::verbs::run_approved(&run.home, run.open, &run.summary, &run.app, bridge).line
 }
 
 /// Raises the card of a `Send` Step. Its hash matches no window, so it is for tests that never reach the helper.
@@ -2347,6 +2373,7 @@ pub(crate) fn verified_helper_caller() -> HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: true,

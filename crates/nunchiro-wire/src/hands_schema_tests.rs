@@ -231,6 +231,48 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             HandsReq::LeaseRevoke { lease_id: None },
             HandsReqMirror::LeaseRevoke { lease_id: None },
         ),
+        (
+            HandsReq::LeaseDone {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+            HandsReqMirror::LeaseDone {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            HandsReq::LeaseAllow {
+                card_id: "card-1".into(),
+                read_text: true,
+            },
+            HandsReqMirror::LeaseAllow {
+                card_id: "card-1".into(),
+                read_text: true,
+            },
+        ),
+        (
+            HandsReq::CardWait {
+                card_id: "card-1".into(),
+                wait_ms: Some(30_000),
+                left_ms: 45_000,
+            },
+            HandsReqMirror::CardWait {
+                card_id: "card-1".into(),
+                wait_ms: Some(30_000),
+                left_ms: 45_000,
+            },
+        ),
+        (
+            HandsReq::CardWait {
+                card_id: "card-1".into(),
+                wait_ms: None,
+                left_ms: 45_000,
+            },
+            HandsReqMirror::CardWait {
+                card_id: "card-1".into(),
+                wait_ms: None,
+                left_ms: 45_000,
+            },
+        ),
         (HandsReq::PaneState, HandsReqMirror::PaneState),
         (HandsReq::Resume, HandsReqMirror::Resume),
         (

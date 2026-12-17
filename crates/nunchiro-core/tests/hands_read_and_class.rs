@@ -3,7 +3,7 @@
 use nunchiro_core::caps::Reach;
 use nunchiro_core::hands::allowlist::AllowlistStore;
 use nunchiro_core::hands::{
-    self, HandsCaller, OutboxBridge, OutboxStageTx, broker, lease, steer, step,
+    self, HandsCaller, HandsDoor, OutboxBridge, OutboxStageTx, broker, lease, steer, step,
 };
 use nunchiro_core::queue::OwnerAsk;
 use nunchiro_safety::{
@@ -85,6 +85,7 @@ fn agent_caller(session_id: &str) -> HandsCaller {
             hands: true,
             ..Default::default()
         }),
+        door: HandsDoor::ByReach { private: false },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -1170,6 +1171,7 @@ fn fix1_sessionless_owner_mutating_verb_is_refused() {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 0,
         outside_token: false,
         peer_sig_ok: false,

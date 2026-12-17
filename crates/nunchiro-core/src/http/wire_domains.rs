@@ -10,6 +10,8 @@ use nunchiro_wire::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,41 +54,34 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
 enum WindowFrame {
     /// Instant owner-window frame handled inline on the WebSocket serve loop.
     Inline(Value),
-    /// Blocking owner-window Hands frame (`WitnessPick`) that runs off-loop via `jobs.spawn_result`.
+    /// Blocking owner-window Hands frame (the window picker, a live stream, a lease Yes) that runs off-loop via `jobs.spawn_result`.
     AsyncHands { id: u64, req: HandsReq },
 }
 
 fn run_owner_window_hands(
     registry: &Registry,
+    stopping: &AtomicBool,
     home: &Path,
     req: HandsReq,
 ) -> WireResponse<HandsReply> {
-    match req {
-        req @ (HandsReq::PaneState
-        | HandsReq::KillSwitch { .. }
-        | HandsReq::Resume
-        | HandsReq::Takeover { .. }
-        | HandsReq::HandBack { .. }
-        | HandsReq::WitnessShot { .. }
-        | HandsReq::WitnessPick { .. }
-        | HandsReq::LiveStreamStart { .. }
-        | HandsReq::LiveStreamStop { .. }
-        | HandsReq::LiveFrame { .. }) => authorize(req, CallerClass::OwnerWindow)
-            .map_err(|e| e.to_string())
-            .and_then(|authed| {
-                crate::server::hands::handle_owner_window_hands(
-                    registry,
-                    home,
-                    authed.into_request(),
-                )
-            }),
-        _ => Err(nunchiro_wire::HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands pane, kill switch, resume, takeover, witness, and live stream control ops",
-        )),
+    if !crate::hands::is_owner_window_op(&req) {
+        return Err(crate::server::hands::not_for_the_window());
+    }
+    let authed = authorize(req, CallerClass::OwnerWindow).map_err(|e| e.to_string())?;
+    match authed.into_request() {
+        HandsReq::LeaseAllow { card_id, read_text } => {
+            crate::server::hands::allow_lease(registry, stopping, card_id, read_text)
+        }
+        req => crate::server::hands::handle_owner_window_hands(registry, home, req),
     }
 }
 
-fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Option<WindowFrame> {
+fn try_route_window_frame(
+    text: &str,
+    registry: &Registry,
+    stopping: &AtomicBool,
+    home: &Path,
+) -> Option<WindowFrame> {
     if let Ok(frame) = serde_json::from_str::<super::EditFrame>(text) {
         let response = crate::scrollback_edit::run(home, registry, frame.request);
         return Some(WindowFrame::Inline(super::refusal::reply_frame(
@@ -139,14 +134,16 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
             let frame = serde_json::from_str::<WindowWireFrame<HandsReq>>(text).ok()?;
             if matches!(
                 frame.request,
-                HandsReq::WitnessPick { .. } | HandsReq::LiveStreamStart { .. }
+                HandsReq::WitnessPick { .. }
+                    | HandsReq::LiveStreamStart { .. }
+                    | HandsReq::LeaseAllow { .. }
             ) {
                 return Some(WindowFrame::AsyncHands {
                     id: frame.id,
                     req: frame.request,
                 });
             }
-            let response = run_owner_window_hands(registry, home, frame.request);
+            let response = run_owner_window_hands(registry, stopping, home, frame.request);
             Some(WindowFrame::Inline(super::refusal::reply_frame(
                 frame.id, &response,
             )))
@@ -162,14 +159,18 @@ fn try_route_window_frame(text: &str, registry: &Registry, home: &Path) -> Optio
 pub(super) fn try_dispatch(
     text: &str,
     registry: &Registry,
+    stopping: &Arc<AtomicBool>,
     home: &Path,
     jobs: &mut super::Jobs,
 ) -> Option<Option<Value>> {
-    match try_route_window_frame(text, registry, home)? {
+    match try_route_window_frame(text, registry, stopping, home)? {
         WindowFrame::Inline(out) => Some(Some(out)),
         WindowFrame::AsyncHands { id, req } => {
-            let (registry, home) = (registry.clone(), home.to_path_buf());
-            Some(jobs.spawn_result(id, move || run_owner_window_hands(&registry, &home, req)))
+            let (registry, stopping) = (registry.clone(), stopping.clone());
+            let home = home.to_path_buf();
+            Some(jobs.spawn_result(id, move || {
+                run_owner_window_hands(&registry, &stopping, &home, req)
+            }))
         }
     }
 }
@@ -181,10 +182,11 @@ pub(crate) fn try_handle_window_frame(
     registry: &Registry,
     home: &Path,
 ) -> Option<Value> {
-    match try_route_window_frame(text, registry, home)? {
+    let stopping = AtomicBool::new(false);
+    match try_route_window_frame(text, registry, &stopping, home)? {
         WindowFrame::Inline(out) => Some(out),
         WindowFrame::AsyncHands { id, req } => {
-            let response = run_owner_window_hands(registry, home, req);
+            let response = run_owner_window_hands(registry, &stopping, home, req);
             Some(super::refusal::reply_frame(id, &response))
         }
     }

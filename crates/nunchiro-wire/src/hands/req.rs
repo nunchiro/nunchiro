@@ -32,6 +32,9 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_lease_request",
     "hands_lease_list",
     "hands_lease_revoke",
+    "hands_lease_done",
+    "hands_lease_allow",
+    "hands_card_wait",
     "hands_pane_state",
     "hands_kill_switch",
     "hands_resume",
@@ -123,7 +126,7 @@ pub enum HandsReq {
         snapshot_id: Option<String>,
         verb: HandVerb,
     },
-    /// Owner-only: allowlist a Mac app by verified code-sign `(bundle_id, team_id)` pair.
+    /// Owner-window-only: allowlist a Mac app by verified code-sign `(bundle_id, team_id)` pair.
     AppAllow {
         bundle_id: String,
         team_id: String,
@@ -143,6 +146,17 @@ pub enum HandsReq {
     LeaseList,
     /// Owner-only: immediately revoke one Hands lease by id, or all active leases when `None`.
     LeaseRevoke { lease_id: Option<String> },
+    /// Agent session: give its own lease for one app back. Stops nothing else.
+    LeaseDone { bundle_id: String },
+    /// Owner-window-only: Yes on a Lease card, with the owner's choice whether the session may read window text.
+    LeaseAllow { card_id: String, read_text: bool },
+    /// Agent session: wait off the registry lock for the owner's answer to the caller's own open card. `wait_ms` is
+    /// the wait the caller named (the core picks one when absent), `left_ms` the time its call still has.
+    CardWait {
+        card_id: String,
+        wait_ms: Option<u64>,
+        left_ms: u64,
+    },
     /// Owner-only: read Hands Control Pane state (leases, kill-switch readiness, AX outline, step log, witness ref).
     PaneState,
     /// Owner or verified helper: emergency stop ending all leases, purging approvals, aborting in-flight jobs, and exiting the helper.
@@ -325,6 +339,9 @@ impl HandsReq {
             Self::LeaseRequest { .. } => "hands_lease_request",
             Self::LeaseList => "hands_lease_list",
             Self::LeaseRevoke { .. } => "hands_lease_revoke",
+            Self::LeaseDone { .. } => "hands_lease_done",
+            Self::LeaseAllow { .. } => "hands_lease_allow",
+            Self::CardWait { .. } => "hands_card_wait",
             Self::PaneState => "hands_pane_state",
             Self::KillSwitch { .. } => "hands_kill_switch",
             Self::Resume => "hands_resume",
@@ -366,15 +383,16 @@ impl HandsReq {
             | Self::ShortcutList => PRIVATE_READ,
             Self::BridgeStage { .. } => BRIDGE_STAGE,
             Self::BridgeExecute { .. } => BRIDGE_EXECUTE,
-            Self::Verb { .. } | Self::LeaseRequest { .. } => HANDS_VERB,
-            Self::LeaseList => HANDS_LEASE_LIST,
+            Self::Verb { .. } | Self::LeaseRequest { .. } | Self::LeaseDone { .. } => HANDS_VERB,
+            Self::LeaseList | Self::CardWait { .. } => HANDS_LEASE_LIST,
             Self::BridgeReconcile { .. }
             | Self::ShortcutAllow { .. }
             | Self::ShortcutRevoke { .. }
-            | Self::AppAllow { .. }
             | Self::AppRevoke { .. }
             | Self::LeaseRevoke { .. } => OWNER_OFFLOCK_WRITE,
             Self::Resume
+            | Self::AppAllow { .. }
+            | Self::LeaseAllow { .. }
             | Self::Takeover { .. }
             | Self::HandBack { .. }
             | Self::WitnessPick { .. }

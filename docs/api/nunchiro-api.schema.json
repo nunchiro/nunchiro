@@ -1997,6 +1997,13 @@
           "description": "Legacy tag: metrics only; a surface never switches on it.",
           "type": "string"
         },
+        "mac": {
+          "description": "A Mac app lease on another device: the Mac whose own window alone can allow it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "says": {
           "description": "The agent's words, shown apart from the core's.",
           "type": [
@@ -6404,8 +6411,30 @@
         "bundle_id": {
           "type": "string"
         },
+        "electron": {
+          "type": "boolean"
+        },
+        "first_use": {
+          "description": "The app is not on the owner's list yet: a Yes puts it there and gives the lease.",
+          "type": "boolean"
+        },
+        "maker": {
+          "description": "Who signed the app, for the owner's eyes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "personal": {
+          "description": "The app holds the owner's personal data, and the card says so.",
+          "type": "boolean"
+        },
         "team_id": {
           "type": "string"
+        },
+        "wants_read": {
+          "description": "How the card's \"Read window text\" box starts. The owner's click decides.",
+          "type": "boolean"
         }
       },
       "required": [

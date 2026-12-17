@@ -74,6 +74,7 @@ fn a_yes_without_a_thread_gives_the_step_back() {
         &mut registry.lock().unwrap(),
         &card,
         crate::sessions::hands::AnswerOrigin::LocalWindow,
+        false,
         now,
     );
     let run = match claimed {

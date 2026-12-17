@@ -2,7 +2,8 @@
 // `Show running subagents in sidebar` and, with two or more machines, `Group by`; and the machine filter, shown only with
 // two or more machines. The choices are this window's own view state, kept in browser storage (a store that throws
 // keeps them for this run only). Sidebar controls, never a rail row or a Settings page.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { StateDot, dotOf } from '../machines/MachinePill';
 import type { FleetMachine } from '../machines/fleet';
 import type { T } from './state';
@@ -36,31 +37,60 @@ export function useTreeView(): [TreeView, (next: Partial<TreeView>) => void] {
   return [v, set];
 }
 
-/** A small menu that closes on Escape (focus back to its button) and on a press outside; arrows move between items. */
-function Menu({ label, button, children }: { label: string; button: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode }) {
+/** A small menu, drawn on <body> so a narrow sidebar never cuts it, and kept inside the window: under its button (above
+ *  with no room), its `align` edge on the button's. It closes on Escape and on a Tab out of it (focus back to its button),
+ *  on a press outside, and when a scroll or a resize would move its button; arrows move between items. */
+function Menu({ label, align, button, children }: { label: string; align: 'start' | 'end'; button: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
+  const pop = useRef<HTMLSpanElement>(null);
+  const trigger = () => box.current?.querySelector<HTMLElement>(':scope > button');
+  // Placed after every render: a search in the list changes its size.
+  useLayoutEffect(() => {
+    const el = pop.current;
+    const at = trigger()?.getBoundingClientRect();
+    if (!el || !at) return;
+    el.style.left = '0'; // measured with the whole window's width to lay out in
+    const [w, h] = [el.offsetWidth, el.offsetHeight];
+    const below = at.bottom + 4;
+    el.style.left = `${Math.max(8, Math.min(align === 'end' ? at.right - w : at.left, window.innerWidth - w - 8))}px`;
+    el.style.top = `${below + h <= window.innerHeight - 8 ? below : Math.max(8, Math.min(at.top - h - 4, window.innerHeight - h - 8))}px`;
+  });
   useEffect(() => {
     if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role="menu"] button')?.focus();
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    pop.current?.querySelector<HTMLElement>('button')?.focus();
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && !pop.current?.contains(e.target as Node) && setOpen(false);
+    // Only a scroll of something that holds the button moves it: a terminal that scrolls with its output leaves the menu.
+    const moved = (e: Event) => (e.target as Node).contains(box.current) && setOpen(false);
+    const resized = () => setOpen(false);
     document.addEventListener('pointerdown', away, true);
-    return () => document.removeEventListener('pointerdown', away, true);
+    document.addEventListener('scroll', moved, true);
+    window.addEventListener('resize', resized);
+    return () => (document.removeEventListener('pointerdown', away, true), document.removeEventListener('scroll', moved, true), window.removeEventListener('resize', resized));
   }, [open]);
   const keys = (e: React.KeyboardEvent) => {
-    const items = [...(box.current?.querySelectorAll<HTMLElement>('[role="menu"] button') ?? [])];
+    const items = [...(pop.current?.querySelectorAll<HTMLElement>('button') ?? [])];
     const at = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), setOpen(false), box.current?.querySelector<HTMLElement>(':scope > button')?.focus());
+    if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), setOpen(false), trigger()?.focus());
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus());
+    else if (e.key === 'Tab' && open) {
+      const stops = [...(pop.current?.querySelectorAll<HTMLElement>('button, input') ?? [])];
+      if (document.activeElement !== stops[e.shiftKey ? 0 : stops.length - 1]) return;
+      // The menu is at the end of <body>: the Tab goes on from the button, not from there.
+      if (e.shiftKey) e.preventDefault();
+      (setOpen(false), trigger()?.focus());
+    }
   };
   return (
     <span className="tvmenu" ref={box} onKeyDown={keys}>
       {button(open, () => setOpen(!open))}
-      {open && (
-        <span className="tvpop glass" role="menu" aria-label={label}>
-          {children(() => setOpen(false))}
-        </span>
-      )}
+      {open &&
+        createPortal(
+          <span className="tvpop glass" role="menu" aria-label={label} ref={pop}>
+            {children(() => setOpen(false))}
+          </span>,
+          document.body,
+        )}
     </span>
   );
 }
@@ -73,6 +103,7 @@ export function ViewMenu({ view, set, multi, t }: { view: TreeView; set: (next: 
   return (
     <Menu
       label={label}
+      align="end"
       button={(open, toggle) => (
         <button type="button" className="tvbtn" data-hint-quiet aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
           <svg width={13} height={13} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
@@ -125,6 +156,7 @@ export function MachineFilter({ machines, value, load, elsewhere, onPick, t }: {
   return (
     <Menu
       label={t('treeView.machines')}
+      align="start"
       button={(open, toggle) => (
         <button type="button" className="mfilter" aria-haspopup="menu" aria-expanded={open} onClick={() => (setQuery(''), toggle())} title={elsewhere ? t('treeView.elsewhere') : undefined}>
           <span>{named ? named.name : all}</span>

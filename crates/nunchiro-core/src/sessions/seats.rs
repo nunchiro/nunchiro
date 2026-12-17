@@ -1290,13 +1290,16 @@ impl Sessions {
         }
     }
     /// `prompt_as_user` for words of the owner or of another agent: what the seat knew of a Mac app is from before them.
+    /// Without `text` the seat has the words already.
     pub(crate) fn prompt_and_steer(
         &mut self,
         id: &str,
-        text: String,
+        text: impl Into<Option<String>>,
         why: crate::hands::steer::Steer,
     ) -> Result<(), String> {
-        self.prompt_as_user(id, text)?;
+        if let Some(text) = text.into() {
+            self.prompt_as_user(id, text)?;
+        }
         super::hands_steer::steered(self, id, why);
         Ok(())
     }
@@ -1329,6 +1332,11 @@ impl Sessions {
     pub(crate) fn teammate_removed(&mut self, teammate: &str, name: &str) -> Result<(), String> {
         let mut left: Vec<String> = vec![];
         self.retire_face_offers(teammate);
+        if let Err(e) = crate::hands::authority::forget_bot(&self.home, teammate) {
+            left.push(format!(
+                "its Mac apps could not be taken back ({e}); do that in Settings"
+            ));
+        }
         let seats: Vec<String> = self
             .entries
             .values()

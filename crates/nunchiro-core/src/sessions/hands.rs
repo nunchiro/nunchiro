@@ -1,6 +1,7 @@
 //! Owner card answers and 30-minute fail-closed expiry for Mac-app Hands `Lease`, `Step`, `Pay` `Handoff` and
 //! sign-in cards.
 use super::Sessions;
+pub(crate) use super::memory::hands_may_read;
 use crate::api::Reply;
 use crate::browser::step::{PAY_NO_YES, STEP_EXPIRE_MS, STEP_NO_TEXT};
 use crate::queue::{Answer, OwnerAsk};
@@ -37,7 +38,8 @@ pub(crate) fn ask_card(
         ..
     } = &mut ask
     {
-        target.wants_read = super::memory::hands_may_read(sessions, session_id);
+        target.wants_read = hands_may_read(sessions, session_id)
+            && crate::hands::autonomy::offers_text(sessions.home(), &target.bundle_id);
         let other_new_app = |i: &crate::queue::Decision| {
             i.session_id == session_id
                 && matches!(&i.owner, Some(OwnerAsk::Lease { hands: Some(t), .. })
@@ -222,6 +224,73 @@ fn approve_hands_lease(
     given
 }
 
+/// The bot whose own seat the session is, when its Reach file lets it use Mac apps. The session's own record only: the
+/// bot of a session it came from gave it nothing.
+pub(crate) fn own_bot(
+    sessions: &Sessions,
+    session_id: &str,
+) -> Option<crate::hands::autonomy::OwnBot> {
+    let id = sessions.session_meta(session_id).ok()?.teammate?;
+    let home = sessions.home();
+    crate::team::reach::load(home, &id)
+        .ok()
+        .flatten()
+        .filter(|reach| reach.hands)?;
+    let all = crate::team::Team::open(home).list().ok()?;
+    let name = all.into_iter().find(|mate| mate.id == id)?.name;
+    Some(crate::hands::autonomy::OwnBot { id, name })
+}
+
+/// How the Digest names a schedule's session that is no bot's.
+fn scheduled(sessions: &Sessions, session_id: &str) -> Option<String> {
+    let meta = sessions.session_meta(session_id).ok()?;
+    meta.schedule.map(|_| "A scheduled run".into())
+}
+
+/// Whose work the Digest tells of: a bot's or a schedule's. `None`: the owner's own chat, whose work they saw.
+fn runner(sessions: &Sessions, session_id: &str) -> Option<String> {
+    let bot = own_bot(sessions, session_id).map(|bot| bot.name);
+    bot.or_else(|| scheduled(sessions, session_id))
+}
+
+/// What the owner calls a session: its bot, its schedule, or its title.
+pub(super) fn named(sessions: &Sessions, session_id: &str) -> String {
+    let label = || Some(sessions.session_meta(session_id).ok()?.label);
+    runner(sessions, session_id)
+        .or_else(label)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "A chat".into())
+}
+
+/// Puts a run's Mac app work into the owner's Digest.
+pub(crate) fn record_run(sessions: &mut Sessions, log: crate::hands::lease::RunLog) {
+    let now = crate::queue::now_ms();
+    let kept = crate::store::new_id().and_then(|id| {
+        let row = crate::queue::receipt::Receipt::hands_run(id, now, log);
+        sessions.queue.record_receipt(row)
+    });
+    match kept {
+        Ok(_) => sessions.changed(),
+        Err(e) => eprintln!("hands: a run is not in the Digest: {e}"),
+    }
+}
+
+/// Too many misses set the session's Mac app work back to `Careful`: a Digest row says so.
+pub(crate) fn breaker_tripped(sessions: &mut Sessions, session_id: &str, bundle_id: &str) {
+    let home = sessions.home().to_path_buf();
+    let who = named(sessions, session_id);
+    let now = crate::queue::now_ms();
+    let log = crate::hands::lease::RunLog {
+        who,
+        apps: vec![crate::hands::autonomy::app_name(&home, bundle_id)],
+        started_ms: now,
+        ended_ms: now,
+        ops: 0,
+        end: crate::queue::receipt::HandsEnd::SetBack,
+    };
+    record_run(sessions, log);
+}
+
 /// Gives the lease for an app that is on the owner's list.
 fn give_lease(
     sessions: &mut Sessions,
@@ -243,15 +312,18 @@ fn give_lease(
     if let Some(other) = leases.held_by_other(space, &target.bundle_id, now) {
         return Err(busy_for_owner(sessions, &target.display_name(), &other));
     }
+    let (bot, who) = (own_bot(sessions, space), scheduled(sessions, space));
+    let terms = crate::hands::autonomy::card_terms(home, target, read_text, bot, who);
     let (lease, replaced) =
-        leases.replace(space, &target.bundle_id, &target.team_id, read_text, now)?;
+        leases.replace(space, &target.bundle_id, &target.team_id, &terms, now)?;
+    leases.owner_yes(space);
     if replaced {
         // What was decided under the old lease ends with it: its open Steps, and an act already on its way.
         super::hands_steer::steered(sessions, space, crate::hands::steer::Steer::Moved);
     }
     crate::hands::steer::free_app(home, space, &target.bundle_id);
     crate::hands::latch::allow_again(home, space, &target.bundle_id);
-    let sentence = crate::hands::lease::lease_sentence(target);
+    let sentence = crate::hands::lease::lease_sentence(target, lease.profile);
     let reads = if read_text {
         "Snapshots show the text in its windows"
     } else {
@@ -776,14 +848,33 @@ fn retire_if_not_allowed(sessions: &mut Sessions, id: &str, ask: &OwnerAsk, err:
 }
 
 /// Runs all periodic owner-card expiry sweeps (skills, browser Steps/Leases, and Hands cards).
-pub(super) fn expire_cards(sessions: &mut Sessions, now: u64) {
+pub(crate) fn expire_cards(sessions: &mut Sessions, now: u64) {
     crate::team::skills::expire_cards(sessions, now);
     crate::browser::step::expire_cards(sessions, now);
     expire_hands_cards(sessions, now);
     super::hands_steer::expire_takeovers(sessions, now);
+    super::hands_steer::settle_runs(sessions, now);
+    super::hands_steer::show_in_menu_bar(sessions, now);
     crate::hands::step::sweep(&sessions.queue);
     let dead = crate::hands::step::dead_cards(&sessions.queue);
     super::hands_steer::close_cards(sessions, &dead, true);
+}
+
+/// A bot or a schedule waited for nothing: the Digest says so, also when it never got into the app.
+fn note_unanswered(sessions: &Sessions, session_id: &str, ask: &OwnerAsk, now: u64) {
+    let (OwnerAsk::Lease {
+        hands: Some(app), ..
+    }
+    | OwnerAsk::Handoff {
+        hands: Some(app), ..
+    }) = ask
+    else {
+        let leases = crate::hands::lease::for_home(sessions.home());
+        return leases.note_end(session_id, crate::queue::receipt::HandsEnd::NoAnswer);
+    };
+    let who = runner(sessions, session_id);
+    let leases = crate::hands::lease::for_home(sessions.home());
+    leases.note_unanswered(session_id, who, app.display_name(), now);
 }
 
 /// Hands `Lease`, `Step`, and `Pay` `Handoff` cards unanswered for `STEP_EXPIRE_MS` (30 min)
@@ -810,6 +901,7 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
         let Some(ask) = item.owner.as_ref() else {
             continue;
         };
+        note_unanswered(sessions, &item.session_id, ask, now);
         let (space, said) = match ask {
             OwnerAsk::Step {
                 space,

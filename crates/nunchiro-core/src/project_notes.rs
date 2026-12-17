@@ -1378,7 +1378,7 @@ pub(crate) fn end_design(
         .and_then(|k| sessions.seat_of(&k));
     let why = crate::hands::steer::Steer::OwnerPrompt;
     if let Some(seat) = seat
-        && let Err(e) = sessions.prompt_and_steer(&seat, body.into(), why)
+        && let Err(e) = sessions.prompt_and_steer(&seat, body.to_string(), why)
     {
         eprintln!("design first: the coordinator was not told: {e}");
     }

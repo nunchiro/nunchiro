@@ -40,6 +40,18 @@ Extending `OwnerAsk::Handoff.reason` (`HandoffReason`) with new variants would a
    - `OwnerAsk::Handoff` keeps its existing `HandoffReason::Pay` contract unchanged so older releases never fail to parse `queue.json`.
    - New Hands handoff and credential-fill cards use independent top-level `OwnerAsk` variants with distinct `type` tags (`known_in_v010() == false`), allowing existing `partition_owner_cards` logic in older builds to preserve unknown cards safely without blocking queue load.
 
+5. **Sealed owner decisions:**
+   - `<home>/hands-apps.json` stays the plain allowlist. Everything that removes a question lives in `<home>/hands-authority.json`: the profile of each app, the bots that start in it without a card, the remembered controls, and where "Read window text" starts. No grant, bot file, template, export, or remote machine carries any of it; a template or an export says only `hands = true`.
+   - The file is sealed with an HMAC over its body and the home's canonical path. The key and the newest revision live in a login Keychain item that only the hardened core executable reads. The core reads the key once, at its start, because the Keychain refuses a core whose file on disk was replaced by an update.
+   - When the key is missing or refused, the HMAC is wrong, the revision is old, or the home moved, every app reads as `Careful`, no bot starts on its own, and no control is remembered. The owner reads what the file says and confirms it in Settings, or starts over. Both delete the Keychain item and add a new one with a new key, so a planted item is never updated in place.
+   - **What the seal stops, and what it does not.** The seal stops file edits: a changed file, an old copy put back, and a file from another home. The seal does NOT stop another program signed by the same team (`3HTF267XHK`): the Keychain lets such a program replace the item, and with its own key it can seal its own file. A program that runs as the owner and is signed by that team is inside the trust boundary of this design.
+
+6. **Starting without a card, and runs nobody watches:**
+   - A bot starts in an app without a card only from its own session, when its own Reach allows Mac apps and the owner set it to start there. A session it starts gets nothing from that. The lease is never above `Smooth`, a bot holds one such lease at a time, and any stop of the owner blocks it until the owner's own `Yes`.
+   - One run has one budget for each app. A run is one turn the owner asked for, or one fire of a schedule. A message from another agent, the core's own continuation, and `done` followed by `use` start no new run. Runs live in memory, so after a restart there is none until the owner or a schedule speaks.
+   - In a run that a schedule started, an action that needs the owner, or a spent budget, gives every app back, writes a Digest row and refuses every further Mac app call of that run. No card waits for an owner who is not there.
+   - The Digest row holds the bot, the apps, the times, the number of actions and how it ended. It holds no control label, window title, value, or picture.
+
 ## Consequences
 
 - Classification logic lives in one auditable, pure Rust crate testable offline with multilingual and checkout corpora, eliminating Swift/Rust drift and false payment walls without relaxing any payment or destructive-action boundary.

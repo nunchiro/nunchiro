@@ -408,6 +408,80 @@ fn export_leaves_memory_out() {
     let _ = fs::remove_dir_all(&out_base);
 }
 
+/// What the owner decided about Mac apps stays on this Mac: a bot's folder says at most that it may use them.
+#[test]
+fn template_import_and_export_never_carry_hands_apps() {
+    use crate::hands::authority;
+    const APP: &str = "com.apple.Notes";
+    let home = scratch_dir("export-hands-home");
+    let out_base = scratch_dir("export-hands-out");
+    let out = out_base.join("note-scribe");
+    let bot_id = seed_bot_with_memory(&home, "Note Scribe");
+    let reach = Reach {
+        private: true,
+        web: WebReach::None,
+        hands: true,
+    };
+    crate::team::reach::save(&home, &bot_id, reach).unwrap();
+    authority::tests::list(&home, APP, "APPLE", 1);
+    authority::tests::set(&home, APP, nunchiro_vocab::HandsProfile::TrustedApp);
+    authority::tests::give(&home, &bot_id, APP, true);
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    sessions
+        .handle(Request::BotExport {
+            bot: bot_id,
+            out_dir: out.clone(),
+            with_memory: true,
+        })
+        .unwrap();
+    let manifest = fs::read_to_string(out.join("bot.toml")).unwrap();
+    assert!(manifest.contains("hands = true"), "{manifest}");
+    let mut left = vec![out.clone()];
+    while let Some(path) = left.pop() {
+        if path.is_dir() {
+            left.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        for word in [APP, "trusted_app", "authority"] {
+            assert!(!text.contains(word), "{}: {word}", path.display());
+        }
+    }
+
+    // The other way: a folder that brings a settings file and a list of apps gives its bot neither.
+    fs::copy(
+        home.join(authority::AUTHORITY_FILE),
+        out.join(authority::AUTHORITY_FILE),
+    )
+    .unwrap();
+    let home2 = scratch_dir("import-hands-home");
+    authority::tests::list(&home2, APP, "APPLE", 1);
+    let mut sessions2 = Sessions::open(&home2).unwrap();
+    let Reply::BotTemplateInstall { item, dropped, .. } =
+        sessions2.handle(import_request(&out, None)).unwrap()
+    else {
+        panic!("expected BotTemplateInstall reply");
+    };
+    assert!(
+        dropped.contains(&authority::AUTHORITY_FILE.to_string()),
+        "{dropped:?}"
+    );
+    sessions2.handle(confirm_request(item, true)).unwrap();
+    assert!(!home2.join(authority::AUTHORITY_FILE).exists());
+    assert_eq!(authority::read(&home2).decisions, Default::default());
+    let spoiled = manifest.replace(
+        "hands = true",
+        "hands = true\nhands_apps = [\"com.apple.Notes\"]",
+    );
+    assert!(toml::from_str::<Manifest>(&manifest).is_ok());
+    assert!(toml::from_str::<Manifest>(&spoiled).is_err());
+
+    for dir in [home, home2, out_base] {
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn export_with_memory_is_owner_only() {
     let home = scratch_dir("export-mem-home");

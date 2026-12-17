@@ -395,6 +395,7 @@ fn held(data: &Value) -> Told {
     let code = match reason {
         "owner_stopped" => REFUSED,
         "pay"
+        | "needs_owner"
         | "owner_in_control"
         | "would_show_secret"
         | "owner_active"
@@ -433,6 +434,8 @@ fn render(reply: &HandsReply) -> Told {
                 "apps" => apps_text(data),
                 "windows" => windows_text(data),
                 "snapshot" => snapshot_text(data),
+                // The owner lets this bot start here on its own, so there was no card.
+                "use" => clean(data["line"].as_str().unwrap_or_default()),
                 _ => "Done. Take a fresh snapshot to see the result.".into(),
             },
         ),
@@ -466,15 +469,17 @@ fn leases_text(leases: &[Value]) -> String {
     }
     let now = nunchiro_core::queue::now_ms();
     let row = |l: &Value| {
-        let left = l["expires_at_ms"].as_u64().unwrap_or(0).saturating_sub(now);
+        let left = match l["expires_at_ms"].as_u64() {
+            Some(end) => format!("{} min", end.saturating_sub(now).div_ceil(60_000)),
+            None => "no time limit".into(),
+        };
         let reads = match l["read_text"] == true {
             true => "window text and labels",
             false => "labels only",
         };
         format!(
-            "{}: {} min and {} steps left, {reads}",
+            "{}: {left} and {} steps left, {reads}",
             one_line(&l["bundle_id"]),
-            left.div_ceil(60_000),
             l["ops_left"]
         )
     };

@@ -577,7 +577,7 @@ fn the_owners_words_stop_and_schedules_retire_an_open_step() {
 
     // `schedule_into_open_seat_retires_old_step_approval`
     let card = raise_send(&f.sessions, &id, APP).unwrap();
-    lock(&f.sessions).scheduled_run(&id, "nightly");
+    lock(&f.sessions).scheduled_run(&id, "nightly", crate::queue::now_ms());
     assert!(!f.has_card(&card));
     stopped(false);
     assert_eq!(f.ops(&id), lease::LEASE_OPS, "no closed card kept an op");

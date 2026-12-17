@@ -33,6 +33,12 @@ pub(crate) fn seen(sessions: &mut Sessions, id: &str) {
 
 pub(crate) fn steered(sessions: &mut Sessions, id: &str, why: Steer) {
     let home = sessions.home().to_path_buf();
+    match why {
+        Steer::OwnerPrompt => begin_run(sessions, id, None),
+        Steer::OwnerStop => crate::hands::lease::for_home(&home).stop_run(id),
+        // A schedule's run begins where it fires (`Sessions::scheduled_run`). Nothing else asks for new work.
+        Steer::Schedule | Steer::HandBack | Steer::Takeover | Steer::Moved => {}
+    }
     let mut gone = steer::advance(&home, id, why);
     if why == Steer::OwnerStop {
         // What a stopped session asked the owner to do by hand is over too, unless the owner is at it.
@@ -42,6 +48,45 @@ pub(crate) fn steered(sessions: &mut Sessions, id: &str, why: Steer) {
     }
     // A session the owner just stopped is not woken to hear that its card closed.
     close_cards(sessions, &gone, why != Steer::OwnerStop);
+}
+
+/// Starts the session's next run, with whole budgets. `fire_ms`: the moment a schedule fired, which names its run.
+pub(crate) fn begin_run(sessions: &mut Sessions, id: &str, fire_ms: Option<u64>) {
+    let leases = crate::hands::lease::for_home(sessions.home());
+    if let Some(log) = leases.begin_run(id, fire_ms, queue::now_ms()) {
+        super::hands::record_run(sessions, log);
+    }
+}
+
+/// Ends what started without a card once its turn is over, and reports the work that ended.
+pub(super) fn settle_runs(sessions: &mut Sessions, now: u64) {
+    let home = sessions.home().to_path_buf();
+    let leases = crate::hands::lease::for_home(&home);
+    let ended = leases.settle_runs(now, |id| sessions.queue.attention(id).working);
+    for (_, log) in ended {
+        super::hands::record_run(sessions, log);
+    }
+}
+
+/// The helper's menu bar item names who uses which app.
+pub(super) fn show_in_menu_bar(sessions: &Sessions, now: u64) {
+    let home = sessions.home();
+    let broker = crate::hands::broker::for_home(home);
+    if !broker.status().available {
+        return;
+    }
+    let row = |lease: crate::hands::lease::LeaseView| {
+        let id = &lease.session_id;
+        serde_json::json!({
+            "caller_key": id,
+            "who": super::hands::named(sessions, id),
+            "app": crate::hands::autonomy::app_name(home, &lease.bundle_id),
+            "paused": steer::fenced(home, id),
+        })
+    };
+    let leases = crate::hands::lease::for_home(home).list(None, now);
+    let rows: Vec<_> = leases.into_iter().map(row).collect();
+    broker.show_in_menu(rows.into());
 }
 
 /// Takes the cards of ended Steps, and of leases asked for before a stop, away. `tell`: the sessions of the Steps hear
@@ -283,6 +328,19 @@ pub(super) fn expire_takeovers(sessions: &mut Sessions, now: u64) {
 pub(super) fn release(queue: &mut Queue, id: &str) {
     let home = queue.home().to_path_buf();
     let revoked = crate::hands::lease::for_home(&home).revoke_session(id);
+    let leases = crate::hands::lease::for_home(&home);
+    if let Some(log) = leases.take_log(id)
+        && let Err(e) = crate::store::new_id().and_then(|row| {
+            queue.record_receipt(queue::receipt::Receipt::hands_run(
+                row,
+                queue::now_ms(),
+                log,
+            ))
+        })
+    {
+        eprintln!("hands: a run is not in the Digest: {e}");
+    }
+    leases.forget_seat(id);
     steer::forget(&home, id, queue::now_ms());
     crate::hands::latch::forget_session(&home, id);
     for bundle_id in revoked {

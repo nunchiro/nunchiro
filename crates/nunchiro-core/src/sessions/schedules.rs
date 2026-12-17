@@ -557,7 +557,9 @@ impl Sessions {
     }
     /// Ticket 993: a scheduled run started this session or sent its task to it (`Session::schedule`). The session
     /// already runs, so a failed save is logged; the next save writes it.
-    pub(crate) fn scheduled_run(&mut self, id: &str, schedule: &str) {
+    /// The run is the one that fired at `fire_ms`: marked again after its start, it is still that one run.
+    pub(crate) fn scheduled_run(&mut self, id: &str, schedule: &str, fire_ms: u64) {
+        super::hands_steer::begin_run(self, id, Some(fire_ms));
         super::hands_steer::steered(self, id, crate::hands::steer::Steer::Schedule);
         if let Some(entry) = self.entries.get_mut(id) {
             entry.meta.schedule = Some(schedule.into());

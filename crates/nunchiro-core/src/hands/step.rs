@@ -46,6 +46,8 @@ pub enum StepAct {
 pub struct OpenStep {
     pub step: NewStep,
     pub hold: OpHold,
+    /// The owner ticked "Remember this button" on their Yes.
+    pub remember: bool,
 }
 
 /// The open Steps of a home, by card id. In memory only: after a core restart a card's Yes finds nothing here and is
@@ -108,7 +110,15 @@ pub(crate) fn raise(
         }
     };
     broker::for_home(&home).pin_snapshot(&step.session_id, &step.snapshot_id, &id);
-    with_book(&home, |b| b.insert(id.clone(), OpenStep { step, hold }));
+    with_book(&home, |b| {
+        let remember = false;
+        let open = OpenStep {
+            step,
+            hold,
+            remember,
+        };
+        b.insert(id.clone(), open)
+    });
     Ok(id)
 }
 
@@ -432,6 +442,7 @@ pub fn build_step_card(
     let label = witness.display_label(&fallback_label);
     let summary = verb_summary(verb, &label);
     let hands_witness = HandsStepWitness {
+        can_remember: false,
         bundle_id: bundle_id.to_string(),
         team_id: team_id.to_string(),
         app_name: witness.app_name.clone(),

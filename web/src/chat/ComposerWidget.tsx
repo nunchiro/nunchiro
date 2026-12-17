@@ -40,6 +40,7 @@ import type { T } from '../i18n';
 import { FOLLOWUP } from '../features/followup-default';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import { DecisionCard, digitButton, focusCard } from './DecisionCard'; // ticket 1030
+import { childHandsAsks, HandsLeaseCard, HandsWaitRow, isHandsLease } from '../hands/LeaseCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { alsoInDecisions, asks as waitingAsks, rowPlan, type Item } from '../tree/decisions';
 import { answered, DENY_NOTE_MAX, takesText } from '../queue/answer';
@@ -96,6 +97,8 @@ type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useCompos
     onAnswer: OnAnswer;
     onRestoreDraft?: () => boolean;
     owner: Decision[];
+    /** Opens the chat a waiting card belongs to, with its card in front. */
+    onOpenAsk: (d: Decision) => void;
     landing: Landing;
   };
 
@@ -140,7 +143,7 @@ export function ComposerWidget(props: Props) {
   return <ComposerBody {...props} target={target} />;
 }
 
-function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner }: Props & { target: Session | null }) {
+function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
   // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Cancel and Esc put the words back in the box.
   const held = useHeld(target?.id);
@@ -283,7 +286,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const rawOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
   // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
   const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
-  const allDockIds = [...rawAsks, ...rawOut, ...rawNight].map((d) => d.id);
+  const rawHands = inFront ? owner.filter((d) => isHandsLease(d) && d.session_id === target.id) : [];
+  const allDockIds = [...rawAsks, ...rawOut, ...rawNight, ...rawHands].map((d) => d.id);
   const activelyTyping = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing);
   const revealed = !!target && dockRevealedFor === target.id;
   const track = dockTrack.current;
@@ -331,6 +335,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   };
   const dockOut = rawOut.filter((d) => !track.deferred.has(d.id));
   const dockNight = rawNight.filter((d) => !track.deferred.has(d.id));
+  const dockHands = rawHands.filter((d) => !track.deferred.has(d.id));
   // Ticket 1130 C6 (owner Q2; mockup docs/design/first-use-b-1130/mockup.html #c6): a pasted stdio `claude mcp add` line
   // shows one offer row with the name and the whole command. Nothing is added before the click; the text stays in the box
   // and Enter still sends it. The add is Settings > Skills & hooks' own sealed `extensions_mcp_add` (env values never
@@ -421,8 +426,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           </button>
         </p>
       ))}
+      {inFront && childHandsAsks(target, owner, sessions).map((w) => <HandsWaitRow key={w.d.id} head={target} {...w} onOpen={onOpenAsk} t={t} />)}
       {/* Floats over the output's bottom edge: an arrival never resizes the composer or the terminal (answer-strip rule). */}
-      {target && dockAsks.length + dockOut.length + dockNight.length > 0 && (
+      {target && dockAsks.length + dockOut.length + dockNight.length + dockHands.length > 0 && (
         <div className="dock" ref={dockHeight}>
           {dockNight.map((d) => (
             <div key={d.id} className="dock-out dock-fit">
@@ -433,6 +439,12 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           {dockOut.map((d) => (
             <div key={d.id} className="dock-out">
               <OutboxCard d={d} onAnswer={onAnswer} t={t} />
+              <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
+            </div>
+          ))}
+          {dockHands.map((d) => (
+            <div key={d.id} className="dock-out">
+              <HandsLeaseCard d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />
               <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
             </div>
           ))}

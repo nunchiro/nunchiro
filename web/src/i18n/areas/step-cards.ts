@@ -28,7 +28,6 @@ declare module '../index' {
     'step.no': true;
     'lease.title': true;
     'lease.yes': true;
-    'lease.handsYes': true;
     'lease.no': true;
     'handoff.title': true;
     'handoff.why': true;
@@ -81,7 +80,6 @@ export const en = {
   'step.no': 'Do not press',
   'lease.title': 'Lease · {host}',
   'lease.yes': 'Allow for 30 minutes',
-  'lease.handsYes': 'Allow for 10 minutes',
   'lease.no': 'Not now',
   'handoff.title': 'Pay by hand · {host}',
   'handoff.why': 'The bot reached “{label}”, which can move money, and pressed nothing. Take control of the page in the browser pane and pay yourself.',
@@ -133,7 +131,6 @@ export const ko = {
   'step.no': '누르지 않기',
   'lease.title': '임시 허가 · {host}',
   'lease.yes': '30분 동안 허용',
-  'lease.handsYes': '10분 동안 허용',
   'lease.no': '나중에',
   'handoff.title': '직접 결제 · {host}',
   'handoff.why': '봇이 돈이 나갈 수 있는 “{label}”에 이르렀고 아무것도 누르지 않았습니다. 브라우저 패널에서 제어 가져오기로 페이지를 받아 직접 결제하세요.',
@@ -181,7 +178,6 @@ export const ja = {
   'step.no': '押さない',
   'lease.title': '一時許可 · {host}',
   'lease.yes': '30 分間許可',
-  'lease.handsYes': '10 分間許可',
   'lease.no': '今はしない',
   'handoff.title': '手動で支払う · {host}',
   'handoff.why': 'ボットはお金が動く可能性のある「{label}」に到達し、何も押していません。ブラウザのペインで操作を引き継ぎ、ご自身で支払ってください。',
@@ -229,7 +225,6 @@ export const zhHans = {
   'step.no': '不要按',
   'lease.title': '临时许可 · {host}',
   'lease.yes': '允许 30 分钟',
-  'lease.handsYes': '允许 10 分钟',
   'lease.no': '以后',
   'handoff.title': '手动付款 · {host}',
   'handoff.why': '机器人到达了可能动用资金的“{label}”，没有按下任何内容。请在浏览器面板中接管控制并自行付款。',
@@ -277,7 +272,6 @@ export const zhHant = {
   'step.no': '不要按',
   'lease.title': '臨時許可 · {host}',
   'lease.yes': '允許 30 分鐘',
-  'lease.handsYes': '允許 10 分鐘',
   'lease.no': '以後',
   'handoff.title': '手動付款 · {host}',
   'handoff.why': '機器人到達了可能動用資金的「{label}」，沒有按下任何內容。請在瀏覽器面板中接管控制並自行付款。',
@@ -325,7 +319,6 @@ export const es = {
   'step.no': 'No pulsar',
   'lease.title': 'Permiso temporal · {host}',
   'lease.yes': 'Permitir 30 minutos',
-  'lease.handsYes': 'Permitir 10 minutos',
   'lease.no': 'Ahora no',
   'handoff.title': 'Pagar a mano · {host}',
   'handoff.why': 'El bot llegó a “{label}”, que puede mover dinero, y no pulsó nada. Toma el control de la página en el panel del navegador y paga tú.',
@@ -373,7 +366,6 @@ export const fr = {
   'step.no': 'Ne pas appuyer',
   'lease.title': 'Autorisation temporaire · {host}',
   'lease.yes': 'Autoriser 30 minutes',
-  'lease.handsYes': 'Autoriser 10 minutes',
   'lease.no': 'Pas maintenant',
   'handoff.title': 'Payer à la main · {host}',
   'handoff.why': 'Le bot a atteint « {label} », qui peut déplacer de l’argent, et n’a rien pressé. Prenez le contrôle de la page dans le volet du navigateur et payez vous-même.',
@@ -421,7 +413,6 @@ export const pt = {
   'step.no': 'Não pressionar',
   'lease.title': 'Permissão temporária · {host}',
   'lease.yes': 'Permitir por 30 minutos',
-  'lease.handsYes': 'Permitir por 10 minutos',
   'lease.no': 'Agora não',
   'handoff.title': 'Pagar manualmente · {host}',
   'handoff.why': 'O bot chegou a “{label}”, que pode movimentar dinheiro, e não pressionou nada. Assuma o controle da página no painel do navegador e pague você mesmo.',

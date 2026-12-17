@@ -1,0 +1,152 @@
+/* A Mac app request card and the line in the head's chat that points to it (LeaseCard.tsx). */
+.hl-card p {
+  margin: 0;
+}
+.hl-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.hl-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.hl-head b {
+  font-size: var(--fs-135);
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.hl-head .tm,
+.hl-wait .tm {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.hl-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 28%;
+  background: var(--tint-2);
+  color: var(--muted);
+}
+.hl-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+.hl-id > span + span::before {
+  content: '·';
+  margin-right: 6px;
+}
+.hl-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok-text);
+}
+.hl-card .hl-bot {
+  margin-top: 10px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.hl-read {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  cursor: pointer;
+}
+.hl-read input {
+  flex: none;
+  margin: 3px 0 0;
+}
+.hl-read b {
+  display: block;
+  font-weight: 500;
+  line-height: 20px;
+}
+.hl-read small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+.hl-card .hl-limit,
+.hl-card .hl-only {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+.hl-limit b {
+  color: var(--text);
+  font-weight: 500;
+}
+.deccard .hl-btns {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 12px;
+}
+.hl-btns .mc-quiet {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.hl-card .hl-only {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hl-wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: var(--chat-w, 700px); /* the composer's box under it */
+  min-height: 28px;
+  margin: 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.hl-wait > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.hl-wait b {
+  color: var(--text);
+  font-weight: 500;
+}
+.hl-car {
+  margin: 0 6px;
+  color: var(--faint);
+}
+.hl-wait button {
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.hl-wait i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--light-you);
+}

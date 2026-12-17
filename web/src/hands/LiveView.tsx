@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
-import type { HandsOp } from '../wire/hands.gen';
+import { sendHands } from './send';
 
 const LIVE_POLL_MS = 333;
 const HEX_SHA256 = /^[0-9a-f]{64}$/i;
@@ -47,10 +47,6 @@ export interface HandsLiveFrameReply {
   ts_ms: number;
   fps: number;
   cursor?: BotCursorTelemetry | null;
-}
-
-function sendHands(core: CoreClient, op: HandsOp, payload?: Record<string, unknown>) {
-  return core.request(payload ? { op, ...payload } : { op });
 }
 
 function normalizedCursor(cursor: BotCursorTelemetry | null | undefined) {

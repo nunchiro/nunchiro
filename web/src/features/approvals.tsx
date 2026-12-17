@@ -19,6 +19,7 @@ import { registerSettingsPage, type PageContext } from './registry';
 import { BotsMoved } from '../bots/BotsMoved'; // ticket 1168
 import { openBots } from '../bots/bots';
 import { PauseRow } from '../settings/approvals/PauseRow';
+import { MacApps } from '../settings/approvals/MacApps';
 import { ReachOffRow } from '../settings/approvals/ReachOffRow';
 
 const PAGE = 'approvals';
@@ -94,6 +95,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
           control={full.on !== null ? <Switch setting="allowFullAccess" label={t('approvals.full.label')} checked={full.on} onChange={full.set} /> : null}
         />
       </Sec>
+      <MacApps core={core} t={t} />
       <Sec label={t('approvals.safety')}>
         <Row setting="mac-hold" label={t('approvals.hold.label')} desc={t('approvals.hold.desc')} control={<span className="chip tag">{t('approvals.hold.value')}</span>} />
         <PauseRow core={core} t={t} sessions={sessions ?? []} />

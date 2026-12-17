@@ -22,7 +22,13 @@ final class ActGate: @unchecked Sendable {
     /// How long the owner must leave an app alone before a job acts in it.
     static let quietSeconds = 15.0
 
+    /// How long a stop waits for a write that was let through before it. Handing a write to an app takes far less; past
+    /// this the app has it and is only slow to answer, and the main thread must stay free for the kill-switch.
+    private static let writeWait = 0.25
+
     private let lock = NSLock()
+    /// Held from the last look at the stops until the write returned. Taken before `lock`, never inside it.
+    private let writing = NSLock()
     private var nextSerial: UInt64 = 0
     private var stoppedThrough: UInt64 = 0
     /// Jobs of a caller asked in an epoch below this do not write.
@@ -54,10 +60,11 @@ final class ActGate: @unchecked Sendable {
         }
     }
 
-    /// Pause in the menu bar: nothing the caller asked or asks writes any more. Unlike Esc it names no job, so which
+    /// Pause in the menu bar: nothing these callers asked or ask writes any more. Unlike Esc it names no job, so which
     /// epoch it ends only the core can say, and its next `cancel` does.
-    func pause(callerKey: String) {
-        lock.withLock { _ = paused.insert(callerKey) }
+    func pause(_ callers: [String]) {
+        lock.withLock { paused.formUnion(callers) }
+        waitForWrite()
     }
 
     /// Esc: the job that runs now does not write, and nothing the caller asks in the same epoch does either.
@@ -68,6 +75,13 @@ final class ActGate: @unchecked Sendable {
                 floors[job.callerKey] = max(floors[job.callerKey] ?? 0, job.epoch + 1)
             }
         }
+        waitForWrite()
+    }
+
+    /// The stop is set already, so what is let through after this sees it, and what was let through before it has
+    /// reached the app when this returns.
+    private func waitForWrite() {
+        if writing.lock(before: Date(timeIntervalSinceNow: Self.writeWait)) { writing.unlock() }
     }
 
     func isStopped(_ job: Job) -> Bool {
@@ -88,21 +102,22 @@ final class ActGate: @unchecked Sendable {
         guard let job else {
             return .refused(["handoff": true, "reason": "no_job"])
         }
-        if isStopped(job) {
-            return .refused([
-                "handoff": true,
-                "reason": "step_superseded",
-                "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
-            ])
-        }
+        if isStopped(job) { return .refused(Self.superseded) }
         if let locked = Self.lockRefusal(screen()) {
             return .refused(locked)
         }
         if let yield = owner() {
             return .refused(yield)
         }
-        return .wrote(write())
+        // The two looks above take time, and a stop can come meanwhile.
+        return writing.withLock { isStopped(job) ? .refused(Self.superseded) : .wrote(write()) }
     }
+
+    private static let superseded: [String: Any] = [
+        "handoff": true,
+        "reason": "step_superseded",
+        "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
+    ]
 
     enum WriteResult {
         case refused([String: Any])
@@ -226,13 +241,47 @@ final class ActGate: @unchecked Sendable {
         // Pause in the menu bar names a caller and no job: what runs, what waits and what it asks next all stop, until
         // the core has heard it and names the epoch that counts from then on.
         let paused = job("e", 9)
-        gate.pause(callerKey: "e")
+        gate.pause(["e"])
         try check(wrote(paused, free) == "step_superseded", "Pause stops the running job at once")
         try check(wrote(job("e", 10), free) == "step_superseded", "and a job that was on its way")
         try check(wrote(job("b", 5), free) == "wrote", "another caller goes on")
         gate.cancel(callerKey: "e", below: 11)
         try check(wrote(job("e", 10), free) == "step_superseded", "the paused epochs stay over")
         try check(wrote(job("e", 11), free) == "wrote", "the core's new epoch counts")
+
+        // pause_or_esc_between_the_check_and_the_write: they come while the owner's activity is read.
+        for (caller, stop) in [
+            ("f", { (job: Job) in gate.pause([job.callerKey]) }),
+            ("g", { (job: Job) in gate.stop(job) }),
+        ] {
+            let late = job(caller, 1)
+            let before = writes
+            let result = gate.writeOnce(late, screen: free, owner: { stop(late); return nil }, write: { writes += 1; return .success })
+            guard case .refused(let why) = result, why["reason"] as? String == "step_superseded", writes == before else {
+                throw HelperError.message("ActGate self-test failed: a stop of \(caller) in the middle of the last look let the write through")
+            }
+        }
+
+        // a_stop_returns_only_after_a_write_that_was_let_through
+        let order = NSLock()
+        var events: [String] = []
+        let note = { (what: String) in order.withLock { events.append(what) } }
+        let stopped = DispatchSemaphore(value: 0)
+        _ = gate.writeOnce(job("h", 1), screen: free, owner: { nil }, write: {
+            let asked = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                asked.signal()
+                gate.pause(["h"])
+                note("paused")
+                stopped.signal()
+            }
+            asked.wait()
+            Thread.sleep(forTimeInterval: 0.05)
+            note("written")
+            return .success
+        })
+        stopped.wait()
+        try check(events == ["written", "paused"], "a pause is told after the write that came first: \(events)")
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

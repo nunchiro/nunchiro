@@ -215,7 +215,7 @@ fn approve_hands_lease(
         if let Some(other) = leases.held_by_other(space, &target.bundle_id, now) {
             return Err(busy_for_owner(sessions, &target.display_name(), &other));
         }
-        crate::hands::first_use::allow(home, target, now)?
+        crate::hands::first_use::allow(home, target, false, now)?
     };
     let given = give_lease(sessions, space, target, read_text, now);
     if added && given.is_err() {

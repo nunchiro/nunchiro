@@ -812,7 +812,7 @@ fn a_lease_that_was_cut_short_is_not_taken_again_for_the_old_time() {
     lease::ensure_kill_switch_armed(&core.home).unwrap();
     let later = crate::queue::now_ms() + 70 * 60_000;
     let again = lease::for_home(&core.home)
-        .grant_auto(&core.id("seat"), CALC, "APPLE", &terms, later)
+        .grant_auto(&core.id("seat"), CALC, "APPLE", &terms, later, || true)
         .unwrap();
     assert_eq!(again, lease::Auto::Spent, "the hour is over");
 }
@@ -1068,9 +1068,213 @@ fn a_budget_counts_for_the_app_however_its_name_is_written() {
     lease::ensure_kill_switch_armed(&core.home).unwrap();
     let (id, app) = (core.id("seat"), CALC.to_uppercase());
     let now = crate::queue::now_ms();
-    let again = lease::for_home(&core.home).grant_auto(&id, &app, "APPLE", &terms, now);
+    let again = lease::for_home(&core.home).grant_auto(&id, &app, "APPLE", &terms, now, || true);
     let lease::Auto::Given(view) = again.unwrap() else {
         panic!("the budget is not spent")
     };
     assert_eq!(view.ops_left, 100);
+}
+
+#[test]
+fn an_action_given_back_never_lifts_a_lease_above_its_stricter_profile() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    let (id, leases) = (core.id("seat"), lease::for_home(&core.home));
+    let now = crate::queue::now_ms();
+    let reserve = || leases.reserve_op(&id, CALC, "APPLE", now).unwrap();
+    let holds = [reserve(), reserve()];
+    core.change(json!({ "kind": "profile", "bundle_id": CALC, "profile": "careful" }));
+    let left = || core.leases("seat")[0]["ops_left"].clone();
+    let aside = left();
+    for hold in holds {
+        leases.settle_op(hold, lease::OpEnd::NotStarted);
+    }
+    assert_eq!((aside, left()), (json!(148), json!(150)), "of 150");
+    core.done("seat");
+    let line = started(core.use_app("seat", CALC));
+    assert!(line.contains("150 of 150 actions"), "{line}");
+}
+
+/// The core's outbox of one chat. `then` runs once, after the request read that no stop holds and before its lease.
+struct Midway<'a> {
+    core: RegistryOutbox<'a>,
+    then: std::sync::Mutex<Option<Box<dyn FnOnce() + 'a>>>,
+}
+
+impl crate::hands::OutboxBridge for Midway<'_> {
+    fn with_stage_tx<T>(
+        &self,
+        f: impl FnOnce(&mut dyn crate::hands::OutboxStageTx) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.core.with_stage_tx(f)
+    }
+    fn spend_card(&self, effect_id: &str, op: &str, args_hash: &str) -> Result<String, String> {
+        self.core.spend_card(effect_id, op, args_hash)
+    }
+    fn ask_hands_card(&self, ask: crate::queue::OwnerAsk) -> Result<String, String> {
+        self.core.ask_hands_card(ask)
+    }
+    fn ask_hands_step(
+        &self,
+        ask: crate::queue::OwnerAsk,
+        step: crate::hands::step::NewStep,
+    ) -> Result<String, String> {
+        self.core.ask_hands_step(ask, step)
+    }
+    fn own_bot(&self) -> Option<crate::hands::autonomy::OwnBot> {
+        self.core.own_bot()
+    }
+    fn reads_clean(&self) -> bool {
+        if let Some(then) = self.then.lock().unwrap().take() {
+            then();
+        }
+        self.core.reads_clean()
+    }
+}
+
+#[test]
+fn a_request_on_its_way_gets_no_lease_once_the_owner_said_stop() {
+    let mut got = Vec::new();
+    for stop in ["esc", "chat", "everything", "row", "bot", "app"] {
+        let (core, bot) = seated("smooth");
+        // Another chat works on, so the helper stays armed.
+        core.chat("other", json!({}));
+        core.yes(&core.card("other", NOTES), false).unwrap();
+        if stop == "row" {
+            started(core.use_app("seat", CALC));
+        }
+        let owner = || {
+            let frame = match stop {
+                "esc" => return core.esc("seat"),
+                "chat" => return core.steer("seat", Steer::OwnerStop),
+                "everything" => json!({ "op": "hands_lease_revoke", "lease_id": null }),
+                "row" => {
+                    let lease = core.leases("seat")[0]["lease_id"].clone();
+                    json!({ "op": "hands_lease_revoke", "lease_id": lease })
+                }
+                "bot" => {
+                    let off =
+                        json!({ "kind": "bot", "bundle_id": CALC, "bot": bot, "start": "remove" });
+                    json!({ "op": "hands_mac_app_change", "change": off })
+                }
+                _ => json!({ "op": "hands_app_revoke", "bundle_id": CALC }),
+            };
+            core.window(frame).unwrap();
+            lease::ensure_kill_switch_armed(&core.home).unwrap();
+        };
+        let caller = HandsCaller {
+            owner: false,
+            owner_window: false,
+            under_holder: false,
+            core_under_holder: false,
+            session_id: Some(core.id("seat")),
+            reach: None,
+            door: HandsDoor::ByReach { private: true },
+            binding_epoch: 1,
+            outside_token: false,
+            peer_sig_ok: false,
+            peer_sig_err: None,
+            peer_pid: None,
+        };
+        let outbox = Midway {
+            core: RegistryOutbox {
+                sessions: &core.reg,
+                caller_key: core.id("seat"),
+            },
+            then: std::sync::Mutex::new(Some(Box::new(owner))),
+        };
+        let ask = HandsReq::LeaseRequest {
+            bundle_id: CALC.into(),
+            note: None,
+        };
+        let reply = crate::hands::handle_request(&core.home, &caller, ask, &outbox);
+        assert!(
+            outbox.then.lock().unwrap().is_none(),
+            "{stop}: it was asked"
+        );
+        match reply {
+            Err(e) if core.leases("seat").is_empty() => {
+                assert!(e.contains("step_superseded"), "{stop}: {e}");
+            }
+            _ => got.push(stop),
+        }
+    }
+    assert!(got.is_empty(), "a lease after the stop: {got:?}");
+}
+
+#[test]
+fn the_last_action_ends_an_unattended_run_at_once() {
+    for verb in ["press", "scroll"] {
+        let (core, bot) = seated("smooth");
+        core.allow(NOTES, "APPLE", false);
+        core.change(json!({ "kind": "bot", "bundle_id": NOTES, "bot": bot, "start": "auto" }));
+        core.fire("seat");
+        started(core.use_app("seat", CALC));
+        core.spend_to("seat", 1);
+        core.button("Back");
+        if verb == "press" {
+            core.press("seat", CALC);
+        } else {
+            let seen = core.snapshot("seat", CALC).unwrap();
+            let scroll = json!({
+                "op": "hands_verb", "target": CALC, "snapshot_id": seen["data"]["snapshot_id"],
+                "verb": { "verb": "scroll", "down": true },
+            });
+            core.ask("seat", scroll).unwrap();
+        }
+        assert!(core.leases("seat").is_empty(), "{verb}");
+        assert_eq!(
+            core.ends(),
+            [HandsEnd::LimitReached],
+            "{verb}: told at once"
+        );
+        assert!(!core.armed(), "{verb}");
+        refused(core.use_app("seat", NOTES), HandsRefusalCode::AppDenied);
+        assert!(core.leases("seat").is_empty(), "{verb}: no second app");
+        assert_eq!(core.digest().len(), 1, "{verb}: told once");
+        // The next fire is a new run.
+        core.fire("seat");
+        started(core.use_app("seat", NOTES));
+    }
+}
+
+#[test]
+fn a_budget_whose_time_is_over_ends_an_unattended_run_too() {
+    let (core, bot) = seated("smooth");
+    core.fire("seat");
+    started(core.use_app("seat", CALC));
+    let terms = lease::Terms {
+        profile: nunchiro_vocab::HandsProfile::Smooth,
+        read_text: false,
+        auto: true,
+        bot: Some(bot),
+        who: Some("Mira".into()),
+        app_name: "Notes".into(),
+    };
+    let (id, leases) = (core.id("seat"), lease::for_home(&core.home));
+    let later = crate::queue::now_ms() + 121 * 60_000;
+    let next = leases.grant_auto(&id, NOTES, "APPLE", &terms, later, || true);
+    assert_eq!(next, Err(lease::run_over()));
+}
+
+#[test]
+fn an_app_added_while_nothing_is_kept_keeps_its_text_off() {
+    use crate::hands::authority::tests::keep;
+    let (core, bot) = seated("smooth");
+    keep(&core.home, false);
+    let page = core.change(json!({ "kind": "add", "bundle_id": NOTES }));
+    assert_eq!(page["standing"], "unavailable");
+    let text = || core.page()["apps"][1]["read_text"].clone();
+    assert_eq!(text(), false);
+    keep(&core.home, true);
+    assert_eq!(core.page()["standing"], "sealed");
+    assert_eq!(text(), false, "the box the owner saw was off");
+    core.chat("plain", json!({}));
+    core.card("plain", NOTES);
+    assert_ne!(core.cards()[0]["owner"]["hands"]["wants_read"], true);
+    // "Auto" keeps what the page shows.
+    core.change(json!({ "kind": "bot", "bundle_id": NOTES, "bot": bot, "start": "auto" }));
+    assert_eq!(text(), false);
+    core.change(json!({ "kind": "read_text", "bundle_id": NOTES, "on": true }));
+    assert_eq!(text(), true);
 }

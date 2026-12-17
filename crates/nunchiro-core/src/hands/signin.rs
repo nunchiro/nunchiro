@@ -353,6 +353,7 @@ pub(super) fn take_over(
 /// Every picture that an earlier job asked for is out, and the live picture is off. Only the helper can say so: without
 /// its word, for the same process, nobody types.
 pub(super) fn drain(home: &Path, lock: &taint::Lock) -> Result<(), String> {
+    broker::for_home(home).close_app(&lock.bundle_id);
     let done = ask(
         home,
         &lock.bundle_id,
@@ -390,6 +391,8 @@ pub(super) fn hand_back(
     bundle_id: &str,
     outbox: &impl OutboxBridge,
 ) -> Result<(), String> {
+    // Not while a code is on its way to the owner's screen (`vault`).
+    let _one = one_at_a_time();
     let Some(t) = steer::taken_by(home, session_id, bundle_id) else {
         return Ok(());
     };

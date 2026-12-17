@@ -111,7 +111,7 @@ export function SignInCard({ d, core, who, onAnswer, t }: { d: Decision; core: C
       <div className="dc-btns hl-btns">
         {held ? (
           <>
-            <button type="button" className="b y" data-act="done" disabled={off} onClick={() => run('hands_hand_back')}>
+            <button type="button" className="b y" data-act="done" disabled={off || showing} onClick={() => run('hands_hand_back')}>
               {t('hands.sign.done')}
             </button>
             {codes.map((i) => (

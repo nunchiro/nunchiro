@@ -270,3 +270,22 @@ fn the_owner_and_then_the_lock_come_first() {
         Err(FillRefusal::NotFenced)
     );
 }
+
+/// The helper looks at the field once more right before it writes, with the same words.
+#[test]
+#[allow(clippy::disallowed_macros)]
+fn the_helper_and_the_rule_refuse_the_same_names() {
+    let (place, saved) = (app(None), item(None));
+    let rows = include_str!("../../../helper/Fixtures/code-fields.tsv");
+    let rows: Vec<_> = rows.lines().filter(|l| !l.starts_with('#')).collect();
+    assert!(rows.len() > 60);
+    for row in rows {
+        let (kind, names) = row.split_once('\t').expect("a kind and a name");
+        let asked = FillFacts {
+            field: FieldFacts { names, ..PLAIN },
+            kind: FillKind::Code,
+            ..facts(&place, false, &saved)
+        };
+        assert_eq!(decide_fill(&asked).is_ok(), kind == "fine", "{names}");
+    }
+}

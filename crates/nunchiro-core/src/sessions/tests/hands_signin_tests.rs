@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 pub(super) const APP: &str = "com.apple.TextEdit";
-const SECRET: &str = "hunter2-CANARY";
+pub(super) const SECRET: &str = "hunter2-CANARY";
 /// A hash that a guess of the window's title could be checked against.
 const TITLE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -296,7 +296,7 @@ impl Fixture {
         hands::handle_request(&self.home.0, &one, req, &self.bridge("one"))
     }
 
-    fn verb(&self, verb: HandVerb) -> Value {
+    pub(super) fn verb(&self, verb: HandVerb) -> Value {
         snapped(&self.home.0, "one", "snap-1");
         let req = HandsReq::Verb {
             target: Some(APP.into()),

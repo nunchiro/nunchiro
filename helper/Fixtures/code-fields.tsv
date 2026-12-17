@@ -1,0 +1,73 @@
+# The names of a plain field that may never get a one-time code. The core's rule (nunchiro_safety::secret) and the helper's
+# last check before the write (AXEngine.fieldRefusal) must both refuse them.
+# Every word of free text that the rule knows:
+free	search
+free	find
+free	comment
+free	chat
+free	message
+free	reply
+free	subject
+free	note
+free	post
+free	title
+free	검색
+free	댓글
+free	채팅
+free	메시지
+free	답장
+free	제목
+free	메모
+free	検索
+free	コメント
+free	チャット
+free	メッセージ
+free	返信
+free	件名
+free	メモ
+free	搜索
+free	搜尋
+free	评论
+free	評論
+free	聊天
+free	消息
+free	訊息
+free	回复
+free	回覆
+free	suche
+free	kommentar
+free	nachricht
+free	antwort
+free	betreff
+free	recherche
+free	commentaire
+free	répondre
+free	objet
+free	buscar
+free	comentario
+free	mensaje
+free	responder
+free	asunto
+# Names of whole fields:
+refused	Search the code
+refused	Message #general
+refused	COMMENT
+refused	Verification code subject
+refused	Card number
+refused	cc-number
+refused	Credit card
+refused	CVV
+refused	CVC code
+refused	Expiry date
+refused	MM/YY
+refused	Security code
+refused	IBAN
+refused	Routing number
+refused	카드 번호
+refused	보안 코드
+refused	有効期限
+refused	kontonummer
+fine	Verification code
+fine	One-time code otp
+fine	인증 코드
+fine	6-digit code

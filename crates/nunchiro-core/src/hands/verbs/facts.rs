@@ -1,9 +1,10 @@
 //! Pre-check fact extraction, witness PNG ingestion, app filtering, and step-log recording
 //! for Layer 2 `HandVerb` execution.
+use crate::hands::broker::AppTicket;
 use crate::hands::lease::OpEnd;
 use crate::hands::log::{NewStepLog, StepLogStatus};
 use crate::hands::witness::ElementRing;
-use crate::hands::{HandsCaller, lease, live, log, step, taint, witness};
+use crate::hands::{HandsCaller, broker, lease, live, log, step, taint, witness};
 use nunchiro_safety::{
     AllowedAppEntry, AppIdentity, CommitKind, HandsControlFacts, HandsScope, HandsVerbKind,
     LinkFacts, ShortcutFacts, classify_hands_action, decide_target_app,
@@ -331,9 +332,10 @@ pub(super) fn control_facts<'a>(
     }
 }
 
+/// Keeps a picture only while the ticket it was read with holds.
 pub(super) fn ingest_witness_png(
     home: &Path,
-    bundle_id: &str,
+    ticket: &AppTicket,
     data: &mut Value,
     fallback_ring: Option<&ElementRing>,
     now_ms: u64,
@@ -354,6 +356,7 @@ pub(super) fn ingest_witness_png(
         (None, None)
     };
     let b64 = b64_opt?;
+    let bundle_id = ticket.bundle_id();
     if taint::locked(home, bundle_id) {
         return None;
     }
@@ -369,18 +372,20 @@ pub(super) fn ingest_witness_png(
         .get("element_ring")
         .and_then(ElementRing::from_json)
         .or_else(|| fallback_ring.cloned());
-    let stored = witness::store_png_b64(
-        home,
-        &b64,
-        claimed_sha.as_deref(),
-        bundle_id,
-        &win_title,
-        width,
-        height,
-        ring,
-        now_ms,
-    )
-    .ok()?;
+    let keep = || {
+        witness::store_png_b64(
+            home,
+            &b64,
+            claimed_sha.as_deref(),
+            bundle_id,
+            &win_title,
+            width,
+            height,
+            ring,
+            now_ms,
+        )
+    };
+    let stored = broker::for_home(home).if_open(ticket, keep)?.ok()?;
     // The owner can have begun to sign in while it was stored.
     if taint::locked(home, bundle_id) {
         witness::clear_bundle(home, bundle_id);
@@ -400,24 +405,18 @@ pub(super) fn ingest_witness_png(
 
 pub(super) fn parse_precheck_witness(
     home: &Path,
-    verified_bundle: &str,
+    ticket: &AppTicket,
     mut inspect: Value,
 ) -> Result<step::LiveElementWitness, String> {
     if inspect.get("inspect").and_then(Value::as_bool) != Some(true) {
-        let _ = ingest_witness_png(
-            home,
-            verified_bundle,
-            &mut inspect,
-            None,
-            crate::queue::now_ms(),
-        );
+        let _ = ingest_witness_png(home, ticket, &mut inspect, None, crate::queue::now_ms());
         return Err(HandsRefusalCode::EffectBlocked
             .format("helper precheck reply did not confirm inspect=true; refused fail-closed"));
     }
     let mut witness = step::LiveElementWitness::from_helper_json(&inspect);
     if let Some((sha, _)) = ingest_witness_png(
         home,
-        verified_bundle,
+        ticket,
         &mut inspect,
         witness.element_ring.as_ref(),
         crate::queue::now_ms(),

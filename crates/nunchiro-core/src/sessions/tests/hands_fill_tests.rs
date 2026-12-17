@@ -2,16 +2,16 @@
 //! is locked for agents. The core never holds a secret, and no session hears which sign-in it was.
 use super::super::hands::tests::snapped;
 use super::super::hands_steer;
-use super::hands_signin_tests::{APP, Fixture, lock, process};
+use super::hands_signin_tests::{APP, Fixture, SECRET, lock, process};
 use super::*;
 use crate::hands::steer::{self, Steer};
 use crate::hands::vault::VAULT_PROTOCOL;
 use crate::hands::wait::{How, Outcome, Place};
-use crate::hands::{lease, taint};
+use crate::hands::{broker, latch, lease, live, taint, witness};
 use crate::queue::OwnerAsk;
 use crate::server::hands::{allow_fill, list_for_card};
 use nunchiro_vocab::{FillKind, VaultItem};
-use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq};
+use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -35,6 +35,18 @@ struct Page {
     locked: bool,
     /// Whether the app was locked when the fill came.
     fenced: Option<bool>,
+    /// The sign-in makes codes.
+    totp: bool,
+    /// The page that comes after one more look at the field.
+    next: Option<Value>,
+    /// When the owner was asked for Touch ID.
+    asked_at: u64,
+    /// The helper names a form of this field.
+    form: bool,
+    /// While this job runs, a fill of another session comes and its lock goes again.
+    fill_during: &'static str,
+    /// The owner hands the app back while they are asked for Touch ID.
+    back_at_touch: bool,
 }
 
 struct Vault {
@@ -71,12 +83,23 @@ impl Vault {
             fills: Ok(json!({ "ok": true, "kept": true })),
             locked: false,
             fenced: None,
+            totp: true,
+            next: None,
+            asked_at: 0,
+            form: false,
+            fill_during: "",
+            back_at_touch: false,
         }));
         let (home, shown) = (f.home.0.clone(), page.clone());
         let mut screen = lock(&f.screen);
         let pid = screen.app.id() as i32;
         screen.vault = Some(Box::new(move |job| {
             let mut page = lock(&shown);
+            let verb = job.args["verb"]["verb"].as_str().unwrap_or(&job.op);
+            let check = job.args["precheck"] == json!(true);
+            if page.fill_during == if check { "check" } else { verb } {
+                broker::for_home(&home).close_app(APP);
+            }
             let refused = Err("hands_vault_locked: keychain_locked: confirm it first".to_string());
             let mut at = process(pid);
             let more = page.place.as_object().unwrap().clone();
@@ -90,6 +113,13 @@ impl Vault {
                         "names": "Code otp", "label": "Code",
                     });
                     at["witness_hash"] = json!(page.witness.to_string().repeat(64));
+                    if page.form {
+                        at["form"] = json!("f".repeat(64));
+                        at["form_window"] = json!(7);
+                    }
+                    if let Some(next) = page.next.take() {
+                        page.place = next;
+                    }
                     Some(Ok(at))
                 }
                 "fill_secret" => {
@@ -101,11 +131,20 @@ impl Vault {
                 }
                 "vault_list" => {
                     let origin = job.args["origin"].as_str();
-                    Some(Ok(json!({ "items": [saved(origin)] })))
+                    let mut item = saved(origin);
+                    item.has_totp = page.totp;
+                    Some(Ok(json!({ "items": [item] })))
                 }
                 "vault_unlock" if page.locked => Some(refused),
-                "vault_unlock" => Some(Ok(json!({ "unlocked": true }))),
+                "vault_unlock" => {
+                    page.asked_at = queue::now_ms();
+                    if page.back_at_touch {
+                        assert!(steer::hand_back(&home, "one", APP));
+                    }
+                    Some(Ok(json!({ "unlocked": true })))
+                }
                 "code_panel" => Some(Ok(json!({ "shown": true }))),
+                "vault_remove" | "vault_wipe" => Some(Err(broker::MAY_HAVE_RUN.into())),
                 "secret_sheet" => Some(Ok(json!({ "sheet": "s1", "state": "open" }))),
                 _ => None,
             }
@@ -272,6 +311,212 @@ fn one_click_covers_the_code_of_the_same_sign_in_for_two_minutes() {
     assert_eq!(v.fills().last().unwrap()["plain"], true);
 }
 
+/// What an answer to a request of the session was: the field was filled, nothing was filled, or the owner is asked.
+fn answer(v: &Vault, index: u32, kind: FillKind) -> &'static str {
+    match v.request(index, kind) {
+        Ok(HandsReply::VerbResult { data, .. }) if data["answer"] == "yes" => "filled",
+        Ok(HandsReply::VerbResult { .. }) => "not now",
+        Ok(HandsReply::LeaseRequested { card_id, .. }) => {
+            v.f.answer(&card_id, queue::Answer::Deny).unwrap();
+            "asked"
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A click for a password covers the code that comes after it, and nothing else does.
+#[test]
+fn only_the_last_password_click_covers_a_code() {
+    type Step = fn(&Vault);
+    fn not_ready() -> Result<Value, String> {
+        Ok(json!({ "handoff": true, "reason": "code_not_ready" }))
+    }
+    let password: Step = |v| drop(v.click(&v.card(PASSWORD, FillKind::Password)));
+    let rows: &[(&str, &[Step], FillKind, &str)] = &[
+        ("its code", &[password], FillKind::Code, "filled"),
+        (
+            "a password after the click for a code",
+            &[|v| drop(v.click(&v.card(CODE, FillKind::Code)))],
+            FillKind::Password,
+            "asked",
+        ),
+        (
+            "a code after a click for a sign-in without one",
+            &[
+                password,
+                |v| lock(&v.page).totp = false,
+                password,
+                |v| lock(&v.page).totp = true,
+            ],
+            FillKind::Code,
+            "asked",
+        ),
+        (
+            "a code after a later click that filled nothing",
+            &[
+                password,
+                |v| lock(&v.page).fills = not_ready(),
+                password,
+                |v| lock(&v.page).fills = Ok(json!({ "ok": true, "kept": true })),
+            ],
+            FillKind::Code,
+            "asked",
+        ),
+        (
+            "a code after the page changed under the one before",
+            &[password, |v| {
+                lock(&v.page).next = Some(web("https://b.example.com", "https://b.example.com"));
+                assert_eq!(answer(v, CODE, FillKind::Code), "not now");
+                lock(&v.page).place = web(SITE, SITE);
+            }],
+            FillKind::Code,
+            "asked",
+        ),
+        (
+            "a code after the helper saw another page",
+            &[password, |v| {
+                lock(&v.page).fills = Ok(json!({ "handoff": true, "reason": "address_changed" }));
+                assert_eq!(answer(v, CODE, FillKind::Code), "not now");
+                lock(&v.page).fills = Ok(json!({ "ok": true, "kept": true }));
+            }],
+            FillKind::Code,
+            "asked",
+        ),
+        (
+            "a code that was not ready a moment ago",
+            &[password, |v| {
+                lock(&v.page).fills = not_ready();
+                assert_eq!(answer(v, CODE, FillKind::Code), "not now");
+                lock(&v.page).fills = Ok(json!({ "ok": true, "kept": true }));
+            }],
+            FillKind::Code,
+            "filled",
+        ),
+    ];
+    let wrong: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(n, (what, steps, kind, want))| {
+            let v = Vault::new(&format!("fill-cover-{n}"));
+            lock(&v.page).place = web(SITE, SITE);
+            steps.iter().for_each(|step| step(&v));
+            let index = match kind {
+                FillKind::Password => PASSWORD,
+                FillKind::Code => CODE,
+            };
+            let got = answer(&v, index, *kind);
+            (got != *want).then(|| format!("{what}: {got}, not {want}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The two minutes start with the click, before Touch ID, and the helper hears when they end.
+#[test]
+fn the_click_ends_two_minutes_after_it_was_made() {
+    let v = Vault::new("fill-clock");
+    v.click(&v.card(PASSWORD, FillKind::Password));
+    assert_eq!(answer(&v, CODE, FillKind::Code), "filled");
+    let asked_at = lock(&v.page).asked_at;
+    let fills = v.fills();
+    let until = fills[0]["until_ms"].as_u64().expect("a click has an end");
+    assert!(
+        until <= asked_at + crate::hands::fill::ATTEMPT_MS,
+        "{until}"
+    );
+    assert_eq!(
+        fills[1]["until_ms"], until,
+        "the code is under the same click"
+    );
+    assert_eq!(fills[0]["field_names"], "Code otp", "what the rule judged");
+}
+
+/// What a code field shows can stay on the screen as text when the field is gone, so nothing ends that lock by itself.
+#[test]
+fn a_code_that_shows_leaves_a_lock_without_a_form() {
+    let v = Vault::new("fill-form");
+    lock(&v.page).form = true;
+    let form = |v: &Vault| taint::locks(&v.f.home.0).unwrap()[0].form.is_some();
+    v.click(&v.card(PASSWORD, FillKind::Password));
+    assert!(form(&v), "a password field that was read");
+    lock(&v.page).plain = true;
+    v.click(&v.card(CODE, FillKind::Code));
+    assert!(
+        !form(&v),
+        "a code that shows ends the proof of the lock before it"
+    );
+    taint::clear(&v.f.home.0, APP).unwrap();
+    v.click(&v.card(CODE, FillKind::Code));
+    assert!(v.locked() && !form(&v), "and its own lock has none");
+}
+
+/// A read or an act that was let in before a fill gives nothing out after it, also when the lock of the fill is gone
+/// again and the app looks open.
+#[test]
+fn what_was_let_in_before_a_fill_ends_with_it() {
+    let window = || "1".to_string();
+    let verbs = [
+        (
+            "snapshot",
+            HandVerb::Snapshot {
+                window: window(),
+                tree: false,
+            },
+        ),
+        ("windows", HandVerb::Windows { app: APP.into() }),
+        ("screenshot", HandVerb::Screenshot { window: window() }),
+        ("check", HandVerb::Press { index: 1 }),
+        ("scroll", HandVerb::Scroll { down: true }),
+    ];
+    let mut wrong = Vec::new();
+    for (job, verb) in verbs {
+        let v = Vault::new(&format!("fill-ticket-{job}"));
+        lock(&v.page).fill_during = job;
+        let data = v.f.verb(verb);
+        let held = data["reason"] == json!("would_show_secret") || job == "scroll";
+        let kept = witness::latest(&v.f.home.0, queue::now_ms()).is_some();
+        if !held || kept || data.to_string().contains(SECRET) || !v.f.jobs("press").is_empty() {
+            wrong.push(format!("{job}: kept a picture: {kept}, told {data}"));
+        }
+    }
+    let v = Vault::new("fill-ticket-owner");
+    for (job, req) in [
+        (
+            "witness_pick",
+            HandsReq::WitnessPick {
+                bundle_id: APP.into(),
+                window_id: None,
+            },
+        ),
+        (
+            "live_stream_start",
+            HandsReq::LiveStreamStart {
+                bundle_id: APP.into(),
+                window_id: None,
+            },
+        ),
+    ] {
+        lock(&v.page).fill_during = job;
+        let told = v.f.owner(req);
+        let kept = witness::latest(&v.f.home.0, queue::now_ms()).is_some()
+            || live::for_home(&v.f.home.0).stream_gen(APP).is_some();
+        if kept
+            || !told
+                .as_ref()
+                .is_err_and(|e| e.contains("would_show_secret"))
+        {
+            wrong.push(format!("{job}: kept a picture: {kept}, told {told:?}"));
+        }
+    }
+    let b = broker::for_home(&v.f.home.0);
+    let ticket = b.app_ticket(APP);
+    v.click(&v.card(PASSWORD, FillKind::Password));
+    if b.if_open(&ticket, || ()).is_some() {
+        wrong.push("a fill ends what was let in before it".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The helper ended since the click: the vault is shut, so the owner is asked again.
 #[test]
 fn a_shut_vault_asks_the_owner_and_locks_nothing() {
@@ -413,16 +658,100 @@ fn a_fill_card_has_no_plain_yes_and_a_session_cannot_reach_the_vault() {
     assert!(v.f.cards().is_empty());
 }
 
+fn show_code(v: &Vault) -> Result<HandsReply, String> {
+    v.f.owner(HandsReq::CodePanel {
+        session_id: "one".into(),
+        bundle_id: APP.into(),
+        item: "v1".into(),
+    })
+}
+
+fn open_sheet(v: &Vault, session_id: &str, bundle_id: &str) -> Result<HandsReply, String> {
+    v.f.owner(HandsReq::SecretSheet {
+        session_id: session_id.into(),
+        bundle_id: bundle_id.into(),
+    })
+}
+
+/// The helper's own windows are for an open card of this chat and this app, and not while the owner stopped either.
+#[test]
+fn the_helper_shows_a_window_only_for_an_open_card() {
+    let v = Vault::new("fill-windows");
+    let opened = |v: &Vault| v.f.jobs("secret_sheet").len() + v.f.jobs("code_panel").len();
+    let mut wrong = Vec::new();
+    let mut no = |what: &str, told: Result<HandsReply, String>, before: usize| {
+        if told.is_ok() || opened(&v) != before {
+            wrong.push(format!("{what}: {told:?}"));
+        }
+    };
+    no("no card", open_sheet(&v, "one", APP), 0);
+    v.f.take_over().unwrap();
+    no("a Takeover nobody asked for", show_code(&v), 0);
+    steer::hand_back(&v.f.home.0, "one", APP);
+    hands_steer::steered(&mut lock(&v.f.sessions), "one", Steer::OwnerPrompt);
+    taint::clear(&v.f.home.0, APP).unwrap();
+
+    let card = v.card(PASSWORD, FillKind::Password);
+    let now = opened(&v);
+    no("another chat", open_sheet(&v, "two", APP), now);
+    no("another app", open_sheet(&v, "one", "com.apple.Notes"), now);
+    open_sheet(&v, "one", APP).unwrap();
+    let now = opened(&v);
+    for stop in [
+        latch::LatchScope::Session("one".into()),
+        latch::LatchScope::App(APP.into()),
+    ] {
+        latch::set(&v.f.home.0, std::slice::from_ref(&stop));
+        no("a sheet under a stop", open_sheet(&v, "one", APP), now);
+        no(
+            "the names under a stop",
+            list_for_card(&v.f.sessions, &v.f.home.0, &card),
+            now,
+        );
+        std::fs::remove_file(v.f.home.0.join(latch::LATCH_FILE)).unwrap();
+    }
+    assert!(list_for_card(&v.f.sessions, &v.f.home.0, &card).is_ok());
+    std::fs::write(v.f.home.0.join(latch::MARKER_FILE), "").unwrap();
+    no(
+        "the names after the helper stopped",
+        list_for_card(&v.f.sessions, &v.f.home.0, &card),
+        now,
+    );
+    if !v.f.cards().is_empty() {
+        wrong.push("the helper's stop closes the card".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The owner gave the app back while Touch ID waited: an agent can look at it again, so no code comes up.
+#[test]
+fn a_code_does_not_come_up_after_the_hand_back() {
+    let v = Vault::new("fill-panel-back");
+    v.f.ask_sign_in(None).unwrap();
+    v.f.take_over().unwrap();
+    lock(&v.page).back_at_touch = true;
+    let told = show_code(&v);
+    assert!(v.f.jobs("code_panel").is_empty(), "{told:?}");
+    assert!(told.unwrap_err().contains("only while you work"));
+}
+
+/// Nobody can say whether the keychain deleted it: the owner must not read that nothing happened.
+#[test]
+fn a_delete_without_an_answer_stays_uncertain() {
+    let v = Vault::new("fill-delete");
+    for req in [
+        HandsReq::VaultRemove { id: "v1".into() },
+        HandsReq::VaultWipe,
+    ] {
+        let told = v.f.owner(req.clone()).unwrap_err();
+        assert!(told.starts_with("hands_handoff: may_have_run: "), "{told}");
+    }
+}
+
 #[test]
 fn a_code_is_shown_only_while_the_owner_has_the_app() {
     let v = Vault::new("fill-panel");
-    let show = || {
-        v.f.owner(HandsReq::CodePanel {
-            session_id: "one".into(),
-            bundle_id: APP.into(),
-            item: "v1".into(),
-        })
-    };
+    let show = || show_code(&v);
     assert!(show().is_err());
     let card = v.f.ask_sign_in(None).unwrap();
     v.f.take_over().unwrap();
@@ -433,10 +762,7 @@ fn a_code_is_shown_only_while_the_owner_has_the_app() {
         "the owner is at it"
     );
     assert!(steer::taken_by(&v.f.home.0, "one", APP).is_some());
-    let opened = v.f.owner(HandsReq::SecretSheet {
-        session_id: "one".into(),
-        bundle_id: APP.into(),
-    });
+    let opened = open_sheet(&v, "one", APP);
     assert!(
         matches!(opened, Ok(HandsReply::SecretSheet { .. })),
         "{opened:?}"

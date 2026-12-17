@@ -10,6 +10,13 @@ struct SheetPlace {
     /// The site when there is one, or the app.
     var name: String { place.origin.map { $0.replacingOccurrences(of: "https://", with: "") } ?? appName }
 
+    /// The words of `hands.place.idnWhy`, when the address has letters of another alphabet.
+    var lookAlike: String? {
+        let host = place.origin?.components(separatedBy: "://").last ?? ""
+        guard host.components(separatedBy: ".").contains(where: { $0.hasPrefix("xn--") }) else { return nil }
+        return "This address has letters that can look like other letters. Check that it is the site you expect."
+    }
+
     /// Reads the reply of `sign_in_place`. Throws for a place that nothing can ever be filled into, so that the owner
     /// does not type a password for nothing.
     init(_ read: [String: Any]) throws {
@@ -95,6 +102,11 @@ private func placeRows(_ at: SheetPlace) -> [NSView] {
     var rows = [label(at.place.origin ?? at.appName, bold: true)]
     let maker = at.maker.map { "by \($0)" } ?? "maker not known"
     rows.append(label(at.place.origin == nil ? "Mac app \(maker)" : "in \(at.appName), \(maker)", quiet: true))
+    if let warning = at.lookAlike {
+        let row = label(warning)
+        row.textColor = .systemOrange
+        rows.insert(row, at: 1)
+    }
     return rows
 }
 
@@ -203,6 +215,7 @@ final class VaultSheet: NSObject, NSWindowDelegate {
     static func words(for error: Error) -> String {
         switch error as? VaultRefusal {
         case .unsigned: "This build of Nunchiro cannot save passwords. Choose Use once."
+        case .damaged: "A saved sign-in is damaged. Delete all saved sign-ins in the settings, or choose Use once."
         case .some: "The Mac's keychain did not take it. Unlock the keychain and try again, or choose Use once."
         case nil: error.localizedDescription
         }
@@ -215,16 +228,59 @@ final class VaultSheet: NSObject, NSWindowDelegate {
             throw HelperError.message("Type a password, or a key for one-time codes.")
         }
         guard password.utf8.count <= 1024, code.utf8.count <= 1024 else { throw HelperError.message("This is too long.") }
-        let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-        // The name is shown in Nunchiro's window.
-        guard password.isEmpty || !label.contains(password), code.isEmpty || !label.contains(code) else {
+        let key = code.isEmpty ? nil : try OneTimeCode(parsing: code)
+        let whole = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The name is shown in Nunchiro's window. All of what was typed counts, also what the cut below takes off.
+        guard !tells(whole, password: password, code: code) else {
             throw HelperError.message("The name must not hold the password or the key.")
         }
-        return (
-            password.isEmpty ? nil : SecretBytes(password.utf8),
-            code.isEmpty ? nil : try OneTimeCode(parsing: code),
-            label.isEmpty ? at.name : label
-        )
+        let label = String(whole.prefix(60))
+        return (password.isEmpty ? nil : SecretBytes(password.utf8), key, label.isEmpty ? at.name : label)
+    }
+
+    /// Whether a name holds a secret, or is a good part of one, in any way the owner could have typed it.
+    static func tells(_ name: String, password: String, code: String) -> Bool {
+        func overlap(_ name: String, _ secret: String) -> Bool {
+            guard !name.isEmpty, !secret.isEmpty else { return false }
+            return name.contains(secret) || (name.count >= 6 && secret.contains(name))
+        }
+        let letters = name.uppercased().filter { !" -=".contains($0) }
+        return overlap(name.lowercased(), password.lowercased())
+            || overlap(name.lowercased(), code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            || overlap(letters, OneTimeCode.letters(of: code))
+    }
+}
+
+/// The last code this app copied. Every way this app ends clears it: nothing else would, once the app is gone.
+final class CopiedCode: @unchecked Sendable {
+    static let shared = CopiedCode()
+
+    private let lock = NSLock()
+    private var mine: (board: NSPasteboard, change: Int)?
+
+    /// Copies for this Mac only, marked so that clipboard history tools leave it out. Returns the state to clear.
+    @discardableResult
+    func put(_ code: SecretBytes, on board: NSPasteboard) -> Int {
+        lock.withLock {
+            board.prepareForNewContents(with: .currentHostOnly)
+            let item = NSPasteboardItem()
+            item.setString(code.withBytes { String(decoding: $0, as: UTF8.self) }, forType: .string)
+            for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                item.setString("", forType: NSPasteboard.PasteboardType(mark))
+            }
+            board.writeObjects([item])
+            mine = (board, board.changeCount)
+            return board.changeCount
+        }
+    }
+
+    /// What the owner copied since then stays. `only`: the copy whose time is over; nil for whichever is there.
+    func clear(only change: Int? = nil) {
+        lock.withLock {
+            guard let held = mine, change == nil || change == held.change else { return }
+            if held.board.changeCount == held.change { held.board.clearContents() }
+            mine = nil
+        }
     }
 }
 
@@ -277,29 +333,11 @@ final class CodePanel: NSObject, NSWindowDelegate {
 
     @objc private func copyIt() {
         guard let code else { return }
-        let board = NSPasteboard.general
-        let mine = Self.put(code, on: board)
+        let mine = CopiedCode.shared.put(code, on: .general)
         Task {
             try? await Task.sleep(nanoseconds: UInt64(Self.clearSeconds * 1_000_000_000))
-            Self.clear(board, ifStill: mine)
+            CopiedCode.shared.clear(only: mine)
         }
-    }
-
-    /// Copies for this Mac only, marked so that clipboard history tools leave it out. Returns the state to clear.
-    static func put(_ code: SecretBytes, on board: NSPasteboard) -> Int {
-        board.prepareForNewContents(with: .currentHostOnly)
-        let item = NSPasteboardItem()
-        item.setString(code.withBytes { String(decoding: $0, as: UTF8.self) }, forType: .string)
-        for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
-            item.setString("", forType: NSPasteboard.PasteboardType(mark))
-        }
-        board.writeObjects([item])
-        return board.changeCount
-    }
-
-    /// What the owner copied since then stays.
-    static func clear(_ board: NSPasteboard, ifStill mine: Int) {
-        if board.changeCount == mine { board.clearContents() }
     }
 }
 
@@ -344,9 +382,9 @@ enum VaultJobs {
         case "secret_sheet_state":
             return await VaultSheet.shared.status(try text("sheet"))
         case "code_panel":
+            // Never asks for Touch ID: the core asked for it first, and then looked again whether the owner still has the app.
             let (item, session) = (try text("item"), try text("session"))
             let at = try SheetPlace(try await AXEngine.shared.executeSignIn(op: "sign_in_place", args: args))
-            try await Vault.shared.unlock(item: item, reason: "show a one-time code")
             let taken = try await take(item, at: at.place, session: session)
             guard case .ready(let ready) = taken else {
                 if case .later(let seconds) = taken { return later(seconds) }
@@ -417,10 +455,36 @@ extension VaultSheet {
         try check(!read("", "", "Work"), "nothing typed")
         try check(!read("hunter2", "", "my hunter2"), "the name must not hold the password")
         try check(!read("hunter2", "not a key", "Work"), "a wrong key is told before anything is kept")
+        let long = String(repeating: "longsecret", count: 7)
+        let sample = "GEZDGNBV" + "GY3TQOJQ"
+        let dashed = ["gezd", "gnbv", "gy3t", "qojq"].joined(separator: "-")
+        let link = "otpauth://totp/Example:me?secret=gezdgnbvgy3tqojq&issuer=Example"
+        for (password, code, name, what) in [
+            (long, "", long, "a password that is longer than a name may be"),
+            (long, "", String(long.prefix(60)), "its first 60 letters"),
+            ("Hunter2!", "", "HUNTER2!", "the password in capitals"), ("correct horse", "", "correct", "a part of the password"),
+            ("", sample, "Key \(sample)", "the key"), ("", "gezd gnbv gy3t qojq", sample, "the key without its spaces"),
+            ("", sample, dashed, "the key with dashes"), ("", "GEZDGNBVGY3TQOJQGEZA====", "GEZDGNBVGY3TQOJQGEZA", "a key without its padding"),
+            ("", link, sample, "the key out of its address"), ("", link, "my " + link, "the whole address"),
+            ("", link, "GEZD GNBV GY", "a part of the key"),
+            ("", sample, String(repeating: "x", count: 60) + sample, "the key behind the 60th letter"),
+        ] { try check(!read(password, code, name), "a name must not hold \(what)") }
+        for name in ["Work", "a.com", "My bank", "Kim"] {
+            try check(read("correct horse battery", link, name), "`\(name)` is a name like any other")
+        }
         try check(try Self.read(password: "x", code: "", name: " ", at: site).name == "a.com", "a name is made when there is none")
-        for error in [VaultRefusal.locked, .unsigned, .missing] {
+        for error in [VaultRefusal.locked, .unsigned, .missing, .damaged] {
             try check(!words(for: error).contains("hands_"), "the owner reads words, not codes")
         }
+
+        func rowText(_ at: SheetPlace) -> String {
+            placeRows(at).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        }
+        for (host, warns) in [("xn--pple-43d.com", true), ("login.xn--bcher-kva.de:8443", true), ("a.com", false), ("axn--b.com", false)] {
+            let named = try SheetPlace(place(page.merging(["nearest": "https://\(host)", "outermost": "https://\(host)"]) { _, new in new }))
+            try check(rowText(named).contains("look like other letters") == warns, "\(host) has a warning: \(warns)")
+        }
+        try check(!rowText(app).contains("look like other letters"), "a screen of the app itself has no address")
 
         let panel = makePanel(title: "t", delegate: shared, rows: placeRows(site))
         try check(panel.sharingType == .none && panel.canBecomeKey, "no picture shows the panel, and it takes keys")
@@ -429,15 +493,23 @@ extension VaultSheet {
         // A clipboard of its own: the owner's is not touched.
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let mine = CodePanel.put(SecretBytes("123456".utf8), on: board)
+        let copied = CopiedCode.shared
+        let code = SecretBytes("123456".utf8)
+        let mine = copied.put(code, on: board)
         let types = (board.types ?? []).map(\.rawValue)
         try check(board.string(forType: .string) == "123456" && types.contains("org.nspasteboard.ConcealedType"), "a marked copy")
-        CodePanel.clear(board, ifStill: mine)
+        copied.clear(only: mine)
         try check(board.string(forType: .string) == nil, "it is cleared")
-        let again = CodePanel.put(SecretBytes("123456".utf8), on: board)
+        let first = copied.put(code, on: board)
+        copied.put(code, on: board)
+        copied.clear(only: first)
+        try check(board.string(forType: .string) == "123456", "the time of an earlier copy does not end a later one")
+        HandsAppDelegate.leaveNothing()
+        try check(board.string(forType: .string) == nil, "an app that ends before the 30 seconds clears it too")
+        copied.put(code, on: board)
         board.clearContents()
         board.setString("mine", forType: .string)
-        CodePanel.clear(board, ifStill: again)
+        HandsAppDelegate.leaveNothing()
         try check(board.string(forType: .string) == "mine", "what the owner copied since stays")
     }
 }

@@ -70,6 +70,7 @@ export function FillCard({ d, core, who, onAnswer, t }: { d: Decision; core: Cor
       <p className="hl-limit" role="status">
         {mac ? t('hands.ask.answerOn', { mac })
         : filling ? t('hands.fill.filling')
+        : !saved && refused ? null // the list could not be read, so nothing is known of it
         : saved && !items.length ? t(code ? 'hands.fill.noCode' : 'hands.fill.none', { app })
         : t(ask.plain ? 'hands.fill.plain' : 'hands.fill.before', { app })}
       </p>

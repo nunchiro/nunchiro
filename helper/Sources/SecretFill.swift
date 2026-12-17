@@ -28,8 +28,9 @@ extension AXEngine {
         field.secure = role == "AXSecureTextField" || (role == "AXTextField" && subrole == "AXSecureTextField")
         field.singleLine = !field.secure && role == "AXTextField" && subrole != "AXSearchField"
         if !field.secure {
+            // Only a value that was read and has nothing in it. No value at all can also be one the app does not tell.
             let (value, status, _) = node.rawValueWithStatus(role: role, maxBytes: 64)
-            field.empty = status != .error && (value ?? "").isEmpty
+            field.empty = status == .ok && value == ""
         }
         let words = [
             attrs.title.value, attrs.description.value, node.linkedLabelText(expectedPid: expectedPid),
@@ -56,7 +57,79 @@ extension AXEngine {
         guard code else { return "not_a_secure_field" }
         // The owner's click was for a field that shows its text. Without one it gets nothing.
         guard plain else { return "not_a_secure_field" }
-        return field.singleLine && field.empty ? nil : "not_a_code_field"
+        return field.singleLine && field.empty && !takesOtherText(field.names) ? nil : "not_a_code_field"
+    }
+
+    /// Words of a field that takes free text, the list of the core's rule (`secret.rs`).
+    private static let freeText = [
+        "search", "find", "comment", "chat", "message", "reply", "subject", "note", "post", "title", "검색", "댓글",
+        "채팅", "메시지", "답장", "제목", "메모", "検索", "コメント", "チャット", "メッセージ", "返信", "件名", "メモ", "搜索", "搜尋", "评论", "評論",
+        "聊天", "消息", "訊息", "回复", "回覆", "suche", "kommentar", "nachricht", "antwort", "betreff", "recherche",
+        "commentaire", "répondre", "objet", "buscar", "comentario", "mensaje", "responder", "asunto",
+    ]
+    /// The payment words of the core's rule that `isPaymentSensitiveField` does not have.
+    private static let payment = [
+        "credit card", "debit card", "expiry", "expiration", "valid thru", "exp date", "mm / yy", "iban",
+        "routing number", "routing_number", "routing-number", "bank account", "bank_account", "bank-account",
+        "numero de carte", "numero de tarjeta", "numero do cartao", "kartennummer", "kontonummer", "sicherheitscode",
+        "code de securite", "codigo de seguridad", "계좌번호", "계좌 번호", "口座番号", "银行账号", "銀行帳號", "有效期",
+    ]
+
+    /// Whether a code could be sent to somebody from here, or the field is one of a payment.
+    /// `Fixtures/code-fields.tsv` holds this and the core's rule to the same answers.
+    static func takesOtherText(_ names: String) -> Bool {
+        let lower = names.lowercased()
+        let folded = lower.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        return (freeText + payment).contains { lower.contains($0) || folded.contains($0) }
+            || isPaymentSensitiveField(label: folded, id: lower, placeholder: "")
+    }
+
+    /// What the owner's click and the core's rule were about.
+    struct FillOrder {
+        let code: Bool
+        let plain: Bool
+        let witness: String
+        let origin: String?
+        /// The names the rule judged. A field that shows its text gets nothing under any other name.
+        let names: String
+        /// When the owner's click is over, whatever the fill still waits for.
+        let untilMs: UInt64
+    }
+
+    /// The field, its place and the moment, read from the app right before the write.
+    struct FillNow {
+        var place: [String: Any]
+        var field: FillField
+        var witness: String
+        var sameProcess = true
+        var focused: Bool? = true
+        var atMs: UInt64
+    }
+
+    /// Why nothing is written now; nil when all still holds.
+    static func fillRefusal(_ now: FillNow, _ order: FillOrder) -> String? {
+        if now.atMs >= order.untilMs { return "click_expired" }
+        guard now.sameProcess, now.witness == order.witness else { return "ref_stale" }
+        if let why = placeRefusal(now.place) ?? fieldRefusal(now.field, code: order.code, plain: order.plain) { return why }
+        guard now.place["nearest"] as? String == order.origin else { return "address_changed" }
+        guard !order.plain || now.field.names == order.names else { return "not_a_code_field" }
+        return now.focused == true ? nil : "field_not_focused"
+    }
+
+    /// The order of the last steps. Nothing that asks the app for anything may come between the check and the write.
+    static func aimCheckWrite<T>(aim: () -> Void, check: () -> [String: Any]?, write: () throws -> T) rethrows
+        -> (refused: [String: Any]?, wrote: T?)
+    {
+        aim()
+        if let why = check() { return (why, nil) }
+        return (nil, try write())
+    }
+
+    /// Whether the proof that this form is gone can end the lock of the app. Only a password field, in a window that was
+    /// read to its end and has no tabs, is such a form: a code that was shown can stay on the screen as plain text when its
+    /// field goes.
+    static func namesForm(_ field: FillField, _ window: PageScan) -> Bool {
+        field.secure && window.complete && window.tabs <= 1
     }
 
     private func readFillTarget(_ proc: VerifiedTargetProcess, _ stored: StoredSnapshot, _ item: IndexedElement)
@@ -123,7 +196,7 @@ extension AXEngine {
         out["witness_hash"] = witness
         let node = RealAXNode(element: item.element, timeoutSeconds: axTimeoutSeconds)
         let window = RealAXNode(element: stored.windowElement, timeoutSeconds: axTimeoutSeconds)
-        if scan(window).tabs <= 1, let form = formFingerprint(node, key: Self.processKey(proc)),
+        if Self.namesForm(field, scan(window)), let form = formFingerprint(node, key: Self.processKey(proc)),
            let (number, _) = resolveWindowID(
                pid: proc.pid, windowElement: stored.windowElement, windowTitle: stored.windowTitle)
         {
@@ -146,11 +219,14 @@ extension AXEngine {
     private func fill(_ args: [String: Any], _ job: ActGate.Job) throws -> [String: Any] {
         guard let id = args["item"] as? String, let session = args["session"] as? String,
               let kind = args["kind"] as? String, ["password", "code"].contains(kind),
-              let witness = args["expected_witness_hash"] as? String, let plain = args["plain"] as? Bool
+              let witness = args["expected_witness_hash"] as? String, let plain = args["plain"] as? Bool,
+              let names = args["field_names"] as? String, let until = (args["until_ms"] as? NSNumber)?.uint64Value
         else {
             throw HelperError.message("hands_unsupported_op: fill_secret needs its item, kind and field")
         }
         let code = kind == "code"
+        let order = FillOrder(
+            code: code, plain: plain, witness: witness, origin: args["origin"] as? String, names: names, untilMs: until)
         guard !plain || job.approved else {
             throw HelperError.message("hands_permission_denied: a field that shows its text needs the owner's click")
         }
@@ -170,15 +246,21 @@ extension AXEngine {
                 usec: (args["start_usec"] as? NSNumber)?.uint64Value ?? 0))
         guard locked == ProcessKey(pid: proc.pid, startStamp: proc.startStamp) else { return refuse("ref_stale") }
 
-        /// Everything that must hold at the write, read from the app now.
-        func stillRight() -> [String: Any]? {
+        /// Everything that must hold at the write, read from the app now. The focus counts from the time it was set.
+        func stillRight(focused: Bool) -> [String: Any]? {
+            guard case .ok(let title, let live, _, _) = checkElementPreconditions(
+                stored: stored, item: item, secureAllowed: true)
+            else { return refuse("ref_stale") }
             let (place, field) = readFillTarget(proc, stored, item)
-            if let why = Self.placeRefusal(place) ?? Self.fieldRefusal(field, code: code, plain: plain) { return refuse(why) }
-            guard place["nearest"] as? String == args["origin"] as? String else { return refuse("address_changed") }
-            guard HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp else { return refuse("ref_stale") }
-            return nil
+            let now = FillNow(
+                place: place, field: field,
+                witness: live.witnessHash(bundleId: stored.bundleId, teamId: stored.teamId, windowTitle: title),
+                sameProcess: HandsPolicy.processStartStamp(pid: proc.pid) == proc.startStamp,
+                focused: !focused || axBool(item.element, kAXFocusedAttribute) == true,
+                atMs: VaultHeader.ms(Date().timeIntervalSince1970))
+            return Self.fillRefusal(now, order).map(refuse)
         }
-        if let why = stillRight() ?? checkOwnerActivityYield(targetPid: proc.pid) { return why }
+        if let why = stillRight(focused: false) ?? checkOwnerActivityYield(targetPid: proc.pid) { return why }
         let ready: Vault.Ready
         let place = VaultPlace(bundleId: proc.bundleId, teamId: proc.teamId, origin: args["origin"] as? String)
         switch try Vault.shared.take(id, code: code, place: place, session: session, wait: { try self.waitOut($0, job) }) {
@@ -187,13 +269,19 @@ extension AXEngine {
         }
         guard let value = ready.value.cfString() else { throw VaultRefusal.missing }
         // SwiftUI drops a value that is set while its field does not have the keyboard.
-        if let why = try focusField(item.element, in: proc.pid, job) ?? stillRight() { return why }
-        aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid)
+        if let why = try focusField(item.element, in: proc.pid, job) { return why }
+        let last = try Self.aimCheckWrite(
+            aim: { aimCursor(at: item.element, in: stored.windowElement, pid: proc.pid) },
+            check: { stillRight(focused: true) },
+            write: {
+                try writeOnce(in: proc.pid) {
+                    Vault.shared.spend(ready)
+                    return AXUIElementSetAttributeValue(item.element, kAXValueAttribute as CFString, value)
+                }
+            })
         let err: AXError
-        switch try writeOnce(in: proc.pid, {
-            Vault.shared.spend(ready)
-            return AXUIElementSetAttributeValue(item.element, kAXValueAttribute as CFString, value)
-        }) {
+        switch last.wrote {
+        case nil: return last.refused ?? refuse("ref_stale")
         case .refused(let why): return why
         case .wrote(let result): err = result
         }
@@ -238,7 +326,7 @@ extension AXEngine {
 }
 
 extension AXEngine {
-    static func runFillSelfTest() throws {
+    static func runFillSelfTest(fixturesDir: String?) throws {
         func check(_ ok: Bool, _ what: String) throws {
             guard ok else { throw HelperError.message("SecretFill self-test failed: \(what)") }
         }
@@ -251,9 +339,15 @@ extension AXEngine {
         try check(!String(describing: secure).contains("CANARY"), "what a field holds is not read into the reply")
         let unread = try field(#"{"role":"AXTextField","subrole":"AXSecureTextField","ax_error":true}"#)
         try check(!unread.secure && !unread.singleLine, "a field that was not read is no field")
-        let plain = try field(#"{"role":"AXTextField","placeholder":"Code","identifier":"otp"}"#)
+        let plain = try field(#"{"role":"AXTextField","placeholder":"Code","identifier":"otp","value":""}"#)
         try check(plain == FillField(secure: false, singleLine: true, empty: true, names: "Code otp", label: "Code"), "a code field")
-        try check(try !field(#"{"role":"AXTextField","value":"12"}"#).empty, "a field with text in it")
+        for (value, what) in [
+            (#","value":"12""#, "a field with text in it"), ("", "a field that tells no value"),
+            (#","attr_errors":["value"]"#, "a value that was not read"),
+        ] {
+            let other = try field(#"{"role":"AXTextField"\#(value)}"#)
+            try check(!other.empty && fieldRefusal(other, code: true, plain: true) == "not_a_code_field", "\(what) is not empty")
+        }
         for role in ["AXTextArea", "AXComboBox", "AXSearchField"] {
             try check(try !field(#"{"role":"\#(role)"}"#).singleLine, "\(role) is no code field")
         }
@@ -270,6 +364,81 @@ extension AXEngine {
             let other = FillField(secure: false, singleLine: singleLine, empty: empty)
             try check(fieldRefusal(other, code: true, plain: true) == "not_a_code_field", "more than one line, or not empty")
         }
+        let names = try fixtureRows("code-fields.tsv", fixturesDir)
+        try check(names.count > 60, "the names of both sides are there")
+        for (kind, name) in names {
+            let named = FillField(secure: false, singleLine: true, empty: true, names: name)
+            try check(fieldRefusal(named, code: true, plain: true) == (kind == "fine" ? nil : "not_a_code_field"), "a field `\(name)`")
+        }
+        try runFillCheckSelfTest(check, secure: secure, plain: plain)
         try check(VaultJobs.later(20.2)["retry_after_ms"] as? Int == 20_200, "a used code names the time of the next one")
+    }
+
+    private static func runFillCheckSelfTest(
+        _ check: (Bool, String) throws -> Void, secure: FillField, plain: FillField
+    ) throws {
+        // Everything can change while the owner confirms, a code is waited for and the field gets the keyboard.
+        let page: [String: Any] = [
+            "browser": false, "electron": true, "web": true, "nearest": "https://a.com", "outermost": "https://a.com",
+        ]
+        let order = FillOrder(code: false, plain: false, witness: "w", origin: "https://a.com", names: "Password", untilMs: 100)
+        let right = FillNow(place: page, field: secure, witness: "w", atMs: 99)
+        try check(fillRefusal(right, order) == nil, "nothing changed")
+        for (change, why, what) in [
+            ({ $0.witness = "other" }, "ref_stale", "another field or window title"),
+            ({ $0.sameProcess = false }, "ref_stale", "another process"),
+            ({ $0.focused = false }, "field_not_focused", "the keyboard went elsewhere"),
+            ({ $0.focused = nil }, "field_not_focused", "a focus that was not read"),
+            ({ $0.field = plain }, "not_a_secure_field", "a password that shows"),
+            ({ $0.place["nearest"] = "https://b.com"; $0.place["outermost"] = "https://b.com" }, "address_changed", "another page"),
+            ({ $0.place["nearest"] = "https://b.com" }, "frame_origin_mismatch", "a frame from elsewhere"),
+            ({ $0.place["electron"] = false }, "embedded_page_by_hand", "a page in an app that is not Electron"),
+            ({ $0.atMs = 100 }, "click_expired", "the owner's click is too old"),
+        ] as [((inout FillNow) -> Void, String, String)] {
+            var now = right
+            change(&now)
+            let told = fillRefusal(now, order)
+            try check(told == why, "\(what) must be \(why), not \(told ?? "a write")")
+        }
+        let click = FillOrder(code: true, plain: true, witness: "w", origin: "https://a.com", names: plain.names, untilMs: 100)
+        var now = FillNow(place: page, field: plain, witness: "w", atMs: 99)
+        try check(fillRefusal(now, click) == nil, "a code field that shows its text")
+        now.field.names = "Code of your order"
+        try check(fillRefusal(now, click) == "not_a_code_field", "a field that has another name now")
+        now.field = plain
+        now.field.empty = false
+        try check(fillRefusal(now, click) == "not_a_code_field", "somebody typed into it")
+
+        var order2: [String] = []
+        func last(_ refusal: [String: Any]?) -> Bool {
+            order2 = []
+            let done = aimCheckWrite(
+                aim: { order2.append("aim") }, check: { order2.append("check"); return refusal }, write: { order2.append("write") })
+            return done.wrote != nil
+        }
+        try check(last(nil) && order2 == ["aim", "check", "write"], "the check is the last thing before the write: \(order2)")
+        try check(!last(["handoff": true]) && order2 == ["aim", "check"], "and without it nothing is written: \(order2)")
+
+        // An app that had Electron in it when it was added, and is another kind of app now.
+        func app(hint: Bool, now: Bool) -> VerifiedTargetProcess {
+            VerifiedTargetProcess(
+                pid: 1, startStamp: ProcStartStamp(sec: 1, usec: 1), bundleId: "com.example.app", teamId: "ABCDE12345",
+                isApplePlatform: false, isElectron: hint || now, hasElectronNow: now, localizedName: "Example",
+                executableName: "Example", certificateName: nil)
+        }
+        for (hint, isNow, why) in [(true, false, "embedded_page_by_hand"), (false, true, nil), (true, true, nil)] as [(Bool, Bool, String?)] {
+            let read = page.merging(namedIdentity(app(hint: hint, now: isNow))) { _, new in new }
+            try check(placeRefusal(read) == why, "added as Electron: \(hint), Electron now: \(isNow)")
+        }
+
+        // What ends the lock of the app by itself.
+        for (field, window, names, what) in [
+            (secure, PageScan(), true, "a password field in a window that was read"),
+            (plain, PageScan(), false, "a code field that shows its text"),
+            (secure, PageScan(complete: false), false, "a window that was not read to its end"),
+            (secure, PageScan(tabs: 2), false, "a window with tabs"),
+        ] {
+            try check(namesForm(field, window) == names, "\(what) names a form: \(names)")
+        }
     }
 }

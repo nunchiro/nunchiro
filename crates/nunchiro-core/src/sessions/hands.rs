@@ -551,11 +551,22 @@ pub(crate) fn claim_hands_yes(
     }
 }
 
+/// Whether an open fill or sign-in card of this session is for this app.
+pub(crate) fn sign_in_card_is_open(sessions: &Sessions, session_id: &str, bundle: &str) -> bool {
+    let cards = sessions.queue.owner_items();
+    cards.iter().any(|c| match &c.owner {
+        Some(
+            OwnerAsk::HandsFill { space, place, .. } | OwnerAsk::HandsHandoff { space, place, .. },
+        ) => space == session_id && place.bundle_id.eq_ignore_ascii_case(bundle.trim()),
+        _ => false,
+    })
+}
+
 /// The owner's pick on a fill card: the fill is taken from its card for its one run, with that sign-in.
 pub(crate) fn claim_fill(
     sessions: &mut Sessions,
     id: &str,
-    item: nunchiro_vocab::VaultItem,
+    click: crate::hands::fill::Click,
     now: u64,
 ) -> Result<Claimed, String> {
     use crate::hands::step::{StepAct, superseded};
@@ -564,7 +575,7 @@ pub(crate) fn claim_fill(
     let ask = ask.ok_or_else(superseded)?;
     let mut run = claim_step(sessions, id, &ask, now)?;
     if let StepAct::Fill(target) = &mut run.open.step.act {
-        target.item = Some(item);
+        target.click = Some(click);
     }
     Ok(Claimed::Run(Box::new(run)))
 }

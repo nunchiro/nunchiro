@@ -56,6 +56,9 @@ declare module '../index' {
     'step.err.vaultTouch': true;
     'step.err.vaultItem': true;
     'step.err.vaultStuck': true;
+    'step.err.vaultDamaged': true;
+    'step.err.vaultUnsure': true;
+    'step.err.vaultNoCard': true;
     'step.err.codeUsed': true;
     'step.err.codeByHand': true;
     'step.err.vaultSheet': true;
@@ -120,6 +123,9 @@ export const en = {
   'step.err.vaultTouch': 'Nobody confirmed it with Touch ID or the Mac password, so nothing happened. Try again.',
   'step.err.vaultItem': 'This sign-in is gone, or it is for another app or address. Pick another one.',
   'step.err.vaultStuck': 'The keychain did not delete every sign-in. Try again.',
+  'step.err.vaultDamaged': 'A saved sign-in is damaged or was changed by another program, so Nunchiro uses none of them. Delete all of them in Settings > Permissions & Approvals, then add them again.',
+  'step.err.vaultUnsure': 'Nunchiro Hands did not say whether this was deleted. Look at the list before you try again.',
+  'step.err.vaultNoCard': 'No open card asks for a sign-in in this app any more, so nothing opened.',
   'step.err.codeUsed': 'The code of this moment was used already. Try again in a few seconds.',
   'step.err.codeByHand': 'Nunchiro shows a code only while you have control of the app. Press “I’ll do it” first.',
   'step.err.vaultSheet': 'The window for the password did not open. Try again.',

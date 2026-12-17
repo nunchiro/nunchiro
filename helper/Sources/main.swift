@@ -73,6 +73,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 WitnessCapture.shared.clearFilters()
             }
             AXEngine.shared.shutdownCleanup()
+            Self.leaveNothing()
             exit(0)
         }
     }
@@ -84,7 +85,14 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             KillSwitch.shared.disarm()
             WitnessCapture.shared.clearFilters()
         }
+        Self.leaveNothing()
         AXEngine.shared.emergencyRestoreManualAX(timeoutSeconds: 1.5)
+    }
+
+    /// The secrets this app would leave behind: every way it ends comes through here. Only a forced kill does not.
+    static func leaveNothing() {
+        Vault.shared.forgetOnce()
+        CopiedCode.shared.clear()
     }
 
     /// Runs off `AXEngine.workerQueue` when `⌃⌥⌘.`, menu bar Stop, `kill_switch_exit`, or `SIGTERM`
@@ -100,13 +108,18 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         notifyCore: Bool
     ) {
         AXEngine.shared.markKilled()
-        Vault.shared.forgetOnce()
         // `notifyCore` is the owner's own stop here (hotkey, menu bar). A stop the core sent is on its disk already,
         // and a plain SIGTERM (logout, an update) is no Stop.
         if notifyCore {
             StopMarker.write(homePath: homePath, reason: reason)
         }
         let group = DispatchGroup()
+        // Under the deadline below: a clipboard that does not answer must not hold up a stop.
+        group.enter()
+        DispatchQueue.global(qos: .userInteractive).async {
+            defer { group.leave() }
+            Self.leaveNothing()
+        }
 
         if notifyCore {
             group.enter()
@@ -660,11 +673,11 @@ if CommandLine.arguments.contains("--self-test") {
             try EscapeWatch.runSelfTest()
             try testJobIdRoundTrip()
             try AppIdentify.runSelfTest()
-            try AXEngine.runSignInSelfTest()
+            try AXEngine.runSignInSelfTest(fixturesDir: fixturesDir)
             try OneTimeCode.runSelfTest()
             try Vault.runSelfTest()
             try VaultSheet.runSelfTest()
-            try AXEngine.runFillSelfTest()
+            try AXEngine.runFillSelfTest(fixturesDir: fixturesDir)
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

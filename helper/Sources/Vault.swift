@@ -14,7 +14,7 @@ struct VaultPlace: Equatable {
 }
 
 /// All of a saved sign-in that may leave the helper.
-struct VaultHeader: Codable {
+struct VaultHeader: Codable, Equatable {
     let id: String
     let label: String
     let bundleId: String
@@ -47,8 +47,21 @@ struct VaultHeader: Codable {
     }
 }
 
+extension VaultHeader {
+    /// What lies beside the sealed record. Nil for anything that is not the header of `id`.
+    init?(_ data: Data?, of id: String) {
+        guard let data, let header = try? JSONDecoder().decode(VaultHeader.self, from: data), header.id == id,
+              header.code?.isUsable ?? true
+        else { return nil }
+        self = header
+    }
+
+    static func ms(_ seconds: Double) -> UInt64 { UInt64(max(seconds, 0) * 1000) }
+}
+
 /// One sign-in with its secrets, as it lies in the keychain: the header as JSON, then the password, then the key of its
-/// codes. The secrets are never part of the JSON, so no decoder makes a string of them.
+/// codes. The secrets are never part of the JSON, so no decoder makes a string of them. The header lies beside the sealed
+/// record too, where a list reads it without opening a secret; both must say the same.
 struct VaultRecord {
     var header: VaultHeader
     var password: SecretBytes?
@@ -90,7 +103,8 @@ struct VaultRecord {
             return (Data(head), SecretBytes(password), SecretBytes(key))
         }
         guard let (head, password, key) = parts, let header = try? JSONDecoder().decode(VaultHeader.self, from: head),
-              header.hasPassword == (password.count > 0), (header.code != nil) == (key.count > 0)
+              header.hasPassword == (password.count > 0), (header.code != nil) == (key.count > 0),
+              header.code?.isUsable ?? true
         else { return nil }
         self.init(header: header, password: password.count > 0 ? password : nil, key: key.count > 0 ? key : nil)
     }
@@ -108,6 +122,7 @@ enum VaultRefusal: String, Error, LocalizedError {
     case unsigned = "unsigned_build"
     case declined = "owner_declined"
     case missing = "no_such_item"
+    case damaged = "damaged_item"
     case elsewhere = "item_of_another_place"
     case stuck = "item_not_removed"
 
@@ -118,6 +133,7 @@ enum VaultRefusal: String, Error, LocalizedError {
         case .unsigned: words = "this build of Nunchiro Hands is not signed by its maker, so it saves no sign-ins"
         case .declined: words = "the owner did not confirm with Touch ID or the Mac's password"
         case .missing: words = "this sign-in is not there any more"
+        case .damaged: words = "a saved sign-in is damaged or was changed by another program, so none is used"
         case .elsewhere: words = "this sign-in was saved for another app or address"
         case .stuck: words = "the Mac's keychain kept a saved sign-in"
         }
@@ -128,26 +144,54 @@ enum VaultRefusal: String, Error, LocalizedError {
 /// Where the sealed records lie. The self-test has its own in memory and never touches a keychain.
 protocol VaultStore {
     func ids() throws -> [String]
-    func read(_ id: String) throws -> SecretBytes
-    func write(_ id: String, _ data: SecretBytes) throws
+    /// What lies beside every sealed record. Opens none of them.
+    func headers() throws -> [(id: String, header: Data?)]
+    func read(_ id: String) throws -> (header: Data?, sealed: SecretBytes)
+    func write(_ id: String, header: Data, sealed: SecretBytes) throws
     func delete(_ id: String) throws
 }
 
 // MARK: - The login keychain
 
-/// Generic passwords of the service `<this app's bundle id>.vault`. No other item is ever asked for, and no call here can
-/// bring up a dialog of the keychain: it fails instead.
+/// Generic passwords of the service `<this app's bundle id>.vault` in the login keychain. No other keychain and no other
+/// item is ever asked for, and no call here can bring up a dialog of the keychain: it fails instead. Every secret is read
+/// and written through the very item whose access list was checked, never through a second search.
 struct KeychainVaultStore: VaultStore {
     let service: String
+    var file = KeychainVaultStore.loginKeychain()
+    var isSigned = { hardened() && signed(as: Bundle.main.bundleIdentifier, team: HelperBuild.team) }
 
     /// Once for the whole process and before its first keychain call.
     private static let dialogsOff: Bool = SecKeychainSetUserInteractionAllowed(false) == errSecSuccess
 
-    private func query(_ id: String?) -> [String: Any] {
+    /// The default keychain and the search list are settings that any program can point elsewhere, and so is `HOME`.
+    static func loginKeychain() -> String? {
+        guard let dir = getpwuid(getuid())?.pointee.pw_dir else { return nil }
+        return String(cString: dir) + "/Library/Keychains/login.keychain-db"
+    }
+
+    /// A file of this user, and not a link to another one.
+    static func isOwnFile(_ path: String) -> Bool {
+        var st = stat()
+        return path.hasPrefix("/") && lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == getuid()
+    }
+
+    private func keychain() throws -> SecKeychain {
+        var opened: SecKeychain?
+        guard Self.dialogsOff, let file, Self.isOwnFile(file), SecKeychainOpen(file, &opened) == errSecSuccess, let opened
+        else { throw VaultRefusal.locked }
+        return opened
+    }
+
+    static func query(_ service: String, _ id: String?, in keychain: SecKeychain) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrSynchronizable as String: false,
+            kSecMatchSearchList as String: [keychain],
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true,
+            kSecReturnRef as String: true,
             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
         ]
         if let id { query[kSecAttrAccount as String] = id }
@@ -160,58 +204,104 @@ struct KeychainVaultStore: VaultStore {
 
     /// Reading and writing need a program that the keychain can tell from any other. Deleting does not.
     private func requireSigned() throws {
-        guard Self.dialogsOff else { throw VaultRefusal.locked }
-        guard Self.hardened(), Self.signed(as: Bundle.main.bundleIdentifier) else { throw VaultRefusal.unsigned }
+        guard isSigned() else { throw VaultRefusal.unsigned }
     }
 
-    func ids() throws -> [String] {
-        guard Self.dialogsOff else { throw VaultRefusal.locked }
-        var query = query(nil)
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-        query[kSecReturnAttributes as String] = true
+    private typealias Found = (id: String, header: Data?, item: SecKeychainItem)
+
+    /// The items themselves with what lies open beside them. Reads no secret.
+    private func items(_ id: String?) throws -> [Found] {
         var found: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        let status = SecItemCopyMatching(Self.query(service, id, in: try keychain()) as CFDictionary, &found)
         if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let items = found as? [[String: Any]] else { throw Self.refusal(status) }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+        guard status == errSecSuccess, let rows = found as? [[String: Any]] else { throw Self.refusal(status) }
+        return try rows.map { row in
+            guard let ref = row[kSecValueRef as String], CFGetTypeID(ref as CFTypeRef) == SecKeychainItemGetTypeID() else {
+                throw VaultRefusal.locked
+            }
+            // An item without a name is none of this app's, and it is not left out.
+            return (
+                row[kSecAttrAccount as String] as? String ?? "", row[kSecAttrGeneric as String] as? Data,
+                ref as! SecKeychainItem)
+        }
     }
 
-    func read(_ id: String) throws -> SecretBytes {
-        try requireSigned()
-        guard try ours(id) else { throw VaultRefusal.locked }
-        var query = query(id)
-        query[kSecReturnData as String] = true
-        var found: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &found)
-        guard status == errSecSuccess, let data = found as? Data else { throw Self.refusal(status) }
-        return SecretBytes(data)
+    /// The one item of this name, when it is this app's own.
+    private func own(_ id: String) throws -> Found {
+        let found = try items(id)
+        guard let one = found.first else { throw VaultRefusal.missing }
+        guard found.count == 1 else { throw VaultRefusal.damaged }
+        guard try Self.ours(one.item) else { throw VaultRefusal.locked }
+        return one
     }
 
-    func write(_ id: String, _ data: SecretBytes) throws {
+    func ids() throws -> [String] { try items(nil).map(\.id) }
+
+    func headers() throws -> [(id: String, header: Data?)] {
+        let found = try items(nil)
+        if found.isEmpty { return [] }
         try requireSigned()
-        let bytes = data.withBytes { Data($0) }
-        do {
-            // Never over an item that is not ours or does not open: its access list would stay as it is.
-            guard try ours(id) else { throw VaultRefusal.locked }
-            let status = SecItemUpdate(query(id) as CFDictionary, [kSecValueData as String: bytes] as CFDictionary)
-            guard status == errSecSuccess else { throw Self.refusal(status) }
-            return
-        } catch VaultRefusal.missing {}
-        var item = query(id)
-        item.removeValue(forKey: kSecUseAuthenticationUI as String)
-        item[kSecAttrLabel as String] = service
-        item[kSecAttrAccess as String] = try Self.onlyThisApp(service)
-        item[kSecValueData as String] = bytes
+        return try found.map { one in
+            guard try Self.ours(one.item) else { throw VaultRefusal.locked }
+            return (one.id, one.header)
+        }
+    }
+
+    func read(_ id: String) throws -> (header: Data?, sealed: SecretBytes) {
+        try requireSigned()
+        let one = try own(id)
+        var (length, data): (UInt32, UnsafeMutableRawPointer?) = (0, nil)
+        let status = SecKeychainItemCopyContent(one.item, nil, nil, &length, &data)
+        guard status == errSecSuccess, let data else { throw Self.refusal(status) }
+        defer {
+            memset_s(data, Int(length), 0, Int(length))
+            SecKeychainItemFreeContent(nil, data)
+        }
+        return (one.header, SecretBytes(UnsafeRawBufferPointer(start: data, count: Int(length))))
+    }
+
+    func write(_ id: String, header: Data, sealed: SecretBytes) throws {
+        try requireSigned()
+        // Never over an item that is not ours or does not open: its access list would stay as it is.
+        do { return try Self.change(try own(id).item, header: header, sealed: sealed) } catch VaultRefusal.missing {}
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecUseKeychain as String: try keychain(),
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecAttrLabel as String: service,
+            kSecAttrGeneric as String: header,
+            kSecAttrSynchronizable as String: false,
+            kSecAttrAccess as String: try Self.onlyThisApp(service),
+            kSecValueData as String: sealed.withBytes { Data($0) },
+        ]
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else { throw Self.refusal(status) }
     }
 
+    /// `kSecGenericItemAttr`, which Swift does not import.
+    private static let genericAttribute = SecKeychainAttrType(0x6765_6E61)
+
+    private static func change(_ item: SecKeychainItem, header: Data, sealed: SecretBytes) throws {
+        var header = header
+        let status = header.withUnsafeMutableBytes { head in
+            var attribute = SecKeychainAttribute(
+                tag: genericAttribute, length: UInt32(head.count), data: head.baseAddress)
+            return withUnsafeMutablePointer(to: &attribute) { one in
+                var list = SecKeychainAttributeList(count: 1, attr: one)
+                return sealed.withBytes {
+                    SecKeychainItemModifyAttributesAndData(item, &list, UInt32($0.count), $0.baseAddress)
+                }
+            }
+        }
+        guard status == errSecSuccess else { throw refusal(status) }
+    }
+
     func delete(_ id: String) throws {
-        guard Self.dialogsOff else { throw VaultRefusal.locked }
-        let status = SecItemDelete(query(id) as CFDictionary)
-        if status == errSecItemNotFound { throw VaultRefusal.missing }
+        let found = try items(id)
+        if found.isEmpty { throw VaultRefusal.missing }
         // `errSecInvalidOwnerEdit`: a copy of the app from another folder made it.
-        guard status == errSecSuccess else { throw VaultRefusal.stuck }
+        for one in found where SecKeychainItemDelete(one.item) != errSecSuccess { throw VaultRefusal.stuck }
     }
 
     /// An access list that names this program alone.
@@ -226,17 +316,9 @@ struct KeychainVaultStore: VaultStore {
 
     /// Whether every entry of the item's access list that may read it or change the list names this program only, as
     /// `start_secrets.rs` asks of the core's own item.
-    private func ours(_ id: String) throws -> Bool {
-        var query = query(id)
-        query[kSecReturnRef as String] = true
-        var found: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &found)
-        guard status == errSecSuccess, let found, CFGetTypeID(found) == SecKeychainItemGetTypeID() else {
-            throw Self.refusal(status)
-        }
+    private static func ours(_ item: SecKeychainItem) throws -> Bool {
         var access: SecAccess?
-        guard SecKeychainItemCopyAccess(found as! SecKeychainItem, &access) == errSecSuccess, let access,
-              let me = Self.name(of: nil)
+        guard SecKeychainItemCopyAccess(item, &access) == errSecSuccess, let access, let me = name(of: nil)
         else { throw VaultRefusal.locked }
         var readers = 0
         for (right, reads) in [
@@ -249,7 +331,7 @@ struct KeychainVaultStore: VaultStore {
                 guard SecACLCopyContents(acl, &apps, &text, &prompt) == errSecSuccess else { throw VaultRefusal.locked }
                 // No list at all means any program.
                 guard let apps = apps as? [SecTrustedApplication] else { return false }
-                guard apps.allSatisfy({ Self.name(of: $0) == me }) else { return false }
+                guard apps.allSatisfy({ name(of: $0) == me }) else { return false }
                 if reads { readers += apps.count }
             }
         }
@@ -271,9 +353,9 @@ struct KeychainVaultStore: VaultStore {
         return csops(getpid(), 0, &flags, MemoryLayout<UInt32>.size) == 0 && flags & 0x0001_0000 != 0
     }
 
-    /// The hardened runtime and the access list both let an ad hoc copy at this path pass. Only a certificate with a team,
-    /// valid for this bundle id, tells the real app from it.
-    static func signed(as bundleId: String?) -> Bool {
+    /// The hardened runtime and the access list both let a copy at this path pass that somebody else signed. Only the
+    /// certificate of the team this build was made for, valid for this bundle id, tells the real app from it.
+    static func signed(as bundleId: String?, team: String) -> Bool {
         var code: SecCode?
         guard let bundleId, SecCodeCopySelf([], &code) == errSecSuccess, let code,
               SecCodeCheckValidity(code, [], nil) == errSecSuccess
@@ -281,16 +363,18 @@ struct KeychainVaultStore: VaultStore {
         var info: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
         guard SecCodeCopySigningInformation(unsafeBitCast(code, to: SecStaticCode.self), flags, &info) == errSecSuccess,
-              let rule = requirement(bundleId: bundleId, info: info as? [String: Any] ?? [:])
+              let rule = requirement(bundleId: bundleId, team: team, info: info as? [String: Any] ?? [:])
         else { return false }
         var wanted: SecRequirement?
         return SecRequirementCreateWithString(rule as CFString, [], &wanted) == errSecSuccess
             && SecCodeCheckValidity(code, [], wanted) == errSecSuccess
     }
 
-    /// What the signature must prove. Nil when it names no team, as an ad hoc or a self-made signature does not.
-    static func requirement(bundleId: String, info: [String: Any]) -> String? {
-        guard let team = info[kSecCodeInfoTeamIdentifier as String] as? String, team != HandsPolicy.applePlatformTeamId,
+    /// What the signature must prove. Nil when it names another team than `team`, or none, as an ad hoc or a self-made
+    /// signature does not. A build that was made for no team proves nothing.
+    static func requirement(bundleId: String, team: String, info: [String: Any]) -> String? {
+        guard !team.isEmpty, team != HandsPolicy.applePlatformTeamId,
+              info[kSecCodeInfoTeamIdentifier as String] as? String == team,
               info[kSecCodeInfoIdentifier as String] as? String == bundleId
         else { return nil }
         return try? HandsPolicy.buildRequirementString(signingId: bundleId, expectedTeamId: team)
@@ -377,8 +461,15 @@ final class Vault: @unchecked Sendable {
     }
 
     private func load(_ id: String) throws -> VaultRecord {
-        guard let record = VaultRecord(try store.read(id)), record.header.id == id else { throw VaultRefusal.missing }
+        let (header, sealed) = try store.read(id)
+        guard let record = VaultRecord(sealed), record.header == VaultHeader(header, of: id) else {
+            throw VaultRefusal.damaged
+        }
         return record
+    }
+
+    private func store(_ record: VaultRecord) throws {
+        try store.write(record.header.id, header: try JSONEncoder().encode(record.header), sealed: try record.sealed())
     }
 
     /// The sign-ins for one place, without Touch ID: a card shows their names only.
@@ -403,9 +494,11 @@ final class Vault: @unchecked Sendable {
         }
     }
 
+    /// One that does not read stops the list: left out, the owner would never hear of it.
     private func saved() throws -> [VaultHeader] {
-        try store.ids().compactMap { id in
-            do { return try load(id).header } catch VaultRefusal.missing { return nil }
+        try store.headers().map { id, header in
+            guard let header = VaultHeader(header, of: id) else { throw VaultRefusal.damaged }
+            return header
         }.sorted { ($0.label, $0.id) < ($1.label, $1.id) }
     }
 
@@ -416,7 +509,7 @@ final class Vault: @unchecked Sendable {
         try lock.withLock {
             let header = VaultHeader(
                 id: UUID().uuidString.lowercased(), label: label, bundleId: place.bundleId, teamId: place.teamId,
-                origin: place.origin, createdAtMs: UInt64(clock() * 1000), usedAtMs: nil, hasPassword: password != nil,
+                origin: place.origin, createdAtMs: VaultHeader.ms(clock()), usedAtMs: nil, hasPassword: password != nil,
                 code: code?.shape, lastStep: nil)
             let record = VaultRecord(header: header, password: password, key: code?.key)
             if let session {
@@ -426,7 +519,7 @@ final class Vault: @unchecked Sendable {
                     self?.lock.withLock { _ = self?.live("") }
                 }
             } else {
-                try store.write(header.id, try record.sealed())
+                try store(record)
             }
             return header.dict(once: session != nil)
         }
@@ -456,15 +549,15 @@ final class Vault: @unchecked Sendable {
             let isOnce = once[id] != nil
             var value = record.password
             if let step {
-                guard (steps[id] ?? 0) < step, let key = Self.codes(record) else { throw VaultRefusal.missing }
+                guard steps[id].map({ $0 < step }) ?? true, let key = Self.codes(record) else { throw VaultRefusal.missing }
                 steps[id] = step
                 record.header.lastStep = step
                 value = key.code(step: step)
             }
             guard let value else { throw VaultRefusal.missing }
             if !isOnce {
-                record.header.usedAtMs = UInt64(clock() * 1000)
-                try store.write(id, try record.sealed())
+                record.header.usedAtMs = VaultHeader.ms(clock())
+                try store(record)
             }
             return .ready(Ready(value: value, once: isOnce ? (id, wantsCode) : nil))
         }
@@ -535,15 +628,19 @@ final class Vault: @unchecked Sendable {
 // MARK: - Self-test
 
 private final class MemoryVaultStore: VaultStore {
-    var items: [String: SecretBytes] = [:]
+    var items: [String: (header: Data?, sealed: SecretBytes)] = [:]
     var refusal: VaultRefusal?
+    /// How often a secret was opened.
+    var opened = 0
 
     func ids() throws -> [String] { try open(items.keys.sorted()) }
-    func read(_ id: String) throws -> SecretBytes {
+    func headers() throws -> [(id: String, header: Data?)] { try open(items.map { ($0.key, $0.value.header) }) }
+    func read(_ id: String) throws -> (header: Data?, sealed: SecretBytes) {
         guard let data = try open(items[id]) else { throw VaultRefusal.missing }
+        opened += 1
         return data
     }
-    func write(_ id: String, _ data: SecretBytes) throws { items[id] = try open(data) }
+    func write(_ id: String, header: Data, sealed: SecretBytes) throws { items[id] = try open((header, sealed)) }
     func delete(_ id: String) throws {
         guard items.removeValue(forKey: id) != nil else { throw VaultRefusal.missing }
     }
@@ -599,9 +696,11 @@ extension Vault {
         let names = String(describing: try vault.list(place: here, session: "s"))
         try check(names.contains("Work") && !names.contains("CANARY") && !names.contains("GEZD"), "a list has no secret: \(names)")
         try check(try vault.list(place: there, session: "s").isEmpty, "another address has no item")
+        _ = try vault.hasSaved(label: "Work", at: here)
+        try check(store.opened == 0, "a list and a look for a name open no secret")
         let otherTeam = VaultPlace(bundleId: here.bundleId, teamId: "OTHER", origin: here.origin)
         try check(try vault.list(place: otherTeam, session: "s").isEmpty, "nor an app of another maker")
-        guard let sealed = store.items[saved], let back = VaultRecord(sealed) else {
+        guard let sealed = store.items[saved]?.sealed, let back = VaultRecord(sealed) else {
             throw HelperError.message("Vault self-test failed: the record does not open")
         }
         try check(back.password.map { $0 == secret } == true && back.key.map { $0 == code.key } == true, "the record is whole")
@@ -657,27 +756,109 @@ extension Vault {
         try vault.remove(saved)
         try check(try vault.listAll().count == 1 && refusal { try vault.remove(saved) } == .missing, "a removed item is gone")
         _ = try add(once: "s")
-        store.items["broken"] = SecretBytes([1, 2])
+        store.items["broken"] = (nil, SecretBytes([1, 2]))
         try vault.wipe()
         try check(store.items.isEmpty && (try vault.list(place: here, session: "s")).isEmpty, "a wipe leaves nothing: \(second)")
         store.refusal = .locked
         try check(refusal { _ = try vault.listAll() } == .locked, "a closed keychain is told")
         try check(VaultRefusal.locked.localizedDescription.hasPrefix("hands_vault_locked: keychain_locked: "), "by its code")
 
-        // A build without a maker's signature never gets to the keychain.
-        let bundle = "dev.nunchiro.app.hands"
-        func rule(_ team: String?, _ name: String = bundle) -> String? {
+        store.refusal = nil
+        try runDamagedSelfTest(check, refusal)
+
+        // A build without its maker's signature never gets to the keychain.
+        let (bundle, team) = ("dev.nunchiro.app.hands", "ABCDE12345")
+        func rule(_ signer: String?, _ name: String = bundle, builtFor: String = team) -> String? {
             var info = [kSecCodeInfoIdentifier as String: name]
-            info[kSecCodeInfoTeamIdentifier as String] = team
-            return KeychainVaultStore.requirement(bundleId: bundle, info: info)
+            info[kSecCodeInfoTeamIdentifier as String] = signer
+            return KeychainVaultStore.requirement(bundleId: bundle, team: builtFor, info: info)
         }
         try check(rule(nil) == nil && rule("") == nil, "ad hoc and self-made signatures have no team")
-        try check(rule("ABCDE12345", "dev.nunchiro.other") == nil, "another program of the same maker")
-        try check(rule("ABCDE12345")?.contains("ABCDE12345") == true, "a signed build must prove its team")
-        if !KeychainVaultStore.signed(as: Bundle.main.bundleIdentifier) {
-            let real = KeychainVaultStore(service: "dev.nunchiro.self-test.vault")
-            try check(refusal { _ = try real.read("x") } == .unsigned, "this unsigned build reads nothing")
-            try check(refusal { try real.write("x", secret) } == .unsigned, "and writes nothing")
+        try check(rule(team, "dev.nunchiro.other") == nil, "another program of the same maker")
+        try check(rule("OTHER67890") == nil, "another maker signed the same program")
+        try check(rule(team, builtFor: "") == nil && rule("", builtFor: "") == nil, "a build for no team trusts none")
+        try check(rule(team)?.contains(team) == true, "a signed build must prove its team")
+        try runPinSelfTest(check, refusal)
+    }
+
+    private typealias Check = (Bool, String) throws -> Void
+    private typealias Refusal = (() throws -> Void) -> VaultRefusal?
+
+    /// A record that is not whole is told, never left out, and "Delete all" still takes it away.
+    private static func runDamagedSelfTest(_ check: Check, _ refusal: Refusal) throws {
+        let store = MemoryVaultStore()
+        nonisolated(unsafe) var now = 5.0
+        let vault = Vault(store: store, askOwner: { _ in true }, clock: { now })
+        try wait { try await vault.unlock(item: nil, reason: "") }
+        let here = VaultPlace(bundleId: "com.example.App", teamId: "TEAM", origin: nil)
+        let code = try OneTimeCode(parsing: "GEZDGNBVGY3TQOJQ")
+        func add(_ label: String) throws -> String {
+            try vault.add(place: here, label: label, password: SecretBytes("pw".utf8), code: code, onlyFor: nil)["id"] as? String ?? ""
         }
+        let (one, two) = (try add("One"), try add("Two"))
+        func take(_ id: String) throws -> Bool {
+            guard case .ready = try vault.take(id, code: true, place: here, session: "s", wait: { now += $0 }) else { return false }
+            return true
+        }
+        try check(try take(one), "the code of the first step of all is a code")
+        try check(try !take(one), "and is not given twice")
+        now = -3
+        try check(try vault.add(place: here, label: "x", password: SecretBytes([1]), code: nil, onlyFor: "s")["once"] as? Bool == true,
+                  "a clock before 1970 stops nothing")
+        now = 60
+        guard let whole = store.items[one], let other = store.items[two], var changed = VaultRecord(whole.sealed) else {
+            throw HelperError.message("Vault self-test failed: the records are not there")
+        }
+        changed.header.code?.period = 0
+        let frozen = (header: try JSONEncoder().encode(changed.header) as Data?, sealed: try changed.sealed())
+        try check(VaultRecord(frozen.sealed) == nil, "a record whose codes have no pace is none")
+        for (bad, listed, what) in [
+            ((nil, whole.sealed), false, "no header"),
+            ((Data([1, 2]), whole.sealed), false, "a header that does not read"),
+            ((other.header, whole.sealed), false, "the header of another record"),
+            (frozen, false, "a pace of zero"),
+            ((whole.header, other.sealed), true, "another record under this header"),
+            ((whole.header, SecretBytes([9])), true, "a record that is cut"),
+        ] as [((header: Data?, sealed: SecretBytes), Bool, String)] {
+            store.items[one] = bad
+            if !listed {
+                try check(refusal { _ = try vault.listAll() } == .damaged, "\(what) must stop the list")
+                try check(refusal { _ = try vault.list(place: here, session: "none") } == .damaged, "\(what) must stop a card's list")
+            }
+            try check(refusal { _ = try take(one) } == .damaged, "\(what) must give nothing")
+        }
+        try check(VaultRefusal.damaged.localizedDescription.hasPrefix("hands_vault_locked: damaged_item: "), "by its code")
+        try vault.wipe()
+        try check(store.items.isEmpty, "and a wipe takes it away")
+    }
+
+    /// Where the real store looks. The owner's keychain is opened here and nothing is asked of it.
+    private static func runPinSelfTest(_ check: Check, _ refusal: Refusal) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nunchiro-vault-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (file, link) = (dir.appendingPathComponent("a.keychain-db"), dir.appendingPathComponent("login.keychain-db"))
+        try Data("x".utf8).write(to: file)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        try check(KeychainVaultStore.isOwnFile(file.path), "a file of this user")
+        for (path, what) in [
+            (link.path, "a link to another keychain"), (dir.path, "a folder"), (dir.path + "/none", "no file"),
+            ("login.keychain-db", "a relative name"), ("/etc/hosts", "a file of another user"),
+        ] {
+            try check(!KeychainVaultStore.isOwnFile(path), what)
+            let store = KeychainVaultStore(service: "dev.nunchiro.self-test.vault", file: path, isSigned: { true })
+            try check(refusal { _ = try store.ids() } == .locked, "\(what) is not searched")
+        }
+        try check(KeychainVaultStore.loginKeychain()?.hasSuffix("/Library/Keychains/login.keychain-db") == true, "the login keychain")
+        var pinned: SecKeychain?
+        guard SecKeychainOpen(file.path, &pinned) == errSecSuccess, let pinned else {
+            throw HelperError.message("Vault self-test failed: no keychain reference")
+        }
+        let list = KeychainVaultStore.query("s", "x", in: pinned)[kSecMatchSearchList as String] as? [SecKeychain]
+        try check(list.map { $0.count == 1 && CFEqual($0[0], pinned) } == true, "a search names the one keychain it looks in")
+        let real = KeychainVaultStore(service: "dev.nunchiro.self-test.vault", isSigned: { false })
+        let secret = SecretBytes([1])
+        try check(refusal { _ = try real.read("x") } == .unsigned, "an unsigned build reads nothing")
+        try check(refusal { try real.write("x", header: Data(), sealed: secret) } == .unsigned, "and writes nothing")
     }
 }

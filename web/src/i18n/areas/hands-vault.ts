@@ -44,8 +44,8 @@ declare module '../index' {
 
 export const en = {
   'hands.secret.lock': 'Give a password without showing it to the agent',
-  'hands.secret.chip': '🔒 Password for {name} (secret:{id})',
-  'hands.secret.chipCode': '🔒 Code for {name} (secret:{id})',
+  'hands.secret.chip': '🔒 Password for {app}',
+  'hands.secret.chipCode': '🔒 Code for {app}',
   'hands.secret.showCode': 'Show my code',
   'hands.secret.showCodeOf': 'Show my code for {name}',
   'hands.paste.held': 'Not pasted: this looks like a password or a code',

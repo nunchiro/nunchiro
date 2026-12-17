@@ -63,6 +63,14 @@ pub struct Held {
     pub detail: &'static str,
 }
 
+impl Held {
+    /// As the refusal of a request.
+    pub fn told(self) -> String {
+        nunchiro_wire::HandsRefusalCode::Handoff
+            .format(&format!("{}: {}", self.reason, self.detail))
+    }
+}
+
 const IN_CONTROL: Held = Held {
     reason: "owner_in_control",
     detail: "The owner works in this app now. Do not act in it and do not look at it. End your turn; a message comes when the owner hands it back.",

@@ -48,5 +48,5 @@ The exit code says who acts next:
 - `5`: refused. Do not look for another way to do the same thing.
 - `1`: an error, or an action that may have run. Read the line, take a fresh snapshot and look first.
 
-Passwords, sign-in codes and payments are always the owner's. A word like `secret:<id>` in the owner's message is a mark
-for a saved sign-in, not a password: it opens nothing for you, so ask with `fill`.
+Passwords, sign-in codes and payments are always the owner's. `🔒 Password for <app>` in the owner's message says that they
+saved one for that app. It holds no password and opens nothing for you, so ask with `fill`.

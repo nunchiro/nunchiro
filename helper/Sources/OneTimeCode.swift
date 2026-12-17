@@ -48,6 +48,9 @@ struct OneTimeCode {
         var algorithm = Algorithm.sha1
         var digits = 6
         var period: UInt64 = 30
+
+        /// Also asked of what was stored: a period of zero has no steps.
+        var isUsable: Bool { (digits == 6 || digits == 8) && (15...300).contains(period) }
     }
 
     let key: SecretBytes
@@ -89,26 +92,47 @@ struct OneTimeCode {
             shape.digits = digits == "8" ? 8 : 6
         }
         if let period = query["period"] {
-            guard let seconds = UInt64(period), (15...300).contains(seconds) else {
+            guard let seconds = UInt64(period) else {
                 throw HelperError.message("This one-time code changes at a pace that is not supported.")
             }
             shape.period = seconds
         }
+        guard shape.isUsable else {
+            throw HelperError.message("This one-time code changes at a pace that is not supported.")
+        }
         self.init(key: try Self.base32(query["secret"] ?? ""), shape: shape)
+    }
+
+    /// The key as its base32 letters alone, whichever way the owner typed it. Empty when there is none.
+    static func letters(of raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = text.lowercased().hasPrefix("otpauth:") ? URLComponents(string: text) : nil
+        let key = link.map { $0.queryItems?.first { $0.name.lowercased() == "secret" }?.value ?? "" } ?? text
+        return key.uppercased().filter { !" -=".contains($0) }
     }
 
     private static func base32(_ text: String) throws -> SecretBytes {
         var out: [UInt8] = []
+        // An array that grows leaves its old copy behind unwiped.
+        out.reserveCapacity(text.utf8.count)
         defer { out.withUnsafeMutableBytes { if let base = $0.baseAddress { memset_s(base, $0.count, 0, $0.count) } } }
+        let wrong = HelperError.message("This is not a key for one-time codes.")
         var held: UInt32 = 0
         var bits = 0
-        for byte in text.utf8 where !" -=".utf8.contains(byte) {
+        var (letters, padding) = (0, 0)
+        for byte in text.utf8 where !" -".utf8.contains(byte) {
+            if byte == UInt8(ascii: "=") {
+                padding += 1
+                continue
+            }
+            guard padding == 0 else { throw wrong }
+            letters += 1
             let value: UInt8
             switch byte {
             case UInt8(ascii: "A")...UInt8(ascii: "Z"): value = byte - UInt8(ascii: "A")
             case UInt8(ascii: "a")...UInt8(ascii: "z"): value = byte - UInt8(ascii: "a")
             case UInt8(ascii: "2")...UInt8(ascii: "7"): value = byte - UInt8(ascii: "2") + 26
-            default: throw HelperError.message("This is not a key for one-time codes.")
+            default: throw wrong
             }
             held = (held << 5 | UInt32(value)) & 0xFFFF
             bits += 5
@@ -117,6 +141,9 @@ struct OneTimeCode {
                 out.append(UInt8(held >> UInt32(bits) & 0xFF))
             }
         }
+        // What is left over must be empty and less than one letter, and padding must fill the last group of eight.
+        guard bits < 5, held & (1 << UInt32(bits) - 1) == 0, padding == 0 || (letters + padding) % 8 == 0 && padding < 8
+        else { throw wrong }
         // 80 bits is the shortest key that sites give out. A password typed here by mistake is mostly shorter.
         guard out.count >= 10 else { throw HelperError.message("This key for one-time codes is too short.") }
         return SecretBytes(out)
@@ -193,6 +220,17 @@ struct OneTimeCode {
             try check(refuses(link + extra), "\(extra) is refused")
         }
         for bad in ["", "hunter2!", "GEZDGNBV", "otpauth://totp/x"] { try check(refuses(bad), "`\(bad)` is no key") }
+        // Padding only at the end and only as much as fits, and no bits left over that belong to no byte.
+        let padded = "GEZDGNBVGY3TQOJQGEZA===="
+        try check(!refuses(padded) && !refuses("GEZDGNBVGY3TQOJQGEZA"), "a key with its padding, and without it")
+        for (bad, why) in [
+            ("GEZDGNBVGY====3TQOJQGEZA", "padding in the middle"), ("=GEZDGNBVGY3TQOJQ", "padding at the start"),
+            ("GEZDGNBVGY3TQOJQGEZA==", "too little padding"), ("GEZDGNBVGY3TQOJQ========", "a group of padding alone"),
+            ("GEZDGNBVGY3TQOJQGEZB", "bits left over"), ("GEZDGNBVGY3TQOJQA", "one letter too many"),
+        ] { try check(refuses(bad), why) }
+        for (raw, key) in [(" gezd-GNBV ==", "GEZDGNBV"), (link, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), ("otpauth://totp/x", "")] {
+            try check(letters(of: raw) == key, "the letters of a key")
+        }
 
         // A step that is about to end is not used, and no step is used twice.
         func at(_ now: Double, _ last: UInt64? = nil) -> (UInt64, Double) { six.next(now: now, last: last) }
@@ -202,5 +240,6 @@ struct OneTimeCode {
         try check(at(60, 2) == (3, 30), "a used step is not used again")
         try check(at(86, 2) == (3, 4) && at(89, 3) == (4, 31), "also when the wait already took the next one")
         try check(at(60, 9) == (10, 240), "a clock that went back makes no old code")
+        try check(at(5) == (0, 0) && at(5, 0) == (1, 25) && at(-90) == (0, 90), "the first step is a step like any other")
     }
 }

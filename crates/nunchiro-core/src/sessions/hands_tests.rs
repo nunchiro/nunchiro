@@ -81,6 +81,9 @@ impl OutboxBridge for LiveQueueBridge {
         let now_ms = crate::queue::now_ms();
         crate::hands::step::raise(&mut reg.queue, &self.caller_key, ask, step, now_ms)
     }
+    fn sign_in_card_is_open(&self, session_id: &str, bundle_id: &str) -> bool {
+        sign_in_card_is_open(&self.sessions.lock().unwrap(), session_id, bundle_id)
+    }
     fn close_steps(&self, cards: &[String]) {
         super::super::hands_steer::close_cards(&mut self.sessions.lock().unwrap(), cards, false);
     }

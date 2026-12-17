@@ -291,10 +291,13 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
   const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
   const rawHands = inFront ? owner.filter((d) => (isHandsLease(d) || isSignIn(d) || isFill(d)) && d.session_id === target.id) : [];
-  // While an agent waits for a sign-in here, the box has a lock button and holds back a pasted password.
-  const secretAsk = rawHands.find(secretPlace);
-  const [guard, setGuard] = useState<{ card: string; next: boolean } | null>(null);
+  // While an agent waits for a sign-in here, or one that this chat started, the box has a lock button and holds back a
+  // pasted password: every box, also a pinned one and one of a chat that is not in front.
+  const secretAsk = target ? [...owner.filter((d) => d.session_id === target.id), ...childHandsAsks(target, owner, sessions).map((w) => w.d)].find(secretPlace) : undefined;
+  const [guard, setGuard] = useState<{ card: string; text: string; next: boolean } | null>(null);
   const guarded = guard && guard.card === secretAsk?.id ? guard : null;
+  // The held text goes with its card.
+  if (guard && !guarded) setGuard(null);
   const allDockIds = [...rawAsks, ...rawOut, ...rawNight, ...rawHands].map((d) => d.id);
   const activelyTyping = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing);
   const revealed = !!target && dockRevealedFor === target.id;
@@ -631,7 +634,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t('composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData('text/plain');
-            if (secretAsk && !guarded?.next && looksSecret(pasted)) return (e.preventDefault(), setGuard({ card: secretAsk.id, next: false }));
+            const allowed = !!guarded?.next && guarded.text === pasted;
+            if (secretAsk && !allowed && looksSecret(pasted)) return (e.preventDefault(), setGuard({ card: secretAsk.id, text: pasted, next: false }));
             if (guarded) setGuard(null);
             const o = offers && target ? composerOffer(pasted) : null;
             if (o && target) setOffer({ ...o, sid: target.id });

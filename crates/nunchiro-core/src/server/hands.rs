@@ -368,6 +368,12 @@ impl OutboxBridge for RegistryOutbox<'_> {
         })
     }
 
+    fn sign_in_card_is_open(&self, session_id: &str, bundle_id: &str) -> bool {
+        self.sessions.lock().is_ok_and(|reg| {
+            crate::sessions::hands::sign_in_card_is_open(&reg, session_id, bundle_id)
+        })
+    }
+
     fn unattended(&self) -> bool {
         self.sessions
             .lock()

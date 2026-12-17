@@ -29,7 +29,7 @@ pub const FILL_OP: &str = "fill_secret";
 const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// The helper can wait up to ten seconds for the next code.
 const FILL_WAIT: Duration = Duration::from_secs(25);
-/// How long one click covers the password and the code of the same sign-in.
+/// How long one click holds: for its own fill, and for the code that comes after its password.
 pub const ATTEMPT_MS: u64 = 2 * 60 * 1000;
 
 /// The field behind a fill card.
@@ -39,8 +39,27 @@ pub struct Target {
     pub kind: FillKind,
     pub place: VerifiedPlace,
     pub plain: bool,
-    /// The sign-in the owner picked; set when they click.
-    pub item: Option<VaultItem>,
+    /// Set when the owner picks a sign-in.
+    pub click: Option<Click>,
+}
+
+/// The owner's pick of a sign-in. Everything it allows ends `ATTEMPT_MS` after `at_ms`, also what still waits then.
+#[derive(Debug, Clone)]
+pub struct Click {
+    pub item: VaultItem,
+    /// When they clicked, before Touch ID.
+    pub at_ms: u64,
+}
+
+impl Click {
+    fn until_ms(&self) -> u64 {
+        self.at_ms.saturating_add(ATTEMPT_MS)
+    }
+
+    /// A clock that went back ends a click too.
+    fn over(&self, now_ms: u64) -> bool {
+        now_ms < self.at_ms || now_ms >= self.until_ms()
+    }
 }
 
 /// What a session asks for.
@@ -65,14 +84,15 @@ pub(crate) fn card_text(kind: FillKind, place: &VerifiedPlace) -> String {
     format!("{} in {}", what(kind), place.app_name)
 }
 
-/// The owner's click for one sign-in, good for its other part.
+/// The owner's click for a password, good for the code that the same sign-in asks for next. A click for a code covers
+/// nothing more.
+#[derive(Clone)]
 struct Attempt {
     stamp: steer::Stamp,
     bundle_id: String,
-    item: VaultItem,
-    /// The part that is still to come.
-    left: FillKind,
-    at_ms: u64,
+    click: Click,
+    /// The code was asked for; true again only when nothing but the moment was wrong.
+    taken: bool,
 }
 
 /// One for each `(home, session)`, in memory only.
@@ -88,35 +108,41 @@ fn attempt_key(home: &Path, session_id: &str) -> (PathBuf, String) {
     (home, session_id.to_string())
 }
 
-/// Takes the attempt that covers `kind` here and now. Each covers its part once. A stop, a takeover and every new
-/// message give the session another stamp, and one whose stamp, time or app is over is gone for good.
+/// Takes the attempt that covers a code here and now, once. A stop, a takeover and every new message give the session
+/// another stamp, and one whose stamp, time or app is over is gone for good.
 fn take_attempt(
     home: &Path,
     session_id: &str,
     stamp: &steer::Stamp,
     place: &VerifiedPlace,
-    kind: FillKind,
     now_ms: u64,
 ) -> Option<Attempt> {
     let key = attempt_key(home, session_id);
     let mut all = attempts();
-    let held = all.get(&key)?;
+    let held = all.get_mut(&key)?;
     let origin = place.web.as_ref().map(|w| w.site.as_ref());
-    let same_address = match (&held.item.origin, origin) {
+    let same_address = match (&held.click.item.origin, origin) {
         (None, None) => true,
         (Some(saved), Some(Some(site))) => *saved == site.origin,
         _ => false,
     };
     let holds = held.stamp == *stamp
-        && now_ms
-            .checked_sub(held.at_ms)
-            .is_some_and(|age| age < ATTEMPT_MS)
+        && !held.taken
+        && !held.click.over(now_ms)
         && held.bundle_id.eq_ignore_ascii_case(&place.bundle_id)
         && same_address;
-    if holds && held.left != kind {
+    if !holds {
+        all.remove(&key);
         return None;
     }
-    all.remove(&key).filter(|_| holds)
+    held.taken = true;
+    Some(held.clone())
+}
+
+/// The helper asked for another moment, and nothing about the page or the field was wrong.
+fn only_the_moment(res: &Result<Value, String>) -> bool {
+    let reason = res.as_ref().ok().and_then(|data| data["reason"].as_str());
+    matches!(reason, Some("owner_active" | "code_not_ready"))
 }
 
 #[derive(Deserialize)]
@@ -168,10 +194,6 @@ fn handed_off(reason: &str, detail: &str) -> String {
     HandsRefusalCode::Handoff.format(&format!("{reason}: {detail}"))
 }
 
-fn held(held: steer::Held) -> String {
-    handed_off(held.reason, held.detail)
-}
-
 /// The helper did not go on. What it says is a word, never a text of the app.
 fn not_now(data: &Value) -> String {
     let reason = data["reason"].as_str().unwrap_or("not_now");
@@ -205,12 +227,15 @@ fn vault_refused(res: &Result<Value, String>) -> bool {
 }
 
 /// One fill on its way: for whom, where, and the moment it was decided in.
+#[derive(Clone, Copy)]
 struct Fill<'a> {
     home: &'a Path,
     session_id: &'a str,
     bundle: &'a str,
     snapshot_id: &'a str,
     stamp: &'a steer::Stamp,
+    /// The click it runs under; none while the owner is still to be asked.
+    click: Option<&'a Click>,
 }
 
 impl Fill<'_> {
@@ -247,13 +272,20 @@ impl Fill<'_> {
         })
     }
 
-    /// The owner can have stopped the session, taken the app over or written to the session since.
+    /// The owner can have stopped the session, taken the app over or written to the session since, and their click can be
+    /// too old by now.
     fn still_steered(&self) -> Result<(), String> {
+        if self.click.is_some_and(|c| c.over(crate::queue::now_ms())) {
+            return Err(handed_off(
+                "click_expired",
+                "the owner's click is older than two minutes, so nothing was filled",
+            ));
+        }
         if latch::covers(self.home, self.session_id, self.bundle) {
             return Err(latch::stopped());
         }
         steer::check_act(self.home, self.session_id, self.bundle, self.snapshot_id)
-            .map_err(held)?;
+            .map_err(steer::Held::told)?;
         if !steer::current(self.home, self.session_id, self.stamp) {
             return Err(step::superseded());
         }
@@ -290,8 +322,12 @@ impl Fill<'_> {
             Ok(look) => look,
             Err(e) => return nothing(e),
         };
-        let lock = look.seen.lock(crate::queue::now_ms());
-        let new = match taint::add(self.home, lock.clone()) {
+        let mut lock = look.seen.lock(crate::queue::now_ms());
+        if target.plain {
+            // A code that shows can stay on the screen as text when its field is gone.
+            lock.form = None;
+        }
+        let new = match taint::add_fill(self.home, lock.clone()) {
             Ok(new) => new,
             Err(e) => {
                 return nothing(HandsRefusalCode::EffectBlocked.format(&format!(
@@ -328,7 +364,7 @@ impl Fill<'_> {
         self.still_steered()?;
         let look = self.look(target.index)?;
         if look.witness != witness || look.field.secure == target.plain {
-            return Err(handed_off("ref_stale", steer::STALE.detail));
+            return Err(steer::STALE.told());
         }
         let place = look.seen.place();
         if place != target.place {
@@ -375,6 +411,8 @@ impl Fill<'_> {
                 "plain": permit.plain(),
                 "origin": permit.origin(),
                 "expected_witness_hash": look.witness,
+                "field_names": look.field.names,
+                "until_ms": self.click.map(Click::until_ms),
                 "pid": lock.pid,
                 "start_sec": lock.start_sec,
                 "start_usec": lock.start_usec,
@@ -469,6 +507,7 @@ pub(super) fn request(
         bundle: &bundle,
         snapshot_id: asked.snapshot_id,
         stamp: &stamp,
+        click: None,
     };
     // Before anything that could arm the helper.
     fill.still_steered()?;
@@ -484,9 +523,10 @@ pub(super) fn request(
         kind: asked.kind,
         place,
         plain: !look.field.secure,
-        item: None,
+        click: None,
     };
     if !target.plain
+        && target.kind == FillKind::Code
         && let Some(outcome) = fill.run_attempt(&target, &look.witness, &team)?
     {
         return Ok(HandsReply::VerbResult {
@@ -540,7 +580,6 @@ impl Fill<'_> {
             self.session_id,
             self.stamp,
             &target.place,
-            target.kind,
             now_ms,
         );
         let Some(attempt) = attempt else {
@@ -552,14 +591,24 @@ impl Fill<'_> {
             leases.settle_op(hold, OpEnd::NotStarted);
             return Err(e.told());
         }
-        let (end, res) = self.run(hold, target, witness, &attempt.item, Confirm::Attempt);
+        let fill = Fill {
+            click: Some(&attempt.click),
+            ..*self
+        };
+        let item = &attempt.click.item;
+        let (end, res) = fill.run(hold, target, witness, item, Confirm::Attempt);
         if vault_refused(&res) {
             // The helper started again since, so the owner opens the vault with a click.
             return Ok(None);
         }
         let told = self.told(target.kind, &target.place.app_name, end, &res);
-        if end == OpEnd::NotStarted {
-            attempts().insert(attempt_key(self.home, self.session_id), attempt);
+        // A click that came meanwhile is the only one that counts.
+        if end == OpEnd::NotStarted
+            && only_the_moment(&res)
+            && let Some(held) = attempts().get_mut(&attempt_key(self.home, self.session_id))
+            && held.click.at_ms == attempt.click.at_ms
+        {
+            held.taken = false;
         }
         Ok(Some(told))
     }
@@ -573,29 +622,26 @@ pub(super) fn run_approved(home: &Path, s: &NewStep, target: &Target, hold: OpHo
         bundle: &s.bundle_id,
         snapshot_id: &s.snapshot_id,
         stamp: &s.stamp,
+        click: target.click.as_ref(),
     };
+    // Each click ends what the one before it allowed.
+    attempts().remove(&attempt_key(home, &s.session_id));
     let app = target.place.app_name.as_str();
-    let at_ms = crate::queue::now_ms();
-    let Some(item) = &target.item else {
+    let Some(click) = &target.click else {
         if lease::for_home(home).settle_op(hold, OpEnd::NotStarted) {
             lease::end_if_unused(home, &s.bundle_id);
         }
         let res = Err(refused(FillRefusal::NotConfirmed, &s.bundle_id));
         return fill.told(target.kind, app, OpEnd::NotStarted, &res);
     };
-    let (end, res) = fill.run(hold, target, &s.state_hash, item, Confirm::Click);
+    let (end, res) = fill.run(hold, target, &s.state_hash, &click.item, Confirm::Click);
     let told = fill.told(target.kind, app, end, &res);
-    let (left, has) = match target.kind {
-        FillKind::Password => (FillKind::Code, item.has_totp),
-        FillKind::Code => (FillKind::Password, item.has_password),
-    };
-    if told.how == How::Yes && has {
+    if told.how == How::Yes && target.kind == FillKind::Password && click.item.has_totp {
         let attempt = Attempt {
             stamp: s.stamp.clone(),
             bundle_id: s.bundle_id.clone(),
-            item: item.clone(),
-            left,
-            at_ms,
+            click: click.clone(),
+            taken: false,
         };
         attempts().insert(attempt_key(home, &s.session_id), attempt);
     }

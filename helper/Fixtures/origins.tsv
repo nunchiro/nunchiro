@@ -1,0 +1,35 @@
+# What the helper (AXEngine.originKey) and the core (nunchiro_vocab::WebPlace) must both read out of an address.
+# The address, a tab, and its origin; `-` when it has none. `\u{..}` stands for one character.
+https://a.com/login?token=1	https://a.com
+https://A.Com:443/	https://a.com
+http://a.com:80	http://a.com
+https://a.com:80/	https://a.com:80
+http://a.com:443/	http://a.com:443
+https://a.com:8443/x	https://a.com:8443
+https://a.com:/	https://a.com
+https://a.com./	https://a.com
+https://a.com.:443/	https://a.com
+HTTPS://a.com	https://a.com
+https://me:pw@a.com/	https://a.com
+https://bank.com@evil.example/	https://evil.example
+https://evil.example\@bank.com/	https://evil.example
+https://evil.example/\u{301}.bank.com/	https://evil.example
+https://b\u{fc}cher.de/	https://xn--bcher-kva.de
+https://b\u{fc}cher.de.:443/	https://xn--bcher-kva.de
+https://xn--pple-43d.com/	https://xn--pple-43d.com
+https://127.0.0.1:3000	https://127.0.0.1:3000
+https://[::1]:443/	https://[::1]
+https://[2001:DB8:0:0:0:0:0:1]:3000/x	https://[2001:db8::1]:3000
+https://[::ffff:1.2.3.4]/	https://[::ffff:1.2.3.4]
+https://a%2ecom/	-
+https://a.com%00.evil.example/	-
+https://[fe80::1%25en0]/	-
+https://a..com/	-
+https://a.com../	-
+https://a b.com/	-
+https://a.com:99999/	-
+https://a.com:x/	-
+https:///x	-
+https://	-
+file:///etc/hosts	-
+about:blank	-

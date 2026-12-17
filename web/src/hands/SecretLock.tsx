@@ -8,7 +8,7 @@ import { secretChip, useSecretSheet } from './secret';
 type Props = { d: Decision; core: CoreClient; onText: (text: string) => void; onError: (e: unknown) => void; t: T };
 
 export function SecretLock({ d, core, onText, onError, t }: Props) {
-  const sheet = useSecretSheet(core, d, (item) => onText(secretChip(t, item)), onError);
+  const sheet = useSecretSheet(core, d, (item) => onText(secretChip(t, item, d)), onError);
   return (
     <button type="button" className="cib" data-act="secret" aria-label={t('hands.secret.lock')} title={t('hands.secret.lock')} aria-busy={sheet.open || undefined} disabled={sheet.open} onClick={sheet.start}>
       <StrokeIcon name="lock" size={16} />
@@ -16,7 +16,7 @@ export function SecretLock({ d, core, onText, onError, t }: Props) {
   );
 }
 
-/** `next`: the owner said that the next paste may go in. The pasted text itself is never kept here. */
+/** `next`: the owner said that this text is no secret, so the same text may go in once. The text itself is never shown. */
 export function PasteGuard({ next, onAllow, onClose, t }: { next: boolean; onAllow: () => void; onClose: () => void; t: T }) {
   return (
     <div className="mcp-offer" role="status" data-paste-guard={next ? 'next' : 'held'}>

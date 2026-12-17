@@ -11,6 +11,9 @@ import type { T } from '../../i18n';
 import type { HandsOp, VaultItem } from '../../wire/hands.gen';
 import { Row } from '../shell/Row';
 
+/** Nunchiro Hands did not say that the delete is done, or only a part of it is. */
+const UNSURE = /\b(?:may_have_run|item_not_removed): /;
+
 export function SavedSignIns({ core, t }: { core: CoreClient; t: T }) {
   const [items, setItems] = useState<VaultItem[] | null>(null);
   const [error, setError] = useState('');
@@ -25,7 +28,20 @@ export function SavedSignIns({ core, t }: { core: CoreClient; t: T }) {
     setSure(false);
     work.then((i) => live.current && setItems(i), (e) => live.current && setError(rawError(e))).finally(() => live.current && setBusy(false));
   };
-  const drop = (op: HandsOp, id?: string) => run(sendHands(core, op, id ? { id } : {}).then(() => (items ?? []).filter((i) => !!id && i.id !== id)));
+  const drop = (op: HandsOp, id?: string) =>
+    run(
+      sendHands(core, op, id ? { id } : {}).then(
+        () => (items ?? []).filter((i) => !!id && i.id !== id),
+        async (e) => {
+          // Some or all of it can be gone: the list is read again before anything can be pressed.
+          if (UNSURE.test(rawError(e))) {
+            const now = await fetchVault(core).catch(() => null);
+            if (live.current) setItems(now);
+          }
+          throw e;
+        },
+      ),
+    );
   return (
     <>
       <Row

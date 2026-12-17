@@ -1,6 +1,7 @@
 //! The owner's Yes on a fill card, with the sign-in they picked, and the names they pick from.
 use super::super::Registry;
 use super::{RegistryOutbox, claim_armed};
+use crate::hands::fill::Click;
 use crate::hands::{latch, lease, step, vault};
 use crate::queue::OwnerAsk;
 use crate::sessions::hands as cards;
@@ -25,6 +26,8 @@ pub(crate) fn allow_fill(
     card_id: &str,
     item: &str,
 ) -> WireResponse<HandsReply> {
+    // The click is now, however long Touch ID and the helper take.
+    let at_ms = crate::queue::now_ms();
     if stopping.load(Ordering::SeqCst) {
         return Err("core is stopping".into());
     }
@@ -58,8 +61,12 @@ pub(crate) fn allow_fill(
             }
             return Err(e);
         }
+        let click = Click {
+            item: picked,
+            at_ms,
+        };
         let done = claim_armed(registry, &target, |reg, now_ms| {
-            cards::claim_fill(reg, card_id, picked, now_ms)
+            cards::claim_fill(reg, card_id, click, now_ms)
         });
         crate::team::wake_goals(registry);
         if done.is_err() {
@@ -80,6 +87,14 @@ pub(crate) fn list_for_card(
     card_id: &str,
 ) -> WireResponse<HandsReply> {
     refuse_under_holder()?;
+    crate::hands::absorb_helper_stop(
+        home,
+        &RegistryOutbox {
+            sessions: registry,
+            caller_key: "owner".into(),
+        },
+    );
+    latch::refuse_all_stopped(home)?;
     let card = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?
@@ -93,6 +108,9 @@ pub(crate) fn list_for_card(
             HandsRefusalCode::UnsupportedOp.format("this card does not ask for a saved sign-in")
         );
     };
+    if latch::covers(home, &space, &place.bundle_id) {
+        return Err(latch::stopped());
+    }
     let items = vault::for_place(home, &place, &space)?;
     Ok(HandsReply::VaultList { items })
 }

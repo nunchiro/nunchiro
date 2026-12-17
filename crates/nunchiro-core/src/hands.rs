@@ -141,6 +141,10 @@ pub trait OutboxBridge {
     fn card_is_open(&self, _card_id: &str) -> bool {
         false
     }
+    /// Whether an open fill or sign-in card of this session is for this app.
+    fn sign_in_card_is_open(&self, _session_id: &str, _bundle_id: &str) -> bool {
+        false
+    }
     /// The caller's run was started by a schedule: nobody is there to answer a card at once.
     fn unattended(&self) -> bool {
         false
@@ -1057,7 +1061,7 @@ fn handle_sign_in_req(
         return Err(HandsRefusalCode::PermissionDenied
             .format("saved sign-ins are for the Nunchiro window on this Mac only"));
     }
-    vault::handle(home, req)
+    vault::handle(home, req, outbox)
 }
 
 /// The owner takes the wheel or gives it back: Resume, Takeover, HandBack and the sign-in lock from the window on this
@@ -1122,8 +1126,9 @@ fn handle_witness_pick(
         return Err(HandsRefusalCode::AppDenied
             .format("hands_witness_pick requires an active Hands lease for this app"));
     }
-    signin::refuse_picture(home, &verified_bundle)?;
     let broker = broker::for_home(home);
+    let ticket = broker.app_ticket(&verified_bundle);
+    signin::refuse_picture(home, &verified_bundle)?;
     if !broker.status().available {
         stage::ensure_helper_running(home);
     }
@@ -1137,20 +1142,22 @@ fn handle_witness_pick(
     if let Some(wid) = window_id {
         payload["window_id"] = json!(wid);
     }
-    let data = broker.run_with_min_protocol(
+    let data = broker.run_picture(
         "witness_pick",
+        &ticket,
         payload,
         signin::picture_protocol(home, HANDS_PROTOCOL_VERSION),
         broker::BRIDGE_WAIT,
     )?;
-    store_picked_witness(home, &verified_bundle, &data)
+    store_picked_witness(home, &ticket, &data)
 }
 
 fn store_picked_witness(
     home: &Path,
-    verified_bundle: &str,
+    ticket: &broker::AppTicket,
     data: &Value,
 ) -> Result<HandsReply, String> {
+    let verified_bundle = ticket.bundle_id();
     if data.get("handoff").and_then(Value::as_bool) == Some(true) {
         witness::clear_latest(home);
         let detail = data
@@ -1198,18 +1205,21 @@ fn store_picked_witness(
         .to_string();
     let width = data.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
     let height = data.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let stored = witness::store_png_b64(
-        home,
-        png_b64,
-        claimed_sha,
-        verified_bundle,
-        &window_title,
-        width,
-        height,
-        None,
-        finish_ms,
-    )
-    .map_err(|e| {
+    let keep = || {
+        witness::store_png_b64(
+            home,
+            png_b64,
+            claimed_sha,
+            verified_bundle,
+            &window_title,
+            width,
+            height,
+            None,
+            finish_ms,
+        )
+    };
+    let kept = broker::for_home(home).if_open(ticket, keep);
+    let stored = kept.ok_or_else(|| steer::SIGNED_IN.told())?.map_err(|e| {
         witness::clear_latest(home);
         HandsRefusalCode::Handoff.format(&format!("pixel_witness_unavailable: {e}"))
     })?;

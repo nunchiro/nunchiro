@@ -27,14 +27,30 @@ export const fetchVault = (core: CoreClient, card?: string) =>
 
 export const itemName = (i: VaultItem) => plain(i.label || i.app_bundle_id);
 
-/** What goes into the message box: a name and an id that only Nunchiro can use, never a password. */
-export const secretChip = (t: T, i: VaultItem) => t(i.has_password ? 'hands.secret.chip' : 'hands.secret.chipCode', { name: itemName(i), id: i.id });
+/** What goes into the message box: the app, which the agent named itself. The owner's name for the sign-in and its id are of
+ *  no use to the agent, so they stay here. */
+export const secretChip = (t: T, i: VaultItem, d: Decision) => {
+  const place = secretPlace(d);
+  return t(i.has_password ? 'hands.secret.chip' : 'hands.secret.chipCode', { app: plain(place?.app_name || place?.bundle_id || i.app_bundle_id) });
+};
 
-/** One word that could be a password or a code. A web address and a mail address are what people paste next to a sign-in. */
+/** The key of a code as a page shows it, in groups: groups of one length, all capitals, or letters and digits in one group.
+ *  A sentence has none of these. */
+function groupedKey(word: string) {
+  const groups = word.replace(/[\s=-]+$/, '').split(/[\s-]+/);
+  if (groups.length < 2 || groups.join('').length < 16 || !groups.every((g) => /^[a-z2-7]+$/i.test(g))) return false;
+  const size = groups[0]!.length;
+  const even = groups.every((g, i) => g.length === size || (i === groups.length - 1 && g.length < size));
+  return even || word === word.toUpperCase() || groups.some((g) => /[a-z]/i.test(g) && /\d/.test(g));
+}
+
+/** One word that could be a password or a code, or the key of a code. A web address and a mail address are what people
+ *  paste next to a sign-in. */
 export function looksSecret(text: string) {
   const word = text.trim();
+  if (/^otpauth:/i.test(word) || groupedKey(word)) return true;
   if (/^\d{3,4}[ -]\d{3,4}$/.test(word)) return true; // a code as an authenticator app shows it
-  return word.length >= 4 && !/\s/.test(word) && !/^https?:\/\/[^@]+$/i.test(word) && !/^[^@:/]+@[^@:/]+\.[a-z]{2,}$/i.test(word);
+  return word.length >= 4 && !/\s/.test(word) && !/^https?:\/\/[^@]+$/i.test(word) && !/^[^@:/]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(word);
 }
 
 /** Opens the window for a password and waits for it. `done` gets the name of what the owner gave. */

@@ -2037,8 +2037,8 @@ Asks the owner to let Nunchiro put a saved password (`fill`) or a one-time code 
 The command names the field only. The owner picks the sign-in on a card in the window on this Mac, and no command
 lists, names or returns one. The password field must be a secure one, the app must not be a browser, and a page must be
 in an Electron app and have one `https` address for the form and for the page around it. Anywhere else the answer says
-to use `handoff`. One yes also covers the other part of the same sign-in (the code after the password) for two
-minutes; a stop, a takeover, a new message or another address ends that. A code field that shows its text always gets
+to use `handoff`. One yes for a password also covers the code of the same sign-in after it, for two minutes from the
+owner's click; a stop, a takeover, a new message, another address or the next yes ends that. A code field that shows its text always gets
 a card of its own.
 Nunchiro locks the app before it fills, as after a hand-back, so the owner presses the sign-in button themselves.
 

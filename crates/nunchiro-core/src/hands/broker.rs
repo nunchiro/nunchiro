@@ -47,6 +47,8 @@ pub struct HandsJob {
 struct QueuedJob {
     job: HandsJob,
     min_protocol: u32,
+    /// Of a read of an app or an act in it.
+    ticket: Option<AppTicket>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +217,8 @@ struct State {
     control: VecDeque<(&'static str, Value)>,
     /// Per session: acting jobs asked under an older steering epoch than this never start.
     steer_floor: HashMap<String, u64>,
+    /// Per app, in lower case: how often it was closed to reads and acts for a secret (`close_app`).
+    closed: HashMap<String, u64>,
     /// Acting jobs the helper took and whose caller gave up, with their session.
     late: HashMap<u64, (Instant, String)>,
     helper_proc: Option<HelperProcIdentity>,
@@ -223,6 +227,25 @@ struct State {
     granted_apps: Vec<String>,
     #[cfg(test)]
     active_pollers: usize,
+}
+
+/// What a read of an app or an act in it was let in with. A secret that goes into the app since then ends it, also when
+/// the sign-in lock is gone again by the time anyone looks.
+#[derive(Debug, Clone)]
+pub struct AppTicket {
+    bundle_id: String,
+    closed: u64,
+}
+
+impl AppTicket {
+    pub fn bundle_id(&self) -> &str {
+        &self.bundle_id
+    }
+
+    fn holds(&self, s: &State) -> bool {
+        let now = s.closed.get(&self.bundle_id.to_lowercase());
+        now.copied().unwrap_or(0) == self.closed
+    }
 }
 
 #[derive(Default)]
@@ -261,9 +284,15 @@ fn result_id(job: u64) -> String {
 }
 
 /// Ends every queued job `hit` picks with the refusal `why`, as a job that never started.
-fn end_queued(s: &mut State, why: &str, hit: impl Fn(&HandsJob) -> bool) -> u32 {
-    let (gone, kept): (VecDeque<_>, VecDeque<_>) =
-        s.queue.drain(..).partition(|queued| hit(&queued.job));
+fn end_queued(
+    s: &mut State,
+    why: &str,
+    hit: impl Fn(&HandsJob, Option<&AppTicket>) -> bool,
+) -> u32 {
+    let (gone, kept): (VecDeque<_>, VecDeque<_>) = s
+        .queue
+        .drain(..)
+        .partition(|queued| hit(&queued.job, queued.ticket.as_ref()));
     s.queue = kept;
     for queued in &gone {
         if s.waiting.contains(&queued.job.id) {
@@ -454,7 +483,7 @@ impl Broker {
         let floor = s.steer_floor.entry(caller_key.to_string()).or_default();
         *floor = epoch.max(*floor);
         let cancel = serde_json::json!({ "caller_key": caller_key, "epoch": *floor });
-        let aborted = end_queued(&mut s, NOT_STARTED, |job| {
+        let aborted = end_queued(&mut s, NOT_STARTED, |job, _| {
             steered_by(&job.op, &job.args)
                 .is_some_and(|(key, asked)| key == caller_key && asked < epoch)
         });
@@ -466,13 +495,49 @@ impl Broker {
         aborted
     }
 
+    /// Lets one read or one act into an app. Take it before the checks of the sign-in lock: a lock that comes after them
+    /// ends it.
+    pub fn app_ticket(&self, bundle_id: &str) -> AppTicket {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let bundle_id = bundle_id.trim().to_string();
+        let closed = s.closed.get(&bundle_id.to_lowercase());
+        AppTicket {
+            closed: closed.copied().unwrap_or(0),
+            bundle_id,
+        }
+    }
+
+    /// Ends every ticket of an app, once its lock is written and before its drain. What still waits for the helper never
+    /// starts; the helper takes one job at a time, so its answer to the drain comes after all that it had.
+    pub fn close_app(&self, bundle_id: &str) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let app = bundle_id.trim().to_lowercase();
+        *s.closed.entry(app.clone()).or_default() += 1;
+        let ended = end_queued(&mut s, &super::steer::SIGNED_IN.told(), |_, ticket| {
+            ticket.is_some_and(|t| t.bundle_id.to_lowercase() == app)
+        });
+        if ended > 0 {
+            self.wake.notify_all();
+        }
+    }
+
+    /// Runs `keep` only while the ticket holds, and nothing closes the app meanwhile.
+    pub fn if_open<T>(&self, ticket: &AppTicket, keep: impl FnOnce() -> T) -> Option<T> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ticket.holds(&s).then(keep)
+    }
+
+    pub fn is_open(&self, ticket: &AppTicket) -> bool {
+        self.if_open(ticket, || ()).is_some()
+    }
+
     /// Aborts all queued mutating jobs (without dropping `kill_switch_arm` or read-only jobs) when
     /// the kill-switch becomes unarmed or the helper disconnects.
     pub fn abort_queued_mutating_jobs(&self) -> u32 {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let why = HandsRefusalCode::AppDenied
             .format("hands kill-switch is not ready; queued mutating job aborted fail-closed");
-        let aborted = end_queued(&mut s, &why, |job| acts(&job.op, &job.args));
+        let aborted = end_queued(&mut s, &why, |job, _| acts(&job.op, &job.args));
         if aborted > 0 {
             self.wake.notify_all();
         }
@@ -499,7 +564,7 @@ impl Broker {
         }
         let why =
             HandsRefusalCode::Handoff.format("kill_switch: helper stopped before job started");
-        let queued_dropped = end_queued(&mut s, &why, |_| true);
+        let queued_dropped = end_queued(&mut s, &why, |_, _| true);
         s.kill_switch_disarm_pending = false;
         s.witness_evict_bundles.clear();
         s.live_stream_stop_bundles.clear();
@@ -743,11 +808,16 @@ impl Broker {
         op: &str,
         args: Value,
         min_protocol: u32,
+        ticket: Option<&AppTicket>,
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
+        // Under the lock of the queue: a job that comes after the app was closed never gets behind its drain.
+        if ticket.is_some_and(|t| !t.holds(&s)) {
+            return (false, Err(super::steer::SIGNED_IN.told()));
+        }
         if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
             return (
                 false,
@@ -791,6 +861,7 @@ impl Broker {
                 args,
             },
             min_protocol,
+            ticket: ticket.cloned(),
         });
         self.wake.notify_all();
         let deadline = now + wait;
@@ -834,17 +905,34 @@ impl Broker {
     /// started costs its lease nothing.
     pub fn run_verb(
         &self,
+        ticket: &AppTicket,
         args: Value,
         min_protocol: u32,
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
-        self.run_detailed("hands_verb", args, min_protocol, wait)
+        self.run_detailed("hands_verb", args, min_protocol, Some(ticket), wait)
+    }
+
+    /// Runs a job that takes a picture of an app. An answer that comes after the app was closed is dropped.
+    pub fn run_picture(
+        &self,
+        op: &str,
+        ticket: &AppTicket,
+        args: Value,
+        min_protocol: u32,
+        wait: Duration,
+    ) -> Result<Value, String> {
+        let (_, res) = self.run_detailed(op, args, min_protocol, Some(ticket), wait);
+        match self.is_open(ticket) {
+            true => res,
+            false => Err(super::steer::SIGNED_IN.told()),
+        }
     }
 
     /// `run_verb` for the one job that puts a secret into a field.
     pub fn run_fill(&self, args: Value, wait: Duration) -> (bool, Result<Value, String>) {
         use super::{fill::FILL_OP, vault::VAULT_PROTOCOL};
-        self.run_detailed(FILL_OP, args, VAULT_PROTOCOL, wait)
+        self.run_detailed(FILL_OP, args, VAULT_PROTOCOL, None, wait)
     }
 
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
@@ -864,7 +952,7 @@ impl Broker {
                 "Layer 1 write op {op:?} requires an owner-approved OutwardPermit via run_outbox_with_permit"
             )));
         }
-        self.run_detailed(op, args, min_protocol, wait).1
+        self.run_detailed(op, args, min_protocol, None, wait).1
     }
 
     /// Consumes a target-bound, owner-approved `OutwardPermit` at the `OutboxEmit` sink,
@@ -898,6 +986,6 @@ impl Broker {
                     .format("outbox emit payload does not match permit fingerprint")),
             );
         }
-        self.run_detailed(&target.target_id, args, 0, wait)
+        self.run_detailed(&target.target_id, args, 0, None, wait)
     }
 }

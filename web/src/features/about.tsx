@@ -374,6 +374,7 @@ function Diagnostics({ t }: { t: T }) {
   const [saving, setSaving] = useState(false);
   const [bundlePath, setBundlePath] = useState('');
   const [bundleError, setBundleError] = useState('');
+  const [revealError, setRevealError] = useState('');
   useEffect(() => {
     if (copyNote !== 'copied') return;
     const id = setTimeout(() => setCopyNote(''), 3000);
@@ -398,6 +399,7 @@ function Diagnostics({ t }: { t: T }) {
   const save = () => {
     setSaving(true);
     setBundleError('');
+    setRevealError('');
     void saveDiagnosticsBundle()
       .then(
         (dir) => setBundlePath(dir),
@@ -405,7 +407,15 @@ function Diagnostics({ t }: { t: T }) {
       )
       .finally(() => setSaving(false));
   };
-  const hasExtra = !!(copyError || bundlePath || bundleError);
+  const openBundle = () => {
+    if (!bundlePath) return;
+    setRevealError('');
+    void reveal(bundlePath).catch((e) => {
+      setBundlePath('');
+      setRevealError(rawError(e));
+    });
+  };
+  const hasExtra = !!(copyError || bundlePath || bundleError || revealError);
   return (
     <Row
       setting="diagnostics"
@@ -427,10 +437,16 @@ function Diagnostics({ t }: { t: T }) {
                 <ErrorDetails t={t} details={bundleError} />
               </div>
             )}
+            {revealError && (
+              <div role="alert">
+                {t('about.diag.revealFailed', { error: plainError(t, revealError) })}
+                <ErrorDetails t={t} details={revealError} />
+              </div>
+            )}
             {bundlePath && (
               <div className="sds" role="status" style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-8)', flexWrap: 'wrap' }}>
                 <span>{t('about.diag.saved', { path: tilde(bundlePath) })}</span>
-                <button type="button" className="btn" onClick={() => void reveal(bundlePath)}>
+                <button type="button" className="btn" onClick={openBundle}>
                   {t('about.licences.reveal')}
                 </button>
               </div>

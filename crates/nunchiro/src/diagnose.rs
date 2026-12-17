@@ -4,10 +4,13 @@
 use nunchiro_core::logs;
 use serde_json::{Map, Value, json};
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
+    ffi::CString,
+    fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    os::unix::process::CommandExt,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::{ffi::OsStrExt, process::CommandExt},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
@@ -19,7 +22,7 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 /// A state file or settings read stops here; the core's own files are far smaller.
 const READ_MAX: u64 = 16 * 1024 * 1024;
 const VERSION_MAX: usize = 200;
-const SUMMARY_LOG_LINES: usize = 30;
+const SUMMARY_VERSION_MAX: usize = 80;
 const USAGE: &str = "usage: nunchiro diagnose [--summary]";
 
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
@@ -42,36 +45,172 @@ pub fn run(home: &Path) -> Result<(), String> {
         eprintln!("warning: {}", warning.as_str().unwrap_or(""));
     }
     let root = home.join("diagnose");
-    private_dir(&root)?;
-    let dir = new_dir(&root)?;
+    let diag_fd = open_diagnose_root(home)?;
+    let (dir, dir_fd) = create_bundle_dir(&diag_fd, &root)?;
     for (name, value) in bundle {
         let text = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
-        write(&dir.join(name), &text)?;
+        write_at(&dir_fd, &dir, name, &text)?;
     }
-    write(&dir.join("core.log.tail"), &mask_hex(&logs::tail(home)))?;
+    write_at(&dir_fd, &dir, "core.log.tail", &mask_hex(&logs::tail(home)))?;
     println!("{}", dir.display());
     Ok(())
 }
 
-/// Read-only compact redacted summary printed to stdout: writes nothing to disk, never starts the core,
-/// emits only allow-listed versions, counts/booleans, and up to the last 30 redacted log lines with personal
-/// home paths scrubbed.
+#[derive(Default)]
+struct LogSummary {
+    lines: usize,
+    epipe: usize,
+    no_space: usize,
+    permission_denied: usize,
+    connection_reset: usize,
+    timeout: usize,
+    other: usize,
+}
+
+impl LogSummary {
+    fn error_lines(&self) -> usize {
+        self.epipe
+            + self.no_space
+            + self.permission_denied
+            + self.connection_reset
+            + self.timeout
+            + self.other
+    }
+}
+
+/// Passive closed-schema classification of `core.log` tail: emits counts only, never raw log text.
+fn summarize_logs(home: &Path) -> LogSummary {
+    let raw = logs::tail(home);
+    let text = String::from_utf8_lossy(&raw);
+    let mut out = LogSummary::default();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        out.lines += 1;
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("epipe") || lower.contains("broken pipe") {
+            out.epipe += 1;
+        } else if lower.contains("enospc") || lower.contains("no space left") {
+            out.no_space += 1;
+        } else if lower.contains("eacces")
+            || lower.contains("eperm")
+            || lower.contains("permission denied")
+        {
+            out.permission_denied += 1;
+        } else if lower.contains("econnreset")
+            || lower.contains("connection reset")
+            || lower.contains("econnrefused")
+            || lower.contains("connection refused")
+        {
+            out.connection_reset += 1;
+        } else if lower.contains("timed out")
+            || lower.contains("timeout")
+            || lower.contains("etimedout")
+        {
+            out.timeout += 1;
+        } else if lower.contains("error")
+            || lower.contains("panic")
+            || lower.contains("failed")
+            || lower.contains("fatal")
+            || lower.contains("warn")
+        {
+            out.other += 1;
+        }
+    }
+    out
+}
+
+/// Counts configured machines directly from raw `settings.json` (valid alias + JSON object),
+/// independent of the narrow bundle filter so multi-field machine configs are counted accurately.
+fn count_configured_machines(raw_settings: Option<&Value>) -> usize {
+    raw_settings
+        .and_then(|s| s["machines"].as_object())
+        .map_or(0, |m| {
+            m.iter()
+                .filter(|(k, v)| nunchiro_core::machines::valid_alias(k).is_ok() && v.is_object())
+                .count()
+        })
+}
+
+/// Strips ANSI escapes, control/non-ASCII bytes, hex secrets, and path-like tokens so version
+/// probe strings stay strictly ASCII-printable and path/secret-free in `--summary`.
+fn sanitize_version(raw: &str) -> String {
+    let stripped = strip_ansi_and_controls(raw);
+    let redacted = logs::redact(stripped.as_bytes());
+    let masked = mask_hex(&redacted);
+    let clean = String::from_utf8_lossy(&masked);
+    let kept: Vec<&str> = clean
+        .split_whitespace()
+        .filter(|tok| {
+            !tok.contains('/')
+                && !tok.contains('\\')
+                && !tok.contains("[hex-redacted]")
+                && !tok.contains("[redacted:")
+        })
+        .collect();
+    let joined = kept.join(" ");
+    let bounded = match joined.char_indices().nth(SUMMARY_VERSION_MAX) {
+        Some((i, _)) => &joined[..i],
+        None => joined.as_str(),
+    };
+    if bounded.is_empty() {
+        "unavailable".into()
+    } else {
+        bounded.to_string()
+    }
+}
+
+fn strip_ansi_and_controls(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'[' {
+                i += 1;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if (0x20..=0x7e).contains(&bytes[i]) {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Read-only compact closed-schema summary printed to stdout: writes nothing to disk, never starts
+/// the core, opens no socket, and emits only sanitized versions, allow-listed counts/booleans, and
+/// closed-enum log statistics (zero free-form log text or file paths).
 pub fn summary(home: &Path) -> Result<(), String> {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs();
-    let user_home = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from);
     let vers = versions();
     let sessions_val = read_json(&home.join("sessions.json"));
-    let settings_val = settings(home);
+    let raw_settings = read_json(&home.join("settings.json"));
     let snap = snapshot(sessions_val.as_ref());
     let stat = status(home, sessions_val.as_ref());
 
-    let core_running = home.join("core.sock").exists()
-        && std::os::unix::net::UnixStream::connect(home.join("core.sock")).is_ok();
+    let core_socket = if fs::symlink_metadata(home.join("core.sock")).is_ok() {
+        "present"
+    } else {
+        "absent"
+    };
+    let panic_log = if fs::symlink_metadata(home.join("logs/panic.log")).is_ok_and(|m| m.is_file())
+    {
+        "present"
+    } else {
+        "absent"
+    };
     let session_rows = snap["sessions"].as_array();
     let sessions_total = session_rows.map_or(0, Vec::len);
     let sessions_running = session_rows.map_or(0, |rows| {
@@ -87,16 +226,8 @@ pub fn summary(home: &Path) -> Result<(), String> {
     let holders_alive =
         holder_rows.map_or(0, |rows| rows.iter().filter(|h| h["alive"] == true).count());
     let state_files = stat["state_files"].as_array().map_or(0, Vec::len);
-    let configured_machines = settings_val["machines"].as_object().map_or(0, Map::len);
-
-    let raw_tail = mask_hex(&logs::tail(home));
-    let tail_text = scrub_paths(
-        &String::from_utf8_lossy(&raw_tail),
-        home,
-        user_home.as_deref(),
-    );
-    let non_empty: Vec<&str> = tail_text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let recent = &non_empty[non_empty.len().saturating_sub(SUMMARY_LOG_LINES)..];
+    let configured_machines = count_configured_machines(raw_settings.as_ref());
+    let log_stats = summarize_logs(home);
 
     let mut out = String::new();
     out.push_str(&format!(
@@ -105,15 +236,11 @@ pub fn summary(home: &Path) -> Result<(), String> {
     ));
     out.push_str("Versions:\n");
     for key in ["nunchiro", "claude", "codex", "os"] {
-        let val = scrub_paths(
-            vers[key].as_str().unwrap_or("unavailable"),
-            home,
-            user_home.as_deref(),
-        );
+        let val = sanitize_version(vers[key].as_str().unwrap_or("unavailable"));
         out.push_str(&format!("  {key}: {val}\n"));
     }
     out.push_str("State:\n");
-    out.push_str(&format!("  core_running: {core_running}\n"));
+    out.push_str(&format!("  core_socket: {core_socket}\n"));
     out.push_str(&format!(
         "  sessions: {sessions_total} (running: {sessions_running}, pending: {sessions_pending})\n"
     ));
@@ -122,52 +249,154 @@ pub fn summary(home: &Path) -> Result<(), String> {
     ));
     out.push_str(&format!("  state_files: {state_files}\n"));
     out.push_str(&format!("  configured_machines: {configured_machines}\n"));
-    if recent.is_empty() {
-        out.push_str("Recent core.log: (none)\n");
-    } else {
-        out.push_str(&format!("Recent core.log (last {} lines):\n", recent.len()));
-        for line in recent {
-            out.push_str("  ");
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    print!("{}", scrub_paths(&out, home, user_home.as_deref()));
+    out.push_str("Logs:\n");
+    out.push_str(&format!("  core_log_lines: {}\n", log_stats.lines));
+    out.push_str(&format!(
+        "  core_log_error_lines: {}\n",
+        log_stats.error_lines()
+    ));
+    out.push_str(&format!("  panic_log: {panic_log}\n"));
+    out.push_str(&format!(
+        "  core_log_categories: epipe={}, no_space={}, permission_denied={}, connection_reset={}, timeout={}, other={}\n",
+        log_stats.epipe,
+        log_stats.no_space,
+        log_stats.permission_denied,
+        log_stats.connection_reset,
+        log_stats.timeout,
+        log_stats.other
+    ));
+    print!("{out}");
     Ok(())
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    // create_new fails on an existing name, a planted link included.
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    file.write_all(bytes)
-        .map_err(|e| format!("{}: {e}", path.display()))
+fn c_path(path: &Path) -> Result<CString, String> {
+    CString::new(path.as_os_str().as_bytes()).map_err(|_| "path contains interior NUL".into())
 }
-/// A fresh 0700 `<timestamp>[-N]` folder; `mkdir` never follows a link at the name, so a planted one is skipped.
-fn new_dir(root: &Path) -> Result<PathBuf, String> {
+
+/// Opens `$NUNCHIRO_HOME/diagnose` without following symlinks and enforces mode `0o700` on its fd.
+fn open_diagnose_root(home: &Path) -> Result<OwnedFd, String> {
+    let home_c = c_path(home)?;
+    // SAFETY: `home_c` is a valid NUL-terminated path; fd is checked >= 0 before wrapping in OwnedFd.
+    let home_fd = unsafe {
+        libc::open(
+            home_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if home_fd < 0 {
+        return Err(format!(
+            "{}: {}",
+            home.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `home_fd` is a newly opened valid file descriptor.
+    let home_fd = unsafe { OwnedFd::from_raw_fd(home_fd) };
+    // SAFETY: `home_fd` is valid and `"diagnose"` is a valid NUL-terminated static string.
+    if unsafe { libc::mkdirat(home_fd.as_raw_fd(), c"diagnose".as_ptr(), 0o700) } != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(err.to_string());
+        }
+    }
+    // SAFETY: `home_fd` is valid; O_NOFOLLOW atomically rejects a symlink at `diagnose`.
+    let diag_fd = unsafe {
+        libc::openat(
+            home_fd.as_raw_fd(),
+            c"diagnose".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if diag_fd < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(if err.raw_os_error() == Some(libc::ELOOP) {
+            "diagnose folder must not be a symlink".into()
+        } else {
+            err.to_string()
+        });
+    }
+    // SAFETY: `diag_fd` is a newly opened valid file descriptor.
+    let diag_fd = unsafe { OwnedFd::from_raw_fd(diag_fd) };
+    // SAFETY: `diag_fd` is a valid open directory descriptor.
+    if unsafe { libc::fchmod(diag_fd.as_raw_fd(), 0o700) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(diag_fd)
+}
+
+/// Creates a fresh 0700 `<timestamp>[-N]` folder directly under `diag_fd` via `mkdirat` + `openat(O_NOFOLLOW)`.
+fn create_bundle_dir(diag_fd: &OwnedFd, root: &Path) -> Result<(PathBuf, OwnedFd), String> {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs();
     let stamp = utc_stamp(secs);
     for n in 0..1000 {
-        let dir = root.join(if n == 0 {
+        let name = if n == 0 {
             stamp.clone()
         } else {
             format!("{stamp}-{n}")
-        });
-        match DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        };
+        let c_name = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+        // SAFETY: `diag_fd` and `c_name` are valid; `mkdirat` never follows a planted symlink.
+        if unsafe { libc::mkdirat(diag_fd.as_raw_fd(), c_name.as_ptr(), 0o700) } != 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                continue;
+            }
+            return Err(format!("{}: {err}", root.join(&name).display()));
         }
+        // SAFETY: `diag_fd` and `c_name` are valid; O_NOFOLLOW verifies the created entry is a real dir.
+        let dir_fd = unsafe {
+            libc::openat(
+                diag_fd.as_raw_fd(),
+                c_name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if dir_fd < 0 {
+            return Err(format!(
+                "{}: {}",
+                root.join(&name).display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        // SAFETY: `dir_fd` is a newly opened valid file descriptor.
+        let dir_fd = unsafe { OwnedFd::from_raw_fd(dir_fd) };
+        // SAFETY: `dir_fd` is valid; enforce exact 0700 permissions on the descriptor.
+        if unsafe { libc::fchmod(dir_fd.as_raw_fd(), 0o700) } != 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        return Ok((root.join(name), dir_fd));
     }
     Err("no free diagnose folder name".into())
 }
+
+fn write_at(dir_fd: &OwnedFd, dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let c_name = CString::new(name).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    // SAFETY: `dir_fd` and `c_name` are valid; O_CREAT | O_EXCL | O_NOFOLLOW never overwrites or follows links.
+    let fd = unsafe {
+        libc::openat(
+            dir_fd.as_raw_fd(),
+            c_name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600 as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        return Err(format!(
+            "{}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `fd` is a newly opened valid file descriptor.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    file.write_all(bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 fn utc_parts(secs: u64) -> (i64, i64, i64, u64, u64, u64) {
     // Civil date from days since the epoch (Hinnant's algorithm).
     let (days, rem) = ((secs / 86400) as i64, secs % 86400);
@@ -189,99 +418,6 @@ fn utc_stamp(secs: u64) -> String {
 fn utc_iso(secs: u64) -> String {
     let (y, m, d, h, min, s) = utc_parts(secs);
     format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z")
-}
-
-/// Replaces `$NUNCHIRO_HOME`, `$HOME`, and any `/Users/<segment>` or `/home/<segment>` prefixes so
-/// personal usernames and local directories never leak into a pasted summary.
-fn scrub_paths(text: &str, nunchiro_home: &Path, user_home: Option<&Path>) -> String {
-    let mut out = text.to_string();
-    let mut prefixes: Vec<(String, &'static str)> = Vec::new();
-    let mut push_path = |p: &Path, replacement: &'static str| {
-        for cand in [Some(p.to_path_buf()), p.canonicalize().ok()]
-            .into_iter()
-            .flatten()
-        {
-            let s = cand.to_string_lossy();
-            let trimmed = s.trim_end_matches('/');
-            if trimmed.len() > 1 && !prefixes.iter().any(|(existing, _)| existing == trimmed) {
-                prefixes.push((trimmed.to_string(), replacement));
-            }
-        }
-    };
-    push_path(nunchiro_home, "$NUNCHIRO_HOME");
-    if let Some(h) = user_home {
-        push_path(h, "~");
-    }
-    // Longest prefix first so `$NUNCHIRO_HOME` inside `$HOME` is replaced before `$HOME`.
-    prefixes.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
-    for (prefix, replacement) in prefixes {
-        out = replace_path_prefix(&out, &prefix, replacement);
-    }
-    for (marker, replacement) in [
-        ("/Users/", "/Users/<redacted>"),
-        ("/home/", "/home/<redacted>"),
-    ] {
-        out = scrub_home_segment(&out, marker, replacement);
-    }
-    out
-}
-
-fn is_path_delimiter(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '/' | '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '\\'
-        )
-}
-
-fn replace_path_prefix(text: &str, prefix: &str, replacement: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(idx) = rest.find(prefix) {
-        out.push_str(&rest[..idx]);
-        let after = &rest[idx + prefix.len()..];
-        let at_boundary = after.chars().next().is_none_or(is_path_delimiter);
-        if at_boundary {
-            out.push_str(replacement);
-        } else {
-            out.push_str(prefix);
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-fn scrub_home_segment(text: &str, marker: &str, replacement: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(idx) = rest.find(marker) {
-        out.push_str(&rest[..idx]);
-        let after = &rest[idx + marker.len()..];
-        if let Some(tail) = after.strip_prefix("<redacted>") {
-            out.push_str(replacement);
-            rest = tail;
-            continue;
-        }
-        let seg_len = after.find(is_path_delimiter).unwrap_or(after.len());
-        if seg_len > 0 {
-            out.push_str(replacement);
-            rest = &after[seg_len..];
-        } else {
-            out.push_str(marker);
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn private_dir(path: &Path) -> Result<(), String> {
-    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err("diagnose folder must not be a symlink".into());
-    }
-    fs::create_dir_all(path).map_err(|e| e.to_string())?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
 }
 /// A regular file's JSON; a link, a non-file or anything unreadable reads as absent.
 fn read_json(path: &Path) -> Option<Value> {

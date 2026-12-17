@@ -52,6 +52,7 @@ declare module '../index' {
     'about.diag.saving': true;
     'about.diag.saved': true;
     'about.diag.bundleFailed': true;
+    'about.diag.revealFailed': true;
     'about.diag.cmdCopy': true;
     'about.diag.cmdBundle': true;
   }
@@ -102,7 +103,7 @@ export const en = {
   'about.licences.failed': 'Could not load open-source licences.',
   'about.licences.retry': 'Retry',
   'about.diag.row': 'Diagnostics',
-  'about.diag.desc': 'Diagnostics stay on this Mac and redact tokens, prompts, and personal paths.',
+  'about.diag.desc': 'Copy summary copies versions, counts, and passive status (no prompts, tokens, or file paths). Save bundle writes a local folder under ~/.nunchiro/diagnose/ (redacts tokens; may include project paths and session labels — review before sharing).',
   'about.diag.copy': 'Copy summary',
   'about.diag.copyLabel': 'Copy diagnostics',
   'about.diag.copyError': 'Could not collect diagnostics: {error}',
@@ -110,6 +111,7 @@ export const en = {
   'about.diag.saving': 'Saving…',
   'about.diag.saved': 'Saved to {path}',
   'about.diag.bundleFailed': 'Could not save diagnostics bundle: {error}',
+  'about.diag.revealFailed': 'Could not open diagnostics folder in Finder: {error}',
   'about.diag.cmdCopy': 'Copy diagnostics',
   'about.diag.cmdBundle': 'Save diagnostics bundle',
 };

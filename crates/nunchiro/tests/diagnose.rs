@@ -1055,7 +1055,14 @@ fn diagnose_summary_is_read_only_and_scrubs_secrets_and_personal_paths() {
         "settings.json",
         &json!({
             "machines": {
-                "workstation-secret-alias": {"projects": {"/Users/alice/private-repo": "/srv/repo"}}
+                "workstation-secret-alias": {
+                    "host": "workstation.local",
+                    "user": "alice",
+                    "port": 2222,
+                    "projects": {"/Users/alice/private-repo": "/srv/repo"}
+                },
+                "invalid alias with spaces": {"projects": {}},
+                "not-an-object": "ignored"
             }
         })
         .to_string(),
@@ -1076,22 +1083,24 @@ fn diagnose_summary_is_read_only_and_scrubs_secrets_and_personal_paths() {
     );
     let hex64 = "0123456789abcdef".repeat(4);
     let hex32 = "fedcba9876543210".repeat(2);
-    let mut lines = Vec::new();
-    for i in 1..=35 {
-        lines.push(format!("log-entry-{i:02} ok"));
-    }
-    lines.push(String::new());
-    lines.push(format!(
-        "token {ANT} {GITHUB} NUNCHIRO_TOKEN={SESSION_TOKEN}"
-    ));
-    lines.push(format!("hex {hex64} {hex32}"));
-    lines.push(format!(
-        "paths {} {} /Users/alice/proj /home/user/work",
-        data_home.display(),
-        user_home.display()
-    ));
+    let lines = [
+        "info startup complete".to_string(),
+        format!("error EPIPE writing to /srv/private-client/repo {ANT}"),
+        "error permission denied reading /users/Alice/repo".to_string(),
+        format!("error failed on \\/Users\\/Alice\\/repo {GITHUB} NUNCHIRO_TOKEN={SESSION_TOKEN}"),
+        format!("error timeout with {hex64} {hex32} SECRET_PROMPT_TEXT \x1b[31mRED\x1b[0m"),
+        format!(
+            "warn connection reset at {} {} /home/user/work",
+            data_home.display(),
+            user_home.display()
+        ),
+    ];
     write_data("logs/core.log", &(lines.join("\n") + "\n"));
-    h.cli("claude", "echo 'claude 1.2.3'");
+    write_data("logs/panic.log", "panic SECRET_PANIC_LINE\n");
+    h.cli(
+        "claude",
+        &format!("printf 'claude 1.2.3 /srv/private-client/bin {hex32} \\033[31mred\\033[0m\\n'"),
+    );
     h.cli("codex", "echo 'codex 4.5.6'");
 
     let before = h.tree();
@@ -1121,25 +1130,29 @@ fn diagnose_summary_is_read_only_and_scrubs_secrets_and_personal_paths() {
     assert!(text.contains("claude: claude 1.2.3"), "{text}");
     assert!(text.contains("codex: codex 4.5.6"), "{text}");
     assert!(text.contains("os:"), "{text}");
-    assert!(text.contains("core_running: false"), "{text}");
+    assert!(text.contains("core_socket: absent"), "{text}");
     assert!(
         text.contains("sessions: 2 (running: 1, pending: 4)"),
         "{text}"
     );
     assert!(text.contains("holders: 1 (alive: 1)"), "{text}");
+    // MF-4: realistic multi-field machine config counts as 1 configured machine; invalid alias and non-object ignored.
     assert!(text.contains("configured_machines: 1"), "{text}");
-    assert!(text.contains("$NUNCHIRO_HOME"), "{text}");
-    assert!(text.contains("~/") || text.contains(" ~ "), "{text}");
-    assert!(text.contains("/Users/<redacted>/proj"), "{text}");
-    assert!(text.contains("/home/<redacted>/work"), "{text}");
-    assert!(text.contains("[hex-redacted]"), "{text}");
-    assert!(text.contains("[redacted:"), "{text}");
-    // Only last 30 non-empty lines kept: earliest entries are dropped, newest stay.
-    assert!(!text.contains("log-entry-01"), "{text}");
-    assert!(!text.contains("log-entry-08"), "{text}");
-    assert!(text.contains("log-entry-09"), "{text}");
-    assert!(text.contains("log-entry-35"), "{text}");
-    // Zero sensitive data or personal paths leak.
+    // MF-2: closed-schema log counts only; no free-form log lines or control characters.
+    assert!(text.contains("core_log_lines: 6"), "{text}");
+    assert!(text.contains("core_log_error_lines: 5"), "{text}");
+    assert!(text.contains("panic_log: present"), "{text}");
+    assert!(text.contains("epipe=1"), "{text}");
+    assert!(text.contains("permission_denied=1"), "{text}");
+    assert!(text.contains("connection_reset=1"), "{text}");
+    assert!(text.contains("timeout=1"), "{text}");
+    assert!(text.contains("other=1"), "{text}");
+    assert!(
+        text.bytes()
+            .all(|b| b == b'\n' || (0x20..=0x7e).contains(&b)),
+        "control or non-ASCII-printable bytes leaked into summary:\n{text:?}"
+    );
+    // Zero sensitive data, raw log text, or arbitrary paths leak.
     for forbidden in [
         ANT,
         GITHUB,
@@ -1152,16 +1165,60 @@ fn diagnose_summary_is_read_only_and_scrubs_secrets_and_personal_paths() {
         "PRIVATE-SESSION-TITLE",
         "SECOND-TITLE",
         "workstation-secret-alias",
+        "SECRET_PROMPT_TEXT",
+        "SECRET_PANIC_LINE",
+        "/srv/private-client",
         "/Users/alice",
+        "/users/Alice",
+        "\\/Users\\/Alice",
         "/home/user",
+        "\x1b",
         &data_home.display().to_string(),
         &user_home.display().to_string(),
     ] {
         assert!(
             !text.contains(forbidden),
-            "{forbidden} leaked into:\n{text}"
+            "{forbidden:?} leaked into:\n{text}"
         );
     }
+}
+
+#[test]
+fn diagnose_summary_opens_no_socket() {
+    use std::os::unix::net::UnixListener;
+    // Short path under /tmp for macOS sun_path length limit (104 bytes).
+    let dir = std::env::temp_dir().join(format!(
+        "nch-dg-sock-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let sock_path = dir.join("core.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+
+    let out = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["diagnose", "--summary"])
+        .env_clear()
+        .env("NUNCHIRO_TEST_OPENER", "record")
+        .env("NUNCHIRO_HOME", &dir)
+        .env("HOME", &dir)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    let accepted = listener.accept().is_ok();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !accepted,
+        "diagnose --summary must never connect to core.sock"
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("core_socket: present"), "{text}");
 }
 
 #[test]

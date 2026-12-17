@@ -88,14 +88,18 @@ fn diagnose_bundle_path_validation_enforces_containment_and_no_symlinks() {
     symlink(&outside, &link_bundle).unwrap();
     assert!(validate_bundle_path(&home, &link_bundle.display().to_string()).is_err());
 
-    // Root diagnose/ itself, a file, missing dir, parent traversal, and outside dir are rejected.
+    // Root diagnose/ itself, a file, missing dir, nested subdir, parent traversal, and outside dir are rejected.
     let file = root.join("not-a-dir");
     std::fs::write(&file, b"x").unwrap();
+    let nested_in_valid = valid.join("sub");
+    std::fs::create_dir_all(&nested_in_valid).unwrap();
     for bad in [
         root.display().to_string(),
         file.display().to_string(),
+        nested_in_valid.display().to_string(),
         root.join("missing").display().to_string(),
         format!("{}/../outside", root.display()),
+        format!("{}/./20261218T000000Z", root.display()),
         outside.display().to_string(),
         String::new(),
         "relative/path".to_string(),
@@ -116,6 +120,41 @@ fn diagnose_bundle_path_validation_enforces_containment_and_no_symlinks() {
         )
         .is_err()
     );
+
+    // Symlinked home itself is rejected by O_NOFOLLOW descriptor open.
+    let linked_home = d.0.join("linked-home");
+    symlink(&home, &linked_home).unwrap();
+    assert!(
+        validate_bundle_path(
+            &linked_home,
+            &linked_home
+                .join("diagnose/20261218T000000Z")
+                .display()
+                .to_string()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn diagnose_summary_uses_passive_permissions_without_safari_probe() {
+    let src =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli_install.rs"))
+            .unwrap();
+    let code = &src[..src.find(concat!("#[cfg", "(test)]")).unwrap()];
+    assert!(
+        !code.contains("full_disk_access") && !code.contains("Library/Safari"),
+        "diagnose_summary must not probe Safari / Full Disk Access"
+    );
+    assert!(
+        code.contains("O_NOFOLLOW") && code.contains("openat"),
+        "validate_bundle_path must use descriptor-relative O_NOFOLLOW validation"
+    );
+    let line = crate::cli_install::passive_permissions_line();
+    assert!(line.contains("full_disk=unknown"), "{line}");
+    assert!(line.contains("notifications="), "{line}");
+    assert!(line.contains("camera="), "{line}");
+    assert!(line.contains("microphone="), "{line}");
 }
 
 #[test]
@@ -125,7 +164,7 @@ fn diagnose_home_path_scrubbing_redacts_personal_paths() {
     let data = user.join(".nunchiro");
     std::fs::create_dir_all(&data).unwrap();
     let raw = format!(
-        "data={}/logs user={}/proj mac=/Users/alice/app linux=/home/user/src already=/Users/<redacted>/x",
+        "data={}/logs user={}/proj mac=/Users/alice/app lower=/users/Alice/repo esc=\\/Users\\/Alice\\/repo linux=/home/user/src already=/Users/<redacted>/x",
         data.display(),
         user.display()
     );
@@ -134,6 +173,14 @@ fn diagnose_home_path_scrubbing_redacts_personal_paths() {
     assert!(scrubbed.contains("user=~/proj"), "{scrubbed}");
     assert!(scrubbed.contains("mac=/Users/<redacted>/app"), "{scrubbed}");
     assert!(
+        scrubbed.contains("lower=/Users/<redacted>/repo"),
+        "{scrubbed}"
+    );
+    assert!(
+        scrubbed.contains("esc=\\/Users\\/<redacted>\\/repo"),
+        "{scrubbed}"
+    );
+    assert!(
         scrubbed.contains("linux=/home/<redacted>/src"),
         "{scrubbed}"
     );
@@ -141,6 +188,9 @@ fn diagnose_home_path_scrubbing_redacts_personal_paths() {
         scrubbed.contains("already=/Users/<redacted>/x"),
         "{scrubbed}"
     );
-    assert!(!scrubbed.contains("alice"), "{scrubbed}");
+    assert!(
+        !scrubbed.to_ascii_lowercase().contains("alice"),
+        "{scrubbed}"
+    );
     assert!(!scrubbed.contains("/home/user"), "{scrubbed}");
 }

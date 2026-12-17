@@ -35,10 +35,11 @@ async function shell(
     install = { ...CLI, state: 'installed', current: TARGET } as Cli,
     diagnoseSummary = DIAG_SUMMARY as string | null,
     diagnoseBundle = DIAG_BUNDLE as string | null,
+    revealError = null as string | null,
   } = {},
 ) {
   await app.addInitScript(
-    ({ info, status, install, diagnoseSummary, diagnoseBundle }) => {
+    ({ info, status, install, diagnoseSummary, diagnoseBundle, revealError }) => {
       const w = window as unknown as { __calls: Call[]; __copied: string[]; __inClick: boolean[]; __TAURI_INTERNALS__: unknown };
       w.__calls = [];
       w.__copied = [];
@@ -58,6 +59,7 @@ async function shell(
         invoke: (cmd: string, args: unknown) => {
           const again = cmd === 'about_info' && w.__calls.some((c) => c.cmd === 'about_info');
           w.__calls.push({ cmd, args });
+          if (revealError && cmd.includes('reveal')) return Promise.reject(new Error(revealError));
           return again ? new Promise(() => {}) : Promise.resolve(answers[cmd] ?? null);
         },
         transformCallback: () => 0,
@@ -77,7 +79,7 @@ async function shell(
         configurable: true,
       });
     },
-    { info, status, install, diagnoseSummary, diagnoseBundle },
+    { info, status, install, diagnoseSummary, diagnoseBundle, revealError },
   );
 }
 const copied = (app: Page) => app.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
@@ -380,7 +382,11 @@ test('about_diagnostics_copies_summary_and_saves_bundle_with_reveal', async ({ a
   await openAbout(app);
   const row = app.locator('[data-row="diagnostics"]');
   await expect(row.locator('.snm')).toHaveText('Diagnostics');
-  await expect(row.locator('.sds').first()).toContainText('redact');
+  // MF-3: accurately distinguishes closed-schema summary from saved bundles (which may include project paths & labels).
+  const desc = row.locator('.sds').first();
+  await expect(desc).toContainText('project paths');
+  await expect(desc).toContainText('review before sharing');
+  await expect(desc).not.toContainText('redact tokens, prompts, and personal paths');
   await row.getByRole('button', { name: 'Copy diagnostics' }).click();
   await expect.poll(() => copied(app)).toEqual([DIAG_SUMMARY]);
   // ClipboardItem write begins synchronously inside the click so WKWebView keeps the user gesture.
@@ -397,6 +403,19 @@ test('about_diagnostics_copies_summary_and_saves_bundle_with_reveal', async ({ a
       JSON.stringify(await app.evaluate(() => (window as unknown as { __calls: Call[] }).__calls.filter((c) => c.cmd.includes('reveal')))),
     )
     .toContain(DIAG_BUNDLE);
+});
+
+test('about_diagnostics_surfaces_finder_reveal_error_and_clears_stale_saved_note', async ({ app }) => {
+  await shell(app, { revealError: 'bundle directory missing' });
+  await openWindow(app);
+  await openAbout(app);
+  const row = app.locator('[data-row="diagnostics"]');
+  await row.getByRole('button', { name: 'Save bundle' }).click();
+  await expect(row).toContainText('~/.nunchiro/diagnose/20261218T000000Z');
+  await row.getByRole('button', { name: 'Show in Finder' }).click();
+  await expect(row.getByRole('alert')).toBeVisible();
+  await expect(row.getByRole('alert')).toContainText('Finder');
+  await expect(row).not.toContainText('Saved to ~/.nunchiro/diagnose/20261218T000000Z');
 });
 
 test('diagnostics_palette_actions_copy_summary_and_save_bundle', async ({ app }) => {

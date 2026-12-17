@@ -275,8 +275,26 @@ const DIAG_SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
 const DIAG_BUNDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const DIAG_STDOUT_CAP: usize = 64 * 1024;
 
+/// Builds a minimally-privileged `nunchiro` CLI invocation with a cleared environment carrying
+/// only `PATH`, `HOME` (when set), and `NUNCHIRO_HOME` (when provided).
+fn diagnose_cli_cmd(data_home: Option<&Path>) -> Command {
+    let path = std::env::var_os("PATH")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "/usr/bin:/bin".into());
+    let mut cmd = Command::new(crate::cli());
+    cmd.env_clear().env("PATH", path);
+    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        cmd.env("HOME", home);
+    }
+    if let Some(home) = data_home {
+        cmd.env("NUNCHIRO_HOME", home);
+    }
+    cmd
+}
+
 /// Runs `cmd` with null stdin/stderr, bounded stdout (`cap` bytes), and bounded wall-clock timeout.
-/// Excess stdout past `cap` is drained so the child never blocks on a full pipe; on timeout the child is killed.
+/// Excess stdout past `cap` is drained so the child never blocks on a full pipe; on timeout the
+/// child is killed and reaped before waiting briefly for the reader thread to exit cleanly.
 fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String, String> {
     let mut child = cmd
         .stdin(Stdio::null())
@@ -289,7 +307,7 @@ fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String
         .take()
         .ok_or_else(|| "nunchiro CLI stdout unavailable".to_string())?;
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || {
         let mut kept = Vec::new();
         let _ = (&mut stdout).take(cap as u64).read_to_end(&mut kept);
         let _ = std::io::copy(&mut stdout, &mut std::io::sink());
@@ -308,14 +326,21 @@ fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String
     let Some(status) = status else {
         let _ = child.kill();
         let _ = child.wait();
+        if rx.recv_timeout(Duration::from_millis(200)).is_ok() {
+            let _ = reader.join();
+        }
         return Err("nunchiro diagnose timed out".into());
     };
     if !status.success() {
+        if rx.recv_timeout(Duration::from_millis(200)).is_ok() {
+            let _ = reader.join();
+        }
         return Err(format!("nunchiro diagnose exited with {status}"));
     }
     let out = rx
         .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
         .map_err(|_| "nunchiro diagnose output timed out".to_string())?;
+    let _ = reader.join();
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -345,12 +370,13 @@ fn replace_path_prefix(text: &str, prefix: &str, replacement: &str) -> String {
     out
 }
 
-fn scrub_home_segment(text: &str, marker: &str, replacement: &str) -> String {
+/// Case-insensitive scrubber for `/users/<seg>`, `/home/<seg>`, `\/users\/<seg>`, and `\/home\/<seg>`.
+fn scrub_home_segment_ci(text: &str, marker_lower: &str, replacement: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(idx) = rest.find(marker) {
+    while let Some(idx) = rest.to_ascii_lowercase().find(marker_lower) {
         out.push_str(&rest[..idx]);
-        let after = &rest[idx + marker.len()..];
+        let after = &rest[idx + marker_lower.len()..];
         if let Some(tail) = after.strip_prefix("<redacted>") {
             out.push_str(replacement);
             rest = tail;
@@ -361,7 +387,7 @@ fn scrub_home_segment(text: &str, marker: &str, replacement: &str) -> String {
             out.push_str(replacement);
             rest = &after[seg_len..];
         } else {
-            out.push_str(marker);
+            out.push_str(&rest[idx..idx + marker_lower.len()]);
             rest = after;
         }
     }
@@ -369,8 +395,8 @@ fn scrub_home_segment(text: &str, marker: &str, replacement: &str) -> String {
     out
 }
 
-/// Replaces `$NUNCHIRO_HOME`, `$HOME`, and any `/Users/<segment>` or `/home/<segment>` prefixes so
-/// personal usernames and local paths never leak into a copied diagnostics summary.
+/// Replaces `$NUNCHIRO_HOME`, `$HOME`, and any `/Users/<segment>`, `/home/<segment>` (including
+/// case variants and JSON-escaped `\/Users\/` / `\/home\/`) so personal paths never leak.
 pub(crate) fn scrub_home_paths(
     text: &str,
     nunchiro_home: Option<&Path>,
@@ -400,58 +426,135 @@ pub(crate) fn scrub_home_paths(
     for (prefix, replacement) in prefixes {
         out = replace_path_prefix(&out, &prefix, replacement);
     }
-    for (marker, replacement) in [
-        ("/Users/", "/Users/<redacted>"),
+    for (marker_lower, replacement) in [
+        ("\\/users\\/", "\\/Users\\/<redacted>"),
+        ("\\/home\\/", "\\/home\\/<redacted>"),
+        ("/users/", "/Users/<redacted>"),
         ("/home/", "/home/<redacted>"),
     ] {
-        out = scrub_home_segment(&out, marker, replacement);
+        out = scrub_home_segment_ci(&out, marker_lower, replacement);
     }
     out
 }
 
-/// Validates that the path printed by `nunchiro diagnose` is an existing non-symlink directory
-/// directly inside `$NUNCHIRO_HOME/diagnose/` (with `diagnose/` itself not a symlink).
-pub(crate) fn validate_bundle_path(home: &Path, raw: &str) -> Result<PathBuf, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
-        return Err("invalid diagnostics bundle path".into());
+fn c_path(path: &Path) -> Result<std::ffi::CString, String> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| "invalid diagnostics bundle path".into())
+}
+
+fn fstat_owned_dir(fd: &std::os::fd::OwnedFd, label: &str) -> Result<libc::stat, String> {
+    use std::os::fd::AsRawFd;
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is a valid open descriptor and `st` is valid writable memory.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(format!(
+            "cannot inspect {label}: {}",
+            std::io::Error::last_os_error()
+        ));
     }
-    let path = Path::new(trimmed);
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err(format!("{label} must be a regular directory"));
+    }
+    // SAFETY: `geteuid` has no preconditions.
+    if st.st_uid != unsafe { libc::geteuid() } {
+        return Err(format!("{label} is not owned by the current user"));
+    }
+    Ok(st)
+}
+
+fn extract_bundle_child<'a>(home: &Path, raw: &'a str) -> Result<&'a str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(['\n', '\r', '\0'])
+        || trimmed.split('/').any(|s| s == "." || s == "..")
     {
         return Err("invalid diagnostics bundle path".into());
     }
-    let root = home.join("diagnose");
-    let root_meta = std::fs::symlink_metadata(&root)
-        .map_err(|_| "diagnostics folder does not exist".to_string())?;
-    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
-        return Err("diagnostics folder must not be a symlink".into());
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err("invalid diagnostics bundle path".into());
     }
-    let canon_root = root
-        .canonicalize()
-        .map_err(|e| format!("cannot resolve diagnostics folder: {e}"))?;
-    let meta = std::fs::symlink_metadata(path)
-        .map_err(|_| "diagnostics bundle folder does not exist".to_string())?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err("diagnostics bundle must be a regular directory".into());
+    let base = home.join("diagnose");
+    let rel = path
+        .strip_prefix(&base)
+        .map_err(|_| "diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".to_string())?;
+    let mut comps = rel.components();
+    let Some(std::path::Component::Normal(child)) = comps.next() else {
+        return Err("invalid diagnostics bundle path".into());
+    };
+    if comps.next().is_some() {
+        return Err(
+            "diagnostics bundle path must be directly under $NUNCHIRO_HOME/diagnose".into(),
+        );
     }
-    let parent = path
-        .parent()
-        .and_then(|p| p.canonicalize().ok())
-        .ok_or_else(|| "cannot resolve diagnostics bundle parent".to_string())?;
-    if parent != canon_root {
-        return Err("diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".into());
+    let child = child
+        .to_str()
+        .filter(|s| {
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .ok_or_else(|| "invalid diagnostics bundle name".to_string())?;
+    Ok(child)
+}
+
+/// Validates via POSIX directory-descriptor-relative `O_NOFOLLOW` opens (`open` → `openat` → `fstat`)
+/// that the path printed by `nunchiro diagnose` is an owned non-symlink directory directly inside
+/// an owned non-symlink `$NUNCHIRO_HOME/diagnose/` directory.
+pub(crate) fn validate_bundle_path(home: &Path, raw: &str) -> Result<PathBuf, String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let child = extract_bundle_child(home, raw)?;
+    let home_c = c_path(home)?;
+    // SAFETY: `home_c` is a valid NUL-terminated path; fd is checked >= 0 before wrapping in OwnedFd.
+    let home_raw = unsafe {
+        libc::open(
+            home_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if home_raw < 0 {
+        return Err("diagnostics home must be a regular directory".into());
     }
-    let canon_path = path
-        .canonicalize()
-        .map_err(|e| format!("cannot resolve diagnostics bundle path: {e}"))?;
-    if !canon_path.starts_with(&canon_root) || canon_path == canon_root {
-        return Err("diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".into());
+    // SAFETY: `home_raw` is a newly opened valid file descriptor.
+    let home_fd = unsafe { OwnedFd::from_raw_fd(home_raw) };
+    let _ = fstat_owned_dir(&home_fd, "diagnostics home")?;
+
+    // SAFETY: `home_fd` is valid; O_NOFOLLOW atomically refuses a symlink at `diagnose`.
+    let diag_raw = unsafe {
+        libc::openat(
+            home_fd.as_raw_fd(),
+            c"diagnose".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if diag_raw < 0 {
+        return Err("diagnostics folder must be an existing non-symlink directory".into());
     }
-    Ok(canon_path)
+    // SAFETY: `diag_raw` is a newly opened valid file descriptor.
+    let diag_fd = unsafe { OwnedFd::from_raw_fd(diag_raw) };
+    let diag_st = fstat_owned_dir(&diag_fd, "diagnostics folder")?;
+
+    let child_c = std::ffi::CString::new(child).map_err(|_| "invalid bundle name".to_string())?;
+    // SAFETY: `diag_fd` and `child_c` are valid; `child` has no slashes or dot components.
+    let child_raw = unsafe {
+        libc::openat(
+            diag_fd.as_raw_fd(),
+            child_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if child_raw < 0 {
+        return Err("diagnostics bundle must be an existing non-symlink directory".into());
+    }
+    // SAFETY: `child_raw` is a newly opened valid file descriptor.
+    let child_fd = unsafe { OwnedFd::from_raw_fd(child_raw) };
+    let child_st = fstat_owned_dir(&child_fd, "diagnostics bundle")?;
+    if (child_st.st_dev, child_st.st_ino) == (diag_st.st_dev, diag_st.st_ino) {
+        return Err("diagnostics bundle must not be the diagnostics root".into());
+    }
+    Ok(home.join("diagnose").join(child))
 }
 
 fn media_word(m: crate::permissions::Media) -> &'static str {
@@ -464,6 +567,25 @@ fn media_word(m: crate::permissions::Media) -> &'static str {
     }
 }
 
+/// Strictly passive macOS permission snapshot: uses only non-prompting authorization queries and
+/// reports `full_disk=unknown` rather than probing user directories.
+pub(crate) fn passive_permissions_line() -> String {
+    let notifications = crate::permission();
+    let media = crate::permissions::media_snapshot();
+    format!(
+        "Permissions (passive): full_disk=unknown, notifications={notifications}, camera={}, microphone={}",
+        media_word(media.camera),
+        media_word(media.microphone),
+    )
+}
+
+fn strip_summary_controls(text: &str) -> String {
+    text.bytes()
+        .filter(|&b| b == b'\n' || (0x20..=0x7e).contains(&b))
+        .map(char::from)
+        .collect()
+}
+
 /// Read-only redacted diagnostics summary for the main window (never starts the core, never prompts TCC).
 #[tauri::command(async)]
 pub fn diagnose_summary<R: tauri::Runtime>(
@@ -472,36 +594,22 @@ pub fn diagnose_summary<R: tauri::Runtime>(
 ) -> Result<String, String> {
     main_only(&webview)?;
     let data_home = crate::home().ok();
-    let mut cmd = Command::new(crate::cli());
-    if let Some(ref home) = data_home {
-        cmd.env("NUNCHIRO_HOME", home);
-    }
+    let mut cmd = diagnose_cli_cmd(data_home.as_deref());
     cmd.args(["diagnose", "--summary"]);
     let cli_out = run_bounded(cmd, DIAG_SUMMARY_TIMEOUT, DIAG_STDOUT_CAP)?;
 
     let app_ver = app.package_info().version.to_string();
     let macos = macos_version().unwrap_or_else(|| "unknown".into());
-    let full_disk = match crate::permissions::full_disk_access() {
-        Some(true) => "granted",
-        Some(false) => "not_granted",
-        None => "unknown",
-    };
-    let notifications = crate::permission();
-    let media = crate::permissions::media_snapshot();
     let combined = format!(
-        "App: {app_ver} (macOS {macos})\nPermissions: full_disk={full_disk}, notifications={notifications}, camera={}, microphone={}\n{}",
-        media_word(media.camera),
-        media_word(media.microphone),
+        "App: {app_ver} (macOS {macos})\n{}\n{}",
+        passive_permissions_line(),
         cli_out.trim_end_matches('\n')
     );
     let env_home = user_home().ok();
     let pw_home = crate::passwd::passwd_home();
     let scrubbed = scrub_home_paths(&combined, data_home.as_deref(), env_home.as_deref());
-    Ok(scrub_home_paths(
-        &scrubbed,
-        data_home.as_deref(),
-        pw_home.as_deref(),
-    ))
+    let scrubbed = scrub_home_paths(&scrubbed, data_home.as_deref(), pw_home.as_deref());
+    Ok(strip_summary_controls(&scrubbed))
 }
 
 /// Writes a local redacted diagnostics bundle under `$NUNCHIRO_HOME/diagnose/` and returns its verified path.
@@ -509,8 +617,8 @@ pub fn diagnose_summary<R: tauri::Runtime>(
 pub fn diagnose_bundle<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<String, String> {
     main_only(&webview)?;
     let data_home = crate::home()?;
-    let mut cmd = Command::new(crate::cli());
-    cmd.env("NUNCHIRO_HOME", &data_home).arg("diagnose");
+    let mut cmd = diagnose_cli_cmd(Some(&data_home));
+    cmd.arg("diagnose");
     let raw = run_bounded(cmd, DIAG_BUNDLE_TIMEOUT, DIAG_STDOUT_CAP)?;
     let validated = validate_bundle_path(&data_home, &raw)?;
     Ok(validated.to_string_lossy().into_owned())

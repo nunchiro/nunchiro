@@ -153,11 +153,6 @@ fn av_status(_video: bool) -> Option<isize> {
     None
 }
 
-/// Read-only Full Disk Access probe without triggering any macOS TCC prompt.
-pub(crate) fn full_disk_access() -> Option<bool> {
-    crate::passwd::passwd_home().and_then(|h| state(list(&h.join("Library/Safari"))))
-}
-
 /// Read-only camera and microphone authorization status without triggering any macOS TCC prompt.
 pub(crate) fn media_snapshot() -> MediaStatus {
     MediaStatus {

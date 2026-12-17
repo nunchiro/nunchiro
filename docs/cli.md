@@ -209,10 +209,10 @@ their value, or `unknown` with a `warning:` line when the stored value is not on
 `status.json` (state files, including a set-aside one, and whether each holder process is alive). Redaction matches
 known secret shapes and registered tokens, so read the bundle before sharing it.
 
-With `--summary`, prints a compact redacted plain-text summary to stdout without writing anything to disk or starting
-the core: UTC timestamp, tool/OS versions, allow-listed state counts (sessions, holders, state files, configured
-machines — no session titles, prompts, project paths, or tokens), and up to the last 30 non-empty redacted lines of
-`core.log` with personal home paths scrubbed.
+With `--summary`, prints a compact closed-schema plain-text summary to stdout without writing anything to disk,
+opening any socket, or starting the core: UTC timestamp, sanitized tool/OS versions, passive socket/log presence,
+allow-listed state counts (sessions, holders, state files, configured machines), and closed-enum `core.log`
+line/error-category counts (zero free-form log lines, session titles, prompts, file paths, or tokens).
 
 ### `nunchiro export <file>`
 Writes your own data to one new JSON file (0600; an existing file is never written over): the sessions and their names,

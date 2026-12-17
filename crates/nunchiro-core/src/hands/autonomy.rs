@@ -20,6 +20,9 @@ pub struct OwnBot {
     pub name: String,
 }
 
+/// Who the Digest names for a schedule's run in a chat that is no bot's.
+pub(crate) const SCHEDULED: &str = "A scheduled run";
+
 /// A page can draw any button it likes in these.
 pub(crate) fn web_app(app: &AllowedAppRecord) -> bool {
     app.electron
@@ -60,17 +63,20 @@ pub(crate) fn app_name(home: &Path, bundle_id: &str) -> String {
 }
 
 /// Whether "Read window text" starts ticked on the app's card, as far as the owner's settings say. Off while the
-/// settings wait to be confirmed: an "off" may be among them.
+/// settings wait to be confirmed: an "off" may be among them. Off too for an app on the list when no setting can be
+/// kept, since the "off" it was added with could not be.
 pub(crate) fn offers_text(home: &Path, bundle_id: &str) -> bool {
     let now = authority::read(home);
     if matches!(now.standing, Standing::Confirm(_)) {
         return false;
     }
     record_of(home, bundle_id).is_none_or(|app| {
-        now.decisions
-            .setting(&app)
-            .and_then(|s| s.read_text)
-            .unwrap_or(true)
+        now.standing != Standing::Unavailable
+            && now
+                .decisions
+                .setting(&app)
+                .and_then(|s| s.read_text)
+                .unwrap_or(true)
     })
 }
 
@@ -88,10 +94,12 @@ pub(super) fn rule(
     (verb, live, facts): (&HandVerb, &LiveElementWitness, &HandsControlFacts<'_>),
     outbox: &impl OutboxBridge,
 ) -> Ruling {
-    let control = ControlId::of(verb, live).filter(|_| nunchiro_safety::may_remember(facts));
     let Some(app) = record_of(home, bundle_id) else {
         return Ruling::default();
     };
+    let web_app = web_app(&app);
+    let control =
+        ControlId::of(verb, live).filter(|_| nunchiro_safety::may_remember(facts, web_app));
     let now = authority::read(home);
     let leases = lease::for_home(home);
     let held = leases
@@ -107,7 +115,7 @@ pub(super) fn rule(
     let ask = AutonomyFacts {
         // The stricter of what the lease was given with and what the owner set since.
         stored: held.profile.min(now.decisions.profile(&app)),
-        web_app: web_app(&app),
+        web_app,
         web_target: live.in_web_content,
         auto_lease: held.auto,
         outside_web: !outbox.reads_clean(),
@@ -119,20 +127,24 @@ pub(super) fn rule(
     }
 }
 
-/// Adds the rule the owner ticked on the card of an act that ran, for the control as it was when it ran.
+/// Adds the rule the owner ticked on the card of an act that ran, for the control as it was when it ran. The chat can
+/// have read the web since the owner saw the card, so that is asked again here.
 pub(super) fn remember(
     home: &Path,
     bundle_id: &str,
     verb: &HandVerb,
     live: &LiveElementWitness,
     facts: &HandsControlFacts<'_>,
+    outbox: &impl OutboxBridge,
 ) -> Result<(), String> {
-    let (Some(app), Some(control)) = (
-        record_of(home, bundle_id),
-        ControlId::of(verb, live).filter(|_| nunchiro_safety::may_remember(facts)),
-    ) else {
-        return Err("this control always asks".into());
-    };
+    const ALWAYS_ASKS: &str = "this control always asks";
+    let app = record_of(home, bundle_id).ok_or(ALWAYS_ASKS)?;
+    let control = ControlId::of(verb, live)
+        .filter(|_| nunchiro_safety::may_remember(facts, web_app(&app)))
+        .ok_or(ALWAYS_ASKS)?;
+    if !outbox.reads_clean() {
+        return Err("the chat read the web or mail meanwhile".into());
+    }
     authority::change(home, |decisions, _| {
         if !decisions.remembers(&app, &control) {
             decisions.rules.push(SafeControlRule {
@@ -167,10 +179,28 @@ pub(super) fn end_unattended(
         outbox.retire_hands_cards_for_session_bundle(session_id, &bundle);
         lease::end_if_unused(home, &bundle);
     }
+    // Also when it held nothing: its own request armed the helper.
+    lease::disarm_if_idle(home);
     if let Some(log) = leases.take_log(session_id) {
         outbox.record_run(session_id, log);
     }
     json!({ "handoff": true, "reason": "needs_owner", "detail": lease::run_over() })
+}
+
+/// A run nobody watches asked for an app that only a card opens. Nobody is there to answer one, so the run ends here and
+/// the Digest says where. Returns what the bot hears.
+pub(super) fn keep_out(
+    home: &Path,
+    session_id: &str,
+    target: &HandsLeaseTarget,
+    outbox: &impl OutboxBridge,
+) -> String {
+    let who = outbox.own_bot().map_or(SCHEDULED.into(), |bot| bot.name);
+    let (app, end) = (target.display_name(), HandsEnd::NeedsYou);
+    let now_ms = crate::queue::now_ms();
+    lease::for_home(home).note_kept_out(session_id, Some(who), &app, end, now_ms);
+    end_unattended(home, session_id, end, outbox);
+    lease::run_over()
 }
 
 /// Counts an act that came back without running, and tells the owner when the session falls back to `Careful`.
@@ -201,10 +231,10 @@ pub(super) fn start_unasked(
     let Some(app) = record_of(home, &target.bundle_id).filter(|_| !target.first_use) else {
         return Ok(None);
     };
-    // Any stop of the owner holds until their own Yes on a card.
+    // Any stop of the owner holds until they take it back themselves.
     let stopped = latch::covers(home, session_id, &app.bundle_id)
         || latch::all_stopped(home)
-        || steer::fenced(home, session_id);
+        || steer::fenced(home, session_id, &app.bundle_id);
     let Some(bot) = outbox.own_bot().filter(|_| !stopped) else {
         return Ok(None);
     };

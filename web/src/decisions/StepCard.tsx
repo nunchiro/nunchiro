@@ -143,6 +143,11 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
   const [remember, setRemember] = useState(false);
   const [allowing, setAllowing] = useState(false);
   const [refused, setRefused] = useState('');
+  const canRemember = hands?.can_remember === true && d.after_reading !== 'web' && d.after_reading !== 'mail';
+  // What the chat reads while its card waits takes the box away, also one the owner ticked before that.
+  useEffect(() => {
+    if (!canRemember) setRemember(false);
+  }, [canRemember]);
   if (d.owner?.type !== 'step') return null;
   const { verb, label, fields = [], url, shot, note } = d.owner;
   const action = hands
@@ -158,7 +163,7 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
     : '';
   const off = busy || allowing;
   const yes = () => {
-    if (!remember || !hands?.can_remember) return void send({ type: 'allow_once' }, true);
+    if (!remember || !canRemember) return void send({ type: 'allow_once' }, true);
     setRefused('');
     setAllowing(true);
     sendHands(core, 'hands_step_allow', { card_id: d.id, remember: true }).catch((e) => (setRefused(rawError(e)), setAllowing(false)));
@@ -189,7 +194,7 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
       </section>
       {note && <p className="sc-bot">{t('step.botSays', { note: plain(note) })}</p>}
       <p className="mc-quiet">{hands ? t('step.handsHoldHint') : t('step.holdHint')}</p>
-      {hands?.can_remember && (
+      {hands && canRemember && (
         <label className="sc-remember">
           <input type="checkbox" checked={remember} disabled={off} onChange={(e) => setRemember(e.target.checked)} />
           <span>

@@ -4,11 +4,13 @@
 //! belongs to the epoch it was asked in, and an acting verb or an open Step card holds only while its `Stamp` is the
 //! session's present one. So a turn that the owner already steered away from cannot act with what it saw before.
 //!
-//! An owner Stop, Esc or Takeover also puts up the stop fence: the session does not act at all until the owner or a
-//! schedule speaks to it again, even with a fresh snapshot. The owner's Yes on a lease asked for after the stop opens
-//! that one app again and no other, and a lease card from before the stop opens nothing.
+//! An owner Stop, Esc or Takeover also puts up the stop fence: the session does not act at all until the owner speaks to
+//! it again, even with a fresh snapshot. A schedule's run does not count as the owner speaking. The owner's Yes on a
+//! lease asked for after the stop opens that one app again and no other, and a lease card from before the stop opens
+//! nothing.
 //!
 //! In memory only. A core restart forgets every snapshot and every open Step, so an old one is refused, never guessed.
+//! What has to outlive a restart (Esc in an app, Pause, a stop of everything) is in `latch` too.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,9 +50,9 @@ impl Steer {
     /// `Some(true)` puts the stop fence up, `Some(false)` takes it down, `None` leaves it.
     fn fence(self) -> Option<bool> {
         match self {
-            Self::OwnerPrompt | Self::Schedule | Self::HandBack => Some(false),
+            Self::OwnerPrompt | Self::HandBack => Some(false),
             Self::OwnerStop | Self::Takeover => Some(true),
-            Self::Moved => None,
+            Self::Schedule | Self::Moved => None,
         }
     }
 }
@@ -90,6 +92,12 @@ struct Seat {
 }
 
 impl Seat {
+    /// Whether the stop holds for this app: the owner did not open it again since.
+    fn fenced(&self, bundle_id: &str) -> bool {
+        let freed = |app: &String| app.eq_ignore_ascii_case(bundle_id.trim());
+        self.stopped && !self.freed.iter().any(freed)
+    }
+
     /// Whether what was asked in `epoch` is from before the stop that holds now.
     fn before_stop(&self, epoch: u64) -> bool {
         self.stopped && epoch < self.stopped_at
@@ -199,6 +207,9 @@ pub fn advance(home: &Path, session_id: &str, why: Steer) -> Vec<String> {
         }
         (seat.epoch, ended)
     });
+    if why.fence() == Some(false) {
+        super::latch::unpause(home, session_id);
+    }
     super::broker::for_home(home).abort_queued_for(session_id, epoch);
     let mut cards = super::step::end_session(home, session_id);
     cards.extend(lease_cards.into_iter().map(|(card, _)| card));
@@ -211,6 +222,18 @@ pub fn stop_all(home: &Path) {
     for session_id in all {
         advance(home, &session_id, Steer::OwnerStop);
     }
+}
+
+/// The owner's "Resume Hands" takes every stop down. A session whose app the owner works in stays as it is.
+pub fn resume_all(home: &Path) {
+    with(home, |b| {
+        for (session_id, seat) in &mut b.seats {
+            if !b.taken.iter().any(|t| t.session_id == *session_id) {
+                seat.stopped = false;
+                seat.freed.clear();
+            }
+        }
+    });
 }
 
 /// Binds a lease card to the moment its session asked: `stamp` is from before the card. `false` when the owner
@@ -273,8 +296,7 @@ pub fn check_act(
     check_read(home, bundle_id)?;
     with(home, |b| {
         let seat = seat(b, session_id);
-        let freed = |app: &String| app.eq_ignore_ascii_case(bundle_id.trim());
-        if seat.stopped && !seat.freed.iter().any(freed) {
+        if seat.fenced(bundle_id) {
             return Err(STOPPED);
         }
         seat.snapshots
@@ -285,9 +307,9 @@ pub fn check_act(
     })
 }
 
-/// Whether the owner's stop holds for the session.
-pub(crate) fn fenced(home: &Path, session_id: &str) -> bool {
-    with(home, |b| seat(b, session_id).stopped)
+/// Whether the owner's stop holds for the session in this app.
+pub(crate) fn fenced(home: &Path, session_id: &str, bundle_id: &str) -> bool {
+    with(home, |b| seat(b, session_id).fenced(bundle_id))
 }
 
 /// Whether any session may look at the app now: not while the owner works in it.

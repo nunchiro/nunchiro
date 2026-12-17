@@ -856,7 +856,7 @@ impl Act<'_> {
             StepDecision::Press(_) => {
                 let (end, res) = self.run(hold, Some(&witness), true);
                 if remember && end == OpEnd::Ran {
-                    self.remember(&witness);
+                    self.remember(&witness, outbox);
                 }
                 (end, res)
             }
@@ -877,13 +877,13 @@ impl Act<'_> {
 
 impl Act<'_> {
     /// The act ran already, so a rule that cannot be kept only means that the next one asks again.
-    fn remember(&self, witness: &step::LiveElementWitness) {
+    fn remember(&self, witness: &step::LiveElementWitness, outbox: &impl OutboxBridge) {
         let menu_refs: Vec<&str> = match self.verb {
             HandVerb::Menu { path } => path.iter().map(String::as_str).collect(),
             _ => Vec::new(),
         };
         let facts = control_facts(self.kind, self.verb, witness, &menu_refs);
-        let kept = autonomy::remember(self.home, &self.bundle, self.verb, witness, &facts);
+        let kept = autonomy::remember(self.home, &self.bundle, self.verb, witness, &facts, outbox);
         if let Err(e) = kept {
             eprintln!("hands: the button is not remembered: {e}");
         }

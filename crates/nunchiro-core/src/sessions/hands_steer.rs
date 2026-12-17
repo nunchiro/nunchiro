@@ -3,7 +3,7 @@
 //!
 //! The owner's moves are read from the request the owner's door brought, never from a sender's name: lines the core
 //! itself types as the user ("go on" after a limit) steer nothing. Another agent's words end what the session knew too,
-//! and never lift a stop: only the owner and their schedules do.
+//! and neither it nor a schedule ever lifts a stop: only the owner does.
 use super::{Sessions, deliver, send};
 use crate::api::{AgentKind, Response};
 use crate::hands::steer::{self, Steer};
@@ -60,26 +60,29 @@ pub(super) fn settle_runs(sessions: &mut Sessions, now: u64) {
     for (_, log) in ended {
         super::hands::record_run(sessions, log);
     }
+    // What ended above can have been the last lease: then the hotkey and the menu bar item go with it.
+    crate::hands::lease::refresh_kill_switch_from_broker_at(&home, now);
 }
 
-/// The helper's menu bar item names who uses which app.
-pub(super) fn show_in_menu_bar(sessions: &Sessions, now: u64) {
+/// The helper's menu bar item names who uses which app, also for an approved step whose lease is over while it runs.
+pub(crate) fn show_in_menu_bar(sessions: &Sessions, now: u64) {
     let home = sessions.home();
     let broker = crate::hands::broker::for_home(home);
     if !broker.status().available {
         return;
     }
-    let row = |lease: crate::hands::lease::LeaseView| {
-        let id = &lease.session_id;
+    let row = |(id, bundle): (String, String)| {
         serde_json::json!({
             "caller_key": id,
-            "who": super::hands::named(sessions, id),
-            "app": crate::hands::autonomy::app_name(home, &lease.bundle_id),
-            "paused": steer::fenced(home, id),
+            "who": super::hands::named(sessions, &id),
+            "app": crate::hands::autonomy::app_name(home, &bundle),
+            "paused": steer::fenced(home, &id, &bundle),
         })
     };
-    let leases = crate::hands::lease::for_home(home).list(None, now);
-    let rows: Vec<_> = leases.into_iter().map(row).collect();
+    let all = crate::hands::lease::for_home(home);
+    let leased = all.list(None, now).into_iter();
+    let leased = leased.map(|l| (l.session_id, l.bundle_id));
+    let rows: Vec<_> = leased.chain(all.running_off_lease()).map(row).collect();
     broker.show_in_menu(rows.into());
 }
 

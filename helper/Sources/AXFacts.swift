@@ -838,7 +838,7 @@ extension AXEngine {
         }
         let pageUrl = !pageUrlInner.isEmpty ? pageUrlInner : pageUrlOuter
 
-        // 1. Check if any ancestor is a modal sheet/dialog: NEVER let an inner AXToolbar, <form>,
+        // 1. Check if any ancestor is a modal sheet/dialog or a popover: NEVER let an inner AXToolbar, <form>,
         //    or group inside an AXSheet/AXDialog hide `in_sheet_or_dialog` or sibling amounts.
         var modalIdx: Int?
         var innermostWebIdx: Int?
@@ -851,6 +851,7 @@ extension AXEngine {
             if idx == 0 && !item.node.isEqualNode(window) { continue }
             if modalIdx == nil {
                 if role == "AXSheet"
+                    || role == "AXPopover"
                     || (role == "AXWindow" && (subrole == "AXDialog" || subrole == "AXSystemDialog"))
                     || subrole == "AXApplicationDialog"
                     || subrole == "AXApplicationAlertDialog"
@@ -2436,6 +2437,34 @@ extension AXEngine {
               stScoped.containerTexts.contains(where: { $0.contains("$499.00") })
         else {
             throw HelperError.message("AXEngine self-test failed: inner AXToolbar hid modal AXSheet or sibling $499.00")
+        }
+
+        // 3h2. A popover is a container of its own: its "Done" is not the window's, also behind an inner AXToolbar.
+        func popoverKid(_ id: String, _ role: String, _ title: String?, _ kids: [JSONAXNodeData]?) -> JSONAXNodeData {
+            JSONAXNodeData(
+                id: id, pid: 4226, role: role, subrole: nil, title: title,
+                description: nil, help: nil, identifier: nil, placeholder: nil, value: nil, url: nil,
+                enabled: true, selected: nil, expanded: nil, focused: nil, edited: nil,
+                cmdChar: nil, cmdModifiers: nil, frame: nil,
+                defaultButtonId: nil, cancelButtonId: nil, closeButtonId: nil,
+                titleUIElementId: nil, labelUIElementIds: nil, axError: false,
+                children: kids, visibleChildren: nil
+            )
+        }
+        let popRoot = JSONAXNode(
+            data: popoverKid("pop-win", "AXWindow", "App", [
+                popoverKid("pop", "AXPopover", nil, [
+                    popoverKid("pop-tb", "AXToolbar", nil, [popoverKid("pop-done", "AXButton", "Done", nil)])
+                ])
+            ]),
+            inheritedPid: 4226
+        )
+        let popScoped = engine.inspectScopedContextNode(
+            target: popRoot.findNode(byId: "pop-done")!, window: popRoot,
+            windowTitle: "App", expectedPid: 4226
+        )
+        guard popScoped.containerRole == "AXPopover" else {
+            throw HelperError.message("AXEngine self-test failed: a popover's button is taken for one of \(popScoped.containerRole)")
         }
 
         // 3i. Pass B failing AXWebArea subtree root MUST immediately set restRead == "partial".

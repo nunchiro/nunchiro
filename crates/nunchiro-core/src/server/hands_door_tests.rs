@@ -16,14 +16,16 @@ pub(super) const CALC: &str = "com.apple.calculator";
 const CHROME: &str = "com.google.Chrome";
 
 /// Runs right before the helper answers a job, with the job's name.
-type Hook = Box<dyn FnMut(&str) + Send>;
+pub(super) type Hook = Box<dyn FnMut(&str) + Send>;
 
 /// A helper that knows three apps. It keeps the arguments of every verb.
 pub(super) struct Helper {
-    hook: Arc<Mutex<Option<Hook>>>,
+    pub(super) hook: Arc<Mutex<Option<Hook>>>,
     /// What a verb gives back besides its snapshot.
     pub(super) seen: Arc<Mutex<Value>>,
     pub(super) verbs: Arc<Mutex<Vec<Value>>>,
+    /// What the menu bar item shows.
+    pub(super) menu: Arc<Mutex<Value>>,
     team: Arc<Mutex<String>>,
     identified: Arc<Mutex<Vec<String>>>,
     end: Arc<AtomicBool>,
@@ -39,7 +41,9 @@ impl Helper {
         let end = Arc::new(AtomicBool::new(false));
         let hook: Arc<Mutex<Option<Hook>>> = Arc::default();
         let seen = Arc::new(Mutex::new(json!({})));
+        let menu: Arc<Mutex<Value>> = Arc::default();
         let thread = {
+            let menu = menu.clone();
             let (b, verbs, end) = (b.clone(), verbs.clone(), end.clone());
             let (hook, seen) = (hook.clone(), seen.clone());
             let (team, identified) = (team.clone(), identified.clone());
@@ -49,6 +53,9 @@ impl Helper {
                     let Some(job) = b.next_with_protocol(None, vec![], Some(4), wait) else {
                         continue;
                     };
+                    if job.op == "menu_status" {
+                        *menu.lock().unwrap() = job.args["rows"].clone();
+                    }
                     if job.id == 0 {
                         continue;
                     }
@@ -84,6 +91,7 @@ impl Helper {
             hook,
             seen,
             verbs,
+            menu,
             team,
             identified,
             end,
@@ -840,7 +848,7 @@ fn done_ends_only_the_callers_own_lease() {
     core.card("a", CALC);
 }
 
-fn wait_for_card(card: &str, wait_ms: Option<u64>) -> Value {
+pub(super) fn wait_for_card(card: &str, wait_ms: Option<u64>) -> Value {
     let mut ask = json!({ "op": "hands_card_wait", "card_id": card, "left_ms": 45_000 });
     if let Some(ms) = wait_ms {
         ask["wait_ms"] = json!(ms);
@@ -992,7 +1000,13 @@ fn a_yes_that_fails_while_the_helper_answers_leaves_nothing_armed() {
 fn an_unattended_run_does_not_wait_unless_it_says_so() {
     let core = Core::new();
     core.chat("night", json!({ "schedule": "sched-1" }));
+    // The owner asked for the card, and their schedule fired before they answered it.
+    let id = core.id("night");
+    let words = crate::hands::steer::Steer::OwnerPrompt;
+    crate::sessions::hands_steer::steered(&mut core.reg.lock().unwrap(), &id, words);
     let card = core.card("night", NOTES);
+    let now = crate::queue::now_ms();
+    core.reg.lock().unwrap().scheduled_run(&id, "sched-1", now);
     let start = std::time::Instant::now();
     let reply = core.ask("night", wait_for_card(&card, None)).unwrap();
     assert_eq!(reply["data"]["answer"], "waiting");

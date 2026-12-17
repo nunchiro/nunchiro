@@ -55,6 +55,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 
         MainActor.assumeIsolated {
             KillSwitch.shared.onPause = { callers in
+                // Here and now: the core hears of it only after a round trip, and a write could land meanwhile.
+                for caller in callers { ActGate.shared.pause(callerKey: caller) }
                 BotCursorOverlay.shared.hide()
                 for caller in callers {
                     Self.reportOwnerStop(caller, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
@@ -156,8 +158,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         Darwin._exit(0)
     }
 
-    /// Tells the core that the owner pressed Esc, or Pause in the menu bar. After Esc the job is stopped here already, so a core that cannot be
-    /// reached changes nothing for it.
+    /// Tells the core that the owner pressed Esc, or Pause in the menu bar. `ActGate` stopped the work here already, so a
+    /// core that cannot be reached changes nothing for it.
     private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) {
         DispatchQueue.global(qos: .userInteractive).async {
             for _ in 0..<3 {

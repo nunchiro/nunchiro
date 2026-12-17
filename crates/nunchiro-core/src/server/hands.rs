@@ -389,6 +389,12 @@ impl OutboxBridge for RegistryOutbox<'_> {
         }
     }
 
+    fn show_in_menu_bar(&self) {
+        if let Ok(reg) = self.sessions.lock() {
+            crate::sessions::hands_steer::show_in_menu_bar(&reg, crate::queue::now_ms());
+        }
+    }
+
     fn breaker_tripped(&self, session_id: &str, bundle_id: &str) {
         if let Ok(mut reg) = self.sessions.lock() {
             crate::sessions::hands::breaker_tripped(&mut reg, session_id, bundle_id);
@@ -679,7 +685,7 @@ fn claim_armed(
     registry: &Registry,
     target: &crate::sessions::hands::PendingYes,
     origin: AnswerOrigin,
-    ticked: Ticked,
+    mut ticked: Ticked,
 ) -> crate::api::Response {
     let claimed = {
         let mut reg = registry
@@ -690,6 +696,8 @@ fn claim_armed(
         if crate::hands::latch::marker_waits(&target.home) {
             return Err(crate::hands::latch::stopped());
         }
+        // The chat read the web or mail since the card was drawn: the Yes still counts, for this one time.
+        ticked.remember &= crate::sessions::hands::hands_may_read(&reg, &target.session_id);
         let now_ms = crate::queue::now_ms();
         crate::sessions::hands::claim_hands_yes(
             &mut reg,

@@ -32,7 +32,7 @@ fn lock_for_home(home: &Path) -> Arc<Mutex<()>> {
     map.entry(key).or_default().clone()
 }
 
-fn verify_secure_home_dir(home: &Path) -> Result<(), String> {
+pub(super) fn verify_secure_home_dir(home: &Path) -> Result<(), String> {
     let euid = unsafe { libc::geteuid() };
     let home_meta = fs::symlink_metadata(home).map_err(|e| {
         HandsRefusalCode::EffectBlocked.format(&format!("hands home dir unavailable: {e}"))

@@ -77,6 +77,16 @@ fn resolve_door(reg: &Sessions, home: &Path, session_id: &str) -> HandsDoor {
     {
         return HandsDoor::Closed;
     }
+    let remote = reg.is_remote_session(session_id)
+        || lineage.iter().any(|m| {
+            reg.is_remote_session(&m.id)
+                || m.machine.is_some()
+                || m.remote_worker
+                || m.machine_access.is_some()
+        });
+    if remote {
+        return HandsDoor::Closed;
+    }
     // With Reach on, a recorded Reach already carries the bot's, so a bot without a file of its own adds nothing.
     let carried = reg.reach_enabled() && lineage[0].reach.is_some();
     // A recorded Reach is the owner's word on the chat, also while the setting is off: no card widens it.
@@ -99,14 +109,8 @@ fn resolve_door(reg: &Sessions, home: &Path, session_id: &str) -> HandsDoor {
             }
         }
     }
-    let remote = reg.is_remote_session(session_id)
-        || lineage
-            .iter()
-            .any(|m| m.machine.is_some() || m.remote_worker || m.machine_access.is_some());
     if by_reach {
         HandsDoor::ByReach { private }
-    } else if remote {
-        HandsDoor::Closed
     } else {
         HandsDoor::ByOwnerCard
     }

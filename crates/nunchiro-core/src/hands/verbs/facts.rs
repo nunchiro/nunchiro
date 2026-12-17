@@ -200,11 +200,12 @@ fn session_view(data: &mut Value, read_text: bool) {
                     Value::String(s) if title && !read_text && !numbered(s) => s.clear(),
                     Value::Array(rows) if k == "windows" && !read_text => {
                         for (i, row) in rows.iter_mut().enumerate() {
-                            if let Some(row) = row.as_object_mut() {
-                                let n = row.get("index").and_then(Value::as_u64);
+                            if let Some(obj) = row.as_object_mut() {
+                                let n = obj.get("index").and_then(Value::as_u64);
                                 let n = n.unwrap_or(i as u64);
-                                row.insert("title".into(), json!(format!("Window {n}")));
+                                obj.insert("title".into(), json!(format!("Window {n}")));
                             }
+                            session_view(row, read_text);
                         }
                     }
                     _ => session_view(v, read_text),

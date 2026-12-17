@@ -1904,12 +1904,22 @@ extension AXEngine {
         else {
             throw HelperError.message("AXEngine self-test failed: labels_only tree or window title leaked: \(labelsOnlyJson)")
         }
+        var probedTitleWithoutReadText = false
+        let hiddenTitles = ["Code 482910"]
         guard !Self.isControlRole("AXStaticText"), !Self.isControlRole("AXRow"), Self.isControlRole("AXButton"),
               Self.shownWindowTitle("Re: the offer", index: 3, readText: false) == "Window 3",
               Self.shownWindowTitle("Re: the offer", index: 3, readText: true) == "Re: the offer",
               Self.labelsOnlyWindowQuery("") == "", Self.labelsOnlyWindowQuery(" 2 ") == "2",
               Self.labelsOnlyWindowQuery("Window 2") == "2", Self.labelsOnlyWindowQuery("offer") == nil,
-              Self.labelsOnlyWindowQuery("Window offer") == nil
+              Self.labelsOnlyWindowQuery("Window offer") == nil,
+              Self.matchWindowIndex(count: hiddenTitles.count, query: "482910", allowTitleMatch: false, titleAt: { i in
+                  probedTitleWithoutReadText = true
+                  return hiddenTitles[i]
+              }) == nil,
+              !probedTitleWithoutReadText,
+              Self.matchWindowIndex(count: hiddenTitles.count, query: "99999999999999999999", allowTitleMatch: false, titleAt: { hiddenTitles[$0] }) == nil,
+              Self.matchWindowIndex(count: hiddenTitles.count, query: "0", allowTitleMatch: false, titleAt: { hiddenTitles[$0] }) == 0,
+              Self.matchWindowIndex(count: hiddenTitles.count, query: "482910", allowTitleMatch: true, titleAt: { hiddenTitles[$0] }) == 0
         else {
             throw HelperError.message("AXEngine self-test failed: a labels_only window is named by more than its number")
         }

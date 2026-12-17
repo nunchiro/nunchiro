@@ -1221,28 +1221,53 @@ extension AXEngine {
         return raw.filter { elementBelongsToPid($0, expectedPid) }
     }
 
-    func findWindow(appElement: AXUIElement, expectedPid: pid_t, query: String) -> (AXUIElement, String, Int)? {
-        let windows = axWindows(of: appElement, expectedPid: expectedPid)
-        if windows.isEmpty { return nil }
+    static func matchWindowIndex(
+        count: Int,
+        query: String,
+        allowTitleMatch: Bool,
+        titleAt: (Int) -> String
+    ) -> Int? {
+        if count <= 0 { return nil }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            let first = windows[0]
-            setAXTimeout(first)
-            return (first, axString(first, kAXTitleAttribute) ?? "", 0)
+        if trimmed.isEmpty { return 0 }
+        if let idx = Int(trimmed), idx >= 0, idx < count {
+            return idx
         }
-        if let idx = Int(trimmed), idx >= 0, idx < windows.count {
-            let w = windows[idx]
-            setAXTimeout(w)
-            return (w, axString(w, kAXTitleAttribute) ?? "", idx)
-        }
-        for (idx, w) in windows.enumerated() {
-            setAXTimeout(w)
-            let title = axString(w, kAXTitleAttribute) ?? ""
+        guard allowTitleMatch else { return nil }
+        for idx in 0..<count {
+            let title = titleAt(idx)
             if title == trimmed || title.localizedCaseInsensitiveContains(trimmed) {
-                return (w, title, idx)
+                return idx
             }
         }
         return nil
+    }
+
+    func findWindow(
+        appElement: AXUIElement,
+        expectedPid: pid_t,
+        query: String,
+        allowTitleMatch: Bool = true
+    ) -> (AXUIElement, String, Int)? {
+        let windows = axWindows(of: appElement, expectedPid: expectedPid)
+        var cachedTitles: [Int: String] = [:]
+        guard let idx = Self.matchWindowIndex(
+            count: windows.count,
+            query: query,
+            allowTitleMatch: allowTitleMatch,
+            titleAt: { i in
+                setAXTimeout(windows[i])
+                let title = axString(windows[i], kAXTitleAttribute) ?? ""
+                cachedTitles[i] = title
+                return title
+            }
+        ) else {
+            return nil
+        }
+        let w = windows[idx]
+        setAXTimeout(w)
+        let title = cachedTitles[idx] ?? (axString(w, kAXTitleAttribute) ?? "")
+        return (w, title, idx)
     }
 
     /// The window title a reply carries. A title is window text (a mail's subject, a file's name), so without
@@ -1800,7 +1825,8 @@ extension AXEngine {
         guard let (windowEl, windowTitle, windowIndex) = findWindow(
             appElement: appEl,
             expectedPid: proc.pid,
-            query: query
+            query: query,
+            allowTitleMatch: readText
         ) else {
             return [
                 "handoff": true,

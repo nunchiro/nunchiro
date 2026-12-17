@@ -447,6 +447,20 @@ fn a_child_keeps_the_limits_of_the_sessions_it_comes_from() {
         core.use_app("bot-shell", CALC),
         HandsRefusalCode::ReachDenied,
     );
+    // A remote session is no Hands caller either, even when its record or lineage carries a Hands-capable Reach or bot.
+    core.bot("remote-hands-bot", reach(true, true));
+    core.chat(
+        "remote-reach",
+        json!({ "remote_worker": true, "reach": reach(true, true) }),
+    );
+    core.chat(
+        "remote-bot",
+        json!({ "remote_worker": true, "teammate": "remote-hands-bot" }),
+    );
+    core.chat("of-remote-bot", json!({ "parent": "remote-bot" }));
+    for id in ["remote-reach", "remote-bot", "of-remote-bot"] {
+        refused(core.use_app(id, CALC), HandsRefusalCode::ReachDenied);
+    }
 
     // The Reach setting is off here: the record is still the owner's word on the chat and on what it starts.
     assert!(!core.reg.lock().unwrap().reach_enabled());

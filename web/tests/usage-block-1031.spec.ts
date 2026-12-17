@@ -1,6 +1,6 @@
 // Ticket 1031: the status bar's usage block and its popover (mockups docs/design/usage-home-1121/index.html part 1 and
-// docs/design/bot-statusbar-1121/index.html 1-1). "Used", per agent its logo, a tiny bar and "used % + time to reset" per
-// window; a click opens the Usage popover (Detailed / Compact, kept across a reload), which also carries the Codex reset
+// docs/design/bot-statusbar-1121/index.html 1-1). Per agent its logo and per window a row of a tiny bar, "used %" and
+// the time to reset (the two-row rules: usage-bar.spec.ts); a click opens the Usage popover (Detailed / Compact, kept across a reload), which also carries the Codex reset
 // tickets. Codex's limits are the records in the test's own CODEX_HOME (as account-usage-v4.spec.ts writes them); Claude
 // has no local source, so it reads "no data". The resets talk to a fake `codex` (as account-codex-reset.spec.ts): no real
 // codex and no account is touched.
@@ -9,24 +9,11 @@ import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test, codexFake } from './fixtures';
+import { codexRecord as limits } from './usage-seed';
 
 const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
 const OUT = path.join(REPO, '.scratch/shots/1031');
-
-/** One Codex record: `session` % of the 5 h window used (resets in 3 h), `weekly` % of the week (resets in 2 days). */
-function limits(core: Core, session: number, weekly?: number) {
-  const day = new Date();
-  const dir = path.join(core.home, 'codex-home/sessions', String(day.getUTCFullYear()), String(day.getUTCMonth() + 1).padStart(2, '0'), String(day.getUTCDate()).padStart(2, '0'));
-  fs.mkdirSync(dir, { recursive: true });
-  const at = new Date(Date.now() - 3_600_000).toISOString().replace(/\.\d+Z$/, '.000Z');
-  const rate = { primary: { used_percent: session, window_minutes: 300, resets_at: now() + 3 * 3600 }, ...(weekly === undefined ? {} : { secondary: { used_percent: weekly, window_minutes: 10080, resets_at: now() + 2 * DAY } }) };
-  const rows = [
-    { timestamp: at, type: 'session_meta', payload: { id: 'cx-1', cwd: core.project('demo') } },
-    { timestamp: at, type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 10 }, last_token_usage: { input_tokens: 5, cached_input_tokens: 0, output_tokens: 5 } }, rate_limits: rate } },
-  ];
-  fs.writeFileSync(path.join(dir, 'r.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-}
 
 const FAKE = `#!/bin/sh
 for a in "$@"; do last=$a; done
@@ -57,14 +44,11 @@ function fakeCodex(core: Core) {
   };
 }
 
-/** The record is an hour old (`limits`), so the bar says when it was made. */
-const AS_OF = String.raw` · as of \d{1,2}:\d\d\s[AP]M`;
-
 const block = (app: Page) => app.locator('footer.status button.usg');
 const pop = (app: Page) => app.getByRole('dialog', { name: 'Usage' });
 const shot = (app: Page, name: string, project: string) => (fs.mkdirSync(OUT, { recursive: true }), app.screenshot({ path: path.join(OUT, `${name}-${project}.png`) }));
 
-test('usage_block: Used, per agent a bar and "used % + time to reset" per window; warn at 80 % used; Claude has no data', async ({ app, core }, info) => {
+test('usage_block: per agent a row per window with a bar, "used %" and the time to reset; warn at 80 % used; Claude has no data', async ({ app, core }, info) => {
   limits(core, 38, 82);
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
@@ -73,17 +57,18 @@ test('usage_block: Used, per agent a bar and "used % + time to reset" per window
   // The left end of the bar: nothing of the footer starts before it.
   const first = await app.locator('footer.status > *').first().evaluate((e) => e.className);
   expect(first).toContain('usg');
-  await expect(b.locator('.usg-w')).toHaveText('Used');
   const codex = b.locator('[data-usage="codex"]');
-  await expect(codex.locator('.usg-t')).toHaveText(new RegExp(`^38% (2h 5\\dm|3h) · 82% (1d 23h|2d)${AS_OF}$`));
-  await expect(codex.locator('.usg-t')).toHaveAttribute('data-tone', 'warn'); // 82 % of the week is used
-  await expect(codex.locator('.mini')).toHaveAttribute('data-tone', 'warn');
-  expect(await codex.locator('.mini b').evaluate((e) => (e as HTMLElement).style.width)).toBe('82%'); // the most used window
+  await expect(codex.locator('.usg-row')).toHaveText([/^5h\s*38%\s*(2h|3h)$/, /^7d\s*82%\s*(1d|2d)$/]);
+  await expect(codex).toHaveAttribute('data-stale', 'true'); // the record is an hour old
+  await expect(codex.locator('.usg-pct').nth(1)).toHaveAttribute('data-tone', 'warn'); // 82 % of the week is used
+  await expect(codex.locator('.mini').nth(1)).toHaveAttribute('data-tone', 'warn');
+  expect(await codex.locator('.mini b').evaluateAll((bs) => bs.map((e) => (e as HTMLElement).style.width))).toEqual(['38%', '82%']);
   await expect(codex.locator('.agent-logo')).toHaveCount(1);
   const claude = b.locator('[data-usage="claude"]');
   await expect(claude).toContainText('no data');
   await expect(claude.locator('.mini')).toHaveCount(0);
   await expect(b).toHaveAccessibleName(/Used.*Claude.*no data.*Codex.*38%/);
+  await expect(b).not.toContainText('as of');
   expect(await app.locator('footer.status').innerText()).not.toMatch(/% left/);
   expect((await new AxeBuilder({ page: app }).include('footer.status').analyze()).violations).toEqual([]);
   await shot(app, 'bar', info.project.name);
@@ -94,8 +79,8 @@ test('usage_block_calm: under 80 % the numbers are plain', async ({ app, core })
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   const codex = block(app).locator('[data-usage="codex"]');
-  await expect(codex.locator('.usg-t')).toHaveText(new RegExp(`^38% (2h 5\\dm|3h)${AS_OF}$`));
-  await expect(codex.locator('.usg-t')).not.toHaveAttribute('data-tone', /./);
+  await expect(codex.locator('.usg-row')).toHaveText([/^5h\s*38%\s*(2h|3h)$/]);
+  await expect(codex.locator('.usg-pct')).not.toHaveAttribute('data-tone', /./);
   await expect(codex.locator('.usg-rst')).toHaveCount(0); // no reset count before a read
 });
 
@@ -116,7 +101,7 @@ test('usage_popover: Detailed and Compact (kept across a reload), labelled bars 
   const codex = p.locator('[data-usage-row="codex:own"]');
   await expect(codex.locator('.u-name')).toHaveText('Codex · Default');
   await expect(codex.locator('.u-reset')).toHaveText(/^Resets in (2h 5\dm|3h)$/);
-  await expect(codex.locator('.u-m')).toHaveText([/^5h\s*38%$/, /^wk\s*82%$/]);
+  await expect(codex.locator('.u-m')).toHaveText([/^5h\s*38%\s*(2h 5\dm|3h)$/, /^7d\s*82%\s*(1d 23h|2d)$/]);
   await expect(codex.locator('.u-m').nth(1).locator('.v')).toHaveAttribute('data-tone', 'warn');
   const claude = p.locator('[data-usage-row="claude:own"]');
   await expect(claude.locator('.u-name')).toHaveText('Claude · Default');
@@ -129,11 +114,12 @@ test('usage_popover: Detailed and Compact (kept across a reload), labelled bars 
   await density.getByRole('radio', { name: 'Compact' }).check();
   await expect(codex.locator('.u-m')).toHaveCount(0);
   await expect(codex.locator('.u-reset')).toHaveText(/^(1d 23h|2d)\s*82%$/);
-  await expect(block(app).locator('[data-usage="codex"] .usg-t')).toHaveText(new RegExp(`^82% (1d 23h|2d)${AS_OF}$`));
+  const compact = block(app).locator('[data-usage="codex"] .usg-row');
+  await expect(compact).toHaveText([/^7d\s*82%\s*(1d|2d)$/]);
   await shot(app, 'popover-compact', info.project.name);
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  await expect(block(app).locator('[data-usage="codex"] .usg-t')).toHaveText(new RegExp(`^82% (1d 23h|2d)${AS_OF}$`));
+  await expect(compact).toHaveText([/^7d\s*82%\s*(1d|2d)$/]);
   await block(app).click();
   await expect(pop(app).getByRole('radio', { name: 'Compact' })).toBeChecked();
 
@@ -174,7 +160,9 @@ test('usage_popover_codex_resets: off with Turn on and its note; Refresh reads; 
   const expiry = await app.evaluate((s) => new Date(s * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), now() + 7 * DAY);
   await expect(codex).toContainText(`2 resets · earliest expires ${expiry}`);
   expect(fake.started()).toBe(true);
-  await expect(block(app).locator('[data-usage="codex"] .usg-rst')).toHaveText('2 resets'); // only once read
+  const chip = block(app).locator('[data-usage="codex"] .usg-rst'); // only once read
+  await expect(chip.locator('[aria-hidden]')).toHaveText('↺2');
+  await expect(chip).toHaveAttribute('data-tip', `2 resets · earliest expires ${expiry}`);
   await shot(app, 'popover-resets', info.project.name);
   // Use a reset: the same line asks, every time; Cancel spends nothing.
   await codex.getByRole('button', { name: 'Use a reset' }).click();
@@ -195,4 +183,9 @@ test('usage_popover_codex_resets: off with Turn on and its note; Refresh reads; 
   expect(fake.consumes()).toBe(1);
   expect(await indent()).toBe('28px');
   await shot(app, 'popover-used', info.project.name);
+  // No tickets left: the chip goes.
+  const none = { id: 2, result: { ordinaryUsageAllowed: true, rateLimits: { primary: null, secondary: null }, rateLimitsByLimitId: null, rateLimitResetCredits: { availableCount: 0, credits: [] }, accountId: null, rateLimitUpsell: null } };
+  fs.writeFileSync(path.join(core.home, 'codex-home/read.json'), JSON.stringify(none) + '\n');
+  await p.getByRole('button', { name: 'Refresh usage' }).click();
+  await expect(chip).toHaveCount(0);
 });

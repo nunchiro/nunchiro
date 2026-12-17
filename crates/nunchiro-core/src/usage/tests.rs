@@ -968,9 +968,9 @@ fn agy_limits_graceful_fallback_when_cli_missing_or_fails() {
 }
 
 #[test]
-fn m1_reply_limits_only_skips_agy_probe() {
+fn limits_only_reply_serves_the_kept_agy_snapshot_and_probes_only_on_refresh() {
     use std::os::unix::fs::PermissionsExt;
-    let h = home("m1-limits-skip");
+    let h = home("limits-agy");
     let counter = h.join("calls.txt");
     let fake = h.join("fake-agy");
     fs::write(
@@ -982,28 +982,153 @@ fn m1_reply_limits_only_skips_agy_probe() {
     )
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let calls = || fs::read_to_string(&counter).map_or(0, |s| s.lines().count());
+    let agy = |limits: bool, refresh: bool, bin: &Path| match reply_with_agy(
+        &h,
+        limits,
+        refresh,
+        Some(bin),
+    )
+    .expect("reply ok")
+    {
+        Reply::AccountUsage { agy_limits, .. } => agy_limits,
+        other => panic!("unexpected reply: {other:?}"),
+    };
 
-    let res = reply_with_agy(&h, true, false, Some(&fake)).expect("reply ok");
-    match res {
+    assert_eq!(agy(true, false, &fake), None, "nothing kept yet");
+    assert_eq!(calls(), 0, "a timer read never starts agy");
+
+    // A snapshot far past the probe's TTL, as an earlier run of the core left it.
+    let kept = r#"{"updated_at":1,"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","left_pct":41}]}]}"#;
+    let canonical = fs::canonicalize(&h).unwrap();
+    fs::write(canonical.join("antigravity-limits.json"), kept).unwrap();
+    let old = agy(true, false, &fake).expect("the kept snapshot, at any age");
+    assert_eq!((old.updated_at, old.groups[0].buckets[0].left_pct), (1, 41));
+    assert_eq!(calls(), 0, "a timer read never starts agy");
+
+    let new = agy(true, true, &fake).expect("a refresh probes");
+    assert_eq!(new.groups[0].buckets[0].left_pct, 80);
+    assert_eq!(calls(), 1);
+    assert_eq!(agy(true, false, &fake), Some(new));
+    assert_eq!(calls(), 1);
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn limits_only_refresh_keeps_the_snapshot_when_the_probe_fails() {
+    let h = home("limits-agy-fail");
+    let kept = r#"{"updated_at":1,"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","left_pct":41}]}]}"#;
+    let canonical = fs::canonicalize(&h).unwrap();
+    fs::write(canonical.join("antigravity-limits.json"), kept).unwrap();
+    match reply_with_agy(&h, true, true, Some(&h.join("no-such-agy"))).expect("reply ok") {
         Reply::AccountUsage { agy_limits, .. } => {
-            assert_eq!(agy_limits, None, "limits:true must return agy_limits: None");
+            assert_eq!(agy_limits.map(|l| l.updated_at), Some(1));
         }
         other => panic!("unexpected reply: {other:?}"),
     }
-    assert!(
-        !counter.exists(),
-        "limits:true must NEVER invoke the agy probe"
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_kept_agy_snapshot_is_held_to_the_probe_answer_rules() {
+    use serde_json::json;
+    let h = home("agy-disk-check");
+    let bucket =
+        |id: &str, window: &str, left: u32| json!({"id": id, "window": window, "left_pct": left});
+    let group =
+        |name: &str, buckets: Vec<serde_json::Value>| json!({"name": name, "buckets": buckets});
+    let good = || vec![bucket("a", "5h", 41)];
+    let mut groups = vec![
+        group("", good()),
+        group("   ", good()),
+        group(&"x".repeat(129), good()),
+        group("No buckets", vec![]),
+        group(
+            "Gemini Models",
+            vec![
+                bucket("a", "5h", 41),
+                bucket("", "5h", 1),
+                bucket(&"i".repeat(65), "5h", 1),
+                bucket("b", "monthly", 10),
+                bucket("c", "weekly", 200),
+            ],
+        ),
+        group(
+            "Many",
+            (0..20).map(|i| bucket(&format!("m{i}"), "5h", 5)).collect(),
+        ),
+    ];
+    groups.extend((0..20).map(|i| group(&format!("G{i}"), good())));
+    let file = h.join("antigravity-limits.json");
+    fs::write(
+        &file,
+        json!({"updated_at": 1, "groups": groups}).to_string(),
+    )
+    .unwrap();
+
+    let kept = agy_limits::cached(&h).expect("the good groups stay");
+    assert_eq!(kept.groups.len(), 16);
+    assert_eq!(kept.groups[0].name, "Gemini Models");
+    assert_eq!(kept.groups[0].buckets.len(), 1);
+    assert_eq!(kept.groups[1].buckets.len(), 16);
+    assert_eq!(kept.groups[15].name, "G13");
+
+    fs::write(
+        &file,
+        json!({"updated_at": 1, "groups": [group("", good())]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        agy_limits::cached(&h),
+        None,
+        "nothing usable is no snapshot"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_failed_agy_probe_keeps_the_last_good_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("agy-keep-last");
+    let fail = h.join("fail");
+    let fake = h.join("fake-agy");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n[ -f \"{}\" ] && exit 1\ncat <<'EOF'\n{{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[{{\"name\":\"Gemini Models\",\"buckets\":[{{\"id\":\"g\",\"window\":\"5h\",\"remaining_fraction\":0.8}}]}}]}}}}}}\nEOF\n",
+            fail.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    // A folder where the file goes: the snapshot cannot be saved, so memory is the only copy.
+    fs::create_dir(h.join("antigravity-limits.json")).unwrap();
+    let good = agy_limits::read_with_bin(Some(&fake), &h, NOW, true).expect("first probe");
+    fs::write(&fail, "").unwrap();
+    assert_eq!(
+        agy_limits::read_with_bin(Some(&fake), &h, NOW + 10, true),
+        Some(good.clone()),
+        "a failed Refresh"
+    );
+    assert_eq!(
+        agy_limits::cached(&h),
+        Some(good.clone()),
+        "the next timer read"
+    );
+    assert_eq!(
+        agy_limits::read_with_bin(Some(&fake), &h, NOW + 500, false),
+        Some(good),
+        "a probe after the TTL"
     );
 
-    let full = reply_with_agy(&h, false, false, Some(&fake)).expect("reply ok");
-    match full {
-        Reply::AccountUsage { agy_limits, .. } => {
-            assert!(agy_limits.is_some(), "limits:false should read agy_limits");
-        }
-        other => panic!("unexpected reply: {other:?}"),
-    }
-    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
+    // Nothing in memory yet: the snapshot on disk is the last good one.
+    let h2 = home("agy-keep-disk");
+    let kept = r#"{"updated_at":1,"groups":[{"name":"Gemini Models","buckets":[{"id":"g","window":"5h","left_pct":41}]}]}"#;
+    fs::write(h2.join("antigravity-limits.json"), kept).unwrap();
+    let shown = agy_limits::read_with_bin(Some(&fake), &h2, NOW, true);
+    assert_eq!(shown.map(|l| l.updated_at), Some(1));
     let _ = fs::remove_dir_all(&h);
+    let _ = fs::remove_dir_all(&h2);
 }
 
 #[test]

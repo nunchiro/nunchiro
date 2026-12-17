@@ -359,9 +359,12 @@ fn reply_with_agy(home: &Path, limits: bool, refresh: bool, agy_bin: Option<&Pat
     let mut budget = Budget::request();
     budget.limits_only = limits;
     let rows = rows(&home, &own, now, &local_offset, &mut budget)?;
-    let agy_limits = (!limits)
-        .then(|| agy_limits::read_with_bin(agy_bin, &home, now, refresh))
-        .flatten();
+    // A `limits` read is the status bar's timer: it gets the kept snapshot, and only the owner's Refresh starts `agy`.
+    let agy_limits = if limits && !refresh {
+        agy_limits::cached(&home)
+    } else {
+        agy_limits::read_with_bin(agy_bin, &home, now, refresh)
+    };
     Ok(Reply::AccountUsage { rows, agy_limits })
 }
 

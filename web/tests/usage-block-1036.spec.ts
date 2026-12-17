@@ -19,24 +19,25 @@ test('claude_limits_from_status_line: the bar and the popover show Claude like C
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   const claude = block(app).locator('[data-usage="claude"]');
-  await expect(claude.locator('.usg-t')).toHaveText(/^37% (2h 5\dm|3h) · 82% (1d 23h|2d)$/);
-  await expect(claude.locator('.mini')).toHaveAttribute('data-tone', 'warn');
+  await expect(claude.locator('.usg-row')).toHaveText([/^5h\s*37%\s*(2h|3h)$/, /^7d\s*82%\s*(1d|2d)$/]);
+  await expect(claude.locator('.mini').nth(1)).toHaveAttribute('data-tone', 'warn');
   await block(app).click();
   const row = pop(app).locator('[data-usage-row="claude:own"]');
   await expect(row.locator('.u-reset')).toHaveText(/^Resets in (2h 5\dm|3h)$/);
-  await expect(row.locator('.u-m')).toHaveText([/^5h\s*37%$/, /^wk\s*82%$/]);
+  await expect(row.locator('.u-m')).toHaveText([/^5h\s*37%\s*(2h 5\dm|3h)$/, /^7d\s*82%\s*(1d 23h|2d)$/]);
   await expect(row).not.toContainText('as of');
   expect((await new AxeBuilder({ page: app }).include('.usg-pop').analyze()).violations).toEqual([]);
   await shot(app, 'fresh', info.project.name);
 });
 
-test('claude_limits_old_record_says_as_of: a record older than 10 minutes says when it was made', async ({ app, core }, info) => {
+test('claude_limits_old_record_says_as_of: a record older than 10 minutes dims the bar; the popover says when it was made', async ({ app, core }, info) => {
   record(core, 40 * 60);
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   const at = await app.evaluate((s) => new Date(s * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), now() - 40 * 60);
   const claude = block(app).locator('[data-usage="claude"]');
-  await expect(claude.locator('.usg-t')).toHaveText(new RegExp(`^37% .* · 82% .* · as of ${at}$`));
+  await expect(claude).toHaveAttribute('data-stale', 'true');
+  await expect(block(app)).not.toContainText('as of');
   await block(app).click();
   await expect(pop(app).locator('[data-usage-row="claude:own"] .u-line')).toHaveText(`as of ${at}`);
   await shot(app, 'as-of', info.project.name);

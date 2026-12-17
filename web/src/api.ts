@@ -1087,7 +1087,8 @@ export class CoreClient {
   }
   /** V2-2c: tokens per account counted from the agents' local transcripts (window only). */
   /** Ticket 1031: `limits` reads only the records that carry limits (Codex), not days of Claude transcripts: the status
-   *  bar's usage block reads on a timer, so it must be cheap. The rows keep their shape; Claude's token counts are 0. */
+   *  bar's usage block reads on a timer, so it must be cheap. The rows keep their shape; Claude's token counts are 0.
+   *  `agy_limits` is then the snapshot the core kept, at any age; `refresh` runs `agy` for a new one. */
   accountUsage(limits = false, refresh = false) {
     return this.request({
       op: 'account_usage',

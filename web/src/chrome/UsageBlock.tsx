@@ -1,13 +1,15 @@
 // Ticket 1031: the status bar's usage block and its popover (mockups docs/design/usage-home-1121/index.html part 1 and
-// docs/design/bot-statusbar-1121/index.html 1-1; the shape is Orca's status-bar usage). "Used", then per agent its logo, a
-// tiny bar (the most used window) and "used % + time to reset" per window. The numbers are the core's `account_usage`
-// rows, read with `limits` (only the records that carry limits, so the timer never reads days of transcripts): the
-// agents' own records on this Mac, no outbound call. Codex writes its limits there; Claude's come from what Claude
-// Code hands its status line in a Nunchiro session (ticket 1036, `limits_at`), so Claude reads "no data" only before
-// any Claude session ran, and "as of <time>" when that record is older than `STALE`. The Codex reset tickets are usage/CodexResets:
-// off by default, read only on the owner's Refresh press, and every use confirms.
+// docs/design/bot-statusbar-1121/index.html 1-1; the shape is Orca's status-bar usage). Per provider its logo and two
+// thin rows, "used % + time to reset" (chrome/UsageBar.tsx; which windows: chrome/usageWindows.ts); the popover shows
+// every window. The numbers are the core's `account_usage`, read with `limits` (only the records that carry limits, so
+// the timer never reads days of transcripts): the agents' own records on this Mac, no outbound call. Codex writes its
+// limits there; Claude's come from what Claude Code hands its status line in a Nunchiro session (ticket 1036,
+// `limits_at`), so Claude reads "no data" only before any Claude session ran. Antigravity's are the last snapshot the
+// core kept: the timer never starts `agy`, only the Refresh press does. A record older than `STALE` dims on the bar and
+// says "as of <time>" in the popover. The Codex reset tickets are usage/CodexResets: off by default, read only on the
+// owner's Refresh press, and every use confirms.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { accountName, type Account, type AccountAgent, type AccountUsage, type CoreClient, type UsageLimit } from '../api';
+import { accountName, type Account, type AccountAgent, type AccountUsage, type AgyLimits, type CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { ageText } from '../chat/PrChip';
@@ -15,6 +17,8 @@ import { openUsage } from '../settings/agents/open';
 import { ACCOUNTS_CHANGED } from '../tree';
 import { AgentLogo } from '../tree/AgentLogo';
 import { ResetLineView, useResets, useResetsOn } from '../usage/CodexResets';
+import { AgyBar, Meter, ProviderBar, tone } from './UsageBar';
+import { accountWindows, agyGroups, allWindows, barRows, most, timeLeft, type AgyGroupView, type Window } from './usageWindows';
 import './usage-block.css';
 
 const AGENTS: [AccountAgent, string][] = [
@@ -26,30 +30,65 @@ const READ_MS = 5 * 60_000;
 const COMPACT = 'nunchiro.usage.compact';
 // Ticket 1036: a record older than this (no session of the account wrote one since) says when it was made.
 const STALE = 10 * 60;
-type Window = { label: string; used: number; resets_at: number };
-
-const tone = (used: number) => (used >= 100 ? 'full' : used >= 80 ? 'warn' : undefined);
-/** "4h 12m", "5d 6h", "40m": the two largest units of the time left, as the mockup writes it. */
-export function timeLeft(t: T, seconds: number) {
-  const m = Math.max(1, Math.round(seconds / 60));
-  const [d, h, min] = [Math.floor(m / 1440), Math.floor((m % 1440) / 60), m % 60];
-  const parts = d ? [t('board.watch.ago.d', { n: d }), h && t('board.watch.ago.h', { n: h })] : h ? [t('board.watch.ago.h', { n: h }), min && t('board.watch.ago.m', { n: min })] : [t('board.watch.ago.m', { n: min })];
-  return parts.filter(Boolean).join(' ');
-}
-const windows = (t: T, row?: AccountUsage): Window[] => {
-  const one = (label: string, l?: UsageLimit) => (l ? [{ label, used: 100 - l.left_pct, resets_at: l.resets_at }] : []);
-  return [...one(t('usageBar.session'), row?.session), ...one(t('usageBar.weekly'), row?.weekly)];
-};
-const most = (ws: Window[]) => ws.reduce<Window | undefined>((a, w) => (!a || w.used > a.used ? w : a), undefined);
 const Refresh = () => (
   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8M21 3v5h-5" />
   </svg>
 );
 
+function Bars({ windows, left }: { windows: Window[]; left: (w: Window) => string }) {
+  return (
+    <div className="u-bars">
+      {windows.map((w) => (
+        <span className="u-m" key={w.key}>
+          <span className="l">{w.label}</span>
+          {w.off ? <span className="bar" /> : <Meter w={w} cls="bar" />}
+          <span className="v" data-tone={w.off ? undefined : tone(w.used)}>
+            {w.off ? '—' : `${w.used}%`}
+          </span>
+          <span className="w">{!w.off && w.resets_at > 0 && left(w)}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Antigravity in the popover: each group by its full name, and when the kept snapshot was made. */
+function AgyRow({ t, groups, asOf, compact, left }: { t: T; groups: AgyGroupView[]; asOf: string; compact: boolean; left: (w: Window) => string }) {
+  return (
+    <div className="u-row" data-usage-row="antigravity">
+      <div className="u-top">
+        <span className="u-ic">
+          <AgentLogo kind="acp" name="Antigravity" size={12} />
+        </span>
+        <span className="u-name">Antigravity</span>
+        <span className="u-reset">{t('usageBar.asOf', { time: asOf })}</span>
+      </div>
+      {groups.map((g) => {
+        const windows = [g.h5, g.week].filter((w): w is Window => !!w);
+        const top = most(windows.filter((w) => !w.off));
+        return (
+          <div className="u-group" key={g.name} data-agy-group={g.name}>
+            <div className="u-gname">
+              <span>{g.name}</span>
+              {compact && top && (
+                <span className="u-reset">
+                  <span className="l">{top.resets_at > 0 && left(top)}</span> <b className="v" data-tone={tone(top.used)}>{top.used}%</b>
+                </span>
+              )}
+            </div>
+            {!compact && <Bars windows={windows} left={left} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreClient; connected: boolean; onManage: () => void }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [rows, setRows] = useState<AccountUsage[] | null>(null);
+  const [agy, setAgy] = useState<AgyLimits | null>(null);
   const [at, setAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [open, setOpen] = useState(false);
@@ -65,21 +104,26 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const resets = useResets(core);
   const root = useRef<HTMLSpanElement>(null);
 
-  const read = useCallback(() => {
-    void core.accounts(true).then((r) => setAccounts(r.accounts), () => {});
-    void core.accountUsage(true).then((r) => (setRows(r.rows), setAt(Date.now()), setNow(Date.now())), () => {});
-  }, [core]);
+  // `refresh` is the owner's press: the core may then start `agy` for fresh Antigravity limits.
+  const read = useCallback(
+    (refresh = false) => {
+      void core.accounts(true).then((r) => setAccounts(r.accounts), () => {});
+      void core.accountUsage(true, refresh).then((r) => (setRows(r.rows), setAgy(r.agy_limits ?? null), setAt(Date.now()), setNow(Date.now())), () => {});
+    },
+    [core],
+  );
   useEffect(() => {
     if (!connected) return;
     const seen = () => document.visibilityState === 'visible' && read();
+    const changed = () => read(); // an event must not become `refresh`
     seen();
     const timer = setInterval(seen, READ_MS);
     const clock = setInterval(() => setNow(Date.now()), 60_000); // the time to reset counts down between reads
-    window.addEventListener(ACCOUNTS_CHANGED, read);
+    window.addEventListener(ACCOUNTS_CHANGED, changed);
     return () => {
       clearInterval(timer);
       clearInterval(clock);
-      window.removeEventListener(ACCOUNTS_CHANGED, read);
+      window.removeEventListener(ACCOUNTS_CHANGED, changed);
     };
   }, [connected, read]);
   const close = useCallback(() => {
@@ -101,7 +145,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const codexIds = mine('codex').map((a) => a.id);
   // The owner's press: the records again, and (only with the reset feature on) one codex per Codex account.
   const refresh = () => {
-    read();
+    read(true);
     if (resetsOn) void resets.refresh(codexIds);
   };
   const density = (v: boolean) => {
@@ -113,11 +157,12 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
     }
   };
   const left = (w: Window) => timeLeft(t, w.resets_at - now / 1000);
-  const asOf = (row?: AccountUsage) =>
-    row?.limits_at && now / 1000 - row.limits_at > STALE
-      ? t('usageBar.asOf', { time: new Date(row.limits_at * 1000).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' }) })
-      : '';
-  const text = (ws: Window[]) => (compact ? [most(ws)!] : ws).map((w) => `${w.used}% ${left(w)}`).join(' · ');
+  const stale = (at?: number) => !!at && now / 1000 - at > STALE;
+  // With the date once the record is a day old: a time alone would read as today's.
+  const stamp = (at: number) =>
+    new Date(at * 1000).toLocaleString(document.documentElement.lang || undefined, { ...(now / 1000 - at > 86_400 ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit' });
+  const asOf = (row?: AccountUsage) => (stale(row?.limits_at) ? t('usageBar.asOf', { time: stamp(row!.limits_at!) }) : '');
+  const groups = agyGroups(t, agy, now / 1000);
   const refreshButton = (cls: string) => (
     <button type="button" className={cls} data-hint-quiet aria-label={t('usage.v4.refreshAria')} data-tip={t('usage.v4.refreshAria')} disabled={resets.busy} aria-busy={resets.busy || undefined} onClick={refresh}>
       <Refresh />
@@ -139,36 +184,29 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
           setOpen((o) => !o);
         }}
       >
-        <span className="usg-w">{t('usageBar.used')}</span>
+        <span className="sr">{t('usageBar.used')}</span>
         {AGENTS.map(([agent, name]) => {
           const list = mine(agent);
           // One account per agent on the bar: the one new sessions start on (the account switch's pick).
           const a = list.find((x) => x.session_default) ?? list.find((x) => x.default) ?? list[0];
           if (!a) return null;
-          const ws = windows(t, rowOf(a));
-          const top = most(ws);
-          const n = agent === 'codex' ? (resets.lines[a.id]?.read?.available ?? 0) : 0;
+          const row = rowOf(a);
+          const limits = accountWindows(t, row, now / 1000);
+          const top = most(allWindows(limits));
           return (
-            <span className="usg-p" key={agent} data-usage={agent}>
-              <AgentLogo kind={agent} size={12} />
-              <span className="sr">{name}</span>
-              {top && (
-                <i className="mini" data-tone={tone(top.used)}>
-                  <b style={{ width: `${Math.max(3, Math.min(100, top.used))}%` }} />
-                </i>
-              )}
-              {top ? (
-                <span className="usg-t" data-tone={tone(top.used)}>
-                  {text(ws)}
-                  {asOf(rowOf(a)) && <span className="dim"> · {asOf(rowOf(a))}</span>}
-                </span>
-              ) : (
-                <span className="usg-t dim">{t('usageBar.noData')}</span>
-              )}
-              {n > 0 && <span className="usg-rst">{n === 1 ? t('usageBar.oneReset') : t('usage.reset.countNoDate', { n })}</span>}
-            </span>
+            <ProviderBar
+              key={agent}
+              t={t}
+              agent={agent}
+              name={name}
+              rows={compact ? (top ? [top] : []) : barRows(limits)}
+              stale={stale(row?.limits_at)}
+              now={now / 1000}
+              reset={agent === 'codex' && resetsOn ? resets.lines[a.id]?.read : undefined}
+            />
           );
         })}
+        {groups.length > 0 && <AgyBar t={t} groups={groups} compact={compact} stale={stale(agy!.updated_at)} now={now / 1000} />}
       </button>
       {refreshButton('it usg-ref')}
       {open && (
@@ -193,7 +231,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
             {AGENTS.flatMap(([agent, name]) =>
               mine(agent).map((a, i) => {
                 const row = rowOf(a);
-                const ws = windows(t, row);
+                const ws = allWindows(accountWindows(t, row, now / 1000));
                 const top = most(ws);
                 const soon = ws.reduce<Window | undefined>((x, w) => (!x || w.resets_at < x.resets_at ? w : x), undefined);
                 const line = resets.lines[a.id] ?? {};
@@ -218,23 +256,9 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
                     </div>
                     {top && asOf(row) && <div className="u-line dim">{asOf(row)}</div>}
                     {!top && <div className="u-line dim">{row?.limit_resets ? t('settings.accounts.limit', { when: row.limit_resets }) : t('usage.v4.noRecords')}</div>}
-                    {top && !compact && (
-                      <div className="u-bars">
-                        {ws.map((w) => (
-                          <span className="u-m" key={w.label}>
-                            <span className="l">{w.label}</span>
-                            <i className="bar" data-tone={tone(w.used)}>
-                              <b style={{ width: `${Math.max(3, Math.min(100, w.used))}%` }} />
-                            </i>
-                            <span className="v" data-tone={tone(w.used)}>
-                              {w.used}%
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    {top && !compact && <Bars windows={ws} left={left} />}
                     {/* The reset tickets stay in Compact too: an action is never hidden by a density. */}
-                    {agent === 'codex' && resetsOn && <ResetLineView t={t} line={line} onAsk={() => resets.confirm(a.id, true)} onUse={() => void resets.use(a.id).then(read)} onCancel={() => resets.confirm(a.id, false)} />}
+                    {agent === 'codex' && resetsOn && <ResetLineView t={t} line={line} onAsk={() => resets.confirm(a.id, true)} onUse={() => void resets.use(a.id).then(() => read())} onCancel={() => resets.confirm(a.id, false)} />}
                     {agent === 'codex' && !resetsOn && i === 0 && (
                       <>
                         <div className="rst">
@@ -250,6 +274,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
                 );
               }),
             )}
+            {groups.length > 0 && <AgyRow t={t} groups={groups} asOf={stamp(agy!.updated_at)} compact={compact} left={left} />}
           </div>
           <button type="button" className="u-foot" onClick={() => (setOpen(false), openUsage())}>
             <span>{t('usageBar.details')}</span>

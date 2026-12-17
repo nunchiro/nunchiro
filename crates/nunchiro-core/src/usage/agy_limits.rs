@@ -62,8 +62,10 @@ pub struct AgyLimits {
 }
 
 struct Cached {
+    /// The last probe attempt and the last forced one: what the TTL and the cooldown count from.
     fetched_at: i64,
     last_refresh_at: Option<i64>,
+    /// The last good snapshot. A failed probe never replaces it with nothing.
     limits: Option<AgyLimits>,
 }
 
@@ -92,13 +94,33 @@ impl Drop for FlightGuard {
     }
 }
 
+fn valid_group_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= MAX_GROUP_NAME
+}
+
+fn valid_bucket_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_BUCKET_ID
+}
+
+fn valid_window(window: &str) -> bool {
+    matches!(window, "5h" | "weekly")
+}
+
+/// A snapshot from disk, held to the rules of a probe answer: a group or bucket outside them is dropped.
+fn checked(mut limits: AgyLimits) -> Option<AgyLimits> {
+    limits.groups.retain_mut(|g| {
+        g.buckets
+            .retain(|b| valid_bucket_id(&b.id) && valid_window(&b.window) && b.left_pct <= 100);
+        g.buckets.truncate(MAX_BUCKETS);
+        valid_group_name(&g.name) && !g.buckets.is_empty()
+    });
+    limits.groups.truncate(MAX_GROUPS);
+    (!limits.groups.is_empty()).then_some(limits)
+}
+
 fn parse_bucket(v: &Value) -> Option<AgyBucket> {
-    let id = v["id"]
-        .as_str()
-        .filter(|s| !s.is_empty() && s.len() <= MAX_BUCKET_ID)?;
-    let window = v["window"]
-        .as_str()
-        .filter(|w| matches!(*w, "5h" | "weekly"))?;
+    let id = v["id"].as_str().filter(|s| valid_bucket_id(s))?;
+    let window = v["window"].as_str().filter(|w| valid_window(w))?;
     let disabled = v["disabled"].as_bool().unwrap_or(false);
     let left_pct = match v["remaining_fraction"].as_f64().filter(|f| f.is_finite()) {
         Some(f) => (f.clamp(0.0, 1.0) * 100.0).round() as u8,
@@ -124,10 +146,7 @@ pub fn parse_output(stdout: &[u8], now: i64) -> Option<AgyLimits> {
     let raw_groups = v["command"]["data"]["groups"].as_array()?;
     let mut groups = Vec::new();
     for g in raw_groups.iter().take(MAX_GROUPS) {
-        let Some(name) = g["name"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= MAX_GROUP_NAME)
-        else {
+        let Some(name) = g["name"].as_str().filter(|s| valid_group_name(s)) else {
             continue;
         };
         let buckets: Vec<AgyBucket> = g["buckets"]
@@ -156,7 +175,7 @@ fn load_disk(home: &Path) -> Option<AgyLimits> {
         .and_then(|f| crate::store::read_capped(f, CACHE_READ_MAX))
         .ok()
         .and_then(|b| serde_json::from_slice::<AgyLimits>(&b).ok())
-        .filter(|l| !l.groups.is_empty())
+        .and_then(checked)
 }
 
 fn save_disk(home: &Path, limits: &AgyLimits) {
@@ -190,7 +209,8 @@ fn run_probe(binary: &Path, now: i64) -> Option<AgyLimits> {
 
 /// Reads Antigravity limits using `bin` (when present), honoring the 120s memory+disk TTL unless `refresh` is true.
 /// Concurrent cold-cache callers share a single in-flight probe per `home`, and consecutive `refresh: true` calls
-/// within `REFRESH_COOLDOWN` (5s) reuse the cached snapshot without spawning `agy`.
+/// within `REFRESH_COOLDOWN` (5s) reuse the cached snapshot without spawning `agy`. A failed probe returns the last
+/// good snapshot (memory, else disk), whose `updated_at` says its age.
 pub fn read_with_bin(
     bin: Option<&Path>,
     home: &Path,
@@ -238,8 +258,9 @@ pub fn read_with_bin(
             if let Some(ref limits) = probed {
                 save_disk(home, limits);
             }
-            store_cache(home, now, refresh, probed.clone());
-            return probed;
+            let good = probed.or_else(|| cached(home));
+            store_cache(home, now, refresh, good.clone());
+            return good;
         }
     };
     if let Some(sig) = existing {
@@ -257,6 +278,16 @@ pub fn read_with_bin(
         .lock()
         .ok()
         .and_then(|c| c.get(home).and_then(|e| e.limits.clone()))
+}
+
+/// The last snapshot of `home`, from memory or disk, at any age. Never starts `agy`: the status bar reads on a timer,
+/// and a snapshot says when it was made.
+pub fn cached(home: &Path) -> Option<AgyLimits> {
+    let kept = CACHE
+        .lock()
+        .ok()
+        .and_then(|c| c.get(home).and_then(|e| e.limits.clone()));
+    kept.or_else(|| load_disk(home))
 }
 
 fn store_cache(home: &Path, fetched_at: i64, is_refresh: bool, limits: Option<AgyLimits>) {

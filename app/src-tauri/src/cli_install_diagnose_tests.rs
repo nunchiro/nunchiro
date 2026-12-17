@@ -184,6 +184,44 @@ fn diagnose_run_bounded_kills_descendant_process_group_and_joins_reader() {
 }
 
 #[test]
+fn diagnose_run_bounded_does_not_hang_when_setsid_grandchild_holds_stdout() {
+    struct KillPid(PathBuf);
+    impl Drop for KillPid {
+        fn drop(&mut self) {
+            if let Ok(text) = std::fs::read_to_string(&self.0)
+                && let Ok(pid) = text.trim().parse::<libc::pid_t>()
+                && pid > 1
+            {
+                // SAFETY: test cleanup of the setsid grandchild PID recorded by this test.
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+        }
+    }
+    let d = Dir::new();
+    let pidfile = d.0.join("grandchild.pid");
+    let _cleanup = KillPid(pidfile.clone());
+    let mut cmd = std::process::Command::new("/bin/sh");
+    // Child spawns a setsid() grandchild that inherits stdout and sleeps 4s, then child exits 0.
+    // A blocking reader thread + join() hangs for the full 4s; non-blocking poll times out at 300ms.
+    cmd.args([
+        "-c",
+        "python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(4)' \"$1\" & echo started; sleep 0.05; exit 0",
+        "sh",
+        pidfile.to_str().unwrap(),
+    ]);
+    let started = std::time::Instant::now();
+    let res = crate::cli_install::run_bounded(cmd, std::time::Duration::from_millis(300), 4096);
+    assert!(res.is_err(), "expected timeout error, got {res:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "run_bounded hung waiting on setsid grandchild stdout: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn diagnose_summary_uses_passive_permissions_without_safari_probe() {
     let src =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli_install.rs"))

@@ -292,15 +292,71 @@ fn diagnose_cli_cmd(data_home: Option<&Path>) -> Command {
     cmd
 }
 
+fn set_nonblocking(fd: libc::c_int) -> Result<(), String> {
+    // SAFETY: `fd` is an open stdout pipe owned by this function.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 {
+        return Err(format!(
+            "cannot inspect CLI stdout flags: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `fd` is valid; setting O_NONBLOCK has no memory safety hazards.
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(format!(
+            "cannot set CLI stdout non-blocking: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+fn drain_nonblocking(
+    stdout: &mut std::process::ChildStdout,
+    kept: &mut Vec<u8>,
+    cap: usize,
+) -> Result<bool, String> {
+    let mut chunk = [0u8; 4096];
+    loop {
+        match stdout.read(&mut chunk) {
+            Ok(0) => return Ok(true),
+            Ok(n) => {
+                let space = cap.saturating_sub(kept.len());
+                if space > 0 {
+                    kept.extend_from_slice(&chunk[..n.min(space)]);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("reading nunchiro diagnose stdout failed: {e}")),
+        }
+    }
+}
+
+fn kill_process_group(child: &mut std::process::Child, pid: u32, reaped: bool) {
+    if let Ok(pgid) = libc::pid_t::try_from(pid)
+        && pgid > 0
+    {
+        // SAFETY: `child` was placed in process group `pid` via `process_group(0)`.
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
+    if !reaped {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 /// Runs `cmd` in its own process group with null stdin/stderr, bounded stdout (`cap` bytes), and
-/// bounded wall-clock timeout. On timeout or error the entire process group is killed before reaping
-/// so descendant stdout holders close immediately and the reader thread always joins cleanly.
+/// bounded wall-clock timeout using non-blocking `libc::poll` (no background reader thread, so
+/// even a `setsid()` grandchild holding stdout open cannot defeat the timeout deadline).
 pub(crate) fn run_bounded(
     mut cmd: Command,
     timeout: Duration,
     cap: usize,
 ) -> Result<String, String> {
-    use std::os::unix::process::CommandExt;
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
     cmd.process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -309,61 +365,71 @@ pub(crate) fn run_bounded(
         .spawn()
         .map_err(|e| format!("cannot run nunchiro CLI: {e}"))?;
     let pid = child.id();
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "nunchiro CLI stdout unavailable".to_string())?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let _ = (&mut stdout).take(cap as u64).read_to_end(&mut kept);
-        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-        let _ = tx.send(kept);
-    });
-    let kill_group = |child: &mut std::process::Child| {
-        if let Ok(pgid) = libc::pid_t::try_from(pid)
-            && pgid > 0
-        {
-            // SAFETY: `child` was placed in process group `pid` via `process_group(0)` and has not been reaped yet.
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+    let Some(mut stdout) = child.stdout.take() else {
+        kill_process_group(&mut child, pid, false);
+        return Err("nunchiro CLI stdout unavailable".into());
     };
-    let deadline = std::time::Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            _ => break None,
-        }
-    };
-    let Some(status) = status else {
-        kill_group(&mut child);
-        let _ = reader.join();
-        return Err("nunchiro diagnose timed out".into());
-    };
-    if !status.success() {
-        kill_group(&mut child);
-        let _ = reader.join();
-        return Err(format!("nunchiro diagnose exited with {status}"));
+    if let Err(e) = set_nonblocking(stdout.as_raw_fd()) {
+        kill_process_group(&mut child, pid, false);
+        return Err(e);
     }
-    let out = match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-        Ok(out) => {
-            let _ = reader.join();
-            out
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut kept = Vec::new();
+    let mut eof = false;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+
+    loop {
+        if exit_status.is_none()
+            && let Ok(Some(st)) = child.try_wait()
+        {
+            if !st.success() {
+                kill_process_group(&mut child, pid, true);
+                return Err(format!("nunchiro diagnose exited with {st}"));
+            }
+            exit_status = Some(st);
         }
-        Err(_) => {
-            kill_group(&mut child);
-            let _ = reader.join();
-            return Err("nunchiro diagnose output timed out".into());
+        if eof && exit_status.is_some() {
+            return Ok(String::from_utf8_lossy(&kept).into_owned());
         }
-    };
-    Ok(String::from_utf8_lossy(&out).into_owned())
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            kill_process_group(&mut child, pid, exit_status.is_some());
+            return Err("nunchiro diagnose timed out".into());
+        }
+        if !eof {
+            let slice_ms = remaining
+                .min(Duration::from_millis(20))
+                .as_millis()
+                .clamp(1, i32::MAX as u128) as libc::c_int;
+            let mut pfd = libc::pollfd {
+                fd: stdout.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `pfd` points to one valid `pollfd` struct with an open descriptor.
+            let rc = unsafe { libc::poll(&mut pfd, 1, slice_ms) };
+            if rc > 0 {
+                match drain_nonblocking(&mut stdout, &mut kept, cap) {
+                    Ok(done) => eof = done,
+                    Err(e) => {
+                        kill_process_group(&mut child, pid, exit_status.is_some());
+                        return Err(e);
+                    }
+                }
+            } else if rc < 0
+                && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            {
+                kill_process_group(&mut child, pid, exit_status.is_some());
+                return Err(format!(
+                    "polling nunchiro diagnose stdout failed: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        } else {
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
 }
 
 fn is_path_delimiter(c: char) -> bool {

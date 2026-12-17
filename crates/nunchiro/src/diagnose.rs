@@ -150,57 +150,40 @@ fn is_numeric_release(s: &str) -> bool {
     valid_part(major) && valid_part(minor) && patch.is_none_or(valid_part)
 }
 
-fn extract_semver_token(tok: &str) -> Option<&str> {
+fn extract_numeric_semver(tok: &str) -> Option<&str> {
     let s = tok.strip_prefix('v').unwrap_or(tok);
-    if s.is_empty() || s.len() > SUMMARY_VERSION_MAX {
+    if s.is_empty() || s.len() > SUMMARY_VERSION_MAX || !is_numeric_release(s) {
         return None;
-    }
-    let (core, suffix) = match s.find(['-', '+']) {
-        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
-        None => (s, None),
-    };
-    if !is_numeric_release(core) {
-        return None;
-    }
-    if let Some(suf) = suffix {
-        if suf.is_empty()
-            || suf.len() > 16
-            || !suf.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
-            || suf.split('.').any(str::is_empty)
-        {
-            return None;
-        }
-        // Reject hex-like suffixes of >= 16 hex chars (e.g. a commit or token digest).
-        let hex_run = suf
-            .split('.')
-            .any(|seg| seg.len() >= 16 && seg.bytes().all(|b| b.is_ascii_hexdigit()));
-        let all_hex = suf.bytes().filter(u8::is_ascii_hexdigit).count() >= 16;
-        if hex_run || all_hex {
-            return None;
-        }
     }
     Some(s)
 }
 
-/// Strict closed SemVer grammar for tool versions (`nunchiro`, `claude`, `codex`): extracts only
-/// the first `^\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.]{1,16})?$` token (optional leading `v`,
-/// rejecting hex-like suffixes >= 16 hex chars, max 32 chars); drops every other word/token.
+/// Strict closed pure-numeric SemVer grammar for tool versions (`nunchiro`, `claude`, `codex`):
+/// extracts only the first `^\d+\.\d+(?:\.\d+)?$` token (optional leading `v` stripped, no `-pre`
+/// or `+build` suffixes), and rejects any incomplete token at a `VERSION_MAX` truncation boundary.
 fn sanitize_tool_version(raw: &str) -> String {
+    let truncated = raw.chars().count() >= VERSION_MAX && !raw.ends_with(char::is_whitespace);
     let stripped = strip_ansi_and_controls(raw);
-    stripped
-        .split_whitespace()
-        .find_map(extract_semver_token)
+    let mut toks: Vec<&str> = stripped.split_whitespace().collect();
+    if truncated {
+        let _ = toks.pop();
+    }
+    toks.into_iter()
+        .find_map(extract_numeric_semver)
         .map(str::to_string)
         .unwrap_or_else(|| "unavailable".into())
 }
 
 /// Strict closed OS release grammar: accepts only `^(Darwin|Linux) \d+\.\d+(?:\.\d+)?$` from the
-/// first two whitespace tokens; otherwise returns `"unavailable"`.
+/// first two whitespace tokens (rejecting a truncated 2nd token); otherwise returns `"unavailable"`.
 fn sanitize_os_version(raw: &str) -> String {
+    let truncated = raw.chars().count() >= VERSION_MAX && !raw.ends_with(char::is_whitespace);
     let stripped = strip_ansi_and_controls(raw);
     let mut toks = stripped.split_whitespace();
-    match (toks.next(), toks.next()) {
-        (Some(os @ ("Darwin" | "Linux")), Some(ver)) if is_numeric_release(ver) => {
+    match (toks.next(), toks.next(), toks.next()) {
+        (Some(os @ ("Darwin" | "Linux")), Some(ver), third)
+            if is_numeric_release(ver) && (!truncated || third.is_some()) =>
+        {
             format!("{os} {ver}")
         }
         _ => "unavailable".into(),

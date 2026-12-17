@@ -1213,6 +1213,42 @@ fn diagnose_summary_ignores_malformed_only_machines() {
 }
 
 #[test]
+fn diagnose_summary_rejects_truncated_version_suffix_and_keeps_pure_numeric() {
+    // Truncation-boundary attack: 178 x's + space + "1.2.3+" + 32 uppercase hex gets cut at VERSION_MAX (200),
+    // leaving 15 hex chars in the '+' suffix. Must emit zero hex characters.
+    let h = Home::new();
+    let pad = "x".repeat(178);
+    let hex = "ABCDEF0123456789ABCDEF0123456789";
+    h.cli("claude", &format!("printf '{pad} 1.2.3+{hex}\\n'"));
+    h.cli("codex", "echo 'codex 1.2.3-rc.1+deadbeef'");
+    let out = h.run_args(&["--summary"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("  claude: unavailable\n"), "{text}");
+    assert!(text.contains("  codex: unavailable\n"), "{text}");
+    for leaked in ["ABCDEF", "deadbeef", "rc.1", "1.2.3+"] {
+        assert!(!text.contains(leaked), "{leaked} leaked into:\n{text}");
+    }
+
+    // Real tool formats with pure numeric SemVer keep working cleanly.
+    h.cli("claude", "echo '2.1.76 (Claude Code)'");
+    h.cli("codex", "echo 'codex-cli 0.177.3'");
+    let out = h.run_args(&["--summary"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("  claude: 2.1.76\n"), "{text}");
+    assert!(text.contains("  codex: 0.177.3\n"), "{text}");
+}
+
+#[test]
 fn diagnose_rejects_intermediate_symlink_and_creates_fresh_home() {
     let h = Home::new();
     // (a) Intermediate symlink `/safe/link/data`: must be rejected, nothing written to target.

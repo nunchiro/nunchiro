@@ -302,6 +302,8 @@ pub fn handle_verb(
         }
     };
     record_verb_outcome(home, caller, &log_bundle, &verb, &res, None);
+    // The owner can have begun to sign in since.
+    let read_text = read_text && !super::taint::locked(home, &log_bundle);
     facts::show_session(caller, &mut res, read_text);
     res
 }

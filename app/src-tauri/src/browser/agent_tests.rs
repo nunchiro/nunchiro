@@ -647,6 +647,35 @@ fn owner_takeover_moves_the_agent_to_that_tab() {
     assert_eq!(with_space(space, |s| s.moved), None, "Forget clears it");
 }
 
+fn chip(space: &str) -> Value {
+    let mut state = json!({});
+    super::super::place::add_to(&mut state, space);
+    state["place"]["site"]["domain"].clone()
+}
+
+/// The chip names the address the owner types into: what the window is told when he takes tab 2, or looks at another tab
+/// while he has the space, is about that tab.
+#[test]
+fn the_chip_names_the_tab_the_owner_is_on() {
+    use super::super::{control, owner_acts, place, shown};
+    let space = "test-chip-tab";
+    two_tabs(space);
+    place::note(space, &tab_label(space, 1), "https://one.example".into());
+    place::note(space, &tab_label(space, 2), "https://two.example".into());
+    let mut told = Value::Null;
+    shown(space, Some(2), || told = chip(space)).unwrap();
+    assert_eq!(told, Value::Null, "the agent has the space: nothing to say");
+    assert_eq!(with_space(space, |s| s.current), 0);
+
+    owner_acts(space, &tab_label(space, 2), || told = chip(space));
+    assert_eq!(told, "two.example", "taken on tab 2");
+    control::held_by_owner(space);
+    shown(space, None, || told = chip(space)).unwrap();
+    assert_eq!(told, "one.example", "he looks at tab 1");
+    assert!(shown(space, Some(9), || ()).is_err());
+    place::forget(space);
+}
+
 /// Security review r1 MUST 1: after the owner took over tab 2, the agent's first page-changing verb is refused, nothing is
 /// done, and the answer names tab 2; the next one runs. Reading verbs pass; a snapshot (fresh numbers of tab 2) and the
 /// agent's own `tab` verb end the refusal.

@@ -62,8 +62,8 @@ export function SignInCard({ d, core, who, onAnswer, t }: { d: Decision; core: C
 
   if (!ask) return null;
   const seen = now?.place ?? ask.place;
-  // An address that cannot be read now is never shown as if it still stood.
-  const place: VerifiedPlace = unread && seen.web ? { ...seen, web: { state: 'unread' } } : seen;
+  // What cannot be read now is never shown as if it still stood, also an app that had no website.
+  const place: VerifiedPlace = unread ? { ...seen, web: { state: 'unread' } } : seen;
   const app = plain(place.app_name || place.bundle_id);
   const title = t(`hands.sign.${KINDS.includes(ask.kind) ? ask.kind : 'other'}` as Key, { who: plain(who), app });
   const off = busy || !!doing;
@@ -75,7 +75,11 @@ export function SignInCard({ d, core, who, onAnswer, t }: { d: Decision; core: C
     setRefused('');
     setDoing(op);
     sendHands(core, op, target)
-      .then((r) => setNow((r as Now).place ? (r as Now) : null))
+      .then((r) => {
+        const read = (r as Now).place ? (r as Now) : null;
+        setNow(read);
+        if (read) setUnread(false); // the takeover read the app itself
+      })
       .catch((e) => setRefused(rawError(e)))
       .finally(() => setDoing(null));
   };

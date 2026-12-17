@@ -155,8 +155,12 @@ pub(super) fn redact_json_reply(value: &mut Value) {
     walk(value, None);
 }
 
-/// Whether the caller may see the window text of `bundle_id` now: the owner, and a session whose lease says so.
+/// Whether the caller may see the window text of `bundle_id` now: the owner, and a session whose lease says so. Nobody
+/// while the app is locked after a sign-in.
 pub(super) fn may_read_text(home: &Path, caller: &HandsCaller, bundle_id: &str) -> bool {
+    if taint::locked(home, bundle_id) {
+        return false;
+    }
     caller.session_id.as_deref().is_none_or(|sid| {
         lease::for_home(home)
             .list(Some(sid), crate::queue::now_ms())

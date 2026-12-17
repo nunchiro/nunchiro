@@ -1,7 +1,7 @@
 //! The address the owner reads on the control chip while they have a browser: the origin of the page that view committed
 //! last. WebKit says it (`didCommitNavigation`), never the page and never the agent. WKWebView.URL is the address of a
 //! page still on its way during a load, so it is not read here.
-use super::{agent, control};
+use super::{agent, control, frames};
 use nunchiro_vocab::WebPlace;
 use serde_json::{Value, json};
 use std::sync::{Mutex, MutexGuard};
@@ -11,9 +11,21 @@ struct Page {
     space: String,
     label: String,
     origin: String,
-    /// The origin when the owner took the space, or the first one of a tab that opened since then.
-    first: Option<String>,
+    /// The frame of another address that loaded last in this page. The owner may type into it, and the page around it
+    /// decides where it lies, so both are shown. A frame that goes away or moves home keeps its place here until the
+    /// page does: WebKit says nothing when a frame is taken out.
+    frame: Option<String>,
+    /// `origin` and `frame` when the owner took the space, or the first ones of a tab that opened since then.
+    first: Option<(String, Option<String>)>,
+    /// The pages of this view that had such a frame, by origin: (page, frame).
+    framed: Vec<(String, String)>,
+    /// The main frame was last asked to go back or forward. WebKit then shows the kept page with its frames and reports
+    /// none of them, so they are read from `framed`.
+    back: bool,
 }
+
+/// Different page origins remembered for each view; past it the oldest goes.
+const FRAMED_MAX: usize = 64;
 
 static PAGES: Mutex<Vec<Page>> = Mutex::new(Vec::new());
 
@@ -35,26 +47,63 @@ pub(super) fn committed(
     }
 }
 
-fn note(space: &str, label: &str, origin: String) {
+pub(super) fn note(space: &str, label: &str, origin: String) {
     let held = control::held(space);
     let mut all = pages();
-    let at = all.iter().position(|p| p.label == label);
-    let first = match at.map(|i| all.swap_remove(i)) {
-        Some(old) => old.first,
-        None => held.then(|| origin.clone()),
+    let Some(p) = all.iter_mut().find(|p| p.label == label) else {
+        all.push(Page {
+            space: space.into(),
+            label: label.into(),
+            first: held.then(|| (origin.clone(), None)),
+            origin,
+            frame: None,
+            framed: Vec::new(),
+            back: false,
+        });
+        return;
     };
-    all.push(Page {
-        space: space.into(),
-        label: label.into(),
-        origin,
-        first,
-    });
+    p.frame = p
+        .back
+        .then(|| p.framed.iter().find(|(page, _)| *page == origin))
+        .flatten()
+        .map(|(_, frame)| frame.clone());
+    p.origin = origin;
+    p.back = false;
+}
+
+/// The main frame of `label` was asked to load something: `back` for the Back and Forward of its history.
+pub(super) fn asked(label: &str, back: bool) {
+    if let Some(p) = pages().iter_mut().find(|p| p.label == label) {
+        p.back = back;
+    }
+}
+
+/// A frame inside the page of `label` loads `url`, as WebKit reports it. A frame with no address of its own (`data:`, a
+/// broken one) has the origin `null`, which reads as an address nobody can check.
+pub(super) fn framed(label: &str, url: &str) {
+    if url.starts_with("about:") {
+        return; // a blank frame belongs to the page that made it
+    }
+    let origin = tauri::Url::parse(url).map_or("null".into(), |u| u.origin().ascii_serialization());
+    let mut all = pages();
+    let Some(p) = all.iter_mut().find(|p| p.label == label) else {
+        return;
+    };
+    if origin == p.origin {
+        return;
+    }
+    p.framed.retain(|(page, _)| *page != p.origin);
+    if p.framed.len() >= FRAMED_MAX {
+        p.framed.remove(0);
+    }
+    p.framed.push((p.origin.clone(), origin.clone()));
+    p.frame = Some(origin);
 }
 
 /// The owner takes the space: what its tabs show now is where they began.
 pub(super) fn begin(space: &str) {
     for p in pages().iter_mut().filter(|p| p.space == space) {
-        p.first = Some(p.origin.clone());
+        p.first = Some((p.origin.clone(), p.frame.clone()));
     }
 }
 
@@ -66,55 +115,16 @@ pub(super) fn forget(space: &str) {
 pub(super) fn add_to(state: &mut Value, space: &str) {
     let label = agent::current_label(space);
     if let Some(p) = pages().iter().find(|p| p.label == label) {
-        state["place"] = json!(WebPlace::read(Some(&p.origin), Some(&p.origin)));
-        state["moved"] = json!(p.first.as_ref().is_some_and(|f| *f != p.origin));
+        let near = p.frame.as_ref().unwrap_or(&p.origin);
+        // Without the frame reports a frame of another address would pass for the page: say nothing is known instead.
+        let near = frames::are_seen().then_some(near.as_str());
+        state["place"] = json!(WebPlace::read(near, Some(&p.origin)));
+        state["moved"] = json!(p.first.as_ref().is_some_and(|(origin, frame)| {
+            *origin != p.origin || (p.frame.is_some() && *frame != p.frame)
+        }));
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn go(space: &str, url: &str) {
-        let url = tauri::Url::parse(url).unwrap();
-        let label = agent::current_label(space);
-        note(space, &label, url.origin().ascii_serialization());
-    }
-
-    fn shown(space: &str) -> Value {
-        let mut state = json!({});
-        add_to(&mut state, space);
-        state
-    }
-
-    #[test]
-    fn the_chip_shows_the_committed_origin_and_says_when_it_changed() {
-        let space = "t-place";
-        assert_eq!(shown(space), json!({}), "no page yet");
-        go(space, "https://login.example.co.uk/a?token=1");
-        control::held_by_owner(space);
-        begin(space);
-        let at = shown(space);
-        assert_eq!(at["place"]["state"], "ok");
-        assert_eq!(at["place"]["site"]["domain"], "example.co.uk");
-        assert_eq!(at["moved"], false);
-        assert!(!at.to_string().contains("token"), "{at}");
-
-        go(space, "https://login.example.co.uk/next");
-        assert_eq!(shown(space)["moved"], false, "the same site");
-        go(space, "https://xn--pple-43d.com/");
-        let at = shown(space);
-        assert_eq!(
-            (&at["moved"], &at["place"]["site"]["idn"]),
-            (&json!(true), &json!(true))
-        );
-        go(space, "http://login.example.co.uk/");
-        assert_eq!(shown(space)["place"]["state"], "http");
-        go(space, "about:blank");
-        assert_eq!(shown(space)["place"]["state"], "unread");
-        begin(space);
-        assert_eq!(shown(space)["moved"], false, "a new takeover starts there");
-        forget(space);
-        assert_eq!(shown(space), json!({}));
-    }
-}
+#[path = "place_tests.rs"]
+mod tests;

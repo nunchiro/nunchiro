@@ -12,11 +12,27 @@ use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
 use serde_json::{Value, json};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const APP: &str = "com.apple.TextEdit";
 const SECRET: &str = "hunter2-CANARY";
+/// A hash that a guess of the window's title could be checked against.
+const TITLE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// The lock of process `pid` as `bundle`.
+fn lock_of(pid: i32, bundle: &str) -> taint::Lock {
+    let (start_sec, start_usec) = broker::process_start_stamp(pid).unwrap();
+    taint::Lock {
+        bundle_id: bundle.into(),
+        team_id: "APPLE".into(),
+        pid,
+        start_sec,
+        start_usec,
+        created_at_ms: 1,
+        form: None,
+    }
+}
 
 /// What a `sign_in_*` job says of process `pid`.
 pub(super) fn process(pid: i32) -> Value {
@@ -34,8 +50,12 @@ struct Screen {
     says: Value,
     /// `sign_in_form` finds the form gone.
     form_gone: bool,
+    /// The owner's lock comes while this job runs.
+    locks_during: &'static str,
     /// Every job but the control ones: its op or verb, with its arguments.
     jobs: Vec<(String, Value)>,
+    /// Where a test hears the control jobs: `op bundle`.
+    tell: Option<mpsc::Sender<String>>,
     /// Whether the app was locked and whether the owner had the app, when the drain was asked for.
     at_drain: Option<(bool, bool)>,
 }
@@ -61,12 +81,18 @@ impl Helper {
         let thread = std::thread::spawn(move || {
             while !ends.load(Ordering::SeqCst) {
                 let wait = Duration::from_millis(20);
-                if let Some(job) = jobs.next_with_protocol(None, vec![], Some(version), wait)
-                    && job.id != 0
-                {
-                    let reply = answer(&home, &mut lock(&screen), &job);
-                    jobs.done(job.id, reply).unwrap();
+                let Some(job) = jobs.next_with_protocol(None, vec![], Some(version), wait) else {
+                    continue;
+                };
+                if job.id == 0 {
+                    let bundle = job.args["bundle_id"].as_str().unwrap_or("*");
+                    if let Some(tell) = &lock(&screen).tell {
+                        let _ = tell.send(format!("{} {bundle}", job.op));
+                    }
+                    continue;
                 }
+                let reply = answer(&home, &mut lock(&screen), &job);
+                jobs.done(job.id, reply).unwrap();
             }
         });
         assert!(b.wait_until_attached(Duration::from_secs(5)));
@@ -92,6 +118,9 @@ fn answer(home: &Path, s: &mut Screen, job: &broker::HandsJob) -> Result<Value, 
     let check = job.args["precheck"] == json!(true);
     let name = if check { "check" } else { verb };
     s.jobs.push((name.to_string(), job.args.clone()));
+    if name == s.locks_during {
+        taint::add(home, lock_of(s.app.id() as i32, APP)).unwrap();
+    }
     if job.op.starts_with("sign_in_") {
         if job.op == "sign_in_drain" {
             s.at_drain = Some((taint::locked(home, APP), !steer::taken(home).is_empty()));
@@ -106,11 +135,17 @@ fn answer(home: &Path, s: &mut Screen, job: &broker::HandsJob) -> Result<Value, 
         "snapshot" => json!({
             "snapshot_id": format!("live-{}", s.jobs.len()),
             "window_title": SECRET,
-            "elements": [{ "index": 1, "role": "AXTextField", "label": "Password", "value": SECRET }],
+            "elements": [
+                { "index": 1, "role": "AXTextField", "label": "Password", "value": SECRET, "witness_hash": TITLE_HASH },
+                { "index": 2, "role": "AXRow", "title": SECRET, "label": SECRET, "description": SECRET },
+            ],
             "texts": [{ "text": SECRET }],
             "png_b64": VALID_1PX_PNG_B64, "png_sha256": valid_1px_png_sha(),
         }),
-        "screenshot" | "scroll" => json!({
+        "windows" => {
+            json!({ "windows": [{ "index": 0, "title": SECRET, "witness_hash": TITLE_HASH }] })
+        }
+        "screenshot" | "scroll" | "witness_pick" | "live_stream_start" => json!({
             "window_title": SECRET,
             "png_b64": VALID_1PX_PNG_B64, "png_sha256": valid_1px_png_sha(),
         }),
@@ -143,7 +178,9 @@ impl Fixture {
             app: Command::new("/bin/sleep").arg("600").spawn().unwrap(),
             says: json!({}),
             form_gone: false,
+            locks_during: "",
             jobs: vec![],
+            tell: None,
             at_drain: None,
         }));
         let f = Self {
@@ -318,8 +355,11 @@ impl Fixture {
             "{when}"
         );
         let scrolled = self.verb(HandVerb::Scroll { down: true });
-        for data in [&seen, &scrolled] {
-            assert!(!data.to_string().contains(SECRET), "{when}: {data}");
+        let windows = self.verb(HandVerb::Windows { app: APP.into() });
+        for data in [&seen, &scrolled, &windows] {
+            for gone in [SECRET, "witness_hash", TITLE_HASH] {
+                assert!(!data.to_string().contains(gone), "{when}: {data}");
+            }
             assert!(data.get("png_sha256").is_none(), "{when}");
         }
         assert!(
@@ -512,12 +552,69 @@ fn the_window_hears_that_the_address_changed() {
     assert_eq!(state, OriginState::Unread, "its own warning");
 }
 
-/// The password page came up only while the owner was in the app: its form is learned then, and the proof ends the lock.
+/// The helper was starting the picture when the owner's lock came: it is stopped again, and nothing of it is kept.
+#[test]
+fn a_picture_that_was_on_its_way_when_the_lock_came_is_dropped() {
+    let listen = |f: &Fixture| {
+        let (tell, told) = mpsc::channel();
+        lock(&f.screen).tell = Some(tell);
+        // In any order, and other jobs may come between.
+        move |mut ops: Vec<&str>| {
+            while !ops.is_empty() {
+                let told = told
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap_or_else(|e| panic!("the helper never heard {ops:?}: {e}"));
+                ops.retain(|op| told != format!("{op} {APP}"));
+            }
+        }
+    };
+    let f = Fixture::new("signin-live-race");
+    let hears = listen(&f);
+    lock(&f.screen).locks_during = "live_stream_start";
+    let told = f
+        .owner(HandsReq::LiveStreamStart {
+            bundle_id: APP.into(),
+            window_id: None,
+        })
+        .unwrap_err();
+    assert!(told.contains("would_show_secret"), "{told}");
+    assert_eq!(live::for_home(&f.home.0).stream_gen(APP), None);
+    hears(vec!["live_stream_stop", "witness_evict"]);
+
+    let f = Fixture::new("signin-pick-race");
+    let hears = listen(&f);
+    lock(&f.screen).locks_during = "witness_pick";
+    let told = f
+        .owner(HandsReq::WitnessPick {
+            bundle_id: APP.into(),
+            window_id: None,
+        })
+        .unwrap_err();
+    assert!(told.contains("would_show_secret"), "{told}");
+    assert!(witness::latest(&f.home.0, queue::now_ms()).is_none());
+    hears(vec!["witness_evict"]);
+}
+
+/// Of two forms the proof of one ends nothing: the owner has to clear the lock, or the process has to end.
+#[test]
+fn a_second_form_during_the_takeover_leaves_the_lock_to_the_owner() {
+    let f = Fixture::new("signin-two-forms");
+    let form = |c: &str| json!({ "form": c.repeat(64), "form_window": 7 });
+    f.says(form("a"));
+    f.take_over().unwrap();
+    f.says(form("b"));
+    f.place();
+    f.hand_back().unwrap();
+    lock(&f.screen).form_gone = true;
+    f.assert_fenced("one of two forms is gone");
+    assert!(f.jobs("sign_in_form").is_empty());
+}
+
 #[test]
 fn the_lock_ends_when_the_helper_proves_that_the_form_is_gone() {
     let f = Fixture::new("signin-form");
-    f.take_over().unwrap();
     f.says(json!({ "form": "f".repeat(64), "form_window": 7 }));
+    f.take_over().unwrap();
     f.place();
     lock(&f.screen).form_gone = true;
     assert_eq!(f.look()["reason"], json!("owner_in_control"));
@@ -594,17 +691,7 @@ fn while_any_app_is_locked_an_old_helper_takes_no_picture() {
     let f = Fixture::speaking("signin-old-picture", 2);
     assert_eq!(f.shoot()["ok"], json!(true));
     let pid = lock(&f.screen).app.id() as i32;
-    let (start_sec, start_usec) = broker::process_start_stamp(pid).unwrap();
-    let elsewhere = taint::Lock {
-        bundle_id: "com.apple.Preview".into(),
-        team_id: "APPLE".into(),
-        pid,
-        start_sec,
-        start_usec,
-        created_at_ms: 1,
-        form: None,
-    };
-    taint::add(&f.home.0, elsewhere).unwrap();
+    taint::add(&f.home.0, lock_of(pid, "com.apple.Preview")).unwrap();
     let data = f.shoot();
     assert_eq!(data["reason"], json!("pixel_witness_unavailable"), "{data}");
 }
@@ -672,7 +759,7 @@ fn the_card_shows_what_nunchiro_read_and_goes_with_the_hand_back() {
         ("sign_in", "TextEdit")
     );
     assert_eq!(place.web.as_ref().unwrap().state, OriginState::Http);
-    assert_eq!(note.as_deref(), Some("This is bank.com, see"));
+    assert_eq!(note.as_deref(), Some("This is see"));
     assert_eq!(items[0].text, "sign in to TextEdit by hand");
     let again = f.ask_sign_in(None).unwrap();
     assert_eq!(f.cards().len(), 1, "one card for one app");

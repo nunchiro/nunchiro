@@ -80,7 +80,7 @@ const PUBLIC_SUFFIXES = new Set([
   'herokuapp.com', 'appspot.com', 'cloudfront.net', 'amazonaws.com',
   'web.app', 'firebaseapp.com', 'blogspot.com', 'workers.dev',
   'azurewebsites.net', 's3.amazonaws.com', 'fly.dev', 'onrender.com',
-  'railway.app', 'supabase.co', 'glitch.me', 'replit.dev',
+  'railway.app', 'up.railway.app', 'supabase.co', 'glitch.me', 'replit.dev',
 ]);
 
 export function cleanHosts(list: unknown): string[] {

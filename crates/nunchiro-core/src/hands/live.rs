@@ -662,6 +662,7 @@ pub(crate) fn handle_live_stream_start(
         }
     };
     finish_live_stream_start(
+        home,
         &store,
         &leases,
         &broker,
@@ -672,6 +673,7 @@ pub(crate) fn handle_live_stream_start(
 }
 
 fn finish_live_stream_start(
+    home: &Path,
     store: &LiveStore,
     leases: &super::lease::LeaseManager,
     broker: &super::broker::Broker,
@@ -705,6 +707,18 @@ fn finish_live_stream_start(
         }
         return Err(super::HandsRefusalCode::AppDenied
             .format("Hands lease ended while starting live stream"));
+    }
+    // The owner can have begun to sign in while the helper started the stream: its own stop went out before this one ran.
+    let fenced = super::signin::refuse_picture(home, verified_bundle).and_then(|()| {
+        super::steer::check_read(home, verified_bundle).map_err(|held| {
+            super::HandsRefusalCode::Handoff.format(&format!("{}: {}", held.reason, held.detail))
+        })
+    });
+    if let Err(told) = fenced {
+        store.clear_bundle(verified_bundle);
+        broker.request_live_stream_stop(Some(verified_bundle));
+        broker.request_witness_evict(verified_bundle);
+        return Err(told);
     }
     match store.update_stream_meta_if_gen(verified_bundle, stream_gen, &window_title, finish_ms) {
         StreamMetaUpdate::Updated => Ok(super::HandsReply::LiveStreamStatus {

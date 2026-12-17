@@ -17,6 +17,81 @@ fn the_agents_line_is_one_short_plain_line_without_an_address() {
     assert_eq!(line(&"é".repeat(500)).unwrap().chars().count(), NOTE_MAX);
 }
 
+/// Every spelling a reader takes for an address goes, and ordinary words stay.
+#[test]
+fn no_spelling_of_an_address_gets_into_the_agents_line() {
+    for spoof in [
+        "accounts.google.com/signin",
+        "appleid.apple.com",
+        "192.168.1.1:8443/auth",
+        "user@login.example.com",
+        "https:/accounts.google.com",
+        "https\u{ff1a}//accounts\u{ff0e}google\u{ff0e}com",
+        "accounts\u{3002}google\u{ff61}com",
+        "accounts.google.com\u{ff0f}signin",
+        "ａｃｃｏｕｎｔｓ．ｇｏｏｇｌｅ．ｃｏｍ",
+        "accounts\u{200b}.google.com",
+        "accounts\u{2024}google\u{2024}com",
+        "g\u{43e}\u{43e}gle.com",
+        "google.\u{441}\u{43e}\u{43c}",
+        "(accounts.google.com),",
+        "\u{201c}accounts.google.com\u{201d}",
+        "site:accounts.google.com",
+        "bank.xn--p1ai",
+        "ACCOUNTS.GOOGLE.COM.",
+        "10.0.0.1",
+        "[2001:db8::1]",
+        "2001:db8::1",
+        "localhost:3000",
+        "https:\\\\accounts.google.com",
+    ] {
+        let said = note_line(Some(&format!("Sign in at {spoof} now")));
+        assert_eq!(said.as_deref(), Some("Sign in at now"), "{spoof}");
+    }
+    for prose in [
+        "Please sign in to save your draft.",
+        "It is 10:30, and/or 24/7. Use v2.0, e.g. 3.5 of it... OK?",
+        "Wait for the code: it has 6 digits (not 4).",
+        "저장하려면 로그인하세요. 감사합니다.",
+        "続けるにはサインインしてください。下書きを保存します。",
+    ] {
+        assert_eq!(note_line(Some(prose)).as_deref(), Some(prose));
+    }
+    let long = format!("{}accounts.google.com", "a ".repeat(50_000));
+    assert!(note_line(Some(&long)).unwrap().chars().count() <= NOTE_MAX);
+}
+
+/// A title is what a guess could be checked against, and a row's name is often the message or the person itself.
+#[test]
+fn hide_takes_window_titles_row_names_and_the_hashes_of_them() {
+    let row = |role: &str| {
+        json!({
+            "role": role, "title": "CANARY", "label": "CANARY", "description": "CANARY", "witness_hash": "CANARY",
+        })
+    };
+    let mut data = json!({
+        "witness_hash": "CANARY",
+        "expected_witness_hash": "CANARY",
+        "window_state_hash": "CANARY",
+        "windows": [
+            { "index": 0, "title": "CANARY" },
+            { "index": 1, "title": "Window 1" },
+        ],
+        "elements": [row("AXRow"), row("AXCell"), row("AXOutlineRow"), row("AXTab")],
+        "tree": { "role": "AXWindow", "children": [row("AXRow")] },
+    });
+    hide(&mut data);
+    assert!(!data.to_string().contains("CANARY"), "{data}");
+    assert!(!data.to_string().contains("_hash"), "{data}");
+    assert_eq!(data["windows"][0]["title"], taint::HIDDEN);
+    assert_eq!(data["windows"][1]["title"], "Window 1");
+    for i in 0..4 {
+        for key in ["title", "label", "description"] {
+            assert_eq!(data["elements"][i][key], taint::HIDDEN, "{i} {key}");
+        }
+    }
+}
+
 /// A helper that ignores "labels only" still leaks nothing.
 #[test]
 fn hide_takes_every_text_and_picture_out() {

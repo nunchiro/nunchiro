@@ -168,20 +168,28 @@ fn the_file_holds_only_names_numbers_and_a_hash() {
     );
 }
 
-/// A form seen later is kept, and one that is not seen again is not forgotten.
+/// The proof of one form says nothing about another: a lock names a form only when it is the only one ever seen.
 #[test]
-fn the_form_is_learned_once_and_kept() {
+fn a_lock_names_a_form_only_when_it_is_the_only_one() {
     let h = Home::new("form");
     let app = App::start();
-    add(&h.0, app.lock()).unwrap();
-    let seen = Lock {
-        form: form(7),
-        ..app.lock()
-    };
-    add(&h.0, seen.clone()).unwrap();
-    add(&h.0, app.lock()).unwrap();
-    assert_eq!(locks(&h.0).unwrap(), std::slice::from_ref(&seen));
-    remove(&h.0, &seen).unwrap();
+    let with = |form: Option<Form>| Lock { form, ..app.lock() };
+    add(&h.0, with(form(7))).unwrap();
+    add(&h.0, with(None)).unwrap();
+    assert_eq!(
+        locks(&h.0).unwrap(),
+        [with(form(7))],
+        "one that is not seen again is not forgotten"
+    );
+    add(&h.0, with(form(8))).unwrap();
+    assert_eq!(locks(&h.0).unwrap(), [with(None)], "a second form");
+    add(&h.0, with(form(8))).unwrap();
+    assert_eq!(
+        locks(&h.0).unwrap(),
+        [with(None)],
+        "what was typed before this form came up has no proof"
+    );
+    remove(&h.0, &app.lock()).unwrap();
     assert!(!any(&h.0));
 }
 

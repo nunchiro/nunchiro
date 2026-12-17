@@ -1162,8 +1162,10 @@ fn store_picked_witness(
     #[cfg(test)]
     run_after_picked_witness_store_hook();
     evict_picked_witness_if_lease_ended(home, verified_bundle)?;
-    signin::refuse_picture(home, verified_bundle)
-        .inspect_err(|_| witness::clear_bundle(home, verified_bundle))?;
+    signin::refuse_picture(home, verified_bundle).inspect_err(|_| {
+        witness::clear_bundle(home, verified_bundle);
+        broker::for_home(home).request_witness_evict(verified_bundle);
+    })?;
     let verified_b64 = witness::read_png_b64(home, &stored.png_sha256, finish_ms)?;
     log::for_home(home).record(log::NewStepLog {
         ts_ms: finish_ms,

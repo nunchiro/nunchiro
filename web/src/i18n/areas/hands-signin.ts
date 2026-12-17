@@ -29,6 +29,7 @@ declare module '../index' {
     'hands.pane.lockedAll': true;
     'hands.pane.clearLock': true;
     'hands.pane.clearLockTip': true;
+    'hands.pane.clearAllTip': true;
   }
 }
 
@@ -60,4 +61,5 @@ export const en = {
   'hands.pane.lockedAll': 'All apps are hidden from agents: the list of sign-ins cannot be read',
   'hands.pane.clearLock': 'Clear sign-in lock',
   'hands.pane.clearLockTip': 'Agents can read and use {app} again. Do this only when no password or code shows in it.',
+  'hands.pane.clearAllTip': 'Agents can read and use every app again. Do this only when no password or code shows in any of them.',
 };

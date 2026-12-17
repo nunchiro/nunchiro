@@ -6,6 +6,7 @@ mod agent; // V2.5-20 (WP2)
 mod annotate; // V2.5-22 (WP4)
 mod constructors;
 pub mod control; // V2.5-21 (WP3)
+mod frames;
 pub mod keys; // ticket 535
 mod place;
 #[cfg(debug_assertions)]
@@ -334,12 +335,25 @@ fn find_tab(app: &AppHandle, space: &str, tab: Option<u32>) -> Result<tauri::Web
         .ok_or_else(|| "The browser view is not open".to_string())
 }
 
+/// The tab he acts on first, then `tell`: what it tells the window is about the current tab, address included.
+fn owner_acts(space: &str, label: &str, tell: impl FnOnce()) {
+    agent::owner_on(space, label);
+    tell();
+}
+
+/// The pane now shows tab `tab`. While the owner has the space that is the page he types in, so the chip must name it.
+fn shown(space: &str, tab: Option<u32>, tell: impl FnOnce()) -> Result<(), String> {
+    if control::held(space) {
+        owner_acts(space, &agent::tab_of(space, tab)?, tell);
+    }
+    Ok(())
+}
+
 /// The owner drives tab `tab` from the toolbar: he has the space (WP3) and that tab becomes the agent's current one (`owner_on`).
 /// A tab number outside the space is refused before anything is taken.
 fn drive(app: &AppHandle, space: &str, tab: Option<u32>) -> Result<tauri::Webview, String> {
     let label = agent::tab_of(space, tab)?;
-    control::take(app, space, None);
-    agent::owner_on(space, &label);
+    owner_acts(space, &label, || control::take(app, space, None));
     app.get_webview(&label)
         .ok_or_else(|| "The browser view is not open".to_string())
 }
@@ -665,9 +679,11 @@ pub fn browser_show(
 ) -> Result<(), String> {
     main_window_only(&webview)?; // it carries the profile pick
     if tab.is_some_and(|n| n != 1) {
-        return show_tab(&app, &space, tab, (x, y, w, h));
+        show_tab(&app, &space, tab, (x, y, w, h))?;
+    } else {
+        show(&app, &space, &url, (x, y, w, h), profile.as_deref())?;
     }
-    show(&app, &space, &url, (x, y, w, h), profile.as_deref())
+    shown(&space, tab, || control::refresh(&app, &space))
 }
 
 /// Hides the view (tab not shown, pane closed); the page stays loaded. A tab that is gone is already hidden.

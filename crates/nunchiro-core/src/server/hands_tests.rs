@@ -1196,7 +1196,8 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-fn lease_and_step_cards(sessions: &mut Sessions, seat: &str) -> (String, String) {
+/// One open card of every kind that only this Mac's window may say Yes to.
+fn window_only_cards(sessions: &mut Sessions, seat: &str) -> [String; 3] {
     let lease =
         crate::hands::step::build_lease_card(seat, "com.apple.TextEdit", "APPLE", None, None);
     let witness = crate::hands::step::LiveElementWitness {
@@ -1217,10 +1218,19 @@ fn lease_and_step_cards(sessions: &mut Sessions, seat: &str) -> (String, String)
         "a".repeat(64),
         None,
     );
-    (
-        sessions.queue.ask_owner(seat, lease).unwrap(),
-        sessions.queue.ask_owner(seat, step).unwrap(),
-    )
+    let sign_in = crate::queue::OwnerAsk::HandsHandoff {
+        space: seat.into(),
+        kind: "sign_in".into(),
+        place: nunchiro_vocab::VerifiedPlace {
+            app_name: "TextEdit".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            signer: None,
+            web: None,
+        },
+        note: None,
+    };
+    [lease, step, sign_in].map(|card| sessions.queue.ask_owner(seat, card).unwrap())
 }
 
 /// Only the window on this Mac may approve a Hands card. The owner socket and a verified SSH relay are refused in
@@ -1231,7 +1241,7 @@ fn hands_yes_on_core_sock_or_from_ssh_relay_is_refused_and_deny_is_allowed() {
     use crate::queue::Answer;
     let home = scratch_home("yes-window-only");
     let mut s = Sessions::open(&home).unwrap();
-    let (lease, step) = lease_and_step_cards(&mut s, "sess-sock");
+    let cards = window_only_cards(&mut s, "sess-sock");
     let plain = |item: &str, answer: Answer| {
         Request::Approval(ApprovalReq::Answer {
             item: item.into(),
@@ -1246,7 +1256,7 @@ fn hands_yes_on_core_sock_or_from_ssh_relay_is_refused_and_deny_is_allowed() {
             confirmed: true,
         })
     };
-    for item in [&lease, &step] {
+    for item in &cards {
         for relay in [false, true] {
             for answer in [Answer::AllowOnce, Answer::Choose { index: 0 }] {
                 for mut req in [plain(item, answer.clone()), window(item, answer.clone())] {
@@ -1288,8 +1298,8 @@ fn hands_yes_without_window_origin_is_refused_at_claim_time() {
     .unwrap();
     crate::hands::lease::for_home(&home).set_kill_switch_ready(true);
     let mut s = Sessions::open(&home).unwrap();
-    let (lease, step) = lease_and_step_cards(&mut s, "sess-claim");
-    for item in [&lease, &step] {
+    let cards = window_only_cards(&mut s, "sess-claim");
+    for item in &cards {
         let err = s
             .handle(Request::Approval(ApprovalReq::Answer {
                 item: item.clone(),
@@ -1490,7 +1500,7 @@ fn a_window_yes_under_a_stop_grants_one_lease_and_leaves_the_stop() {
     .unwrap();
     crate::hands::latch::set(&home, &[crate::hands::latch::LatchScope::All]);
     let sessions = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
-    let (lease, _) = lease_and_step_cards(&mut sessions.lock().unwrap(), "sess-yes");
+    let [lease, ..] = window_only_cards(&mut sessions.lock().unwrap(), "sess-yes");
     let broker = crate::hands::broker::for_home(&home);
     let _ = broker.next_with_protocol(None, vec![], Some(4), Duration::from_millis(5));
     let b = broker.clone();

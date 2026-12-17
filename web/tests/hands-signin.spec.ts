@@ -129,6 +129,25 @@ test('an_address_that_cannot_be_read_any_more_does_not_stay_on_the_card', async 
   await expect(docked(page).locator('.vp-site')).toHaveCount(0);
 });
 
+test('an_app_without_a_website_that_cannot_be_read_offers_no_filling', async ({ page, chatCore }) => {
+  const s = chatCore.chat('Release Bot');
+  let closed = true;
+  const core = signIn(place());
+  await wire(page, (m) => (m.owner_decisions = [card(s.id, place())]), (r) => (closed && r.op === 'hands_sign_in_place' ? { Err: 'effect_blocked: the app is closed' } : core.reply(r)));
+  await openChat(page, s.id);
+  const banner = docked(page).locator('.vp');
+  await expect(banner).toHaveAttribute('data-verified-place', 'unread');
+  await expect(banner).toHaveAttribute('data-fill', 'off');
+  await expect(banner).not.toContainText('no website');
+
+  // The start of the takeover reads the app again: what it found stands, also before the next read of the card.
+  closed = false;
+  core.reply = ((reply) => (r: Request) => (r.op === 'hands_sign_in_place' ? { Err: 'effect_blocked: late' } : reply(r)))(core.reply);
+  const seen = banner.evaluate((e) => new Promise((done) => new MutationObserver(() => e.getAttribute('data-fill') === 'ready' && done(e.getAttribute('data-verified-place'))).observe(e, { attributes: true })));
+  await docked(page).getByRole('button', { name: 'I’ll do it' }).click();
+  expect(await seen).toBe('app');
+});
+
 test('the_agents_line_is_plain_text_apart_from_the_address', async ({ page, chatCore }) => {
   const s = chatCore.chat('Release Bot');
   const core = signIn();
@@ -187,9 +206,39 @@ test('a_paired_device_says_answer_on_the_mac', async ({ app, core, browser }) =>
   await expect(ask.getByRole('button')).toHaveText(['Deny']);
 });
 
-test('the_pane_ends_a_takeover_and_clears_a_sign_in_lock', async ({ app, core }) => {
+/** The window with the Hands pane open beside the terminal. */
+function paneLayout(core: { home: string }) {
   const zone = (id: string, widgets: string) => `[[root.children]]\nid = "${id}"\nwidgets = [${widgets}]\n`;
   fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n[root]\nid = "main"\nsplit = "row"\n${zone('term', '"terminal", "composer"')}${zone('hands-slot', '"hands"')}`);
+}
+
+test('the_pane_clears_locks_that_have_no_app_name', async ({ app, core }) => {
+  paneLayout(core);
+  let locks: object[] = [{ bundle_id: '*' }, { bundle_id: 'com.example.unnamed', app_name: null }];
+  const broken: string[] = [];
+  app.on('pageerror', (e) => broken.push(String(e)));
+  const sent = await wire(app, () => {}, (r) => {
+    if (r.op === 'hands_clear_sign_in_lock') locks = locks.filter((l) => (l as { bundle_id: string }).bundle_id !== r.bundle_id);
+    if (r.op !== 'hands_pane_state') return r.op.startsWith('hands_') ? { Ok: { type: 'hands_ack' } } : undefined;
+    return { Ok: { type: 'hands_pane_state', available: true, kill_switch_ready: true, hotkey: '⌃⌥⌘.', leases: [], log: [], sign_in_locks: locks } };
+  });
+  await openWindow(app, {}, core);
+  const rows = app.locator('[data-hands-pane]').getByRole('region', { name: 'Sign-in' });
+  const all = rows.locator('[data-sign-in-lock="*"]');
+  const unnamed = rows.locator('[data-sign-in-lock="com.example.unnamed"]');
+  await expect(all).toContainText('All apps are hidden from agents');
+  await expect(all.getByRole('button')).toHaveAttribute('title', /^Agents can read and use every app again\./);
+  await expect(unnamed).toContainText('com.example.unnamed is hidden from agents after a sign-in');
+  await unnamed.getByRole('button', { name: 'Clear sign-in lock' }).click();
+  await expect(unnamed).toHaveCount(0);
+  await all.getByRole('button', { name: 'Clear sign-in lock' }).click();
+  await expect(rows).toHaveCount(0);
+  expect(sent.filter((r) => r.op !== 'hands_pane_state').map((r) => r.bundle_id)).toEqual(['com.example.unnamed', '*']);
+  expect(broken).toEqual([]);
+});
+
+test('the_pane_ends_a_takeover_and_clears_a_sign_in_lock', async ({ app, core }) => {
+  paneLayout(core);
   const slack = { bundle_id: 'com.tinyspeck.slackmacgap', app_name: 'Slack' };
   let takeovers: object[] = [{ session_id: 's1', since_ms: 1, ...slack }];
   let locks: object[] = [slack, { bundle_id: 'com.apple.mail', app_name: 'Mail' }];

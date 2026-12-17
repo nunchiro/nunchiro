@@ -27,7 +27,7 @@ fn owner() -> std::sync::MutexGuard<'static, Vec<(String, Option<String>)>> {
     OWNER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn views() -> std::sync::MutexGuard<'static, Vec<(usize, String, String)>> {
+pub(super) fn views() -> std::sync::MutexGuard<'static, Vec<(usize, String, String)>> {
     VIEWS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -167,7 +167,10 @@ pub fn watch(wv: &tauri::Webview, space: &str) {
     APP.get_or_init(|| wv.app_handle().clone());
     let _ = wv.with_webview(move |pv| {
         // SAFETY: Tauri runs this on the main thread with the live WKWebView.
-        unsafe { mac::report_failed_loads(pv.inner().cast()) };
+        unsafe {
+            super::frames::report(pv.inner().cast());
+            mac::report_failed_loads(pv.inner().cast());
+        }
         let at = pv.inner() as usize;
         let mut v = views();
         v.retain(|(p, ..)| *p != at);
@@ -280,6 +283,16 @@ fn failed(view: usize, error: String, code: isize, url: String) {
             "browser-failed",
             json!({"space": space, "tab": tab, "error": error, "code": code, "url": url}),
         );
+    }
+}
+
+/// `change` what is known of browser view `view`'s tab, by its label, and tell the window when that is news to the owner.
+pub(super) fn on_tab(view: usize, change: impl FnOnce(&str)) {
+    if let Some((space, label)) = tab_of_view(view) {
+        change(&label);
+        if let Some(app) = APP.get() {
+            refresh(app, &space);
+        }
     }
 }
 

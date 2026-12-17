@@ -49,6 +49,77 @@ fn the_registrable_domain_stands_apart() {
     }
 }
 
+/// The bold part is what its owner had to register. A label that is a public suffix in one country is an ordinary name in
+/// another, so `google.go.ai` is a name under `go.ai` that its owner gave away, and it is never bold.
+#[test]
+fn only_a_real_public_suffix_moves_the_bold_part() {
+    for (host, before, domain) in [
+        ("accounts.google.go.ai", "accounts.google.", "go.ai"),
+        ("login.web.io", "login.", "web.io"),
+        ("google.me.io", "google.", "me.io"),
+        ("google.id.ai", "google.", "id.ai"),
+        ("google.in.ai", "google.", "in.ai"),
+        ("google.info.io", "google.", "info.io"),
+        ("google.web.de", "google.", "web.de"),
+        ("google.co.de", "google.", "co.de"),
+        ("accounts.google.co.uk", "accounts.", "google.co.uk"),
+        ("accounts.google.co.kr", "accounts.", "google.co.kr"),
+        ("accounts.google.co.jp", "accounts.", "google.co.jp"),
+        ("accounts.google.com.au", "accounts.", "google.com.au"),
+        ("accounts.google.com.br", "accounts.", "google.com.br"),
+        ("accounts.google.com.hk", "accounts.", "google.com.hk"),
+        ("accounts.google.com.tr", "accounts.", "google.com.tr"),
+        ("accounts.google.com.ua", "accounts.", "google.com.ua"),
+        ("accounts.google.com.ng", "accounts.", "google.com.ng"),
+        ("accounts.google.co.th", "accounts.", "google.co.th"),
+        ("accounts.google.co.il", "accounts.", "google.co.il"),
+        ("accounts.google.co.za", "accounts.", "google.co.za"),
+        ("accounts.google.co.id", "accounts.", "google.co.id"),
+        ("accounts.google.co.ke", "accounts.", "google.co.ke"),
+        ("accounts.google.com.np", "accounts.", "google.com.np"),
+        ("www.service.gov.uk", "www.", "service.gov.uk"),
+        ("a.b.go.jp", "a.", "b.go.jp"),
+        (
+            "accounts-google.up.railway.app",
+            "",
+            "accounts-google.up.railway.app",
+        ),
+        (
+            "login.google.s3.us-east-1.amazonaws.com",
+            "login.",
+            "google.s3.us-east-1.amazonaws.com",
+        ),
+        (
+            "google.s3-website-us-west-2.amazonaws.com",
+            "",
+            "google.s3-website-us-west-2.amazonaws.com",
+        ),
+        (
+            "google.s3.dualstack.eu-west-1.amazonaws.com",
+            "",
+            "google.s3.dualstack.eu-west-1.amazonaws.com",
+        ),
+        (
+            "google.execute-api.ap-northeast-2.amazonaws.com",
+            "",
+            "google.execute-api.ap-northeast-2.amazonaws.com",
+        ),
+        (
+            "google.s3.cn-north-1.amazonaws.com.cn",
+            "",
+            "google.s3.cn-north-1.amazonaws.com.cn",
+        ),
+        ("s3.google.amazonaws.com", "s3.", "google.amazonaws.com"),
+    ] {
+        let s = site(&format!("https://{host}"));
+        assert_eq!(
+            (s.before.as_str(), s.domain.as_str()),
+            (before, domain),
+            "{host}"
+        );
+    }
+}
+
 /// The Cyrillic letters of "аррӏе" draw like "apple". The card shows `xn--` and a warning, never the letters alone.
 #[test]
 fn a_host_with_other_letters_is_shown_as_punycode_with_a_warning() {
@@ -126,6 +197,10 @@ fn another_address_is_a_move_and_only_a_good_one_may_be_filled() {
     assert!(
         !at(Some(WebPlace::read(None, None))).moved_from(&first),
         "unread is its own warning"
+    );
+    assert!(
+        first.moved_from(&at(Some(WebPlace::read(None, None)))),
+        "nobody saw this address before the owner started"
     );
     assert!(first.may_fill() && at(None).may_fill());
     for web in [

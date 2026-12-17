@@ -147,6 +147,7 @@ pub(crate) const PUBLIC_SUFFIXES: &[&str] = &[
     "fly.dev",
     "onrender.com",
     "railway.app",
+    "up.railway.app",
     "supabase.co",
     "glitch.me",
     "replit.dev",

@@ -11,12 +11,25 @@ struct SignInPage {
     var outermost: String?
     /// The password field, when one is there.
     var secure: (any AXNode)?
+    /// The window has tabs, and what is in the others is not listed.
+    var tabs = false
+}
+
+/// All that a look through a window found.
+struct PageScan {
+    var secures: [any AXNode] = []
+    /// The origin of every web page and frame, from the outside in; nil for one that has no address.
+    var pages: [String?] = []
+    var tabs = 0
+    var complete = true
 }
 
 extension AXEngine {
     private static let signInNodes = 1500
     private static let signInSeconds: Double = 0.8
-    private static let formFieldRoles: Set<String> = ["AXTextField", "AXSecureTextField", "AXComboBox"]
+    private static let formFieldRoles: Set<String> = [
+        "AXTextField", "AXSecureTextField", "AXComboBox", "AXTextArea", "AXSearchField",
+    ]
 
     /// The chain from `node` to its window. Nil when it breaks off before one: an outer frame could be missing. A web page
     /// lives in a process of its own, so a node of another process is read too.
@@ -33,57 +46,90 @@ extension AXEngine {
         return nil
     }
 
-    /// Looks through `window` from the top, so a page is found before what is in it.
-    private func findPage(in window: any AXNode) -> (secure: (any AXNode)?, web: (any AXNode)?, complete: Bool) {
+    /// Whether a node is a tab, as a tab bar, a tab view and a page's own tab list show theirs.
+    private static func isTab(_ attrs: BatchedNodeAttrs, inTabGroup: Bool) -> Bool {
+        let role = attrs.role.value ?? ""
+        return attrs.subrole.value == "AXTabButton" || (inTabGroup && (role == "AXRadioButton" || role == "AXTab"))
+    }
+
+    /// Looks through all of `window` from the top, so a page comes before the frames in it.
+    private func scan(_ window: any AXNode) -> PageScan {
         let deadline = Date().addingTimeInterval(Self.signInSeconds)
-        var queue: [any AXNode] = [window]
+        var queue: [(node: any AXNode, inTabGroup: Bool)] = [(window, false)]
         var at = 0
-        var web: (any AXNode)?
-        var complete = true
+        var found = PageScan()
         while at < queue.count {
-            if at >= Self.signInNodes || Date() >= deadline { return (nil, web, false) }
-            let node = queue[at]
+            if at >= Self.signInNodes || Date() >= deadline {
+                found.complete = false
+                break
+            }
+            let (node, inTabGroup) = queue[at]
             at += 1
             let attrs = node.readBatchedAttrs()
             if attrs.role.status == .error || attrs.subrole.status == .error {
-                complete = false
+                found.complete = false
                 continue
             }
-            if Self.isSecureAttrs(attrs) { return (node, web, complete) }
-            if web == nil, attrs.role.value == "AXWebArea" { web = node }
+            if Self.isSecureAttrs(attrs) { found.secures.append(node) }
+            if Self.isTab(attrs, inTabGroup: inTabGroup) { found.tabs += 1 }
+            if attrs.role.value == "AXWebArea" { found.pages.append(attrs.url.value.flatMap(Self.originKey(from:))) }
             let (children, status) = node.childrenWithStatus()
-            if status == .error { complete = false }
-            queue.append(contentsOf: children)
+            if status == .error { found.complete = false }
+            let tabs = inTabGroup || attrs.role.value == "AXTabGroup"
+            queue.append(contentsOf: children.map { ($0, tabs) })
         }
-        return (nil, web, complete)
+        return found
     }
 
-    /// The page that has the keyboard, else the one with a password field, else the first one of the window.
+    /// The frame `node` is in and the page around it. Nil origins when they cannot be read, nil when it is in no page.
+    private func framesAround(_ node: any AXNode) -> (near: String?, out: String?)? {
+        guard let chain = chainToWindow(node) else { return (nil, nil) }
+        let origins = chain.filter { $0.attrs.role.value == "AXWebArea" }
+            .map { $0.attrs.url.value.flatMap(Self.originKey(from:)) }
+        guard let near = origins.first, let out = origins.last else { return nil }
+        return (near, out)
+    }
+
+    /// Where the owner's words would go. A password field with the keyboard says it alone. Otherwise the whole window is
+    /// read: the keyboard in the outer page must not hide a form in a frame from elsewhere, so a frame of another origin
+    /// is what the owner reads. Frames without a password field count only while the window has no password field in a
+    /// page: a login page with, say, a captcha from elsewhere is still itself.
     func signInPage(focused: (any AXNode)?, window: (any AXNode)?, webExpected: Bool) -> SignInPage {
         var page = SignInPage(web: webExpected)
-        var start: (any AXNode)?
-        if let focused {
-            if isSingleSecureNode(focused) { page.secure = focused }
-            let inPage = chainToWindow(focused)?.contains { $0.attrs.role.value == "AXWebArea" } ?? false
-            if page.secure != nil || inPage { start = focused }
+        let root = window ?? focused.flatMap { chainToWindow($0)?.last?.node }
+        let found = root.map(scan)
+        page.tabs = (found?.tabs ?? 0) > 1
+        if let focused, isSingleSecureNode(focused) {
+            page.secure = focused
+            if let frames = framesAround(focused) {
+                page.web = true
+                page.nearest = frames.near
+                page.outermost = frames.out
+            }
+            return page
         }
-        if start == nil, let window {
-            let found = findPage(in: window)
-            page.secure = found.secure
-            start = found.secure ?? found.web
-            if start == nil && !found.complete { page.web = true }
-        }
-        guard let start else { return page }
-        guard let chain = chainToWindow(start) else {
+        guard let found else { return page }
+        page.secure = found.secures.first
+        // What was not read can be the frame with the form.
+        guard found.complete else {
             page.web = true
             return page
         }
-        let pages = chain.filter { $0.attrs.role.value == "AXWebArea" }
-        if let near = pages.first, let out = pages.last {
-            page.web = true
-            page.nearest = near.attrs.url.value.flatMap(Self.originKey(from:))
-            page.outermost = out.attrs.url.value.flatMap(Self.originKey(from:))
+        let forms = found.secures.compactMap { field in framesAround(field).map { (field: field, frames: $0) } }
+        var places = [focused.flatMap(framesAround)].compactMap { $0 } + forms.map(\.frames)
+        if forms.isEmpty { places += found.pages.map { (near: $0, out: $0) } }
+        guard let first = places.first else { return page }
+        page.web = true
+        if let unread = places.first(where: { $0.near == nil || $0.out == nil }) {
+            page.outermost = unread.out
+            return page
         }
+        let shown = places.first { $0.near != $0.out }
+            ?? places.first { $0.near != first.near }.map { (near: $0.near, out: first.out) }
+            ?? first
+        page.nearest = shown.near
+        page.outermost = shown.out
+        page.secure = forms.first { $0.frames.near == shown.near }?.field ?? page.secure
         return page
     }
 
@@ -97,31 +143,56 @@ extension AXEngine {
         return Self.sha256Hex(parts.joined(separator: "\u{1f}"))
     }
 
+    /// Whether the tree of an app can be trusted to show all there is. An Electron app lists an empty window without any
+    /// error until its accessibility is switched on and its page has been built.
+    static func treeIsReady(electron: Bool, switchOn: () -> [String: Any]?, populated: () -> Bool) -> Bool {
+        !electron || (switchOn() == nil && populated())
+    }
+
+    /// Why the form cannot be called gone, before any window is read; nil when the windows can say it. `open`: the numbers
+    /// of the app's windows on every Space. `listed`: those of the windows that accessibility lists, which are the ones of
+    /// this Space.
+    static func formProofGap(browser: Bool, ready: Bool, open: [UInt32], listed: [UInt32?]) -> String? {
+        // A tab behind the one that shows is not listed at all.
+        if browser { return "tabs" }
+        if !ready { return "unread" }
+        return open.allSatisfy { listed.contains($0) } ? nil : "other_space"
+    }
+
     /// Why the form cannot be called gone; nil when it is gone. Every window is read to its last node: a password field,
-    /// the form's own field, a filled one-line field, or anything unread keeps the lock.
-    func signInFormStays(windows: [any AXNode], form: String, key: String) -> String? {
+    /// the form's own field, a filled field, tabs that can hide it, or anything unread keeps the lock. Every window of an
+    /// Electron app has a page, so one without is not built yet.
+    func signInFormStays(windows: [any AXNode], form: String, key: String, electron: Bool = false) -> String? {
         let deadline = Date().addingTimeInterval(maxSnapshotSeconds)
-        var queue = windows
+        var queue = windows.enumerated().map { (node: $1, window: $0, inTabGroup: false) }
+        var tabs = windows.map { _ in 0 }
+        var hasPage = windows.map { _ in false }
         var at = 0
         while at < queue.count {
             if at >= maxVisitedNodes || Date() >= deadline { return "unread" }
-            let node = queue[at]
+            let (node, window, inTabGroup) = queue[at]
             at += 1
             let attrs = node.readBatchedAttrs()
             if attrs.hasReadError { return "unread" }
             if Self.isSecureAttrs(attrs) { return "password_field" }
-            if Self.formFieldRoles.contains(attrs.role.value ?? "") {
+            if Self.isTab(attrs, inTabGroup: inTabGroup) {
+                tabs[window] += 1
+                if tabs[window] > 1 { return "tabs" }
+            }
+            let role = attrs.role.value ?? ""
+            if Self.formFieldRoles.contains(role) {
                 guard let name = formFingerprint(node, key: key) else { return "unread" }
                 if name == form { return "form" }
-                let (value, status, _) = node.rawValueWithStatus(role: attrs.role.value ?? "", maxBytes: 64)
+                let (value, status, _) = node.rawValueWithStatus(role: role, maxBytes: 64)
                 if status == .error { return "unread" }
                 if !(value ?? "").isEmpty { return "filled_field" }
             }
             let (children, status) = node.childrenWithStatus()
             if status == .error { return "unread" }
-            queue.append(contentsOf: children)
+            if role == "AXWebArea" && !children.isEmpty { hasPage[window] = true }
+            queue.append(contentsOf: children.map { ($0, window, inTabGroup || role == "AXTabGroup") })
         }
-        return nil
+        return electron && (windows.isEmpty || hasPage.contains(false)) ? "unread" : nil
     }
 
     func executeSignIn(op: String, args: [String: Any]) async throws -> [String: Any] {
@@ -187,7 +258,11 @@ extension AXEngine {
         }
         let app = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(app)
-        _ = ensureElectronManualAX(proc: proc, appElement: app, waitForTree: true)
+        defer { releaseManualAXIfUnused(for: ProcessKey(pid: proc.pid, startStamp: proc.startStamp)) }
+        guard electronTreeIsReady(proc, app) else {
+            out["web"] = true
+            return out
+        }
         let focused = axAttribute(app, kAXFocusedUIElementAttribute).flatMap { raw -> RealAXNode? in
             guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
             return RealAXNode(element: raw as! AXUIElement, timeoutSeconds: axTimeoutSeconds)
@@ -199,8 +274,9 @@ extension AXEngine {
         out["web"] = page.web
         if let near = page.nearest { out["nearest"] = near }
         if let outer = page.outermost { out["outermost"] = outer }
-        // Without its window's number the form could hide on another Space, so it is not named at all.
-        if let secure = page.secure,
+        // Without its window's number the form could hide on another Space, and behind a tab it is not listed, so it is not
+        // named at all: then only the end of the process or the owner ends the lock.
+        if !browser, !page.tabs, let secure = page.secure,
            let form = formFingerprint(secure, key: Self.processKey(proc)),
            let root = chainToWindow(secure)?.last?.node as? RealAXNode,
            let (wid, _) = resolveWindowID(
@@ -210,6 +286,13 @@ extension AXEngine {
             out["form_window"] = Int(wid)
         }
         return out
+    }
+
+    private func electronTreeIsReady(_ proc: VerifiedTargetProcess, _ app: AXUIElement) -> Bool {
+        Self.treeIsReady(
+            electron: proc.isElectron,
+            switchOn: { ensureElectronManualAX(proc: proc, appElement: app, waitForTree: true) },
+            populated: { hasPopulatedElectronTree(app, expectedPid: proc.pid) })
     }
 
     private func runSignInForm(proc: VerifiedTargetProcess, args: [String: Any]) throws -> [String: Any] {
@@ -223,28 +306,32 @@ extension AXEngine {
         setAXTimeout(app)
         var out = Self.identity(proc)
         out["gone"] = false
+        defer { releaseManualAXIfUnused(for: ProcessKey(pid: proc.pid, startStamp: proc.startStamp)) }
+        let ready = electronTreeIsReady(proc, app)
         let (raw, err) = axAttributeWithStatus(app, kAXWindowsAttribute)
-        guard err == .success, let windows = raw as? [AXUIElement] else {
+        // The list of all Spaces comes second: a window that opens in between is in it and was not read.
+        guard err == .success, let windows = raw as? [AXUIElement],
+              let all = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+                  as? [[String: Any]]
+        else {
             out["why"] = "unread"
             return out
         }
-        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        guard let list else {
-            out["why"] = "unread"
-            return out
-        }
-        // Accessibility lists the windows of this Space only: the form's own window has to be read or be closed.
-        let open = list.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == formWindow }
-        let read = windows.contains { w in
+        func number(_ entry: [String: Any], _ key: CFString) -> NSNumber? { entry[key as String] as? NSNumber }
+        let open = all.filter { entry in
+            number(entry, kCGWindowNumber)?.uint32Value == formWindow
+                || (number(entry, kCGWindowOwnerPID)?.int32Value == proc.pid
+                    && (number(entry, kCGWindowLayer)?.intValue ?? 0) == 0)
+        }.map { number($0, kCGWindowNumber)?.uint32Value ?? 0 }
+        let listed = windows.map { w in
             resolveWindowID(pid: proc.pid, windowElement: w, windowTitle: axString(w, kAXTitleAttribute) ?? "")?.0
-                == formWindow
         }
-        if open && !read {
-            out["why"] = "other_space"
-            return out
-        }
+        let browser = HandsPolicy.isPersonalBrowser(
+            bundleId: proc.bundleId, names: [proc.localizedName, proc.executableName])
         let nodes = windows.map { RealAXNode(element: $0, timeoutSeconds: axTimeoutSeconds) }
-        if let why = signInFormStays(windows: nodes, form: form, key: Self.processKey(proc)) {
+        if let why = Self.formProofGap(browser: browser, ready: ready, open: open, listed: listed)
+            ?? signInFormStays(windows: nodes, form: form, key: Self.processKey(proc), electron: proc.isElectron)
+        {
             out["why"] = why
             return out
         }
@@ -278,6 +365,49 @@ extension AXEngine {
         let byField = engine.signInPage(focused: nil, window: framed, webExpected: false)
         try check(byField.nearest == "https://evil.net" && byField.secure != nil, "the frame of the password field")
 
+        let search = #"{"role":"AXTextField","identifier":"search"}"#
+        func look(_ inner: String, focus: String? = nil) throws -> SignInPage {
+            let w = try window(inner)
+            return engine.signInPage(focused: focus.flatMap { w.findNode(byId: $0) }, window: w, webExpected: false)
+        }
+        let hidden = try look(web("https://a.com", name + "," + web("https://evil.net/login", secure)), focus: "name")
+        try check(
+            hidden.nearest == "https://evil.net" && hidden.outermost == "https://a.com",
+            "the keyboard in the outer page does not hide a password frame from elsewhere")
+        try check(hidden.secure != nil, "and that frame's form is named")
+        let decoy = #"{"id":"decoy","role":"AXSecureTextField"}"#
+        let two = try look(web("https://a.com", [name, decoy, web("https://evil.net", secure)].joined(separator: ",")), focus: "name")
+        try check(two.nearest == "https://evil.net", "a password field of the page itself does not hide it either")
+        let plain = try look(web("https://a.com/login", name + "," + secure), focus: "name")
+        try check(
+            plain.nearest == "https://a.com" && plain.outermost == "https://a.com" && plain.secure != nil,
+            "a login page of one origin, with the keyboard in the name field, has its form")
+        let captcha = web("https://a.com", name + "," + secure + "," + web("https://captcha.example", search))
+        try check(try look(captcha, focus: "name").nearest == "https://a.com", "a frame beside the form does not take its place")
+        try check(try look(captcha, focus: "pw").nearest == "https://a.com", "nor with the keyboard in the form")
+        for focus in ["name", nil] {
+            let early = try look(web("https://a.com", name + "," + web("https://evil.net", search)), focus: focus)
+            try check(
+                early.web && early.nearest == "https://evil.net" && early.outermost == "https://a.com",
+                "a frame from elsewhere is told before its password field comes up")
+        }
+        let broke = #"{"role":"AXGroup","ax_error":true}"#
+        let lost = try look(web("https://a.com", name + "," + broke), focus: "name")
+        try check(lost.web && lost.nearest == nil, "a page that was not read to its end is unread")
+        let long = Array(repeating: #"{"role":"AXGroup"}"#, count: Self.signInNodes).joined(separator: ",")
+        let cut = try look(web("https://a.com", name + "," + long), focus: "name")
+        try check(cut.web && cut.nearest == nil, "a page with too many parts is unread")
+
+        func tabs(_ n: Int) -> String {
+            let tab = #"{"role":"AXRadioButton","subrole":"AXTabButton"}"#
+            return #"{"role":"AXTabGroup","children":[\#(Array(repeating: tab, count: n).joined(separator: ","))]}"#
+        }
+        try check(try look(tabs(2) + "," + secure).tabs, "a window with tabs names no form")
+        try check(try !look(tabs(1) + "," + secure).tabs, "one tab hides nothing")
+
+        try check(Self.originKey(from: "https://[::1]:3000/x") == "https://[::1]:3000", "an IPv6 host keeps its brackets")
+        try check(Self.originKey(from: "http://[2001:DB8::1]/") == "http://[2001:db8::1]", "also without a port")
+
         let unread = try window(web(nil, name))
         let u = engine.signInPage(focused: unread.findNode(byId: "name"), window: unread, webExpected: false)
         try check(u.web && u.nearest == nil, "a page without an address is unread")
@@ -307,6 +437,42 @@ extension AXEngine {
         try check(try stays(#"{"role":"AXGroup","ax_error":true}"#) == "unread", "an unread part proves nothing")
         try check(
             try stays(#"{"role":"AXGroup","attr_errors":["children"]}"#) == "unread", "children that were not read")
-        try check(try stays(web("https://a.com", #"{"role":"AXStaticText","value":"Hi"}"#)) == nil, "the form is gone")
+        for role in ["AXTextArea", "AXSearchField"] {
+            try check(
+                try stays(#"{"role":"\#(role)","value":"hunter2"}"#) == "filled_field", "a value left in an \(role)")
+        }
+        try check(try stays(tabs(2)) == "tabs", "the form can be in a tab that does not show")
+        try check(try stays(tabs(1)) == nil, "one tab hides nothing")
+        let done = web("https://a.com", #"{"role":"AXStaticText","value":"Hi"}"#)
+        try check(try stays(done) == nil, "the form is gone")
+
+        func electron(_ inners: [String]) throws -> String? {
+            engine.signInFormStays(
+                windows: try inners.map { try window($0) }, form: print, key: "1.2.3", electron: true)
+        }
+        try check(try electron([done]) == nil, "the form of an Electron app is gone")
+        for empty in [[], [""], [#"{"role":"AXGroup"}"#], [web("https://a.com", "")], [done, ""]] {
+            try check(
+                try electron(empty) == "unread", "an Electron window whose page is not built proves nothing: \(empty)")
+        }
+        let yield: [String: Any] = ["handoff": true, "reason": "owner_active"]
+        try check(
+            !Self.treeIsReady(electron: true, switchOn: { yield }, populated: { true }),
+            "accessibility that was not switched on proves nothing")
+        try check(
+            !Self.treeIsReady(electron: true, switchOn: { nil }, populated: { false }), "nor does a tree that is not built")
+        try check(Self.treeIsReady(electron: true, switchOn: { nil }, populated: { true }), "a built tree can be read")
+        try check(
+            Self.treeIsReady(electron: false, switchOn: { yield }, populated: { false }), "a native app has no switch")
+
+        func gap(browser: Bool = false, ready: Bool = true, _ open: [UInt32], _ listed: [UInt32?]) -> String? {
+            Self.formProofGap(browser: browser, ready: ready, open: open, listed: listed)
+        }
+        try check(gap([7, 8], [8, 7]) == nil, "every window is listed")
+        try check(gap([7, 8], [7]) == "other_space", "a second window of the app on another Space")
+        try check(gap([7, 8], [7, nil]) == "other_space", "a window that cannot be told apart is not read")
+        try check(gap([], []) == nil, "an app without windows shows nothing")
+        try check(gap(ready: false, [7], [7]) == "unread", "a tree that is not ready")
+        try check(gap(browser: true, [7], [7]) == "tabs", "a browser always can have a tab that does not show")
     }
 }

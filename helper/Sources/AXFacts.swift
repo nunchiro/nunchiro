@@ -472,9 +472,11 @@ extension AXEngine {
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
-              let host = url.host?.lowercased(), !host.isEmpty else {
+              var host = url.host?.lowercased(), !host.isEmpty else {
             return nil
         }
+        // `URL.host` drops the brackets of an IPv6 address, and without them its colons read as a port.
+        if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
         if let port = url.port {
             return "\(scheme)://\(host):\(port)"
         }

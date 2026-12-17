@@ -76,7 +76,9 @@ impl VerifiedPlace {
             (None, now) => now.is_some(),
             (Some(a), Some(b)) => match (&a.site, &b.site) {
                 (Some(a), Some(b)) => a.origin != b.origin,
-                _ => false,
+                // It could not be read when the owner started, so this is the first address they can check.
+                (None, Some(_)) => true,
+                (_, None) => false,
             },
             (Some(_), None) => false,
         }
@@ -183,8 +185,9 @@ fn ascii_host(raw: &str) -> Option<(String, bool)> {
 }
 
 /// Where the registrable domain starts in `host`. Nunchiro carries no copy of the Public Suffix List: it knows common
-/// shared hosts and the usual second levels of country domains. The whole address is always shown beside it, so a
-/// suffix it does not know makes the bold part shorter and never hides who owns the rest.
+/// shared hosts and the second levels under which countries sell names. The whole address is always shown beside it, so a
+/// suffix it does not know makes the bold part shorter and never hides who owns the rest. The other way round is the
+/// danger: a name taken for a suffix puts the label before it, which anybody may choose, in bold.
 fn registrable(host: &str) -> usize {
     let labels: Vec<&str> = host.split('.').collect();
     if host.starts_with('[') || host.parse::<Ipv4Addr>().is_ok() || labels.len() < 2 {
@@ -194,23 +197,174 @@ fn registrable(host: &str) -> usize {
     let listed = |n: usize| {
         labels.len() >= n && {
             let t = tail(n);
-            PUBLIC_SUFFIXES.contains(&t.as_str()) || SHARED_HOSTS.contains(&t.as_str())
+            PUBLIC_SUFFIXES.contains(&t.as_str())
+                || SHARED_HOSTS.contains(&t.as_str())
+                || regional_aws(&t)
         }
     };
-    let country =
-        labels[labels.len() - 1].len() == 2 && COUNTRY_SECOND.contains(&labels[labels.len() - 2]);
-    let suffix = (2..=4)
+    let country = country_second(labels[labels.len() - 2], labels[labels.len() - 1]);
+    let suffix = (2..=6)
         .rev()
         .find(|n| listed(*n))
         .unwrap_or(1 + usize::from(country));
     host.len() - tail(suffix + 1).len()
 }
 
-/// Second levels under which countries sell names, as in `example.co.th`.
-const COUNTRY_SECOND: &[&str] = &[
-    "ac", "asn", "co", "com", "edu", "firm", "gen", "go", "gob", "gouv", "gov", "gv", "id", "in",
-    "ind", "info", "lg", "ltd", "me", "mil", "ne", "net", "nhs", "nom", "or", "org", "pe", "plc",
-    "re", "sch", "web",
+/// Whether `second.country` is a suffix under which that country sells names, as in `example.co.th`.
+fn country_second(second: &str, country: &str) -> bool {
+    COUNTRY_ANY.contains(&country)
+        || COUNTRY_SECOND
+            .iter()
+            .any(|(c, seconds)| *c == country && seconds.split(' ').any(|s| s == second))
+}
+
+/// The services of Amazon that give every customer a name of their own under a region, as in
+/// `example.s3.eu-west-1.amazonaws.com`.
+fn regional_aws(suffix: &str) -> bool {
+    let Some(service) = suffix
+        .strip_suffix(".amazonaws.com")
+        .or_else(|| suffix.strip_suffix(".amazonaws.com.cn"))
+    else {
+        return false;
+    };
+    let region = |r: &str| {
+        r.split('-').count() >= 3 && !r.contains('.') && r.ends_with(|c: char| c.is_ascii_digit())
+    };
+    if let Some((name, at)) = service.split_once('.') {
+        return match name {
+            "execute-api" => region(at),
+            "s3" | "s3-website" => region(at.strip_prefix("dualstack.").unwrap_or(at)),
+            _ => false,
+        };
+    }
+    let old = service.strip_prefix("s3-website-");
+    old.or_else(|| service.strip_prefix("s3-"))
+        .is_some_and(region)
+}
+
+/// Countries where every second level is such a suffix.
+const COUNTRY_ANY: &[&str] = &["er", "fk", "jm", "mm", "np", "pg"];
+
+/// The second levels under which a country sells names. A pair that is not here is an ordinary name: anybody can own
+/// `go.ai` or `web.io`.
+const COUNTRY_SECOND: &[(&str, &str)] = &[
+    ("uk", "ac co gov ltd me net nhs org plc police"),
+    ("au", "asn com edu gov id net org"),
+    ("nz", "ac co gen govt mil net org school"),
+    ("za", "ac co edu gov law net nom org school web"),
+    ("ie", "gov"),
+    ("jp", "ac ad co ed go gr lg ne or"),
+    ("kr", "ac co go hs mil ne or pe re sc"),
+    ("cn", "ac com edu gov mil net org"),
+    ("hk", "com edu gov idv net org"),
+    ("mo", "com edu gov net org"),
+    ("tw", "com edu gov idv mil net org"),
+    ("sg", "com edu gov net org"),
+    ("in", "ac co com edu firm gen gov ind mil net nic org res"),
+    ("id", "ac biz co go mil my net or sch web"),
+    ("my", "biz com edu gov mil name net org"),
+    ("ph", "com edu gov mil net ngo org"),
+    ("th", "ac co go in mi net or"),
+    ("vn", "ac biz com edu gov health info name net org pro"),
+    ("kh", "com edu gov net org"),
+    ("la", "com edu gov info net org"),
+    ("lk", "ac com edu gov net org sch"),
+    ("bd", "ac co com edu gov info mil net org sch tv"),
+    ("pk", "ac com edu gob gov net org web"),
+    (
+        "br",
+        "adv app art blog com dev eco edu eng gov ind inf jus med mil net org pro srv tv",
+    ),
+    ("ar", "com edu gob gov int mil net org"),
+    ("mx", "com edu gob net org"),
+    ("co", "com edu gov mil net nom org"),
+    ("pe", "com edu gob mil net nom org"),
+    ("cl", "co gob gov mil"),
+    ("ve", "co com edu gob gov info net org web"),
+    ("ec", "com edu fin gob gov info med mil net org pro"),
+    ("uy", "com edu gub mil net org"),
+    ("py", "com coop edu gov mil net org"),
+    ("bo", "com edu gob int mil net org tv"),
+    ("cr", "ac co ed fi go or sa"),
+    ("gt", "com edu gob ind mil net org"),
+    ("pa", "ac com edu gob med net nom org"),
+    ("do", "art com edu gob gov mil net org web"),
+    ("sv", "com edu gob org"),
+    ("hn", "com edu gob mil net org"),
+    ("ni", "ac co com edu gob net nom org"),
+    ("pr", "biz com edu gov info net org pro"),
+    ("tt", "co com edu gov net org"),
+    (
+        "tr",
+        "av bel biz com dr edu gen gov info k12 mil name net org pol tel tv web",
+    ),
+    ("il", "ac co gov idf k12 muni net org"),
+    ("ae", "ac co gov mil net org sch"),
+    ("sa", "com edu gov med net org pub sch"),
+    ("qa", "com edu gov mil net org sch"),
+    ("kw", "com edu gov net org"),
+    ("bh", "com edu gov net org"),
+    ("om", "co com edu gov med net org"),
+    ("jo", "com edu gov mil net org"),
+    ("lb", "com edu gov net org"),
+    ("eg", "ac com edu gov info mil net org sci"),
+    ("ma", "ac co gov net org press"),
+    ("tn", "com ens fin gov ind info net org"),
+    ("dz", "com edu gov net org"),
+    ("ly", "com edu gov med net org plc sch"),
+    ("ng", "com edu gov mil mobi name net org sch"),
+    ("gh", "com edu gov mil org"),
+    ("ke", "ac co go info me mobi ne or sc"),
+    ("tz", "ac co go hotel info me mil ne or sc tv"),
+    ("ug", "ac co com go ne or org sc"),
+    ("et", "biz com edu gov info name net org"),
+    ("zm", "ac co com edu gov net org sch"),
+    ("zw", "ac co gov mil org"),
+    ("bw", "ac co gov net org"),
+    ("mz", "ac co edu gov net org"),
+    ("mu", "ac co com gov net or org"),
+    ("sn", "com edu gouv org"),
+    ("ci", "ac co com ed edu go gouv net or org"),
+    ("cm", "co com gov net"),
+    ("ua", "com edu gov in net org"),
+    ("pl", "biz com edu gov info mil net nom org shop sklep"),
+    ("at", "ac co gv or"),
+    ("be", "ac"),
+    ("fr", "asso com gouv nom prd tm"),
+    ("es", "com edu gob nom org"),
+    ("pt", "com edu gov int net nome org publ"),
+    ("gr", "com edu gov net org"),
+    ("cy", "ac biz com gov ltd net org pro"),
+    ("mt", "com edu net org"),
+    ("hu", "co info org"),
+    ("ro", "com firm info nom org tm"),
+    ("rs", "ac co edu gov in org"),
+    ("ba", "com edu gov mil net org"),
+    ("mk", "com edu gov inf name net org"),
+    ("al", "com edu gov mil net org"),
+    ("ee", "com edu gov med org"),
+    ("lv", "com edu gov id net org"),
+    ("by", "com gov mil"),
+    ("ge", "com edu gov net org"),
+    ("am", "co com net org"),
+    ("az", "biz co com edu gov info name net org pro"),
+    ("kz", "com edu gov mil net org"),
+    ("uz", "co com net org"),
+    ("kg", "com edu gov mil net org"),
+    ("fj", "ac biz com gov info net org pro"),
+    ("io", "co com edu gov mil net nom org"),
+    ("ai", "com net off org"),
+    ("me", "ac co edu gov its net org priv"),
+    ("im", "ac co com net org tt tv"),
+    ("gg", "co net org"),
+    ("je", "co net org"),
+    ("gi", "com edu gov ltd mod org"),
+    ("ag", "co com net nom org"),
+    ("sh", "com gov mil net org"),
+    ("ac", "com edu gov mil net org"),
+    ("sc", "com edu gov net org"),
+    ("vc", "com edu gov mil net org"),
+    ("ws", "com edu gov net org"),
 ];
 
 /// Hosts that give every customer a name of their own, beside `PUBLIC_SUFFIXES`.

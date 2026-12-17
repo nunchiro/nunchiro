@@ -2029,8 +2029,8 @@ Asks the owner to do one thing in a lent app by hand, such as a sign-in. The car
 page's address as Nunchiro read them; `--note` is a separate line of at most 200 characters without addresses. It is
 answered in the window on this Mac only. While the owner works in the app, every other command for it is refused.
 After a hand-back the app stays locked: a snapshot shows labels and `[hidden after sign-in]`, there is no picture, and
-only `scroll` acts. The lock ends when that app process quits, when Nunchiro proves that the form is gone, or when the
-owner selects "Clear sign-in lock" in the Hands panel.
+only `scroll` acts. The lock ends when that app process quits, when Nunchiro proves that the form is gone (never in a
+browser or a window with tabs), or when the owner selects "Clear sign-in lock" in the Hands panel.
 
 ### `nunchiro hands windows <app>`
 Lists the app's windows. With labels only, each is `Window <number>`.

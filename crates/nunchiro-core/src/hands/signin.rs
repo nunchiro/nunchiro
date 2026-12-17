@@ -25,6 +25,8 @@ const DRAIN_WAIT: Duration = Duration::from_secs(15);
 const PROOF_WAIT: Duration = Duration::from_secs(10);
 const NAME_MAX: usize = 120;
 const NOTE_MAX: usize = 200;
+/// How much of an agent's line is looked at.
+const NOTE_RAW_MAX: usize = 2000;
 
 /// Names every app in a `ClearSignInLock`, when the list of locks cannot be read.
 const ALL: &str = "*";
@@ -151,15 +153,68 @@ fn forget_views(home: &Path, bundle_id: &str) {
 /// One line of the agent's own for the card: plain text, at most 200 characters, and nothing that reads as an address,
 /// since the only address on the card is the one Nunchiro read.
 fn note_line(raw: Option<&str>) -> Option<String> {
-    let flat = super::step::clean_line(raw?, usize::MAX);
-    let address = |word: &&str| {
-        let w = word.to_ascii_lowercase();
-        !(w.contains("://") || w.contains("www."))
-    };
-    let kept: Vec<&str> = flat.split(' ').filter(address).collect();
+    let raw: String = raw?.chars().take(NOTE_RAW_MAX).collect();
+    let flat = super::step::clean_line(&raw, usize::MAX);
+    let kept: Vec<&str> = flat.split(' ').filter(|w| !reads_as_address(w)).collect();
     let line: String = kept.join(" ").chars().take(NOTE_MAX).collect();
     let line = line.trim();
     (!line.is_empty()).then(|| line.to_string())
+}
+
+/// Whether a reader could take `word` for an address or for a part of one. Letters that look like the ASCII ones count as
+/// those. It is better that an honest `Node.js` goes than that a false address stays.
+fn reads_as_address(word: &str) -> bool {
+    let plain: String = word
+        .chars()
+        .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
+        .map(|c| match c {
+            '\u{3002}' | '\u{ff61}' | '\u{2024}' | '\u{fe52}' => '.',
+            '\u{fe55}' | '\u{2236}' | '\u{a789}' => ':',
+            '\u{2044}' | '\u{2215}' | '\\' | '\u{ff3c}' => '/',
+            // Full-width ASCII, with its dot, colon, slash and at sign.
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            _ => c,
+        })
+        .collect::<String>()
+        .to_lowercase();
+    if plain.contains(['@']) || plain.contains(":/") || plain.contains("www.") {
+        return true;
+    }
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let pieces = || plain.split(|c| !part(c)).map(|p| p.trim_matches('.'));
+    pieces().any(is_host) || has_port(&plain) || is_ipv6(&plain)
+}
+
+/// `label.tld`, or an IPv4 address. A last label in letters that no look-alike address uses, such as Hangul, is the next
+/// sentence.
+fn is_host(piece: &str) -> bool {
+    let Some((_, last)) = piece.rsplit_once('.') else {
+        return false;
+    };
+    let name = last.chars().count() >= 2
+        && last
+            .chars()
+            .all(|c| c.is_alphabetic() && u32::from(c) < 0x0e00);
+    name || last.starts_with("xn--") || piece.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+/// `localhost:3000`, and not `10:30`.
+fn has_port(word: &str) -> bool {
+    word.match_indices(':').any(|(at, _)| {
+        let digits = word[at + 1..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let name = word[..at].rsplit(|c: char| !c.is_alphanumeric()).next();
+        (2..=5).contains(&digits)
+            && !word[at + 1 + digits..].starts_with(char::is_alphanumeric)
+            && name.is_some_and(|n| n.chars().any(char::is_alphabetic))
+    })
+}
+
+fn is_ipv6(word: &str) -> bool {
+    word.split(|c: char| !(c.is_ascii_hexdigit() || c == ':'))
+        .any(|p| p.contains(':') && p.parse::<std::net::Ipv6Addr>().is_ok())
 }
 
 /// What the owner is asked, in the core's words.
@@ -402,7 +457,15 @@ pub(super) fn refuse_picture(home: &Path, bundle_id: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Takes every text and picture out of a labels-only reply, whatever the helper sent.
+/// `Window 2`, the name a labels-only helper gives in place of a title.
+fn is_numbered(title: &str) -> bool {
+    title
+        .strip_prefix("Window ")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Takes every text and picture out of a labels-only reply, whatever the helper sent. The hashes go too: a guess of a
+/// window's title or of a value could be checked against them.
 pub(super) fn hide(data: &mut Value) {
     const TEXT_ROLES: &[&str] = &[
         "AXTextField",
@@ -411,15 +474,30 @@ pub(super) fn hide(data: &mut Value) {
         "AXSearchField",
         "AXComboBox",
     ];
+    /// Their names are what the app lists: a mail, a person, the page of a tab.
+    const LISTED_ROLES: &[&str] = &["AXRow", "AXCell", "AXOutlineRow", "AXTab"];
     match data {
         Value::Object(map) => {
-            map.retain(|k, _| !k.starts_with("png_") && !k.ends_with("sha256"));
-            let typed = map
-                .get("role")
-                .and_then(Value::as_str)
-                .is_some_and(|r| TEXT_ROLES.contains(&r));
+            let secret = ["sha256", "witness_hash", "state_hash"];
+            map.retain(|k, _| !k.starts_with("png_") && !secret.iter().any(|s| k.ends_with(s)));
+            let role = map.get("role").and_then(Value::as_str).unwrap_or("");
+            let (typed, listed) = (TEXT_ROLES.contains(&role), LISTED_ROLES.contains(&role));
             if typed {
                 map.insert("value".into(), json!(taint::HIDDEN));
+            }
+            if listed {
+                for (k, v) in map.iter_mut() {
+                    if matches!(k.as_str(), "title" | "label" | "description") && v != "" {
+                        *v = json!(taint::HIDDEN);
+                    }
+                }
+            }
+            if let Some(Value::Array(windows)) = map.get_mut("windows") {
+                for title in windows.iter_mut().filter_map(|w| w.get_mut("title")) {
+                    if !title.as_str().is_some_and(is_numbered) {
+                        *title = json!(taint::HIDDEN);
+                    }
+                }
             }
             for (k, v) in map.iter_mut() {
                 let title = k == "window" || k.ends_with("window_title");
@@ -427,8 +505,7 @@ pub(super) fn hide(data: &mut Value) {
                     Value::Null => {}
                     // A title is window text too; a labels-only helper gives a number.
                     Value::String(s) if title => {
-                        let number = s.strip_prefix("Window ").unwrap_or("");
-                        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                        if !is_numbered(s) {
                             *v = json!(taint::HIDDEN);
                         }
                     }

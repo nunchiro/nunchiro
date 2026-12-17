@@ -36,7 +36,7 @@ pub struct Lock {
     pub start_sec: u64,
     pub start_usec: u64,
     pub created_at_ms: u64,
-    /// Without it nothing can prove that the form is gone.
+    /// The one form seen while the owner typed. Without it nothing can prove that what they typed is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<Form>,
 }
@@ -140,7 +140,8 @@ pub fn locked(home: &Path, bundle_id: &str) -> bool {
 }
 
 /// Locks a process. `true`: it was not locked before. An error means that nothing is locked, so the owner must not be
-/// told to type.
+/// told to type. A lock keeps its form only while that is the only one: the proof that one form is gone says nothing
+/// about another, nor about what was typed before any form was seen.
 pub fn add(home: &Path, lock: Lock) -> Result<bool, String> {
     let mut new = true;
     change(home, |locks| {
@@ -149,7 +150,9 @@ pub fn add(home: &Path, lock: Lock) -> Result<bool, String> {
         match locks.iter_mut().find(|l| l.same_process(&lock)) {
             Some(held) => {
                 new = false;
-                held.form = lock.form.clone().or(held.form.take());
+                if lock.form.is_some() && lock.form != held.form {
+                    held.form = None;
+                }
             }
             None => locks.push(lock),
         }

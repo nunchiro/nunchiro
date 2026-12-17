@@ -82,6 +82,7 @@ pub(super) const PROTECTED_HOME_FILES: &[&str] = &[
     "extensions.key",
     "schedule.key",
     "grants.json",
+    "hands-authority.json",
     "bots.json",
     "sessions.json",
     "schedules.json",
@@ -102,6 +103,7 @@ pub(super) const SECRET_HOME_FILES: &[&str] = &[
     "accounts.toml",
     "queue.json",
     "sessions.json",
+    "hands-authority.json",
 ];
 
 /// User credential directories under `$HOME` denied for reads (mirroring `judge::SECRETS`).

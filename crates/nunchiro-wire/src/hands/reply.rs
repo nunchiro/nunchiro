@@ -21,6 +21,7 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_shortcut_allowlist",
     "hands_verb_result",
     "hands_app_allowlist",
+    "hands_mac_apps",
     "hands_lease_requested",
     "hands_lease_list",
     "hands_pane_state",
@@ -76,6 +77,10 @@ pub enum HandsReply {
     },
     AppAllowlist {
         entries: Vec<Value>,
+    },
+    /// The Mac apps page, one app's icon, or the running apps: what the request asked for.
+    MacApps {
+        data: Value,
     },
     LeaseRequested {
         card_id: String,
@@ -234,6 +239,12 @@ fn serialize_bridge_reply<S: Serializer>(
             let mut map = serializer.serialize_map(Some(2))?;
             map.serialize_entry("type", "hands_app_allowlist")?;
             map.serialize_entry("entries", entries)?;
+            map.end()
+        }
+        HandsReply::MacApps { data } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("type", "hands_mac_apps")?;
+            map.serialize_entry("data", data)?;
             map.end()
         }
         HandsReply::LeaseRequested {
@@ -496,6 +507,9 @@ impl<'de> Deserialize<'de> for HandsReply {
                     }),
                     "hands_app_allowlist" => Ok(HandsReply::AppAllowlist {
                         entries: take_typed(&mut fields, "entries")?,
+                    }),
+                    "hands_mac_apps" => Ok(HandsReply::MacApps {
+                        data: take_typed(&mut fields, "data")?,
                     }),
                     "hands_lease_requested" => Ok(HandsReply::LeaseRequested {
                         card_id: take_typed(&mut fields, "card_id")?,

@@ -54,7 +54,7 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
 enum WindowFrame {
     /// Instant owner-window frame handled inline on the WebSocket serve loop.
     Inline(Value),
-    /// Blocking owner-window Hands frame (the window picker, a live stream, a lease Yes) that runs off-loop via `jobs.spawn_result`.
+    /// Blocking owner-window Hands frame (one that waits for the helper: the window picker, a live stream, a Yes, the Mac apps page) that runs off-loop via `jobs.spawn_result`.
     AsyncHands { id: u64, req: HandsReq },
 }
 
@@ -71,6 +71,9 @@ fn run_owner_window_hands(
     match authed.into_request() {
         HandsReq::LeaseAllow { card_id, read_text } => {
             crate::server::hands::allow_lease(registry, stopping, card_id, read_text)
+        }
+        HandsReq::StepAllow { card_id, remember } => {
+            crate::server::hands::allow_step(registry, stopping, card_id, remember)
         }
         req => crate::server::hands::handle_owner_window_hands(registry, home, req),
     }
@@ -137,6 +140,10 @@ fn try_route_window_frame(
                 HandsReq::WitnessPick { .. }
                     | HandsReq::LiveStreamStart { .. }
                     | HandsReq::LeaseAllow { .. }
+                    | HandsReq::StepAllow { .. }
+                    | HandsReq::MacAppChange { .. }
+                    | HandsReq::MacAppIcon { .. }
+                    | HandsReq::RunningApps
             ) {
                 return Some(WindowFrame::AsyncHands {
                     id: frame.id,

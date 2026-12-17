@@ -285,6 +285,11 @@ pub fn check_act(
     })
 }
 
+/// Whether the owner's stop holds for the session.
+pub(crate) fn fenced(home: &Path, session_id: &str) -> bool {
+    with(home, |b| seat(b, session_id).stopped)
+}
+
 /// Whether any session may look at the app now: not while the owner works in it.
 pub fn check_read(home: &Path, bundle_id: &str) -> Result<(), Held> {
     let taken = with(home, |b| {

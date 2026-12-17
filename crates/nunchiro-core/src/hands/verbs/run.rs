@@ -4,9 +4,11 @@ use super::facts::{
     redact_json_reply, redact_snapshot_reply, update_live_cursor,
 };
 use super::{mint_target_permit, permit_for, verb_act};
+use crate::hands::autonomy::{self, Ruling};
 use crate::hands::lease::{OpEnd, OpHold};
 use crate::hands::wait::{How, Outcome};
 use crate::hands::{HandsCaller, OutboxBridge, broker, latch, lease, stage, steer, step, witness};
+use crate::queue::receipt::HandsEnd;
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
 };
@@ -408,7 +410,13 @@ struct Act<'a> {
 enum Checked {
     /// The helper handed off, or the check failed: nothing ran.
     Off(Value),
-    Decided(Box<(step::LiveElementWitness, StepDecision)>),
+    Decided(Box<Decided>),
+}
+
+struct Decided {
+    witness: step::LiveElementWitness,
+    decision: StepDecision,
+    ruling: Ruling,
 }
 
 impl Act<'_> {
@@ -439,7 +447,7 @@ impl Act<'_> {
 
     /// Read-only helper check BEFORE a verb runs (never execute first), requiring `HANDS_ACT_PROTOCOL` so an older
     /// helper cannot bypass scoped facts or a stop. `approved`: the state the owner said Yes to.
-    fn check(&self, approved: Option<&str>) -> Result<Checked, String> {
+    fn check(&self, approved: Option<&str>, outbox: &impl OutboxBridge) -> Result<Checked, String> {
         let (permit, allow_browser) = self.permit()?;
         let (_, inspect) = run_helper_verb(
             self.home,
@@ -477,7 +485,21 @@ impl Act<'_> {
             Some(classify_hands_action(&facts)),
         );
         let decision = decide_hands_step(&facts, &state_hash, approved);
-        Ok(Checked::Decided(Box::new((witness, decision))))
+        let ruling = match decision {
+            StepDecision::Step(_) => autonomy::rule(
+                self.home,
+                self.session_id,
+                &self.bundle,
+                (self.verb, &witness, &facts),
+                outbox,
+            ),
+            _ => Ruling::default(),
+        };
+        Ok(Checked::Decided(Box::new(Decided {
+            witness,
+            decision,
+            ruling,
+        })))
     }
 
     /// Runs the verb under its held op, once, and settles the op. The steering epoch, the lease and the app lock are
@@ -608,9 +630,10 @@ impl Act<'_> {
         &self,
         witness: &step::LiveElementWitness,
         state: String,
+        can_remember: bool,
         outbox: &impl OutboxBridge,
     ) -> Result<HandsReply, String> {
-        let card = step::build_step_card(
+        let mut card = step::build_step_card(
             self.session_id,
             &self.bundle,
             &self.team,
@@ -620,8 +643,11 @@ impl Act<'_> {
             state.clone(),
             None,
         );
-        let summary = match &card {
-            crate::queue::OwnerAsk::Step { hands: Some(h), .. } => h.verb_summary.clone(),
+        let summary = match &mut card {
+            crate::queue::OwnerAsk::Step { hands: Some(h), .. } => {
+                h.can_remember = can_remember;
+                h.verb_summary.clone()
+            }
             _ => self.verb.verb_name().to_string(),
         };
         let card_id = outbox.ask_hands_step(
@@ -690,10 +716,24 @@ fn dispatch_agent_mutating_verb(
         let (_, res) = act.run(act.reserve()?, None, false);
         return Ok(act.reply(res?));
     }
-    let (witness, decision) = match act.check(None)? {
+    let Decided {
+        witness,
+        decision,
+        ruling,
+    } = match act.check(None, outbox)? {
         Checked::Off(data) => return Ok(act.reply(data)),
         Checked::Decided(decided) => *decided,
     };
+    let asks = match decision {
+        StepDecision::Pay => true,
+        StepDecision::Step(_) => !ruling.unasked,
+        _ => false,
+    };
+    if asks && autonomy::unattended(act.home, act.session_id, outbox) {
+        let end = HandsEnd::NeedsYou;
+        let data = autonomy::end_unattended(act.home, act.session_id, end, outbox);
+        return Ok(act.reply(data));
+    }
     match decision {
         StepDecision::Pay => {
             let (card_id, told) = act.pay_handoff(&witness, outbox)?;
@@ -704,9 +744,11 @@ fn dispatch_agent_mutating_verb(
                 "waiting": told,
             })))
         }
-        StepDecision::Step(state) => act.ask_step(&witness, state, outbox),
+        StepDecision::Step(state) if !ruling.unasked => {
+            act.ask_step(&witness, state, ruling.can_remember, outbox)
+        }
         StepDecision::Refuse(detail) => Ok(act.reply(ref_stale(&detail))),
-        StepDecision::Press(_) => {
+        StepDecision::Press(_) | StepDecision::Step(_) => {
             let (_, res) = act.run(act.reserve()?, Some(&witness), false);
             Ok(act.reply(res?))
         }
@@ -722,7 +764,11 @@ pub(crate) fn run_approved(
     app: &str,
     outbox: &impl OutboxBridge,
 ) -> Outcome {
-    let step::OpenStep { step: s, hold } = open;
+    let step::OpenStep {
+        step: s,
+        hold,
+        remember,
+    } = open;
     let caller = HandsCaller::for_session(&s.session_id);
     let Some(kind) = verb_act(&s.verb) else {
         lease::for_home(home).settle_op(hold, OpEnd::NotStarted);
@@ -741,7 +787,7 @@ pub(crate) fn run_approved(
         stamp: s.stamp.clone(),
         deadline: Deadline::start(),
     };
-    let (end, res) = act.run_checked(hold, &s.state_hash, outbox);
+    let (end, res) = act.run_checked(hold, &s.state_hash, remember, outbox);
     let reply = res.map(|data| act.reply(data));
     super::record_verb_outcome(home, &caller, &s.bundle_id, &s.verb, &reply, None);
     let yes = format!("The owner said yes to your Hands Step ({summary}) in {app}");
@@ -784,6 +830,7 @@ impl Act<'_> {
         &self,
         hold: OpHold,
         approved_state: &str,
+        remember: bool,
         outbox: &impl OutboxBridge,
     ) -> (OpEnd, Result<Value, String>) {
         let nothing = |hold: OpHold, res: Result<Value, String>| {
@@ -798,13 +845,21 @@ impl Act<'_> {
                 Ok(json!({ "handoff": true, "reason": held.reason, "detail": held.detail })),
             );
         }
-        let (witness, decision) = match self.check(Some(approved_state)) {
+        let Decided {
+            witness, decision, ..
+        } = match self.check(Some(approved_state), outbox) {
             Ok(Checked::Decided(decided)) => *decided,
             Ok(Checked::Off(data)) => return nothing(hold, Ok(data)),
             Err(e) => return nothing(hold, Err(e)),
         };
         match decision {
-            StepDecision::Press(_) => self.run(hold, Some(&witness), true),
+            StepDecision::Press(_) => {
+                let (end, res) = self.run(hold, Some(&witness), true);
+                if remember && end == OpEnd::Ran {
+                    self.remember(&witness);
+                }
+                (end, res)
+            }
             // The control can move money now: a Yes given before that is worth nothing.
             StepDecision::Pay => {
                 let told = self.pay_handoff(&witness, outbox).map(|(card_id, told)| {
@@ -816,6 +871,21 @@ impl Act<'_> {
             StepDecision::Step(_) => {
                 nothing(hold, Ok(ref_stale("the window changed since the card")))
             }
+        }
+    }
+}
+
+impl Act<'_> {
+    /// The act ran already, so a rule that cannot be kept only means that the next one asks again.
+    fn remember(&self, witness: &step::LiveElementWitness) {
+        let menu_refs: Vec<&str> = match self.verb {
+            HandVerb::Menu { path } => path.iter().map(String::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let facts = control_facts(self.kind, self.verb, witness, &menu_refs);
+        let kept = autonomy::remember(self.home, &self.bundle, self.verb, witness, &facts);
+        if let Err(e) = kept {
+            eprintln!("hands: the button is not remembered: {e}");
         }
     }
 }
@@ -839,12 +909,13 @@ pub(super) fn dispatch_for_caller(
     };
     let stamp = steer::stamp(home, session_id);
     let (permit, _) = permit_for(home, caller, bundle_id)?;
-    dispatch_agent_mutating_verb(
+    let bundle = permit.bundle_id().to_string();
+    let reply = dispatch_agent_mutating_verb(
         Act {
             home,
             caller,
             session_id,
-            bundle: permit.bundle_id().to_string(),
+            bundle: bundle.clone(),
             team: permit.team_id().to_string(),
             snapshot_id: snapshot_id.as_deref().unwrap_or_default(),
             kind,
@@ -853,5 +924,9 @@ pub(super) fn dispatch_for_caller(
             deadline,
         },
         outbox,
-    )
+    )?;
+    if let HandsReply::VerbResult { data, .. } = &reply {
+        autonomy::strike(home, session_id, &bundle, data, outbox);
+    }
+    Ok(reply)
 }

@@ -160,6 +160,14 @@ pub(crate) fn hex_hash(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
 }
 
+/// A lease whose card had "Read window text" ticked.
+fn reading() -> lease::Terms {
+    lease::Terms {
+        read_text: true,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn lease_bounds_scoping_exhaustion_expiry_revocation_and_kill_switch_fail_closed() {
     let home = TempHome::new("lease-bounds");
@@ -173,7 +181,7 @@ fn lease_bounds_scoping_exhaustion_expiry_revocation_and_kill_switch_fail_closed
         .grant_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
         .unwrap();
     assert_eq!(granted.ops_left, lease::LEASE_OPS);
-    assert_eq!(granted.expires_at_ms, t0_ms + lease::LEASE_MS);
+    assert_eq!(granted.expires_at_ms, Some(t0_ms + lease::LEASE_MS));
     assert_eq!(granted.generation, 1);
 
     // 2. Lease for App A cannot be used on App B, nor by Session B, nor with wrong team_id.
@@ -2037,7 +2045,7 @@ fn missing_pixel_witness_becomes_handoff() {
             "sess-px",
             "com.apple.TextEdit",
             "APPLE",
-            true,
+            &reading(),
             crate::queue::now_ms(),
         )
         .unwrap();
@@ -3305,7 +3313,13 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     let now = crate::queue::now_ms();
     let leases = lease::for_home(&home.0);
     leases
-        .replace("sess-witness", "com.apple.TextEdit", "APPLE", true, now)
+        .replace(
+            "sess-witness",
+            "com.apple.TextEdit",
+            "APPLE",
+            &reading(),
+            now,
+        )
         .unwrap();
     snapped(&home.0, "sess-witness", "snap-1");
     let sha = valid_1px_png_sha();

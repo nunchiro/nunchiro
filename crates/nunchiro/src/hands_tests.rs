@@ -206,6 +206,7 @@ fn exit_codes_say_who_acts_next() {
     for (reason, code) in [
         ("pay", OWNER_ACTS),
         ("owner_in_control", OWNER_ACTS),
+        ("needs_owner", OWNER_ACTS),
         ("owner_stopped", REFUSED),
         ("ref_stale", ERROR),
     ] {
@@ -238,6 +239,20 @@ fn a_lent_app_is_named_by_its_name_and_a_new_one_is_not() {
     let (_, _, told) = core_for("new", &["use", "Music"], vec![apps()]);
     assert_eq!(told.code, ERROR);
     assert!(told.text.contains("bundle id"), "{told:?}");
+}
+
+#[test]
+fn a_start_without_a_card_goes_on_at_once() {
+    let started = result(
+        "use",
+        json!({"started": true, "line": "You start in Notes."}),
+    );
+    let (_, asked, told) = core("unasked", vec![started]);
+    assert_eq!(asked.len(), 1, "there is no card to wait for");
+    assert_eq!((told.code, &*told.text), (DONE, "You start in Notes."));
+    let lease = json!({"bundle_id": "com.apple.Notes", "ops_left": 480, "read_text": true});
+    let text = leases_text(&[lease]);
+    assert!(text.contains("no time limit and 480 steps left"), "{text}");
 }
 
 #[test]

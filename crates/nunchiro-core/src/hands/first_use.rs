@@ -51,13 +51,14 @@ pub(super) fn lease_target(
         bundle_id: permit.bundle_id().to_string(),
         team_id: permit.team_id().to_string(),
         app_name: record.app_name,
+        profile: super::autonomy::profile_now(home, &record.bundle_id),
         maker: record.maker,
         ..HandsLeaseTarget::default()
     })
 }
 
 /// Asks the helper who `bundle_id` is. Refuses what no card may offer, now with the app's real name and signer.
-fn identify(home: &Path, bundle_id: &str) -> Result<HandsLeaseTarget, String> {
+pub(super) fn identify(home: &Path, bundle_id: &str) -> Result<HandsLeaseTarget, String> {
     stage::ensure_helper_running(home);
     let raw = broker::for_home(home).run_with_min_protocol(
         "app_identify",

@@ -6429,6 +6429,10 @@
           "description": "The app holds the owner's personal data, and the card says so.",
           "type": "boolean"
         },
+        "profile": {
+          "$ref": "#/$defs/HandsProfile",
+          "description": "The limits the card shows. A Yes never gives more, also when the owner raised the app's profile meanwhile."
+        },
         "team_id": {
           "type": "string"
         },
@@ -6443,6 +6447,15 @@
       ],
       "type": "object"
     },
+    "HandsProfile": {
+      "description": "How much a chat does in one Mac app before it asks the owner. Ordered: a cap is the smaller of two.",
+      "enum": [
+        "careful",
+        "smooth",
+        "trusted_app"
+      ],
+      "type": "string"
+    },
     "HandsStepWitness": {
       "description": "Witnessed Mac-app control metadata attached to an `OwnerAsk::Step` card.",
       "properties": {
@@ -6454,6 +6467,10 @@
         },
         "bundle_id": {
           "type": "string"
+        },
+        "can_remember": {
+          "description": "The card may offer \"Remember this button\". What the owner ticks is judged again on the live control.",
+          "type": "boolean"
         },
         "frame_hash": {
           "type": [

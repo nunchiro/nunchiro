@@ -1,5 +1,5 @@
 //! Hands domain request enum and co-located exhaustive default-deny `AccessRow` table (ADR 0002).
-use super::HandVerb;
+use super::{HandVerb, MacAppChange};
 use nunchiro_vocab::{
     AccessRow, AgentAccess, HUMAN_ONLY, HandsAccess, HomeLockedAccess, LockKind, OwnerAccess,
 };
@@ -33,6 +33,11 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_lease_list",
     "hands_lease_revoke",
     "hands_lease_done",
+    "hands_step_allow",
+    "hands_mac_apps",
+    "hands_mac_app_change",
+    "hands_mac_app_icon",
+    "hands_running_apps",
     "hands_lease_allow",
     "hands_card_wait",
     "hands_pane_state",
@@ -157,6 +162,17 @@ pub enum HandsReq {
         wait_ms: Option<u64>,
         left_ms: u64,
     },
+    /// Owner-window-only: Yes on a Step card. `remember`: the owner ticked that this button asks no more.
+    StepAllow { card_id: String, remember: bool },
+    /// Owner-window-only: the Mac apps page: every app with its profile, its bots, its remembered buttons and its live
+    /// leases.
+    MacApps,
+    /// Owner-window-only: one change of the sealed Mac app settings.
+    MacAppChange { change: MacAppChange },
+    /// Owner-window-only: an app's own icon (`image/png` base64), or none when the app is not on this Mac.
+    MacAppIcon { bundle_id: String },
+    /// Owner-window-only: the apps that run now and may be added.
+    RunningApps,
     /// Owner-only: read Hands Control Pane state (leases, kill-switch readiness, AX outline, step log, witness ref).
     PaneState,
     /// Owner or verified helper: emergency stop ending all leases, purging approvals, aborting in-flight jobs, and exiting the helper.
@@ -342,6 +358,11 @@ impl HandsReq {
             Self::LeaseDone { .. } => "hands_lease_done",
             Self::LeaseAllow { .. } => "hands_lease_allow",
             Self::CardWait { .. } => "hands_card_wait",
+            Self::StepAllow { .. } => "hands_step_allow",
+            Self::MacApps => "hands_mac_apps",
+            Self::MacAppChange { .. } => "hands_mac_app_change",
+            Self::MacAppIcon { .. } => "hands_mac_app_icon",
+            Self::RunningApps => "hands_running_apps",
             Self::PaneState => "hands_pane_state",
             Self::KillSwitch { .. } => "hands_kill_switch",
             Self::Resume => "hands_resume",
@@ -393,12 +414,17 @@ impl HandsReq {
             Self::Resume
             | Self::AppAllow { .. }
             | Self::LeaseAllow { .. }
+            | Self::StepAllow { .. }
+            | Self::MacAppChange { .. }
             | Self::Takeover { .. }
             | Self::HandBack { .. }
             | Self::WitnessPick { .. }
             | Self::LiveStreamStart { .. }
             | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
-            Self::LiveFrame { .. } => OWNER_WINDOW_IDLE_READ,
+            Self::LiveFrame { .. }
+            | Self::MacApps
+            | Self::MacAppIcon { .. }
+            | Self::RunningApps => OWNER_WINDOW_IDLE_READ,
         }
     }
 }

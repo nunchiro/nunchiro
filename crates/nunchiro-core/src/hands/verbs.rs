@@ -211,6 +211,9 @@ pub fn handle_verb(
 ) -> Result<HandsReply, String> {
     let deadline = Deadline::start();
     check_hands_caller(caller)?;
+    if let Some(sid) = caller.session_id.as_deref() {
+        lease::for_home(home).check_run(sid)?;
+    }
     if !matches!(verb, HandVerb::Handoff { .. })
         && let Some(sid) = caller.session_id.as_deref()
     {

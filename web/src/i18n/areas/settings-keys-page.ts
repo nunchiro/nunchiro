@@ -43,6 +43,38 @@ declare module '../index' {
     "settings.kbd.cmd.zoom.reset": true;
     "settings.kbd.matchCount": true;
     "settings.kbd.resetAllNone": true;
+    // English only until the translation pass.
+    "settings.kbd.then": true;
+    "settings.kbd.hintsHead": true;
+    "settings.kbd.prefixRow": true;
+    "settings.kbd.prefixBoth": true;
+    "settings.kbd.prefixTaken": true;
+    "settings.kbd.showHints": true;
+    "settings.kbd.showHintsDesc": true;
+    "settings.kbd.copyHints": true;
+    "settings.kbd.copyHintsDesc": true;
+    "settings.kbd.legendLetter": true;
+    "settings.kbd.legendKind": true;
+    "settings.kbd.pvAria": true;
+    "settings.kbd.pvAll": true;
+    "settings.kbd.pvOnly": true;
+    "settings.kbd.pvType": true;
+    "settings.kbd.pvHit": true;
+    "settings.kbd.pvShowAll": true;
+    "settings.kbd.kindGroupLabel": true;
+    "settings.kbd.kindGroupFilter": true;
+    "settings.kbd.kindChange": true;
+    "settings.kbd.kindSwap": true;
+    "settings.kbd.prefixKeyBusy": true;
+    "settings.kbd.kHint": true;
+    "settings.kbd.kKind": true;
+    "settings.kbd.mapDesc": true;
+    "settings.kbd.area": true;
+    "settings.kbd.area_left": true;
+    "settings.kbd.area_top": true;
+    "settings.kbd.area_right": true;
+    "settings.kbd.area_composer": true;
+    "settings.kbd.alphabetDesc": true;
   }
 }
 
@@ -87,6 +119,37 @@ export const en = {
   "settings.kbd.cmd.zoom.reset": "Actual size",
   "settings.kbd.matchCount": "{n} of {all}",
   "settings.kbd.resetAllNone": "Nothing is changed",
+  "settings.kbd.then": "then",
+  "settings.kbd.hintsHead": "Prefix and hints",
+  "settings.kbd.prefixRow": "Prefix",
+  "settings.kbd.prefixBoth": "Both",
+  "settings.kbd.prefixTaken": "Another shortcut already uses that key. Press Change to replace it.",
+  "settings.kbd.showHints": "Show hints",
+  "settings.kbd.showHintsDesc": "A letter appears on everything you can click. Type it to click there.",
+  "settings.kbd.copyHints": "Copy with hints",
+  "settings.kbd.copyHintsDesc": "The same letters, but a path or address is copied, not opened.",
+  "settings.kbd.legendLetter": "Blue = hint letter",
+  "settings.kbd.legendKind": "Orange = kind key",
+  "settings.kbd.pvAria": "Hint preview. Type letters to try it.",
+  "settings.kbd.pvAll": "All hints",
+  "settings.kbd.pvOnly": "{kind} only",
+  "settings.kbd.pvType": "Typed: {typed}",
+  "settings.kbd.pvHit": "Opened {name}",
+  "settings.kbd.pvShowAll": "Show all",
+  "settings.kbd.kindGroupLabel": "Starts the label. Type the key, then the number.",
+  "settings.kbd.kindGroupFilter": "Hold ⇧ with the key to keep hints on one kind only.",
+  "settings.kbd.kindChange": "Change the key for {kind}",
+  "settings.kbd.kindSwap": "{a} and {b} swapped keys.",
+  "settings.kbd.prefixKeyBusy": "{key} starts the labels for {kind}. Change it in Kind keys.",
+  "settings.kbd.kHint": "hint letter",
+  "settings.kbd.kKind": "kind key for {kind}",
+  "settings.kbd.mapDesc": "Press a key to add or remove it as a hint letter.",
+  "settings.kbd.area": "Where a letter appears:",
+  "settings.kbd.area_left": "Left",
+  "settings.kbd.area_top": "Top",
+  "settings.kbd.area_right": "Right",
+  "settings.kbd.area_composer": "Composer",
+  "settings.kbd.alphabetDesc": "The first letters are used first.",
 };
 
 export const ko = {

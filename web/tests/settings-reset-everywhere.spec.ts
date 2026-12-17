@@ -313,10 +313,13 @@ test('reset_text_rows: the folder for new worktrees and a hint kind key go back 
   await expect(root).toHaveValue('');
 
   await goPage(app, 'keys');
-  const project = body(app).locator('input[data-setting="hintKinds"]').first();
-  const was = await project.inputValue();
-  await expect(arrow(app, 'Show one kind only')).toHaveCount(0);
-  await project.fill(was === 'q' ? 'z' : 'q');
-  await reset(app, 'Show one kind only');
-  await expect(project).toHaveValue(was);
+  // A kind key is recorded from the keyboard: its cap shows the key, and the Kind keys arrow puts every kind key back.
+  const project = body(app).locator('button[data-setting="hintKinds"]').first();
+  const was = await project.innerText();
+  await expect(arrow(app, 'Kind keys')).toHaveCount(0);
+  await project.click();
+  await app.keyboard.press(was === 'q' ? 'KeyZ' : 'KeyQ');
+  await expect(project).not.toHaveText(was);
+  await reset(app, 'Kind keys');
+  await expect(project).toHaveText(was);
 });

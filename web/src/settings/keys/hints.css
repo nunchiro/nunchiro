@@ -11,27 +11,23 @@
   display: flex;
   flex: none;
   flex-direction: column;
+  min-width: 0;
+  /* Blue is a hint letter and orange is a kind key. Marks use the working light and the your-turn light; words use the
+     4.5:1 word tokens, so a letter reads on the panel and on a raised cap in every theme. The page's accent is ink and
+     cannot carry either meaning. */
+  --hint-letter: var(--light-run);
+  --hint-letter-text: var(--run);
+  --hint-kind: var(--light-you);
+  --hint-kind-text: var(--you-text);
+  /* Edges drawn as shadows, so a key, a label and the mock window keep one outline in every theme. */
+  --hint-cap: inset 0 0 0 1px var(--line), 0 1px 0 var(--line);
+  --hint-chip: 0 0 0 1px color-mix(in srgb, var(--text) 24%, transparent), var(--shadow-card);
+  --hint-frame: 0 0 0 1px var(--line);
+  --hint-rule: inset 0 1px 0 var(--tint-1);
+  --hint-sel: inset 0 0 0 2px var(--hint-kind);
+  --hint-rec: inset 0 0 0 2px var(--text);
 }
-/* final.html .callouts: a letter per kind under the small screen. */
-.hk-callouts {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px 16px;
-  margin-top: 12px;
-  font-size: var(--fs-12);
-  color: var(--muted);
-}
-.hk-callouts div {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-/* final.html HINT_ADV: the shape keeps hint letters apart from kinds; ink, as every dot (ticket 1041): a label key's dot
-   is a diamond, a Shift filter's a square, a kind's a circle. */
-.hints-set :is(.hk-board, .hk-legend) .dot[data-type='index'] {
-  background: var(--text);
-  transform: rotate(45deg) scale(0.85);
-}
+/* The terminal page's "more" fold shares the chevron. */
 .hk-adv > summary .oi {
   transition: transform var(--motion-fast);
 }
@@ -45,30 +41,384 @@
   margin-left: 0;
   margin-right: 0;
 }
-/* Ticket 389: a label key's bar is the screen region it labels; a Shift filter key's dot is square, not round.
-   Ticket 1041 (N094, 15.2 item 8): the region is the bar's pattern in ink (left solid, top dashed, right dotted,
-   composer double), named in the legend; it was blue / green / orange / ink, colours that mean agent state now. */
-.hints-set :is(.hk-board, .hk-legend) [data-region='left'] {
-  --region: solid;
+
+/* ---- the colour language: a dot, a cap and a label each say hint letter (blue) or kind key (orange) ---- */
+.hints-set .kt {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
-.hints-set :is(.hk-board, .hk-legend) [data-region='top'] {
-  --region: dashed;
+.hints-set .then {
+  color: var(--muted);
+  font-size: var(--fs-12);
 }
-.hints-set :is(.hk-board, .hk-legend) [data-region='right'] {
-  --region: dotted;
+.hints-set .mut {
+  color: var(--muted);
+  font-size: var(--fs-12);
 }
-.hints-set :is(.hk-board, .hk-legend) [data-region='composer'] {
-  --region: double;
-}
-.hints-set .hk-key[data-region] {
-  border-bottom: 3px var(--region) var(--text);
-}
-.hints-set .hk-legend .swatch {
+.hints-set .dot {
   display: inline-block;
-  width: 14px;
-  height: 0;
-  border-bottom: 3px var(--region) var(--text);
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hint-letter);
 }
-.hints-set :is(.hk-board, .hk-legend) .dot[data-type='filter'] {
-  border-radius: 0;
+.hints-set .dot.k {
+  background: var(--hint-kind);
+}
+.hints-set .leg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  font-size: var(--fs-12);
+}
+.hints-set .leg > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hints-set .cap-k {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--r-6);
+  background: var(--raised);
+  box-shadow: var(--hint-cap);
+  color: var(--text);
+  font: 500 12px/1 var(--font-mono);
+  white-space: nowrap;
+}
+.hints-set .cap-k.ui {
+  font-family: inherit;
+}
+/* The prefix chord caps in the rows above the preview. */
+.hints-set .sctl .kt {
+  justify-content: flex-end;
+}
+
+/* ---- the preview: a small window; the labels are the real ones, typed keys narrow them ---- */
+.hints-set .try {
+  padding: 14px var(--row-px, 16px) 16px;
+  box-shadow: var(--hint-rule);
+}
+.hints-set .try-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+.hints-set .hl {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--r-4);
+  background: var(--raised);
+  box-shadow: var(--hint-chip);
+  font: 700 11px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+}
+.hints-set .hl .lt {
+  color: var(--hint-letter-text);
+}
+.hints-set .hl .kd {
+  color: var(--hint-kind-text);
+}
+.hints-set .hl .dim {
+  opacity: 0.4;
+}
+.hints-set .hp {
+  display: grid;
+  grid-template-columns: 34px 150px minmax(0, 1fr) 34px;
+  height: 208px;
+  overflow: hidden;
+  border-radius: var(--r-10);
+  background: var(--page);
+  box-shadow: var(--hint-frame);
+  font-size: var(--fs-12);
+}
+.hints-set .hp .c {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+}
+.hints-set .hp .ic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  border-radius: var(--r-6);
+  color: var(--muted);
+}
+.hints-set .hp .ic .hl {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.hints-set .hp .s {
+  min-width: 0;
+  padding: 8px;
+}
+.hints-set .hp .t {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: var(--r-6);
+  white-space: nowrap;
+}
+.hints-set .hp .t[data-session] {
+  padding-left: 14px;
+}
+.hints-set .hp .t > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hints-set .hp [data-hit] {
+  background: var(--tint-3);
+}
+.hints-set .hp .m {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--panel);
+}
+.hints-set .hp .tb {
+  display: flex;
+  gap: 4px;
+  padding: 5px 8px;
+  overflow: hidden;
+  background: var(--page);
+}
+.hints-set .hp .tb .t {
+  flex: none;
+  max-width: 100%;
+}
+.hints-set .hp .tm {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+.hints-set .hp .cx {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 8px 8px;
+  padding: 3px 6px;
+  border-radius: var(--r-8);
+  background: var(--raised);
+  box-shadow: var(--ring-line);
+}
+
+/* ---- kind keys: two groups of rows; a row's name filters the preview, its cap records a new key ---- */
+.hints-set .kg {
+  margin: 0;
+  padding: 12px var(--row-px, 16px) 4px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.hints-set .kg.ruled {
+  box-shadow: var(--hint-rule);
+}
+.hints-set .kl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+  padding: 0 8px 10px;
+}
+.hints-set .kr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--r-8);
+}
+.hints-set .kr.on {
+  background: var(--tint-2);
+}
+.hints-set .kr .nm {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin-left: -6px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: var(--r-6);
+  color: var(--text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hints-set .kr .nm:hover {
+  background: var(--tint-1);
+}
+.hints-set .kr .ex {
+  color: var(--muted);
+  font: 400 11.5px/1 var(--font-mono);
+}
+.hints-set .kr .cap-k {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 34px;
+  color: var(--hint-kind-text);
+  font-weight: 600;
+}
+.hints-set .kr .sh {
+  color: var(--muted);
+  font: 500 12px/1 var(--font-ui, inherit);
+}
+.hints-set .kr .cap-k.rec {
+  box-shadow: var(--hint-rec);
+  color: var(--muted);
+  font-family: inherit;
+}
+
+/* ---- keyboard drawing: a dot at the foot of a key per role; keys no label uses are dimmed ---- */
+.hints-set .map {
+  padding: 14px var(--row-px, 16px);
+}
+.hints-set .map-hd {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
+}
+.hints-set .kb {
+  display: grid;
+  gap: 5px;
+  margin: 14px 0;
+}
+.hints-set .kw {
+  display: flex;
+  gap: 5px;
+}
+.hints-set .key {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--r-6);
+  background: var(--raised);
+  box-shadow: var(--hint-cap);
+  color: var(--text);
+  font: 500 13px/1 var(--font-mono);
+  text-align: center;
+  transition: opacity var(--motion-fast), background var(--motion-fast);
+}
+.hints-set .key:hover {
+  background: var(--tint-2);
+}
+.hints-set .key.off {
+  background: none;
+  color: var(--muted);
+}
+.hints-set .key .ds {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 7px;
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+}
+.hints-set .key .g {
+  position: relative;
+  top: -6px;
+}
+.hints-set .key.off .g {
+  top: 0;
+}
+.hints-set .kb.area .key:not(.hot) {
+  opacity: 0.38;
+}
+.hints-set .kb.area .key.hot {
+  background: var(--tint-3);
+}
+.hints-set .key.sel {
+  box-shadow: var(--hint-sel);
+}
+.hints-set .areas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.hints-set .areas button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-6);
+  color: var(--text);
+  font-weight: 500;
+}
+.hints-set .areas button:hover {
+  background: var(--tint-1);
+}
+.hints-set .areas button[aria-pressed='true'] {
+  background: var(--tint-3);
+}
+.hints-set .alpha {
+  display: grid;
+  gap: 6px 8px;
+  margin-top: 14px;
+}
+.hints-set .alpha-hd {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.hints-set .alpha-hd label {
+  flex: 1;
+  min-width: 0;
+}
+.hints-set .alpha label b {
+  display: block;
+  font-weight: 500;
+}
+.hints-set .alpha label span,
+.hints-set .hk-msg {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.hints-set .alpha .sinp {
+  width: 100%;
+  min-width: 0;
+}
+.hints-set .hk-msg {
+  min-height: 18px;
+  margin: 0;
+}
+.hints-set .hk-msg.err {
+  color: var(--bad-text);
+}
+@media (max-width: 640px) {
+  .hints-set .kl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hints-set .hp {
+    grid-template-columns: 30px 104px minmax(0, 1fr) 30px;
+  }
 }

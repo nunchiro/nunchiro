@@ -424,8 +424,7 @@ test('keys_hints_tab_kept: Hints keeps the alphabet field and the drawing; no Ke
   await expect(app.locator('.settings').getByRole('tablist')).toHaveCount(0);
   await app.getByRole('button', { name: 'Options ↓' }).click();
   await expect(app.getByRole('textbox', { name: 'Hint alphabet' })).toBeVisible();
-  await expect(app.locator('.sbody .hk-board')).toHaveCount(1);
-  await expect(app.getByRole('region', { name: 'Hints' }).locator('.hk-scroll')).toHaveCount(1);
+  await expect(app.locator('.sbody .kb')).toHaveCount(1);
   // The Options link opens it from the top of the list.
   await app.locator('.settings .spage').evaluate((el) => (el.scrollTop = 0));
   await app.getByRole('button', { name: 'Options ↓' }).click();

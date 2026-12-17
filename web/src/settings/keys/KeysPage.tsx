@@ -15,7 +15,7 @@ import { commandTitle, has } from '../../i18n/lib/commandTitle';
 import { PageActions, PageSummary } from '../shell/PageActions';
 import { StrokeIcon } from '../shell/NavIcon';
 import { Reset, Row as SRow, Sec, Stepper } from '../shell/Row';
-import { HintsSection } from './HintsSection';
+import { HintsSection, PREFIX_EVENT } from './HintsSection';
 import { resetClash, withBindings, withDefaults, withSlot } from './apply';
 import { Caps, RecordingCells, ResetAsk } from './Recorder';
 import './keys-list.css';
@@ -253,6 +253,18 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
     setAsk(null);
     setRec({ id: row.id, slot, from });
   };
+  // The hints part's Change button on the prefix: the recorder of the prefix card above opens, and the card comes into view.
+  useEffect(() => {
+    const on = () => {
+      // A search or filter that hides the prefix card is cleared first, as a jump does, or the recorder would open unseen.
+      if (!prefixShown) clearFilters();
+      start(prefixRow, 0, 'button');
+      // Two frames: the first renders the card back after the filter clears, the second finds it.
+      requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('.keys-page [data-command="prefix"]')?.scrollIntoView({ block: 'center' })));
+    };
+    window.addEventListener(PREFIX_EVENT, on);
+    return () => window.removeEventListener(PREFIX_EVENT, on);
+  });
   const resetAll = () => {
     const was = overrides;
     setRec(null);

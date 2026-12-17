@@ -1,0 +1,194 @@
+// The status bar's two-row usage block (chrome/UsageBlock.tsx, chrome/UsageBar.tsx): which two windows an account
+// shows, the shared reset tail, Antigravity's grid and its collapsed chip, old records, and a narrow window. The core
+// reads its own kept records (claude-limits.json, antigravity-limits.json); a fake `agy` answers a Refresh.
+import type { Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import fs from 'node:fs';
+import path from 'node:path';
+import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { agyKept, bucket, codexRecord, GEMINI, THIRD, told, used } from './usage-seed';
+
+const HOUR = 3600;
+const DAY = 86_400;
+const OUT = path.join(REPO, '.scratch/shots/usage-bar');
+const block = (app: Page) => app.locator('footer.status button.usg');
+const pop = (app: Page) => app.getByRole('dialog', { name: 'Usage' });
+const claude = (app: Page) => block(app).locator('[data-usage="claude"]');
+const agy = (app: Page) => block(app).locator('[data-usage="antigravity"]');
+const shot = (app: Page, name: string, project: string) => (fs.mkdirSync(OUT, { recursive: true }), app.screenshot({ path: path.join(OUT, `${name}-${project}.png`) }));
+
+async function open(app: Page, core: Core) {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await expect(block(app)).toBeVisible();
+}
+
+test('usage_bar_claude_session_and_week: two rows, each with its own reset', async ({ app, core }) => {
+  told(core, { session: used(30, 4 * HOUR), weekly: used(60, 6 * DAY) });
+  await open(app, core);
+  const rows = claude(app).locator('.usg-row');
+  await expect(rows).toHaveText([/^5h\s*30%\s*4h$/, /^7d\s*60%\s*6d$/]);
+  await expect(claude(app).locator('.usg-tail')).toHaveCount(0);
+  await expect(claude(app).locator('.mini').first()).toHaveAttribute('data-kind', '5h');
+  // Both rows fit inside the block, one over the other.
+  const [a, b, outer] = [(await rows.nth(0).boundingBox())!, (await rows.nth(1).boundingBox())!, (await block(app).boundingBox())!];
+  expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+  expect(a.y).toBeGreaterThanOrEqual(outer.y);
+  expect(b.y + b.height).toBeLessThanOrEqual(outer.y + outer.height);
+});
+
+test('usage_bar_claude_model_window: week over Fable, one shared reset tail; the popover has every window', async ({ app, core }, info) => {
+  told(core, { weekly: used(77, 18 * HOUR), extra: { seven_day_fable: used(42, 18 * HOUR) } });
+  await open(app, core);
+  const c = claude(app);
+  await expect(c.locator('.usg-row')).toHaveText([/^7d\s*77%$/, /^Fbl\s*Fable \(7d\)\s*42%$/]);
+  await expect(c.locator('.usg-tail')).toHaveText('18h');
+  await expect(c.locator('.usg-left')).toHaveCount(0);
+  await expect(c.locator('.mini').nth(1)).toHaveAttribute('data-kind', 'model');
+  await shot(app, 'claude-model', info.project.name);
+  await block(app).click();
+  const row = pop(app).locator('[data-usage-row="claude:own"]');
+  await expect(row.locator('.u-m')).toHaveText([/^7d\s*77%\s*18h [12]m$/, /^Fable \(7d\)\s*42%\s*18h [12]m$/]);
+});
+
+test('usage_bar_claude_all_windows: the model window takes the 5 h row, unless 5 h is near its limit', async ({ app, core }) => {
+  told(core, { session: used(30, 4 * HOUR), weekly: used(60, 6 * DAY), extra: { seven_day_sonnet: used(5, 6 * DAY), seven_day_opus: used(41, 6 * DAY) } });
+  await open(app, core);
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['7d', 'Ops']);
+  await block(app).click();
+  await expect(pop(app).locator('[data-usage-row="claude:own"] .u-m .l')).toHaveText(['5h', '7d', 'Opus (7d)', 'Sonnet (7d)']);
+  told(core, { session: used(93, 4 * HOUR), weekly: used(60, 6 * DAY), extra: { seven_day_opus: used(41, 6 * DAY) } });
+  await pop(app).getByRole('button', { name: 'Refresh usage' }).click();
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['5h', 'Ops']);
+  await expect(claude(app).locator('.usg-row').first().locator('.usg-pct')).toHaveAttribute('data-tone', 'warn');
+});
+
+test('usage_bar_claude_week_only: one row in the middle, no empty second bar', async ({ app, core }) => {
+  told(core, { weekly: used(20, 2 * DAY) });
+  await open(app, core);
+  const c = claude(app);
+  await expect(c.locator('.usg-row')).toHaveText([/^7d\s*20%\s*2d$/]);
+  await expect(c.locator('.mini')).toHaveCount(1);
+  const [row, outer] = [(await c.locator('.usg-row').boundingBox())!, (await block(app).boundingBox())!];
+  expect(Math.abs(row.y + row.height / 2 - (outer.y + outer.height / 2))).toBeLessThanOrEqual(1);
+});
+
+test('usage_bar_agy_grid: two usable groups share the 5h and 7d rows; the popover names them in full', async ({ app, core }, info) => {
+  agyKept(core, {
+    [THIRD]: [bucket('5h', 45, 3 * HOUR), bucket('weekly', 86, 2 * DAY)],
+    [GEMINI]: [bucket('5h', 3, 4 * HOUR), bucket('weekly', 78, 2 * DAY)],
+  });
+  await open(app, core);
+  const lines = agy(app).locator('.usg-line');
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(0).locator('.usg-cell')).toHaveText([/^G\s*Gemini Models\s*3%\s*4h$/, /^C\s*Claude and GPT models\s*45%\s*3h$/]);
+  await expect(lines.nth(1).locator('.usg-cell')).toHaveText([/^G\s*Gemini Models\s*78%\s*2d$/, /^C\s*Claude and GPT models\s*86%\s*2d$/]);
+  await expect(agy(app).locator('.usg-chip')).toHaveCount(0);
+  await expect(agy(app).locator('.usg-sub')).toHaveCount(0);
+  // The two rows line up, column by column.
+  const [top, bottom] = [(await lines.nth(0).locator('.usg-cell').nth(1).boundingBox())!, (await lines.nth(1).locator('.usg-cell').nth(1).boundingBox())!];
+  expect(Math.abs(top.x - bottom.x)).toBeLessThanOrEqual(0.5);
+  await shot(app, 'agy-grid', info.project.name);
+  await block(app).click();
+  const row = pop(app).locator('[data-usage-row="antigravity"]');
+  await expect(row.locator('.u-gname')).toHaveText([GEMINI, THIRD]);
+  await expect(row.locator('[data-agy-group="Gemini Models"] .u-m')).toHaveText([/^5h\s*3%\s*4h [12]m$/, /^7d\s*78%\s*2d$/]);
+  await expect(row.locator('.u-top .u-reset')).toHaveText(/^as of \d{1,2}:\d\d/);
+  await shot(app, 'agy-grid-popover', info.project.name);
+  // Compact: one row per group, its most used window.
+  await pop(app).getByRole('radio', { name: 'Compact' }).check();
+  await expect(agy(app).locator('.usg-row')).toHaveText([/^G\s*78%/, /^C\s*86%/]);
+  await expect(row.locator('.u-m')).toHaveCount(0);
+  await expect(row.locator('.u-gname b.v')).toHaveText(['78%', '86%']);
+});
+
+test('usage_bar_agy_collapsed: a used-up group with 5 h off is one chip beside the other group', async ({ app, core }, info) => {
+  agyKept(core, {
+    [GEMINI]: [bucket('5h', 3, 4 * HOUR), bucket('weekly', 78, 2 * DAY)],
+    [THIRD]: [bucket('5h', 0, 3 * HOUR, true), bucket('weekly', 100, 2 * DAY)],
+  });
+  await open(app, core);
+  const a = agy(app);
+  await expect(a.locator('.usg-matrix')).toHaveCount(0);
+  await expect(a.locator('.usg-sub')).toHaveText('Gem');
+  await expect(a.locator('.usg-row')).toHaveText([/^5h\s*3%\s*4h$/, /^7d\s*78%\s*2d$/]);
+  await expect(a.locator('.usg-chip')).toHaveText(/^C·G\s*Claude and GPT models\s*100%\s*2d$/);
+  await shot(app, 'agy-collapsed', info.project.name);
+  await block(app).click();
+  const third = pop(app).locator(`[data-agy-group="${THIRD}"]`);
+  await expect(third.locator('.u-m')).toHaveText([/^5h\s*—$/, /^7d\s*100%\s*2d$/]);
+  expect((await new AxeBuilder({ page: app }).include('.usg-pop').analyze()).violations).toEqual([]);
+});
+
+test('usage_bar_agy_one_group: a group on its own keeps its two rows; a passed reset drops its number', async ({ app, core }) => {
+  agyKept(core, {
+    [GEMINI]: [bucket('5h', 3, 4 * HOUR), bucket('weekly', 100, 2 * DAY)],
+    [THIRD]: [bucket('5h', 60, -HOUR), bucket('weekly', 90, -HOUR)],
+  });
+  await open(app, core);
+  await expect(agy(app).locator('.usg-row')).toHaveText([/^5h\s*3%\s*4h$/, /^7d\s*100%\s*2d$/]);
+  await expect(agy(app).locator('.usg-chip')).toHaveCount(0);
+  await expect(agy(app).locator('.usg-sub')).toHaveCount(0);
+});
+
+test('usage_bar_refresh_runs_agy: reading alone starts nothing; Refresh asks agy once', async ({ app, core }) => {
+  const calls = path.join(core.home, 'agy.calls');
+  const reset = new Date(Date.now() + 3 * HOUR * 1000 + 120_000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const out = { status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: GEMINI, buckets: [{ id: 'g5', window: '5h', remaining_fraction: 0.4, reset_time: reset }] }] } } };
+  fs.writeFileSync(path.join(core.home, 'bin/agy'), `#!/bin/sh\ncase "$*" in *usage*) echo x >> '${calls}' ;; esac\necho '${JSON.stringify(out)}'\n`, { mode: 0o700 });
+  agyKept(core, { [GEMINI]: [bucket('5h', 10, 4 * HOUR)] }, 2 * HOUR);
+  await open(app, core);
+  await expect(agy(app).locator('.usg-pct')).toHaveText('10%');
+  await expect(agy(app)).toHaveAttribute('data-stale', 'true');
+  expect(fs.existsSync(calls)).toBe(false);
+  await app.locator('footer.status button.usg-ref').click();
+  await expect(agy(app).locator('.usg-pct')).toHaveText('60%');
+  await expect(agy(app)).not.toHaveAttribute('data-stale', /./);
+  expect(fs.readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
+});
+
+test('usage_bar_old_record: the bar dims and says no time; the popover says as of', async ({ app, core }, info) => {
+  told(core, { session: used(30, 4 * HOUR), weekly: used(60, 6 * DAY) }, 40 * 60);
+  agyKept(core, { [GEMINI]: [bucket('5h', 10, 4 * HOUR)] }, 40 * 60);
+  await open(app, core);
+  await expect(claude(app)).toHaveAttribute('data-stale', 'true');
+  await expect(agy(app)).toHaveAttribute('data-stale', 'true');
+  await expect(block(app)).not.toContainText('as of');
+  expect(await claude(app).locator('.mini').first().evaluate((e) => Number(getComputedStyle(e).opacity))).toBeLessThan(1);
+  await shot(app, 'stale', info.project.name);
+  await block(app).click();
+  await expect(pop(app).locator('[data-usage-row="claude:own"] .u-line')).toHaveText(/^as of \d{1,2}:\d\d/);
+  await expect(pop(app).locator('[data-usage-row="antigravity"] .u-top .u-reset')).toHaveText(/^as of \d{1,2}:\d\d/);
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`usage_bar_narrow_${scheme}: nothing is cut off in the smallest window, and it reads`, async ({ app, core }, info) => {
+    await app.emulateMedia({ colorScheme: scheme });
+    await app.setViewportSize({ width: 900, height: 560 }); // the app's smallest window (tauri min_inner_size)
+    told(core, { session: used(100, 4 * HOUR), weekly: used(85, 6 * DAY), extra: { seven_day_fable: used(42, 6 * DAY) } });
+    codexRecord(core, 13, 2);
+    agyKept(core, {
+      [GEMINI]: [bucket('5h', 100, 4 * HOUR), bucket('weekly', 78, 2 * DAY)],
+      [THIRD]: [bucket('5h', 45, 3 * HOUR), bucket('weekly', 86, 2 * DAY)],
+    });
+    await open(app, core);
+    await expect(agy(app).locator('.usg-cell')).toHaveCount(4);
+    expect(await block(app).evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    // Every row and chip lies inside the block, top and bottom.
+    expect(
+      await block(app).evaluate((e) => {
+        const outer = e.getBoundingClientRect();
+        return [...e.querySelectorAll('.usg-row, .usg-line, .usg-chip, .usg-rst, .usg-tail')].filter((x) => x.getBoundingClientRect().top < outer.top || x.getBoundingClientRect().bottom > outer.bottom).map((x) => x.className);
+      }),
+    ).toEqual([]);
+    const last = (await agy(app).boundingBox())!;
+    const refresh = (await app.locator('footer.status button.usg-ref').boundingBox())!;
+    expect(last.x + last.width).toBeLessThanOrEqual(refresh.x);
+    expect(refresh.x + refresh.width).toBeLessThanOrEqual(900);
+    expect((await new AxeBuilder({ page: app }).include('footer.status').analyze()).violations).toEqual([]);
+    await shot(app, `narrow-${scheme}`, info.project.name);
+    await block(app).click();
+    expect((await new AxeBuilder({ page: app }).include('.usg-pop').analyze()).violations).toEqual([]);
+    await shot(app, `popover-${scheme}`, info.project.name);
+  });
+}

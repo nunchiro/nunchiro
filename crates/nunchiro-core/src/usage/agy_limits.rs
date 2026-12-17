@@ -259,6 +259,16 @@ pub fn read_with_bin(
         .and_then(|c| c.get(home).and_then(|e| e.limits.clone()))
 }
 
+/// The last snapshot of `home`, from memory or disk, at any age. Never starts `agy`: the status bar reads on a timer,
+/// and a snapshot says when it was made.
+pub fn cached(home: &Path) -> Option<AgyLimits> {
+    let kept = CACHE
+        .lock()
+        .ok()
+        .and_then(|c| c.get(home).and_then(|e| e.limits.clone()));
+    kept.or_else(|| load_disk(home))
+}
+
 fn store_cache(home: &Path, fetched_at: i64, is_refresh: bool, limits: Option<AgyLimits>) {
     if let Ok(mut cache) = CACHE.lock() {
         if cache.len() >= MAX_CACHED_HOMES && !cache.contains_key(home) {

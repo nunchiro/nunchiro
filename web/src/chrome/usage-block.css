@@ -3,6 +3,9 @@
    Ticket 1041 lane 3 (mockup docs/design/polish-1121 .use, .ub, .upop): the block is one tinted step, the bars glow yellow
    from 80 % and red at 100 % (still, so reduced motion changes nothing), the popover is glass, and nothing is outlined. */
 .usg-wrap {
+  /* The book's symbol hues, so an imported theme re-derives them: a model window is violet, Gemini indigo. */
+  --usg-model: var(--tool-mcp);
+  --usg-gemini: var(--tool-cmd);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -30,30 +33,132 @@
 .usg-pop .u-foot:focus-visible {
   background: var(--tint-1);
 }
-.usg-w {
-  color: var(--muted);
-  font-weight: 500;
-}
 .usg-p {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex: none;
 }
+.usg-p + .usg-p {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
 .usg-p .agent-logo:not(.claude) {
   color: var(--text);
 }
-.usg-t {
+.usg-p .agent-logo.antigravity {
+  color: var(--usg-gemini);
+}
+.usg-logo {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+/* Two 10 px rows fill the block's 20 px; a shorter line would cut the letters' tails off. */
+.usg-rows,
+.usg-matrix {
+  display: grid;
+  align-items: center;
+  column-gap: 3px;
+  font-size: var(--fs-10);
+  line-height: 10px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
-.usg-t.dim {
+.usg-sub {
+  font-size: var(--fs-10);
+  line-height: 8px;
+  font-weight: 600;
+  color: var(--usg-gemini);
+}
+.usg-rows {
+  grid-template-columns: repeat(4, auto);
+}
+.usg-rows[data-shared] {
+  grid-template-columns: repeat(3, auto);
+}
+.usg-row,
+.usg-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.usg-tag,
+.usg-left,
+.usg-off,
+.usg-tail,
+.usg-none {
   color: var(--muted);
 }
-/* On the bar a near-limit number is ink and bold (mockup .hotv): the bar's glow carries the yellow or red, and yellow
-   text would fall under 4.5:1 on the block's tint. The popover keeps the toned text. */
-.usg-t[data-tone] {
+.usg-tag {
   font-weight: 600;
+}
+.usg-off {
+  grid-column: span 2;
+}
+.usg-pct {
+  text-align: right;
+  font-weight: 600;
+}
+/* A near-limit number is ink and bolder (mockup .hotv): the bar carries the amber, and amber text would fall under
+   4.5:1 on the block's tint. */
+.usg-pct[data-tone] {
+  font-weight: 700;
+}
+.usg-row[data-kind='model'] :is(.usg-tag, .usg-pct) {
+  color: var(--usg-model);
+}
+.usg-row .usg-pct[data-tone='full'],
+.usg-cell .usg-pct[data-tone='full'],
+.usg-chip-pct {
+  color: var(--bad-text);
+}
+.usg-tail {
+  align-self: center;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
+  font-size: var(--fs-10);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+/* Antigravity's groups share the 5h / 7d labels; each cell is the same four columns, so the two rows line up. */
+.usg-matrix {
+  column-gap: 6px;
+}
+.usg-cell {
+  display: grid;
+  grid-template-columns: 1.2ch 20px minmax(4ch, auto) minmax(3ch, auto);
+  align-items: center;
+  column-gap: 3px;
+}
+/* Narrower than a row's bar; the extra class outranks `.usg .mini`. */
+.usg .usg-cell .mini {
+  width: 20px;
+}
+.usg-dot {
+  font-weight: 700;
+  color: var(--text);
+}
+.usg-cell[data-gemini] .usg-dot {
+  color: var(--usg-gemini);
+}
+.usg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--light-bad) 30%, transparent);
+  border-radius: var(--r-4);
+  background: color-mix(in srgb, var(--light-bad) 10%, transparent);
+  font-size: var(--fs-10);
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.usg-chip-name,
+.usg-chip-pct {
+  font-weight: 700;
 }
 .usg-pop .v[data-tone='warn'] {
   color: var(--warn);
@@ -63,15 +168,17 @@
   color: var(--bad);
   font-weight: 600;
 }
-/* Ticket 1041 N154: the reset count is bold ink on a faint yellow fill, no outline (yellow text on the block's tint would
-   fall under 4.5:1). */
+/* Reset tickets ready to use: a small green chip, there only while there is one. */
 .usg-rst {
-  color: var(--text);
-  font-weight: 600;
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-  border-radius: var(--r-4);
+  font-size: var(--fs-10);
+  line-height: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   padding: 0 4px;
-  line-height: 16px;
+  border: 1px solid color-mix(in srgb, var(--light-done) 35%, transparent);
+  border-radius: var(--r-4);
+  background: color-mix(in srgb, var(--light-done) 14%, transparent);
+  color: var(--ok-text);
 }
 .status .usg-ref {
   width: 24px;
@@ -79,16 +186,16 @@
   justify-content: center;
   border-radius: var(--r-4);
 }
-/* The mockup's .ub: a 3 px line on the selected step; the fill is grey, and near a limit it is the limited light with
-   its glow (owner 11-22: yellow from 80 %, red at 100 %). The glow needs the track's overflow visible. */
+/* The mockup's .ub: a 3 px line on the selected step. The colour says which window it is; near a limit it is the
+   limited light (owner 11-22: yellow from 80 %, red at 100 %). The glow needs the track's overflow visible. */
 .usg .mini,
 .usg-pop .bar {
   display: block;
   flex: none;
-  width: 32px;
+  width: 26px;
   height: 3px;
   border-radius: var(--r-2);
-  background: var(--tint-2);
+  background: var(--tint-3);
   overflow: visible;
 }
 .usg .mini b,
@@ -97,6 +204,18 @@
   height: 100%;
   border-radius: var(--r-2);
   background: var(--muted);
+}
+.usg .mini[data-kind='5h'] b,
+.usg-pop .bar[data-kind='5h'] b {
+  background: var(--light-run);
+}
+.usg .mini[data-kind='model'] b,
+.usg-pop .bar[data-kind='model'] b {
+  background: var(--usg-model);
+}
+.usg .mini[data-kind='gem'] b,
+.usg-pop .bar[data-kind='gem'] b {
+  background: var(--usg-gemini);
 }
 .usg .mini[data-tone='warn'] b,
 .usg-pop .bar[data-tone='warn'] b {
@@ -107,6 +226,15 @@
 .usg-pop .bar[data-tone='full'] b {
   background: var(--light-bad);
   box-shadow: var(--glow-bad);
+}
+/* An old record: the bars fade and the numbers lose their weight and colour. The text keeps --muted, so it still reads;
+   the popover says when the record was made. */
+.usg-p[data-stale] .mini {
+  opacity: 0.45;
+}
+.usg-p[data-stale] :is(.usg-tag, .usg-pct, .usg-dot, .usg-sub, .usg-chip-name, .usg-chip-pct) {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 /* Glass (.glass in light-glass.css carries the fill, blur and float shadow); no border (ticket 1041 B). */
@@ -222,24 +350,44 @@
   margin-left: 4px;
 }
 .usg-pop .u-bars {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
+  display: grid;
+  grid-template-columns: auto 1fr auto minmax(7ch, auto);
+  align-items: center;
+  gap: 4px 8px;
   padding-left: 28px;
 }
 .usg-pop .u-m {
-  display: inline-flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 6px;
+}
+.usg-pop .u-m .bar {
+  width: 100%;
 }
 .usg-pop .u-m .l,
+.usg-pop .u-m .w,
 .usg-pop .u-reset .l {
   font-size: var(--fs-11);
   color: var(--muted);
 }
-.usg-pop .u-m .v {
+.usg-pop .u-m .v,
+.usg-pop .u-m .w {
   font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.usg-pop .u-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.usg-pop .u-gname {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 28px;
+  color: var(--muted);
 }
 .usg-pop .u-line,
 .usg-pop .rst {

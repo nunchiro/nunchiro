@@ -630,6 +630,7 @@ pub(crate) fn handle_live_stream_start(
         return Err(super::HandsRefusalCode::AppDenied
             .format("hands_live_stream_start requires an active Hands lease for this app"));
     }
+    super::signin::refuse_picture(home, &verified_bundle)?;
     let broker = super::broker::for_home(home);
     if !broker.status().available {
         return Err(super::HandsRefusalCode::Handoff
@@ -649,7 +650,7 @@ pub(crate) fn handle_live_stream_start(
     let data = match broker.run_with_min_protocol(
         "live_stream_start",
         payload,
-        super::HANDS_PROTOCOL_VERSION,
+        super::signin::picture_protocol(home, super::HANDS_PROTOCOL_VERSION),
         LIVE_START_WAIT,
     ) {
         Ok(d) => d,
@@ -770,7 +771,8 @@ pub(crate) fn handle_live_frame(
     }
     if snap.active
         && let Some(ref bid) = snap.bundle_id
-        && !super::lease::for_home(home).has_any_lease_for_bundle(bid, now_ms)
+        && (!super::lease::for_home(home).has_any_lease_for_bundle(bid, now_ms)
+            || super::taint::locked(home, bid))
     {
         store.clear_bundle(bid);
         broker.request_live_stream_stop(Some(bid));
@@ -816,6 +818,13 @@ pub(crate) fn handle_live_frame_push(
         return Err(super::HandsRefusalCode::AppDenied
             .format("live frame rejected: no active Hands lease for this bundle"));
     }
+    let signed_in = || {
+        super::signin::refuse_picture(home, &bundle_id).inspect_err(|_| {
+            store.clear_bundle(&bundle_id);
+            broker.request_live_stream_stop(Some(&bundle_id));
+        })
+    };
+    signed_in()?;
     let gen_before = store.stream_gen(&bundle_id);
     if let Err(err) = store.push_frame(input, now_ms) {
         let should_stop_helper = match gen_before {
@@ -831,6 +840,7 @@ pub(crate) fn handle_live_frame_push(
     }
     #[cfg(test)]
     run_after_live_frame_store_hook();
+    signed_in()?;
     // Post-store race guard: if a concurrent Kill-Switch or lease expiry fired during push_frame,
     // immediately evict the newly stored frame and instruct the helper to stop streaming.
     if !leases.is_kill_switch_ready()

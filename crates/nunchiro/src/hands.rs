@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub const USAGE: &str = "nunchiro hands apps|leases (the Mac apps lent to this session)\n\
 nunchiro hands use <app> [--note <why>] [--wait <0..45>] (ask the owner to lend a Mac app; a new app by its bundle id)\n\
 nunchiro hands done <app> (give the app back)\n\
+nunchiro hands handoff <app> sign-in|code|captcha|other [--note <why>] [--wait <0..45>] (ask the owner to do it by hand)\n\
 nunchiro hands windows <app>\n\
 nunchiro hands snapshot <app> [--window <title|number>] [--tree]\n\
 nunchiro hands press <app> <snapshot> <index> [--wait <0..45>]\n\
@@ -129,7 +130,7 @@ fn verb(app: &str, snapshot: Option<&str>, verb: HandVerb) -> HandsReq {
 pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let name = args.first().map(String::as_str).unwrap_or_default();
     let allowed: &[&str] = match name {
-        "use" => &["--note", "--wait"],
+        "use" | "handoff" => &["--note", "--wait"],
         "snapshot" => &["--window", "--tree"],
         "set" => &["--text", "--stdin", "--wait"],
         "press" | "select" | "menu" => &["--wait"],
@@ -148,6 +149,13 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             bundle_id: (*app).into(),
             note: flags.note,
         },
+        ("handoff", [app, kind @ ("sign-in" | "code" | "captcha" | "other")]) => {
+            HandsReq::HandoffRequest {
+                bundle_id: (*app).into(),
+                reason: kind.replace('-', "_"),
+                note: flags.note,
+            }
+        }
         ("done", [app]) => HandsReq::LeaseDone {
             bundle_id: (*app).into(),
         },
@@ -247,6 +255,7 @@ fn act(home: &Path, mut cmd: Cmd, until: Instant) -> Result<Told, String> {
             target: Some(app), ..
         }
         | HandsReq::LeaseRequest { bundle_id: app, .. }
+        | HandsReq::HandoffRequest { bundle_id: app, .. }
         | HandsReq::LeaseDone { bundle_id: app } => Some(app),
         _ => None,
     };
@@ -273,7 +282,9 @@ fn act(home: &Path, mut cmd: Cmd, until: Instant) -> Result<Told, String> {
         app.clone_from(target);
     }
     let lost = match &cmd.req {
-        HandsReq::LeaseRequest { .. } => told(OWNER_ASKED, LOST_ASK),
+        HandsReq::LeaseRequest { .. } | HandsReq::HandoffRequest { .. } => {
+            told(OWNER_ASKED, LOST_ASK)
+        }
         HandsReq::Verb {
             snapshot_id: Some(_),
             ..
@@ -373,6 +384,7 @@ fn held(data: &Value) -> Told {
         "owner_stopped" => REFUSED,
         "pay"
         | "owner_in_control"
+        | "would_show_secret"
         | "owner_active"
         | "screen_locked"
         | "no_active_display"
@@ -527,13 +539,14 @@ fn outline(node: &Value, depth: usize, out: &mut Vec<String>) {
 }
 
 fn snapshot_text(data: &Value) -> String {
-    let full = data["read"] == "full";
     let head = format!(
         "snapshot {} ({})",
         one_line(&data["snapshot_id"]),
-        match full {
-            true => "window text and labels",
-            false => "labels only: the owner did not let this session read the window's text",
+        match data["read"].as_str() {
+            Some("full") => "window text and labels",
+            Some("hidden_after_sign_in") =>
+                "labels only: the owner signed in here, so the text stays hidden until the form is gone",
+            _ => "labels only: the owner did not let this session read the window's text",
         }
     );
     let mut body = vec![format!("window: {}", one_line(&data["window"]))];

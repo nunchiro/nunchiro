@@ -667,6 +667,7 @@ fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
             link: None,
             hands: None,
         },
+        hands_handoff(),
         OwnerAsk::MachinePolicy {
             target: crate::machines::meta::MetaTarget::ThisMac,
             patch: crate::machines::policy::PolicyPatch::default(),
@@ -680,4 +681,60 @@ fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
     for ask in &post_v010 {
         assert!(!ask.known_in_v010(), "must be filtered for v0.1.0: {ask:?}");
     }
+}
+
+fn hands_handoff() -> OwnerAsk {
+    OwnerAsk::HandsHandoff {
+        space: "s1".into(),
+        kind: "sign_in".into(),
+        place: nunchiro_vocab::VerifiedPlace {
+            app_name: "Chat".into(),
+            bundle_id: "com.example.chat".into(),
+            team_id: "ABCDE12345".into(),
+            signer: None,
+            web: Some(nunchiro_vocab::WebPlace::read(
+                Some("https://id.example.com"),
+                Some("https://example.com"),
+            )),
+        },
+        note: Some("The session ran out".into()),
+    }
+}
+
+/// The card opens again in this build, whole. An older build does not know its tag: it sets the card aside, reads the
+/// rest of the store and writes the card back untouched.
+#[test]
+fn a_sign_in_card_survives_a_downgrade_and_back() {
+    let home = home("sign-in-downgrade");
+    let mut q = Queue::open(&home).unwrap();
+    q.ask_owner("s1", widget("a")).unwrap();
+    q.ask_owner("s1", hands_handoff()).unwrap();
+    drop(q);
+    let read = || -> Value {
+        serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap()
+    };
+    let q = Queue::open(&home).unwrap();
+    let asks: Vec<_> = q
+        .owner_items()
+        .into_iter()
+        .filter_map(|i| i.owner)
+        .collect();
+    assert_eq!(asks, [widget("a"), hands_handoff()]);
+    drop(q);
+
+    let mut disk = read();
+    let card = disk["owner"][1].clone();
+    assert_eq!(card["owner"]["type"], "hands_handoff", "its own outer tag");
+    let before: Vec<&str> = OWNER_KINDS
+        .iter()
+        .copied()
+        .filter(|k| *k != "hands_handoff")
+        .collect();
+    let mut aside = vec![];
+    assert_eq!(partition_kinds(&mut disk, &mut aside, &before), 0);
+    assert_eq!(aside, [card]);
+    assert_eq!(disk["owner"].as_array().map(Vec::len), Some(1));
+    let kept: Decision = serde_json::from_value(disk["owner"][0].clone()).unwrap();
+    assert_eq!(kept.owner, Some(widget("a")));
+    fs::remove_dir_all(home).unwrap();
 }

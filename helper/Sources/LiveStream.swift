@@ -354,6 +354,13 @@ final class LiveStream: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// Stops the stream of `bundleId` and waits until a frame on its way is out. `false`: it still runs.
+    func drain(bundleId: String) async -> Bool {
+        await stop(bundleId: bundleId)
+        outputQueue.sync {}
+        return runtimeBox.activeBundleId().map { !HandsPolicy.asciiEqualIgnoreCase($0, bundleId) } ?? true
+    }
+
     /// Non-blocking synchronous kill-switch teardown safe for `performEmergencyKillSwitchExit`.
     func emergencyStopSync() {
         self.streamGen &+= 1

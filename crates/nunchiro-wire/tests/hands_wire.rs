@@ -181,6 +181,18 @@ export type HandsReq =
       readonly session_id: string;
       readonly bundle_id: string;
     }}
+  | {{
+      readonly op: 'hands_handoff_request';
+      readonly bundle_id: string;
+      readonly reason: string;
+      readonly note?: string | null;
+    }}
+  | {{
+      readonly op: 'hands_sign_in_place';
+      readonly session_id: string;
+      readonly bundle_id: string;
+    }}
+  | {{ readonly op: 'hands_clear_sign_in_lock'; readonly bundle_id: string }}
   | {{ readonly op: 'hands_owner_stop'; readonly caller_key: string }}
   | {{
       readonly op: 'hands_witness_shot';
@@ -217,6 +229,26 @@ export type HandsReq =
       readonly stopped?: boolean;
     }};
 
+export interface SitePlace {{
+  readonly origin: string;
+  readonly before?: string;
+  readonly domain: string;
+  readonly after?: string;
+  readonly idn?: boolean;
+}}
+
+export interface VerifiedPlace {{
+  readonly app_name: string;
+  readonly bundle_id: string;
+  readonly team_id: string;
+  readonly signer?: string;
+  readonly web?: {{
+    readonly state: 'ok' | 'http' | 'frame_origin_mismatch' | 'unread';
+    readonly site?: SitePlace;
+    readonly outer?: SitePlace;
+  }};
+}}
+
 export type KnownHandsReplyType =
   | 'hands_pong'
   | 'hands_status'
@@ -232,6 +264,7 @@ export type KnownHandsReplyType =
   | 'hands_lease_requested'
   | 'hands_lease_list'
   | 'hands_pane_state'
+  | 'hands_sign_in_place'
   | 'hands_kill_switch'
   | 'hands_witness_shot'
   | 'hands_witness_pick'
@@ -312,6 +345,14 @@ export type KnownHandsReply =
       readonly ax_outline?: unknown;
       readonly latest_witness?: unknown;
       readonly log: readonly unknown[];
+      readonly takeovers?: readonly unknown[];
+      readonly sign_in_locks?: readonly unknown[];
+    }}
+  | {{
+      readonly type: 'hands_sign_in_place';
+      readonly place: VerifiedPlace;
+      readonly moved: boolean;
+      readonly in_control: boolean;
     }}
   | {{
       readonly type: 'hands_kill_switch';
@@ -504,6 +545,18 @@ fn hands_req_and_reply_round_trip_every_variant() {
         },
         HandsReq::HandBack {
             session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::HandoffRequest {
+            bundle_id: "com.apple.TextEdit".into(),
+            reason: "sign_in".into(),
+            note: Some("to read the page".into()),
+        },
+        HandsReq::SignInPlace {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::ClearSignInLock {
             bundle_id: "com.apple.TextEdit".into(),
         },
         HandsReq::OwnerStop {
@@ -706,6 +759,19 @@ fn hands_req_and_reply_round_trip_every_variant() {
             ax_outline: Some(json!({"bundle_id": "com.apple.TextEdit", "nodes": []})),
             latest_witness: Some(json!({"png_sha256": "a".repeat(64)})),
             log: vec![],
+            takeovers: vec![json!({"bundle_id": "com.apple.TextEdit"})],
+            sign_in_locks: vec![json!({"bundle_id": "com.apple.TextEdit"})],
+        },
+        HandsReply::SignInPlace {
+            place: nunchiro_vocab::VerifiedPlace {
+                app_name: "TextEdit".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+                team_id: "APPLE".into(),
+                signer: None,
+                web: None,
+            },
+            moved: true,
+            in_control: false,
         },
         HandsReply::KillSwitch {
             leases_ended: 1,
@@ -957,6 +1023,7 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         "hands_verb_result",
         "hands_app_allowlist",
         "hands_pane_state",
+        "hands_sign_in_place",
         "hands_kill_switch",
         "hands_witness_shot",
         "hands_witness_pick",
@@ -1166,6 +1233,27 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             },
         ),
         (
+            "HandoffRequest",
+            HandsReq::HandoffRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                reason: "sign_in".into(),
+                note: None,
+            },
+        ),
+        (
+            "SignInPlace",
+            HandsReq::SignInPlace {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            "ClearSignInLock",
+            HandsReq::ClearSignInLock {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
             "OwnerStop",
             HandsReq::OwnerStop {
                 caller_key: "sess-1".into(),
@@ -1293,6 +1381,13 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             session_id: "sess-1".into(),
             bundle_id: "com.apple.TextEdit".into(),
         },
+        HandsReq::SignInPlace {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::ClearSignInLock {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
         HandsReq::OwnerStop {
             caller_key: "sess-1".into(),
         },
@@ -1354,6 +1449,13 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         },
         HandsReq::HandBack {
             session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::SignInPlace {
+            session_id: "sess-1".into(),
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::ClearSignInLock {
             bundle_id: "com.apple.TextEdit".into(),
         },
     ] {

@@ -1002,6 +1002,34 @@ fn an_unattended_run_does_not_wait_unless_it_says_so() {
 
 /// Both places that take the window's requests refuse the same ones.
 #[test]
+fn only_the_window_starts_or_ends_a_sign_in_by_hand() {
+    let core = Core::new();
+    core.chat("plain", json!({}));
+    core.card("plain", NOTES);
+    let target = json!({ "session_id": core.id("plain"), "bundle_id": NOTES });
+    for op in [
+        "hands_takeover",
+        "hands_hand_back",
+        "hands_clear_sign_in_lock",
+        "hands_sign_in_place",
+    ] {
+        let mut request = target.clone();
+        request["op"] = json!(op);
+        if op == "hands_clear_sign_in_lock" {
+            request.as_object_mut().unwrap().remove("session_id");
+        }
+        // An agent's own line, and the line of the owner's shell. A line from another Mac over SSH ends on this socket too.
+        for token in ["token-of-plain", ""] {
+            let err = core.line(token, request.clone()).unwrap_err();
+            assert!(err.contains("window"), "{op} {token:?}: {err}");
+        }
+        let seen = core.window(request);
+        let door = |e: &String| e.contains("window");
+        assert!(!seen.as_ref().is_err_and(door), "{op}: {seen:?}");
+    }
+}
+
+#[test]
 fn the_window_allowlists_are_one_list() {
     let core = Core::new();
     for req in [

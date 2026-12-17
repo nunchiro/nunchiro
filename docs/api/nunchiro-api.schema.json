@@ -1998,7 +1998,7 @@
           "type": "string"
         },
         "mac": {
-          "description": "A Mac app lease on another device: the Mac whose own window alone can allow it.",
+          "description": "A Mac app lease or sign-in on another device: the Mac whose own window alone can answer it.",
           "type": [
             "string",
             "null"
@@ -9702,6 +9702,31 @@
       ],
       "type": "object"
     },
+    "OriginState": {
+      "description": "What can be said about the address of a web page.",
+      "oneOf": [
+        {
+          "const": "ok",
+          "description": "`https`, and the frame with the form has the address of the whole page.",
+          "type": "string"
+        },
+        {
+          "const": "http",
+          "description": "The page has no encryption.",
+          "type": "string"
+        },
+        {
+          "const": "frame_origin_mismatch",
+          "description": "The frame with the form comes from another address than the page around it.",
+          "type": "string"
+        },
+        {
+          "const": "unread",
+          "description": "The address could not be read. A state of a newer Nunchiro counts as this too.",
+          "type": "string"
+        }
+      ]
+    },
     "Outcome": {
       "oneOf": [
         {
@@ -10784,6 +10809,38 @@
             "reason",
             "label",
             "host"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner does one thing in a lent Mac app by hand, such as a sign-in (`hands::signin`). `place` is what Nunchiro\nitself read of the app and its page, never what the agent says; `note` is the agent's line, shown apart. A kind of\nits own, so that an older core sets the card aside and keeps the rest of its store.",
+          "properties": {
+            "kind": {
+              "description": "One of `hands::signin::KINDS`.",
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "place": {
+              "$ref": "#/$defs/VerifiedPlace"
+            },
+            "space": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "space",
+            "kind",
+            "place"
           ],
           "type": "object"
         },
@@ -24412,6 +24469,36 @@
       ],
       "type": "string"
     },
+    "Site": {
+      "description": "One address, split so that the part somebody had to register stands out.",
+      "properties": {
+        "after": {
+          "description": "The port with its colon, when it is not the usual one.",
+          "type": "string"
+        },
+        "before": {
+          "description": "What stands before the registrable domain, with its dot. Anybody may choose this part.",
+          "type": "string"
+        },
+        "domain": {
+          "description": "The registrable domain, or the whole host when it has none (an IP address, `localhost`).",
+          "type": "string"
+        },
+        "idn": {
+          "description": "The host has letters outside ASCII, which can look like other letters.",
+          "type": "boolean"
+        },
+        "origin": {
+          "description": "Scheme, host and port, with the host in ASCII (`xn--`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "domain"
+      ],
+      "type": "object"
+    },
     "Skill": {
       "additionalProperties": false,
       "properties": {
@@ -26606,6 +26693,44 @@
         }
       ]
     },
+    "VerifiedPlace": {
+      "description": "The app and the page the owner's hands would type into.",
+      "properties": {
+        "app_name": {
+          "type": "string"
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "signer": {
+          "description": "The maker named in the app's signing certificate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "web": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent: a screen of the app itself, with no web page in it."
+        }
+      },
+      "required": [
+        "app_name",
+        "bundle_id",
+        "team_id"
+      ],
+      "type": "object"
+    },
     "View": {
       "description": "What the window shows of a place's notes.",
       "properties": {
@@ -26901,6 +27026,40 @@
         "act",
         "entry",
         "context"
+      ],
+      "type": "object"
+    },
+    "WebPlace": {
+      "description": "The web page of a place.",
+      "properties": {
+        "outer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Site"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The page around it, when that is another address."
+        },
+        "site": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Site"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The frame that has the form."
+        },
+        "state": {
+          "$ref": "#/$defs/OriginState"
+        }
+      },
+      "required": [
+        "state"
       ],
       "type": "object"
     },

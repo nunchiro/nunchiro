@@ -1,4 +1,5 @@
 use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
+use nunchiro_vocab::VerifiedPlace;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Serialize;
 use serde_json::Value;
@@ -157,6 +158,20 @@ pub(super) enum HandsReqMirror {
         session_id: String,
         bundle_id: String,
     },
+    #[serde(rename = "hands_handoff_request")]
+    HandoffRequest {
+        bundle_id: String,
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    #[serde(rename = "hands_sign_in_place")]
+    SignInPlace {
+        session_id: String,
+        bundle_id: String,
+    },
+    #[serde(rename = "hands_clear_sign_in_lock")]
+    ClearSignInLock { bundle_id: String },
     #[serde(rename = "hands_owner_stop")]
     OwnerStop { caller_key: String },
     #[serde(rename = "hands_witness_shot")]
@@ -268,6 +283,16 @@ pub(super) enum HandsReplyMirror {
         #[serde(skip_serializing_if = "Option::is_none")]
         latest_witness: Option<Value>,
         log: Vec<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takeovers: Vec<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sign_in_locks: Vec<Value>,
+    },
+    #[serde(rename = "hands_sign_in_place")]
+    SignInPlace {
+        place: VerifiedPlace,
+        moved: bool,
+        in_control: bool,
     },
     #[serde(rename = "hands_kill_switch")]
     KillSwitch {

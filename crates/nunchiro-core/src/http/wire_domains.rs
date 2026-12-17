@@ -137,6 +137,8 @@ fn try_route_window_frame(
                 HandsReq::WitnessPick { .. }
                     | HandsReq::LiveStreamStart { .. }
                     | HandsReq::LeaseAllow { .. }
+                    | HandsReq::Takeover { .. }
+                    | HandsReq::SignInPlace { .. }
             ) {
                 return Some(WindowFrame::AsyncHands {
                     id: frame.id,
@@ -152,8 +154,8 @@ fn try_route_window_frame(
 }
 
 /// Dispatches an owner-window WebSocket frame (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`,
-/// `HandsReq`). `HandsReq::WitnessPick` runs off-loop via `jobs.spawn_result` so `hands_kill_switch`
-/// and session output never stall behind an open macOS window picker. Returns `None` when `text`
+/// `HandsReq`). A Hands request that waits for the helper runs off-loop via `jobs.spawn_result` so `hands_kill_switch`
+/// and session output never stall behind it, such as an open macOS window picker. Returns `None` when `text`
 /// belongs to legacy `Frame`, `Some(None)` when spawned off-loop, or `Some(Some(out))` for an
 /// immediate reply.
 pub(super) fn try_dispatch(

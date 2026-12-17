@@ -11555,6 +11555,7 @@ mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, ca
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
 mod hands_lifecycle_tests;
+mod hands_signin_tests; // the owner signs in by hand: the fence first, then the lock that outlives helper and core
 mod hands_steer_tests; // a Hands Yes runs at once; what a message, a stop, a takeover and a seat's end take away
 mod home_lock_tests;
 mod home_seat_codex_tests; // a confined Codex Home seat: its start check, permission and own Codex home

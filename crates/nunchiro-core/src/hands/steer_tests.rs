@@ -75,12 +75,22 @@ fn stop_esc_and_takeover_hold_the_session_until_it_is_spoken_to() {
     }
 }
 
+fn place() -> VerifiedPlace {
+    VerifiedPlace {
+        app_name: "TextEdit".into(),
+        bundle_id: APP.into(),
+        team_id: "APPLE".into(),
+        signer: None,
+        web: None,
+    }
+}
+
 #[test]
 fn takeover_blocks_looking_and_acting_and_ends_after_30_minutes() {
     let home = Home::new("takeover");
     let home = home.0.as_path();
     fresh(home, "a", "s1");
-    take_over(home, "a", APP, 1_000);
+    take_over(home, "a", place(), 1_000);
     assert_eq!(check_read(home, "COM.APPLE.TEXTEDIT"), Err(IN_CONTROL));
     assert_eq!(check_read(home, "com.apple.Preview"), Ok(()));
     assert_eq!(check_act(home, "b", APP, "s1"), Err(IN_CONTROL), "any chat");
@@ -91,8 +101,8 @@ fn takeover_blocks_looking_and_acting_and_ends_after_30_minutes() {
     fresh(home, "a", "s2");
     assert_eq!(check_act(home, "a", APP, "s2"), Ok(()));
 
-    take_over(home, "a", APP, 1_000);
-    take_over(home, "a", APP, 61_000);
+    take_over(home, "a", place(), 1_000);
+    take_over(home, "a", place(), 61_000);
     assert!(expire_takeovers(home, 1_000 + TAKEOVER_MS).is_empty());
     assert_eq!(
         expire_takeovers(home, 61_000 + TAKEOVER_MS),
@@ -120,7 +130,7 @@ fn another_agent_process_and_a_reopened_id_start_new_epochs() {
     assert!(stamp(home, "a").epoch > first.epoch);
 
     let last = stamp(home, "a").epoch;
-    forget(home, "a");
+    forget(home, "a", 1);
     assert!(stamp(home, "a").epoch > last, "no number is used twice");
 }
 

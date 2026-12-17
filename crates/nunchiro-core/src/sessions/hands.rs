@@ -1,5 +1,5 @@
-//! Owner card answers and 30-minute fail-closed expiry for Mac-app Hands `Lease`, `Step`, and
-//! `Pay` `Handoff` cards.
+//! Owner card answers and 30-minute fail-closed expiry for Mac-app Hands `Lease`, `Step`, `Pay` `Handoff` and
+//! sign-in cards.
 use super::Sessions;
 use crate::api::Reply;
 use crate::browser::step::{PAY_NO_YES, STEP_EXPIRE_MS, STEP_NO_TEXT};
@@ -9,6 +9,10 @@ use std::path::PathBuf;
 /// Refusal for a Hands Yes that did not come from the window on this Mac.
 pub(crate) const WINDOW_ONLY: &str =
     "hands_permission_denied: a Hands card is approved in the Nunchiro window on this Mac only";
+
+const BY_HAND_NO_YES: &str = "hands_permission_denied: this card has no yes; press \"I'll do it\" in the Nunchiro window on this Mac";
+const BY_HAND_NOW: &str =
+    "hands_effect_blocked: you work in this app now; press \"Done, go on\" on its card first";
 
 /// Which door an owner answer came through. Only a transport names it, from its own connection, never from a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +300,13 @@ fn apply_hands_answer(
                 target.display_name()
             ),
         ))),
+        (OwnerAsk::HandsHandoff { space, place, .. }, false) => Ok(Some((
+            space.clone(),
+            format!(
+                "The owner does not do this in {} by hand now. Do not try it another way; ask them how to go on.",
+                place.app_name
+            ),
+        ))),
         _ => Ok(None),
     }
 }
@@ -317,6 +328,11 @@ fn hands_card_target(ask: &OwnerAsk) -> Option<(&str, &str, String)> {
             hands: Some(w),
             ..
         } => Some((space.as_str(), w.bundle_id.as_str(), w.display_app())),
+        OwnerAsk::HandsHandoff { space, place, .. } => Some((
+            space.as_str(),
+            place.bundle_id.as_str(),
+            place.app_name.clone(),
+        )),
         _ => None,
     }
 }
@@ -605,6 +621,15 @@ fn settle_hands_card(
         return Err(PAY_NO_YES.into());
     }
     let home = sessions.home().to_path_buf();
+    if let OwnerAsk::HandsHandoff { space, place, .. } = ask {
+        // It starts and ends with the window's own requests, which fence the app off first.
+        if yes {
+            return Err(BY_HAND_NO_YES.into());
+        }
+        if crate::hands::steer::taken_by(&home, space, &place.bundle_id).is_some() {
+            return Err(BY_HAND_NOW.into());
+        }
+    }
     if yes && !crate::hands::steer::lease_card_holds(&home, &item.session_id, id) {
         super::hands_steer::close_cards(sessions, &[id.to_string()], true);
         return Err(crate::hands::step::superseded());
@@ -672,10 +697,17 @@ pub(super) fn expire_cards(sessions: &mut Sessions, now: u64) {
 /// Hands `Lease`, `Step`, and `Pay` `Handoff` cards unanswered for `STEP_EXPIRE_MS` (30 min)
 /// expire fail-closed as No and wake each resting seat.
 pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
+    let taken = crate::hands::steer::taken(sessions.home());
+    // While the owner is at it, the Takeover's own 30 minutes count.
+    let at_it = |ask: &OwnerAsk| {
+        matches!(ask, OwnerAsk::HandsHandoff { space, place, .. } if taken.iter().any(|t| {
+            t.session_id == *space && t.bundle_id.eq_ignore_ascii_case(&place.bundle_id)
+        }))
+    };
     let gone = match sessions.queue.expire_owner(now, STEP_EXPIRE_MS, |i| {
         i.owner
             .as_ref()
-            .is_some_and(crate::hands::step::is_hands_card)
+            .is_some_and(|ask| crate::hands::step::is_hands_card(ask) && !at_it(ask))
     }) {
         Ok(gone) => gone,
         Err(e) => return eprintln!("hands step: expired cards not dropped: {e}"),
@@ -722,6 +754,13 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
                 format!(
                     "The payment hand-off card for {} closed after 30 minutes without an answer. Do not pay another way; ask the user how to go on.",
                     target.display_name()
+                ),
+            ),
+            OwnerAsk::HandsHandoff { space, place, .. } => (
+                space.as_str(),
+                format!(
+                    "The owner did not do this in {} by hand within 30 minutes: it counts as No. Ask them how to go on.",
+                    place.app_name
                 ),
             ),
             _ => continue,

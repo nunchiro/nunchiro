@@ -514,13 +514,14 @@ pub fn build_pay_handoff_card(
     }
 }
 
-/// Returns `true` when `ask` is a Hands Mac-app `Lease`, `Step`, or `Handoff` card.
+/// Returns `true` when `ask` is a Hands Mac-app `Lease`, `Step`, payment or sign-in hand-off card.
 pub fn is_hands_card(ask: &OwnerAsk) -> bool {
     matches!(
         ask,
         OwnerAsk::Step { hands: Some(_), .. }
             | OwnerAsk::Lease { hands: Some(_), .. }
             | OwnerAsk::Handoff { hands: Some(_), .. }
+            | OwnerAsk::HandsHandoff { .. }
     )
 }
 

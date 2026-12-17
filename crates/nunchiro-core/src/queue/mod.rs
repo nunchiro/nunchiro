@@ -546,6 +546,9 @@ fn night_tidy_text(n: usize) -> String {
 /// Ticket 1002 lane 2 + Q6 upgrade: strips retired budget cards (counted for the Digest) and sets aside unknown newer
 /// owner kinds into `foreign_owner` so they are written back untouched.
 fn partition_owner_cards(value: &mut Value, foreign_owner: &mut Vec<Value>) -> usize {
+    partition_kinds(value, foreign_owner, OWNER_KINDS)
+}
+fn partition_kinds(value: &mut Value, foreign_owner: &mut Vec<Value>, kinds: &[&str]) -> usize {
     let mut retired = 0usize;
     if let Some(owner) = value.get_mut("owner").and_then(Value::as_array_mut) {
         owner.retain(|i| {
@@ -555,7 +558,7 @@ fn partition_owner_cards(value: &mut Value, foreign_owner: &mut Vec<Value>) -> u
             }
             let known = i["owner"]["type"]
                 .as_str()
-                .is_none_or(|t| OWNER_KINDS.contains(&t));
+                .is_none_or(|t| kinds.contains(&t));
             if !known {
                 foreign_owner.push(i.clone());
             }

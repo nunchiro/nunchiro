@@ -173,7 +173,7 @@ pub struct AskView {
     pub who: Who,
     /// Legacy tag: metrics only; a surface never switches on it.
     pub kind: String,
-    /// A Mac app lease on another device: the Mac whose own window alone can allow it.
+    /// A Mac app lease or sign-in on another device: the Mac whose own window alone can answer it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac: Option<String>,
 }
@@ -225,6 +225,7 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     ("step", PhoneTier::T3b),
     ("lease", PhoneTier::T3b),
     ("handoff", PhoneTier::T3b),
+    ("hands_handoff", PhoneTier::T3b),
     ("machine_policy", PhoneTier::T3b),
 ];
 
@@ -244,7 +245,8 @@ fn owner_tier(ask: &OwnerAsk, kind: &str) -> PhoneTier {
         // Mac-app Hands Leases, Steps, and payment hand-offs are ALWAYS Mac-only (T3b).
         OwnerAsk::Step { hands: Some(_), .. }
         | OwnerAsk::Lease { hands: Some(_), .. }
-        | OwnerAsk::Handoff { hands: Some(_), .. } => PhoneTier::T3b,
+        | OwnerAsk::Handoff { hands: Some(_), .. }
+        | OwnerAsk::HandsHandoff { .. } => PhoneTier::T3b,
         OwnerAsk::Schedule { change, .. } => match change.as_str() {
             "add" | "resume" => PhoneTier::T3a,
             "pause" => PhoneTier::T1,
@@ -396,6 +398,7 @@ fn owner_shape(
         OwnerAsk::Step { .. }
         | OwnerAsk::Lease { .. }
         | OwnerAsk::Handoff { .. }
+        | OwnerAsk::HandsHandoff { .. }
         | OwnerAsk::MachinePolicy { .. }
         | OwnerAsk::Unknown => owner_shape_tail(ask),
     }
@@ -424,6 +427,7 @@ fn owner_shape_tail(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<S
             }
             (Shape::Handoff, acts, vec![], None)
         }
+        OwnerAsk::HandsHandoff { note, .. } => (Shape::Handoff, vec![No], vec![], note.clone()),
         OwnerAsk::MachinePolicy {
             summary, reason, ..
         } => (
@@ -555,7 +559,7 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         // refuse a Mac app lease, which gives nobody anything.
         if d.owner.is_some() || tier == Tier::MacOnly {
             actions = vec![Action::HandleOnMac];
-            if hands_lease(d) {
+            if mac_app_ask(d) {
                 actions.insert(0, Action::No);
             }
             evidence = None;
@@ -584,13 +588,17 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
             place: d.owner.as_ref().and_then(owner_place),
         },
         kind,
-        mac: (!dev.mac && hands_lease(d)).then(crate::probe::host_display_name),
+        mac: (!dev.mac && mac_app_ask(d)).then(crate::probe::host_display_name),
     }
 }
 
-/// A request to use a Mac app, which any of the owner's devices may refuse.
-pub(crate) fn hands_lease(d: &Decision) -> bool {
-    matches!(d.owner, Some(OwnerAsk::Lease { hands: Some(_), .. }))
+/// A request to use a Mac app or to sign in to one: any of the owner's devices may refuse it, and only the window of
+/// this Mac can do it.
+pub(crate) fn mac_app_ask(d: &Decision) -> bool {
+    matches!(
+        d.owner,
+        Some(OwnerAsk::Lease { hands: Some(_), .. } | OwnerAsk::HandsHandoff { .. })
+    )
 }
 
 /// Every waiting ask, as `dev` may see it: the owner items, then each session's prompts.

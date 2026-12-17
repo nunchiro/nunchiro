@@ -6,7 +6,9 @@ use super::facts::{
 use super::{mint_target_permit, permit_for, verb_act};
 use crate::hands::lease::{OpEnd, OpHold};
 use crate::hands::wait::{How, Outcome};
-use crate::hands::{HandsCaller, OutboxBridge, broker, latch, lease, stage, steer, step, witness};
+use crate::hands::{
+    HandsCaller, OutboxBridge, broker, latch, lease, signin, stage, steer, step, taint, witness,
+};
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
 };
@@ -155,8 +157,12 @@ fn may_launch(
 fn held_reply(verb: &HandVerb, held: steer::Held) -> HandsReply {
     HandsReply::VerbResult {
         verb: verb.verb_name().to_string(),
-        data: json!({ "handoff": true, "reason": held.reason, "detail": held.detail }),
+        data: held_data(held),
     }
+}
+
+fn held_data(held: steer::Held) -> Value {
+    json!({ "handoff": true, "reason": held.reason, "detail": held.detail })
 }
 
 /// How an act ended: `started` is whether the helper ever took it.
@@ -213,6 +219,10 @@ pub(super) fn dispatch_targeted_verb(
         // The owner's choice on this lease's own card: another chat's lease for the same app says nothing here.
         read_text = Some(lease.read_text);
     }
+    let hidden = signin::hides(home, &verified_bundle, deadline.left());
+    if hidden {
+        read_text = Some(false);
+    }
     let (_, data) = run_helper_verb(
         home,
         caller,
@@ -234,6 +244,13 @@ pub(super) fn dispatch_targeted_verb(
         None,
         crate::queue::now_ms(),
     );
+    if hidden {
+        signin::hide(&mut data);
+        data["read"] = json!("hidden_after_sign_in");
+    } else if taint::locked(home, &verified_bundle) {
+        // The owner began to sign in while the helper read.
+        return Ok(held_reply(verb, steer::SIGNED_IN));
+    }
     if let Some((sid, stamp)) = &stamp {
         // What the helper read while the owner took the app over is the owner's own work: it goes nowhere.
         if let Err(held) = steer::check_read(home, &verified_bundle) {
@@ -314,6 +331,9 @@ pub(super) fn handle_screenshot(
         }
         picture_allowed(home, sid, &verified_bundle, &verified_team)?;
     }
+    if signin::hides(home, &verified_bundle, deadline.left()) {
+        return Ok(held_reply(&verb, steer::SIGNED_IN));
+    }
     if !broker::for_home(home).status().available {
         drop(permit);
         witness::clear_latest(home);
@@ -329,7 +349,7 @@ pub(super) fn handle_screenshot(
         allow_browser,
         &verb,
         HelperVerbOpts {
-            min_protocol: nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            min_protocol: signin::picture_protocol(home, nunchiro_wire::HANDS_PROTOCOL_VERSION),
             allow_picker: Some(false),
             ..HelperVerbOpts::new(deadline)
         },
@@ -339,6 +359,9 @@ pub(super) fn handle_screenshot(
         && let Err(held) = steer::check_read(home, &verified_bundle)
     {
         return Ok(held_reply(&verb, held));
+    }
+    if taint::locked(home, &verified_bundle) {
+        return Ok(held_reply(&verb, steer::SIGNED_IN));
     }
     let mut data = match shot {
         Ok(d) => d,
@@ -452,6 +475,10 @@ impl Act<'_> {
                 ..self.opts()
             },
         );
+        // What the helper read while the owner began to sign in goes on no card.
+        if taint::locked(self.home, &self.bundle) {
+            return Ok(Checked::Off(held_data(steer::SIGNED_IN)));
+        }
         let mut inspect = match inspect {
             // A check only reads, so its lost reply is no lost action.
             Err(e) if e == broker::MAY_HAVE_RUN => return Err(broker::NOT_STARTED.into()),
@@ -528,6 +555,9 @@ impl Act<'_> {
             // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
             let now_ms = crate::queue::now_ms();
             let _ = ingest_witness_png(self.home, &self.bundle, data, None, now_ms);
+            if taint::locked(self.home, &self.bundle) {
+                signin::hide(data);
+            }
         }
         if ended
             && lease::end_if_unused(self.home, &self.bundle)
@@ -558,9 +588,19 @@ impl Act<'_> {
         lease::refresh_kill_switch_from_broker(self.home);
         let permit = self.permit()?;
         // The owner can have taken the app over from any session since the check.
-        steer::check_read(self.home, &self.bundle).map_err(|held| {
-            HandsRefusalCode::Handoff.format(&format!("{}: {}", held.reason, held.detail))
-        })?;
+        let locked =
+            !matches!(self.kind, HandsVerbKind::Scroll) && taint::locked(self.home, &self.bundle);
+        steer::check_read(self.home, &self.bundle)
+            .and({
+                if locked {
+                    Err(steer::SIGNED_IN)
+                } else {
+                    Ok(())
+                }
+            })
+            .map_err(|held| {
+                HandsRefusalCode::Handoff.format(&format!("{}: {}", held.reason, held.detail))
+            })?;
         if !steer::current(self.home, self.session_id, &self.stamp) {
             return Err(step::superseded());
         }
@@ -690,6 +730,9 @@ fn dispatch_agent_mutating_verb(
         let (_, res) = act.run(act.reserve()?, None, false);
         return Ok(act.reply(res?));
     }
+    if signin::hides(act.home, &act.bundle, act.deadline.left()) {
+        return Ok(held_reply(act.verb, steer::SIGNED_IN));
+    }
     let (witness, decision) = match act.check(None)? {
         Checked::Off(data) => return Ok(act.reply(data)),
         Checked::Decided(decided) => *decided,
@@ -793,10 +836,10 @@ impl Act<'_> {
             (OpEnd::NotStarted, res)
         };
         if let Err(held) = steer::check_read(self.home, &self.bundle) {
-            return nothing(
-                hold,
-                Ok(json!({ "handoff": true, "reason": held.reason, "detail": held.detail })),
-            );
+            return nothing(hold, Ok(held_data(held)));
+        }
+        if signin::hides(self.home, &self.bundle, self.deadline.left()) {
+            return nothing(hold, Ok(held_data(steer::SIGNED_IN)));
         }
         let (witness, decision) = match self.check(Some(approved_state)) {
             Ok(Checked::Decided(decided)) => *decided,

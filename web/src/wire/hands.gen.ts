@@ -38,6 +38,9 @@ export const HANDS_OPS = [
   'hands_resume',
   'hands_takeover',
   'hands_hand_back',
+  'hands_handoff_request',
+  'hands_sign_in_place',
+  'hands_clear_sign_in_lock',
   'hands_owner_stop',
   'hands_witness_shot',
   'hands_witness_pick',
@@ -47,7 +50,7 @@ export const HANDS_OPS = [
   'hands_live_frame_push',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_lease_done' | 'hands_lease_allow' | 'hands_card_wait' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_resume' | 'hands_takeover' | 'hands_hand_back' | 'hands_owner_stop' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_lease_done' | 'hands_lease_allow' | 'hands_card_wait' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_resume' | 'hands_takeover' | 'hands_hand_back' | 'hands_handoff_request' | 'hands_sign_in_place' | 'hands_clear_sign_in_lock' | 'hands_owner_stop' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
 
 export type HandVerb =
   | { readonly verb: 'apps' }
@@ -181,6 +184,18 @@ export type HandsReq =
       readonly session_id: string;
       readonly bundle_id: string;
     }
+  | {
+      readonly op: 'hands_handoff_request';
+      readonly bundle_id: string;
+      readonly reason: string;
+      readonly note?: string | null;
+    }
+  | {
+      readonly op: 'hands_sign_in_place';
+      readonly session_id: string;
+      readonly bundle_id: string;
+    }
+  | { readonly op: 'hands_clear_sign_in_lock'; readonly bundle_id: string }
   | { readonly op: 'hands_owner_stop'; readonly caller_key: string }
   | {
       readonly op: 'hands_witness_shot';
@@ -217,6 +232,26 @@ export type HandsReq =
       readonly stopped?: boolean;
     };
 
+export interface SitePlace {
+  readonly origin: string;
+  readonly before?: string;
+  readonly domain: string;
+  readonly after?: string;
+  readonly idn?: boolean;
+}
+
+export interface VerifiedPlace {
+  readonly app_name: string;
+  readonly bundle_id: string;
+  readonly team_id: string;
+  readonly signer?: string;
+  readonly web?: {
+    readonly state: 'ok' | 'http' | 'frame_origin_mismatch' | 'unread';
+    readonly site?: SitePlace;
+    readonly outer?: SitePlace;
+  };
+}
+
 export type KnownHandsReplyType =
   | 'hands_pong'
   | 'hands_status'
@@ -232,6 +267,7 @@ export type KnownHandsReplyType =
   | 'hands_lease_requested'
   | 'hands_lease_list'
   | 'hands_pane_state'
+  | 'hands_sign_in_place'
   | 'hands_kill_switch'
   | 'hands_witness_shot'
   | 'hands_witness_pick'
@@ -312,6 +348,14 @@ export type KnownHandsReply =
       readonly ax_outline?: unknown;
       readonly latest_witness?: unknown;
       readonly log: readonly unknown[];
+      readonly takeovers?: readonly unknown[];
+      readonly sign_in_locks?: readonly unknown[];
+    }
+  | {
+      readonly type: 'hands_sign_in_place';
+      readonly place: VerifiedPlace;
+      readonly moved: boolean;
+      readonly in_control: boolean;
     }
   | {
       readonly type: 'hands_kill_switch';

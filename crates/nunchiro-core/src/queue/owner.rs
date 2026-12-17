@@ -1,5 +1,6 @@
 //! v1a-23: owner items: what a session asks the owner to do, and the queue's owner and Outbox calls.
 use super::*;
+use crate::hands::signin::card_text;
 
 /// v1a-23: what an owner item asks the owner to do, with what the core saw when the session asked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -310,6 +311,17 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hands: Option<crate::hands::step::HandsLeaseTarget>,
     },
+    /// The owner does one thing in a lent Mac app by hand, such as a sign-in (`hands::signin`). `place` is what Nunchiro
+    /// itself read of the app and its page, never what the agent says; `note` is the agent's line, shown apart. A kind of
+    /// its own, so that an older core sets the card aside and keeps the rest of its store.
+    HandsHandoff {
+        space: String,
+        /// One of `hands::signin::KINDS`.
+        kind: String,
+        place: nunchiro_vocab::VerifiedPlace,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// A session proposes a machine policy change (`nunchiro machines propose`).
     /// Nothing is written until the owner approves this card; the reason is shown apart.
     MachinePolicy {
@@ -394,6 +406,7 @@ impl OwnerAsk {
             | OwnerAsk::Step { .. }
             | OwnerAsk::Lease { .. }
             | OwnerAsk::Handoff { .. }
+            | OwnerAsk::HandsHandoff { .. }
             | OwnerAsk::MachinePolicy { .. }
             | OwnerAsk::Unknown => false,
         }
@@ -592,6 +605,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             ),
             None => format!("pay by hand on {host}: the bot reached a payment and pressed nothing"),
         },
+        OwnerAsk::HandsHandoff { kind, place, .. } => card_text(kind, &place.app_name),
         OwnerAsk::MachinePolicy { from, summary, .. } => {
             format!("{from} proposes a machine policy change: {summary}")
         }
@@ -631,6 +645,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "step",
     "lease",
     "handoff",
+    "hands_handoff",
     "machine_policy",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
@@ -773,6 +788,12 @@ fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
                 && hands.as_ref().map(|x| x.bundle_id.to_ascii_lowercase())
                     == h.as_ref().map(|x| x.bundle_id.to_ascii_lowercase())
         }
+        (
+            OwnerAsk::HandsHandoff { space, place, .. },
+            OwnerAsk::HandsHandoff {
+                space: s, place: p, ..
+            },
+        ) => space == s && place.bundle_id.eq_ignore_ascii_case(&p.bundle_id),
         (
             OwnerAsk::MachinePolicy { target, place, .. },
             OwnerAsk::MachinePolicy {

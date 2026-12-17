@@ -1002,6 +1002,34 @@ fn an_unattended_run_does_not_wait_unless_it_says_so() {
 
 /// Both places that take the window's requests refuse the same ones.
 #[test]
+fn only_the_window_starts_or_ends_a_sign_in_by_hand() {
+    let core = Core::new();
+    core.chat("plain", json!({}));
+    core.card("plain", NOTES);
+    let target = json!({ "session_id": core.id("plain"), "bundle_id": NOTES });
+    for op in [
+        "hands_takeover",
+        "hands_hand_back",
+        "hands_clear_sign_in_lock",
+        "hands_sign_in_place",
+    ] {
+        let mut request = target.clone();
+        request["op"] = json!(op);
+        if op == "hands_clear_sign_in_lock" {
+            request.as_object_mut().unwrap().remove("session_id");
+        }
+        // An agent's own line, and the line of the owner's shell. A line from another Mac over SSH ends on this socket too.
+        for token in ["token-of-plain", ""] {
+            let err = core.line(token, request.clone()).unwrap_err();
+            assert!(err.contains("window"), "{op} {token:?}: {err}");
+        }
+        let seen = core.window(request);
+        let door = |e: &String| e.contains("window");
+        assert!(!seen.as_ref().is_err_and(door), "{op}: {seen:?}");
+    }
+}
+
+#[test]
 fn the_window_allowlists_are_one_list() {
     let core = Core::new();
     for req in [
@@ -1087,4 +1115,30 @@ fn the_previous_build_still_reads_the_card_and_the_app_list() {
     assert_eq!((&*app.bundle_id, &*app.team_id), (NOTES, "APPLE"));
     assert!(!app.electron && !app.allow_browser && !app.revoked);
     assert!(app.added_at_ms > 0 && app.revoked_at_ms.is_none());
+}
+
+/// Over the socket neither the owner's own token nor an agent's starts, ends or reads a sign-in, or clears its lock.
+#[test]
+fn a_sign_in_over_the_socket_is_refused_for_everybody() {
+    let core = Core::new();
+    core.allow(NOTES, "APPLE", false);
+    core.chat("plain", json!({}));
+    let of = |op: &str| json!({ "op": op, "session_id": core.id("plain"), "bundle_id": NOTES });
+    for request in [
+        of("hands_takeover"),
+        of("hands_hand_back"),
+        of("hands_sign_in_place"),
+        json!({ "op": "hands_clear_sign_in_lock", "bundle_id": NOTES }),
+    ] {
+        refused(
+            core.line("owner", request.clone()),
+            HandsRefusalCode::PermissionDenied,
+        );
+        refused(
+            core.ask("plain", request),
+            HandsRefusalCode::PermissionDenied,
+        );
+    }
+    assert!(crate::hands::steer::taken(&core.home).is_empty());
+    assert!(!crate::hands::taint::any(&core.home));
 }

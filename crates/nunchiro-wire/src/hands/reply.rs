@@ -2,6 +2,7 @@
 use super::codec::{read_unique_map, take_opt_string, take_opt_typed, take_typed};
 use super::live_codec;
 use crate::envelope::UnknownVariant;
+use nunchiro_vocab::VerifiedPlace;
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -24,6 +25,7 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_lease_requested",
     "hands_lease_list",
     "hands_pane_state",
+    "hands_sign_in_place",
     "hands_kill_switch",
     "hands_witness_shot",
     "hands_witness_pick",
@@ -95,6 +97,17 @@ pub enum HandsReply {
         ax_outline: Option<Value>,
         latest_witness: Option<Value>,
         log: Vec<Value>,
+        /// Apps the owner works in now.
+        takeovers: Vec<Value>,
+        /// Apps agents may not read after the owner signed in there.
+        sign_in_locks: Vec<Value>,
+    },
+    /// Where the owner is about to type, as Nunchiro read it.
+    SignInPlace {
+        place: VerifiedPlace,
+        /// The address is another one than when the owner began.
+        moved: bool,
+        in_control: bool,
     },
     KillSwitch {
         leases_ended: u32,
@@ -272,8 +285,14 @@ fn serialize_pane_reply<S: Serializer>(
             ax_outline,
             latest_witness,
             log,
+            takeovers,
+            sign_in_locks,
         } => {
-            let len = 7 + usize::from(ax_outline.is_some()) + usize::from(latest_witness.is_some());
+            let len = 7
+                + usize::from(ax_outline.is_some())
+                + usize::from(latest_witness.is_some())
+                + usize::from(!takeovers.is_empty())
+                + usize::from(!sign_in_locks.is_empty());
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("type", "hands_pane_state")?;
             map.serialize_entry("available", available)?;
@@ -288,6 +307,24 @@ fn serialize_pane_reply<S: Serializer>(
                 map.serialize_entry("latest_witness", w)?;
             }
             map.serialize_entry("log", log)?;
+            if !takeovers.is_empty() {
+                map.serialize_entry("takeovers", takeovers)?;
+            }
+            if !sign_in_locks.is_empty() {
+                map.serialize_entry("sign_in_locks", sign_in_locks)?;
+            }
+            map.end()
+        }
+        HandsReply::SignInPlace {
+            place,
+            moved,
+            in_control,
+        } => {
+            let mut map = serializer.serialize_map(Some(4))?;
+            map.serialize_entry("type", "hands_sign_in_place")?;
+            map.serialize_entry("place", place)?;
+            map.serialize_entry("moved", moved)?;
+            map.serialize_entry("in_control", in_control)?;
             map.end()
         }
         HandsReply::KillSwitch {
@@ -403,6 +440,13 @@ fn decode_pane_or_unknown_reply<E: de::Error>(
                 Some(v) => Some(v),
             },
             log: take_typed(&mut fields, "log")?,
+            takeovers: take_opt_typed(&mut fields, "takeovers")?.unwrap_or_default(),
+            sign_in_locks: take_opt_typed(&mut fields, "sign_in_locks")?.unwrap_or_default(),
+        }),
+        "hands_sign_in_place" => Ok(HandsReply::SignInPlace {
+            place: take_typed(&mut fields, "place")?,
+            moved: take_typed(&mut fields, "moved")?,
+            in_control: take_typed(&mut fields, "in_control")?,
         }),
         "hands_kill_switch" => Ok(HandsReply::KillSwitch {
             leases_ended: take_typed(&mut fields, "leases_ended")?,

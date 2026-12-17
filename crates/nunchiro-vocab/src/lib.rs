@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod host;
+pub mod place;
 pub mod refusal;
 pub mod types;
 
@@ -15,6 +16,7 @@ pub use access::{
     TokenAccess,
 };
 pub use host::{HOST_MAX, normalize_host};
+pub use place::{OriginState, Site, VerifiedPlace, WebPlace};
 pub use refusal::Refusal;
 pub use types::{
     AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,

@@ -27,7 +27,7 @@ fn owner() -> std::sync::MutexGuard<'static, Vec<(String, Option<String>)>> {
     OWNER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn views() -> std::sync::MutexGuard<'static, Vec<(usize, String, String)>> {
+pub(super) fn views() -> std::sync::MutexGuard<'static, Vec<(usize, String, String)>> {
     VIEWS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -77,7 +77,32 @@ pub fn held(space: &str) -> bool {
 fn state(space: &str) -> Value {
     let k = owner();
     let held = k.iter().find(|(s, _)| s == space);
-    json!({"space": space, "user": held.is_some(), "reason": held.and_then(|(_, r)| r.clone())})
+    let mut state = json!({"space": space, "user": held.is_some(), "reason": held.and_then(|(_, r)| r.clone())});
+    if held.is_some() {
+        super::place::add_to(&mut state, space);
+    }
+    state
+}
+
+/// The last state each space's window was told, so an owner's key press that changes nothing sends nothing.
+static TOLD: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+fn tell(app: &AppHandle, space: &str, only_news: bool) {
+    let now = state(space);
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if only_news && told.iter().any(|(s, v)| s == space && *v == now) {
+        return;
+    }
+    told.retain(|(s, _)| s != space);
+    told.push((space.into(), now.clone()));
+    let _ = app.emit("browser-control", now);
+}
+
+/// The owner's page or tab changed while they have the space.
+pub(super) fn refresh(app: &AppHandle, space: &str) {
+    if held(space) {
+        tell(app, space, true);
+    }
 }
 
 /// The owner has the space. A handoff's reason is shown; a click or key while he already has it changes nothing.
@@ -86,15 +111,19 @@ pub fn take(app: &AppHandle, space: &str, reason: Option<String>) {
     {
         let mut k = owner();
         match k.iter_mut().find(|(s, _)| s == space) {
-            Some(_) if reason.is_none() => return, // already his: no event per keystroke
+            Some(_) if reason.is_none() => {
+                drop(k); // already his: no event per keystroke, only for another tab
+                return refresh(app, space);
+            }
             Some((_, r)) => *r = reason,
             None => {
                 k.push((space.into(), reason));
                 super::agent::taken(space); // a lease ends the moment the owner takes the page
+                super::place::begin(space);
             }
         }
     }
-    let _ = app.emit("browser-control", state(space));
+    tell(app, space, false);
 }
 
 pub fn hand_back(app: &AppHandle, space: &str) {
@@ -103,7 +132,7 @@ pub fn hand_back(app: &AppHandle, space: &str) {
     b.retain(|(s, _)| s != space);
     b.push((space.into(), now_micros()));
     drop(b);
-    let _ = app.emit("browser-control", state(space));
+    tell(app, space, false);
 }
 
 #[tauri::command]
@@ -126,7 +155,7 @@ pub fn browser_hand_back(
         if super::agent::end_lease(&space) {
             hand_back(&app, &space);
         } else {
-            let _ = app.emit("browser-control", state(&space));
+            tell(&app, &space, false);
         }
     });
     Ok(())
@@ -138,7 +167,10 @@ pub fn watch(wv: &tauri::Webview, space: &str) {
     APP.get_or_init(|| wv.app_handle().clone());
     let _ = wv.with_webview(move |pv| {
         // SAFETY: Tauri runs this on the main thread with the live WKWebView.
-        unsafe { mac::report_failed_loads(pv.inner().cast()) };
+        unsafe {
+            super::frames::report(pv.inner().cast());
+            mac::report_failed_loads(pv.inner().cast());
+        }
         let at = pv.inner() as usize;
         let mut v = views();
         v.retain(|(p, ..)| *p != at);
@@ -158,6 +190,10 @@ pub fn unwatch(space: &str) {
         v.retain(|(_, s, _)| s != space);
         gone
     };
+    super::place::forget(space);
+    TOLD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(s, _)| s != space);
     fails().retain(|(l, ..)| !gone.contains(l));
     list(&STARTS).retain(|(l, ..)| !gone.contains(l));
 }
@@ -247,6 +283,16 @@ fn failed(view: usize, error: String, code: isize, url: String) {
             "browser-failed",
             json!({"space": space, "tab": tab, "error": error, "code": code, "url": url}),
         );
+    }
+}
+
+/// `change` what is known of browser view `view`'s tab, by its label, and tell the window when that is news to the owner.
+pub(super) fn on_tab(view: usize, change: impl FnOnce(&str)) {
+    if let Some((space, label)) = tab_of_view(view) {
+        change(&label);
+        if let Some(app) = APP.get() {
+            refresh(app, &space);
+        }
     }
 }
 

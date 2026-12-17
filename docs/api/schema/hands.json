@@ -502,9 +502,17 @@
               "items": true,
               "type": "array"
             },
+            "sign_in_locks": {
+              "items": true,
+              "type": "array"
+            },
             "stopped": {
               "default": false,
               "type": "boolean"
+            },
+            "takeovers": {
+              "items": true,
+              "type": "array"
             },
             "type": {
               "const": "hands_pane_state",
@@ -518,6 +526,30 @@
             "hotkey",
             "leases",
             "log"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "in_control": {
+              "type": "boolean"
+            },
+            "moved": {
+              "type": "boolean"
+            },
+            "place": {
+              "$ref": "#/$defs/VerifiedPlace"
+            },
+            "type": {
+              "const": "hands_sign_in_place",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "moved",
+            "in_control"
           ],
           "type": "object"
         },
@@ -1413,6 +1445,71 @@
         {
           "additionalProperties": false,
           "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_handoff_request",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_sign_in_place",
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session_id",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_clear_sign_in_lock",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "caller_key": {
               "type": "string"
             },
@@ -1587,6 +1684,133 @@
           "type": "object"
         }
       ]
+    },
+    "OriginState": {
+      "description": "What can be said about the address of a web page.",
+      "oneOf": [
+        {
+          "const": "ok",
+          "description": "`https`, and the frame with the form has the address of the whole page.",
+          "type": "string"
+        },
+        {
+          "const": "http",
+          "description": "The page has no encryption.",
+          "type": "string"
+        },
+        {
+          "const": "frame_origin_mismatch",
+          "description": "The frame with the form comes from another address than the page around it.",
+          "type": "string"
+        },
+        {
+          "const": "unread",
+          "description": "The address could not be read. A state of a newer Nunchiro counts as this too.",
+          "type": "string"
+        }
+      ]
+    },
+    "Site": {
+      "description": "One address, split so that the part somebody had to register stands out.",
+      "properties": {
+        "after": {
+          "description": "The port with its colon, when it is not the usual one.",
+          "type": "string"
+        },
+        "before": {
+          "description": "What stands before the registrable domain, with its dot. Anybody may choose this part.",
+          "type": "string"
+        },
+        "domain": {
+          "description": "The registrable domain, or the whole host when it has none (an IP address, `localhost`).",
+          "type": "string"
+        },
+        "idn": {
+          "description": "The host has letters outside ASCII, which can look like other letters.",
+          "type": "boolean"
+        },
+        "origin": {
+          "description": "Scheme, host and port, with the host in ASCII (`xn--`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "domain"
+      ],
+      "type": "object"
+    },
+    "VerifiedPlace": {
+      "description": "The app and the page the owner's hands would type into.",
+      "properties": {
+        "app_name": {
+          "type": "string"
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "signer": {
+          "description": "The maker named in the app's signing certificate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "web": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent: a screen of the app itself, with no web page in it."
+        }
+      },
+      "required": [
+        "app_name",
+        "bundle_id",
+        "team_id"
+      ],
+      "type": "object"
+    },
+    "WebPlace": {
+      "description": "The web page of a place.",
+      "properties": {
+        "outer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Site"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The page around it, when that is another address."
+        },
+        "site": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Site"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The frame that has the form."
+        },
+        "state": {
+          "$ref": "#/$defs/OriginState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/schema/hands.json",

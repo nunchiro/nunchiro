@@ -112,7 +112,7 @@ pub fn normalize_host(raw: &str) -> Result<String, String> {
     Ok(stripped.to_string())
 }
 
-const PUBLIC_SUFFIXES: &[&str] = &[
+pub(crate) const PUBLIC_SUFFIXES: &[&str] = &[
     "co.uk",
     "org.uk",
     "ac.uk",
@@ -147,6 +147,7 @@ const PUBLIC_SUFFIXES: &[&str] = &[
     "fly.dev",
     "onrender.com",
     "railway.app",
+    "up.railway.app",
     "supabase.co",
     "glitch.me",
     "replit.dev",

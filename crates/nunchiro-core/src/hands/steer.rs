@@ -9,6 +9,7 @@
 //! that one app again and no other, and a lease card from before the stop opens nothing.
 //!
 //! In memory only. A core restart forgets every snapshot and every open Step, so an old one is refused, never guessed.
+use nunchiro_vocab::VerifiedPlace;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,6 +67,11 @@ const IN_CONTROL: Held = Held {
     reason: "owner_in_control",
     detail: "The owner works in this app now. Do not act in it and do not look at it. End your turn; a message comes when the owner hands it back.",
 };
+/// The owner signed in here by hand (`taint`).
+pub const SIGNED_IN: Held = Held {
+    reason: "would_show_secret",
+    detail: "The owner signed in by hand in this app. Until its sign-in form is gone, the app quits or the owner clears the lock, you get none of its text and no picture, and you cannot act in it. Do not try another way. Go on with other work or tell the owner.",
+};
 const STOPPED: Held = Held {
     reason: "owner_stopped",
     detail: "The owner stopped your Mac-app actions. Do not act again before the owner's next message. End your turn.",
@@ -96,10 +102,15 @@ impl Seat {
     }
 }
 
-struct Taken {
-    session_id: String,
-    bundle_id: String,
-    since_ms: u64,
+/// The owner works in an app by hand.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Taken {
+    pub session_id: String,
+    pub bundle_id: String,
+    pub since_ms: u64,
+    /// What Nunchiro read when the owner began; another address later is a warning.
+    #[serde(skip)]
+    pub place: VerifiedPlace,
 }
 
 #[derive(Default)]
@@ -296,16 +307,28 @@ pub fn check_read(home: &Path, bundle_id: &str) -> Result<(), Held> {
 }
 
 /// The owner works in the app now. Asked again, it starts its 30 minutes again.
-pub fn take_over(home: &Path, session_id: &str, bundle_id: &str, now_ms: u64) -> Vec<String> {
+pub fn take_over(home: &Path, session_id: &str, place: VerifiedPlace, now_ms: u64) -> Vec<String> {
     with(home, |b| {
-        drop_taken(b, session_id, bundle_id);
+        drop_taken(b, session_id, &place.bundle_id);
         b.taken.push(Taken {
             session_id: session_id.to_string(),
-            bundle_id: bundle_id.trim().to_string(),
+            bundle_id: place.bundle_id.clone(),
             since_ms: now_ms,
+            place,
         });
     });
     advance(home, session_id, Steer::Takeover)
+}
+
+/// The apps the owner works in now.
+pub fn taken(home: &Path) -> Vec<Taken> {
+    with(home, |b| b.taken.clone())
+}
+
+pub fn taken_by(home: &Path, session_id: &str, bundle_id: &str) -> Option<Taken> {
+    taken(home)
+        .into_iter()
+        .find(|t| t.session_id == session_id && t.bundle_id.eq_ignore_ascii_case(bundle_id.trim()))
 }
 
 /// Ends a Takeover. `false` when there was none.
@@ -326,12 +349,12 @@ fn drop_taken(b: &mut Book, session_id: &str, bundle_id: &str) -> bool {
 }
 
 /// Takeovers older than 30 minutes end. Returns their `(session, app)` for a line to the session; its stop fence
-/// stays, since nobody spoke to it.
+/// stays, since nobody spoke to it. One whose sign-in lock cannot be kept does not end: agents would see the app again.
 pub fn expire_takeovers(home: &Path, now_ms: u64) -> Vec<(String, String)> {
     with(home, |b| {
         let mut gone = Vec::new();
         b.taken.retain(|t| {
-            let live = now_ms.saturating_sub(t.since_ms) < TAKEOVER_MS;
+            let live = now_ms.saturating_sub(t.since_ms) < TAKEOVER_MS || !kept(home, t, now_ms);
             if !live {
                 gone.push((t.session_id.clone(), t.bundle_id.clone()));
             }
@@ -341,12 +364,20 @@ pub fn expire_takeovers(home: &Path, now_ms: u64) -> Vec<(String, String)> {
     })
 }
 
-/// The session is closed or another one took its place.
-pub fn forget(home: &Path, session_id: &str) {
+fn kept(home: &Path, t: &Taken, now_ms: u64) -> bool {
+    super::taint::keep(home, &t.bundle_id, now_ms)
+        .inspect_err(|e| eprintln!("hands: the owner's time in {} goes on: {e}", t.bundle_id))
+        .is_ok()
+}
+
+/// The session is closed or another one took its place. The owner can still be typing in an app they took from it: the
+/// sign-in lock hides that app from every other session.
+pub fn forget(home: &Path, session_id: &str, now_ms: u64) {
     advance(home, session_id, Steer::OwnerStop);
     with(home, |b| {
         b.seats.remove(session_id);
-        b.taken.retain(|t| t.session_id != session_id);
+        b.taken
+            .retain(|t| t.session_id != session_id || !kept(home, t, now_ms));
     });
 }
 

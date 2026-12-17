@@ -13,7 +13,7 @@ import { invoke, listen } from '../control/bridge';
 import { isCovered, useCovered } from './covered';
 import { useAnnotate } from '../annotate/Annotate';
 import { ErrorDetails, ErrorLine, rawError } from '../../../errors';
-import { HandBack, SignedInChip, useControl, type State as Control } from '../control/ControlChip';
+import { HandBack, HeldPlace, SignedInChip, useControl, type State as Control } from '../control/ControlChip';
 import { setMax, usePane } from '../../store';
 import { AgentMark, BIcon } from './icons';
 import { dropStore, hasStore, noteStore, spaceChoices, YOU_SPACE } from './spaces';
@@ -347,6 +347,7 @@ export function BrowserView({ space, insert, to, annotate = false, restore = '',
           )}
         </span>
       </form>
+      {app && ctl && <HeldPlace state={ctl} t={t} />}
       {app && !mine && <SignedInChip space={space} tab={tab} url={page.url} loading={page.loading} t={t} />}
       <div className="bprog" {...(page.loading ? { role: 'progressbar', 'aria-label': t('browserPane.loading'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(page.progress * 100) } : {})}>
         {page.loading && <i style={{ transform: `scaleX(${page.progress})` }} />}

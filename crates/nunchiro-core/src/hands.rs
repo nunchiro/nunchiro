@@ -16,9 +16,11 @@ pub mod live;
 pub mod log;
 pub mod peer_sig;
 pub mod shortcuts;
+pub mod signin;
 pub mod stage;
 pub mod steer;
 pub mod step;
+pub mod taint;
 pub mod verbs;
 pub mod wait;
 pub mod witness;
@@ -144,6 +146,10 @@ pub trait OutboxBridge {
     fn close_steps(&self, _cards: &[String]) {}
     /// Sends one line of the core's own to a session.
     fn tell_session(&self, _session_id: &str, _text: String) {}
+    /// The owner's time in an app ended: closes the card that asked for it and gives its session the line.
+    fn owner_done_by_hand(&self, session_id: &str, _bundle_id: &str, line: String) {
+        self.tell_session(session_id, line);
+    }
     /// Retires any open Hands owner cards targeting `bundle_id` (called on `AppRevoke`).
     fn retire_hands_cards_for_bundle(&self, _bundle_id: &str) {}
     /// Retires open Hands owner cards for `(session_id, bundle_id)` (called on targeted `LeaseRevoke`).
@@ -167,6 +173,8 @@ pub(crate) fn is_owner_window_op(req: &HandsReq) -> bool {
             | HandsReq::Resume
             | HandsReq::Takeover { .. }
             | HandsReq::HandBack { .. }
+            | HandsReq::SignInPlace { .. }
+            | HandsReq::ClearSignInLock { .. }
             | HandsReq::WitnessShot { .. }
             | HandsReq::WitnessPick { .. }
             | HandsReq::LiveStreamStart { .. }
@@ -944,6 +952,11 @@ fn handle_verb_or_allowlist(
         HandsReq::LeaseRequest { bundle_id, note } => {
             handle_lease_request(home, caller, bundle_id, note, outbox)
         }
+        HandsReq::HandoffRequest {
+            bundle_id,
+            reason,
+            note,
+        } => signin::request(home, caller, &bundle_id, &reason, note.as_deref(), outbox),
         HandsReq::LeaseList => {
             verbs::check_hands_caller(caller)?;
             lease::refresh_kill_switch_from_broker(home);
@@ -974,6 +987,8 @@ fn handle_verb_or_allowlist(
         req @ (HandsReq::Resume
         | HandsReq::Takeover { .. }
         | HandsReq::HandBack { .. }
+        | HandsReq::SignInPlace { .. }
+        | HandsReq::ClearSignInLock { .. }
         | HandsReq::OwnerStop { .. }) => handle_steer_req(home, caller, req, outbox),
         HandsReq::WitnessShot { sha } => {
             check_owner_not_under_holder(caller)?;
@@ -991,8 +1006,8 @@ fn handle_verb_or_allowlist(
     }
 }
 
-/// The owner takes the wheel or gives it back: Resume, Takeover and HandBack from the window on this Mac, and Esc from
-/// the helper.
+/// The owner takes the wheel or gives it back: Resume, Takeover, HandBack and the sign-in lock from the window on this
+/// Mac, and Esc from the helper.
 fn handle_steer_req(
     home: &Path,
     caller: &HandsCaller,
@@ -1016,29 +1031,16 @@ fn handle_steer_req(
         HandsReq::Takeover {
             session_id,
             bundle_id,
-        } => {
-            let now_ms = crate::queue::now_ms();
-            outbox.close_steps(&steer::take_over(home, &session_id, &bundle_id, now_ms));
-            // The app can be another session's: its acts there end too, and it is not stopped.
-            for sid in lease::for_home(home).holders(&bundle_id, now_ms) {
-                if sid != session_id {
-                    let cards = steer::advance(home, &sid, steer::Steer::Moved);
-                    let why = format!("The owner works in {bundle_id} now");
-                    close_others(outbox, &sid, &cards, &why);
-                }
-            }
-        }
+        } => return signin::take_over(home, &session_id, &bundle_id, outbox),
+        HandsReq::SignInPlace {
+            session_id,
+            bundle_id,
+        } => return signin::place(home, &session_id, &bundle_id),
+        HandsReq::ClearSignInLock { bundle_id } => signin::clear(home, &bundle_id)?,
         HandsReq::HandBack {
             session_id,
             bundle_id,
-        } => {
-            if steer::hand_back(home, &session_id, &bundle_id) {
-                outbox.tell_session(
-                    &session_id,
-                    format!("The owner handed {bundle_id} back to you. Take a fresh snapshot before you go on: the app may look different now."),
-                );
-            }
-        }
+        } => signin::hand_back(home, &session_id, &bundle_id, outbox)?,
         _ => latch::resume(home)?,
     }
     Ok(HandsReply::Ack)
@@ -1066,6 +1068,7 @@ fn handle_witness_pick(
         return Err(HandsRefusalCode::AppDenied
             .format("hands_witness_pick requires an active Hands lease for this app"));
     }
+    signin::refuse_picture(home, &verified_bundle)?;
     let broker = broker::for_home(home);
     if !broker.status().available {
         stage::ensure_helper_running(home);
@@ -1083,7 +1086,7 @@ fn handle_witness_pick(
     let data = broker.run_with_min_protocol(
         "witness_pick",
         payload,
-        HANDS_PROTOCOL_VERSION,
+        signin::picture_protocol(home, HANDS_PROTOCOL_VERSION),
         broker::BRIDGE_WAIT,
     )?;
     store_picked_witness(home, &verified_bundle, &data)
@@ -1159,6 +1162,10 @@ fn store_picked_witness(
     #[cfg(test)]
     run_after_picked_witness_store_hook();
     evict_picked_witness_if_lease_ended(home, verified_bundle)?;
+    signin::refuse_picture(home, verified_bundle).inspect_err(|_| {
+        witness::clear_bundle(home, verified_bundle);
+        broker::for_home(home).request_witness_evict(verified_bundle);
+    })?;
     let verified_b64 = witness::read_png_b64(home, &stored.png_sha256, finish_ms)?;
     log::for_home(home).record(log::NewStepLog {
         ts_ms: finish_ms,
@@ -1235,6 +1242,7 @@ fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, St
         .into_iter()
         .filter_map(|e| serde_json::to_value(e).ok())
         .collect();
+    let (takeovers, sign_in_locks) = signin::pane_rows(home);
     Ok(HandsReply::PaneState {
         available: st.available,
         kill_switch_ready: leases.is_kill_switch_ready(),
@@ -1244,6 +1252,8 @@ fn handle_pane_state(home: &Path, caller: &HandsCaller) -> Result<HandsReply, St
         ax_outline,
         latest_witness,
         log: log_entries,
+        takeovers,
+        sign_in_locks,
     })
 }
 

@@ -72,6 +72,7 @@ swiftc -O \
   "$root/helper/Sources/AXRead.swift" \
   "$root/helper/Sources/AXFacts.swift" \
   "$root/helper/Sources/AXAct.swift" \
+  "$root/helper/Sources/SignIn.swift" \
   "$root/helper/Sources/CalendarBridge.swift" \
   "$root/helper/Sources/RemindersBridge.swift" \
   "$root/helper/Sources/NotesBridge.swift" \

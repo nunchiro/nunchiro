@@ -23,8 +23,9 @@ struct CoreClient {
     static let handsProtocolFloor: Int = 2
     /// Hands wire protocol version spoken by this helper (v3 = batched reads, readable snapshot v2, two-pass scoped facts
     /// v3; v4 = `hands_cancel`, the owner's Esc, the stop marker, and the last checks before a write). The core gives
-    /// acting jobs to v4 and later only.
-    static let handsProtocolVersion: Int = 4
+    /// acting jobs to v4 and later only. v5 = the `sign_in_*` jobs: the address of a sign-in, the end of every picture
+    /// before the owner types, and the proof that the form is gone.
+    static let handsProtocolVersion: Int = 5
 
     private static let solLocal: Int32 = 0
     private static let localPeerToken: Int32 = 0x006

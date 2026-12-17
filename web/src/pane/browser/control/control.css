@@ -25,6 +25,12 @@
   max-width: 100%;
 }
 
+/* The address the owner types into, a line under the toolbar. */
+.bheld {
+  flex: none;
+  padding: 4px 8px;
+}
+
 /* Ticket 997 L7: the owner has the space: one orange button in the toolbar row. Ticket 1041 lane 7b (N144, 15.2 item 5):
    no outline, the warm tint, the dot's warm glow; under 560 px "You have control" gives way and "Hand back" stays while it
    fits, under 380 px only the icon; the tooltip says both at every width. */

@@ -22,6 +22,10 @@ nunchiro hands done Notes
   `--window <number>`.
 - `press`, `set`, `select`, `menu` and `scroll` take the snapshot's id. When the window changed, they are refused and
   nothing runs: take a fresh snapshot and decide again.
+- `handoff <app> sign-in` (or `code`, `captcha`, `other`) when the owner has to type something themselves. They get a
+  card with the app and the address; `--note` says why in one plain line. Never ask for a password in the chat. After
+  they hand the app back, its text reads `[hidden after sign-in]` and actions are refused until the form is gone: look
+  again later, and say so when you cannot go on.
 - `done` when you finish, so the owner sees that nothing holds the app.
 
 ## When the owner has to answer
@@ -34,7 +38,7 @@ The exit code says who acts next:
 
 - `0`: done.
 - `3`: the owner has a card. End your turn; a message brings the answer.
-- `4`: only the owner can do this at the Mac (a payment, a password field, a window they are using). Say so and end your
+- `4`: only the owner can do this at the Mac (a payment, a password field, a window they are using, an app they signed in to). Say so and end your
   turn. Never retry it.
 - `5`: refused. Do not look for another way to do the same thing.
 - `1`: an error, or an action that may have run. Read the line, take a fresh snapshot and look first.

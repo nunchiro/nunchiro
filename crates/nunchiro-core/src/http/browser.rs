@@ -557,7 +557,7 @@ impl Role {
             ..
         }) = serde_json::from_str::<Frame>(text)
             && let Some(card) = lock(registry).queue.owner_decision(&item)
-            && !(answer == crate::queue::Answer::Deny && crate::queue::view::hands_lease(&card))
+            && !(answer == crate::queue::Answer::Deny && crate::queue::view::mac_app_ask(&card))
         {
             return Err("answer this on the Mac".into());
         }

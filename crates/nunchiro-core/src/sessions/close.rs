@@ -848,6 +848,7 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
                         | queue::OwnerAsk::Step { .. }
                         | queue::OwnerAsk::Lease { .. }
                         | queue::OwnerAsk::Handoff { .. }
+                        | queue::OwnerAsk::HandsHandoff { .. }
                 )
             )
     };

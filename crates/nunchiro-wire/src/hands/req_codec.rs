@@ -245,10 +245,35 @@ fn serialize_steer_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S
         | HandsReq::HandBack {
             session_id,
             bundle_id,
+        }
+        | HandsReq::SignInPlace {
+            session_id,
+            bundle_id,
         } => {
             let mut map = serializer.serialize_map(Some(3))?;
             map.serialize_entry("op", req.op_name())?;
             map.serialize_entry("session_id", session_id)?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            map.end()
+        }
+        HandsReq::HandoffRequest {
+            bundle_id,
+            reason,
+            note,
+        } => {
+            let len = 3 + usize::from(note.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", req.op_name())?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            map.serialize_entry("reason", reason)?;
+            if let Some(n) = note {
+                map.serialize_entry("note", n)?;
+            }
+            map.end()
+        }
+        HandsReq::ClearSignInLock { bundle_id } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", req.op_name())?;
             map.serialize_entry("bundle_id", bundle_id)?;
             map.end()
         }
@@ -476,21 +501,40 @@ fn decode_pane_req<E: de::Error>(
             reject_extra(fields, &["op", "reason"])?;
             Ok(HandsReq::KillSwitch { reason })
         }
-        "hands_takeover" | "hands_hand_back" => {
+        "hands_takeover" | "hands_hand_back" | "hands_sign_in_place" => {
             let session_id = take_typed(fields, "session_id")?;
             let bundle_id = take_typed(fields, "bundle_id")?;
             reject_extra(fields, &["op", "session_id", "bundle_id"])?;
-            Ok(if op == "hands_takeover" {
-                HandsReq::Takeover {
+            Ok(match op {
+                "hands_takeover" => HandsReq::Takeover {
                     session_id,
                     bundle_id,
-                }
-            } else {
-                HandsReq::HandBack {
+                },
+                "hands_hand_back" => HandsReq::HandBack {
                     session_id,
                     bundle_id,
-                }
+                },
+                _ => HandsReq::SignInPlace {
+                    session_id,
+                    bundle_id,
+                },
             })
+        }
+        "hands_handoff_request" => {
+            let bundle_id = take_typed(fields, "bundle_id")?;
+            let reason = take_typed(fields, "reason")?;
+            let note = take_opt_string(fields, "note")?;
+            reject_extra(fields, &["op", "bundle_id", "reason", "note"])?;
+            Ok(HandsReq::HandoffRequest {
+                bundle_id,
+                reason,
+                note,
+            })
+        }
+        "hands_clear_sign_in_lock" => {
+            let bundle_id = take_typed(fields, "bundle_id")?;
+            reject_extra(fields, &["op", "bundle_id"])?;
+            Ok(HandsReq::ClearSignInLock { bundle_id })
         }
         "hands_owner_stop" => {
             let caller_key = take_typed(fields, "caller_key")?;

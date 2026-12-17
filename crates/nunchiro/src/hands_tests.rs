@@ -18,6 +18,14 @@ fn parses_every_verb() {
                 note: Some("Read the list".into()),
             },
         ),
+        (
+            vec!["handoff", "com.apple.Notes", "sign-in", "--note", "Expired"],
+            HandsReq::HandoffRequest {
+                bundle_id: "com.apple.Notes".into(),
+                reason: "sign_in".into(),
+                note: Some("Expired".into()),
+            },
+        ),
         (vec!["leases"], HandsReq::LeaseList),
         (
             vec!["done", "com.apple.Notes"],
@@ -101,6 +109,8 @@ fn no_command_takes_a_picture_or_writes_a_file() {
             "--stdin",
         ],
         vec!["menu", "com.apple.Notes", "s1"],
+        vec!["handoff", "com.apple.Notes"],
+        vec!["handoff", "com.apple.Notes", "pay"],
         vec![],
     ] {
         assert!(cmd(&line).is_err(), "{line:?}");
@@ -206,6 +216,7 @@ fn exit_codes_say_who_acts_next() {
     for (reason, code) in [
         ("pay", OWNER_ACTS),
         ("owner_in_control", OWNER_ACTS),
+        ("would_show_secret", OWNER_ACTS),
         ("owner_stopped", REFUSED),
         ("ref_stale", ERROR),
     ] {

@@ -84,6 +84,15 @@ impl OutboxBridge for LiveQueueBridge {
     fn close_steps(&self, cards: &[String]) {
         super::super::hands_steer::close_cards(&mut self.sessions.lock().unwrap(), cards, false);
     }
+    fn owner_done_by_hand(&self, session_id: &str, bundle_id: &str, line: String) {
+        super::super::hands_steer::done_by_hand(
+            &mut self.sessions.lock().unwrap(),
+            session_id,
+            bundle_id,
+            crate::hands::wait::How::Yes,
+            line,
+        );
+    }
     fn retire_hands_cards_for_bundle(&self, bundle_id: &str) {
         if let Ok(mut reg) = self.sessions.lock() {
             retire_bundle_cards(&mut reg, bundle_id);
@@ -1638,7 +1647,7 @@ fn hands_safety_classifier_has_parity_with_browser_snapshot_js() {
     }
 }
 
-const VALID_1PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+pub(crate) const VALID_1PX_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 pub(crate) fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
     loop {
@@ -2366,7 +2375,7 @@ fn hands_pane_state_witness_shot_and_kill_switch_enforce_owner_and_helper_bounda
     }
 }
 
-fn valid_1px_png_sha() -> String {
+pub(crate) fn valid_1px_png_sha() -> String {
     use sha2::Digest;
     let raw = crate::images::decode(VALID_1PX_PNG_B64).unwrap();
     sha2::Sha256::digest(&raw)

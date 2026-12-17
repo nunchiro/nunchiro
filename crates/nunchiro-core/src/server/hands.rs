@@ -401,6 +401,18 @@ impl OutboxBridge for RegistryOutbox<'_> {
         }
     }
 
+    fn owner_done_by_hand(&self, session_id: &str, bundle_id: &str, line: String) {
+        if let Ok(mut reg) = self.sessions.lock() {
+            crate::sessions::hands_steer::done_by_hand(
+                &mut reg,
+                session_id,
+                bundle_id,
+                crate::hands::wait::How::Yes,
+                line,
+            );
+        }
+    }
+
     fn retire_hands_cards_for_bundle(&self, bundle_id: &str) {
         if let Ok(mut reg) = self.sessions.lock() {
             crate::sessions::hands::retire_bundle_cards(&mut reg, bundle_id);

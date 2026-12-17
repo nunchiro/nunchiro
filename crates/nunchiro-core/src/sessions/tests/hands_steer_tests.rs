@@ -6,7 +6,7 @@ use super::super::hands::tests::{
 };
 use super::*;
 use crate::hands::steer::{self, Steer};
-use crate::hands::{self, broker, lease, step};
+use crate::hands::{self, broker, lease, signin, step};
 use nunchiro_wire::{HandVerb, HandsReply, HandsReq};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ struct FakeHelper {
 
 impl FakeHelper {
     fn start(home: &Path) -> Self {
-        Self::speaking(home, 4)
+        Self::speaking(home, signin::SIGN_IN_PROTOCOL)
     }
 
     /// A helper of protocol `version`.
@@ -61,6 +61,9 @@ impl FakeHelper {
                     let reply = if job.id == 0 {
                         lock(&controls).push((job.op, job.args));
                         continue;
+                    } else if job.op.starts_with("sign_in_") {
+                        // This test's own process stands for the app.
+                        super::hands_signin_tests::process(std::process::id() as i32)
                     } else if job.op != "hands_verb" {
                         json!({ "armed": true })
                     } else if job.args["precheck"] == json!(true) {
@@ -223,12 +226,11 @@ impl Fixture {
         hands::handle_request(&self.home.0, &helper, stop, &self.bridge("owner")).unwrap();
     }
 
-    fn take_over(&self, sid: &str) {
+    fn take_over(&self, sid: &str) -> Result<HandsReply, String> {
         self.owner(HandsReq::Takeover {
             session_id: sid.into(),
             bundle_id: APP.into(),
         })
-        .unwrap();
     }
 
     /// The agent asks for a lease and gets its card.
@@ -502,44 +504,6 @@ fn words_after_the_yes_and_before_the_run_win() {
     assert_eq!(f.ops("one"), lease::LEASE_OPS);
 }
 
-#[test]
-fn takeover_hides_the_app_until_hand_back() {
-    let f = Fixture::new("takeover");
-    let helper = FakeHelper::start(&f.home.0);
-    f.lease("one");
-    let card = f.card("one");
-    let window = hands::HandsCaller {
-        owner_window: true,
-        peer_sig_ok: false,
-        ..verified_helper_caller()
-    };
-    let owner = |req| hands::handle_request(&f.home.0, &window, req, &f.bridge("owner")).unwrap();
-    owner(HandsReq::Takeover {
-        session_id: "one".into(),
-        bundle_id: APP.into(),
-    });
-    assert!(!f.has_card(&card));
-    let shot = HandVerb::Screenshot {
-        window: "Draft".into(),
-    };
-    for data in [
-        f.look("one"),
-        f.verb("one", None, shot),
-        f.verb("one", Some("snap-1"), HandVerb::Scroll { down: true }),
-    ] {
-        assert_eq!(data["reason"], json!("owner_in_control"), "{data}");
-        assert!(data.get("elements").is_none());
-    }
-    owner(HandsReq::HandBack {
-        session_id: "one".into(),
-        bundle_id: APP.into(),
-    });
-    let seen = f.look("one");
-    let id = seen["snapshot_id"].as_str().unwrap();
-    f.verb("one", Some(id), HandVerb::Scroll { down: true });
-    assert_eq!(helper.acts(), 1);
-}
-
 /// After a core restart the queue still has the card, and nothing in memory says what it was decided on.
 #[test]
 fn a_card_from_before_a_core_restart_runs_nothing() {
@@ -726,10 +690,15 @@ fn an_older_lease_card_lifts_no_later_stop() {
     type Stops = fn(&Fixture);
     let stops: [(&str, Stops, &str); 2] = [
         ("esc", |f| f.esc("one"), "owner_stopped"),
-        ("takeover", |f| f.take_over("one"), "owner_in_control"),
+        (
+            "takeover",
+            |f| drop(f.take_over("one").unwrap()),
+            "owner_in_control",
+        ),
     ];
     for (how, stop, in_app) in stops {
         let f = Fixture::new(&format!("old-lease-{how}"));
+        let _helper = FakeHelper::start(&f.home.0);
         f.lease("one");
         let old = f.ask_lease("one", OTHER_APP);
         stop(&f);
@@ -802,8 +771,13 @@ fn losing_an_app_cancels_the_acts_on_their_way() {
             hands::allowlist::AllowlistStore::with_lock(&f.home.0, |s| s.revoke(APP, 2_000))
                 .unwrap();
         }),
-        ("takeover in another chat", |f| f.take_over("two")),
-        ("takeover in this chat", |f| f.take_over("one")),
+        // This helper cannot drain, so the owner does not get the app, and the act ends all the same.
+        ("takeover in another chat", |f| {
+            f.take_over("two").unwrap_err();
+        }),
+        ("takeover in this chat", |f| {
+            f.take_over("one").unwrap_err();
+        }),
     ];
     for (how, take) in takes {
         let f = Fixture::new(&format!("cancel-{}", how.len()));

@@ -33,7 +33,13 @@ pub(crate) fn seen(sessions: &mut Sessions, id: &str) {
 
 pub(crate) fn steered(sessions: &mut Sessions, id: &str, why: Steer) {
     let home = sessions.home().to_path_buf();
-    let gone = steer::advance(&home, id, why);
+    let mut gone = steer::advance(&home, id, why);
+    if why == Steer::OwnerStop {
+        // What a stopped session asked the owner to do by hand is over too, unless the owner is at it.
+        gone.extend(sign_in_cards(sessions, |space, bundle| {
+            space == id && steer::taken_by(&home, space, bundle).is_none()
+        }));
+    }
     // A session the owner just stopped is not woken to hear that its card closed.
     close_cards(sessions, &gone, why != Steer::OwnerStop);
 }
@@ -63,6 +69,41 @@ pub(crate) fn close_cards(sessions: &mut Sessions, cards: &[String], tell: bool)
                 ),
             );
         }
+    }
+}
+
+/// The open cards that ask the owner to do something by hand, of the `(session, app)` pairs `of` picks.
+fn sign_in_cards(sessions: &Sessions, of: impl Fn(&str, &str) -> bool) -> Vec<String> {
+    let picked = |i: &queue::Decision| {
+        matches!(&i.owner, Some(OwnerAsk::HandsHandoff { space, place, .. })
+            if of(space, &place.bundle_id))
+    };
+    let items = sessions.queue.owner_items();
+    items.into_iter().filter(picked).map(|i| i.id).collect()
+}
+
+/// The owner's time in an app is over: its card closes, and the call that waits for it, or else the session, gets the
+/// line.
+pub(crate) fn done_by_hand(
+    sessions: &mut Sessions,
+    id: &str,
+    bundle_id: &str,
+    how: crate::hands::wait::How,
+    line: String,
+) {
+    let home = sessions.home().to_path_buf();
+    let cards = sign_in_cards(sessions, |space, bundle| {
+        space == id && bundle.eq_ignore_ascii_case(bundle_id)
+    });
+    let mut left = Some(crate::hands::wait::Outcome { how, line });
+    for card in &cards {
+        left = left.and_then(|o| crate::hands::wait::hand_over(&home, id, card, o).err());
+    }
+    close_cards(sessions, &cards, false);
+    if let Some(o) = left
+        && let Err(e) = sessions.memory_line(id, o.line)
+    {
+        eprintln!("hands: a session did not hear that the owner is done: {e}");
     }
 }
 
@@ -229,12 +270,10 @@ pub(super) fn agent_wrote(sessions: &mut Sessions, id: &str, reply: Response) ->
 pub(super) fn expire_takeovers(sessions: &mut Sessions, now: u64) {
     let home = sessions.home().to_path_buf();
     for (id, app) in steer::expire_takeovers(&home, now) {
-        let _ = sessions.memory_line(
-            &id,
-            format!(
-                "The owner's time in {app} ended after 30 minutes without a hand-back. The app is free again, but do not act in it before the owner's next message."
-            ),
+        let line = format!(
+            "The owner's time in {app} ended after 30 minutes without a hand-back. The app is free again, but do not act in it before the owner's next message. Its text stays hidden until the sign-in form is gone."
         );
+        done_by_hand(sessions, &id, &app, crate::hands::wait::How::Unsure, line);
     }
 }
 
@@ -243,7 +282,7 @@ pub(super) fn expire_takeovers(sessions: &mut Sessions, now: u64) {
 pub(super) fn release(queue: &mut Queue, id: &str) {
     let home = queue.home().to_path_buf();
     let revoked = crate::hands::lease::for_home(&home).revoke_session(id);
-    steer::forget(&home, id);
+    steer::forget(&home, id, queue::now_ms());
     crate::hands::latch::forget_session(&home, id);
     for bundle_id in revoked {
         crate::hands::lease::end_if_unused(&home, &bundle_id);

@@ -40,6 +40,9 @@ pub const HANDS_ALL_OPS: &[&str] = &[
     "hands_resume",
     "hands_takeover",
     "hands_hand_back",
+    "hands_handoff_request",
+    "hands_sign_in_place",
+    "hands_clear_sign_in_lock",
     "hands_owner_stop",
     "hands_witness_shot",
     "hands_witness_pick",
@@ -174,6 +177,20 @@ pub enum HandsReq {
         session_id: String,
         bundle_id: String,
     },
+    /// Agent session: ask the owner to do one thing in a lent app by hand, such as a sign-in. Raises a Mac-only card that
+    /// shows the app and the address as Nunchiro read them; `note` is the agent's own line, shown apart.
+    HandoffRequest {
+        bundle_id: String,
+        reason: String,
+        note: Option<String>,
+    },
+    /// Owner-window-only: read again where the owner is about to type, and whether the address changed.
+    SignInPlace {
+        session_id: String,
+        bundle_id: String,
+    },
+    /// Owner-window-only: nothing secret is left on the screen of this app, so agents may read it again.
+    ClearSignInLock { bundle_id: String },
     /// Verified-helper-only: the owner pressed Esc while this caller's verb, or its badge, was on the screen.
     OwnerStop { caller_key: String },
     /// Owner-only: read one validated witness PNG by SHA-256 digest (`image/png` base64).
@@ -347,6 +364,9 @@ impl HandsReq {
             Self::Resume => "hands_resume",
             Self::Takeover { .. } => "hands_takeover",
             Self::HandBack { .. } => "hands_hand_back",
+            Self::HandoffRequest { .. } => "hands_handoff_request",
+            Self::SignInPlace { .. } => "hands_sign_in_place",
+            Self::ClearSignInLock { .. } => "hands_clear_sign_in_lock",
             Self::OwnerStop { .. } => "hands_owner_stop",
             Self::WitnessShot { .. } => "hands_witness_shot",
             Self::WitnessPick { .. } => "hands_witness_pick",
@@ -383,7 +403,10 @@ impl HandsReq {
             | Self::ShortcutList => PRIVATE_READ,
             Self::BridgeStage { .. } => BRIDGE_STAGE,
             Self::BridgeExecute { .. } => BRIDGE_EXECUTE,
-            Self::Verb { .. } | Self::LeaseRequest { .. } | Self::LeaseDone { .. } => HANDS_VERB,
+            Self::Verb { .. }
+            | Self::LeaseRequest { .. }
+            | Self::HandoffRequest { .. }
+            | Self::LeaseDone { .. } => HANDS_VERB,
             Self::LeaseList | Self::CardWait { .. } => HANDS_LEASE_LIST,
             Self::BridgeReconcile { .. }
             | Self::ShortcutAllow { .. }
@@ -395,10 +418,11 @@ impl HandsReq {
             | Self::LeaseAllow { .. }
             | Self::Takeover { .. }
             | Self::HandBack { .. }
+            | Self::ClearSignInLock { .. }
             | Self::WitnessPick { .. }
             | Self::LiveStreamStart { .. }
             | Self::LiveStreamStop { .. } => OWNER_WINDOW_OFFLOCK_WRITE,
-            Self::LiveFrame { .. } => OWNER_WINDOW_IDLE_READ,
+            Self::LiveFrame { .. } | Self::SignInPlace { .. } => OWNER_WINDOW_IDLE_READ,
         }
     }
 }

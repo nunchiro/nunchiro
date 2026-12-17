@@ -1760,8 +1760,8 @@ extension AXEngine {
             var outNode: [String: Any] = [
                 "role": witness.role,
             ]
-            // Any other title is the window's text: what a status line says, a row's file or mail.
-            if readText || (assignedIndex != nil && Self.isControlRole(witness.role)) {
+            // Any other title is the window's text: what a status line says, a row's file or mail, a tab's page.
+            if readText || (assignedIndex != nil && Self.isControlRole(witness.role, subrole: witness.subrole)) {
                 outNode["title"] = witness.title
             }
             if let idx = assignedIndex {

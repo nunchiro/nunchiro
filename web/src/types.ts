@@ -1,5 +1,6 @@
 // Mirrors crates/nunchiro-core/src/api.rs and queue/mod.rs (serde shapes).
 import type { Key } from './i18n';
+import type { VerifiedPlace } from './wire/hands.gen';
 import type { InstallAsk } from './bots/templateTypes';
 export * from './bots/templateTypes';
 export type AgentKind = 'claude' | 'codex' | 'shell' | 'acp';
@@ -95,6 +96,8 @@ export type OwnerAsk =
   | { type: 'lease'; space: string; host: string; note?: string; hands?: HandsLeaseTarget }
   // The owner's hand is on the real page or Mac app (`reason` pay): no yes exists; `link` is bare https for browser.
   | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string; hands?: HandsLeaseTarget }
+  // The owner does one thing by hand in a Mac app (hands/SignInCard.tsx): `place` is what Nunchiro read, `note` the agent's line.
+  | { type: 'hands_handoff'; space: string; kind: string; place: VerifiedPlace; note?: string }
   // A project lead proposes a machine policy change (`nunchiro machines propose`); nothing is written until Allow.
   | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string };
 

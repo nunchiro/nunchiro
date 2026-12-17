@@ -4,8 +4,10 @@
 // indexed AX outline, and chronological step log.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
+import { plain } from '../chat/pending';
 import { rawError } from '../errors';
 import type { T } from '../i18n';
+import type { HandsOp } from '../wire/hands.gen';
 import { sendHands } from './send';
 import { LiveView } from './LiveView';
 import './hands-pane.css';
@@ -73,10 +75,62 @@ export interface HandsPaneStateReply {
   /** The owner stopped Hands, or one chat or app of it, and has not resumed it; absent from an older core. */
   stopped?: boolean;
   hotkey: string;
+  /** Apps the owner works in by hand now, and apps hidden after a sign-in; absent from an older core. */
+  takeovers?: { session_id: string; bundle_id: string; app_name?: string | null; since_ms: number }[];
+  /** `*`: every app, when the list of sign-ins cannot be read. */
+  sign_in_locks?: { bundle_id: string; app_name?: string | null }[];
   leases: HandsLeaseView[];
   ax_outline?: LatestAxOutline | null;
   latest_witness?: LatestWitness | null;
   log: StepLogEntry[];
+}
+
+/** Apps in the owner's hands, and apps that stay hidden after a sign-in. Only this window ends either. */
+function SignIns({ core, state, refresh, onError, t }: { core: CoreClient; state: HandsPaneStateReply | null; refresh: () => Promise<void>; onError: (e: string) => void; t: T }) {
+  const [busy, setBusy] = useState(false);
+  const held = state?.takeovers ?? [];
+  const locks = (state?.sign_in_locks ?? []).filter((l) => !held.some((h) => h.bundle_id === l.bundle_id));
+  if (held.length + locks.length === 0) return null;
+  const run = async (op: HandsOp, target: Record<string, unknown>) => {
+    setBusy(true);
+    onError('');
+    try {
+      await sendHands(core, op, target);
+      await refresh();
+    } catch (e) {
+      onError(rawError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="hp-sec" aria-label={t('hands.pane.signin')}>
+      <h3 className="hp-sec-title">{t('hands.pane.signin')}</h3>
+      {held.map((h) => (
+        <div className="hp-meta-row" key={`${h.session_id} ${h.bundle_id}`} data-takeover={h.bundle_id}>
+          <span className="hp-pill" data-tone="warn">
+            {t('hands.pane.inControl', { app: plain(h.app_name || h.bundle_id) })}
+          </span>
+          <button type="button" className="hp-pick" data-act="hand-back" disabled={busy} onClick={() => void run('hands_hand_back', { session_id: h.session_id, bundle_id: h.bundle_id })}>
+            {t('hands.sign.done')}
+          </button>
+        </div>
+      ))}
+      {locks.map((l) => {
+        const app = l.bundle_id === '*' ? null : plain(l.app_name || l.bundle_id);
+        return (
+          <div className="hp-meta-row" key={l.bundle_id} data-sign-in-lock={l.bundle_id}>
+            <span className="hp-pill" data-tone="warn">
+              {app === null ? t('hands.pane.lockedAll') : t('hands.pane.locked', { app })}
+            </span>
+            <button type="button" className="hp-pick" data-act="clear-sign-in-lock" title={app === null ? t('hands.pane.clearAllTip') : t('hands.pane.clearLockTip', { app })} disabled={busy} onClick={() => void run('hands_clear_sign_in_lock', { bundle_id: l.bundle_id })}>
+              {t('hands.pane.clearLock')}
+            </button>
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
 const POLL_MS = 2000;
@@ -464,6 +518,8 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
           </p>
         )}
       </header>
+
+      <SignIns core={core} state={state} refresh={refresh} onError={setError} t={t} />
 
       <section className="hp-sec" aria-label={t('hands.pane.leasesHeading')}>
         <h3 className="hp-sec-title">{t('hands.pane.leasesHeading')}</h3>

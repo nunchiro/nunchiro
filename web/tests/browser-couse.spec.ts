@@ -73,6 +73,31 @@ test('couse_chip_shows_handoff_reason_and_ignores_other_spaces', async ({ app, c
   await expect(pane(app).getByRole('button', { name: 'You have control: sign in needs the password · Hand back' })).toBeVisible();
 });
 
+test('held_page_shows_the_address_the_app_read_until_hand_back', async ({ app, core }) => {
+  await fakeApp(app);
+  const a = core.agent(core.project('a'), 'a', 'never-created', false);
+  await openWindow(app, {}, core);
+  await browserTab(app, a.id);
+  const held = { space: a.id, user: true, reason: 'sign in needs the password' };
+  const banner = pane(app).getByRole('group', { name: 'Where you type' });
+  await expect(banner).toHaveCount(0);
+  await emit(app, { ...held, moved: false, place: { state: 'ok', site: { origin: 'https://login.example.co.uk', before: 'login.', domain: 'example.co.uk' } } });
+  await expect(banner.locator('.vp-site')).toHaveText('https://login.example.co.uk');
+  await expect(banner.locator('.vp-site b')).toHaveText('example.co.uk');
+  await expect(banner.getByRole('status')).toBeEmpty();
+  await expect(banner).toHaveAttribute('data-fill', 'ready');
+
+  await emit(app, { ...held, moved: true, place: { state: 'ok', site: { origin: 'https://xn--pple-43d.com', domain: 'xn--pple-43d.com', idn: true } } });
+  await expect(banner.getByRole('status')).toContainText('The address changed');
+  await expect(banner.locator('.vp-badge')).toHaveText('Look-alike letters');
+  await expect(banner).toHaveAttribute('data-fill', 'off');
+  await emit(app, { ...held, moved: true, place: { state: 'unread' } });
+  await expect(banner).toContainText('Nunchiro could not read the address.');
+
+  await pane(app).getByRole('button', { name: /Hand back/ }).click();
+  await expect(banner).toHaveCount(0);
+});
+
 test('couse_chip_needs_the_app', async ({ app, core }) => {
   const a = core.agent(core.project('a'), 'a', 'never-created', false);
   await openWindow(app, {}, core);

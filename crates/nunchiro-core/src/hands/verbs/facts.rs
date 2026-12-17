@@ -3,7 +3,7 @@
 use crate::hands::lease::OpEnd;
 use crate::hands::log::{NewStepLog, StepLogStatus};
 use crate::hands::witness::ElementRing;
-use crate::hands::{HandsCaller, lease, live, log, step, witness};
+use crate::hands::{HandsCaller, lease, live, log, step, taint, witness};
 use nunchiro_safety::{
     AllowedAppEntry, AppIdentity, CommitKind, HandsControlFacts, HandsScope, HandsVerbKind,
     LinkFacts, ShortcutFacts, classify_hands_action, decide_target_app,
@@ -155,8 +155,12 @@ pub(super) fn redact_json_reply(value: &mut Value) {
     walk(value, None);
 }
 
-/// Whether the caller may see the window text of `bundle_id` now: the owner, and a session whose lease says so.
+/// Whether the caller may see the window text of `bundle_id` now: the owner, and a session whose lease says so. Nobody
+/// while the app is locked after a sign-in.
 pub(super) fn may_read_text(home: &Path, caller: &HandsCaller, bundle_id: &str) -> bool {
+    if taint::locked(home, bundle_id) {
+        return false;
+    }
     caller.session_id.as_deref().is_none_or(|sid| {
         lease::for_home(home)
             .list(Some(sid), crate::queue::now_ms())
@@ -350,6 +354,9 @@ pub(super) fn ingest_witness_png(
         (None, None)
     };
     let b64 = b64_opt?;
+    if taint::locked(home, bundle_id) {
+        return None;
+    }
     let win_title = data
         .get("window_title")
         .or_else(|| data.get("window"))
@@ -374,6 +381,11 @@ pub(super) fn ingest_witness_png(
         now_ms,
     )
     .ok()?;
+    // The owner can have begun to sign in while it was stored.
+    if taint::locked(home, bundle_id) {
+        witness::clear_bundle(home, bundle_id);
+        return None;
+    }
     if let Some(obj) = data.as_object_mut() {
         obj.insert("png_sha256".into(), json!(stored.png_sha256));
         if stored.width > 0 {

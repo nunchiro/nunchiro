@@ -296,6 +296,36 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             },
         ),
         (
+            HandsReq::HandoffRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                reason: "sign_in".into(),
+                note: Some("to read the page".into()),
+            },
+            HandsReqMirror::HandoffRequest {
+                bundle_id: "com.apple.TextEdit".into(),
+                reason: "sign_in".into(),
+                note: Some("to read the page".into()),
+            },
+        ),
+        (
+            HandsReq::SignInPlace {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+            HandsReqMirror::SignInPlace {
+                session_id: "sess-1".into(),
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            HandsReq::ClearSignInLock {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+            HandsReqMirror::ClearSignInLock {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
             HandsReq::OwnerStop {
                 caller_key: "sess-1".into(),
             },
@@ -572,6 +602,8 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 ax_outline: None,
                 latest_witness: None,
                 log: vec![],
+                takeovers: vec![],
+                sign_in_locks: vec![],
             },
             HandsReplyMirror::PaneState {
                 available: true,
@@ -582,6 +614,38 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 ax_outline: None,
                 latest_witness: None,
                 log: vec![],
+                takeovers: vec![],
+                sign_in_locks: vec![],
+            },
+        ),
+        (
+            HandsReply::SignInPlace {
+                place: nunchiro_vocab::VerifiedPlace {
+                    app_name: "Notes".into(),
+                    bundle_id: "com.apple.Notes".into(),
+                    team_id: "APPLE".into(),
+                    signer: Some("Apple".into()),
+                    web: Some(nunchiro_vocab::WebPlace::read(
+                        Some("https://a.com"),
+                        Some("https://a.com"),
+                    )),
+                },
+                moved: false,
+                in_control: true,
+            },
+            HandsReplyMirror::SignInPlace {
+                place: nunchiro_vocab::VerifiedPlace {
+                    app_name: "Notes".into(),
+                    bundle_id: "com.apple.Notes".into(),
+                    team_id: "APPLE".into(),
+                    signer: Some("Apple".into()),
+                    web: Some(nunchiro_vocab::WebPlace::read(
+                        Some("https://a.com"),
+                        Some("https://a.com"),
+                    )),
+                },
+                moved: false,
+                in_control: true,
             },
         ),
         (

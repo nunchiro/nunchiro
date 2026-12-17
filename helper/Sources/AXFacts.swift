@@ -472,9 +472,11 @@ extension AXEngine {
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
-              let host = url.host?.lowercased(), !host.isEmpty else {
+              var host = url.host?.lowercased(), !host.isEmpty else {
             return nil
         }
+        // `URL.host` drops the brackets of an IPv6 address, and without them its colons read as a port.
+        if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
         if let port = url.port {
             return "\(scheme)://\(host):\(port)"
         }
@@ -1906,7 +1908,8 @@ extension AXEngine {
         }
         var probedTitleWithoutReadText = false
         let hiddenTitles = ["Code 482910"]
-        guard !Self.isControlRole("AXStaticText"), !Self.isControlRole("AXRow"), Self.isControlRole("AXButton"),
+        guard !Self.isControlRole("AXStaticText", subrole: ""), !Self.isControlRole("AXRow", subrole: ""),
+              Self.isControlRole("AXButton", subrole: ""),
               Self.shownWindowTitle("Re: the offer", index: 3, readText: false) == "Window 3",
               Self.shownWindowTitle("Re: the offer", index: 3, readText: true) == "Re: the offer",
               Self.labelsOnlyWindowQuery("") == "", Self.labelsOnlyWindowQuery(" 2 ") == "2",

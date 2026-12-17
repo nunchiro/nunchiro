@@ -306,7 +306,16 @@ pub(super) fn take_over(
     let seen = look(home, bundle_id)?;
     let now_ms = crate::queue::now_ms();
     let lock = seen.lock(now_ms);
-    let new = taint::add(home, lock.clone()).map_err(|e| {
+    // Asked again while the owner has the app, from another card or for more time: a lock is not this start's to end.
+    let in_use = steer::taken(home)
+        .iter()
+        .any(|t| t.bundle_id.eq_ignore_ascii_case(&lock.bundle_id));
+    let added = if in_use {
+        taint::add_in_use(home, lock.clone()).map(|()| false)
+    } else {
+        taint::add(home, lock.clone())
+    };
+    let new = added.map_err(|e| {
         HandsRefusalCode::EffectBlocked.format(&format!(
             "the sign-in lock was not written, so do not type yet: {e}"
         ))
@@ -352,7 +361,7 @@ pub(super) fn place(home: &Path, session_id: &str, bundle_id: &str) -> Result<Ha
     let taken = steer::taken_by(home, session_id, bundle_id);
     if taken.is_some() {
         // The app can have started again since, and its form can have come up only now.
-        taint::add(home, seen.lock(crate::queue::now_ms()))?;
+        taint::add_in_use(home, seen.lock(crate::queue::now_ms()))?;
     }
     let place = seen.place();
     Ok(HandsReply::SignInPlace {

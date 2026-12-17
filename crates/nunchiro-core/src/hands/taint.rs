@@ -142,27 +142,38 @@ pub fn locked(home: &Path, bundle_id: &str) -> bool {
 /// Locks a process. `true`: it was not locked before. An error means that nothing is locked, so the owner must not be
 /// told to type. A lock keeps its form only while that is the only one: the proof that one form is gone says nothing
 /// about another, nor about what was typed before any form was seen, as in a process that a lock waited for.
-pub fn add(home: &Path, mut lock: Lock) -> Result<bool, String> {
+pub fn add(home: &Path, lock: Lock) -> Result<bool, String> {
     let mut new = true;
+    change(home, |locks| new = put(locks, lock))?;
+    Ok(new)
+}
+
+/// `add` while the owner has the app. A process that has no lock yet started under their hands, and they can have typed
+/// in it before it was seen: its lock names no form.
+pub fn add_in_use(home: &Path, mut lock: Lock) -> Result<(), String> {
     change(home, |locks| {
-        // The process that a lock without one waited for.
-        let waited = locks.iter().any(|l| l.pid == 0 && l.of(&lock.bundle_id));
-        if waited {
-            new = false;
+        if !locks.iter().any(|l| l.same_process(&lock)) {
             lock.form = None;
         }
-        locks.retain(|l| l.pid != 0 || !l.of(&lock.bundle_id));
-        match locks.iter_mut().find(|l| l.same_process(&lock)) {
-            Some(held) => {
-                new = false;
-                if waited || (lock.form.is_some() && lock.form != held.form) {
-                    held.form = None;
-                }
-            }
-            None => locks.push(lock),
-        }
-    })?;
-    Ok(new)
+        put(locks, lock);
+    })
+}
+
+fn put(locks: &mut Vec<Lock>, mut lock: Lock) -> bool {
+    // The process that a lock without one waited for.
+    let waited = locks.iter().any(|l| l.pid == 0 && l.of(&lock.bundle_id));
+    if waited {
+        lock.form = None;
+    }
+    locks.retain(|l| l.pid != 0 || !l.of(&lock.bundle_id));
+    let Some(held) = locks.iter_mut().find(|l| l.same_process(&lock)) else {
+        locks.push(lock);
+        return !waited;
+    };
+    if waited || (lock.form.is_some() && lock.form != held.form) {
+        held.form = None;
+    }
+    false
 }
 
 /// Ends the lock of this one process: its form is proved gone, or the owner never got to type.

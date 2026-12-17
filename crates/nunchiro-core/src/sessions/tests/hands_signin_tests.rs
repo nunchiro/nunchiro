@@ -651,6 +651,65 @@ fn an_app_that_restarted_during_the_takeover_is_locked_again() {
     assert!(!taint::locked(&f.home.0, APP));
 }
 
+/// The owner can type in the next process of the app before Nunchiro reads it, so the form that shows then proves nothing
+/// about what they typed: only the end of that process or the owner ends its lock. This holds when the first process
+/// ended and when it still runs, and whether the next one is seen by a read of the address or by another start.
+#[test]
+fn another_process_during_the_takeover_never_gets_a_form() {
+    let start = || Command::new("/bin/sleep").arg("600").spawn().unwrap();
+    for (first_ended, by_a_read) in [(true, true), (false, true), (true, false), (false, false)] {
+        let when = format!("first ended: {first_ended}, by a read: {by_a_read}");
+        let f = Fixture::new("signin-next-process");
+        f.says(json!({ "form": "a".repeat(64), "form_window": 7 }));
+        f.take_over().unwrap();
+        let first = lock(&f.screen).app.id() as i32;
+        assert!(
+            taint::locks(&f.home.0).unwrap()[0].form.is_some(),
+            "{when}: nobody typed before the first one was locked"
+        );
+        if first_ended {
+            f.quit_app();
+        }
+        let mut old = std::mem::replace(&mut lock(&f.screen).app, start());
+        if by_a_read {
+            f.place();
+        } else {
+            f.take_over().unwrap();
+        }
+        let next = lock(&f.screen).app.id() as i32;
+        let form_of = |pid: i32| {
+            let locks = taint::locks(&f.home.0).unwrap();
+            let of = locks.into_iter().find(|l| l.pid == pid);
+            of.map(|l| l.form.is_some())
+        };
+        assert_eq!(form_of(next), Some(false), "{when}");
+        assert_eq!(
+            form_of(first),
+            (!first_ended).then_some(true),
+            "{when}: the first one keeps its own"
+        );
+        let _ = old.kill();
+        let _ = old.wait();
+        f.hand_back().unwrap();
+        lock(&f.screen).form_gone = true;
+        f.assert_fenced(&when);
+        f.quit_app();
+        assert!(!taint::locked(&f.home.0, APP), "{when}");
+    }
+}
+
+/// A start that fails takes away only a lock that it made itself, never the one of a takeover that goes on.
+#[test]
+fn a_failed_second_start_leaves_the_lock_of_the_next_process() {
+    let f = Fixture::new("signin-second-start");
+    f.take_over().unwrap();
+    f.quit_app();
+    lock(&f.screen).app = Command::new("/bin/sleep").arg("600").spawn().unwrap();
+    f.says(json!({ "drained": false }));
+    assert!(f.take_over().is_err());
+    assert!(taint::locked(&f.home.0, APP));
+}
+
 #[test]
 fn the_owner_clears_the_lock_and_only_after_the_hand_back() {
     let f = Fixture::new("signin-clear");

@@ -26,7 +26,7 @@ pub use crate::outward::{CALENDAR, MAIL};
 use nunchiro_safety::home_lock::GATED;
 pub use nunchiro_safety::home_lock::{
     ALLOW_HOME_CONNECTORS_FLAG, ASK_SHELL, Decision, Mode, NO_CARD, NO_HOME_CONNECTORS_FLAG,
-    NO_MCP_FLAG, name, named, nunchiro_line, skill_get_line, stage_line,
+    NO_MCP_FLAG, hands_line, name, named, nunchiro_line, skill_get_line, stage_line,
 };
 #[allow(unused_imports)]
 pub(crate) use nunchiro_safety::home_lock::{
@@ -176,14 +176,25 @@ pub fn own_cli(
             .is_some_and(|f| real(&f).is_some() && real(&f) == real(exe))
 }
 
-/// `command`, a `nunchiro` line (`nunchiro_line`), with its first word replaced by the CLI the core ships (`exe`, by
+/// A Home seat's plain `nunchiro hands` line (`hands_line`) that reaches the shipped CLI (`own_cli`): it runs unasked
+/// under every agent's lock, because the core asks the owner on its own card. `path`, `exe` and `folders` as `own_cli`.
+pub fn hands_unasked(
+    command: &str,
+    path: Option<&std::ffi::OsStr>,
+    exe: &Path,
+    folders: &[std::path::PathBuf],
+) -> bool {
+    hands_line(command) && own_cli(command, path, exe, folders)
+}
+
+/// `command`, a `nunchiro` line (`nunchiro_line`, `hands_line`), with its first word replaced by the CLI the core ships (`exe`, by
 /// its full path, shell-quoted): whatever PATH the seat's shell has, the shipped CLI runs. The hook hands it back to
 /// Claude as the call's input (`updatedInput`). None for any other line.
 pub fn pin_cli(command: &str, exe: &Path) -> Option<String> {
     let rest = command.trim_start().strip_prefix("nunchiro")?;
     let exe = std::fs::canonicalize(exe).ok()?;
     let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''"));
-    nunchiro_line(command).then(|| format!("{quoted}{rest}"))
+    (nunchiro_line(command) || hands_line(command)).then(|| format!("{quoted}{rest}"))
 }
 
 /// The setup steps a seat's brief names, unasked in every mode (they asked before the seat was ready):

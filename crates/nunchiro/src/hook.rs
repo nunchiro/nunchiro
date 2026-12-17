@@ -17,7 +17,8 @@ use std::{
     time::Duration,
 };
 /// `--hold` (ticket 991 B3): the agent gave this hook a long timeout (Claude's permission hook), so the core may keep
-/// it until the person answers the card (`queue::HOLD_MS`); the bounds here follow. `mac` is the Mac's line for heavy
+/// it until the person answers the card (`queue::HOLD_MS`); the bounds here follow. `--home-lock`: the hook of a
+/// confined Codex Home seat, which answers a `nunchiro hands` line the lock runs unasked by itself. `mac` is the Mac's line for heavy
 /// work (`mac_wait`), `--done` its release.
 pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
     if event == "mac" {
@@ -25,6 +26,7 @@ pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
     let hold = flag == Some("--hold");
+    let home_lock = flag == Some("--home-lock");
     let extra = Duration::from_millis(if hold {
         nunchiro_core::queue::HOLD_MS
     } else {
@@ -36,7 +38,7 @@ pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
     let home = PathBuf::from(home);
     let event = event.to_string();
     thread::spawn(move || {
-        let _ = tx.send(forward(&home, &event, started_ms, hold, extra));
+        let _ = tx.send(forward(&home, &event, started_ms, (hold, home_lock), extra));
     });
     match rx.recv_timeout(Duration::from_millis(nunchiro_core::queue::HOOK_BOUND_MS) + extra) {
         Ok(Ok(Some(decision))) => println!(
@@ -53,7 +55,7 @@ fn forward(
     home: &Path,
     event: &str,
     started_ms: u64,
-    hold: bool,
+    (hold, home_lock): (bool, bool),
     extra: Duration,
 ) -> Result<Option<serde_json::Value>, String> {
     let id = env::var("NUNCHIRO_SESSION").map_err(|e| e.to_string())?;
@@ -68,6 +70,11 @@ fn forward(
     }
     let mut payload: serde_json::Value =
         serde_json::from_slice(&payload).map_err(|e| e.to_string())?;
+    if home_lock && event == "PermissionRequest" && hands_call(home, &id, &payload) {
+        return Ok(Some(serde_json::json!({"hookSpecificOutput": {
+            "hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}
+        }})));
+    }
     if let Some(object) = payload.as_object_mut() {
         // Ours alone: an agent's own payload never asks for the hold.
         object.remove("nunchiro_hold");
@@ -113,6 +120,22 @@ fn forward(
         "PreToolUse" | "PostToolUse" => nunchiro_core::room::is_hook_output(&name, d),
         _ => true,
     }))
+}
+/// A shell call that is one `nunchiro hands` line the Home lock runs unasked (`home_lock::hands_unasked`), the same rule
+/// as Claude's hook. Anything else goes on to the core, which asks the owner.
+fn hands_call(home: &Path, id: &str, payload: &serde_json::Value) -> bool {
+    let grants = nunchiro_core::folder_grant::load(home, id);
+    let folders =
+        nunchiro_core::send_command::seat_folders(home, grants.start.as_deref(), &grants.granted);
+    payload["tool_name"] == "Bash"
+        && payload["tool_input"]["command"].as_str().is_some_and(|c| {
+            nunchiro_core::home_lock::hands_unasked(
+                c,
+                env::var_os("PATH").as_deref(),
+                &env::current_exe().unwrap_or_default(),
+                &folders,
+            )
+        })
 }
 /// How long a hook waits for the core's answer before it writes its journal file and goes on waiting.
 const QUICK: Duration = Duration::from_millis(200);
@@ -210,7 +233,8 @@ fn ask_if_foreign_nunchiro(
     let Some(c) = command.filter(|c| {
         tool == "Bash"
             && mode != nunchiro_core::home_lock::Mode::FullShell
-            && nunchiro_core::home_lock::nunchiro_line(c)
+            && (nunchiro_core::home_lock::nunchiro_line(c)
+                || nunchiro_core::home_lock::hands_line(c))
             && !own_cli(c, folders)
     }) else {
         return;

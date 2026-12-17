@@ -441,6 +441,22 @@ pub fn check_hard_denylist(id: &AppIdentity<'_>) -> Option<DenyCategory> {
     None
 }
 
+/// Returns `true` for the Apple apps that hold the owner's personal data. A bot reads them only with `private` Reach, and
+/// a plain chat's card says so.
+pub fn holds_personal_data(bundle_id: &str) -> bool {
+    const APPS: &[&str] = &[
+        "com.apple.mail",
+        "com.apple.mobilesms",
+        "com.apple.ichat",
+        "com.apple.notes",
+        "com.apple.ical",
+        "com.apple.reminders",
+        "com.apple.addressbook",
+        "com.apple.photos",
+    ];
+    APPS.contains(&bundle_id.trim().to_ascii_lowercase().as_str())
+}
+
 /// Returns `true` when `id` identifies a personal web browser (fail-closed by default unless
 /// explicitly opted in via `AllowedAppEntry::allow_browser = true`).
 pub fn is_personal_browser(id: &AppIdentity<'_>) -> bool {

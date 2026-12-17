@@ -202,6 +202,8 @@ const FULL: &str = "Home seat: Full access (Settings > Permissions & Approvals)"
 const SETUP: &str = "Home seat: a setup step of its brief";
 const SEAT_SKILL: &str = "Home seat: reading this seat's own skill";
 
+const HANDS: &str = "Home seat: the core asks the owner before this reaches a Mac app";
+
 const RESERVED_SKILL_NAMES: &[&str] = &["orchestration", "classic", "nunchiro", "team"];
 
 const UNASKED_VERBS: &[&str] = &[
@@ -225,6 +227,59 @@ pub fn nunchiro_line(command: &str) -> bool {
         && !command.contains([
             ';', '&', '|', '<', '>', '(', ')', '$', '`', '\\', '\n', '\r',
         ])
+}
+
+/// The `nunchiro hands` sub-verbs a Home seat runs unasked: they read, or they act only under the owner's own card in the
+/// core. `set` is not one (its text can be anything), nor is a sub-verb this list does not know.
+const HANDS_UNASKED: &[&str] = &[
+    "apps", "use", "windows", "snapshot", "press", "select", "menu", "scroll", "leases", "done",
+];
+/// The only flags such a line may carry.
+const HANDS_FLAGS: &[&str] = &["--note", "--wait", "--window", "--tree"];
+
+/// A line's words as the shell reads them, for a line the shell can read one way only: ASCII letters, digits and
+/// `._-:/,+@%=` stand bare, and any other printable character is inside plain quotes.
+fn strict_words(command: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in command.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == ' ' => words.extend(word.take()),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_ascii_alphanumeric() || "._-:/,+@%=".contains(c) => {
+                word.get_or_insert_default().push(c);
+            }
+            None => return None,
+        }
+    }
+    words.extend(word);
+    quote.is_none().then_some(words)
+}
+
+/// True for one plain `nunchiro hands <verb>` line of `HANDS_UNASKED` with known flags only: no shell mark even inside
+/// quotes, no other machine, no file. Its own rule, so `nunchiro_line`'s verbs and modes stay as they are.
+pub fn hands_line(command: &str) -> bool {
+    let command = command.trim_matches(' ');
+    if !plain(command)
+        || !command.starts_with("nunchiro hands ")
+        || command.contains([';', '&', '|', '<', '>', '(', ')', '$', '`', '\\'])
+    {
+        return false;
+    }
+    strict_words(command).is_some_and(|words| {
+        words
+            .get(2)
+            .is_some_and(|verb| HANDS_UNASKED.contains(&verb.as_str()))
+            && words[3..].iter().all(|w| {
+                !w.starts_with('-') || HANDS_FLAGS.contains(&w.split('=').next().unwrap_or(w))
+            })
+    })
 }
 
 /// True for a plain-ASCII `nunchiro outbox stage` line.
@@ -343,6 +398,7 @@ fn decide_builtin(facts: &HomeLockFacts<'_>, full: bool) -> Decision {
         {
             Decision::Allow(SEAT_SKILL)
         }
+        "Bash" if facts.command.is_some_and(hands_line) => Decision::Allow(HANDS),
         "Bash" if full && facts.command.is_some_and(nunchiro_line) => Decision::Allow(FULL),
         "Bash" if facts.command == Some("nunchiro agent check") => {
             Decision::Allow("Home seat: the room check only reads this seat's own messages")

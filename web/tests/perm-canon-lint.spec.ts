@@ -123,27 +123,27 @@ test('canonical_five_labels_subtitle_and_home_exception_are_locked', () => {
   );
 });
 
-// The mode and its shell exception are not the chief's alone: the core gives them to every Claude session in the Home
-// folder (sessions/launch.rs). Copy that names only the chief's title would hide that another Claude bot there runs shell
-// commands without asking.
-const HOME_SCOPE = {
-  en: 'every other Claude session in the Home folder',
-  ko: '홈 폴더의 다른 모든 Claude 세션',
-  ja: 'ホームフォルダーのほかのすべての Claude セッション',
-  'zh-Hans': '主目录文件夹中的所有其他 Claude 会话',
-  'zh-Hant': '家目錄資料夾中的所有其他 Claude 工作階段',
-  es: 'todas las demás sesiones de Claude en la carpeta de Inicio',
-  fr: 'toutes les autres sessions Claude du dossier de l’accueil',
-  pt: 'todas as outras sessões do Claude na pasta do Início',
+// The mode is the Home folder's Claude permission policy, not the chief's alone and not all of the chief's: every Claude
+// session in that folder takes it, so the chief only when it runs Claude (a Codex or ACP chief has its own path), and two
+// launches stay stricter (sessions/launch.rs prepare_claude_home_lock: a side chat is Manual; a start the owner did not
+// make in the app stops at Accept edits). Per language: the folder, the chief's condition, the two limits.
+const HOME_POLICY = {
+  en: ['Home folder', 'Partner when it runs Claude', 'side chats stay Manual', 'starts you do not make in the app stop at Accept edits'],
+  ko: ['홈 폴더', 'Partner도 Claude로 실행될 때', '보조 채팅은 수동으로 유지', '앱에서 직접 시작하지 않은 세션은 편집 수락까지'],
+  ja: ['ホームフォルダー', 'Claude で動くときのPartner', 'サイドチャットは手動のまま', 'アプリで自分が開始していないセッションは「編集を承認」まで'],
+  'zh-Hans': ['主目录文件夹', 'Partner运行 Claude 时', '侧边聊天保持“手动”', '不是你在应用中启动的会话最高为“接受编辑”'],
+  'zh-Hant': ['家目錄資料夾', 'Partner執行 Claude 時', '側邊聊天維持「手動」', '不是你在應用程式中啟動的工作階段最高為「接受編輯」'],
+  es: ['carpeta de Inicio', 'Partner cuando usa Claude', 'los chats laterales se quedan en Manual', 'las sesiones que no inicias tú en la app llegan como máximo a Aceptar ediciones'],
+  fr: ['dossier de l’accueil', 'Partner quand ce bot utilise Claude', 'les discussions latérales restent en Manuel', 'les sessions que vous ne démarrez pas dans l’application s’arrêtent à Accepter les modifications'],
+  pt: ['pasta do Início', 'Partner quando usa o Claude', 'conversas laterais ficam em Manual', 'sessões que você não inicia no app vão no máximo até Aceitar edições'],
 } as const;
 
-test('home_mode_copy_names_the_home_folder_scope_in_every_language', () => {
-  for (const [lang, scope] of Object.entries(HOME_SCOPE)) {
-    const t = makeT(lang as keyof typeof HOME_SCOPE, lang);
+test('home_mode_copy_states_the_home_claude_policy_and_its_limits_in_every_language', () => {
+  for (const [lang, phrases] of Object.entries(HOME_POLICY)) {
+    const t = makeT(lang as keyof typeof HOME_POLICY, lang);
     for (const key of ['approvals.full.home', 'assistants.modeDesc'] as const) {
-      const text = t(key, { title: 'Partner' });
-      expect(text, `${lang} ${key}`).toContain('Partner');
-      expect(text, `${lang} ${key}`).toContain(scope);
+      const text = t(key, { title: 'Partner' }).toLowerCase();
+      for (const phrase of phrases) expect(text, `${lang} ${key}`).toContain(phrase.toLowerCase());
     }
   }
 });

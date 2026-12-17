@@ -14,10 +14,13 @@ final class KillSwitch: NSObject {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var statusItem: NSStatusItem?
+    private var rows: [MenuRow] = []
     private(set) var isArmed: Bool = false
 
     /// Invoked on the main thread when `⌃⌥⌘.` fires or the menu bar Stop item is clicked.
     var onTriggered: ((String) -> Void)?
+    /// The owner paused these sessions from the menu: none acts again before the owner's next message to it.
+    var onPause: (([String]) -> Void)?
 
     private override init() {
         super.init()
@@ -133,21 +136,53 @@ final class KillSwitch: NSObject {
         return (status, status == noErr)
     }
 
+    /// Who uses which app now. The core sends it whenever it changes.
+    func show(rows: [MenuRow]) {
+        self.rows = rows
+        if statusItem != nil {
+            fillStatusItem()
+        }
+    }
+
     private func ensureStatusItem() {
-        guard statusItem == nil else { return }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "Hands"
-        item.button?.toolTip = "Nunchiro Hands active — press \(Self.hotkeyDisplay) to stop"
+        if statusItem == nil {
+            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            statusItem?.button?.toolTip = "Nunchiro Hands active — press \(Self.hotkeyDisplay) to stop"
+        }
+        fillStatusItem()
+    }
+
+    private func fillStatusItem() {
+        statusItem?.button?.title = MenuRow.title(rows)
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        for row in rows {
+            let item = NSMenuItem(title: row.line, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        if !rows.isEmpty {
+            menu.addItem(.separator())
+            let pause = NSMenuItem(title: "Pause", action: #selector(handleMenuBarPause(_:)), keyEquivalent: "")
+            pause.target = self
+            pause.isEnabled = !MenuRow.toPause(rows).isEmpty
+            menu.addItem(pause)
+        }
         let stopItem = NSMenuItem(
-            title: "Stop Nunchiro Hands (\(Self.hotkeyDisplay))",
+            title: "Stop all (\(Self.hotkeyDisplay))",
             action: #selector(handleMenuBarStop(_:)),
             keyEquivalent: ""
         )
         stopItem.target = self
         menu.addItem(stopItem)
-        item.menu = menu
-        statusItem = item
+        statusItem?.menu = menu
+    }
+
+    @objc private func handleMenuBarPause(_ sender: Any?) {
+        let callers = MenuRow.toPause(rows)
+        // Shown at once; the core's next list is the truth.
+        show(rows: rows.map { MenuRow(callerKey: $0.callerKey, who: $0.who, app: $0.app, paused: true) })
+        onPause?(callers)
     }
 
     @objc private func handleMenuBarStop(_ sender: Any?) {
@@ -157,5 +192,66 @@ final class KillSwitch: NSObject {
     func trigger(reason: String) {
         disarm()
         onTriggered?(reason)
+    }
+}
+
+/// One bot or chat at work in one app, as the menu bar item names it.
+struct MenuRow: Equatable {
+    let callerKey: String
+    let who: String
+    let app: String
+    let paused: Bool
+
+    private static let nameMax = 28
+
+    static func read(_ args: [String: Any]) -> [MenuRow] {
+        let list = args["rows"] as? [[String: Any]] ?? []
+        return list.compactMap { row in
+            guard let key = row["caller_key"] as? String, !key.isEmpty else { return nil }
+            return MenuRow(
+                callerKey: key,
+                who: short(row["who"]),
+                app: short(row["app"]),
+                paused: row["paused"] as? Bool ?? false
+            )
+        }
+    }
+
+    private static func short(_ value: Any?) -> String {
+        let words = (value as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return words.count > nameMax ? words.prefix(nameMax - 1) + "…" : words
+    }
+
+    static func title(_ rows: [MenuRow]) -> String {
+        switch rows.count {
+        case 0: return "Hands"
+        case 1: return "\(rows[0].who) · \(rows[0].app)"
+        default: return "Hands · \(rows.count)"
+        }
+    }
+
+    var line: String {
+        "\(who) in \(app)" + (paused ? " (paused)" : "")
+    }
+
+    static func toPause(_ rows: [MenuRow]) -> [String] {
+        rows.filter { !$0.paused }.reduce(into: []) { keys, row in
+            if !keys.contains(row.callerKey) { keys.append(row.callerKey) }
+        }
+    }
+
+    static func runSelfTest() throws {
+        func row(_ key: String, _ who: String, paused: Bool = false) -> [String: Any] {
+            ["caller_key": key, "who": who, "app": "Notes", "paused": paused]
+        }
+        let one = read(["rows": [row("a", "Mira")]])
+        let long = read(["rows": [row("a", String(repeating: "x", count: 60) + "\n")]])
+        let two = read(["rows": [row("a", "Mira"), row("a", "Mira"), row("b", "Leo", paused: true), ["who": "no key"]]])
+        guard title([]) == "Hands", title(one) == "Mira · Notes", title(two) == "Hands · 3",
+              two[2].line == "Leo in Notes (paused)", toPause(two) == ["a"],
+              long[0].who.count == nameMax, read([:]).isEmpty
+        else {
+            throw HelperError.message("MenuRow self-test failed: \(title(two)) \(two)")
+        }
     }
 }

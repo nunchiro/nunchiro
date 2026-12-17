@@ -395,9 +395,9 @@ test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) =>
   expect(st.answers[0]).toMatchObject({ item: 'hs1', answer: { type: 'allow_once' }, confirmed: true });
 
   const lease = app.locator('[data-lease="sess-hands"]');
-  await expect(lease).toContainText('Lease · com.apple.Notes');
-  await expect(lease.locator('[data-act="yes"]')).toHaveText('Allow for 10 minutes');
-  await expect(lease.locator('.sc-bot')).toHaveText('The bot says: organizing meeting notes');
+  await expect(lease).toContainText('wants to control com.apple.Notes');
+  await expect(lease.locator('[data-act="yes"]')).toHaveText('Allow & start 15m lease');
+  await expect(lease.locator('.hl-bot')).toHaveText('The bot says: organizing meeting notes');
 
   const pay = app.locator('[data-handoff="pay"][data-hands="com.example.Shop"]');
   await expect(pay).toContainText('Pay by hand · Shop (com.example.Shop)');

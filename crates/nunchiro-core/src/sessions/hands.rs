@@ -19,6 +19,33 @@ pub(crate) enum AnswerOrigin {
     Other,
 }
 
+/// Raises a Hands card for a session. A Lease card gets its "Read window text" box here, where the chat's outside
+/// sources are known: a chat that read the web or mail, or whose reads the core cannot see, starts without it. One card for a new app at a time.
+pub(crate) fn ask_card(
+    sessions: &mut Sessions,
+    session_id: &str,
+    mut ask: OwnerAsk,
+) -> Result<String, String> {
+    if let OwnerAsk::Lease {
+        hands: Some(target),
+        ..
+    } = &mut ask
+    {
+        target.wants_read = super::memory::hands_may_read(sessions, session_id);
+        let other_new_app = |i: &crate::queue::Decision| {
+            i.session_id == session_id
+                && matches!(&i.owner, Some(OwnerAsk::Lease { hands: Some(t), .. })
+                    if t.first_use && !t.bundle_id.eq_ignore_ascii_case(&target.bundle_id))
+        };
+        if target.first_use && sessions.queue.owner_items().iter().any(other_new_app) {
+            return Err(nunchiro_wire::HandsRefusalCode::AppDenied.format(
+                "this chat already asks the owner for another new app; wait for that answer first",
+            ));
+        }
+    }
+    sessions.queue.ask_owner(session_id, ask)
+}
+
 /// The card and the app a Hands Yes is for, read before the helper is armed off the registry lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PendingYes {
@@ -28,6 +55,17 @@ pub(crate) struct PendingYes {
     pub(crate) bundle_id: String,
     pub(crate) team_id: String,
     pub(crate) is_step: bool,
+    /// The card is for an app that is not on the owner's list yet.
+    pub(crate) first_use: bool,
+}
+
+/// The owner's Yes on card `item`, as the request every other Hands answer is.
+pub(crate) fn yes_request(item: String) -> crate::api::Request {
+    crate::api::Request::Approval(crate::api::ApprovalReq::Answer {
+        item,
+        answer: Answer::AllowOnce,
+        confirmed: true,
+    })
 }
 
 /// The `PendingYes` when `request` is an `AllowOnce` answer targeting a
@@ -46,39 +84,57 @@ pub(crate) fn pending_hands_approval_for_request(
         return None;
     };
     let decision = sessions.queue.owner_decision(item)?;
-    let yes = |bundle_id: &str, team_id: &str, is_step: bool| PendingYes {
+    let yes = |bundle_id: &str, team_id: &str, is_step: bool, first_use: bool| PendingYes {
         item: item.clone(),
         home: sessions.home().to_path_buf(),
         session_id: decision.session_id.clone(),
         bundle_id: bundle_id.into(),
         team_id: team_id.into(),
         is_step,
+        first_use,
     };
     match decision.owner.as_ref() {
         Some(OwnerAsk::Lease {
             hands: Some(target),
             ..
-        }) => Some(yes(&target.bundle_id, &target.team_id, false)),
+        }) => Some(yes(
+            &target.bundle_id,
+            &target.team_id,
+            false,
+            target.first_use,
+        )),
         Some(OwnerAsk::Step {
             hands: Some(witness),
             ..
-        }) => Some(yes(&witness.bundle_id, &witness.team_id, true)),
+        }) => Some(yes(&witness.bundle_id, &witness.team_id, true, false)),
         _ => None,
     }
 }
 
 /// Launches the helper if needed and arms the global kill-switch strictly OFF `Mutex<Sessions>`
 /// for a pending Hands `Lease` or `Step` approval. A card that a stop ended meanwhile starts nothing: the claim refuses
-/// its Yes.
+/// its Yes. The app check can take seconds, so the card and the helper's own stop are read again right before the arm.
 pub(crate) fn arm_hands_approval_off_lock(yes: &PendingYes) -> Result<(), String> {
     let (home, bundle_id) = (yes.home.as_path(), yes.bundle_id.as_str());
-    let holds = if yes.is_step {
-        crate::hands::step::is_open(home, &yes.item)
-    } else {
-        crate::hands::steer::lease_card_holds(home, &yes.session_id, &yes.item)
+    let holds = || match yes.is_step {
+        true => crate::hands::step::is_open(home, &yes.item),
+        false => crate::hands::steer::lease_card_holds(home, &yes.session_id, &yes.item),
     };
-    if !holds {
+    let arm = || {
+        if crate::hands::latch::marker_waits(home) {
+            return Err(crate::hands::latch::stopped());
+        }
+        match holds() {
+            true => crate::hands::lease::ensure_kill_switch_armed(home),
+            false => Ok(()),
+        }
+    };
+    if !holds() {
         return Ok(());
+    }
+    if yes.first_use && !crate::hands::first_use::listed(home, bundle_id) {
+        crate::hands::first_use::same_app(home, bundle_id, &yes.team_id)?;
+        return arm();
     }
     // If the app was revoked or team_id changed while the card was open, let locked
     // `answer_hands_card` observe `AppNotAllowed` and retire the card cleanly.
@@ -91,7 +147,7 @@ pub(crate) fn arm_hands_approval_off_lock(yes: &PendingYes) -> Result<(), String
         return Ok(());
     }
     crate::hands::stage::ensure_helper_running(home);
-    crate::hands::lease::ensure_kill_switch_armed(home)
+    arm()
 }
 
 /// The refusal the owner reads when another chat has the app. The card stays, so the owner can answer it again.
@@ -111,6 +167,34 @@ fn approve_hands_lease(
     sessions: &mut Sessions,
     space: &str,
     target: &crate::hands::step::HandsLeaseTarget,
+    read_text: bool,
+    now: u64,
+) -> Result<(String, String), String> {
+    let home = sessions.home().to_path_buf();
+    let home = home.as_path();
+    // Instant in-memory check only under `Mutex<Sessions>` (off-lock arming runs before lock).
+    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
+    let leases = crate::hands::lease::for_home(home);
+    let added = target.first_use && {
+        leases.check_kill_switch_ready()?;
+        if let Some(other) = leases.held_by_other(space, &target.bundle_id, now) {
+            return Err(busy_for_owner(sessions, &target.display_name(), &other));
+        }
+        crate::hands::first_use::allow(home, target, now)?
+    };
+    let given = give_lease(sessions, space, target, read_text, now);
+    if added && given.is_err() {
+        crate::hands::first_use::undo(home, &target.bundle_id, now);
+    }
+    given
+}
+
+/// Gives the lease for an app that is on the owner's list.
+fn give_lease(
+    sessions: &mut Sessions,
+    space: &str,
+    target: &crate::hands::step::HandsLeaseTarget,
+    read_text: bool,
     now: u64,
 ) -> Result<(String, String), String> {
     let home = sessions.home().to_path_buf();
@@ -121,14 +205,13 @@ fn approve_hands_lease(
             .format("app team_id changed while Lease card was open; lease refused fail-closed"));
     }
     drop(permit);
-    // Instant in-memory check only under `Mutex<Sessions>` (off-lock arming runs before lock).
-    crate::hands::lease::refresh_kill_switch_from_broker_at(home, now);
     let leases = crate::hands::lease::for_home(home);
     leases.check_kill_switch_ready()?;
     if let Some(other) = leases.held_by_other(space, &target.bundle_id, now) {
         return Err(busy_for_owner(sessions, &target.display_name(), &other));
     }
-    let (lease, replaced) = leases.replace(space, &target.bundle_id, &target.team_id, now)?;
+    let (lease, replaced) =
+        leases.replace(space, &target.bundle_id, &target.team_id, read_text, now)?;
     if replaced {
         // What was decided under the old lease ends with it: its open Steps, and an act already on its way.
         super::hands_steer::steered(sessions, space, crate::hands::steer::Steer::Moved);
@@ -136,10 +219,15 @@ fn approve_hands_lease(
     crate::hands::steer::free_app(home, space, &target.bundle_id);
     crate::hands::latch::allow_again(home, space, &target.bundle_id);
     let sentence = crate::hands::lease::lease_sentence(target);
+    let reads = if read_text {
+        "Snapshots show the text in its windows"
+    } else {
+        "Snapshots show labels only, not the text in its windows"
+    };
     Ok((
         space.to_string(),
         format!(
-            "The owner gave you a Hands lease ({}) for {}: {sentence}.",
+            "The owner gave you a Hands lease ({}) for {}: {sentence}. {reads}.",
             lease.lease_id,
             target.display_name()
         ),
@@ -150,6 +238,7 @@ fn apply_hands_answer(
     sessions: &mut Sessions,
     ask: &OwnerAsk,
     yes: bool,
+    read_text: bool,
     now: u64,
 ) -> Result<Option<(String, String)>, String> {
     match (ask, yes) {
@@ -160,7 +249,7 @@ fn apply_hands_answer(
                 ..
             },
             true,
-        ) => approve_hands_lease(sessions, space, target, now).map(Some),
+        ) => approve_hands_lease(sessions, space, target, read_text, now).map(Some),
         (
             OwnerAsk::Lease {
                 space,
@@ -376,11 +465,13 @@ pub(crate) enum Claimed {
     Run(Box<ApprovedRun>),
 }
 
-/// The owner's Yes on a Hands card. The origin is checked again here, under the lock that spends the card.
+/// The owner's Yes on a Hands card. The origin is checked again here, under the lock that spends the card. `read_text` is
+/// the owner's choice on a Lease card: may the chat read the text in the app's windows.
 pub(crate) fn claim_hands_yes(
     sessions: &mut Sessions,
     id: &str,
     origin: AnswerOrigin,
+    read_text: bool,
     now: u64,
 ) -> Result<Claimed, String> {
     if origin != AnswerOrigin::LocalWindow {
@@ -395,7 +486,7 @@ pub(crate) fn claim_hands_yes(
     if let Some(ask) = step {
         return claim_step(sessions, id, &ask, now).map(|run| Claimed::Run(Box::new(run)));
     }
-    match settle_hands_card(sessions, id, &Answer::AllowOnce, now)? {
+    match settle_hands_card(sessions, id, &Answer::AllowOnce, read_text, now)? {
         Some(reply) => Ok(Claimed::Done(Box::new(reply))),
         // Closed or answered since the request was read: the queue says so in its own words.
         None => Err(sessions
@@ -482,7 +573,7 @@ pub(crate) fn answer_hands_card(
     {
         return Err(WINDOW_ONLY.into());
     }
-    settle_hands_card(sessions, id, answer, now)
+    settle_hands_card(sessions, id, answer, false, now)
 }
 
 /// Applies the owner's answer to a Hands `Lease`, `Step`, or `Pay` `Handoff` card, waking the waiting seat with the
@@ -491,6 +582,7 @@ fn settle_hands_card(
     sessions: &mut Sessions,
     id: &str,
     answer: &Answer,
+    read_text: bool,
     now: u64,
 ) -> Result<Option<Reply>, String> {
     let Some(item) = sessions.queue.owner_decision(id) else {
@@ -517,7 +609,7 @@ fn settle_hands_card(
         super::hands_steer::close_cards(sessions, &[id.to_string()], true);
         return Err(crate::hands::step::superseded());
     }
-    let outcome = match apply_hands_answer(sessions, ask, yes, now) {
+    let outcome = match apply_hands_answer(sessions, ask, yes, read_text, now) {
         Ok(Some(v)) => v,
         Ok(None) => return Ok(None),
         Err(err) => {
@@ -527,11 +619,24 @@ fn settle_hands_card(
     };
     let (space, said) = outcome;
     sessions.queue.answer_owner(|i| i.id == id)?;
+    use crate::hands::wait;
+    let how = if yes { wait::How::Yes } else { wait::How::No };
+    let outcome = wait::Outcome { how, line: said };
+    let unheard = wait::hand_over(&home, &space, id, outcome).err();
     crate::hands::step::close(&home, id);
-    if let Err(e) = sessions.memory_line(&space, said) {
+    if let Some(o) = unheard
+        && let Err(e) = sessions.memory_line(&space, o.line)
+    {
         eprintln!("hands step: the seat did not hear the answer: {e}");
     }
     Ok(Some(Reply::Ack))
+}
+
+/// `retire_if_not_allowed` for a Yes that was refused before it reached the registry lock.
+pub(crate) fn retire_refused_card(sessions: &mut Sessions, id: &str, err: &str) {
+    if let Some(ask) = sessions.queue.owner_decision(id).and_then(|i| i.owner) {
+        retire_if_not_allowed(sessions, id, &ask, err);
+    }
 }
 
 /// If the app was revoked or its team_id changed while the card was open, retires the card immediately so it never
@@ -630,4 +735,4 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
 
 #[cfg(test)]
 #[path = "hands_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

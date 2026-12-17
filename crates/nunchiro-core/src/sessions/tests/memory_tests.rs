@@ -120,7 +120,8 @@ fn a_marked_seat_marks_who_hears_it() {
         panic!("room send")
     };
     let thread = messages[0].thread.clone();
-    assert_eq!(marked(&worker.id), None, "not read yet");
+    let from_its_start = Some(Source::Tool); // a plain terminal started it
+    assert_eq!(marked(&worker.id), from_its_start, "not read yet");
     let read = core.handle_agent(
         &worker,
         Request::RoomThread {
@@ -130,6 +131,21 @@ fn a_marked_seat_marks_who_hears_it() {
     );
     assert!(matches!(read, Ok(Reply::Room { .. })), "{read:?}");
     assert_eq!(marked(&worker.id), Some(Source::Web));
+    end_family(core, launches);
+}
+
+/// The first prompt is the starter's words, so a worker starts with what its starter read.
+#[test]
+fn a_started_session_carries_what_its_starter_read() {
+    let (mut core, mut launches, [lead, ..]) = family("memory-start");
+    core.entries.get_mut(&lead.id).unwrap().meta.kind = AgentKind::Claude;
+    for source in [None, Some(Source::Web), Some(Source::Mail)] {
+        if let Some(source) = source {
+            crate::team::mark_outside(&core.home, &lead.id, source).unwrap();
+        }
+        let child = spawn(&mut core, &mut launches, Some(&lead));
+        assert_eq!(crate::team::outside(&core.home, &[child.id]), source);
+    }
     end_family(core, launches);
 }
 
@@ -170,6 +186,9 @@ fn a_claude_seat_may_not_edit_the_memory_files_or_a_settled_soul() {
         format!("Edit(/{h}/[tT][eE][aA][mM]/[uU][sS][eE][rR].[mM][dD])"),
         format!("Edit(/{h}/memory-state/**)"),
         format!("Edit(/{h}/[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**)"),
+        // Window pictures an older version left as files.
+        format!("Read(/{h}/hands-witness/**)"),
+        format!("Read(/{h}/[hH][aA][nN][dD][sS]-[wW][iI][tT][nN][eE][sS][sS]/**)"),
         // The search index of past conversations: read only through `nunchiro memory search`, which passes marks on.
         format!("Edit(/{h}/memory-search/**)"),
         format!("Read(/{h}/memory-search/**)"),

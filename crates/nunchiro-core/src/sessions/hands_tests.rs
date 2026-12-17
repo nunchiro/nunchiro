@@ -5,8 +5,8 @@ use super::*;
 use crate::api::{Reply, Request};
 use crate::caps::{Reach, WebReach};
 use crate::hands::{
-    self, HandsCaller, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker, lease,
-    steer, step,
+    self, HandsCaller, HandsDoor, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker,
+    lease, steer, step,
 };
 use crate::queue::view::{Action, Device as ViewDevice, Tier, view};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
@@ -14,6 +14,21 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Gives a running test session the record fields in `more` and a token the test knows.
+pub(crate) fn recast_entry(
+    sessions: &mut Sessions,
+    id: &str,
+    more: &serde_json::Value,
+    token: &str,
+) {
+    let entry = sessions.entries.get_mut(id).unwrap();
+    let mut row = serde_json::to_value(&entry.meta).unwrap();
+    let more = more.as_object().unwrap().clone();
+    row.as_object_mut().unwrap().extend(more);
+    entry.meta = serde_json::from_value(row).unwrap();
+    entry.token = Some(token.into());
+}
 
 pub(crate) struct TempHome(pub(crate) PathBuf);
 
@@ -96,6 +111,7 @@ pub(crate) fn owner_caller() -> HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -116,6 +132,11 @@ pub(crate) fn agent_caller(session_id: &str, hands: bool) -> HandsCaller {
             web: WebReach::None,
             hands,
         }),
+        door: if hands {
+            HandsDoor::ByReach { private: false }
+        } else {
+            HandsDoor::Closed
+        },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -342,7 +363,7 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
         claim_hands_yes(
             &mut sessions.lock().unwrap(),
             &card_id,
-            AnswerOrigin::LocalWindow,
+            AnswerOrigin::LocalWindow, false,
             crate::queue::now_ms()
         )
         .unwrap(),
@@ -779,18 +800,20 @@ fn hands_cards_are_mac_only_expire_after_30_min_and_revoke_on_close() {
 
     assert!(step::waiting(&core.queue, "sess-mac"));
 
-    // Non-Mac phone projection is strictly Tier::MacOnly with HandleOnMac (never Yes).
+    // Non-Mac phone projection is strictly Tier::MacOnly with HandleOnMac (never Yes); a lease may be refused there.
     let phone_dev = ViewDevice {
         mac: false,
         outbox: true,
     };
-    for id in [&lease_card_id, &step_card_id] {
+    for (id, actions) in [
+        (&lease_card_id, vec![Action::No, Action::HandleOnMac]),
+        (&step_card_id, vec![Action::HandleOnMac]),
+    ] {
         let dec = core.queue.owner_decision(id).unwrap();
         let proj = view(&dec, &phone_dev);
         assert_eq!(proj.tier, Tier::MacOnly, "card {id} must be MacOnly");
         assert_eq!(
-            proj.actions,
-            vec![Action::HandleOnMac],
+            proj.actions, actions,
             "paired phone must never see Yes on Hands card {id}"
         );
     }
@@ -854,6 +877,7 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
         &mut core,
         &card_id,
         AnswerOrigin::LocalWindow,
+        false,
         crate::queue::now_ms(),
     )
     .unwrap_err();
@@ -869,6 +893,7 @@ fn lease_card_yes_fails_closed_if_app_revoked_or_kill_switch_not_ready() {
         &mut core,
         &card_id,
         AnswerOrigin::LocalWindow,
+        false,
         crate::queue::now_ms(),
     )
     .unwrap_err();
@@ -1646,6 +1671,7 @@ pub(crate) fn say_yes(sessions: &Mutex<Sessions>, card_id: &str) -> Result<Claim
         &mut sessions.lock().unwrap(),
         card_id,
         AnswerOrigin::LocalWindow,
+        false,
         crate::queue::now_ms(),
     )
 }
@@ -1655,7 +1681,7 @@ pub(crate) fn yes_and_run(bridge: &LiveQueueBridge, card_id: &str) -> String {
     let Claimed::Run(run) = say_yes(&bridge.sessions, card_id).unwrap() else {
         panic!("a Step's Yes runs it");
     };
-    hands::verbs::run_approved(&run.home, run.open, &run.summary, &run.app, bridge)
+    hands::verbs::run_approved(&run.home, run.open, &run.summary, &run.app, bridge).line
 }
 
 /// Raises the card of a `Send` Step. Its hash matches no window, so it is for tests that never reach the helper.
@@ -2007,10 +2033,11 @@ fn missing_pixel_witness_becomes_handoff() {
         caller_key: "sess-px".into(),
     };
     lease::for_home(&home.0)
-        .grant(
+        .replace(
             "sess-px",
             "com.apple.TextEdit",
             "APPLE",
+            true,
             crate::queue::now_ms(),
         )
         .unwrap();
@@ -2086,11 +2113,20 @@ fn missing_pixel_witness_becomes_handoff() {
         &bridge,
     )
     .unwrap();
-    let sha = match shot {
-        HandsReply::VerbResult { data, .. } => data["png_sha256"].as_str().unwrap().to_string(),
+    match shot {
+        HandsReply::VerbResult { data, .. } => {
+            assert_eq!(data["ok"], json!(true));
+            for key in ["png_sha256", "sha256", "png_b64"] {
+                assert!(data.get(key).is_none(), "the session got {key}: {data}");
+            }
+        }
         other => panic!("expected Screenshot VerbResult, got {other:?}"),
-    };
-    assert_eq!(sha.len(), 64);
+    }
+    let sha = valid_1px_png_sha();
+    assert!(
+        !home.0.join("hands-witness").exists(),
+        "the picture stays in the core's memory"
+    );
 
     match hands::handle_request(
         &home.0,
@@ -2347,6 +2383,7 @@ pub(crate) fn verified_helper_caller() -> HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: true,
@@ -2770,45 +2807,61 @@ fn witness_store_enforces_sha_size_png_ring_bounds_membership_and_restart_orphan
     assert_eq!(clamped.w, 50.0);
     assert_eq!(clamped.h, 50.0);
 
-    // Store valid PNG, verify read, then tamper disk file -> live SHA check refuses!
-    hands::witness::store_png_b64(
-        &home.0,
-        VALID_1PX_PNG_B64,
-        Some(&good_sha),
-        "com.apple.TextEdit",
-        "Draft",
-        1,
-        1,
-        Some(clamped),
-        now,
-    )
-    .unwrap();
-    assert_eq!(
-        hands::witness::read_png_b64(&home.0, &good_sha, now).unwrap(),
-        VALID_1PX_PNG_B64
-    );
-    let path = home.0.join("hands-witness").join(format!("{good_sha}.png"));
-    std::fs::write(&path, b"\x89PNG\r\n\x1a\ntampered").unwrap();
-    assert!(hands::witness::read_png_b64(&home.0, &good_sha, now).is_err());
+    // A stored PNG is read back from memory: nothing of it is on the disk.
+    let store = |sha: &str, png: &str, at: u64| {
+        hands::witness::store_png_b64(
+            &home.0,
+            png,
+            Some(sha),
+            "com.apple.TextEdit",
+            "Draft",
+            1,
+            1,
+            Some(clamped.clone()),
+            at,
+        )
+        .unwrap()
+    };
+    let read = |sha: &str, at: u64| hands::witness::read_png_b64(&home.0, sha, at);
+    store(&good_sha, VALID_1PX_PNG_B64, now);
+    assert_eq!(read(&good_sha, now).unwrap(), VALID_1PX_PNG_B64);
+    let dir = home.0.join("hands-witness");
+    assert!(!dir.exists(), "no picture file for an agent's tools");
+    assert!(read(&good_sha, now + hands::witness::WITNESS_TTL_MS).is_err());
 
-    // Simulate restart orphan sweep: orphan regular .png is swept, symlink .png is NOT followed/deleted.
+    // The count is capped: the oldest picture goes first.
+    store(&good_sha, VALID_1PX_PNG_B64, now);
+    for n in 0..32u8 {
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[n]].concat();
+        let sha: String = {
+            use sha2::Digest;
+            sha2::Sha256::digest(&png)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        store(&sha, &crate::images::encode(&png), now);
+        assert!(read(&sha, now).is_ok());
+        assert_eq!(read(&good_sha, now).is_ok(), n < 31, "{n}");
+    }
+
+    // A core start wipes the files of an older version; a link is neither followed nor served.
+    std::fs::create_dir(&dir).unwrap();
+    let old = dir.join(format!("{good_sha}.png"));
+    std::fs::write(&old, crate::images::decode(VALID_1PX_PNG_B64).unwrap()).unwrap();
     let target_file = home.0.join("keep.txt");
     std::fs::write(&target_file, b"keep").unwrap();
-    let symlink_png = home
-        .0
-        .join("hands-witness")
-        .join(format!("{}.png", hex_hash('b')));
-    std::os::unix::fs::symlink(&target_file, &symlink_png).unwrap();
-    hands::witness::reset_store_for_test(&home.0);
-    assert!(hands::witness::latest(&home.0, now).is_none());
+    std::os::unix::fs::symlink(&target_file, dir.join("link.png")).unwrap();
     assert!(
-        !path.exists(),
-        "orphan witness PNG must be swept on restart"
+        read(&good_sha, now).is_err(),
+        "a file on disk is no picture"
     );
-    assert!(target_file.exists(), "symlink target must never be harmed");
-    // Untracked file on disk cannot be read even with valid PNG bytes.
-    std::fs::write(&path, crate::images::decode(VALID_1PX_PNG_B64).unwrap()).unwrap();
-    assert!(hands::witness::read_png_b64(&home.0, &good_sha, now).is_err());
+    hands::witness::sweep(&home.0);
+    assert!(!old.exists(), "an old picture file is wiped at start");
+    assert!(target_file.exists(), "a link's target is not touched");
+    std::fs::remove_file(dir.join("link.png")).unwrap();
+    hands::witness::sweep(&home.0);
+    assert!(!dir.exists(), "the empty folder goes too");
 }
 
 #[test]
@@ -3252,7 +3305,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     let now = crate::queue::now_ms();
     let leases = lease::for_home(&home.0);
     leases
-        .grant("sess-witness", "com.apple.TextEdit", "APPLE", now)
+        .replace("sess-witness", "com.apple.TextEdit", "APPLE", true, now)
         .unwrap();
     snapped(&home.0, "sess-witness", "snap-1");
     let sha = valid_1px_png_sha();

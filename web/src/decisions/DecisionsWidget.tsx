@@ -29,6 +29,7 @@ import { ProposalCard } from '../lead/ProposalCard';
 import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
 import { SkillDiffCard } from './SkillDiffCard';
+import { HandsLeaseCard, isHandsLease } from '../hands/LeaseCard';
 import { AfterReading, HandoffCard, LeaseCard, StepCard } from './StepCard';
 import { UnknownOwnerCard } from './UnknownOwnerCard';
 
@@ -373,6 +374,8 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           {steps.map((d) =>
             d.owner?.type === 'step' ? (
               <StepCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />
+            ) : isHandsLease(d) ? (
+              <HandsLeaseCard key={d.id} d={d} core={core} who={((s) => (s ? whoOf(s) : t('decisions.someSession')))(byId.get(d.session_id))} onAnswer={onAnswer} t={t} />
             ) : d.owner?.type === 'lease' ? (
               <LeaseCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
             ) : (

@@ -59,6 +59,7 @@ use answer::answer;
 pub(crate) use deadline::output_counts;
 use deadline::*;
 use jobs::*;
+use wire_domains::try_dispatch;
 
 use crate::{api::*, sessions::Sessions, store};
 use serde::Deserialize;
@@ -1001,7 +1002,7 @@ fn serve(
                 }
                 // v1a-38b + ADR 0004: owner-window frames (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`, `HandsReq`).
                 // `HandsReq::WitnessPick` runs off-loop via `jobs.spawn_result` so `hands_kill_switch` never stalls.
-                if let Some(reply) = wire_domains::try_dispatch(&text, registry, home, &mut jobs) {
+                if let Some(reply) = try_dispatch(&text, registry, stopping, home, &mut jobs) {
                     send_reply(&mut ws, reply)?;
                     continue;
                 }

@@ -12,13 +12,27 @@ use sha2::{Digest, Sha256};
 pub(super) const TEXT_MAX: usize = 200;
 
 /// Metadata identifying a Mac app on a Hands `Lease` or `Pay` `Handoff` card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct HandsLeaseTarget {
     pub bundle_id: String,
     pub team_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_name: Option<String>,
+    /// Who signed the app, for the owner's eyes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    /// The app is not on the owner's list yet: a Yes puts it there and gives the lease.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_use: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub electron: bool,
+    /// The app holds the owner's personal data, and the card says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub personal: bool,
+    /// How the card's "Read window text" box starts. The owner's click decides.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_read: bool,
 }
 
 impl HandsLeaseTarget {

@@ -284,7 +284,7 @@ fn owner_window_ws_hands_allows_only_pane_ops_and_paired_browser_denies_all() {
 
     // Non-pane Hands ops MUST be refused on owner-window WS.
     for denied in [
-        r#"{"id":1,"request":{"op":"hands_app_allow","bundle_id":"com.apple.TextEdit","team_id":"APPLE","electron":false,"allow_browser":false}}"#,
+        r#"{"id":1,"request":{"op":"hands_lease_request","bundle_id":"com.apple.TextEdit"}}"#,
         r#"{"id":2,"request":{"op":"hands_shortcut_allow","name":"Deploy","content_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#,
         r#"{"id":3,"request":{"op":"hands_verb","target":"com.apple.TextEdit","verb":{"verb":"apps"}}}"#,
         r#"{"id":4,"request":{"op":"hands_bridge_stage","bridge_op":"reminder_add","args":{"title":"x"}}}"#,
@@ -418,6 +418,7 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
         &sessions,
         &stopping,
         AnswerOrigin::LocalWindow,
+        false,
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id,
             answer: crate::queue::Answer::AllowOnce,
@@ -484,6 +485,7 @@ fn witness_pick_owner_window_acl_active_lease_picker_flag_and_png_store() {
             web: WebReach::None,
             hands: true,
         }),
+        door: HandsDoor::ByReach { private: true },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -512,6 +514,7 @@ fn witness_pick_owner_window_acl_active_lease_picker_flag_and_png_store() {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -637,6 +640,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: true,
@@ -703,6 +707,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
         &sessions,
         &stopping,
         AnswerOrigin::LocalWindow,
+        false,
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_1,
             answer: crate::queue::Answer::AllowOnce,
@@ -830,6 +835,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
         &sessions,
         &stopping,
         AnswerOrigin::LocalWindow,
+        false,
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: step_card,
             answer: crate::queue::Answer::AllowOnce,
@@ -873,6 +879,7 @@ fn live_stream_acl_eviction_and_kill_switch_cleanup() {
             web: WebReach::None,
             hands: true,
         }),
+        door: HandsDoor::ByReach { private: true },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -915,6 +922,7 @@ fn live_stream_acl_eviction_and_kill_switch_cleanup() {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -946,6 +954,7 @@ fn live_stream_acl_eviction_and_kill_switch_cleanup() {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: true,
@@ -1006,6 +1015,7 @@ fn live_stream_acl_eviction_and_kill_switch_cleanup() {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -1315,6 +1325,7 @@ fn seat_caller(id: &str) -> HandsCaller {
             web: WebReach::None,
             hands: true,
         }),
+        door: HandsDoor::ByReach { private: false },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -1328,6 +1339,7 @@ fn helper_caller() -> HandsCaller {
         owner: true,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         peer_sig_ok: true,
         ..seat_caller("")
     }
@@ -1494,6 +1506,7 @@ fn a_window_yes_under_a_stop_grants_one_lease_and_leaves_the_stop() {
             &sessions,
             &std::sync::atomic::AtomicBool::new(false),
             origin,
+            false,
             Request::Approval(crate::api::ApprovalReq::Answer {
                 item: lease.clone(),
                 answer: crate::queue::Answer::AllowOnce,

@@ -1,8 +1,9 @@
 //! Owner-only ephemeral witness PNG storage and target element-ring geometry for Mac-app Hands.
 //!
-//! Stores validated on-demand PNG captures from the streamless `SCContentSharingPicker` ->
-//! `SCScreenshotManager` path in `<home>/hands-witness/<sha256>.png` (`0700` dir, `0600` files),
-//! capped in size and count, with automatic TTL expiry and immediate purge on Kill-Switch / lease end.
+//! Holds validated on-demand PNG captures from the streamless `SCContentSharingPicker` ->
+//! `SCScreenshotManager` path in the core's memory only: an agent's own tools run as the same user, so a file would
+//! show them the window's pixels past the lease's "Read window text" box. Capped in size and count, with automatic TTL
+//! expiry and immediate purge on Kill-Switch / lease end.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -10,12 +11,13 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-const WITNESS_DIR: &str = "hands-witness";
+/// Where an older version kept the pictures as files. Only ever emptied.
+const OLD_DIR: &str = "hands-witness";
 /// Maximum decoded PNG payload stored per witness frame (512 KiB).
 pub const WITNESS_MAX_BYTES: usize = 512 * 1024;
-/// Maximum number of witness PNG files retained per home before LRU eviction.
-const MAX_FILES: usize = 32;
-/// Maximum lifetime of an ephemeral witness PNG on disk (15 minutes).
+/// Maximum number of witness PNGs held per home before LRU eviction.
+const MAX_FRAMES: usize = 32;
+/// Maximum lifetime of an ephemeral witness PNG (15 minutes).
 pub const WITNESS_TTL_MS: u64 = 15 * 60 * 1000;
 
 /// Target element bounding box relative to its enclosing window frame for ring overlay rendering.
@@ -75,9 +77,12 @@ pub struct LatestWitness {
     pub ts_ms: u64,
 }
 
+/// One picture: `(sha, bundle_id, taken at, png)`.
+type Frame = (String, String, u64, Arc<Vec<u8>>);
+
 #[derive(Default)]
 struct WitnessState {
-    files: VecDeque<(String, String, u64)>,
+    frames: VecDeque<Frame>,
     latest: Option<LatestWitness>,
 }
 
@@ -86,71 +91,34 @@ fn registry() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<WitnessState>>>> {
     ALL.get_or_init(Default::default)
 }
 
-fn sweep_disk_dir(home: &Path) {
-    let dir = home.join(WITNESS_DIR);
-    let Ok(dir_meta) = std::fs::symlink_metadata(&dir) else {
+/// Deletes the picture files an older version left (at each core start). A link is not followed.
+pub(crate) fn sweep(home: &Path) {
+    let dir = home.join(OLD_DIR);
+    let real_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+    let Some(entries) = real_dir.then(|| std::fs::read_dir(&dir).ok()).flatten() else {
         return;
     };
-    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
-        return;
-    }
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                continue;
-            }
-            if path.extension().and_then(|e| e.to_str()) == Some("png") {
-                let _ = std::fs::remove_file(path);
-            }
+    for path in entries.flatten().map(|e| e.path()) {
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            let _ = std::fs::remove_file(path);
         }
     }
+    let _ = std::fs::remove_dir(dir); // only when nothing else is in it
 }
 
 fn store(home: &Path) -> Arc<Mutex<WitnessState>> {
     let key = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut all = registry().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = all.get(&key) {
-        return existing.clone();
-    }
-    // First initialization after core start/restart: sweep any orphaned PNGs on disk.
-    sweep_disk_dir(home);
-    let fresh = Arc::new(Mutex::new(WitnessState::default()));
-    all.insert(key, fresh.clone());
-    fresh
-}
-
-#[cfg(test)]
-pub(crate) fn reset_store_for_test(home: &Path) {
-    let key = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&key);
+    all.entry(key).or_default().clone()
 }
 
 fn is_valid_sha(sha: &str) -> bool {
     sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn witness_path(home: &Path, sha: &str) -> PathBuf {
-    home.join(WITNESS_DIR).join(format!("{sha}.png"))
-}
-
-fn reap_expired(home: &Path, st: &mut WitnessState, now_ms: u64) {
-    while let Some((sha, _, at_ms)) = st.files.front() {
-        if now_ms.saturating_sub(*at_ms) < WITNESS_TTL_MS {
-            break;
-        }
-        let old = sha.clone();
-        st.files.pop_front();
-        if !st.files.iter().any(|(s, _, _)| s == &old) {
-            let _ = std::fs::remove_file(witness_path(home, &old));
-        }
-    }
+fn reap_expired(st: &mut WitnessState, now_ms: u64) {
+    st.frames
+        .retain(|(_, _, at_ms, _)| now_ms.saturating_sub(*at_ms) < WITNESS_TTL_MS);
     if let Some(ref latest) = st.latest
         && now_ms.saturating_sub(latest.ts_ms) >= WITNESS_TTL_MS
     {
@@ -158,8 +126,8 @@ fn reap_expired(home: &Path, st: &mut WitnessState, now_ms: u64) {
     }
 }
 
-/// Validates PNG header + size cap + required 64-hex SHA-256 digest, persists the witness frame
-/// under `0700`/`0600` permissions, updates the latest witness reference, and returns its metadata.
+/// Validates PNG header + size cap + required 64-hex SHA-256 digest, holds the witness frame in
+/// memory, updates the latest witness reference, and returns its metadata.
 #[allow(clippy::too_many_arguments)]
 pub fn store_png_b64(
     home: &Path,
@@ -188,12 +156,6 @@ pub fn store_png_b64(
     if !claimed.eq_ignore_ascii_case(&sha) {
         return Err("hands witness sha256 mismatch".into());
     }
-    // Ensure initial orphan sweep happens before writing the new witness file.
-    let arc = store(home);
-    let dir = home.join(WITNESS_DIR);
-    crate::store::private_dir(&dir)?;
-    crate::store::atomic_write(&witness_path(home, &sha), &png)?;
-
     let latest = LatestWitness {
         png_sha256: sha.clone(),
         bundle_id: bundle_id.to_string(),
@@ -203,47 +165,31 @@ pub fn store_png_b64(
         ring,
         ts_ms: now_ms,
     };
+    let arc = store(home);
     let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
-    reap_expired(home, &mut st, now_ms);
-    st.files.retain(|(s, _, _)| s != &sha);
-    st.files.push_back((sha, bundle_id.to_string(), now_ms));
-    while st.files.len() > MAX_FILES {
-        if let Some((evicted, _, _)) = st.files.pop_front()
-            && !st.files.iter().any(|(s, _, _)| s == &evicted)
-        {
-            let _ = std::fs::remove_file(witness_path(home, &evicted));
-        }
+    reap_expired(&mut st, now_ms);
+    st.frames.retain(|(s, ..)| s != &sha);
+    st.frames
+        .push_back((sha, bundle_id.to_string(), now_ms, Arc::new(png)));
+    while st.frames.len() > MAX_FRAMES {
+        st.frames.pop_front();
     }
     st.latest = Some(latest.clone());
     Ok(latest)
 }
 
-/// Reads one stored witness PNG as base64 (strictly validated 64-hex SHA-256, live `st.files`
-/// membership, bounded size, PNG header, and live SHA-256 verification).
+/// Reads one held witness PNG as base64, by its SHA-256.
 pub fn read_png_b64(home: &Path, sha: &str, now_ms: u64) -> Result<String, String> {
-    if !is_valid_sha(sha) {
-        return Err("no such hands witness picture".into());
-    }
-    let sha_lower = sha.to_ascii_lowercase();
     let arc = store(home);
-    let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
-    reap_expired(home, &mut st, now_ms);
-    if !st.files.iter().any(|(s, _, _)| s == &sha_lower) {
-        return Err("no such hands witness picture".into());
-    }
-    drop(st);
-    let png = crate::store::read_regular(&witness_path(home, &sha_lower))
-        .map_err(|_| "no such hands witness picture")?;
-    if png.is_empty() || png.len() > WITNESS_MAX_BYTES || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err("no such hands witness picture".into());
-    }
-    let actual_sha: String = Sha256::digest(&png)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if actual_sha != sha_lower {
-        return Err("no such hands witness picture".into());
-    }
+    let png = {
+        let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
+        reap_expired(&mut st, now_ms);
+        st.frames
+            .iter()
+            .find(|(s, ..)| s.eq_ignore_ascii_case(sha))
+            .map(|(.., png)| png.clone())
+            .ok_or("no such hands witness picture")?
+    };
     Ok(crate::images::encode(&png))
 }
 
@@ -251,12 +197,12 @@ pub fn read_png_b64(home: &Path, sha: &str, now_ms: u64) -> Result<String, Strin
 pub fn latest(home: &Path, now_ms: u64) -> Option<LatestWitness> {
     let arc = store(home);
     let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
-    reap_expired(home, &mut st, now_ms);
+    reap_expired(&mut st, now_ms);
     st.latest.clone()
 }
 
 /// Clears `latest` witness metadata so a stale PNG never reappears after a
-/// `pixel_witness_unavailable` handoff (preserves existing Step-card PNG files until expiry/revoke).
+/// `pixel_witness_unavailable` handoff (preserves existing Step-card PNGs until expiry/revoke).
 pub fn clear_latest(home: &Path) {
     let arc = store(home);
     let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -271,14 +217,8 @@ pub fn clear_bundle(home: &Path, bundle_id: &str) {
     }
     let arc = store(home);
     let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
-    let mut removed_shas = Vec::new();
-    st.files.retain(|(sha, bid, _)| {
-        let hit = bid.eq_ignore_ascii_case(needle);
-        if hit {
-            removed_shas.push(sha.clone());
-        }
-        !hit
-    });
+    st.frames
+        .retain(|(_, bid, ..)| !bid.eq_ignore_ascii_case(needle));
     if st
         .latest
         .as_ref()
@@ -286,28 +226,11 @@ pub fn clear_bundle(home: &Path, bundle_id: &str) {
     {
         st.latest = None;
     }
-    let to_delete: Vec<String> = removed_shas
-        .into_iter()
-        .filter(|sha| !st.files.iter().any(|(s, _, _)| s == sha))
-        .collect();
-    drop(st);
-    for sha in to_delete {
-        let path = witness_path(home, &sha);
-        if let Ok(meta) = std::fs::symlink_metadata(&path)
-            && !meta.file_type().is_symlink()
-            && meta.is_file()
-        {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
-/// Deletes all ephemeral witness PNGs for `home` (called on Kill-Switch or last lease end).
+/// Drops all ephemeral witness PNGs for `home` (called on Kill-Switch or last lease end).
 pub fn clear_all(home: &Path) {
     let arc = store(home);
     let mut st = arc.lock().unwrap_or_else(|e| e.into_inner());
-    st.files.clear();
-    st.latest = None;
-    drop(st);
-    sweep_disk_dir(home);
+    *st = WitnessState::default();
 }

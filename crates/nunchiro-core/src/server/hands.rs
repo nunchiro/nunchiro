@@ -2,7 +2,7 @@
 //! variants (R2 freeze).
 use super::{Registry, inside_token, token_equal};
 use crate::caps::Reach;
-use crate::hands::{HandsCaller, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
+use crate::hands::{HandsCaller, HandsDoor, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
 use crate::sessions::Sessions;
 use crate::sessions::hands::{AnswerOrigin, ApprovedRun, Claimed};
 use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq, WireEnvelope, WireResponse};
@@ -65,6 +65,57 @@ fn resolve_live_reach(reg: &Sessions, home: &Path, session_id: &str) -> Option<R
     Some(effective)
 }
 
+/// Works out the door of session `session_id` from what the owner set, now. Everyone the session comes from counts: a
+/// limit on any of them is a limit on it. Anything that cannot be read shuts the door.
+fn resolve_door(reg: &Sessions, home: &Path, session_id: &str) -> HandsDoor {
+    let Some(lineage) = crate::sessions::hands_lineage(reg, session_id) else {
+        return HandsDoor::Closed;
+    };
+    if lineage
+        .iter()
+        .any(|m| m.kind == crate::api::AgentKind::Shell)
+    {
+        return HandsDoor::Closed;
+    }
+    let remote = reg.is_remote_session(session_id)
+        || lineage.iter().any(|m| {
+            reg.is_remote_session(&m.id)
+                || m.machine.is_some()
+                || m.remote_worker
+                || m.machine_access.is_some()
+        });
+    if remote {
+        return HandsDoor::Closed;
+    }
+    // With Reach on, a recorded Reach already carries the bot's, so a bot without a file of its own adds nothing.
+    let carried = reg.reach_enabled() && lineage[0].reach.is_some();
+    // A recorded Reach is the owner's word on the chat, also while the setting is off: no card widens it.
+    let mut by_reach = false;
+    let mut private = true;
+    for m in &lineage {
+        if let Some(r) = m.reach {
+            if !r.hands {
+                return HandsDoor::Closed;
+            }
+            by_reach = true;
+            private &= r.private;
+        }
+        for bot in [&m.teammate, &m.grants_bot].into_iter().flatten() {
+            by_reach = true;
+            match crate::team::reach::load(home, bot) {
+                Ok(Some(live)) if live.hands => private &= live.private,
+                Ok(None) if carried => {}
+                _ => return HandsDoor::Closed,
+            }
+        }
+    }
+    if by_reach {
+        HandsDoor::ByReach { private }
+    } else {
+        HandsDoor::ByOwnerCard
+    }
+}
+
 fn check_local_peer(peer: &std::io::Result<crate::peer::Peer>, owner: bool) -> Result<(), String> {
     // PeerAccess::LocalOnly: refuse relayed/SSH/unreadable peers server-side.
     if crate::peer::maybe_relay(peer) {
@@ -112,7 +163,7 @@ fn resolve_caller(
     } else {
         false
     };
-    let (session_id, reach, binding_epoch) = if !owner && !outside_token {
+    let (session_id, reach, door, binding_epoch) = if !owner && !outside_token {
         let mut reg = sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -126,15 +177,16 @@ fn resolve_caller(
         }
         crate::sessions::hands_steer::seen(&mut reg, &caller.id);
         let reach = resolve_live_reach(&reg, home, &caller.id);
+        let door = resolve_door(&reg, home, &caller.id);
         let epoch = reg
             .session_meta(&caller.id)
             .ok()
             .and_then(|m| m.started_at)
             .unwrap_or(1)
             .max(1);
-        (Some(caller.id), reach, epoch)
+        (Some(caller.id), reach, door, epoch)
     } else {
-        (None, None, 1)
+        (None, None, HandsDoor::Closed, 1)
     };
     let core_under_holder = if needs_peer_sig {
         crate::peer::self_under_holder().unwrap_or(true)
@@ -157,6 +209,7 @@ fn resolve_caller(
         core_under_holder,
         session_id,
         reach,
+        door,
         binding_epoch,
         outside_token,
         peer_sig_ok,
@@ -297,7 +350,26 @@ impl OutboxBridge for RegistryOutbox<'_> {
             .sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        reg.queue.ask_owner(&self.caller_key, ask)
+        crate::sessions::hands::ask_card(&mut reg, &self.caller_key, ask)
+    }
+
+    fn card_is_open(&self, card_id: &str) -> bool {
+        self.sessions.lock().is_ok_and(|reg| {
+            reg.queue.owner_decision(card_id).is_some_and(|i| {
+                i.session_id == self.caller_key
+                    && i.owner
+                        .as_ref()
+                        .is_some_and(crate::hands::step::is_hands_card)
+            })
+        })
+    }
+
+    fn unattended(&self) -> bool {
+        self.sessions
+            .lock()
+            .ok()
+            .and_then(|reg| reg.session_meta(&self.caller_key).ok())
+            .is_some_and(|m| m.schedule.is_some())
     }
 
     fn ask_hands_step(
@@ -369,6 +441,7 @@ pub(super) fn handle_connection(
     sessions: &Registry,
     home: &Path,
 ) -> Result<(), String> {
+    let mut waited = None;
     let response: WireResponse<HandsReply> = (|| {
         if !line.ends_with('\n') {
             return Err("incomplete or oversized request".into());
@@ -382,13 +455,7 @@ pub(super) fn handle_connection(
         } else {
             env.request
         };
-        if matches!(
-            req,
-            HandsReq::WitnessPick { .. }
-                | HandsReq::LiveStreamStart { .. }
-                | HandsReq::LiveStreamStop { .. }
-                | HandsReq::LiveFrame { .. }
-        ) {
+        if req.access().owner == nunchiro_vocab::OwnerAccess::WindowOnly {
             return Err(HandsRefusalCode::PermissionDenied.format(&format!(
                 "{} is only allowed from the owner window",
                 req.op_name()
@@ -406,11 +473,35 @@ pub(super) fn handle_connection(
             sessions,
             caller_key: caller.caller_key().to_string(),
         };
+        if matches!(req, HandsReq::CardWait { .. }) {
+            waited = caller.session_id.clone();
+        }
         crate::hands::handle_request(home, &caller, req, &outbox)
     })();
     let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
-    stream.write_all(&bytes).map_err(|e| e.to_string())
+    let sent = stream.write_all(&bytes).map_err(|e| e.to_string());
+    if sent.is_err()
+        && let Some((session_id, line)) = waited.and_then(|s| Some((s, outcome_line(&response)?)))
+    {
+        // The call that waited is gone, so its answer goes the other way.
+        let caller_key = session_id.clone();
+        RegistryOutbox {
+            sessions,
+            caller_key,
+        }
+        .tell_session(&session_id, line);
+    }
+    sent
+}
+
+/// The outcome of a card that a `hands_card_wait` reply carries.
+fn outcome_line(response: &WireResponse<HandsReply>) -> Option<String> {
+    let Ok(HandsReply::VerbResult { verb, data }) = response else {
+        return None;
+    };
+    let line = data.get("line")?.as_str()?;
+    (verb == "card_wait" && !line.is_empty()).then(|| line.to_string())
 }
 
 /// An owner answer from the owner socket or a verified relay.
@@ -419,7 +510,7 @@ pub(crate) fn answer_owner_off_lock(
     stopping: &std::sync::atomic::AtomicBool,
     request: crate::api::Request,
 ) -> crate::api::Response {
-    answer_with_origin(registry, stopping, AnswerOrigin::Other, request)
+    answer_with_origin(registry, stopping, AnswerOrigin::Other, false, request)
 }
 
 /// An owner answer from a page connection: `local` is this Mac's own window, not a paired browser.
@@ -434,7 +525,35 @@ pub(crate) fn answer_page(
     } else {
         AnswerOrigin::Other
     };
-    answer_with_origin(registry, stopping, origin, request)
+    answer_with_origin(registry, stopping, origin, false, request)
+}
+
+/// The owner's Yes on a Lease card in the window on this Mac, with the choice they made on it.
+pub(crate) fn allow_lease(
+    registry: &Registry,
+    stopping: &std::sync::atomic::AtomicBool,
+    card_id: String,
+    read_text: bool,
+) -> WireResponse<HandsReply> {
+    let is_lease = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .queue
+        .owner_decision(&card_id)
+        .and_then(|i| i.owner)
+        .is_none_or(|ask| matches!(ask, crate::queue::OwnerAsk::Lease { hands: Some(_), .. }));
+    if !is_lease {
+        return Err(HandsRefusalCode::UnsupportedOp.format("this card is not a Mac app lease"));
+    }
+    let request = crate::sessions::hands::yes_request(card_id);
+    answer_with_origin(
+        registry,
+        stopping,
+        AnswerOrigin::LocalWindow,
+        read_text,
+        request,
+    )
+    .map(|_| HandsReply::Ack)
 }
 
 /// Runs an owner `Request::Answer` off the session registry lock: briefly checks whether the card
@@ -446,6 +565,7 @@ fn answer_with_origin(
     registry: &Registry,
     stopping: &std::sync::atomic::AtomicBool,
     origin: AnswerOrigin,
+    read_text: bool,
     request: crate::api::Request,
 ) -> crate::api::Response {
     if stopping.load(std::sync::atomic::Ordering::SeqCst) {
@@ -468,26 +588,46 @@ fn answer_with_origin(
                 caller_key: "owner".into(),
             },
         );
-        crate::sessions::hands::arm_hands_approval_off_lock(&target)?;
-        let claimed = {
-            let mut reg = registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?;
-            check_still_hands(&reg, &target)?;
-            // The helper can have stopped on the hotkey while it was armed for this Yes.
-            if crate::hands::latch::marker_waits(&target.home) {
-                return Err(crate::hands::latch::stopped());
+        if let Err(e) = crate::sessions::hands::arm_hands_approval_off_lock(&target) {
+            if let Ok(mut reg) = registry.lock() {
+                crate::sessions::hands::retire_refused_card(&mut reg, &target.item, &e);
             }
-            let now_ms = crate::queue::now_ms();
-            crate::sessions::hands::claim_hands_yes(&mut reg, &target.item, origin, now_ms)
-        };
+            return Err(e);
+        }
+        let done = claim_armed(registry, &target, origin, read_text);
         crate::team::wake_goals(registry);
-        return match claimed? {
-            Claimed::Done(reply) => Ok(*reply),
-            Claimed::Run(run) => start_approved(registry, *run),
-        };
+        if done.is_err() {
+            // The hotkey was armed for a Yes that gave nothing.
+            crate::hands::lease::disarm_if_idle(&target.home);
+        }
+        return done;
     }
     crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
+}
+
+/// Claims the Yes the kill-switch was armed for, with everything checked again that can have changed meanwhile.
+fn claim_armed(
+    registry: &Registry,
+    target: &crate::sessions::hands::PendingYes,
+    origin: AnswerOrigin,
+    read_text: bool,
+) -> crate::api::Response {
+    let claimed = {
+        let mut reg = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        check_still_hands(&reg, target)?;
+        // The helper can have stopped on the hotkey while it was armed for this Yes.
+        if crate::hands::latch::marker_waits(&target.home) {
+            return Err(crate::hands::latch::stopped());
+        }
+        let now_ms = crate::queue::now_ms();
+        crate::sessions::hands::claim_hands_yes(&mut reg, &target.item, origin, read_text, now_ms)?
+    };
+    match claimed {
+        Claimed::Done(reply) => Ok(*reply),
+        Claimed::Run(run) => start_approved(registry, *run),
+    }
 }
 
 /// A session whose Hands Reach the owner took away while its card waited runs nothing on a Yes.
@@ -495,13 +635,17 @@ fn check_still_hands(
     reg: &Sessions,
     target: &crate::sessions::hands::PendingYes,
 ) -> Result<(), String> {
-    let gone = reg.session_meta(&target.session_id).is_ok()
-        && !resolve_live_reach(reg, &target.home, &target.session_id).is_some_and(|r| r.hands);
-    if gone {
+    if reg.session_meta(&target.session_id).is_err() {
+        return Ok(());
+    }
+    let door = resolve_door(reg, &target.home, &target.session_id);
+    if door == HandsDoor::Closed {
         return Err(HandsRefusalCode::ReachDenied
             .format("this chat may not use Mac apps any more, so nothing ran"));
     }
-    Ok(())
+    let browser = crate::hands::verbs::mint_target_permit(&target.home, &target.bundle_id)
+        .is_ok_and(|(_, allow_browser)| allow_browser);
+    door.check_app(&target.bundle_id, browser)
 }
 
 /// Runs a claimed Step on its own thread: the window that sent the Yes keeps answering meanwhile, and the registry
@@ -535,7 +679,7 @@ fn start_approved_with(
                 caller_key: run.open.step.session_id.clone(),
             };
             let session_id = run.open.step.session_id.clone();
-            let line = crate::hands::verbs::run_approved(
+            let outcome = crate::hands::verbs::run_approved(
                 &run.home,
                 run.open,
                 &run.summary,
@@ -543,7 +687,11 @@ fn start_approved_with(
                 &outbox,
             );
             crate::hands::broker::for_home(&run.home).unpin_snapshot(&run.card_id);
-            outbox.tell_session(&session_id, line);
+            let heard =
+                crate::hands::wait::hand_over(&run.home, &session_id, &run.card_id, outcome);
+            if let Err(o) = heard {
+                outbox.tell_session(&session_id, o.line);
+            }
         }
     };
     let Err(e) = spawn(Box::new(job)) else {
@@ -567,30 +715,21 @@ fn start_approved_with(
     ))
 }
 
+pub(crate) fn not_for_the_window() -> String {
+    HandsRefusalCode::PermissionDenied.format(
+        "the window only sends hands pane, card, Mac app list, stop, resume, takeover, witness and live stream requests",
+    )
+}
+
 /// Handles an authorized owner-window WebSocket `HandsReq` using the shared `RegistryOutbox`.
-/// Explicitly restricted to Hands Control Pane operations (`PaneState`, `KillSwitch`,
-/// `WitnessShot`, `WitnessPick`, `LiveStreamStart`, `LiveStreamStop`, `LiveFrame`).
+/// Restricted to `hands::is_owner_window_op`.
 pub(crate) fn handle_owner_window_hands(
     sessions: &Registry,
     home: &Path,
     req: HandsReq,
 ) -> WireResponse<HandsReply> {
-    if !matches!(
-        req,
-        HandsReq::PaneState
-            | HandsReq::KillSwitch { .. }
-            | HandsReq::Resume
-            | HandsReq::Takeover { .. }
-            | HandsReq::HandBack { .. }
-            | HandsReq::WitnessShot { .. }
-            | HandsReq::WitnessPick { .. }
-            | HandsReq::LiveStreamStart { .. }
-            | HandsReq::LiveStreamStop { .. }
-            | HandsReq::LiveFrame { .. }
-    ) {
-        return Err(HandsRefusalCode::PermissionDenied.format(
-            "owner window websocket only allows hands pane, kill switch, resume, takeover, witness, and live stream control ops",
-        ));
+    if !crate::hands::is_owner_window_op(&req) {
+        return Err(not_for_the_window());
     }
     let under = crate::peer::self_under_holder().unwrap_or(true);
     let caller = HandsCaller {
@@ -600,6 +739,7 @@ pub(crate) fn handle_owner_window_hands(
         core_under_holder: under,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -616,6 +756,10 @@ pub(crate) fn handle_owner_window_hands(
 #[cfg(test)]
 #[path = "hands_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hands_door_tests.rs"]
+mod door_tests;
 
 #[cfg(test)]
 #[path = "hands_spawn_tests.rs"]

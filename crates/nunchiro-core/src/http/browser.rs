@@ -265,7 +265,12 @@ fn supervise(b: &Arc<Browser>, registry: &Arc<Mutex<Sessions>>, stopping: &Arc<A
                         idle = false;
                         let (b, registry, stopping) =
                             (b.clone(), registry.clone(), stopping.clone());
-                        thread::spawn(move || connection(&b, stream, peer, &registry, &stopping));
+                        thread::spawn(move || {
+                            // `queue::view` names this Mac under the registry lock; the first read runs two commands,
+                            // so it happens here.
+                            crate::probe::local_machine_name();
+                            connection(&b, stream, peer, &registry, &stopping)
+                        });
                     }
                     Err(e) => {
                         failed |= e.kind() != std::io::ErrorKind::WouldBlock;
@@ -546,12 +551,13 @@ impl Role {
             return Ok(());
         };
         // C2: an owner item (turning on permission answers, a widget or source approval) is a grant, so it is
-        // answered on the Mac only; a browser answers what agents asked.
+        // answered on the Mac only; a browser answers what agents asked. A No to a Mac app lease grants nothing.
         if let Ok(Frame {
-            request: Some(Request::Approval(crate::api::ApprovalReq::Answer { item, .. })),
+            request: Some(Request::Approval(crate::api::ApprovalReq::Answer { item, answer, .. })),
             ..
         }) = serde_json::from_str::<Frame>(text)
-            && lock(registry).queue.owner_decision(&item).is_some()
+            && let Some(card) = lock(registry).queue.owner_decision(&item)
+            && !(answer == crate::queue::Answer::Deny && crate::queue::view::hands_lease(&card))
         {
             return Err("answer this on the Mac".into());
         }

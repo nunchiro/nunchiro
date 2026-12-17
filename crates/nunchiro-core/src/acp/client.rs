@@ -125,6 +125,14 @@ pub fn allowed_env(names: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The PATH a process started with `env` alone gets: the last one counts.
+pub(super) fn path_of(env: &[(String, String)]) -> Option<&std::ffi::OsStr> {
+    env.iter()
+        .rev()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, path)| path.as_ref())
+}
+
 impl Client {
     /// Starts `command` in `root` with only `env`, and runs the handshake in the background: `session/load` of
     /// `resume` when given (the caller checked the agent declared it), else `session/new`.
@@ -230,6 +238,10 @@ impl Client {
     }
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+    /// The PATH the agent was started with: its entry's names and what its start added, after the Home lock's strip.
+    pub fn env_path(&self) -> Option<&std::ffi::OsStr> {
+        path_of(&self.terminals.env)
     }
     /// Pids of the core PTYs the agent's terminals run in (each its own session leader).
     pub fn terminal_pids(&self) -> Vec<u32> {

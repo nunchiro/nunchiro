@@ -3,8 +3,9 @@ use super::facts::{
     control_facts, ingest_witness_png, is_valid_witness_hash, parse_precheck_witness,
     redact_json_reply, redact_snapshot_reply, update_live_cursor,
 };
-use super::{mint_target_permit, verb_act};
+use super::{mint_target_permit, permit_for, verb_act};
 use crate::hands::lease::{OpEnd, OpHold};
+use crate::hands::wait::{How, Outcome};
 use crate::hands::{HandsCaller, OutboxBridge, broker, latch, lease, stage, steer, step, witness};
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
@@ -175,7 +176,7 @@ pub(super) fn dispatch_targeted_verb(
     verb: &HandVerb,
     deadline: Deadline,
 ) -> Result<HandsReply, String> {
-    let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
+    let (permit, allow_browser) = permit_for(home, caller, bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
     // The epoch from before the helper looks: a message that arrives meanwhile makes this snapshot an old one.
@@ -188,9 +189,11 @@ pub(super) fn dispatch_targeted_verb(
     {
         return Ok(held_reply(verb, held));
     }
-    let is_session_read = caller.session_id.is_some()
-        && matches!(verb, HandVerb::Snapshot { .. } | HandVerb::Windows { .. });
-    if is_session_read && let Some(sid) = caller.session_id.as_deref() {
+    // The owner's own list names the windows; a session's list does so only with "Read window text".
+    let mut read_text = matches!(verb, HandVerb::Windows { .. }).then_some(true);
+    if matches!(verb, HandVerb::Snapshot { .. } | HandVerb::Windows { .. })
+        && let Some(sid) = caller.session_id.as_deref()
+    {
         lease::refresh_kill_switch_from_broker(home);
         let now_ms = crate::queue::now_ms();
         let leases = lease::for_home(home);
@@ -201,19 +204,15 @@ pub(super) fn dispatch_targeted_verb(
             lease::ensure_kill_switch_armed(home)?;
         }
         // Read lease gate: session Snapshot and Windows require a live lease (0 op cost).
-        leases.check_active(
+        let lease = leases.check_active(
             sid,
             &verified_bundle,
             &verified_team,
             crate::queue::now_ms(),
         )?;
+        // The owner's choice on this lease's own card: another chat's lease for the same app says nothing here.
+        read_text = Some(lease.read_text);
     }
-    let read_text = if matches!(verb, HandVerb::Snapshot { .. }) {
-        // Force read_text = false for all session callers until lease-scoped consent lands.
-        caller.session_id.is_some().then_some(false)
-    } else {
-        None
-    };
     let (_, data) = run_helper_verb(
         home,
         caller,
@@ -270,7 +269,8 @@ fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
     }
 }
 
-/// A session takes a picture only under its own live lease, with the kill-switch armed.
+/// A session takes a picture only under its own live lease that lets it read the window, with the kill-switch armed: a
+/// picture shows all of the window's text.
 fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<(), String> {
     lease::refresh_kill_switch_from_broker(home);
     let leases = lease::for_home(home);
@@ -280,9 +280,13 @@ fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<(
         stage::ensure_helper_running(home);
         lease::ensure_kill_switch_armed(home)?;
     }
-    leases
-        .check_active(sid, bundle, team, crate::queue::now_ms())
-        .map(drop)
+    let lease = leases.check_active(sid, bundle, team, crate::queue::now_ms())?;
+    if !lease.read_text {
+        return Err(HandsRefusalCode::AppDenied.format(
+            "this lease is labels only: the owner did not tick \"Read window text\", so it gives no picture of the window",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn handle_screenshot(
@@ -298,7 +302,7 @@ pub(super) fn handle_screenshot(
             "target bundle_id required for pixel witness screenshot",
         ));
     };
-    let (permit, allow_browser) = mint_target_permit(home, t)?;
+    let (permit, allow_browser) = permit_for(home, caller, t)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
     let verb = HandVerb::Screenshot {
@@ -710,19 +714,20 @@ fn dispatch_agent_mutating_verb(
 }
 
 /// The owner said Yes: the core runs the stored verb itself, once, off the registry lock, with every check done again.
-/// There is no second try. Returns the one line the session hears.
+/// There is no second try. Returns how it went and the one line the session hears.
 pub(crate) fn run_approved(
     home: &Path,
     open: step::OpenStep,
     summary: &str,
     app: &str,
     outbox: &impl OutboxBridge,
-) -> String {
+) -> Outcome {
     let step::OpenStep { step: s, hold } = open;
     let caller = HandsCaller::for_session(&s.session_id);
     let Some(kind) = verb_act(&s.verb) else {
         lease::for_home(home).settle_op(hold, OpEnd::NotStarted);
-        return format!("Your Hands Step ({summary}) in {app} is not an action. Nothing ran.");
+        let line = format!("Your Hands Step ({summary}) in {app} is not an action. Nothing ran.");
+        return Outcome { how: How::No, line };
     };
     let act = Act {
         home,
@@ -749,19 +754,29 @@ pub(crate) fn run_approved(
         Ok(_) => String::new(),
         Err(e) => e.clone(),
     };
-    match (end, reply.is_ok()) {
-        (OpEnd::Ran, true) => format!(
-            "{yes}, and Nunchiro ran it once. Do not run it again. Take a fresh snapshot to see the result."
+    let (how, line) = match (end, reply.is_ok()) {
+        (OpEnd::Ran, true) => (
+            How::Yes,
+            format!(
+                "{yes}, and Nunchiro ran it once. Do not run it again. Take a fresh snapshot to see the result."
+            ),
         ),
-        (OpEnd::NotStarted, _) => format!(
-            "{yes}, but it did not run: {}. Nothing was done in the app. Take a fresh snapshot and ask again if it is still needed.",
-            why()
+        (OpEnd::NotStarted, _) => (
+            How::No,
+            format!(
+                "{yes}, but it did not run: {}. Nothing was done in the app. Take a fresh snapshot and ask again if it is still needed.",
+                why()
+            ),
         ),
-        (OpEnd::Ran | OpEnd::MayHaveRun, _) => format!(
-            "{yes}, and Nunchiro tried it once. It may have run: {}. Do not run it again. Take a fresh snapshot and look first.",
-            why()
+        (OpEnd::Ran | OpEnd::MayHaveRun, _) => (
+            How::Unsure,
+            format!(
+                "{yes}, and Nunchiro tried it once. It may have run: {}. Do not run it again. Take a fresh snapshot and look first.",
+                why()
+            ),
         ),
-    }
+    };
+    Outcome { how, line }
 }
 
 impl Act<'_> {
@@ -823,7 +838,7 @@ pub(super) fn dispatch_for_caller(
         ));
     };
     let stamp = steer::stamp(home, session_id);
-    let (permit, _) = mint_target_permit(home, bundle_id)?;
+    let (permit, _) = permit_for(home, caller, bundle_id)?;
     dispatch_agent_mutating_verb(
         Act {
             home,

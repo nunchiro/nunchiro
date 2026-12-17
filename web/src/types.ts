@@ -106,6 +106,15 @@ export interface HandsLeaseTarget {
   bundle_id: string;
   team_id: string;
   app_name?: string;
+  /** Who signed the app, as macOS read it. */
+  maker?: string;
+  /** The app is not in the Mac apps list yet: the yes adds it. */
+  first_use?: boolean;
+  electron?: boolean;
+  /** An app that holds personal data (mail, notes, photos). */
+  personal?: boolean;
+  /** How the "Read window text" box starts: off after the chat read the web or mail. */
+  wants_read?: boolean;
 }
 
 /** Witnessed Mac-app element/menu metadata attached to Hands commit Step cards (`hands/step.rs`). */
@@ -548,4 +557,6 @@ export interface AskView {
   blocks?: string;
   who: { session: string; place?: string };
   kind: string;
+  /** Set on another device: the Mac whose window alone can allow this Mac app request. */
+  mac?: string;
 }

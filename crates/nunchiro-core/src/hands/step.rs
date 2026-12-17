@@ -13,6 +13,7 @@ pub use witness::{
 use super::broker;
 use super::lease::{self, OpEnd, OpHold, StartRefused};
 use super::steer::{self, Stamp};
+use super::wait;
 use crate::browser::step::{FIELDS_MAX, Field, HandoffReason, STEP_EXPIRE_MS};
 use crate::queue::{Asked, AskedHow, OwnerAsk, Queue};
 use nunchiro_wire::{HandVerb, HandsRefusalCode};
@@ -164,6 +165,8 @@ pub fn close(home: &Path, card_id: &str) {
     if let Some(open) = with_book(home, |b| b.remove(card_id)) {
         give_back(home, card_id, open);
     }
+    // Whoever closed the card told the session why; a call that still waits for it has nothing more to wait for.
+    wait::close_card(home, card_id);
 }
 
 /// Ends a Step that did not run.
@@ -227,7 +230,7 @@ pub(crate) fn sweep(queue: &Queue) {
     close_where(home, |card, _| queue.owner_decision(card).is_none());
 }
 
-/// Builds a Mac-only `OwnerAsk::Lease` card for `bundle_id`.
+/// Builds a Mac-only `OwnerAsk::Lease` card for an app that is on the owner's list.
 pub fn build_lease_card(
     session_id: &str,
     bundle_id: &str,
@@ -238,10 +241,25 @@ pub fn build_lease_card(
     let target = HandsLeaseTarget {
         bundle_id: bundle_id.to_string(),
         team_id: team_id.to_string(),
-        app_name: app_name
-            .map(|n| clean_line(&n, TEXT_MAX))
-            .filter(|n| !n.is_empty()),
+        app_name,
+        ..HandsLeaseTarget::default()
     };
+    lease_card(session_id, target, note)
+}
+
+/// The `OwnerAsk::Lease` card for `target`. Its names come from an app's own bundle, so they are cleaned here.
+pub(crate) fn lease_card(
+    session_id: &str,
+    mut target: HandsLeaseTarget,
+    note: Option<&str>,
+) -> OwnerAsk {
+    let clean = |text: Option<String>| {
+        text.map(|n| clean_line(&n, TEXT_MAX))
+            .filter(|n| !n.is_empty())
+    };
+    target.app_name = clean(target.app_name);
+    target.maker = clean(target.maker);
+    target.personal = nunchiro_safety::holds_personal_data(&target.bundle_id);
     let host = target.display_name();
     OwnerAsk::Lease {
         space: session_id.to_string(),
@@ -483,6 +501,7 @@ pub fn build_pay_handoff_card(
         bundle_id: bundle_id.to_string(),
         team_id: team_id.to_string(),
         app_name: witness.app_name.clone(),
+        ..HandsLeaseTarget::default()
     };
     let host = target.display_name();
     OwnerAsk::Handoff {

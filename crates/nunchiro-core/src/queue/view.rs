@@ -173,6 +173,9 @@ pub struct AskView {
     pub who: Who,
     /// Legacy tag: metrics only; a surface never switches on it.
     pub kind: String,
+    /// A Mac app lease on another device: the Mac whose own window alone can allow it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
 }
 
 /// The phone tiers: T1 a tap with `answer`, T2 a hold with `outbox`, T3a Mac only unless the owner allows a
@@ -408,7 +411,12 @@ fn owner_shape_tail(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<S
             vec![],
             None,
         ),
-        OwnerAsk::Lease { .. } => (Shape::Confirm, vec![Yes, No], vec![], None),
+        OwnerAsk::Lease { hands, note, .. } => (
+            Shape::Confirm,
+            vec![Yes, No],
+            vec![],
+            hands.as_ref().and(note.clone()),
+        ),
         OwnerAsk::Handoff { link, .. } => {
             let mut acts = vec![No];
             if link.is_some() {
@@ -543,9 +551,13 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         actions.retain(|a| *a != Action::Yes);
     }
     if !dev.mac {
-        // A paired device answers no owner item today (`http::browser::Role::check`): it is sent to the Mac.
+        // A paired device answers no owner item today (`http::browser::Role::check`): it is sent to the Mac. It may
+        // refuse a Mac app lease, which gives nobody anything.
         if d.owner.is_some() || tier == Tier::MacOnly {
             actions = vec![Action::HandleOnMac];
+            if hands_lease(d) {
+                actions.insert(0, Action::No);
+            }
             evidence = None;
             body.retain(|b| !matches!(b, Block::Witness { .. }));
         }
@@ -572,7 +584,13 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
             place: d.owner.as_ref().and_then(owner_place),
         },
         kind,
+        mac: (!dev.mac && hands_lease(d)).then(crate::probe::host_display_name),
     }
+}
+
+/// A request to use a Mac app, which any of the owner's devices may refuse.
+pub(crate) fn hands_lease(d: &Decision) -> bool {
+    matches!(d.owner, Some(OwnerAsk::Lease { hands: Some(_), .. }))
 }
 
 /// Every waiting ask, as `dev` may see it: the owner items, then each session's prompts.

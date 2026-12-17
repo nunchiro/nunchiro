@@ -28,11 +28,12 @@ const CLASSIC: [(&str, &str); 3] = [
     ),
 ];
 /// The nunchiro skill's reference files (plugin/skills/nunchiro/SKILL.md, "More, on demand"); the first is the default.
-const NUNCHIRO: [(&str, &str); 5] = [
+const NUNCHIRO: [(&str, &str); 6] = [
     ("dialogs.md", include_str!("../guides/nunchiro/dialogs.md")),
     ("workers.md", include_str!("../guides/nunchiro/workers.md")),
     ("widgets.md", include_str!("../guides/nunchiro/widgets.md")),
     ("browser.md", include_str!("../guides/nunchiro/browser.md")),
+    ("hands.md", include_str!("../guides/nunchiro/hands.md")),
     ("run.md", include_str!("../guides/nunchiro/run.md")),
 ];
 /// What a teammate's short brief sends it to (`team::brief_text`); the first is the default.

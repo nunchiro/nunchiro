@@ -557,6 +557,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try ShortcutsBridge.list()
             case "shortcut_run":
                 result = try ShortcutsBridge.run(args: args)
+            case "app_identify":
+                result = try AppIdentify.run(args: args)
             case "hands_verb":
                 result = try await AXEngine.shared.execute(args: args)
             case "witness_pick":
@@ -650,6 +652,7 @@ if CommandLine.arguments.contains("--self-test") {
             try AXEngine.runWriteFailedSelfTest()
             try EscapeWatch.runSelfTest()
             try testJobIdRoundTrip()
+            try AppIdentify.runSelfTest()
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

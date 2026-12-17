@@ -104,7 +104,7 @@ fn browser_role_refuses_hands_lease_and_step_cards() {
         (lease_id, step_id)
     };
 
-    for (req_id, card_id) in [(30u64, lease_id), (31u64, step_id)] {
+    for (req_id, card_id) in [(30u64, lease_id.clone()), (31u64, step_id.clone())] {
         let answer = format!(
             r#"{{"id":{req_id},"request":{{"op":"answer","item":"{card_id}","answer":{{"type":"allow_once"}},"confirmed":true}}}}"#
         );
@@ -115,4 +115,57 @@ fn browser_role_refuses_hands_lease_and_step_cards() {
             "paired phone must be refused on Hands card {card_id}"
         );
     }
+}
+
+#[test]
+fn another_device_names_the_mac_and_may_only_refuse_a_mac_app_lease() {
+    let c = core("handsremote");
+    let addr = c.enable();
+    let token = c.pair(addr, "Phone");
+    let mut b = browser_ws(addr, &token).unwrap();
+    let hands = |first_use| crate::queue::OwnerAsk::Lease {
+        space: "sess-h1".into(),
+        host: "Notes".into(),
+        note: Some("tidy the notes".into()),
+        hands: Some(crate::hands::step::HandsLeaseTarget {
+            bundle_id: "com.apple.Notes".into(),
+            team_id: "APPLE".into(),
+            first_use,
+            ..Default::default()
+        }),
+    };
+    let card = c
+        .registry
+        .lock()
+        .unwrap()
+        .queue
+        .ask_owner("sess-h1", hands(true))
+        .unwrap();
+
+    let ask = {
+        let sessions = c.registry.lock().unwrap();
+        let d = sessions.queue.owner_decision(&card).unwrap();
+        crate::queue::view::view(&d, &crate::queue::view::Device::PAIRED)
+    };
+    assert_eq!(ask.mac, Some(crate::probe::host_display_name()));
+    assert_eq!(
+        ask.actions,
+        [
+            crate::queue::view::Action::No,
+            crate::queue::view::Action::HandleOnMac
+        ]
+    );
+    assert_eq!(ask.says.as_deref(), Some("tidy the notes"));
+
+    let mut send = |id: u64, answer: &str| {
+        let frame = format!(
+            r#"{{"id":{id},"request":{{"op":"answer","item":"{card}","answer":{{"type":"{answer}"}},"confirmed":true}}}}"#
+        );
+        b.send(tungstenite::Message::Text(frame.into())).unwrap();
+        reply(&mut b, id)
+    };
+    assert_eq!(send(40, "allow_once")["Err"], "answer this on the Mac");
+    assert!(send(41, "deny").get("Ok").is_some());
+    let sessions = c.registry.lock().unwrap();
+    assert!(sessions.queue.owner_decision(&card).is_none());
 }

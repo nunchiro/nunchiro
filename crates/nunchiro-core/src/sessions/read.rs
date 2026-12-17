@@ -430,6 +430,10 @@ impl Sessions {
                     false => crate::team::outside(&self.home, std::slice::from_ref(&i.session_id)),
                 }
             });
+            // The card outlives what its chat reads next, so the box is worked out again at every look.
+            if let Some(queue::OwnerAsk::Lease { hands: Some(t), .. }) = &mut i.owner {
+                t.wants_read = t.wants_read && super::memory::hands_may_read(self, &i.session_id);
+            }
         }
         items
     }

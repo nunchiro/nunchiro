@@ -25,7 +25,7 @@ mod facts;
 mod run;
 
 use super::allowlist::{AllowlistStore, format_policy_refusal};
-use super::{HandsCaller, OutboxBridge, broker, latch, lease, stage};
+use super::{HandsCaller, HandsDoor, OutboxBridge, broker, latch, lease, stage};
 use facts::{filter_apps_reply, record_verb_outcome};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, HandsVerbKind,
@@ -70,11 +70,11 @@ pub fn check_hands_caller(caller: &HandsCaller) -> Result<(), String> {
     if caller.session_id.is_none() {
         return Err(HandsRefusalCode::PermissionDenied.format("unauthorized caller"));
     }
-    match caller.reach {
-        Some(r) if r.hands => Ok(()),
-        _ => Err(HandsRefusalCode::ReachDenied
-            .format("Hands AX verbs require `hands` Reach (fail-closed)")),
+    if caller.door == HandsDoor::Closed {
+        return Err(HandsRefusalCode::ReachDenied
+            .format("Hands AX verbs require `hands` Reach (fail-closed)"));
     }
+    Ok(())
 }
 
 /// Backward-compatible wrapper preserving `check_hands_verb_caller` signature.
@@ -112,6 +112,30 @@ pub(crate) fn mint_target_permit(
     };
     let permit = decide_target_app(&id, &active).map_err(format_policy_refusal)?;
     Ok((permit, entry.allow_browser))
+}
+
+/// `mint_target_permit` for a caller, with what its door keeps shut.
+pub(crate) fn permit_for(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+) -> Result<(HandsAppPermit, bool), String> {
+    let (permit, allow_browser) = mint_target_permit(home, bundle_id)?;
+    caller.door.check_app(permit.bundle_id(), allow_browser)?;
+    Ok((permit, allow_browser))
+}
+
+/// A hand-off names no app to check, so a plain chat needs some app the owner gave it.
+fn check_handoff(home: &Path, caller: &HandsCaller) -> Result<(), String> {
+    if caller.door == HandsDoor::ByOwnerCard
+        && lease::for_home(home)
+            .list(caller.session_id.as_deref(), crate::queue::now_ms())
+            .is_empty()
+    {
+        return Err(HandsRefusalCode::AppDenied
+            .format("this chat has no Hands lease; request one with hands_lease_request"));
+    }
+    Ok(())
 }
 
 fn require_target(target: Option<&str>) -> Result<&str, String> {
@@ -206,14 +230,18 @@ pub fn handle_verb(
         })
         .unwrap_or("")
         .to_string();
-    let res = match &verb {
-        HandVerb::Handoff { reason } => Ok(HandsReply::VerbResult {
-            verb: verb.verb_name().to_string(),
-            data: json!({
-                "handoff": true,
-                "reason": reason,
-            }),
-        }),
+    // Read before the verb: its last action can end the lease.
+    let read_text = facts::may_read_text(home, caller, &log_bundle);
+    let mut res = match &verb {
+        HandVerb::Handoff { reason } => {
+            check_handoff(home, caller).map(|()| HandsReply::VerbResult {
+                verb: verb.verb_name().to_string(),
+                data: json!({
+                    "handoff": true,
+                    "reason": reason,
+                }),
+            })
+        }
         HandVerb::Screenshot { window } => {
             handle_screenshot(home, caller, target.as_deref(), window, deadline)
         }
@@ -274,5 +302,6 @@ pub fn handle_verb(
         }
     };
     record_verb_outcome(home, caller, &log_bundle, &verb, &res, None);
+    facts::show_session(caller, &mut res, read_text);
     res
 }

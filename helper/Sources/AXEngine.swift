@@ -427,6 +427,13 @@ final class AXEngine: @unchecked Sendable {
         "AXMenuItem",
     ]
 
+    /// Pressed like controls, but their title is what the app lists (a file, a mail), not a control's label.
+    static let listItemRoles: Set<String> = ["AXRow", "AXCell", "AXOutlineRow"]
+
+    static func isControlRole(_ role: String) -> Bool {
+        interactiveRoles.contains(role) && !listItemRoles.contains(role)
+    }
+
     static let selectableRoles: Set<String> = [
         "AXPopUpButton",
         "AXComboBox",
@@ -835,7 +842,7 @@ final class AXEngine: @unchecked Sendable {
         }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
-        guard let (winEl, title) = findWindow(appElement: appEl, expectedPid: proc.pid, query: windowQuery) else {
+        guard let (winEl, title, _) = findWindow(appElement: appEl, expectedPid: proc.pid, query: windowQuery) else {
             return [
                 "handoff": true,
                 "reason": "pixel_witness_unavailable",
@@ -1024,7 +1031,7 @@ final class AXEngine: @unchecked Sendable {
 
             case "windows":
                 let spec = try parseTargetSpec(args: args)
-                return try runWindows(spec: spec)
+                return try runWindows(spec: spec, readText: args["read_text"] as? Bool ?? false)
 
             case "snapshot":
                 let spec = try parseTargetSpec(args: args)

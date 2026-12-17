@@ -80,6 +80,7 @@ fn owner_caller() -> HandsCaller {
         core_under_holder: false,
         session_id: None,
         reach: None,
+        door: HandsDoor::Closed,
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -100,6 +101,11 @@ fn session_caller(hands: bool) -> HandsCaller {
             web: crate::caps::WebReach::None,
             hands,
         }),
+        door: if hands {
+            HandsDoor::ByReach { private: false }
+        } else {
+            HandsDoor::Closed
+        },
         binding_epoch: 1,
         outside_token: false,
         peer_sig_ok: false,
@@ -116,7 +122,10 @@ fn app_allowlist_and_closed_verbs_enforce_denylist_team_id_reach_and_broker_roun
         crate::store::new_id().unwrap()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let owner = owner_caller();
+    let owner = HandsCaller {
+        owner_window: true,
+        ..owner_caller()
+    };
 
     // 1. Hard-denied apps cannot be allowlisted or targeted.
     for denied in [

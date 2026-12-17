@@ -251,6 +251,9 @@ fn permissions(folder: &Path) -> Value {
     let read_paths = [
         "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
         "memory-search/**",
+        // Window pictures an older version left as files.
+        "[hH][aA][nN][dD][sS]-[wW][iI][tT][nN][eE][sS][sS]/**",
+        "hands-witness/**",
     ];
     let mut deny: Vec<String> = [
         "**/.claude/**",

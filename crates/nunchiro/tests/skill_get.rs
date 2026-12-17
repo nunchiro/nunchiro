@@ -206,6 +206,7 @@ fn every_file_the_nunchiro_skill_names_is_served() {
     let all = [
         "browser.md",
         "dialogs.md",
+        "hands.md",
         "run.md",
         "widgets.md",
         "workers.md",

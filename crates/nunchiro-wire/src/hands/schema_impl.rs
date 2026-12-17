@@ -127,6 +127,17 @@ pub(super) enum HandsReqMirror {
         #[serde(skip_serializing_if = "Option::is_none")]
         lease_id: Option<String>,
     },
+    #[serde(rename = "hands_lease_done")]
+    LeaseDone { bundle_id: String },
+    #[serde(rename = "hands_lease_allow")]
+    LeaseAllow { card_id: String, read_text: bool },
+    #[serde(rename = "hands_card_wait")]
+    CardWait {
+        card_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        wait_ms: Option<u64>,
+        left_ms: u64,
+    },
     #[serde(rename = "hands_pane_state")]
     PaneState,
     #[serde(rename = "hands_kill_switch")]

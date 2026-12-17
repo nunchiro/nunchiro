@@ -28,7 +28,7 @@ export function AfterReading({ d, t }: { d: Decision; t: T }) {
 }
 
 /** The card's answer: one in flight at a time, its refusal shown on the card. */
-function useSend(d: Decision, onAnswer: OnAnswer) {
+export function useSend(d: Decision, onAnswer: OnAnswer) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const send = async (answer: Answer, confirmed: boolean) => {
@@ -98,7 +98,7 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
 }
 
 /** The countdown, moved on by its own clock: a quiet core sends no new snapshot. */
-function Expiry({ d, t }: { d: Decision; t: T }) {
+export function Expiry({ d, t }: { d: Decision; t: T }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -192,10 +192,10 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
 export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   if (d.owner?.type !== 'lease') return null;
-  const { host, note, hands } = d.owner;
+  const { host, note } = d.owner;
   const title = t('lease.title', { host: plain(host) });
   return (
-    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-lease={d.owner.space} data-hands={hands ? hands.bundle_id : undefined}>
+    <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-lease={d.owner.space}>
       <div className="mc-head">
         <b>{title}</b>
         <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
@@ -207,7 +207,7 @@ export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer;
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
         <button type="button" className="b y" data-act="yes" disabled={busy} onClick={() => void send({ type: 'allow_once' }, true)}>
-          {hands ? t('lease.handsYes') : t('lease.yes')}
+          {t('lease.yes')}
         </button>
         <button type="button" className="b" data-act="no" disabled={busy} onClick={() => void send({ type: 'deny' }, false)}>
           {t('lease.no')}

@@ -32,8 +32,8 @@ pub(crate) fn call_on_for_test(stream: UnixStream, token: &str, request: Request
 }
 pub(crate) use client::call_with_token;
 pub use client::{
-    call, call_browser, call_by, call_hands, call_hands_with_token, call_local, call_page,
-    call_value,
+    call, call_browser, call_by, call_hands, call_hands_with_token, call_hands_within, call_local,
+    call_page, call_value,
 };
 pub(crate) use listen::wait_readable;
 #[cfg(test)]

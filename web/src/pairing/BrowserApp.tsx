@@ -8,9 +8,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { CoreRefusal, type CoreClient } from '../api';
 import { answerOnce, plan, summary, whoOf } from '../queue/answer';
+import { plain } from '../chat/pending';
 import { setNameScope } from '../sessionNames';
 import { basename } from '../tree';
-import type { Decision, Session } from '../types';
+import { useAsks } from '../ask/asks';
+import type { AskView, Decision, Session } from '../types';
 import { applyBrowserLanguage, forgetToken } from './boot';
 import { docT, ErrorLine, tipError } from '../errors';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
@@ -61,6 +63,28 @@ function Waiting({ core, d, s }: { core: CoreClient; d: Decision; s: Session }) 
   );
 }
 
+/** A chat asks to use a Mac app: only that Mac's own window can allow it. From here it can be refused. */
+function MacAsk({ core, ask, s }: { core: CoreClient; ask: AskView; s?: Session }) {
+  const t = useHtmlLangT();
+  const [error, setError] = useState<unknown>('');
+  const mac = ask.mac || t('hands.ask.thatMac');
+  return (
+    <article className="browser-card" aria-label={ask.title} data-mac-ask={ask.id}>
+      {s && <b>{whoOf(s)}</b>}
+      <p className="browser-q">{plain(ask.title)}</p>
+      {ask.says && <p className="dim">{t('step.botSays', { note: plain(ask.says) })}</p>}
+      <p>{t('hands.ask.answerOn', { mac })}</p>
+      <div className="browser-acts">
+        <button className="pair-btn" onClick={() => void answerOnce(ask.id, () => core.answer(ask.id, { type: 'deny' }))?.catch(setError)}>
+          {t('hands.ask.no')}
+        </button>
+      </div>
+      <p className="dim">{t('hands.ask.remote', { mac })}</p>
+      <ErrorLine t={docT()} error={error} className="" />
+    </article>
+  );
+}
+
 function Reply({ core, s }: { core: CoreClient; s: Session }) {
   const t = useHtmlLangT();
   const [text, setText] = useState('');
@@ -105,6 +129,7 @@ export function BrowserApp({ core }: { core: CoreClient }) {
   const live = sessions.filter((s) => s.state === 'running');
   setNameScope(live); // ticket 506 r3: same-name sessions are numbered here too, before a card names one
   const waiting = live.flatMap((s) => s.pending.map((d) => ({ d, s })));
+  const macAsks = useAsks().filter((a) => a.mac !== undefined);
   const shown = live.find((s) => s.id === open) ?? null;
   return (
     <main className="browser-app">
@@ -123,9 +148,12 @@ export function BrowserApp({ core }: { core: CoreClient }) {
       )}
       <section aria-labelledby="h-waiting">
         <h2 id="h-waiting">{t('rest.pf.browser.waitingTitle')}</h2>
-        {waiting.length === 0 && <p className="dim">{t('rest.pf.browser.noneWaiting')}</p>}
+        {waiting.length + macAsks.length === 0 && <p className="dim">{t('rest.pf.browser.noneWaiting')}</p>}
         {waiting.map(({ d, s }) => (
           <Waiting key={d.id} core={core} d={d} s={s} />
+        ))}
+        {macAsks.map((a) => (
+          <MacAsk key={a.id} core={core} ask={a} s={live.find((s) => s.id === a.who.session)} />
         ))}
       </section>
       <section aria-labelledby="h-sessions">

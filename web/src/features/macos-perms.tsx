@@ -7,6 +7,8 @@
 // DeveloperPermissionsPane.tsx, and the pane URLs from orca/src/main/ipc/developer-permissions.ts `PRIVACY_PANE_URLS`.
 // MIT License, Copyright (c) 2026 Lovecast Inc.
 import { useCallback, useEffect, useState } from 'react';
+import type { CoreClient } from '../api';
+import { sendHands } from '../hands/send';
 import type { Key, T } from '../i18n';
 import { SETTINGS_URLS } from '../PermissionNeeded';
 import { PageActions, PageSummary } from '../settings/shell/PageActions';
@@ -21,6 +23,7 @@ export const PANE_URLS = {
   fullDisk: SETTINGS_URLS.fullDisk,
   volumes: SETTINGS_URLS.files,
   network: 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork',
+  accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
   // Ticket 351: the In-app browser page's why line for a blocked camera or microphone (browser-prefs.tsx).
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -51,7 +54,51 @@ function chip(t: T, value: boolean | null | undefined, none: Key) {
   );
 }
 
-function PermissionsPage({ t }: { t: T }) {
+const HANDS_EVERY = 3000;
+
+/** The one permission Nunchiro Hands needs, read from the helper itself: unknown while the helper does not run. */
+function AccessibilitySection({ core, t }: { core: CoreClient; t: T }) {
+  const [granted, setGranted] = useState<boolean | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      void sendHands(core, 'hands_status').then(
+        (r) => {
+          const s = r as unknown as { available: boolean; granted_apps: string[] };
+          if (live) setGranted(s.available ? s.granted_apps.includes('accessibility') : null);
+        },
+        () => live && setGranted(null),
+      );
+    read();
+    const every = setInterval(read, HANDS_EVERY);
+    return () => {
+      live = false;
+      clearInterval(every);
+    };
+  }, [core]);
+  return (
+    <Sec id="h-hands-perm" title={t('hands.ax.section')}>
+      <Row
+        id="perm-accessibility"
+        setting="perm.accessibility"
+        label={
+          <>
+            {t('hands.ax.name')} {chip(t, granted, 'perms.unknown')}
+          </>
+        }
+        desc={t('hands.ax.desc')}
+        extra={granted !== true && <div className="sds">{t('hands.ax.hint')}</div>}
+        control={
+          <button type="button" className={granted === false ? 'btn p' : 'btn'} aria-describedby="perm-accessibility" onClick={() => openPane(PANE_URLS.accessibility)}>
+            {t('hands.ax.open')}
+          </button>
+        }
+      />
+    </Sec>
+  );
+}
+
+function PermissionsPage({ core, t }: { core: CoreClient; t: T }) {
   const [status, setStatus] = useState<Status | 'error' | null>(null);
   const read = useCallback(() => {
     setStatus(null);
@@ -75,6 +122,7 @@ function PermissionsPage({ t }: { t: T }) {
       </PageActions>
       {/* Ticket 1043: the two permissions macOS reports; local network has no status to sum up. */}
       <PageSummary parts={rows.slice(0, 2).map(([, name, , v, none]) => [t(name), t(stateOf(v, none)[0])])} />
+      <AccessibilitySection core={core} t={t} />
       <Sec id="h-perms" title={t('perms.section')} lede={t('perms.lede')}>
         {rows.map(([id, name, desc, v, none]) => (
           <Row
@@ -98,4 +146,4 @@ function PermissionsPage({ t }: { t: T }) {
 }
 
 // In the app only: a plain browser has no app to probe and no System Settings to open.
-if ('__TAURI_INTERNALS__' in globalThis) registerSettingsPage({ id: 'permissions', title: 'macOS permissions', group: 'system', order: 1, render: ({ t }) => <PermissionsPage t={t} /> });
+if ('__TAURI_INTERNALS__' in globalThis) registerSettingsPage({ id: 'permissions', title: 'macOS permissions', group: 'system', order: 1, render: ({ core, t }) => <PermissionsPage core={core} t={t} /> });

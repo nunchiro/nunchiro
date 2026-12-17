@@ -1257,6 +1257,75 @@
         {
           "additionalProperties": false,
           "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_lease_done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_lease_allow",
+              "type": "string"
+            },
+            "read_text": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "card_id",
+            "read_text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "left_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "hands_card_wait",
+              "type": "string"
+            },
+            "wait_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "card_id",
+            "left_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "op": {
               "const": "hands_pane_state",
               "type": "string"

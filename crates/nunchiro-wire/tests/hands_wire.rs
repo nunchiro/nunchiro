@@ -153,6 +153,18 @@ export type HandsReq =
       readonly op: 'hands_lease_revoke';
       readonly lease_id?: string | null;
     }}
+  | {{ readonly op: 'hands_lease_done'; readonly bundle_id: string }}
+  | {{
+      readonly op: 'hands_lease_allow';
+      readonly card_id: string;
+      readonly read_text: boolean;
+    }}
+  | {{
+      readonly op: 'hands_card_wait';
+      readonly card_id: string;
+      readonly wait_ms?: number | null;
+      readonly left_ms: number;
+    }}
   | {{ readonly op: 'hands_pane_state' }}
   | {{
       readonly op: 'hands_kill_switch';
@@ -463,6 +475,23 @@ fn hands_req_and_reply_round_trip_every_variant() {
             lease_id: Some("hlease-1".into()),
         },
         HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseDone {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::LeaseAllow {
+            card_id: "card-1".into(),
+            read_text: true,
+        },
+        HandsReq::CardWait {
+            card_id: "card-1".into(),
+            wait_ms: Some(0),
+            left_ms: 45_000,
+        },
+        HandsReq::CardWait {
+            card_id: "card-1".into(),
+            wait_ms: None,
+            left_ms: 45_000,
+        },
         HandsReq::PaneState,
         HandsReq::KillSwitch {
             reason: Some("hotkey".into()),
@@ -1098,6 +1127,27 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
         ),
         ("LeaseList", HandsReq::LeaseList),
         ("LeaseRevoke", HandsReq::LeaseRevoke { lease_id: None }),
+        (
+            "LeaseDone",
+            HandsReq::LeaseDone {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        (
+            "LeaseAllow",
+            HandsReq::LeaseAllow {
+                card_id: "card-1".into(),
+                read_text: false,
+            },
+        ),
+        (
+            "CardWait",
+            HandsReq::CardWait {
+                card_id: "card-1".into(),
+                wait_ms: None,
+                left_ms: 45_000,
+            },
+        ),
         ("PaneState", HandsReq::PaneState),
         ("KillSwitch", HandsReq::KillSwitch { reason: None }),
         ("Resume", HandsReq::Resume),
@@ -1228,6 +1278,10 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         },
         HandsReq::AppAllowlist,
         HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseAllow {
+            card_id: "card-1".into(),
+            read_text: false,
+        },
         HandsReq::PaneState,
         HandsReq::KillSwitch { reason: None },
         HandsReq::Resume,
@@ -1283,6 +1337,16 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         },
         HandsReq::LiveStreamStop { bundle_id: None },
         HandsReq::LiveFrame { bundle_id: None },
+        HandsReq::AppAllow {
+            bundle_id: "com.apple.TextEdit".into(),
+            team_id: "APPLE".into(),
+            electron: false,
+            allow_browser: false,
+        },
+        HandsReq::LeaseAllow {
+            card_id: "card-1".into(),
+            read_text: false,
+        },
         HandsReq::Resume,
         HandsReq::Takeover {
             session_id: "sess-1".into(),

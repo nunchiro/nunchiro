@@ -8,6 +8,8 @@
 //! - Shortcut owner allowlist + SHA-256 content-hash pinning with automatic revocation (`shortcuts`).
 pub mod allowlist;
 pub mod broker;
+mod door;
+pub(crate) mod first_use;
 pub mod latch;
 pub mod lease;
 pub mod live;
@@ -18,10 +20,12 @@ pub mod stage;
 pub mod steer;
 pub mod step;
 pub mod verbs;
+pub mod wait;
 pub mod witness;
 
 use crate::caps::Reach;
 use crate::outbox::effect::{EffectStore, ReconcileOutcome};
+pub use door::HandsDoor;
 pub use nunchiro_wire::{
     HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply, HandsReq,
 };
@@ -50,6 +54,7 @@ pub struct HandsCaller {
     pub core_under_holder: bool,
     pub session_id: Option<String>,
     pub reach: Option<Reach>,
+    pub door: HandsDoor,
     pub binding_epoch: u64,
     pub outside_token: bool,
     pub peer_sig_ok: bool,
@@ -67,6 +72,7 @@ impl HandsCaller {
             core_under_holder: false,
             session_id: Some(session_id.to_string()),
             reach: None,
+            door: HandsDoor::Closed,
             binding_epoch: 1,
             outside_token: false,
             peer_sig_ok: false,
@@ -126,6 +132,14 @@ pub trait OutboxBridge {
         ask: crate::queue::OwnerAsk,
         step: step::NewStep,
     ) -> Result<String, String>;
+    /// Whether `card_id` is an open Hands card of the caller.
+    fn card_is_open(&self, _card_id: &str) -> bool {
+        false
+    }
+    /// The caller's run was started by a schedule: nobody is there to answer a card at once.
+    fn unattended(&self) -> bool {
+        false
+    }
     /// Closes the cards that `steer::advance` ended.
     fn close_steps(&self, _cards: &[String]) {}
     /// Sends one line of the core's own to a session.
@@ -140,6 +154,29 @@ pub trait OutboxBridge {
     fn retire_all_hands_cards(&self, _reason: &str) -> u32 {
         0
     }
+}
+
+/// The operations the window on this Mac may send: the Hands pane and the Mac apps list. Both places that take window
+/// requests ask here, so they cannot drift apart.
+pub(crate) fn is_owner_window_op(req: &HandsReq) -> bool {
+    matches!(
+        req,
+        HandsReq::PaneState
+            | HandsReq::Status
+            | HandsReq::KillSwitch { .. }
+            | HandsReq::Resume
+            | HandsReq::Takeover { .. }
+            | HandsReq::HandBack { .. }
+            | HandsReq::WitnessShot { .. }
+            | HandsReq::WitnessPick { .. }
+            | HandsReq::LiveStreamStart { .. }
+            | HandsReq::LiveStreamStop { .. }
+            | HandsReq::LiveFrame { .. }
+            | HandsReq::AppAllowlist
+            | HandsReq::AppAllow { .. }
+            | HandsReq::AppRevoke { .. }
+            | HandsReq::LeaseAllow { .. }
+    )
 }
 
 /// Deterministic binding hash tying an `EffectRecord` to the exact caller session, Outbox card,
@@ -666,23 +703,15 @@ fn handle_lease_request(
     if !latch::covers(home, session_id, &bundle_id) {
         lease::ensure_kill_switch_armed(home)?;
     }
-    let (permit, _) = verbs::mint_target_permit(home, &bundle_id)?;
-    let verified_bundle = permit.bundle_id().to_string();
-    let verified_team = permit.team_id().to_string();
-    drop(permit);
+    let target = first_use::lease_target(home, caller, session_id, &bundle_id)?;
+    let verified_bundle = target.bundle_id.clone();
     if lease::for_home(home)
         .held_by_other(session_id, &verified_bundle, crate::queue::now_ms())
         .is_some()
     {
         return Err(lease::busy());
     }
-    let card = step::build_lease_card(
-        session_id,
-        &verified_bundle,
-        &verified_team,
-        None,
-        note.as_deref(),
-    );
+    let card = step::lease_card(session_id, target, note.as_deref());
     let card_id = outbox.ask_hands_card(card)?;
     if !steer::note_lease_card(home, session_id, &card_id, &stamp) {
         outbox.close_steps(&[card_id]);
@@ -756,6 +785,71 @@ fn handle_lease_revoke(
     Ok(HandsReply::Ack)
 }
 
+/// The session is done with an app: its own lease ends, with its open cards there. No stop, and no other app changes.
+fn handle_lease_done(
+    home: &Path,
+    caller: &HandsCaller,
+    bundle_id: &str,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    verbs::check_hands_caller(caller)?;
+    let Some(session_id) = caller.session_id.as_deref() else {
+        return Err(HandsRefusalCode::UnsupportedOp
+            .format("hands_lease_done must be called from an agent session"));
+    };
+    let leases = lease::for_home(home);
+    for held in leases.list(Some(session_id), crate::queue::now_ms()) {
+        if held.bundle_id.eq_ignore_ascii_case(bundle_id.trim()) {
+            leases.revoke(Some(&held.lease_id));
+            step::invalidate_for(home, session_id, &held.bundle_id);
+            outbox.retire_hands_cards_for_session_bundle(session_id, &held.bundle_id);
+            lease::end_if_unused(home, &held.bundle_id);
+        }
+    }
+    Ok(HandsReply::Ack)
+}
+
+/// Waits for the owner's answer to the caller's own card, off every lock. Without an answer in time the card stays and
+/// the session hears the outcome as a message, as it does when no call waits.
+fn handle_card_wait(
+    home: &Path,
+    caller: &HandsCaller,
+    card_id: &str,
+    wait: Option<Duration>,
+    left: Duration,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    verbs::check_hands_caller(caller)?;
+    let Some(session_id) = caller.session_id.as_deref() else {
+        return Err(HandsRefusalCode::UnsupportedOp
+            .format("hands_card_wait must be called from an agent session"));
+    };
+    let reply = |how: &str, line: &str| HandsReply::VerbResult {
+        verb: "card_wait".into(),
+        data: json!({ "answer": how, "line": line }),
+    };
+    let still = |open: bool| match open {
+        true => reply("waiting", ""),
+        false => reply(wait::How::Later.word(), ""),
+    };
+    let asked = wait.unwrap_or(match outbox.unattended() {
+        true => Duration::ZERO,
+        false => wait::WAIT_DEFAULT,
+    });
+    let wait = asked.min(left).min(wait::WAIT_MAX);
+    let place = wait::Place::take(home, session_id, card_id);
+    let open = outbox.card_is_open(card_id);
+    let Some(place) = place.filter(|_| open || !wait.is_zero()) else {
+        return Ok(still(open));
+    };
+    // A card that is gone can have left its outcome here just now; nothing more comes for it.
+    let outcome = place.wait(if open { wait } else { Duration::ZERO });
+    Ok(match outcome {
+        Some(o) => reply(o.how.word(), &o.line),
+        None => still(outbox.card_is_open(card_id)),
+    })
+}
+
 /// Closes the cards of a session's Steps that ended with its epoch, although nobody answered them, and tells it once.
 fn close_others(outbox: &impl OutboxBridge, session_id: &str, cards: &[String], why: &str) {
     if cards.is_empty() {
@@ -818,6 +912,10 @@ fn handle_verb_or_allowlist(
             allow_browser,
         } => {
             check_owner_not_under_holder(caller)?;
+            if !caller.owner_window {
+                return Err(HandsRefusalCode::PermissionDenied
+                    .format("a Mac app is allowed in the Nunchiro window on this Mac only"));
+            }
             allowlist::AllowlistStore::with_lock(home, |store| {
                 store
                     .allow(
@@ -858,6 +956,19 @@ fn handle_verb_or_allowlist(
             Ok(HandsReply::LeaseList { leases })
         }
         HandsReq::LeaseRevoke { lease_id } => handle_lease_revoke(home, caller, lease_id, outbox),
+        HandsReq::LeaseDone { bundle_id } => handle_lease_done(home, caller, &bundle_id, outbox),
+        HandsReq::CardWait {
+            card_id,
+            wait_ms,
+            left_ms,
+        } => handle_card_wait(
+            home,
+            caller,
+            &card_id,
+            wait_ms.map(Duration::from_millis),
+            Duration::from_millis(left_ms),
+            outbox,
+        ),
         HandsReq::PaneState => handle_pane_state(home, caller),
         HandsReq::KillSwitch { reason } => handle_kill_switch(home, caller, reason, outbox),
         req @ (HandsReq::Resume

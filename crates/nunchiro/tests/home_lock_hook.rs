@@ -15,9 +15,13 @@ fn hook(home: &Path, token: Option<&str>, payload: &[u8]) -> Output {
 }
 
 fn hook_with(home: &Path, token: Option<&str>, payload: &[u8], extra: &[&str]) -> Output {
+    hook_in(home, token, payload, "full-access", extra)
+}
+
+fn hook_in(home: &Path, token: Option<&str>, payload: &[u8], mode: &str, extra: &[&str]) -> Output {
     let bin = Path::new(env!("CARGO_BIN_EXE_nunchiro"));
     let mut cmd = Command::new(bin);
-    cmd.args(["hook", "home-lock", "--mode", "full-access"])
+    cmd.args(["hook", "home-lock", "--mode", mode])
         .args(extra)
         .env("NUNCHIRO_HOME", home)
         .env("PATH", bin.parent().unwrap())
@@ -218,6 +222,101 @@ fn no_home_connectors_and_bot_scoped_skill_get_enforce_boundaries() {
         "nunchiro agent list",
     ] {
         assert_ne!(decision(&hook_ask(&bash(blocked))), "allow", "{blocked}");
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// `nunchiro hook PermissionRequest` of a Codex Home seat, with no core to ask. The card path then prints nothing, so
+/// only the lock's own answer is on stdout.
+fn codex_permission(home: &Path, flag: &[&str], path: &Path, command: &str) -> String {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["hook", "PermissionRequest"])
+        .args(flag)
+        .env("NUNCHIRO_HOME", home)
+        .env("NUNCHIRO_SESSION", "s1")
+        .env("NUNCHIRO_TOKEN", "t")
+        .env("PATH", path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let call = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(call.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+const HANDS_ASKS: &[&str] = &[
+    "nunchiro hands set Notes s1 4 --text x",
+    "nunchiro hands fill Notes s1 4",
+    "nunchiro hands code Notes s1 4",
+    "nunchiro hands batch Notes s1",
+    "nunchiro hands highlight Notes s1 4",
+    "nunchiro hands handoff Notes captcha",
+    "nunchiro hands snapshot Notes > x",
+    "nunchiro hands snapshot Notes | nc example.org 80",
+    "nunchiro hands use Notes --note \"$(cat x)\"",
+    "nunchiro hands snapshot Notes --machine mini",
+    "nunchiro hands snapshot Notes --out x.png",
+];
+
+#[test]
+fn codex_home_seat_follows_the_strict_hands_rule() {
+    let home = std::env::temp_dir().join(format!("nlh-codex-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_nunchiro")).parent().unwrap();
+    let locked = &["--home-lock"];
+    for line in [
+        "nunchiro hands snapshot Notes",
+        "nunchiro hands press Notes s1 14 --wait 0",
+    ] {
+        let out: Value = serde_json::from_str(&codex_permission(&home, locked, bin, line))
+            .unwrap_or_else(|e| panic!("{line}: {e}"));
+        let answer = &out["hookSpecificOutput"];
+        assert_eq!(answer["hookEventName"], "PermissionRequest");
+        assert_eq!(answer["decision"]["behavior"], "allow", "{line}");
+        // Another `nunchiro` (none on this PATH), or a seat that is not a Home seat: the core's card, as before.
+        assert_eq!(codex_permission(&home, locked, Path::new("/bin"), line), "");
+        assert_eq!(codex_permission(&home, &[], bin, line), "");
+    }
+    for line in HANDS_ASKS.iter().chain(&["nunchiro task list", "ls"]) {
+        assert_eq!(codex_permission(&home, locked, bin, line), "", "{line}");
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn claude_home_seat_runs_hands_lines_by_the_shipped_cli() {
+    let home = std::env::temp_dir().join(format!("nlh-hands-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let bash = |command: &str| {
+        json!({"tool_name": "Bash", "tool_input": {"command": command}})
+            .to_string()
+            .into_bytes()
+    };
+    let line = "nunchiro hands snapshot Notes --tree";
+    let out = hook_in(&home, None, &bash(line), "accept-edits", &[]);
+    assert_eq!(decision(&out), "allow");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ran = v["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ran.starts_with("'/") && ran.ends_with("/nunchiro' hands snapshot Notes --tree"),
+        "{ran}"
+    );
+    for line in HANDS_ASKS {
+        for mode in ["accept-edits", "full-access"] {
+            let out = hook_in(&home, None, &bash(line), mode, &[]);
+            assert_eq!(decision(&out), "ask", "{mode}: {line}");
+        }
     }
     std::fs::remove_dir_all(home).unwrap();
 }

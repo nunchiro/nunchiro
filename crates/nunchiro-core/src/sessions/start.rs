@@ -1000,6 +1000,24 @@ pub(crate) fn tests_seed_meta(
     .unwrap()
 }
 
+/// A session and everyone it comes from, itself first: what any of them may not do with Mac apps, it may not do.
+/// `None` when a link is missing or the chain is too long to trust.
+pub(crate) fn hands_lineage<'a>(sessions: &'a Sessions, id: &str) -> Option<Vec<&'a Session>> {
+    let mut chain: Vec<&Session> = Vec::new();
+    let mut next = Some(id);
+    while let Some(id) = next {
+        if chain.len() >= 16 || chain.iter().any(|m| m.id == id) {
+            return None;
+        }
+        let meta = sessions.entry_meta(id)?;
+        chain.push(meta);
+        next = (meta.parent.as_deref())
+            .or(meta.side_parent.as_deref())
+            .or(sessions.grants.parents.get(id).map(String::as_str));
+    }
+    Some(chain)
+}
+
 /// The login shell's held environment with the `env.inherit_shell` and `env.names` settings, as `seat_env` reads them.
 pub(crate) type ShellPick<'a> = (
     &'a [(std::ffi::OsString, std::ffi::OsString)],

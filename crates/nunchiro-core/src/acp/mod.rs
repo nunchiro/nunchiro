@@ -5,6 +5,7 @@ mod antigravity;
 pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
+mod home_hands;
 pub(crate) mod isolation;
 pub mod mcp;
 pub(crate) mod modes;
@@ -1019,12 +1020,23 @@ impl Acp {
         if let Some(source) = reads {
             self.mark(id, source);
         }
-        if auto_allow
-            && crate::team::outside(&self.home, runs).is_none()
-            && let Some(option_id) = options
-                .as_deref()
-                .and_then(|opts| auto_allow_option_with(&method, &params, opts, self.home_lock))
-        {
+        let allowed = options.as_deref().and_then(|opts| {
+            if auto_allow && crate::team::outside(&self.home, runs).is_none() {
+                auto_allow_option_with(&method, &params, opts, self.home_lock)
+            } else if self.home_lock {
+                home_hands::allow_option(
+                    &self.home,
+                    id,
+                    &method,
+                    &params,
+                    opts,
+                    self.client.env_path(),
+                )
+            } else {
+                None
+            }
+        });
+        if let Some(option_id) = allowed {
             let reply = json!({"outcome": {"outcome": "selected", "optionId": option_id}});
             if let Err(error) = self.client.respond(&rpc, reply) {
                 eprintln!("acp auto-allow of {id} failed: {error}");

@@ -6,13 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { rawError } from '../errors';
 import type { T } from '../i18n';
-import type { HandsOp } from '../wire/hands.gen';
+import { sendHands } from './send';
 import { LiveView } from './LiveView';
 import './hands-pane.css';
-
-function sendHands(core: CoreClient, op: HandsOp, payload?: Record<string, unknown>) {
-  return core.request(payload ? { op, ...payload } : { op });
-}
 
 export interface HandsLeaseView {
   lease_id: string;

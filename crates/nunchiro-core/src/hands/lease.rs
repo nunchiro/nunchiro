@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Maximum lifetime of one granted per-app Hands lease (10 minutes).
-pub const LEASE_MS: u64 = 10 * 60 * 1000;
+/// Maximum lifetime of one granted per-app Hands lease (15 minutes).
+pub const LEASE_MS: u64 = 15 * 60 * 1000;
 /// Maximum number of non-commit mutating verbs covered by one per-app Hands lease.
-pub const LEASE_OPS: u32 = 20;
+pub const LEASE_OPS: u32 = 40;
 /// Global kill-switch shortcut label shown in the Hands Control Pane and helper menu bar.
 pub const KILL_SWITCH_HOTKEY: &str = "⌃⌥⌘.";
 /// How long one held op can wait: the life of an owner card and a little more, so a Yes in the last second still runs.
@@ -41,6 +41,9 @@ pub struct LeaseView {
     pub generation: u64,
     pub ops_left: u32,
     pub expires_at_ms: u64,
+    /// The owner let this chat read the window's text under this lease. It ends with the lease.
+    #[serde(default)]
+    pub read_text: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +56,7 @@ struct LeaseRecord {
     ops_left: u32,
     expires_at_ms: u64,
     expires_at_mono: Instant,
+    read_text: bool,
 }
 
 /// One op set aside for one verb. Not `Clone`: it is spent or given back once, by `LeaseManager::settle_op`.
@@ -151,6 +155,7 @@ impl LeaseRecord {
             generation: self.generation,
             ops_left: self.ops_left,
             expires_at_ms: self.expires_at_ms,
+            read_text: self.read_text,
         }
     }
 
@@ -434,7 +439,7 @@ impl LeaseManager {
         now_mono: Instant,
         now_ms: u64,
     ) -> Result<LeaseView, String> {
-        self.replace_at(session_id, bundle_id, team_id, now_mono, now_ms)
+        self.replace_at(session_id, bundle_id, team_id, false, now_mono, now_ms)
             .map(|(view, _)| view)
     }
 
@@ -445,9 +450,17 @@ impl LeaseManager {
         session_id: &str,
         bundle_id: &str,
         team_id: &str,
+        read_text: bool,
         now_ms: u64,
     ) -> Result<(LeaseView, bool), String> {
-        self.replace_at(session_id, bundle_id, team_id, Instant::now(), now_ms)
+        self.replace_at(
+            session_id,
+            bundle_id,
+            team_id,
+            read_text,
+            Instant::now(),
+            now_ms,
+        )
     }
 
     fn replace_at(
@@ -455,6 +468,7 @@ impl LeaseManager {
         session_id: &str,
         bundle_id: &str,
         team_id: &str,
+        read_text: bool,
         now_mono: Instant,
         now_ms: u64,
     ) -> Result<(LeaseView, bool), String> {
@@ -486,6 +500,7 @@ impl LeaseManager {
             ops_left: LEASE_OPS,
             expires_at_ms: now_ms.saturating_add(LEASE_MS),
             expires_at_mono: now_mono + Duration::from_millis(LEASE_MS),
+            read_text,
         };
         let view = record.view();
         s.leases.push(record);

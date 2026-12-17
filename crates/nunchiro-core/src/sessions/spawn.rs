@@ -497,7 +497,7 @@ impl Sessions {
         let mut codex_lines: Vec<(String, String)> = Vec::new();
         if start.kind != AgentKind::Shell && !self.settings.disable_hook_injection && !without_hooks
         {
-            let lines = nunchiro_hooks()?;
+            let lines = seat_hooks(start.kind, daily_sandbox.is_some())?;
             if start.kind == AgentKind::Claude {
                 let hooks: serde_json::Map<String, serde_json::Value> = lines.into_iter().map(|line| {
                     // Ticket 991 B3: Claude's permission hook may wait for the card's answer (`queue::HOLD_MS`).
@@ -1109,7 +1109,7 @@ pub(super) fn codex_ask(
         // A confined seat runs without the bypass flag: its start asks whether each Nunchiro hook is trusted.
         hooks: match daily {
             Some(_) => Some(
-                nunchiro_hooks()?
+                seat_hooks(AgentKind::Codex, true)?
                     .into_iter()
                     .map(|h| (h.event, h.command))
                     .collect(),
@@ -1188,6 +1188,17 @@ pub(crate) fn nunchiro_hooks() -> Result<Vec<crate::extensions::HookLine>, Strin
             command: format!("{hook} {event}"),
         })
         .collect())
+}
+/// `nunchiro_hooks` for a start of `kind`. A `confined` Codex Home seat's permission hook gets `--home-lock`: Codex asks before it
+/// runs any `nunchiro` line outside its sandbox, and the hook answers the ones the Home lock runs unasked.
+fn seat_hooks(kind: AgentKind, confined: bool) -> Result<Vec<crate::extensions::HookLine>, String> {
+    let mut lines = nunchiro_hooks()?;
+    if kind == AgentKind::Codex && confined {
+        for line in lines.iter_mut().filter(|l| l.event == "PermissionRequest") {
+            line.command.push_str(" --home-lock");
+        }
+    }
+    Ok(lines)
 }
 /// v1b-07: Claude permission rules for the artifact folder; `//` marks an absolute path. Only `Edit(path)` rules
 /// govern writes, the Write tool's too (Claude Code 2.1.318 warns "Write(path) ... is not matched by file permission

@@ -151,25 +151,6 @@ fn serialize_verb_and_app_req<S: Serializer>(
             map.serialize_entry("bundle_id", bundle_id)?;
             map.end()
         }
-        HandsReq::LeaseRequest { bundle_id, note } => {
-            let len = 2 + usize::from(note.is_some());
-            let mut map = serializer.serialize_map(Some(len))?;
-            map.serialize_entry("op", "hands_lease_request")?;
-            map.serialize_entry("bundle_id", bundle_id)?;
-            if let Some(n) = note {
-                map.serialize_entry("note", n)?;
-            }
-            map.end()
-        }
-        HandsReq::LeaseRevoke { lease_id } => {
-            let len = 1 + usize::from(lease_id.is_some());
-            let mut map = serializer.serialize_map(Some(len))?;
-            map.serialize_entry("op", "hands_lease_revoke")?;
-            if let Some(id) = lease_id {
-                map.serialize_entry("lease_id", id)?;
-            }
-            map.end()
-        }
         HandsReq::KillSwitch { reason } => {
             let len = 1 + usize::from(reason.is_some());
             let mut map = serializer.serialize_map(Some(len))?;
@@ -196,6 +177,59 @@ fn serialize_verb_and_app_req<S: Serializer>(
             if let Some(wid) = window_id {
                 map.serialize_entry("window_id", wid)?;
             }
+            map.end()
+        }
+        other => serialize_lease_req(other, serializer),
+    }
+}
+
+fn serialize_lease_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S::Ok, S::Error> {
+    match req {
+        HandsReq::LeaseRequest { bundle_id, note } => {
+            let len = 2 + usize::from(note.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_lease_request")?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            if let Some(n) = note {
+                map.serialize_entry("note", n)?;
+            }
+            map.end()
+        }
+        HandsReq::LeaseRevoke { lease_id } => {
+            let len = 1 + usize::from(lease_id.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_lease_revoke")?;
+            if let Some(id) = lease_id {
+                map.serialize_entry("lease_id", id)?;
+            }
+            map.end()
+        }
+        HandsReq::LeaseDone { bundle_id } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", "hands_lease_done")?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            map.end()
+        }
+        HandsReq::LeaseAllow { card_id, read_text } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("op", "hands_lease_allow")?;
+            map.serialize_entry("card_id", card_id)?;
+            map.serialize_entry("read_text", read_text)?;
+            map.end()
+        }
+        HandsReq::CardWait {
+            card_id,
+            wait_ms,
+            left_ms,
+        } => {
+            let len = 3 + usize::from(wait_ms.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_card_wait")?;
+            map.serialize_entry("card_id", card_id)?;
+            if let Some(ms) = wait_ms {
+                map.serialize_entry("wait_ms", ms)?;
+            }
+            map.serialize_entry("left_ms", left_ms)?;
             map.end()
         }
         other => serialize_steer_req(other, serializer),
@@ -386,6 +420,15 @@ fn decode_bridge_write<E: de::Error>(
             reject_extra(fields, &["op", "bundle_id"])?;
             Ok(HandsReq::AppRevoke { bundle_id })
         }
+        other => decode_lease_req(other, fields),
+    }
+}
+
+fn decode_lease_req<E: de::Error>(
+    op: &str,
+    fields: &mut JsonMap<String, Value>,
+) -> Result<HandsReq, E> {
+    match op {
         "hands_lease_request" => {
             let bundle_id = take_typed(fields, "bundle_id")?;
             let note = take_opt_string(fields, "note")?;
@@ -396,6 +439,28 @@ fn decode_bridge_write<E: de::Error>(
             let lease_id = take_opt_string(fields, "lease_id")?;
             reject_extra(fields, &["op", "lease_id"])?;
             Ok(HandsReq::LeaseRevoke { lease_id })
+        }
+        "hands_lease_done" => {
+            let bundle_id = take_typed(fields, "bundle_id")?;
+            reject_extra(fields, &["op", "bundle_id"])?;
+            Ok(HandsReq::LeaseDone { bundle_id })
+        }
+        "hands_lease_allow" => {
+            let card_id = take_typed(fields, "card_id")?;
+            let read_text = take_typed(fields, "read_text")?;
+            reject_extra(fields, &["op", "card_id", "read_text"])?;
+            Ok(HandsReq::LeaseAllow { card_id, read_text })
+        }
+        "hands_card_wait" => {
+            let card_id = take_typed(fields, "card_id")?;
+            let wait_ms = take_opt_typed(fields, "wait_ms")?;
+            let left_ms = take_typed(fields, "left_ms")?;
+            reject_extra(fields, &["op", "card_id", "wait_ms", "left_ms"])?;
+            Ok(HandsReq::CardWait {
+                card_id,
+                wait_ms,
+                left_ms,
+            })
         }
         other => decode_pane_req(other, fields),
     }

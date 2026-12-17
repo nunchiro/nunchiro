@@ -268,3 +268,29 @@ test('model_popover_acp_names: an agent model with no listed name yet is written
   await expect(chip(app)).toContainText('Fast');
   await expect(chip(app)).not.toContainText('fast');
 });
+
+test('model_popover_commits_before_a_send: a message sent, or a click outside, with the popover open switches first', async ({ app, core }) => {
+  fakeAgents(core);
+  const s = start(core, '--model', 'opus');
+  const frames: string[] = [];
+  app.on('websocket', (ws) => ws.on('framesent', (f) => typeof f.payload === 'string' && frames.push(f.payload)));
+  await openWindow(app);
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  const box = app.locator('.composer textarea');
+  await box.fill('hello there');
+  await box.focus();
+  await chip(app).click(); // by pointer: the focus stays in the box
+  await row(app, 'Sonnet').click();
+  await expect(box).toBeFocused();
+  expect(frames.filter((f) => f.includes('switch_model'))).toEqual([]);
+  await app.keyboard.press('Enter');
+  await expect(pop(app)).toHaveCount(0);
+  await expect.poll(() => frames.filter((f) => f.includes('switch_model') || f.includes('hello there')).map((f) => (f.includes('switch_model') ? 'switch' : 'words'))[0]).toBe('switch');
+  await expect.poll(() => frames.some((f) => f.includes('hello there'))).toBe(true);
+  await expect(chip(app)).toContainText('Sonnet');
+  await chip(app).click();
+  await row(app, 'Haiku').click();
+  await app.mouse.click(5, 5);
+  await expect(pop(app)).toHaveCount(0);
+  await expect.poll(() => frames.filter((f) => f.includes('switch_model')).length).toBe(2);
+});

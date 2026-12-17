@@ -83,6 +83,8 @@ pub(super) const PROTECTED_HOME_FILES: &[&str] = &[
     "schedule.key",
     "grants.json",
     "hands-authority.json",
+    "hands-apps.json",
+    "hands-stop.json",
     "bots.json",
     "sessions.json",
     "schedules.json",

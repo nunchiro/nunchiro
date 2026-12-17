@@ -18,6 +18,8 @@ use std::time::Duration;
 const HELPER_WAIT: Duration = Duration::from_secs(5);
 /// An icon this page draws at 32 points is far smaller; the cap keeps a strange answer out of the memory.
 const ICON_B64_MAX: usize = 200_000;
+/// More apps than the page shows at once. Past it every icon is read again, which costs a moment and nothing else.
+const ICONS_MAX: usize = 128;
 /// Words of an unverified file are shown, never trusted, so they get a length.
 const CLAIM_WORD_MAX: usize = 80;
 
@@ -280,6 +282,9 @@ fn icon(home: &Path, bundle_id: &str) -> Result<Option<String>, String> {
         .filter(|png| png.len() <= ICON_B64_MAX);
     if let Some(icon) = &icon {
         let mut all = icons.lock().unwrap_or_else(|e| e.into_inner());
+        if all.len() >= ICONS_MAX {
+            all.clear();
+        }
         all.insert(bundle.to_string(), icon.clone());
     }
     Ok(icon)
@@ -321,7 +326,7 @@ fn running(home: &Path) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// Leases that the owner ended by a setting are work they stopped.
+/// Leases that the owner ended, by a stop or by a setting, are work they stopped.
 pub(super) fn note_stopped(home: &Path, ended: &[(String, String)]) {
     for (session_id, _) in ended {
         lease::for_home(home).note_end(session_id, HandsEnd::Stopped);

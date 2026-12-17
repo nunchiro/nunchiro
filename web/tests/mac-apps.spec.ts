@@ -137,6 +137,27 @@ test('mac_apps_live: a lease shows its steps as they go, in blue, and one press 
   expect(wire.sent).toContainEqual({ op: 'hands_lease_revoke', lease_id: 'l1' });
 });
 
+test('mac_apps_live_after_a_stricter_profile: the steps never count below none', async ({ app, core }) => {
+  const page = macApps();
+  page.apps[0]!.leases = [{ ...page.apps[0]!.leases[0]!, ops_left: 290, ops_total: 150 }];
+  await open(app, core, page);
+  await expect(row(app, NOTES).locator('[data-live]')).toContainText('0 / 150 steps');
+  await expect(row(app, NOTES).locator('[data-live]')).not.toContainText('-');
+});
+
+test('mac_apps_by_bot_live: a bot the owner let in once shows its work and Stop, also without a setting for the app', async ({ app, core }) => {
+  const page = macApps();
+  page.apps[0]!.bots = page.apps[0]!.bots.filter((b) => b.bot !== 'bot-nova');
+  const wire = await open(app, core, page);
+  await list(app).getByRole('radio', { name: 'By bot' }).check({ force: true });
+  const live = list(app).locator('[data-bot="bot-nova"] [data-live]');
+  await expect(live).toContainText('Working in Notes · 12 / 300 steps');
+  await expect(list(app).locator('[data-live]')).toHaveCount(1);
+  await live.getByRole('button', { name: 'Stop Nova in Notes' }).click();
+  await expect(live).toHaveCount(0);
+  expect(wire.sent).toContainEqual({ op: 'hands_lease_revoke', lease_id: 'l1' });
+});
+
 test('mac_apps_by_bot: the same settings from the bot’s side', async ({ app, core }) => {
   const wire = await open(app, core);
   await list(app).getByRole('radio', { name: 'By bot' }).check({ force: true });

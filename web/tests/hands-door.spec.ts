@@ -105,6 +105,40 @@ test('read_text_box_empties_when_the_chat_reads_the_web_while_the_card_waits', a
   await expect.poll(() => sent).toEqual([{ op: 'hands_lease_allow', card_id: 'hl1', read_text: false }]);
 });
 
+test('remember_box_goes_when_the_chat_reads_the_web_while_the_step_waits: and the yes remembers nothing', async ({ page, chatCore }) => {
+  const s = chatCore.chat('Calendar Bot');
+  let after_reading = 'tool';
+  const step = () => ({
+    ...lease(s.id, NOTES, { after_reading }),
+    owner: {
+      type: 'step', space: s.id, verb: { verb: 'snapshot', full: false, tree: false }, label: 'New Folder', url: 'Notes', fields: [], shot: '', state: 'ef'.repeat(32),
+      hands: { bundle_id: NOTES.bundle_id, team_id: 'APPLE', app_name: 'Notes', verb: { verb: 'press', index: 2 }, verb_summary: 'press “New Folder” [2]', can_remember: true },
+    },
+  });
+  const ok = (r: { op: string }) => (r.op === 'hands_step_allow' ? { Ok: { type: 'hands_ack' } } : answers(r));
+  const sent = await wire(page, (m) => (m.owner_decisions = [step() as never]), ok);
+  await openChat(page, s.id);
+  await icon(page, 'right', 'Decisions').click();
+  const card = page.locator(`[data-step="${s.id}"]`);
+  const box = card.getByRole('checkbox');
+  for (const source of ['web', 'mail']) {
+    await box.check();
+    after_reading = source;
+    chatCore.chat(`Wake ${source}`); // a new session makes the core send the next snapshot
+    await expect(card).toContainText(`after reading: ${source}`);
+    await expect(box).toHaveCount(0);
+    if (source === 'mail') break;
+    // It does not come back ticked.
+    after_reading = 'tool';
+    chatCore.chat('Wake tool');
+    await expect(box).not.toBeChecked();
+  }
+  await card.locator('[data-act="hold-yes"]').hover();
+  await page.mouse.down();
+  await expect.poll(() => sent.map((r) => r.op), { timeout: 4000 }).toEqual(['answer']);
+  await page.mouse.up();
+});
+
 test('a_long_note_stays_three_lines_so_the_box_and_the_buttons_stay_in_view', async ({ page, chatCore }) => {
   const s = chatCore.chat('Calendar Bot');
   const hosted = lease(s.id, NOTES);

@@ -815,27 +815,40 @@ impl AutonomyFacts {
             {
                 true
             }
-            _ => remembered && !self.outside_web && !self.tripped && may_remember(facts),
+            _ => {
+                remembered
+                    && !self.outside_web
+                    && !self.tripped
+                    && may_remember(facts, self.web_app)
+            }
         }
     }
 }
 
 /// Whether the owner may be offered "Remember this button", and whether such a rule may match. Asked again on the live
-/// control each time, so a button that moved into a dialog or next to a password field asks again.
-pub fn may_remember(facts: &HandsControlFacts<'_>) -> bool {
-    let local_or_unknown = matches!(
-        classify_hands_action(facts),
-        HandsClass::Commit(CommitKind::Local, AskReason::Local)
-            | HandsClass::Commit(CommitKind::Unknown, AskReason::UnknownControl)
-    );
+/// control each time, so a button that moved into a dialog or next to a password field asks again. `web_app`: as
+/// `AutonomyFacts::web_app`, where a page can draw the very same button.
+pub fn may_remember(facts: &HandsControlFacts<'_>, web_app: bool) -> bool {
+    // An "Apply" that nothing else names is many buttons.
+    let named = !facts.identifier.is_empty()
+        || !facts.action_id.is_empty()
+        || facts.scope.container_identified;
+    let local_or_unknown = match classify_hands_action(facts) {
+        HandsClass::Commit(CommitKind::Local, AskReason::Local) => true,
+        HandsClass::Commit(CommitKind::Unknown, AskReason::UnknownControl) => named,
+        _ => false,
+    };
     let payment = |p: PaymentEvidence| p.amount || p.has_any_evidence();
     let labels = human_facing_labels(facts);
     local_or_unknown
+        && !web_app
         // A value or an option changes from one time to the next, so a yes to one says nothing about the other.
         && matches!(facts.verb, HandsVerbKind::Press | HandsVerbKind::Menu)
         && !facts.is_default_button
         // The same "Continue" answers another question in another dialog.
         && !facts.scope.in_sheet_or_dialog()
+        && !facts.scope.has_outward_default
+        && !facts.scope.has_destructive_default
         && !facts.scope.in_web_content
         && !facts.scope.secure_field
         && !payment(facts.scope.payment)

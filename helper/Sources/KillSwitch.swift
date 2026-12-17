@@ -180,9 +180,10 @@ final class KillSwitch: NSObject {
 
     @objc private func handleMenuBarPause(_ sender: Any?) {
         let callers = MenuRow.toPause(rows)
+        // Stopped before it is shown as paused, so "(paused)" is never ahead of the truth.
+        onPause?(callers)
         // Shown at once; the core's next list is the truth.
         show(rows: rows.map { MenuRow(callerKey: $0.callerKey, who: $0.who, app: $0.app, paused: true) })
-        onPause?(callers)
     }
 
     @objc private func handleMenuBarStop(_ sender: Any?) {

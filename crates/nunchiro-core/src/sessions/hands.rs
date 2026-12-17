@@ -244,7 +244,8 @@ pub(crate) fn own_bot(
 /// How the Digest names a schedule's session that is no bot's.
 fn scheduled(sessions: &Sessions, session_id: &str) -> Option<String> {
     let meta = sessions.session_meta(session_id).ok()?;
-    meta.schedule.map(|_| "A scheduled run".into())
+    meta.schedule
+        .map(|_| crate::hands::autonomy::SCHEDULED.into())
 }
 
 /// Whose work the Digest tells of: a bot's or a schedule's. `None`: the owner's own chat, whose work they saw.
@@ -862,6 +863,7 @@ pub(crate) fn expire_cards(sessions: &mut Sessions, now: u64) {
 
 /// A bot or a schedule waited for nothing: the Digest says so, also when it never got into the app.
 fn note_unanswered(sessions: &Sessions, session_id: &str, ask: &OwnerAsk, now: u64) {
+    let end = crate::queue::receipt::HandsEnd::NoAnswer;
     let (OwnerAsk::Lease {
         hands: Some(app), ..
     }
@@ -870,11 +872,11 @@ fn note_unanswered(sessions: &Sessions, session_id: &str, ask: &OwnerAsk, now: u
     }) = ask
     else {
         let leases = crate::hands::lease::for_home(sessions.home());
-        return leases.note_end(session_id, crate::queue::receipt::HandsEnd::NoAnswer);
+        return leases.note_end(session_id, end);
     };
     let who = runner(sessions, session_id);
     let leases = crate::hands::lease::for_home(sessions.home());
-    leases.note_unanswered(session_id, who, app.display_name(), now);
+    leases.note_kept_out(session_id, who, &app.display_name(), end, now);
 }
 
 /// Hands `Lease`, `Step`, and `Pay` `Handoff` cards unanswered for `STEP_EXPIRE_MS` (30 min)

@@ -33,6 +33,13 @@ struct Run {
     spent: Vec<Spent>,
 }
 
+impl Run {
+    fn spent_in(&mut self, bundle_id: &str) -> Option<&mut Spent> {
+        let mut all = self.spent.iter_mut();
+        all.find(|s| s.bundle_id.eq_ignore_ascii_case(bundle_id))
+    }
+}
+
 /// What the owner's Digest says about a bot's or a schedule's work. No word from any app's window is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunLog {
@@ -116,8 +123,8 @@ impl LeaseState {
         }
     }
 
-    /// An op of a lease without a card comes off the run's budget at once, so a lease that ends any way at all leaves
-    /// the right rest.
+    /// An op of a lease without a card comes off the run's budget at once, and so does time that a stricter profile cut,
+    /// so a lease that ends any way at all leaves the right rest.
     pub(super) fn note_auto_ops(&mut self, at: usize) {
         let lease = &self.leases[at];
         if !lease.auto {
@@ -128,10 +135,12 @@ impl LeaseState {
             lease.bundle_id.clone(),
             lease.ops_left,
         );
+        let until = lease.expires.map_or(u64::MAX, |(ms, _)| ms);
         if let Some(run) = &mut self.seat(&session).run
-            && let Some(spent) = run.spent.iter_mut().find(|s| s.bundle_id == bundle)
+            && let Some(spent) = run.spent_in(&bundle)
         {
             spent.ops_left = left;
+            spent.until_ms = spent.until_ms.min(until);
         }
         if left == 0
             && let Some(log) = &mut self.seat(&session).log
@@ -213,14 +222,20 @@ impl LeaseManager {
         }
     }
 
-    /// The run's Mac app work ends here, for `end`. Leases and held ops go; what was read stays in the log.
+    /// The Mac app work of a run nobody watches ends here, for `end`. Leases and held ops go; what was read stays in the
+    /// log.
     pub(crate) fn end_run(&self, session_id: &str, end: HandsEnd) -> Vec<String> {
         {
             let mut s = self.locked();
             let seat = s.seat(session_id);
-            if let Some(run) = &mut seat.run {
-                run.over = true;
-            }
+            // After a restart in the middle of a run none is known. It is over all the same, until the next one begins.
+            let run = seat.run.get_or_insert(Run {
+                unattended: true,
+                began_ms: 0,
+                over: true,
+                spent: Vec::new(),
+            });
+            run.over = true;
             if let Some(log) = &mut seat.log {
                 log.end = end;
             }
@@ -243,17 +258,31 @@ impl LeaseManager {
         }
     }
 
-    /// Nobody answered the session's card for `app`, so it did not get in or did not go on.
-    pub(crate) fn note_unanswered(
+    /// The session did not get into `app`, or did not go on there, for `end`: nobody answered its card, or nobody is
+    /// there to ask.
+    pub(crate) fn note_kept_out(
         &self,
         session_id: &str,
         who: Option<String>,
-        app: String,
+        app: &str,
+        end: HandsEnd,
         now_ms: u64,
     ) {
         let mut s = self.locked();
-        s.seat(session_id)
-            .note(who, &app, HandsEnd::NoAnswer, now_ms);
+        s.seat(session_id).note(who, app, end, now_ms);
+    }
+
+    /// What runs now under the owner's Yes to one step, in apps its session holds no lease for: `(session, app)`.
+    pub(crate) fn running_off_lease(&self) -> Vec<(String, String)> {
+        let s = self.locked();
+        let leased = |h: &super::HoldRecord| {
+            s.leases.iter().any(|l| {
+                l.session_id == h.session_id && l.bundle_id.eq_ignore_ascii_case(&h.bundle_id)
+            })
+        };
+        let off = s.holds.iter().filter(|h| h.running && !leased(h));
+        off.map(|h| (h.session_id.clone(), h.bundle_id.clone()))
+            .collect()
     }
 
     /// The lease of a bot the owner lets start in the app on its own: what is left of this run's one budget.
@@ -283,24 +312,37 @@ impl LeaseManager {
                 false => "this bot already uses a Mac app in another chat; stop here".into(),
             }));
         }
-        let profile = terms.profile.min(HandsProfile::Smooth);
+        let seat = s.seat(session_id);
+        // The breaker holds for the whole run, not only for the lease it fired in.
+        let cap = match seat.tripped {
+            true => HandsProfile::Careful,
+            false => HandsProfile::Smooth,
+        };
+        let profile = terms.profile.min(cap);
         let budget = hands_budget(profile);
-        let Some(run) = &mut s.seat(session_id).run else {
+        let Some(run) = &mut seat.run else {
             return Ok(Auto::NoRun);
         };
         if run.over {
             return Err(run_over());
         }
-        let at = run.spent.iter().position(|b| b.bundle_id == bundle_id);
-        let at = at.unwrap_or_else(|| {
-            run.spent.push(Spent {
-                bundle_id: bundle_id.to_string(),
-                ops_left: budget.ops,
-                until_ms: now_ms.saturating_add(budget.lease_ms.unwrap_or(u64::MAX)),
-            });
-            run.spent.len() - 1
-        });
-        let left = run.spent[at].clone();
+        let whole = Spent {
+            bundle_id: bundle_id.to_string(),
+            ops_left: budget.ops,
+            until_ms: now_ms.saturating_add(budget.lease_ms.unwrap_or(u64::MAX)),
+        };
+        let left = match run.spent_in(bundle_id) {
+            Some(spent) => {
+                // The profile can be stricter now than when this budget began.
+                spent.ops_left = spent.ops_left.min(whole.ops_left);
+                spent.until_ms = spent.until_ms.min(whole.until_ms);
+                spent.clone()
+            }
+            None => {
+                run.spent.push(whole.clone());
+                whole
+            }
+        };
         if left.ops_left == 0 || left.until_ms <= now_ms {
             return Ok(Auto::Spent);
         }

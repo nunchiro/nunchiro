@@ -17,6 +17,7 @@ use labels::{
     compact_cjk_spaces, contains_homoglyph_confusable_script, contains_not_followed_by,
     has_ascii_phrase, is_harmless_whole_label, is_safe_pay_exit_label, normalize_for_risk,
 };
+use nunchiro_vocab::HandsProfile;
 pub use structure::{
     AskReason, CommitKind, FieldPaymentKind, HandsClass, HandsScope, LinkFacts, PaymentEvidence,
     ScopeRead, ShortcutFacts, classify_field_hint, contains_luhn_card_number,
@@ -739,4 +740,106 @@ pub fn decide_hands_step(
         state_hash,
         owner_witness,
     })
+}
+
+// Per-app autonomy profiles: how long and how much a lease covers, and which classified action runs without a card. A
+// profile only ever removes the question for a `Local` change: `Pay`, `Outward`, `Destructive` and what was not read to
+// the end ask in every profile.
+
+/// What one lease covers. `lease_ms` is `None` when it lasts until the chat ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandsBudget {
+    pub lease_ms: Option<u64>,
+    pub ops: u32,
+    pub idle_ms: u64,
+}
+
+const MINUTE: u64 = 60 * 1000;
+
+pub const fn hands_budget(profile: HandsProfile) -> HandsBudget {
+    match profile {
+        HandsProfile::Careful => HandsBudget {
+            lease_ms: Some(60 * MINUTE),
+            ops: 150,
+            idle_ms: 10 * MINUTE,
+        },
+        HandsProfile::Smooth => HandsBudget {
+            lease_ms: Some(120 * MINUTE),
+            ops: 300,
+            idle_ms: 15 * MINUTE,
+        },
+        HandsProfile::TrustedApp => HandsBudget {
+            lease_ms: None,
+            ops: 500,
+            idle_ms: 30 * MINUTE,
+        },
+    }
+}
+
+/// What caps the owner's stored profile right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AutonomyFacts {
+    pub stored: HandsProfile,
+    /// A web browser, an app allowed as one, or an Electron app: a web page can draw any button.
+    pub web_app: bool,
+    /// The control itself is in web content.
+    pub web_target: bool,
+    /// The lease started without a card.
+    pub auto_lease: bool,
+    /// The chat read the web or mail: its words may steer the chat. What Hands itself read does not count.
+    pub outside_web: bool,
+    /// The circuit breaker fired.
+    pub tripped: bool,
+}
+
+impl AutonomyFacts {
+    pub fn effective(self) -> HandsProfile {
+        if self.tripped {
+            return HandsProfile::Careful;
+        }
+        let capped = self.web_app || self.web_target || self.auto_lease || self.outside_web;
+        let cap = if capped {
+            HandsProfile::Smooth
+        } else {
+            HandsProfile::TrustedApp
+        };
+        self.stored.min(cap)
+    }
+
+    /// Whether a classified action runs without a card. `remembered`: a rule of the owner matches this very control.
+    pub fn runs_unasked(self, facts: &HandsControlFacts<'_>, remembered: bool) -> bool {
+        match classify_hands_action(facts) {
+            HandsClass::Safe => true,
+            HandsClass::Commit(CommitKind::Local, AskReason::Local)
+                if self.effective() == HandsProfile::TrustedApp =>
+            {
+                true
+            }
+            _ => remembered && !self.outside_web && !self.tripped && may_remember(facts),
+        }
+    }
+}
+
+/// Whether the owner may be offered "Remember this button", and whether such a rule may match. Asked again on the live
+/// control each time, so a button that moved into a dialog or next to a password field asks again.
+pub fn may_remember(facts: &HandsControlFacts<'_>) -> bool {
+    let local_or_unknown = matches!(
+        classify_hands_action(facts),
+        HandsClass::Commit(CommitKind::Local, AskReason::Local)
+            | HandsClass::Commit(CommitKind::Unknown, AskReason::UnknownControl)
+    );
+    let payment = |p: PaymentEvidence| p.amount || p.has_any_evidence();
+    let labels = human_facing_labels(facts);
+    local_or_unknown
+        // A value or an option changes from one time to the next, so a yes to one says nothing about the other.
+        && matches!(facts.verb, HandsVerbKind::Press | HandsVerbKind::Menu)
+        && !facts.is_default_button
+        // The same "Continue" answers another question in another dialog.
+        && !facts.scope.in_sheet_or_dialog()
+        && !facts.scope.in_web_content
+        && !facts.scope.secure_field
+        && !payment(facts.scope.payment)
+        && !payment(facts.scope.rest_payment)
+        && !labels.into_iter().any(has_weak_pay_signal)
+        && labels.into_iter().any(|l| !l.trim().is_empty())
 }

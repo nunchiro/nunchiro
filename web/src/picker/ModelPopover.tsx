@@ -98,7 +98,10 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
   // Every close path goes through here once: two events before the next render (an outside press, then a focus change)
   // must not close twice.
   const closed = useRef(false);
-  useEffect(() => () => void (closed.current = true), []);
+  useEffect(() => {
+    closed.current = false;
+    return () => void (closed.current = true);
+  }, []);
   const dismiss = (refocus: boolean) => {
     if (closed.current) return;
     closed.current = true;

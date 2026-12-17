@@ -297,9 +297,10 @@ test('model_popover_commits_before_a_send: a message sent, or a click outside, w
 
 test('model_popover_closes_once: an outside press and a repeated Escape in one tick send one switch', async ({ app, core }) => {
   fakeAgents(core);
-  start(core, '--model', 'opus');
+  const s = start(core, '--model', 'opus');
   const sent = sentSwitches(app);
   await openWindow(app);
+  await expect.poll(() => core.read(s.id)).toContain('❯');
   await chip(app).click();
   await row(app, 'Sonnet').click();
   // Synchronous: React has not re-rendered between the events, so a stale close would send the draft twice.
@@ -309,8 +310,7 @@ test('model_popover_closes_once: an outside press and a repeated Escape in one t
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', repeat, bubbles: true, cancelable: true }));
   });
   await expect(pop(app)).toHaveCount(0);
-  await expect.poll(() => sent.length).toBeGreaterThanOrEqual(1);
-  await app.waitForTimeout(500);
+  await expect(chip(app)).toContainText('Sonnet');
   expect(sent).toHaveLength(1);
 });
 
@@ -326,7 +326,7 @@ test('model_popover_shift_enter_newline: Shift+Enter in the composer keeps the p
   await row(app, 'Sonnet').click();
   await box.focus();
   await app.keyboard.press('Shift+Enter');
-  await app.waitForTimeout(300);
+  await expect(box).toHaveValue('hello\n');
   await expect(pop(app)).toBeVisible();
   expect(sent).toEqual([]);
   await app.keyboard.press('Escape');

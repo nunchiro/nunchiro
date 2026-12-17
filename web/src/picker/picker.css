@@ -462,6 +462,7 @@
 }
 .pk-q,
 .pk-eh {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -469,11 +470,18 @@
   height: 40px;
   margin: 0 10px;
   padding: 0 4px;
+  border-bottom: 1px solid var(--line);
   color: var(--muted);
-  box-shadow: inset 0 -1px 0 var(--line);
 }
-.pk-q:focus-within {
-  box-shadow: inset 0 -2px 0 var(--accent);
+.pk-q:focus-within::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
 }
 .pk-q input {
   flex: 1;
@@ -481,7 +489,8 @@
   height: 36px;
   padding: 0;
   border: 0;
-  box-shadow: none; /* the field look is the wrapper's: its underline shows the focus */
+  /* The field look is the wrapper's: its underline shows the focus. */
+  box-shadow: none;
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -589,7 +598,7 @@
 }
 .pk-eff {
   overflow: hidden auto;
-  box-shadow: inset 1px 0 0 var(--line);
+  border-left: 1px solid var(--line);
 }
 .pk-eh {
   justify-content: space-between;
@@ -625,7 +634,7 @@
   min-height: 38px;
   padding: 0 8px 0 14px;
   overflow: hidden;
-  box-shadow: inset 0 1px 0 var(--line);
+  border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: var(--fs-12);
   white-space: nowrap;

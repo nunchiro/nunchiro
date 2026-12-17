@@ -867,6 +867,9 @@ no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every 
 lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell has: the hook hands Claude the line
 with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
 seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
+A plain `nunchiro hands` line with `apps`, `use`, `windows`, `snapshot`, `press`, `select`, `menu`, `scroll`, `leases` or
+`done` runs unasked in every mode, for a Claude, a Codex and an ACP Home seat alike: the core asks the user before
+anything reaches a Mac app. `set`, another flag, a redirect, a pipe or a second command asks as any shell line does.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -1908,7 +1911,8 @@ so an older Nunchiro reads and starts it; an older Nunchiro starts no one-projec
 
 ### `nunchiro skill get nunchiro [--file <name>] [--full]`
 Prints a reference file of the `nunchiro` skill compiled into this binary: `dialogs.md` by default, one file with
-`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`, `run.md`; any other name is refused), or every file with
+`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`, `hands.md`,
+`run.md`; any other name is refused), or every file with
 `--full`. The skill every Claude session loads stays short (what Nunchiro adds to each agent's context is kept under
 4 KB) and names these files for an agent to read when its task needs one. Built in only: no file in the user's folder
 replaces one, since an agent follows them as the skill's own text. Needs no core.
@@ -1989,4 +1993,53 @@ dispatch; ambiguous failures transition to `Unknown` and hold the resource block
 
 ### `nunchiro life reconcile <effect-id> --applied|--refused [--json]`
 Owner-only reconciliation of an `Unknown` Layer 1 effect record after checking the external state.
+
+## Mac apps (Nunchiro Hands)
+
+An agent works in a Mac app through `Nunchiro Hands.app`, by the names of the app's controls. It holds no app until the
+owner says yes on a card in the window on this Mac; that card also puts a new app on the owner's list
+(Settings > Permissions & Approvals > Mac apps). Any plain chat on this Mac may ask; a bot needs Mac apps in its
+profile. Calls are local to this Mac (`--machine` is refused). Text from an app prints between two fence lines and is
+data. A picture of a window is shown to the owner only: no command returns one.
+
+`<app>` is a bundle id, or the name of an app lent to the session. `<snapshot>` is the id `snapshot` printed; a verb with
+an old id is refused and runs nothing. Exit codes: `0` done, `3` the owner has a card, `4` only the owner can do this,
+`5` refused, `1` an error or an action that may have run.
+
+`--wait <0..45>` is how many seconds the command waits for the owner's answer. Without it the command waits 30 seconds,
+or not at all when nobody is there. The whole command ends within 65 seconds. Without an answer in that time, or when the
+answer is lost, it names the card and a message brings the outcome.
+
+### `nunchiro hands apps|leases`
+Lists the apps lent to this session that are open (`apps`), or each loan with its minutes and steps left (`leases`).
+
+### `nunchiro hands use <app> [--note <why>] [--wait <0..45>]`
+Asks the owner to lend an app that is open on this Mac, with one line that says why. A yes lends it for 15 minutes or 40
+steps. The owner chooses on the card whether the session may read the window's text; without that a snapshot has labels
+only.
+
+### `nunchiro hands done <app>`
+Gives the app back before its time is up.
+
+### `nunchiro hands windows <app>`
+Lists the app's windows.
+
+### `nunchiro hands snapshot <app> [--window <title>] [--tree]`
+Prints one window's controls, each with its number, and its text when the owner allowed that. `--tree` adds the layout.
+
+### `nunchiro hands press <app> <snapshot> <index> [--wait <0..45>]`
+Presses a control. One that commits (send, delete, save) asks the owner first, and a yes runs it once. One that pays is
+never pressed.
+
+### `nunchiro hands set <app> <snapshot> <index> --text <text>|--stdin [--wait <0..45>]`
+Writes text into a field. A password field is refused.
+
+### `nunchiro hands select <app> <snapshot> <index> <option> [--wait <0..45>]`
+Picks an option of a menu button, list or tab group by its label.
+
+### `nunchiro hands menu <app> <snapshot> <item>... [--wait <0..45>]`
+Picks a menu bar item by its path, one word or quoted phrase for each level.
+
+### `nunchiro hands scroll <app> <snapshot> up|down`
+Scrolls the window one page.
 

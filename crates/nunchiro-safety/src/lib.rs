@@ -24,6 +24,7 @@ pub mod grants;
 pub mod hands;
 pub mod home_lock;
 pub mod outward;
+pub mod secret;
 pub mod step;
 
 pub use authorize::{
@@ -54,6 +55,7 @@ pub use outward::{
     OutwardRefusal, OutwardSink, OutwardTarget, classify_tool, classify_tool_in_home,
     decide_outward, publishes_in_home,
 };
+pub use secret::{Confirm, FieldFacts, FillFacts, FillPermit, FillRefusal, decide_fill};
 pub use step::{
     AskReason, CommitKind, FieldPaymentKind, HandsClass, HandsControlFacts, HandsScope,
     HandsVerbKind, LinkFacts, PaymentEvidence, STEP_STALE, ScopeRead, ShortcutFacts, StepDecision,

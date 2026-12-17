@@ -9,6 +9,7 @@ pub mod host;
 pub mod place;
 pub mod refusal;
 pub mod types;
+pub mod vault;
 
 pub use access::{
     AccessRow, AgentAccess, BrowserAccess, ClassifiedRequest, HUMAN_ONLY, HandsAccess,
@@ -22,3 +23,4 @@ pub use types::{
     AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
     PermissionChoice, RemoveStep, SeatClass, SessionState, SkipPermissions,
 };
+pub use vault::{FillKind, VaultItem};

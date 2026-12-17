@@ -28,7 +28,11 @@ test('settings_brand_colours: zero banned ember or working-blue words, accent fo
         e.remove();
         return c;
       };
-      const no = new Set(['--you', '--light-you', '--you-text', '--run', '--primary'].map(probe));
+      // --run is the accent in some schemes (dark), so it is banned only where it differs from the accent fill.
+      const fill = probe('--accent-fill');
+      const banned = ['--you', '--light-you', '--you-text', '--primary'];
+      if (probe('--run') !== fill) banned.push('--run');
+      const no = new Set(banned.map(probe));
       const out: string[] = [];
       // Theme preview cards and explicit chat-accent colour swatches show theme/accent samples as content.
       const exempt = (el: HTMLElement) =>

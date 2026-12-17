@@ -110,7 +110,7 @@ for (const pick of PICKS) {
     expect(contrast(hex(t.onPrimary), hex(t.accentFill)), 'label on the accent fill').toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex(t.accentFill), hex(t.panel)), 'switch track on the panel').toBeGreaterThanOrEqual(3);
     // A theme that derives its tokens (a catalog or imported one) paints exactly the derived fill.
-    if (pick.id.startsWith('imported:') || pick.id.startsWith('catalog:Catppuccin')) expect(t.accentFill).toBe(rgb(want['--accent-fill']));
+    if (pick.id !== LIGHT_PICK.id && pick.id !== DARK_PICK.id) expect(t.accentFill).toBe(rgb(want['--accent-fill']));
 
     const looks: [string, Pick<Look, 'track' | 'knob'>][] = [['Settings', await settingsSwitch(app)]];
     for (const kind of Object.keys(BARE) as (keyof typeof BARE)[]) looks.push([kind, await bare(app, kind)]);

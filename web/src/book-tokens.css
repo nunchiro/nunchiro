@@ -42,7 +42,6 @@
   --tide-300: #7fb0d6; /* working, focus (dark) */
   --tide-500: #5583a8; /* working dot (light) */
   --tide-550: #4f7fa8; /* focus ring (light) */
-  --tide-600: #4b79a0; /* accent fill (light): --on-primary reads on it at 4.5:1 */
   --tide-650: #355f86; /* legacy --run as words (light) */
   --ember-300: #f2a35a; /* needs you, every role (dark) */
   --ember-400: #e08a3c; /* needs-you glow (light) */

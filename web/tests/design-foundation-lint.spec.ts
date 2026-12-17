@@ -5,8 +5,8 @@
 // 4. Locks Design Book v0.5 token sync in web/src/book-tokens.css and web/src/themes/nunchiro.ts.
 // 5. Locks Design Book M04 Idle/Resting icon (`#st-idle`) and proves all contrast pairs in docs/design/design-book/index.html pass.
 // 6. Enforces that every user-facing `Settings > <Title>` reference across web, Rust, and guides names a live Settings rail page.
-// 7. Bans `arcspin` outside its keyframes (styles.css) and PlanStrip (chat/plan-strip.css), and any `var(--x)` without a
-//    fallback when `--x` is defined nowhere in web/src.
+// 7. Bans `arcspin` outside its keyframes (styles.css) and PlanStrip (chat/plan-strip.css), and any `var(--x)`, with or
+//    without a fallback, when `--x` is defined nowhere in web/src.
 // 8. Locks the HIG polish rules that CSS alone carries: contrast of dimmed or disabled text, focus rings, the Design Book switch,
 //    the 24px target floor and the long machine name.
 import { expect, test } from '@playwright/test';
@@ -298,14 +298,15 @@ test('undefined_css_variable_lint_self_test: a var() of a name nothing declares 
   expect([...defined].sort()).toEqual(['--from-code', '--known', '--set-at-run-time']);
   const css = {
     'ok.css': '.a { margin: var(--known) var(--from-code) var(--set-at-run-time, 1px); }',
-    'bad.css': '.a { color: var(--does-not-exist); }\n.b { color: var(--typo-with-fallback, red); }\n.c { color: var(--ghost); }',
+    'bad.css': '.a { color: var(--does-not-exist); }\n.b { color: var(--typo-with-fallback, red); }\n.c { color: var(--ghost); }\n.d { color: var(--outer-ghost, var(--known)); }',
   };
   expect(undefinedVars(css, defined)).toEqual([
     'bad.css:1: --does-not-exist is declared nowhere in web/src',
     'bad.css:2: --typo-with-fallback is declared nowhere in web/src',
     'bad.css:3: --ghost is declared nowhere in web/src',
+    'bad.css:4: --outer-ghost is declared nowhere in web/src',
   ]);
-  expect(undefinedVars(css, defined, new Set(['bad.css --ghost', 'bad.css --does-not-exist', 'bad.css --typo-with-fallback']))).toEqual([]);
+  expect(undefinedVars(css, defined, new Set(['bad.css --outer-ghost', 'bad.css --ghost', 'bad.css --does-not-exist', 'bad.css --typo-with-fallback']))).toEqual([]);
 });
 
 test('no_undefined_css_variable: every var(--x) in web/src/**/*.css names a custom property that web/src declares', () => {

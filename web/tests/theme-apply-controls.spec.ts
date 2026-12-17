@@ -57,7 +57,7 @@ test('theme_reaches_controls: with Catppuccin Mocha picked, the radio, selected 
       focus: getComputedStyle(document.documentElement).getPropertyValue('--focus-ring').trim(),
     };
   });
-  expect(got.radio).toBe(rgb(MOCHA['--text']));
+  expect(got.radio).toBe(rgb(MOCHA['--accent-fill']));
   expect(got.nav).toBe(got.select);
   expect(got.card).toBe(got.select);
   expect(got.select).not.toBe('rgba(0, 0, 0, 0)');

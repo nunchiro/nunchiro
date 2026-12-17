@@ -220,10 +220,8 @@ test('focus_ring_blue: a tree row and its head button show --ring-focus, the des
     await focused(grp.locator('.row.wt2'), 'shadow').toContain(`${neutral} 0px 0px 0px 2px inset`);
     await focused(grp.locator('.row.head button.n'), 'outline').toBe(`solid 2px ${neutral}`);
     await app.getByRole('button', { name: 'Settings', exact: true }).click();
-    // Settings Quiet-Chrome (FINAL-SPEC §4.9, Design Book v0.4): inside Settings, --ring-focus / --focus-ring resolve to neutral ink (--control-bg), not tide-blue --accent.
-    const ink = await probe(app, await tok(app, '--control-bg'));
-    expect(ink).not.toBe(neutral);
-    await focused(app.getByRole('searchbox', { name: 'Search settings' }), 'outline').toBe(`solid 2px ${ink}`);
+    // Settings keeps the same neutral focus ring as the rest of the window (controls-book.spec.ts, settings-brand-colours.spec.ts).
+    await focused(app.getByRole('searchbox', { name: 'Search settings' }), 'outline').toBe(`solid 2px ${neutral}`);
     await app.keyboard.press('Escape');
     await app.locator('.tab:not([data-tab="settings"])').first().click(); // back to a session tab
   }

@@ -19,9 +19,12 @@
   --primary: var(--accent-fill);
   --primary-hover: color-mix(in srgb, var(--accent-fill) 90%, var(--text));
   --primary-press: color-mix(in srgb, var(--accent-fill) 82%, var(--text));
-  accent-color: var(--accent-fill); /* native checks and radios here take the theme accent; the root's is ink */
   background: var(--page);
   color: var(--text);
+}
+/* styles.css sets accent-color on input and progress directly, so an ancestor value never reaches them. */
+.settings[role='region'] :is(input, progress) {
+  accent-color: var(--accent-fill);
 }
 .settings[role='region'][data-page='usage'],
 .settings[role='region'][data-page='providers'] {

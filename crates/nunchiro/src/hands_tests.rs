@@ -26,6 +26,26 @@ fn parses_every_verb() {
                 note: Some("Expired".into()),
             },
         ),
+        (
+            vec!["fill", "com.apple.Notes", "s1", "[3]", "--note", "Expired"],
+            HandsReq::FillRequest {
+                bundle_id: "com.apple.Notes".into(),
+                snapshot_id: "s1".into(),
+                index: 3,
+                kind: FillKind::Password,
+                note: Some("Expired".into()),
+            },
+        ),
+        (
+            vec!["code", "com.apple.Notes", "s1", "4"],
+            HandsReq::FillRequest {
+                bundle_id: "com.apple.Notes".into(),
+                snapshot_id: "s1".into(),
+                index: 4,
+                kind: FillKind::Code,
+                note: None,
+            },
+        ),
         (vec!["leases"], HandsReq::LeaseList),
         (
             vec!["done", "com.apple.Notes"],

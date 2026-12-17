@@ -68,6 +68,11 @@
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+/* Many saved sign-ins scroll in here, so the buttons stay in sight; a third one shows its top. */
+.hl-picks {
+  max-height: 160px;
+  overflow-y: auto;
+}
 .hl-read {
   display: flex;
   gap: 10px;

@@ -59,13 +59,14 @@ pub(crate) fn close_cards(sessions: &mut Sessions, cards: &[String], tell: bool)
         if matches!(item.owner, Some(OwnerAsk::Lease { .. })) {
             crate::hands::lease::disarm_if_idle(sessions.home()); // nothing may be left that the hotkey stops
         }
-        if tell && let Some(OwnerAsk::Step { hands: Some(w), .. }) = &item.owner {
+        if tell
+            && let Some(ask) = &item.owner
+            && let Some((_, _, _, summary, app)) = super::hands::runs(ask)
+        {
             let _ = sessions.memory_line(
                 &item.session_id,
                 format!(
-                    "Your Hands Step ({}) in {} no longer holds: this chat or the app moved on since. Its card is closed and nothing ran. Take a fresh snapshot and ask again if it is still needed.",
-                    w.verb_summary,
-                    w.display_app()
+                    "Your Hands Step ({summary}) in {app} no longer holds: this chat or the app moved on since. Its card is closed and nothing ran. Take a fresh snapshot and ask again if it is still needed."
                 ),
             );
         }

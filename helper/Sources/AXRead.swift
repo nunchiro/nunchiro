@@ -1510,7 +1510,6 @@ extension AXEngine {
                         : (!linked.isEmpty ? linked
                             : (!help.isEmpty ? help : (!labelFrom.isEmpty ? labelFrom : ident))))
                 let cleanLabel = Self.cleanAndRedactText(resolvedLabel, maxLen: 200)
-                let cleanIdent = Self.cleanAndRedactText(ident, maxLen: 120)
                 let filled = node.secureFieldIsFilled()
                 let idx = nextIdx
                 var stub: [String: Any] = [
@@ -1533,21 +1532,11 @@ extension AXEngine {
                 }
                 nextIdx += 1
                 estimatedBytes += cost
-                let stubWitness = ElementWitness(
-                    role: role.isEmpty ? "AXSecureTextField" : role,
-                    subrole: subrole,
-                    title: cleanLabel,
-                    label: cleanLabel,
-                    linkedLabel: linked,
-                    description: "",
-                    identifier: cleanIdent,
-                    frameHash: Self.frameHash(for: attrs.frame),
-                    isDefaultButton: false
-                )
                 if let real = node as? RealAXNode {
                     indexedMap[idx] = IndexedElement(
                         index: idx,
-                        witness: stubWitness,
+                        witness: secureWitness(
+                            node: node, attrs: attrs, linkedLabel: linked, expectedPid: expectedPid),
                         element: real.element,
                         isSecure: true
                     )

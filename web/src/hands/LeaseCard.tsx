@@ -19,7 +19,7 @@ import './hands-lease.css';
 const APPLE = 'APPLE';
 export const appName = (a: HandsLeaseTarget) => plain(a.app_name || a.bundle_id);
 /** The app a Mac app card is about; undefined for every other card. */
-const handsApp = (d: Decision): HandsLeaseTarget | undefined => (d.owner?.type === 'hands_handoff' ? d.owner.place : d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff' ? d.owner.hands : undefined);
+const handsApp = (d: Decision): HandsLeaseTarget | undefined => (d.owner?.type === 'hands_handoff' || d.owner?.type === 'hands_fill' ? d.owner.place : d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff' ? d.owner.hands : undefined);
 export const isHandsLease = (d: Decision) => d.owner?.type === 'lease' && !!d.owner.hands;
 
 export function HandsLeaseCard({ d, core, who, onAnswer, t }: { d: Decision; core: CoreClient; who: string; onAnswer: OnAnswer; t: T }) {
@@ -108,7 +108,7 @@ export function childHandsAsks(session: Session, owner: Decision[], sessions: Se
 
 /** One line in the head's chat: who waits and for which app. It only opens that chat; the head never answers. */
 export function HandsWaitRow({ head, child, app, d, onOpen, t }: { head: Session; child: Session; app: HandsLeaseTarget; d: Decision; onOpen: (d: Decision) => void; t: T }) {
-  const line = t(isHandsLease(d) ? 'hands.wait.lease' : d.owner?.type === 'hands_handoff' ? 'hands.sign.wait' : 'hands.wait.step', { who: '\u0001', app: '\u0002' });
+  const line = t(isHandsLease(d) ? 'hands.wait.lease' : d.owner?.type === 'hands_handoff' ? 'hands.sign.wait' : d.owner?.type === 'hands_fill' ? 'hands.fill.wait' : 'hands.wait.step', { who: '\u0001', app: '\u0002' });
   return (
     <p className="hl-wait" role="status" data-hands-wait={d.id}>
       <span>

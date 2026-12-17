@@ -226,6 +226,7 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     ("lease", PhoneTier::T3b),
     ("handoff", PhoneTier::T3b),
     ("hands_handoff", PhoneTier::T3b),
+    ("hands_fill", PhoneTier::T3b),
     ("machine_policy", PhoneTier::T3b),
 ];
 
@@ -246,7 +247,8 @@ fn owner_tier(ask: &OwnerAsk, kind: &str) -> PhoneTier {
         OwnerAsk::Step { hands: Some(_), .. }
         | OwnerAsk::Lease { hands: Some(_), .. }
         | OwnerAsk::Handoff { hands: Some(_), .. }
-        | OwnerAsk::HandsHandoff { .. } => PhoneTier::T3b,
+        | OwnerAsk::HandsHandoff { .. }
+        | OwnerAsk::HandsFill { .. } => PhoneTier::T3b,
         OwnerAsk::Schedule { change, .. } => match change.as_str() {
             "add" | "resume" => PhoneTier::T3a,
             "pause" => PhoneTier::T1,
@@ -399,6 +401,7 @@ fn owner_shape(
         | OwnerAsk::Lease { .. }
         | OwnerAsk::Handoff { .. }
         | OwnerAsk::HandsHandoff { .. }
+        | OwnerAsk::HandsFill { .. }
         | OwnerAsk::MachinePolicy { .. }
         | OwnerAsk::Unknown => owner_shape_tail(ask),
     }
@@ -427,7 +430,9 @@ fn owner_shape_tail(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<S
             }
             (Shape::Handoff, acts, vec![], None)
         }
-        OwnerAsk::HandsHandoff { note, .. } => (Shape::Handoff, vec![No], vec![], note.clone()),
+        OwnerAsk::HandsHandoff { note, .. } | OwnerAsk::HandsFill { note, .. } => {
+            (Shape::Handoff, vec![No], vec![], note.clone())
+        }
         OwnerAsk::MachinePolicy {
             summary, reason, ..
         } => (
@@ -597,7 +602,11 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
 pub(crate) fn mac_app_ask(d: &Decision) -> bool {
     matches!(
         d.owner,
-        Some(OwnerAsk::Lease { hands: Some(_), .. } | OwnerAsk::HandsHandoff { .. })
+        Some(
+            OwnerAsk::Lease { hands: Some(_), .. }
+                | OwnerAsk::HandsHandoff { .. }
+                | OwnerAsk::HandsFill { .. }
+        )
     )
 }
 

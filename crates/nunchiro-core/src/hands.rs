@@ -9,6 +9,7 @@
 pub mod allowlist;
 pub mod broker;
 mod door;
+pub mod fill;
 pub(crate) mod first_use;
 pub mod latch;
 pub mod lease;
@@ -21,6 +22,7 @@ pub mod stage;
 pub mod steer;
 pub mod step;
 pub mod taint;
+pub mod vault;
 pub mod verbs;
 pub mod wait;
 pub mod witness;
@@ -28,6 +30,7 @@ pub mod witness;
 use crate::caps::Reach;
 use crate::outbox::effect::{EffectStore, ReconcileOutcome};
 pub use door::HandsDoor;
+pub use nunchiro_vocab::FillKind;
 pub use nunchiro_wire::{
     HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply, HandsReq,
 };
@@ -138,6 +141,10 @@ pub trait OutboxBridge {
     fn card_is_open(&self, _card_id: &str) -> bool {
         false
     }
+    /// Whether an open fill or sign-in card of this session is for this app.
+    fn sign_in_card_is_open(&self, _session_id: &str, _bundle_id: &str) -> bool {
+        false
+    }
     /// The caller's run was started by a schedule: nobody is there to answer a card at once.
     fn unattended(&self) -> bool {
         false
@@ -184,6 +191,13 @@ pub(crate) fn is_owner_window_op(req: &HandsReq) -> bool {
             | HandsReq::AppAllow { .. }
             | HandsReq::AppRevoke { .. }
             | HandsReq::LeaseAllow { .. }
+            | HandsReq::FillAllow { .. }
+            | HandsReq::SecretSheet { .. }
+            | HandsReq::SecretSheetState { .. }
+            | HandsReq::CodePanel { .. }
+            | HandsReq::VaultList { .. }
+            | HandsReq::VaultRemove { .. }
+            | HandsReq::VaultWipe
     )
 }
 
@@ -913,30 +927,7 @@ fn handle_verb_or_allowlist(
             snapshot_id,
             verb,
         } => verbs::handle_verb(home, caller, target, snapshot_id, verb, outbox),
-        HandsReq::AppAllow {
-            bundle_id,
-            team_id,
-            electron,
-            allow_browser,
-        } => {
-            check_owner_not_under_holder(caller)?;
-            if !caller.owner_window {
-                return Err(HandsRefusalCode::PermissionDenied
-                    .format("a Mac app is allowed in the Nunchiro window on this Mac only"));
-            }
-            allowlist::AllowlistStore::with_lock(home, |store| {
-                store
-                    .allow(
-                        &bundle_id,
-                        &team_id,
-                        electron,
-                        allow_browser,
-                        crate::queue::now_ms(),
-                    )
-                    .map(|_| ())
-            })?;
-            Ok(HandsReply::Ack)
-        }
+        req @ HandsReq::AppAllow { .. } => handle_app_allow(home, caller, req),
         HandsReq::AppRevoke { bundle_id } => handle_app_revoke(home, caller, &bundle_id, outbox),
         HandsReq::AppAllowlist => {
             check_owner_not_under_holder(caller)?;
@@ -957,6 +948,13 @@ fn handle_verb_or_allowlist(
             reason,
             note,
         } => signin::request(home, caller, &bundle_id, &reason, note.as_deref(), outbox),
+        req @ (HandsReq::FillRequest { .. }
+        | HandsReq::SecretSheet { .. }
+        | HandsReq::SecretSheetState { .. }
+        | HandsReq::CodePanel { .. }
+        | HandsReq::VaultList { card_id: None }
+        | HandsReq::VaultRemove { .. }
+        | HandsReq::VaultWipe) => handle_sign_in_req(home, caller, req, outbox),
         HandsReq::LeaseList => {
             verbs::check_hands_caller(caller)?;
             lease::refresh_kill_switch_from_broker(home);
@@ -1004,6 +1002,66 @@ fn handle_verb_or_allowlist(
         } => handle_witness_pick(home, caller, bundle_id, window_id),
         other => live::handle_live_req(home, caller, other),
     }
+}
+
+fn handle_app_allow(
+    home: &Path,
+    caller: &HandsCaller,
+    req: HandsReq,
+) -> Result<HandsReply, String> {
+    let HandsReq::AppAllow {
+        bundle_id,
+        team_id,
+        electron,
+        allow_browser,
+    } = req
+    else {
+        unreachable!("the caller sends only this request here")
+    };
+    check_owner_not_under_holder(caller)?;
+    if !caller.owner_window {
+        return Err(HandsRefusalCode::PermissionDenied
+            .format("a Mac app is allowed in the Nunchiro window on this Mac only"));
+    }
+    let now = crate::queue::now_ms();
+    allowlist::AllowlistStore::with_lock(home, |store| {
+        store
+            .allow(&bundle_id, &team_id, electron, allow_browser, now)
+            .map(|_| ())
+    })?;
+    Ok(HandsReply::Ack)
+}
+
+/// A session asks for a saved sign-in in one field, and the owner's window looks after the saved ones.
+fn handle_sign_in_req(
+    home: &Path,
+    caller: &HandsCaller,
+    req: HandsReq,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    if let HandsReq::FillRequest {
+        bundle_id,
+        snapshot_id,
+        index,
+        kind,
+        note,
+    } = &req
+    {
+        let asked = fill::Asked {
+            bundle_id,
+            snapshot_id,
+            index: *index,
+            kind: *kind,
+            note: note.as_deref(),
+        };
+        return fill::request(home, caller, &asked, outbox);
+    }
+    check_owner_not_under_holder(caller)?;
+    if !caller.owner_window {
+        return Err(HandsRefusalCode::PermissionDenied
+            .format("saved sign-ins are for the Nunchiro window on this Mac only"));
+    }
+    vault::handle(home, req, outbox)
 }
 
 /// The owner takes the wheel or gives it back: Resume, Takeover, HandBack and the sign-in lock from the window on this
@@ -1068,8 +1126,9 @@ fn handle_witness_pick(
         return Err(HandsRefusalCode::AppDenied
             .format("hands_witness_pick requires an active Hands lease for this app"));
     }
-    signin::refuse_picture(home, &verified_bundle)?;
     let broker = broker::for_home(home);
+    let ticket = broker.app_ticket(&verified_bundle);
+    signin::refuse_picture(home, &verified_bundle)?;
     if !broker.status().available {
         stage::ensure_helper_running(home);
     }
@@ -1083,20 +1142,22 @@ fn handle_witness_pick(
     if let Some(wid) = window_id {
         payload["window_id"] = json!(wid);
     }
-    let data = broker.run_with_min_protocol(
+    let data = broker.run_picture(
         "witness_pick",
+        &ticket,
         payload,
         signin::picture_protocol(home, HANDS_PROTOCOL_VERSION),
         broker::BRIDGE_WAIT,
     )?;
-    store_picked_witness(home, &verified_bundle, &data)
+    store_picked_witness(home, &ticket, &data)
 }
 
 fn store_picked_witness(
     home: &Path,
-    verified_bundle: &str,
+    ticket: &broker::AppTicket,
     data: &Value,
 ) -> Result<HandsReply, String> {
+    let verified_bundle = ticket.bundle_id();
     if data.get("handoff").and_then(Value::as_bool) == Some(true) {
         witness::clear_latest(home);
         let detail = data
@@ -1144,18 +1205,21 @@ fn store_picked_witness(
         .to_string();
     let width = data.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
     let height = data.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let stored = witness::store_png_b64(
-        home,
-        png_b64,
-        claimed_sha,
-        verified_bundle,
-        &window_title,
-        width,
-        height,
-        None,
-        finish_ms,
-    )
-    .map_err(|e| {
+    let keep = || {
+        witness::store_png_b64(
+            home,
+            png_b64,
+            claimed_sha,
+            verified_bundle,
+            &window_title,
+            width,
+            height,
+            None,
+            finish_ms,
+        )
+    };
+    let kept = broker::for_home(home).if_open(ticket, keep);
+    let stored = kept.ok_or_else(|| steer::SIGNED_IN.told())?.map_err(|e| {
         witness::clear_latest(home);
         HandsRefusalCode::Handoff.format(&format!("pixel_witness_unavailable: {e}"))
     })?;

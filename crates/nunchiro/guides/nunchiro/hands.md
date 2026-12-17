@@ -26,6 +26,11 @@ nunchiro hands done Notes
   card with the app and the address; `--note` says why in one plain line. Never ask for a password in the chat. After
   they hand the app back, its text reads `[hidden after sign-in]` and actions are refused until the form is gone: look
   again later, and say so when you cannot go on.
+- `fill <app> <snapshot> <index>` when a sign-in needs a password the owner may have saved, and `code` in the same way
+  for a one-time code. You name the field; the owner picks the sign-in on a card, and you never learn which one or what
+  it holds. The app is then locked for you as after a hand-off, so the owner presses the sign-in button. When a code is
+  asked next, take a fresh snapshot (labels only) and use `code`: for two minutes the same yes can cover it. When the
+  answer says `by_hand`, or the app did not keep the password, use `handoff` and do not try again.
 - `done` when you finish, so the owner sees that nothing holds the app.
 
 ## When the owner has to answer
@@ -43,4 +48,5 @@ The exit code says who acts next:
 - `5`: refused. Do not look for another way to do the same thing.
 - `1`: an error, or an action that may have run. Read the line, take a fresh snapshot and look first.
 
-Passwords, sign-in codes and payments are always the owner's.
+Passwords, sign-in codes and payments are always the owner's. `🔒 Password for <app>` in the owner's message says that they
+saved one for that app. It holds no password and opens nothing for you, so ask with `fill`.

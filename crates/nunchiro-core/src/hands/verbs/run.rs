@@ -4,10 +4,12 @@ use super::facts::{
     redact_json_reply, redact_snapshot_reply, update_live_cursor,
 };
 use super::{mint_target_permit, permit_for, verb_act};
+use crate::hands::broker::AppTicket;
 use crate::hands::lease::{OpEnd, OpHold};
 use crate::hands::wait::{How, Outcome};
 use crate::hands::{
-    HandsCaller, OutboxBridge, broker, latch, lease, signin, stage, steer, step, taint, witness,
+    HandsCaller, OutboxBridge, broker, fill, latch, lease, signin, stage, steer, step, taint,
+    witness,
 };
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
@@ -83,8 +85,8 @@ impl HelperVerbOpts<'_> {
 fn run_helper_verb(
     home: &Path,
     caller: &HandsCaller,
-    permit: HandsAppPermit,
-    allow_browser: bool,
+    (permit, allow_browser): (HandsAppPermit, bool),
+    ticket: &AppTicket,
     verb: &HandVerb,
     opts: HelperVerbOpts<'_>,
 ) -> (bool, Result<Value, String>) {
@@ -123,7 +125,7 @@ fn run_helper_verb(
     }
     drop(permit);
     stage::ensure_helper_running(home);
-    broker::for_home(home).run_verb(payload, opts.min_protocol, opts.deadline.left())
+    broker::for_home(home).run_verb(ticket, payload, opts.min_protocol, opts.deadline.left())
 }
 
 /// Whether a verb may still start the helper: not after the session moved on from `epoch` (0: a read, which belongs to
@@ -185,6 +187,8 @@ pub(super) fn dispatch_targeted_verb(
     let (permit, allow_browser) = permit_for(home, caller, bundle_id)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
+    let broker = broker::for_home(home);
+    let ticket = broker.app_ticket(&verified_bundle);
     // The epoch from before the helper looks: a message that arrives meanwhile makes this snapshot an old one.
     let stamp = caller
         .session_id
@@ -226,8 +230,8 @@ pub(super) fn dispatch_targeted_verb(
     let (_, data) = run_helper_verb(
         home,
         caller,
-        permit,
-        allow_browser,
+        (permit, allow_browser),
+        &ticket,
         verb,
         HelperVerbOpts {
             snapshot_id: snapshot_id.as_deref(),
@@ -235,15 +239,12 @@ pub(super) fn dispatch_targeted_verb(
             ..HelperVerbOpts::new(deadline)
         },
     );
+    if !broker.is_open(&ticket) {
+        return Ok(held_reply(verb, steer::SIGNED_IN));
+    }
     let mut data = data?;
     // Strip any raw `png_b64` unconditionally so pixel payloads never leak to agent/caller replies.
-    let _ = ingest_witness_png(
-        home,
-        &verified_bundle,
-        &mut data,
-        None,
-        crate::queue::now_ms(),
-    );
+    let _ = ingest_witness_png(home, &ticket, &mut data, None, crate::queue::now_ms());
     if hidden {
         signin::hide(&mut data);
         data["read"] = json!("hidden_after_sign_in");
@@ -322,6 +323,8 @@ pub(super) fn handle_screenshot(
     let (permit, allow_browser) = permit_for(home, caller, t)?;
     let verified_bundle = permit.bundle_id().to_string();
     let verified_team = permit.team_id().to_string();
+    let broker = broker::for_home(home);
+    let ticket = broker.app_ticket(&verified_bundle);
     let verb = HandVerb::Screenshot {
         window: window.to_string(),
     };
@@ -334,7 +337,7 @@ pub(super) fn handle_screenshot(
     if signin::hides(home, &verified_bundle, deadline.left()) {
         return Ok(held_reply(&verb, steer::SIGNED_IN));
     }
-    if !broker::for_home(home).status().available {
+    if !broker.status().available {
         drop(permit);
         witness::clear_latest(home);
         return Ok(screenshot_handoff(
@@ -345,8 +348,8 @@ pub(super) fn handle_screenshot(
     let (_, shot) = run_helper_verb(
         home,
         caller,
-        permit,
-        allow_browser,
+        (permit, allow_browser),
+        &ticket,
         &verb,
         HelperVerbOpts {
             min_protocol: signin::picture_protocol(home, nunchiro_wire::HANDS_PROTOCOL_VERSION),
@@ -360,7 +363,7 @@ pub(super) fn handle_screenshot(
     {
         return Ok(held_reply(&verb, held));
     }
-    if taint::locked(home, &verified_bundle) {
+    if !broker.is_open(&ticket) || taint::locked(home, &verified_bundle) {
         return Ok(held_reply(&verb, steer::SIGNED_IN));
     }
     let mut data = match shot {
@@ -395,7 +398,7 @@ pub(super) fn handle_screenshot(
         });
     }
     let now_ms = crate::queue::now_ms();
-    let Some((sha, _)) = ingest_witness_png(home, &verified_bundle, &mut data, None, now_ms) else {
+    let Some((sha, _)) = ingest_witness_png(home, &ticket, &mut data, None, now_ms) else {
         witness::clear_latest(home);
         return Ok(screenshot_handoff(
             window,
@@ -424,6 +427,7 @@ struct Act<'a> {
     kind: HandsVerbKind,
     verb: &'a HandVerb,
     stamp: steer::Stamp,
+    ticket: AppTicket,
     deadline: Deadline,
 }
 
@@ -440,6 +444,10 @@ impl Act<'_> {
             verb: self.verb.verb_name().to_string(),
             data,
         }
+    }
+
+    fn is_open(&self) -> bool {
+        broker::for_home(self.home).is_open(&self.ticket)
     }
 
     fn opts(&self) -> HelperVerbOpts<'_> {
@@ -463,12 +471,12 @@ impl Act<'_> {
     /// Read-only helper check BEFORE a verb runs (never execute first), requiring `HANDS_ACT_PROTOCOL` so an older
     /// helper cannot bypass scoped facts or a stop. `approved`: the state the owner said Yes to.
     fn check(&self, approved: Option<&str>) -> Result<Checked, String> {
-        let (permit, allow_browser) = self.permit()?;
+        let permit = self.permit()?;
         let (_, inspect) = run_helper_verb(
             self.home,
             self.caller,
             permit,
-            allow_browser,
+            &self.ticket,
             self.verb,
             HelperVerbOpts {
                 precheck: true,
@@ -476,7 +484,7 @@ impl Act<'_> {
             },
         );
         // What the helper read while the owner began to sign in goes on no card.
-        if taint::locked(self.home, &self.bundle) {
+        if !self.is_open() || taint::locked(self.home, &self.bundle) {
             return Ok(Checked::Off(held_data(steer::SIGNED_IN)));
         }
         let mut inspect = match inspect {
@@ -486,11 +494,11 @@ impl Act<'_> {
         };
         if inspect.get("handoff").and_then(Value::as_bool) == Some(true) {
             let now_ms = crate::queue::now_ms();
-            let _ = ingest_witness_png(self.home, &self.bundle, &mut inspect, None, now_ms);
+            let _ = ingest_witness_png(self.home, &self.ticket, &mut inspect, None, now_ms);
             redact_json_reply(&mut inspect);
             return Ok(Checked::Off(inspect));
         }
-        let witness = parse_precheck_witness(self.home, &self.bundle, inspect)?;
+        let witness = parse_precheck_witness(self.home, &self.ticket, inspect)?;
         let menu_refs: Vec<&str> = match self.verb {
             HandVerb::Menu { path } => path.iter().map(String::as_str).collect(),
             _ => Vec::new(),
@@ -517,7 +525,7 @@ impl Act<'_> {
     ) -> (OpEnd, Result<Value, String>) {
         let leases = lease::for_home(self.home);
         let (started, mut res) = match self.ready(&hold, witness) {
-            Ok((permit, allow_browser)) => {
+            Ok(permit) => {
                 if let Some(w) = witness
                     && let Some(ring) = &w.element_ring
                 {
@@ -535,7 +543,7 @@ impl Act<'_> {
                     self.home,
                     self.caller,
                     permit,
-                    allow_browser,
+                    &self.ticket,
                     self.verb,
                     HelperVerbOpts {
                         run: Some(RunOpts {
@@ -554,8 +562,8 @@ impl Act<'_> {
         if let Ok(data) = &mut res {
             // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
             let now_ms = crate::queue::now_ms();
-            let _ = ingest_witness_png(self.home, &self.bundle, data, None, now_ms);
-            if taint::locked(self.home, &self.bundle) {
+            let _ = ingest_witness_png(self.home, &self.ticket, data, None, now_ms);
+            if !self.is_open() || taint::locked(self.home, &self.bundle) {
                 signin::hide(data);
             }
         }
@@ -671,7 +679,7 @@ impl Act<'_> {
                 bundle_id: self.bundle.clone(),
                 team_id: self.team.clone(),
                 snapshot_id: self.snapshot_id.to_string(),
-                verb: self.verb.clone(),
+                act: step::StepAct::Verb(self.verb.clone()),
                 state_hash: state.clone(),
                 stamp: self.stamp.clone(),
             },
@@ -689,7 +697,7 @@ fn ref_stale(detail: &str) -> Value {
     json!({ "handoff": true, "reason": "ref_stale", "detail": detail })
 }
 
-fn ensure_kill_switch_for_session_action(
+pub(in crate::hands) fn ensure_kill_switch_for_session_action(
     home: &Path,
     session_id: &str,
     verified_bundle: &str,
@@ -766,8 +774,12 @@ pub(crate) fn run_approved(
     outbox: &impl OutboxBridge,
 ) -> Outcome {
     let step::OpenStep { step: s, hold } = open;
+    let verb = match &s.act {
+        step::StepAct::Verb(verb) => verb,
+        step::StepAct::Fill(target) => return fill::run_approved(home, &s, target, hold),
+    };
     let caller = HandsCaller::for_session(&s.session_id);
-    let Some(kind) = verb_act(&s.verb) else {
+    let Some(kind) = verb_act(verb) else {
         lease::for_home(home).settle_op(hold, OpEnd::NotStarted);
         let line = format!("Your Hands Step ({summary}) in {app} is not an action. Nothing ran.");
         return Outcome { how: How::No, line };
@@ -780,13 +792,14 @@ pub(crate) fn run_approved(
         team: s.team_id.clone(),
         snapshot_id: &s.snapshot_id,
         kind,
-        verb: &s.verb,
+        verb,
         stamp: s.stamp.clone(),
+        ticket: broker::for_home(home).app_ticket(&s.bundle_id),
         deadline: Deadline::start(),
     };
     let (end, res) = act.run_checked(hold, &s.state_hash, outbox);
     let reply = res.map(|data| act.reply(data));
-    super::record_verb_outcome(home, &caller, &s.bundle_id, &s.verb, &reply, None);
+    super::record_verb_outcome(home, &caller, &s.bundle_id, verb, &reply, None);
     let yes = format!("The owner said yes to your Hands Step ({summary}) in {app}");
     let why = || match &reply {
         Ok(HandsReply::VerbResult { data, .. }) => ["waiting", "detail", "reason"]
@@ -893,6 +906,7 @@ pub(super) fn dispatch_for_caller(
             kind,
             verb,
             stamp,
+            ticket: broker::for_home(home).app_ticket(permit.bundle_id()),
             deadline,
         },
         outbox,

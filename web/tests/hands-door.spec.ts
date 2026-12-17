@@ -194,7 +194,7 @@ test('mac_apps_list_shows_the_allowed_apps_and_removes_one', async ({ app, core 
   await goPage(app, 'approvals');
   const list = app.getByRole('region', { name: 'Mac apps' });
   await expect(list).toContainText('Apps you let agents control on this Mac.');
-  await expect(list.locator('.snm')).toHaveText(['Notes', 'com.tinyspeck.slackmacgap']);
+  await expect(list.locator('[data-row^="macApp."] .snm')).toHaveText(['Notes', 'com.tinyspeck.slackmacgap']);
   await expect(list.locator('[data-row="macApp.com.apple.Notes"]')).toContainText('Apple · com.apple.Notes');
   await expect(list.locator('input, select')).toHaveCount(0); // a plain list: nothing to set per app
   await list.getByRole('button', { name: 'Remove Notes' }).click();

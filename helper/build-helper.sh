@@ -1,7 +1,9 @@
 #!/bin/sh
 # Builds the nested Nunchiro Hands.app Swift helper bundle (LSUIElement, own bundle ID per channel).
 # Usage:
-#   helper/build-helper.sh --out <dest-dir> [--channel dev|release|rc] [--version <semver>] [--build <num>]
+#   helper/build-helper.sh --out <dest-dir> [--channel dev|release|rc] [--version <semver>] [--build <num>] [--team <id>]
+# --team: the signing team whose certificate this build will get. The helper saves sign-ins only when its own signature
+# proves exactly this team; without it, only "Use once" works.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
@@ -10,6 +12,7 @@ out_dir=""
 channel="dev"
 version=""
 build_num="1"
+team=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -17,6 +20,7 @@ while [ $# -gt 0 ]; do
     --channel) channel=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --build) build_num=$2; shift 2 ;;
+    --team) team=$2; shift 2 ;;
     *) echo "build-helper: unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -27,6 +31,14 @@ case "$channel" in
   dev|release) bundle_id="dev.nunchiro.app.hands" ;;
   rc) bundle_id="dev.nunchiro.app.rc.hands" ;;
   *) echo "build-helper: invalid --channel $channel (expected dev|release|rc)" >&2; exit 2 ;;
+esac
+
+# It becomes a Swift string, so nothing but a team id may get there.
+case "$team" in
+  "") ;;
+  *[!A-Z0-9]*) echo "build-helper: invalid --team" >&2; exit 2 ;;
+  ??????????) ;;
+  *) echo "build-helper: invalid --team" >&2; exit 2 ;;
 esac
 
 if [ -z "$version" ]; then
@@ -42,6 +54,11 @@ sed -e "s|__BUNDLE_ID__|$bundle_id|g" \
     -e "s|__BUILD__|$build_num|g" \
     "$root/helper/Info.plist.in" > "$bundle/Contents/Info.plist"
 
+# In the program itself and not in a file beside it: whoever signs the bundle again can change such a file.
+made=$(mktemp -d "${TMPDIR:-/tmp}/nunchiro-helper.XXXXXX")
+trap 'rm -rf "$made"' EXIT
+printf '/// Made by build-helper.sh.\nenum HelperBuild {\n    static let team = "%s"\n}\n' "$team" > "$made/HelperBuild.swift"
+
 arch=$(uname -m)
 swiftc -O \
   -target "${arch}-apple-macosx15.0" \
@@ -50,6 +67,7 @@ swiftc -O \
   -framework ApplicationServices \
   -framework Security \
   -framework CryptoKit \
+  -framework LocalAuthentication \
   -framework Carbon \
   -framework ScreenCaptureKit \
   -framework CoreGraphics \
@@ -73,10 +91,15 @@ swiftc -O \
   "$root/helper/Sources/AXFacts.swift" \
   "$root/helper/Sources/AXAct.swift" \
   "$root/helper/Sources/SignIn.swift" \
+  "$root/helper/Sources/OneTimeCode.swift" \
+  "$root/helper/Sources/Vault.swift" \
+  "$root/helper/Sources/VaultSheet.swift" \
+  "$root/helper/Sources/SecretFill.swift" \
   "$root/helper/Sources/CalendarBridge.swift" \
   "$root/helper/Sources/RemindersBridge.swift" \
   "$root/helper/Sources/NotesBridge.swift" \
   "$root/helper/Sources/ShortcutsBridge.swift" \
+  "$made/HelperBuild.swift" \
   "$root/helper/Sources/main.swift" \
   -o "$bundle/Contents/MacOS/Nunchiro Hands"
 

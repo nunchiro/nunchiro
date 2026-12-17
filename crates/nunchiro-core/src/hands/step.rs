@@ -29,9 +29,16 @@ pub struct NewStep {
     pub bundle_id: String,
     pub team_id: String,
     pub snapshot_id: String,
-    pub verb: HandVerb,
+    pub act: StepAct,
     pub state_hash: String,
     pub stamp: Stamp,
+}
+
+/// What the owner's Yes runs.
+#[derive(Debug, Clone)]
+pub enum StepAct {
+    Verb(HandVerb),
+    Fill(Box<super::fill::Target>),
 }
 
 /// A Step whose card waits for the owner. It holds the one op its Yes runs.
@@ -154,7 +161,12 @@ pub(crate) fn dead_cards(queue: &Queue) -> Vec<String> {
     queue
         .owner_items()
         .into_iter()
-        .filter(|i| matches!(i.owner, Some(OwnerAsk::Step { hands: Some(_), .. })))
+        .filter(|i| {
+            matches!(
+                i.owner,
+                Some(OwnerAsk::Step { hands: Some(_), .. } | OwnerAsk::HandsFill { .. })
+            )
+        })
         .map(|i| i.id)
         .filter(|card| !is_open(home, card))
         .collect()
@@ -514,7 +526,7 @@ pub fn build_pay_handoff_card(
     }
 }
 
-/// Returns `true` when `ask` is a Hands Mac-app `Lease`, `Step`, payment or sign-in hand-off card.
+/// Returns `true` when `ask` is a Hands Mac-app `Lease`, `Step`, payment, sign-in hand-off or fill card.
 pub fn is_hands_card(ask: &OwnerAsk) -> bool {
     matches!(
         ask,
@@ -522,6 +534,7 @@ pub fn is_hands_card(ask: &OwnerAsk) -> bool {
             | OwnerAsk::Lease { hands: Some(_), .. }
             | OwnerAsk::Handoff { hands: Some(_), .. }
             | OwnerAsk::HandsHandoff { .. }
+            | OwnerAsk::HandsFill { .. }
     )
 }
 

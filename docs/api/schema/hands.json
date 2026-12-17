@@ -1,5 +1,21 @@
 {
   "$defs": {
+    "FillKind": {
+      "description": "Which part of a sign-in goes into a field.",
+      "oneOf": [
+        {
+          "enum": [
+            "password"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "code",
+          "description": "A one-time code, made by the helper at the moment it is used.",
+          "type": "string"
+        }
+      ]
+    },
     "HandVerb": {
       "description": "Closed Layer 2 `AXUIElement` verb set (zero raw coordinates, zero keystroke synthesis,\nzero `CGVirtualDisplay`, zero foreground pointer hijack).",
       "oneOf": [
@@ -204,7 +220,8 @@
         "hands_effect_blocked",
         "hands_peer_untrusted",
         "hands_app_denied",
-        "hands_handoff"
+        "hands_handoff",
+        "hands_vault_locked"
       ],
       "type": "string"
     },
@@ -550,6 +567,55 @@
             "place",
             "moved",
             "in_control"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/VaultItem"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "hands_vault_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "item": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VaultItem"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sheet": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_secret_sheet",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sheet",
+            "state"
           ],
           "type": "object"
         },
@@ -1510,6 +1576,176 @@
         {
           "additionalProperties": false,
           "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/FillKind"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_fill_request",
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id",
+            "snapshot_id",
+            "index",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_fill_allow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "card_id",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_secret_sheet",
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session_id",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_secret_sheet_state",
+              "type": "string"
+            },
+            "sheet": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "sheet"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_code_panel",
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session_id",
+            "bundle_id",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_vault_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_vault_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_vault_wipe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "caller_key": {
               "type": "string"
             },
@@ -1737,6 +1973,64 @@
       "required": [
         "origin",
         "domain"
+      ],
+      "type": "object"
+    },
+    "VaultItem": {
+      "description": "One saved sign-in, as the list names it. It belongs to one app and one address, and is good for no other.",
+      "properties": {
+        "app_bundle_id": {
+          "type": "string"
+        },
+        "created_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "has_password": {
+          "default": false,
+          "type": "boolean"
+        },
+        "has_totp": {
+          "default": false,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "description": "The owner's own name for it.",
+          "type": "string"
+        },
+        "once": {
+          "description": "Held in the helper's memory for one use and never saved.",
+          "type": "boolean"
+        },
+        "origin": {
+          "description": "The address of the page it was saved for. Absent: a screen of the app itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "used_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "app_bundle_id",
+        "team_id",
+        "created_at_ms"
       ],
       "type": "object"
     },

@@ -30,6 +30,7 @@ import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
 import { SkillDiffCard } from './SkillDiffCard';
 import { HandsLeaseCard, isHandsLease } from '../hands/LeaseCard';
+import { FillCard, isFill } from '../hands/FillCard';
 import { isSignIn, SignInCard } from '../hands/SignInCard';
 import { AfterReading, HandoffCard, LeaseCard, StepCard } from './StepCard';
 import { UnknownOwnerCard } from './UnknownOwnerCard';
@@ -261,7 +262,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const outbox = owner.filter((d) => d.owner?.type === 'outward'); // ticket 1002 lane 2
   const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook' || d.owner?.type === 'goal_end'); // ticket 1113; the playbook card
   const setups = owner.filter((d) => d.owner?.type === 'setup');
-  const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff' || isSignIn(d));
+  const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff' || isSignIn(d) || isFill(d));
   const machinePolicies = owner.filter((d) => d.owner?.type === 'machine_policy');
   const unknownAsks = owner.filter(isUnknownOwnerAsk);
   const count = waitingCount(sessions, owner);
@@ -377,6 +378,8 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
               <StepCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />
             ) : isSignIn(d) ? (
               <SignInCard key={d.id} d={d} core={core} who={((s) => (s ? whoOf(s) : t('decisions.someSession')))(byId.get(d.session_id))} onAnswer={onAnswer} t={t} />
+            ) : isFill(d) ? (
+              <FillCard key={d.id} d={d} core={core} who={((s) => (s ? whoOf(s) : t('decisions.someSession')))(byId.get(d.session_id))} onAnswer={onAnswer} t={t} />
             ) : isHandsLease(d) ? (
               <HandsLeaseCard key={d.id} d={d} core={core} who={((s) => (s ? whoOf(s) : t('decisions.someSession')))(byId.get(d.session_id))} onAnswer={onAnswer} t={t} />
             ) : d.owner?.type === 'lease' ? (

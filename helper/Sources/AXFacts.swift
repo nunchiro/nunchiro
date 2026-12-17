@@ -468,19 +468,57 @@ extension AXEngine {
         return (onConsole: true, screenLocked: locked)
     }
 
-    static func originKey(from urlString: String) -> String? {
-        guard let url = URL(string: urlString),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
-              var host = url.host?.lowercased(), !host.isEmpty else {
-            return nil
+    /// The origin of a web address, the same as the core reads (`nunchiro_vocab::WebPlace`): both judge whether two pages
+    /// are one. Nil for anything that is not a plain `http` or `https` address. `Fixtures/origins.tsv` holds both to it.
+    static func originKey(from address: String) -> String? {
+        // By scalars: a letter mark after a slash would make one `Character` of the two.
+        guard let mark = address.range(of: "://", options: .literal) else { return nil }
+        let scheme = address[..<mark.lowerBound].lowercased()
+        guard scheme == "https" || scheme == "http" else { return nil }
+        let authority = address[mark.upperBound...].unicodeScalars.prefix { !"/?#\\".unicodeScalars.contains($0) }
+        // `https://bank.com@evil.com` is evil.com.
+        var host = authority.split(separator: "@", omittingEmptySubsequences: false).last ?? authority[...]
+        var after = ""
+        if let colon = host.lastIndex(of: ":"), host.last != "]" {
+            let port = String(host[host.index(after: colon)...])
+            host = host[..<colon]
+            guard port.isEmpty || UInt16(port) != nil else { return nil }
+            if !port.isEmpty && port != (scheme == "https" ? "443" : "80") { after = ":\(port)" }
         }
-        // `URL.host` drops the brackets of an IPv6 address, and without them its colons read as a port.
-        if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
-        if let port = url.port {
-            return "\(scheme)://\(host):\(port)"
+        return asciiHost(String(host)).map { "\(scheme)://\($0)\(after)" }
+    }
+
+    /// Nil for a host that no browser would open, or that could be read in two ways.
+    private static func asciiHost(_ raw: String) -> String? {
+        if raw.hasPrefix("["), raw.hasSuffix("]") {
+            var ip = in6_addr()
+            var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+            guard !raw.contains("%"), inet_pton(AF_INET6, String(raw.dropFirst().dropLast()), &ip) == 1,
+                  inet_ntop(AF_INET6, &ip, &text, socklen_t(text.count)) != nil
+            else { return nil }
+            let shown = String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            // The core writes only a mapped address with dots.
+            return shown.contains(".") && !shown.hasPrefix("::ffff:") ? nil : "[\(shown)]"
         }
-        return "\(scheme)://\(host)"
+        var host = (raw.hasSuffix(".") ? String(raw.dropLast()) : raw).lowercased()
+        if !host.utf8.allSatisfy({ $0 < 0x80 }) {
+            guard let made = URLComponents(string: "https://\(host)/")?.encodedHost else { return nil }
+            host = made
+        }
+        let labels = host.utf8.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
+        let fine = labels.allSatisfy { label in
+            (1...63).contains(label.count) && label.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }
+        }
+        return fine && host.utf8.count <= 253 ? host : nil
+    }
+
+    /// The origin of the frame nearest to a field and of the page around all of them. `around` holds every page between
+    /// them, from the inside out. A page without an address leaves the nearest one unknown, and a frame of another origin
+    /// anywhere in between is the one to name: whoever made it can have put the next one into it.
+    static func frameOrigins(_ around: [String?]) -> (near: String?, out: String?)? {
+        guard let out = around.last else { return nil }
+        guard !around.contains(nil) else { return (nil, out) }
+        return (around.first { $0 != out } ?? out, out)
     }
 
     // MARK: - Menu Policy
@@ -822,23 +860,21 @@ extension AXEngine {
         // Collect inner (nearest) and outer (outermost) AXWebArea URLs & normalized origins.
         var pageUrlInner = ""
         var pageUrlOuter = ""
-        var originInner = ""
-        var originOuter = ""
-        var inWebContent = false
+        var origins: [String?] = []
         for item in chainFromTarget {
             if item.attrs.role.value == "AXWebArea" {
-                inWebContent = true
                 let urlStr = item.attrs.url.value ?? ""
+                origins.append(Self.originKey(from: urlStr))
                 if !urlStr.isEmpty {
-                    let normOrigin = Self.originKey(from: urlStr) ?? ""
                     if pageUrlInner.isEmpty { pageUrlInner = urlStr }
                     pageUrlOuter = urlStr
-                    if originInner.isEmpty { originInner = normOrigin }
-                    originOuter = normOrigin
                 }
             }
         }
         let pageUrl = !pageUrlInner.isEmpty ? pageUrlInner : pageUrlOuter
+        let frames = Self.frameOrigins(origins)
+        let (originInner, originOuter) = (frames?.near ?? "", frames?.out ?? "")
+        let inWebContent = frames != nil
 
         // 1. Check if any ancestor is a modal sheet/dialog: NEVER let an inner AXToolbar, <form>,
         //    or group inside an AXSheet/AXDialog hide `in_sheet_or_dialog` or sibling amounts.
@@ -1564,6 +1600,12 @@ extension AXEngine {
             linkPageUrl: linkPageUrl,
             targetValueLuhn: valueLuhn
         )
+    }
+
+    /// What a password field is known by from a snapshot to its fill. It stays in here: the reply has the field's label
+    /// only. Made as the later read makes it, or a field without a title would never be the same again.
+    func secureWitness(node: any AXNode, attrs: BatchedNodeAttrs, linkedLabel: String, expectedPid: pid_t) -> ElementWitness {
+        computeWitnessFromBatched(node: node, attrs: attrs, linkedLabel: linkedLabel, expectedPid: expectedPid)
     }
 
     func computeWitness(

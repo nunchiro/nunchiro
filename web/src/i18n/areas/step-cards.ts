@@ -51,6 +51,20 @@ declare module '../index' {
     'step.err.handsSuperseded': true;
     'step.err.handsNotStarted': true;
     'step.err.handsLockStays': true;
+    'step.err.vaultKeychain': true;
+    'step.err.vaultUnsigned': true;
+    'step.err.vaultTouch': true;
+    'step.err.vaultItem': true;
+    'step.err.vaultStuck': true;
+    'step.err.vaultDamaged': true;
+    'step.err.vaultUnsure': true;
+    'step.err.vaultNoCard': true;
+    'step.err.codeUsed': true;
+    'step.err.codeByHand': true;
+    'step.err.vaultSheet': true;
+    'step.err.fillByHand': true;
+    'step.err.vaultList': true;
+    'step.err.vaultWindow': true;
   }
 }
 
@@ -104,6 +118,20 @@ export const en = {
   'step.err.handsSuperseded': 'The agent has moved on since this card was made, so nothing was pressed.',
   'step.err.handsNotStarted': 'The action could not start, so nothing was pressed. The agent has to ask again.',
   'step.err.handsLockStays': 'The sign-in lock could not be cleared, so agents still cannot see or use the app. Check that the disk has free space, then try again.',
+  'step.err.vaultKeychain': 'Your login keychain is locked. Unlock it in Keychain Access, then try again.',
+  'step.err.vaultUnsigned': 'This build of Nunchiro Hands is not signed, so it cannot use saved sign-ins.',
+  'step.err.vaultTouch': 'Nobody confirmed it with Touch ID or the Mac password, so nothing happened. Try again.',
+  'step.err.vaultItem': 'This sign-in is gone, or it is for another app or address. Pick another one.',
+  'step.err.vaultStuck': 'The keychain did not delete every sign-in. Try again.',
+  'step.err.vaultDamaged': 'A saved sign-in is damaged or was changed by another program, so Nunchiro uses none of them. Delete all of them in Settings > Permissions & Approvals, then add them again.',
+  'step.err.vaultUnsure': 'Nunchiro Hands did not say whether this was deleted. Look at the list before you try again.',
+  'step.err.vaultNoCard': 'No open card asks for a sign-in in this app any more, so nothing opened.',
+  'step.err.codeUsed': 'The code of this moment was used already. Try again in a few seconds.',
+  'step.err.codeByHand': 'Nunchiro shows a code only while you have control of the app. Press “I’ll do it” first.',
+  'step.err.vaultSheet': 'The window for the password did not open. Try again.',
+  'step.err.fillByHand': 'Nunchiro does not fill a password here. Sign in by hand in the app.',
+  'step.err.vaultList': 'Nunchiro Hands could not read the saved sign-ins. Try again.',
+  'step.err.vaultWindow': 'Saved sign-ins work only in the Nunchiro window on this Mac, and not in a Nunchiro that an agent started.',
 };
 
 export const ko = {

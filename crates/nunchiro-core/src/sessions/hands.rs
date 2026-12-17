@@ -11,6 +11,8 @@ pub(crate) const WINDOW_ONLY: &str =
     "hands_permission_denied: a Hands card is approved in the Nunchiro window on this Mac only";
 
 const BY_HAND_NO_YES: &str = "hands_permission_denied: this card has no yes; press \"I'll do it\" in the Nunchiro window on this Mac";
+const FILL_NO_YES: &str =
+    "hands_permission_denied: pick the sign-in on this card in the Nunchiro window on this Mac";
 const BY_HAND_NOW: &str =
     "hands_effect_blocked: you work in this app now; press \"Done, go on\" on its card first";
 
@@ -113,6 +115,33 @@ pub(crate) fn pending_hands_approval_for_request(
         }) => Some(yes(&witness.bundle_id, &witness.team_id, true, false)),
         _ => None,
     }
+}
+
+/// The fill card `item`: what its Yes needs, the place it is for and whether it still has a field to fill.
+pub(crate) fn pending_fill(
+    sessions: &Sessions,
+    item: &str,
+) -> Result<(PendingYes, nunchiro_vocab::VerifiedPlace), String> {
+    let decision = sessions.queue.owner_decision(item);
+    // Closed or answered since: the queue says so in its own words.
+    let decision = match decision {
+        Some(d) => d,
+        None => sessions.queue.decision(item)?,
+    };
+    let Some(OwnerAsk::HandsFill { place, .. }) = decision.owner else {
+        return Err(nunchiro_wire::HandsRefusalCode::UnsupportedOp
+            .format("this card does not ask for a saved sign-in"));
+    };
+    let yes = PendingYes {
+        item: item.to_string(),
+        home: sessions.home().to_path_buf(),
+        session_id: decision.session_id,
+        bundle_id: place.bundle_id.clone(),
+        team_id: place.team_id.clone(),
+        is_step: true,
+        first_use: false,
+    };
+    Ok((yes, place))
 }
 
 /// Launches the helper if needed and arms the global kill-switch strictly OFF `Mutex<Sessions>`
@@ -307,6 +336,13 @@ fn apply_hands_answer(
                 place.app_name
             ),
         ))),
+        (OwnerAsk::HandsFill { space, place, .. }, false) => Ok(Some((
+            space.clone(),
+            format!(
+                "The owner said no to a saved sign-in for {}. Do not ask for it again and do not type one; ask them how to go on.",
+                place.app_name
+            ),
+        ))),
         _ => Ok(None),
     }
 }
@@ -328,11 +364,13 @@ fn hands_card_target(ask: &OwnerAsk) -> Option<(&str, &str, String)> {
             hands: Some(w),
             ..
         } => Some((space.as_str(), w.bundle_id.as_str(), w.display_app())),
-        OwnerAsk::HandsHandoff { space, place, .. } => Some((
-            space.as_str(),
-            place.bundle_id.as_str(),
-            place.app_name.clone(),
-        )),
+        OwnerAsk::HandsHandoff { space, place, .. } | OwnerAsk::HandsFill { space, place, .. } => {
+            Some((
+                space.as_str(),
+                place.bundle_id.as_str(),
+                place.app_name.clone(),
+            ))
+        }
         _ => None,
     }
 }
@@ -513,6 +551,62 @@ pub(crate) fn claim_hands_yes(
     }
 }
 
+/// Whether an open fill or sign-in card of this session is for this app.
+pub(crate) fn sign_in_card_is_open(sessions: &Sessions, session_id: &str, bundle: &str) -> bool {
+    let cards = sessions.queue.owner_items();
+    cards.iter().any(|c| match &c.owner {
+        Some(
+            OwnerAsk::HandsFill { space, place, .. } | OwnerAsk::HandsHandoff { space, place, .. },
+        ) => space == session_id && place.bundle_id.eq_ignore_ascii_case(bundle.trim()),
+        _ => false,
+    })
+}
+
+/// The owner's pick on a fill card: the fill is taken from its card for its one run, with that sign-in.
+pub(crate) fn claim_fill(
+    sessions: &mut Sessions,
+    id: &str,
+    click: crate::hands::fill::Click,
+    now: u64,
+) -> Result<Claimed, String> {
+    use crate::hands::step::{StepAct, superseded};
+    sessions.changed();
+    let ask = sessions.queue.owner_decision(id).and_then(|i| i.owner);
+    let ask = ask.ok_or_else(superseded)?;
+    let mut run = claim_step(sessions, id, &ask, now)?;
+    if let StepAct::Fill(target) = &mut run.open.step.act {
+        target.click = Some(click);
+    }
+    Ok(Claimed::Run(Box::new(run)))
+}
+
+/// The session, the app and its maker of a card that a Yes runs, with the words for what it does and for the app.
+pub(super) fn runs(ask: &OwnerAsk) -> Option<(&str, &str, &str, String, String)> {
+    match ask {
+        OwnerAsk::Step {
+            space,
+            hands: Some(w),
+            ..
+        } => Some((
+            space,
+            &w.bundle_id,
+            &w.team_id,
+            w.verb_summary.clone(),
+            w.display_app(),
+        )),
+        OwnerAsk::HandsFill {
+            space, kind, place, ..
+        } => Some((
+            space,
+            &place.bundle_id,
+            &place.team_id,
+            crate::hands::fill::what(*kind).to_string(),
+            place.app_name.clone(),
+        )),
+        _ => None,
+    }
+}
+
 /// Takes a Step from its card for its one run, with everything checked again that can have changed while the card
 /// waited: the app's permission, the session's process and steering epoch, the lease behind it, and who has the app.
 fn claim_step(
@@ -522,18 +616,13 @@ fn claim_step(
     now: u64,
 ) -> Result<ApprovedRun, String> {
     use crate::hands::{lease, step};
-    let OwnerAsk::Step {
-        space,
-        hands: Some(witness),
-        ..
-    } = ask
-    else {
+    let Some((space, bundle_id, team_id, summary, app)) = runs(ask) else {
         return Err(step::superseded());
     };
     let home = sessions.home().to_path_buf();
-    let allowed = crate::hands::verbs::mint_target_permit(&home, &witness.bundle_id)
+    let allowed = crate::hands::verbs::mint_target_permit(&home, bundle_id)
         .and_then(|(permit, _)| {
-            (permit.team_id() == witness.team_id).then_some(()).ok_or_else(|| {
+            (permit.team_id() == team_id).then_some(()).ok_or_else(|| {
                 nunchiro_wire::HandsRefusalCode::AppNotAllowed.format(
                     "app team_id changed while Step card was open; step approval refused fail-closed",
                 )
@@ -548,7 +637,7 @@ fn claim_step(
     let open = match step::claim(&home, id, now) {
         Ok(open) => open,
         Err(step::NotNow::Busy(other)) => {
-            return Err(busy_for_owner(sessions, &witness.display_app(), &other));
+            return Err(busy_for_owner(sessions, &app, &other));
         }
         Err(step::NotNow::NotReady) => return Err(lease::StartRefused::NotReady.told()),
         Err(step::NotNow::Superseded) => {
@@ -565,8 +654,8 @@ fn claim_step(
         home,
         card_id: id.to_string(),
         open,
-        summary: witness.verb_summary.clone(),
-        app: witness.display_app(),
+        summary,
+        app,
     })
 }
 
@@ -621,6 +710,9 @@ fn settle_hands_card(
         return Err(PAY_NO_YES.into());
     }
     let home = sessions.home().to_path_buf();
+    if yes && matches!(ask, OwnerAsk::HandsFill { .. }) {
+        return Err(FILL_NO_YES.into());
+    }
     if let OwnerAsk::HandsHandoff { space, place, .. } = ask {
         // It starts and ends with the window's own requests, which fence the app off first.
         if yes {
@@ -760,6 +852,13 @@ pub(crate) fn expire_hands_cards(sessions: &mut Sessions, now: u64) {
                 space.as_str(),
                 format!(
                     "The owner did not do this in {} by hand within 30 minutes: it counts as No. Ask them how to go on.",
+                    place.app_name
+                ),
+            ),
+            OwnerAsk::HandsFill { space, place, .. } => (
+                space.as_str(),
+                format!(
+                    "The owner did not pick a saved sign-in for {} within 30 minutes: it counts as No. Ask them how to go on.",
                     place.app_name
                 ),
             ),

@@ -326,6 +326,75 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             },
         ),
         (
+            HandsReq::FillRequest {
+                bundle_id: "com.example.app".into(),
+                snapshot_id: "snap-1".into(),
+                index: 4,
+                kind: nunchiro_vocab::FillKind::Code,
+                note: None,
+            },
+            HandsReqMirror::FillRequest {
+                bundle_id: "com.example.app".into(),
+                snapshot_id: "snap-1".into(),
+                index: 4,
+                kind: nunchiro_vocab::FillKind::Code,
+                note: None,
+            },
+        ),
+        (
+            HandsReq::FillAllow {
+                card_id: "card-1".into(),
+                item: "item-1".into(),
+            },
+            HandsReqMirror::FillAllow {
+                card_id: "card-1".into(),
+                item: "item-1".into(),
+            },
+        ),
+        (
+            HandsReq::SecretSheet {
+                session_id: "sess-1".into(),
+                bundle_id: "com.example.app".into(),
+            },
+            HandsReqMirror::SecretSheet {
+                session_id: "sess-1".into(),
+                bundle_id: "com.example.app".into(),
+            },
+        ),
+        (
+            HandsReq::SecretSheetState {
+                sheet: "sheet-1".into(),
+            },
+            HandsReqMirror::SecretSheetState {
+                sheet: "sheet-1".into(),
+            },
+        ),
+        (
+            HandsReq::CodePanel {
+                session_id: "sess-1".into(),
+                bundle_id: "com.example.app".into(),
+                item: "item-1".into(),
+            },
+            HandsReqMirror::CodePanel {
+                session_id: "sess-1".into(),
+                bundle_id: "com.example.app".into(),
+                item: "item-1".into(),
+            },
+        ),
+        (
+            HandsReq::VaultList { card_id: None },
+            HandsReqMirror::VaultList { card_id: None },
+        ),
+        (
+            HandsReq::VaultRemove {
+                id: "item-1".into(),
+            },
+            HandsReqMirror::VaultRemove {
+                id: "item-1".into(),
+            },
+        ),
+        (HandsReq::VaultWipe, HandsReqMirror::VaultWipe),
+        (
             HandsReq::OwnerStop {
                 caller_key: "sess-1".into(),
             },
@@ -646,6 +715,82 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 },
                 moved: false,
                 in_control: true,
+            },
+        ),
+        (
+            HandsReply::VaultList {
+                items: vec![nunchiro_vocab::VaultItem {
+                    id: "item-1".into(),
+                    label: "Work".into(),
+                    app_bundle_id: "com.example.app".into(),
+                    team_id: "ABCDE12345".into(),
+                    origin: Some("https://a.com".into()),
+                    has_password: true,
+                    has_totp: true,
+                    once: true,
+                    created_at_ms: 1,
+                    used_at_ms: Some(2),
+                }],
+            },
+            HandsReplyMirror::VaultList {
+                items: vec![nunchiro_vocab::VaultItem {
+                    id: "item-1".into(),
+                    label: "Work".into(),
+                    app_bundle_id: "com.example.app".into(),
+                    team_id: "ABCDE12345".into(),
+                    origin: Some("https://a.com".into()),
+                    has_password: true,
+                    has_totp: true,
+                    once: true,
+                    created_at_ms: 1,
+                    used_at_ms: Some(2),
+                }],
+            },
+        ),
+        (
+            HandsReply::SecretSheet {
+                sheet: "sheet-1".into(),
+                state: "saved".into(),
+                item: Some(nunchiro_vocab::VaultItem {
+                    id: "item-1".into(),
+                    label: "Work".into(),
+                    app_bundle_id: "com.example.app".into(),
+                    team_id: "ABCDE12345".into(),
+                    origin: Some("https://a.com".into()),
+                    has_password: true,
+                    has_totp: true,
+                    once: true,
+                    created_at_ms: 1,
+                    used_at_ms: Some(2),
+                }),
+            },
+            HandsReplyMirror::SecretSheet {
+                sheet: "sheet-1".into(),
+                state: "saved".into(),
+                item: Some(nunchiro_vocab::VaultItem {
+                    id: "item-1".into(),
+                    label: "Work".into(),
+                    app_bundle_id: "com.example.app".into(),
+                    team_id: "ABCDE12345".into(),
+                    origin: Some("https://a.com".into()),
+                    has_password: true,
+                    has_totp: true,
+                    once: true,
+                    created_at_ms: 1,
+                    used_at_ms: Some(2),
+                }),
+            },
+        ),
+        (
+            HandsReply::SecretSheet {
+                sheet: "sheet-1".into(),
+                state: "open".into(),
+                item: None,
+            },
+            HandsReplyMirror::SecretSheet {
+                sheet: "sheet-1".into(),
+                state: "open".into(),
+                item: None,
             },
         ),
         (

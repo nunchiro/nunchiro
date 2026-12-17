@@ -2032,6 +2032,16 @@ After a hand-back the app stays locked: a snapshot shows labels and `[hidden aft
 only `scroll` acts. The lock ends when that app process quits, when Nunchiro proves that the form is gone (never in a
 browser or a window with tabs), or when the owner selects "Clear sign-in lock" in the Hands panel.
 
+### `nunchiro hands fill|code <app> <snapshot> <index> [--note <why>] [--wait <0..45>]`
+Asks the owner to let Nunchiro put a saved password (`fill`) or a one-time code (`code`) into one field of a lent app.
+The command names the field only. The owner picks the sign-in on a card in the window on this Mac, and no command
+lists, names or returns one. The password field must be a secure one, the app must not be a browser, and a page must be
+in an Electron app and have one `https` address for the form and for the page around it. Anywhere else the answer says
+to use `handoff`. One yes for a password also covers the code of the same sign-in after it, for two minutes from the
+owner's click; a stop, a takeover, a new message, another address or the next yes ends that. A code field that shows its text always gets
+a card of its own.
+Nunchiro locks the app before it fills, as after a hand-back, so the owner presses the sign-in button themselves.
+
 ### `nunchiro hands windows <app>`
 Lists the app's windows. With labels only, each is `Window <number>`.
 

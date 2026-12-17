@@ -1,6 +1,6 @@
 """scripts/build-release.sh end to end against stub build, signing and upload tools (ticket 1130 B2). The script and
-scripts/supply-chain.sh run in a temp git repo with a temp HOME; every outside tool (pnpm, cargo, codesign, xcrun, spctl,
-hdiutil, gh) is a stub that logs its arguments. sandbox-exec is the real one. Nothing is built, signed, notarized or
+scripts/supply-chain.sh run in a temp git repo with a temp HOME; every outside tool (pnpm, cargo, security, codesign, xcrun,
+spctl, hdiutil, gh) is a stub that logs its arguments. sandbox-exec is the real one. Nothing is built, signed, notarized or
 uploaded, and nothing is fetched."""
 import json
 import os
@@ -67,6 +67,11 @@ esac
     "hdiutil": r'''
 for a; do f=$a; done; echo dmg > "$f"
 ''',
+    # $STUB_IDENTITIES: the signing identities in the keychain, one on each line
+    "security": r'''
+[ "$*" = "find-identity -v -p codesigning" ] || exit 2
+printf '%s\n' "$STUB_IDENTITIES" | sed '/./s/.*/  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "&"/'
+''',
     "npx": "exit 1", "codesign": "", "spctl": "", "gh": "",
     # $STUB_GIT_FAIL makes the Cargo.toml inventory fail; every other git call goes to the real git
     "git": r'''
@@ -105,6 +110,7 @@ class Fixture:
         shutil.copy(os.path.join(ROOT, "helper", "Hands.entitlements"), os.path.join(self.repo, "helper", "Hands.entitlements"))
         put(os.path.join(self.repo, "helper", "build-helper.sh"), """#!/bin/sh
 set -eu
+echo "build-helper $*" >> "$STUB_LOG"
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -140,6 +146,7 @@ echo '<plist></plist>' > "$b/Contents/Info.plist"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("NUNCHIRO_", "CARGO_", "TAURI_", "APPLE_"))}
         env.update(HOME=home, PATH=stubs + os.pathsep + env["PATH"], STUB_LOG=self.log_path, STUB_LEAK=self.leak,
                    STUB_PLIST=os.path.join(t, "Info.plist"), STUB_NPM_TREE=NPM_TREE, STUB_CYCLONEDX=cyclonedx,
+                   STUB_IDENTITIES="Developer ID Application: Example Corp (ABCDE12345)",
                    STUB_TARGET=os.path.join(self.repo, ".scratch", "release", "target"),
                    REAL_GIT=shutil.which("git"))
         self.env = env
@@ -194,6 +201,13 @@ class BuildRelease(unittest.TestCase):
     def test_no_tool_fetched_at_build_time(self):
         """Security review finding 1: no npx (or any download of an SBOM tool) in the release run."""
         self.assertEqual([l for l in self.log if l.startswith("npx")], [])
+
+    def test_helper_gets_the_signing_team(self):
+        """The helper is built once, for the team of the identity that signs, and before anything is signed."""
+        helper = [i for i, l in enumerate(self.log) if l.startswith("build-helper ")]
+        self.assertEqual(len(helper), 1, self.log)
+        self.assertTrue(self.log[helper[0]].endswith(" --team ABCDE12345"), self.log[helper[0]])
+        self.assertLess(helper[0], next(i for i, l in enumerate(self.log) if l.startswith("codesign")))
 
     def test_release_makes_dmg(self):
         """P3 (p02): a DMG of the stapled app, itself signed, notarized and stapled, uploaded with the release."""
@@ -254,6 +268,24 @@ class FailClosed(unittest.TestCase):
 
     def signed_or_uploaded(self, lines):
         return [l for l in lines if l.startswith(("codesign", "xcrun", "hdiutil", "gh"))]
+
+    def test_no_single_signing_team_stops_release(self):
+        """No Developer ID team, or more than one: the helper is not built, and nothing is signed or uploaded."""
+        one = "Developer ID Application: Example Corp (ABCDE12345)"
+        for name, identities in (
+            ("no identity", ""),
+            ("another kind of identity", "Apple Development: Example Corp (ABCDE12345)"),
+            ("two teams", one + "\nDeveloper ID Application: Other Corp (FGHIJ67890)"),
+        ):
+            with self.subTest(name):
+                fx = self.fixture()
+                fx.env["STUB_IDENTITIES"] = identities
+                r = fx.run("--publish")
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("identity is missing, or there is more than one team", r.stderr)
+                log = fx.log()
+                self.assertIn("security find-identity -v -p codesigning", log)
+                self.assertEqual([l for l in log if l.startswith("build-helper")] + self.signed_or_uploaded(log), [])
 
     def test_failed_inventory_stops_release(self):
         """Security review 1130 round 2, finding 1: a failed git ls-files stops a fresh release before signing."""

@@ -2,7 +2,7 @@
 //! side names the action, waits for the owner's answer inside one deadline, and prints what came back. Text of an app is
 //! fenced like a web page's: it is data, never an instruction.
 use crate::browser::clean;
-use nunchiro_core::hands::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
+use nunchiro_core::hands::{FillKind, HandVerb, HandsRefusalCode, HandsReply, HandsReq};
 use nunchiro_core::server;
 use serde_json::Value;
 use std::io::Read;
@@ -13,6 +13,7 @@ pub const USAGE: &str = "nunchiro hands apps|leases (the Mac apps lent to this s
 nunchiro hands use <app> [--note <why>] [--wait <0..45>] (ask the owner to lend a Mac app; a new app by its bundle id)\n\
 nunchiro hands done <app> (give the app back)\n\
 nunchiro hands handoff <app> sign-in|code|captcha|other [--note <why>] [--wait <0..45>] (ask the owner to do it by hand)\n\
+nunchiro hands fill|code <app> <snapshot> <index> [--note <why>] [--wait <0..45>] (ask the owner to let Nunchiro put a saved password or a one-time code there)\n\
 nunchiro hands windows <app>\n\
 nunchiro hands snapshot <app> [--window <title|number>] [--tree]\n\
 nunchiro hands press <app> <snapshot> <index> [--wait <0..45>]\n\
@@ -130,7 +131,7 @@ fn verb(app: &str, snapshot: Option<&str>, verb: HandVerb) -> HandsReq {
 pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let name = args.first().map(String::as_str).unwrap_or_default();
     let allowed: &[&str] = match name {
-        "use" | "handoff" => &["--note", "--wait"],
+        "use" | "handoff" | "fill" | "code" => &["--note", "--wait"],
         "snapshot" => &["--window", "--tree"],
         "set" => &["--text", "--stdin", "--wait"],
         "press" | "select" | "menu" => &["--wait"],
@@ -156,6 +157,16 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                 note: flags.note,
             }
         }
+        (part @ ("fill" | "code"), [app, snap, i]) => HandsReq::FillRequest {
+            bundle_id: (*app).into(),
+            snapshot_id: (*snap).into(),
+            index: index(i)?,
+            kind: match part {
+                "fill" => FillKind::Password,
+                _ => FillKind::Code,
+            },
+            note: flags.note,
+        },
         ("done", [app]) => HandsReq::LeaseDone {
             bundle_id: (*app).into(),
         },
@@ -256,6 +267,7 @@ fn act(home: &Path, mut cmd: Cmd, until: Instant) -> Result<Told, String> {
         }
         | HandsReq::LeaseRequest { bundle_id: app, .. }
         | HandsReq::HandoffRequest { bundle_id: app, .. }
+        | HandsReq::FillRequest { bundle_id: app, .. }
         | HandsReq::LeaseDone { bundle_id: app } => Some(app),
         _ => None,
     };
@@ -282,9 +294,9 @@ fn act(home: &Path, mut cmd: Cmd, until: Instant) -> Result<Told, String> {
         app.clone_from(target);
     }
     let lost = match &cmd.req {
-        HandsReq::LeaseRequest { .. } | HandsReq::HandoffRequest { .. } => {
-            told(OWNER_ASKED, LOST_ASK)
-        }
+        HandsReq::LeaseRequest { .. }
+        | HandsReq::HandoffRequest { .. }
+        | HandsReq::FillRequest { .. } => told(OWNER_ASKED, LOST_ASK),
         HandsReq::Verb {
             snapshot_id: Some(_),
             ..
@@ -413,6 +425,8 @@ fn render(reply: &HandsReply) -> Told {
         HandsReply::Ack => told(DONE, "Given back."),
         HandsReply::LeaseList { leases } => told(DONE, leases_text(leases)),
         HandsReply::VerbResult { data, .. } if data["handoff"] == true => held(data),
+        // The owner's last click covered it, so there was no card.
+        HandsReply::VerbResult { verb, data } if verb == "fill" => answered(data, ""),
         HandsReply::VerbResult { verb, data } => told(
             DONE,
             match verb.as_str() {

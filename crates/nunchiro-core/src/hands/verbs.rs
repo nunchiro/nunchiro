@@ -32,6 +32,7 @@ use nunchiro_safety::{
     check_hard_denylist, decide_target_app,
 };
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
+pub(super) use run::ensure_kill_switch_for_session_action;
 use run::{Deadline, dispatch_for_caller, dispatch_targeted_verb, handle_screenshot};
 pub(crate) use run::{HANDS_ACT_PROTOCOL, run_approved};
 use serde_json::{Value, json};

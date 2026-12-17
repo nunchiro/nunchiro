@@ -16,7 +16,10 @@ struct VerifiedTargetProcess {
     let bundleId: String
     let teamId: String
     let isApplePlatform: Bool
+    /// Electron now, or when the owner added the app. Good for a careful read, never for a fill.
     let isElectron: Bool
+    /// The bundle of this very process has the Electron framework in it now.
+    let hasElectronNow: Bool
     let localizedName: String
     let executableName: String
     /// The common name of the certificate that signed the verified process.
@@ -586,14 +589,15 @@ enum HandsPolicy {
         if let leaf = (info[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first {
             SecCertificateCopyCommonName(leaf, &certificateName)
         }
-        let detectedElectron = electronHint || isElectronBundle(bundleURL: resolvedBundleURL)
+        let hasElectron = isElectronBundle(bundleURL: resolvedBundleURL)
         return VerifiedTargetProcess(
             pid: pid,
             startStamp: stamp,
             bundleId: signingId,
             teamId: isAppleExpected ? applePlatformTeamId : actualTeamId,
             isApplePlatform: isAppleExpected,
-            isElectron: detectedElectron,
+            isElectron: electronHint || hasElectron,
+            hasElectronNow: hasElectron,
             localizedName: localizedName,
             executableName: execName,
             certificateName: certificateName as String?

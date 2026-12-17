@@ -5638,6 +5638,22 @@
       },
       "type": "object"
     },
+    "FillKind": {
+      "description": "Which part of a sign-in goes into a field.",
+      "oneOf": [
+        {
+          "enum": [
+            "password"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "code",
+          "description": "A one-time code, made by the helper at the moment it is used.",
+          "type": "string"
+        }
+      ]
+    },
     "First": {
       "description": "A bot's first chat, as the window draws it.",
       "properties": {
@@ -10841,6 +10857,53 @@
             "space",
             "kind",
             "place"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A session asks for a saved password or a one-time code in one field of a lent Mac app (`hands::fill`). `place` and\n`field` are what Nunchiro read. It has no plain Yes: the window names the sign-in the owner picked.",
+          "properties": {
+            "field": {
+              "description": "What the app calls the field.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/FillKind"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "place": {
+              "$ref": "#/$defs/VerifiedPlace"
+            },
+            "plain": {
+              "description": "The field shows what is in it.",
+              "type": "boolean"
+            },
+            "space": {
+              "type": "string"
+            },
+            "state": {
+              "description": "Names the one field this card is for.",
+              "type": "string"
+            },
+            "type": {
+              "const": "hands_fill",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "space",
+            "kind",
+            "place",
+            "state"
           ],
           "type": "object"
         },

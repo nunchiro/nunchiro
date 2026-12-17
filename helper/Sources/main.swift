@@ -73,6 +73,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 WitnessCapture.shared.clearFilters()
             }
             AXEngine.shared.shutdownCleanup()
+            Self.leaveNothing()
             exit(0)
         }
     }
@@ -84,7 +85,14 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             KillSwitch.shared.disarm()
             WitnessCapture.shared.clearFilters()
         }
+        Self.leaveNothing()
         AXEngine.shared.emergencyRestoreManualAX(timeoutSeconds: 1.5)
+    }
+
+    /// The secrets this app would leave behind: every way it ends comes through here. Only a forced kill does not.
+    static func leaveNothing() {
+        Vault.shared.forgetOnce()
+        CopiedCode.shared.clear()
     }
 
     /// Runs off `AXEngine.workerQueue` when `⌃⌥⌘.`, menu bar Stop, `kill_switch_exit`, or `SIGTERM`
@@ -106,6 +114,12 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             StopMarker.write(homePath: homePath, reason: reason)
         }
         let group = DispatchGroup()
+        // Under the deadline below: a clipboard that does not answer must not hold up a stop.
+        group.enter()
+        DispatchQueue.global(qos: .userInteractive).async {
+            defer { group.leave() }
+            Self.leaveNothing()
+        }
 
         if notifyCore {
             group.enter()
@@ -563,6 +577,10 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try await AXEngine.shared.execute(args: args)
             case "sign_in_place", "sign_in_drain", "sign_in_form":
                 result = try await AXEngine.shared.executeSignIn(op: op, args: args)
+            case "fill_look", "fill_secret":
+                result = try await AXEngine.shared.executeFill(op: op, args: args)
+            case let op where VaultJobs.ops.contains(op):
+                result = try await VaultJobs.run(op: op, args: args)
             case "witness_pick":
                 result = try await AXEngine.shared.executeWitnessPick(args: args)
             case "live_stream_start":
@@ -655,7 +673,11 @@ if CommandLine.arguments.contains("--self-test") {
             try EscapeWatch.runSelfTest()
             try testJobIdRoundTrip()
             try AppIdentify.runSelfTest()
-            try AXEngine.runSignInSelfTest()
+            try AXEngine.runSignInSelfTest(fixturesDir: fixturesDir)
+            try OneTimeCode.runSelfTest()
+            try Vault.runSelfTest()
+            try VaultSheet.runSelfTest()
+            try AXEngine.runFillSelfTest(fixturesDir: fixturesDir)
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

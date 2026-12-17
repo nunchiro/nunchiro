@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-const APP: &str = "com.apple.TextEdit";
-const SECRET: &str = "hunter2-CANARY";
+pub(super) const APP: &str = "com.apple.TextEdit";
+pub(super) const SECRET: &str = "hunter2-CANARY";
 /// A hash that a guess of the window's title could be checked against.
 const TITLE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -43,9 +43,13 @@ pub(super) fn process(pid: i32) -> Value {
     })
 }
 
+/// The answers of a test's own vault, asked before any other.
+pub(super) type Vault = Box<dyn FnMut(&broker::HandsJob) -> Option<Result<Value, String>> + Send>;
+
 /// The app's process, and what its window shows.
-struct Screen {
-    app: Child,
+pub(super) struct Screen {
+    pub(super) app: Child,
+    pub(super) vault: Option<Vault>,
     /// More of a `sign_in_*` reply, over `process`.
     says: Value,
     /// `sign_in_form` finds the form gone.
@@ -53,7 +57,7 @@ struct Screen {
     /// The owner's lock comes while this job runs.
     locks_during: &'static str,
     /// Every job but the control ones: its op or verb, with its arguments.
-    jobs: Vec<(String, Value)>,
+    pub(super) jobs: Vec<(String, Value)>,
     /// Where a test hears the control jobs: `op bundle`.
     tell: Option<mpsc::Sender<String>>,
     /// Whether the app was locked and whether the owner had the app, when the drain was asked for.
@@ -118,6 +122,9 @@ fn answer(home: &Path, s: &mut Screen, job: &broker::HandsJob) -> Result<Value, 
     let check = job.args["precheck"] == json!(true);
     let name = if check { "check" } else { verb };
     s.jobs.push((name.to_string(), job.args.clone()));
+    if let Some(said) = s.vault.as_mut().and_then(|vault| vault(job)) {
+        return said;
+    }
     if name == s.locks_during {
         taint::add(home, lock_of(s.app.id() as i32, APP)).unwrap();
     }
@@ -155,26 +162,27 @@ fn answer(home: &Path, s: &mut Screen, job: &broker::HandsJob) -> Result<Value, 
     })
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-struct Fixture {
-    home: TempHome,
-    sessions: Arc<Mutex<Sessions>>,
-    screen: Arc<Mutex<Screen>>,
+pub(super) struct Fixture {
+    pub(super) home: TempHome,
+    pub(super) sessions: Arc<Mutex<Sessions>>,
+    pub(super) screen: Arc<Mutex<Screen>>,
     helper: Option<Helper>,
 }
 
 impl Fixture {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         Self::speaking(tag, signin::SIGN_IN_PROTOCOL)
     }
 
-    fn speaking(tag: &str, version: u32) -> Self {
+    pub(super) fn speaking(tag: &str, version: u32) -> Self {
         let home = TempHome::new(tag);
         allow_apps(&home.0);
         let screen = Arc::new(Mutex::new(Screen {
+            vault: None,
             app: Command::new("/bin/sleep").arg("600").spawn().unwrap(),
             says: json!({}),
             form_gone: false,
@@ -233,7 +241,7 @@ impl Fixture {
         lock(&self.screen).says = more;
     }
 
-    fn jobs(&self, name: &str) -> Vec<Value> {
+    pub(super) fn jobs(&self, name: &str) -> Vec<Value> {
         let s = lock(&self.screen);
         let of = s.jobs.iter().filter(|(n, _)| n == name);
         of.map(|(_, args)| args.clone()).collect()
@@ -246,7 +254,7 @@ impl Fixture {
         }
     }
 
-    fn owner(&self, req: HandsReq) -> Result<HandsReply, String> {
+    pub(super) fn owner(&self, req: HandsReq) -> Result<HandsReply, String> {
         let window = hands::HandsCaller {
             owner_window: true,
             ..owner_caller()
@@ -254,7 +262,7 @@ impl Fixture {
         hands::handle_request(&self.home.0, &window, req, &self.bridge("owner"))
     }
 
-    fn take_over(&self) -> Result<HandsReply, String> {
+    pub(super) fn take_over(&self) -> Result<HandsReply, String> {
         self.owner(HandsReq::Takeover {
             session_id: "one".into(),
             bundle_id: APP.into(),
@@ -283,12 +291,12 @@ impl Fixture {
         }
     }
 
-    fn ask(&self, req: HandsReq) -> Result<HandsReply, String> {
+    pub(super) fn ask(&self, req: HandsReq) -> Result<HandsReply, String> {
         let one = agent_caller("one", true);
         hands::handle_request(&self.home.0, &one, req, &self.bridge("one"))
     }
 
-    fn verb(&self, verb: HandVerb) -> Value {
+    pub(super) fn verb(&self, verb: HandVerb) -> Value {
         snapped(&self.home.0, "one", "snap-1");
         let req = HandsReq::Verb {
             target: Some(APP.into()),
@@ -381,11 +389,11 @@ impl Fixture {
         }
     }
 
-    fn cards(&self) -> Vec<queue::Decision> {
+    pub(super) fn cards(&self) -> Vec<queue::Decision> {
         lock(&self.sessions).queue.owner_items()
     }
 
-    fn ask_sign_in(&self, note: Option<&str>) -> Result<String, String> {
+    pub(super) fn ask_sign_in(&self, note: Option<&str>) -> Result<String, String> {
         match self.ask(HandsReq::HandoffRequest {
             bundle_id: APP.into(),
             reason: "sign_in".into(),
@@ -396,7 +404,7 @@ impl Fixture {
         }
     }
 
-    fn answer(&self, card: &str, answer: queue::Answer) -> Response {
+    pub(super) fn answer(&self, card: &str, answer: queue::Answer) -> Response {
         lock(&self.sessions).handle(Request::Approval(ApprovalReq::Answer {
             item: card.into(),
             answer,

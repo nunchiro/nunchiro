@@ -159,6 +159,20 @@ pub fn add_in_use(home: &Path, mut lock: Lock) -> Result<(), String> {
     })
 }
 
+/// `add` for a fill. Without a form of its own, nothing can prove that what it writes is gone again, so a form from
+/// before cannot end the lock either.
+pub fn add_fill(home: &Path, lock: Lock) -> Result<bool, String> {
+    let mut new = true;
+    change(home, |locks| {
+        if lock.form.is_none() {
+            let held = locks.iter_mut().filter(|l| l.same_process(&lock));
+            held.for_each(|l| l.form = None);
+        }
+        new = put(locks, lock);
+    })?;
+    Ok(new)
+}
+
 fn put(locks: &mut Vec<Lock>, mut lock: Lock) -> bool {
     // The process that a lock without one waited for.
     let waited = locks.iter().any(|l| l.pid == 0 && l.of(&lock.bundle_id));

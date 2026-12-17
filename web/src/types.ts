@@ -98,6 +98,9 @@ export type OwnerAsk =
   | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string; hands?: HandsLeaseTarget }
   // The owner does one thing by hand in a Mac app (hands/SignInCard.tsx): `place` is what Nunchiro read, `note` the agent's line.
   | { type: 'hands_handoff'; space: string; kind: string; place: VerifiedPlace; note?: string }
+  // A saved password or a one-time code for one field of a Mac app (hands/FillCard.tsx): `field` is the app's own name for
+  // it, `plain` a field that shows its text, `note` the agent's line.
+  | { type: 'hands_fill'; space: string; kind: 'password' | 'code'; place: VerifiedPlace; field?: string; plain?: boolean; state: string; note?: string }
   // A project lead proposes a machine policy change (`nunchiro machines propose`); nothing is written until Allow.
   | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string };
 

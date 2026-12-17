@@ -1117,7 +1117,8 @@ fn the_previous_build_still_reads_the_card_and_the_app_list() {
     assert!(app.added_at_ms > 0 && app.revoked_at_ms.is_none());
 }
 
-/// Over the socket neither the owner's own token nor an agent's starts, ends or reads a sign-in, or clears its lock.
+/// Over the socket neither the owner's own token nor an agent's starts, ends or reads a sign-in, clears its lock, or
+/// reaches the saved ones.
 #[test]
 fn a_sign_in_over_the_socket_is_refused_for_everybody() {
     let core = Core::new();
@@ -1129,6 +1130,14 @@ fn a_sign_in_over_the_socket_is_refused_for_everybody() {
         of("hands_hand_back"),
         of("hands_sign_in_place"),
         json!({ "op": "hands_clear_sign_in_lock", "bundle_id": NOTES }),
+        json!({ "op": "hands_fill_allow", "card_id": "c", "item": "i" }),
+        of("hands_secret_sheet"),
+        json!({ "op": "hands_secret_sheet_state", "sheet": "s" }),
+        json!({ "op": "hands_code_panel", "session_id": core.id("plain"), "bundle_id": NOTES, "item": "i" }),
+        json!({ "op": "hands_vault_list" }),
+        json!({ "op": "hands_vault_list", "card_id": "c" }),
+        json!({ "op": "hands_vault_remove", "id": "i" }),
+        json!({ "op": "hands_vault_wipe" }),
     ] {
         refused(
             core.line("owner", request.clone()),

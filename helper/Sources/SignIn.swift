@@ -33,7 +33,7 @@ extension AXEngine {
 
     /// The chain from `node` to its window. Nil when it breaks off before one: an outer frame could be missing. A web page
     /// lives in a process of its own, so a node of another process is read too.
-    private func chainToWindow(_ node: any AXNode) -> [(node: any AXNode, attrs: BatchedNodeAttrs)]? {
+    func chainToWindow(_ node: any AXNode) -> [(node: any AXNode, attrs: BatchedNodeAttrs)]? {
         var chain: [(node: any AXNode, attrs: BatchedNodeAttrs)] = []
         var cur: (any AXNode)? = node
         while let n = cur, chain.count < maxTreeDepth * 2 {
@@ -53,7 +53,7 @@ extension AXEngine {
     }
 
     /// Looks through all of `window` from the top, so a page comes before the frames in it.
-    private func scan(_ window: any AXNode) -> PageScan {
+    func scan(_ window: any AXNode) -> PageScan {
         let deadline = Date().addingTimeInterval(Self.signInSeconds)
         var queue: [(node: any AXNode, inTabGroup: Bool)] = [(window, false)]
         var at = 0
@@ -81,13 +81,12 @@ extension AXEngine {
         return found
     }
 
-    /// The frame `node` is in and the page around it. Nil origins when they cannot be read, nil when it is in no page.
-    private func framesAround(_ node: any AXNode) -> (near: String?, out: String?)? {
+    /// The frame `node` is in and the page around it, as `frameOrigins` judges all that lie between. Nil origins when they
+    /// cannot be read, nil when it is in no page.
+    func framesAround(_ node: any AXNode) -> (near: String?, out: String?)? {
         guard let chain = chainToWindow(node) else { return (nil, nil) }
-        let origins = chain.filter { $0.attrs.role.value == "AXWebArea" }
-            .map { $0.attrs.url.value.flatMap(Self.originKey(from:)) }
-        guard let near = origins.first, let out = origins.last else { return nil }
-        return (near, out)
+        return Self.frameOrigins(
+            chain.filter { $0.attrs.role.value == "AXWebArea" }.map { $0.attrs.url.value.flatMap(Self.originKey(from:)) })
     }
 
     /// Where the owner's words would go. A password field with the keyboard says it alone. Otherwise the whole window is
@@ -218,7 +217,7 @@ extension AXEngine {
         }
     }
 
-    private static func identity(_ proc: VerifiedTargetProcess) -> [String: Any] {
+    static func identity(_ proc: VerifiedTargetProcess) -> [String: Any] {
         [
             "bundle_id": proc.bundleId,
             "team_id": proc.teamId,
@@ -228,7 +227,23 @@ extension AXEngine {
         ]
     }
 
-    private static func processKey(_ proc: VerifiedTargetProcess) -> String {
+    /// The identity with the names the owner reads, and what decides whether anything may be filled there.
+    static func namedIdentity(_ proc: VerifiedTargetProcess) -> [String: Any] {
+        var out = identity(proc)
+        out["app_name"] = proc.localizedName.isEmpty ? proc.executableName : proc.localizedName
+        if proc.isApplePlatform {
+            out["maker"] = "Apple"
+        } else if let maker = AppIdentify.makerName(certificateName: proc.certificateName, teamId: proc.teamId) {
+            out["maker"] = maker
+        }
+        // As the app is now. `isElectron` also says yes for an app that was one when the owner added it.
+        out["electron"] = proc.hasElectronNow
+        out["browser"] = HandsPolicy.isPersonalBrowser(
+            bundleId: proc.bundleId, names: [proc.localizedName, proc.executableName])
+        return out
+    }
+
+    static func processKey(_ proc: VerifiedTargetProcess) -> String {
         "\(proc.pid).\(proc.startStamp.sec).\(proc.startStamp.usec)"
     }
 
@@ -243,15 +258,8 @@ extension AXEngine {
     }
 
     private func runSignInPlace(proc: VerifiedTargetProcess) -> [String: Any] {
-        var out = Self.identity(proc)
-        out["app_name"] = proc.localizedName.isEmpty ? proc.executableName : proc.localizedName
-        if proc.isApplePlatform {
-            out["maker"] = "Apple"
-        } else if let maker = AppIdentify.makerName(certificateName: proc.certificateName, teamId: proc.teamId) {
-            out["maker"] = maker
-        }
-        let browser = HandsPolicy.isPersonalBrowser(
-            bundleId: proc.bundleId, names: [proc.localizedName, proc.executableName])
+        var out = Self.namedIdentity(proc)
+        let browser = out["browser"] as? Bool ?? true
         guard AXIsProcessTrusted() else {
             out["web"] = true
             return out
@@ -348,7 +356,30 @@ extension AXEngine {
         return out
     }
 
-    static func runSignInSelfTest() throws {
+    /// The rows of a list in `helper/Fixtures` that a Rust test reads too: two columns, `#` for a remark.
+    static func fixtureRows(_ name: String, _ dir: String?) throws -> [(String, String)] {
+        guard let dir = resolveFixturesDirectory(explicitPath: dir) else {
+            throw HelperError.message("self-test failed: helper/Fixtures directory not found")
+        }
+        let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+        return text.split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            guard parts.count == 2 else { return nil }
+            var plain = ""
+            for (at, part) in parts[0].components(separatedBy: "\\u{").enumerated() {
+                let ends = at == 0 ? nil : part.firstIndex(of: "}")
+                if let ends, let scalar = UInt32(part[..<ends], radix: 16).flatMap(Unicode.Scalar.init) {
+                    plain.unicodeScalars.append(scalar)
+                    plain += part[part.index(after: ends)...]
+                } else {
+                    plain += part
+                }
+            }
+            return (plain, String(parts[1]))
+        }
+    }
+
+    static func runSignInSelfTest(fixturesDir: String?) throws {
         let engine = AXEngine.shared
         func tree(_ body: String) throws -> JSONAXNode {
             let data = try JSONDecoder().decode(JSONAXNodeData.self, from: Data(body.utf8))
@@ -373,6 +404,33 @@ extension AXEngine {
         try check(byFocus.nearest == "https://evil.net" && byFocus.outermost == "https://a.com", "both frames, origins only")
         let byField = engine.signInPage(focused: nil, window: framed, webExpected: false)
         try check(byField.nearest == "https://evil.net" && byField.secure != nil, "the frame of the password field")
+
+        // A page of the same origin in a frame from elsewhere: whoever made that frame chose what is in it.
+        func nested(_ urls: [String?]) throws -> JSONAXNode {
+            try window(urls.reversed().reduce(secure) { web($1, $0) })
+        }
+        let (a, b) = ("https://a.com/x", "https://b.com/y")
+        for (urls, near, out, what) in [
+            ([a, b, a], "https://b.com", "https://a.com", "a frame from elsewhere between two of one origin"),
+            ([a, a, b, a], "https://b.com", "https://a.com", "also when it is not next to the outer page"),
+            ([a, nil, a], nil, "https://a.com", "a frame without an address in between"),
+            ([a, "", a], nil, "https://a.com", "one with an empty address"),
+            ([a, "about:blank", a], nil, "https://a.com", "one with an address of no site"),
+            ([nil, a, a], nil, nil, "an outer page without an address"),
+            ([a, a, a], "https://a.com", "https://a.com", "frames of one origin"),
+        ] as [([String?], String?, String?, String)] {
+            let root = try nested(urls)
+            guard let field = root.findNode(byId: "pw"), let frames = engine.framesAround(field) else {
+                throw HelperError.message("SignIn self-test failed: no frames")
+            }
+            try check(frames.near == near && frames.out == out, "\(what): \(frames)")
+            let scoped = engine.inspectScopedContextNode(target: field, window: root, windowTitle: "", expectedPid: 1)
+            try check(scoped.originInner == near ?? "" && scoped.originOuter == out ?? "", "\(what), in the facts of a step")
+            let read: [String: Any] = ["browser": false, "electron": true, "web": true]
+                .merging([("nearest", near), ("outermost", out)].compactMap { k, v in v.map { (k, $0) } }) { _, new in new }
+            let why = near == nil ? "address_unread" : near == out ? nil : "frame_origin_mismatch"
+            try check(placeRefusal(read) == why, "\(what) is refused as \(why ?? "nothing")")
+        }
 
         let search = #"{"role":"AXTextField","identifier":"search"}"#
         func look(_ inner: String, focus: String? = nil) throws -> SignInPage {
@@ -414,8 +472,13 @@ extension AXEngine {
         try check(try look(tabs(2) + "," + secure).tabs, "a window with tabs names no form")
         try check(try !look(tabs(1) + "," + secure).tabs, "one tab hides nothing")
 
-        try check(Self.originKey(from: "https://[::1]:3000/x") == "https://[::1]:3000", "an IPv6 host keeps its brackets")
-        try check(Self.originKey(from: "http://[2001:DB8::1]/") == "http://[2001:db8::1]", "also without a port")
+        let origins = try fixtureRows("origins.tsv", fixturesDir)
+        try check(origins.count > 30, "the addresses of both sides are there")
+        for (address, origin) in origins {
+            let read = Self.originKey(from: address)
+            try check(read ?? "-" == origin, "\(address) has the origin \(origin), not \(read ?? "-")")
+            try check(read.map { Self.originKey(from: $0) == $0 } ?? true, "reading \(origin) again changes nothing")
+        }
 
         let unread = try window(web(nil, name))
         let u = engine.signInPage(focused: unread.findNode(byId: "name"), window: unread, webExpected: false)
@@ -450,6 +513,30 @@ extension AXEngine {
             // The core hides these by the subrole.
             try check(
                 walked.elementsJson.contains { ($0["subrole"] as? String) == "AXTabButton" }, "a tab is told by its subrole")
+        }
+
+        // The number an agent gets for a password field must still name it when the fill reads it again, however the app
+        // names it.
+        for (named, what) in [
+            (#""title":"Password""#, "a title"), (#""description":"Password""#, "a description alone"),
+            (#""label_ui_element_ids":["l"]"#, "a linked label alone"), (#""help":"Password""#, "a help text alone"),
+            (#""identifier":"pass""#, "an identifier alone"),
+            (#""title":"Password","description":"Of your account""#, "a title and a description"),
+        ] {
+            let root = try window(
+                #"{"id":"l","role":"AXStaticText","value":"Password"},{"id":"f","role":"AXTextField","subrole":"AXSecureTextField",\#(named),"value":"CANARY"}"#)
+            guard let field = root.findNode(byId: "f") else { throw HelperError.message("SignIn self-test failed: no field") }
+            let stored = engine.secureWitness(
+                node: field, attrs: field.readBatchedAttrs(), linkedLabel: field.linkedLabelText(expectedPid: 1) ?? "",
+                expectedPid: 1)
+            let live = engine.computeWitness(for: field, expectedPid: 1, checkValueLuhn: true)
+            try check(live.matchesCoreIdentity(stored), "a password field named by \(what) stays the same field")
+            let shown = engine.walkSnapshotNodes(
+                root: root, expectedPid: 1, bundleId: "a", teamId: "b", windowTitle: "w", includeTree: false, readText: false)
+            let stub = shown.elementsJson.first { $0["secure"] as? Bool == true } ?? [:]
+            try check(
+                Set(stub.keys).isSubset(of: ["index", "role", "subrole", "label", "secure", "filled"])
+                    && !String(describing: stub).contains("CANARY"), "what an agent gets of it stays small: \(stub)")
         }
 
         let broken = try window(#"{"role":"AXGroup","ax_error":true}"#)

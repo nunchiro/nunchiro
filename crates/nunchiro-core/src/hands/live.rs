@@ -630,8 +630,9 @@ pub(crate) fn handle_live_stream_start(
         return Err(super::HandsRefusalCode::AppDenied
             .format("hands_live_stream_start requires an active Hands lease for this app"));
     }
-    super::signin::refuse_picture(home, &verified_bundle)?;
     let broker = super::broker::for_home(home);
+    let ticket = broker.app_ticket(&verified_bundle);
+    super::signin::refuse_picture(home, &verified_bundle)?;
     if !broker.status().available {
         return Err(super::HandsRefusalCode::Handoff
             .format("pixel_witness_unavailable: Nunchiro Hands helper is offline"));
@@ -647,8 +648,9 @@ pub(crate) fn handle_live_stream_start(
     }
     let store = for_home(home);
     let stream_gen = store.start_stream(&verified_bundle, "", now_ms);
-    let data = match broker.run_with_min_protocol(
+    let data = match broker.run_picture(
         "live_stream_start",
+        &ticket,
         payload,
         super::signin::picture_protocol(home, super::HANDS_PROTOCOL_VERSION),
         LIVE_START_WAIT,

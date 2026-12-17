@@ -41,6 +41,9 @@ import { FOLLOWUP } from '../features/followup-default';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import { DecisionCard, digitButton, focusCard } from './DecisionCard'; // ticket 1030
 import { childHandsAsks, HandsLeaseCard, HandsWaitRow, isHandsLease } from '../hands/LeaseCard';
+import { FillCard, isFill } from '../hands/FillCard';
+import { looksSecret, secretPlace } from '../hands/secret';
+import { PasteGuard, SecretLock } from '../hands/SecretLock';
 import { isSignIn, SignInCard } from '../hands/SignInCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { alsoInDecisions, asks as waitingAsks, rowPlan, type Item } from '../tree/decisions';
@@ -287,7 +290,14 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const rawOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
   // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
   const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
-  const rawHands = inFront ? owner.filter((d) => (isHandsLease(d) || isSignIn(d)) && d.session_id === target.id) : [];
+  const rawHands = inFront ? owner.filter((d) => (isHandsLease(d) || isSignIn(d) || isFill(d)) && d.session_id === target.id) : [];
+  // While an agent waits for a sign-in here, or one that this chat started, the box has a lock button and holds back a
+  // pasted password: every box, also a pinned one and one of a chat that is not in front.
+  const secretAsk = target ? [...owner.filter((d) => d.session_id === target.id), ...childHandsAsks(target, owner, sessions).map((w) => w.d)].find(secretPlace) : undefined;
+  const [guard, setGuard] = useState<{ card: string; text: string; next: boolean } | null>(null);
+  const guarded = guard && guard.card === secretAsk?.id ? guard : null;
+  // The held text goes with its card.
+  if (guard && !guarded) setGuard(null);
   const allDockIds = [...rawAsks, ...rawOut, ...rawNight, ...rawHands].map((d) => d.id);
   const activelyTyping = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing);
   const revealed = !!target && dockRevealedFor === target.id;
@@ -445,7 +455,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           ))}
           {dockHands.map((d) => (
             <div key={d.id} className="dock-out">
-              {((Card) => <Card d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />)(isSignIn(d) ? SignInCard : HandsLeaseCard)}
+              {((Card) => <Card d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />)(isSignIn(d) ? SignInCard : isFill(d) ? FillCard : HandsLeaseCard)}
               <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
             </div>
           ))}
@@ -468,6 +478,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           )}
         </div>
       )}
+      {guarded && <PasteGuard next={guarded.next} onAllow={() => (setGuard({ ...guarded, next: true }), composer.current?.focus())} onClose={() => setGuard(null)} t={t} />}
       {shownOffer && (
         <div className="mcp-offer" role="group" aria-label={t('composer.mcp.offer', { name: shownOffer.name })}>
           <div className="mo-t">
@@ -622,7 +633,11 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           disabled={!connected || !target || (agentState(target) !== 'running' && !resuming)}
           placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t('composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
           onPaste={(e) => {
-            const o = offers && target ? composerOffer(e.clipboardData.getData('text/plain')) : null;
+            const pasted = e.clipboardData.getData('text/plain');
+            const allowed = !!guarded?.next && guarded.text === pasted;
+            if (secretAsk && !allowed && looksSecret(pasted)) return (e.preventDefault(), setGuard({ card: secretAsk.id, text: pasted, next: false }));
+            if (guarded) setGuard(null);
+            const o = offers && target ? composerOffer(pasted) : null;
             if (o && target) setOffer({ ...o, sid: target.id });
           }}
           onFocus={() => setComposerFocused(true)}
@@ -737,6 +752,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         )}
         <div className="chips">
           {target && <PlusMenu disabled={agentState(target) !== 'running'} onFiles={(files) => void images.add(target.id, files)} />}
+          {secretAsk && <SecretLock key={secretAsk.id} d={secretAsk} core={core} onText={(text) => composer.current && toBox(composer.current, text)} onError={(e) => setPaneNote(errorNote(notePlain(t, e), e))} t={t} />}
           <ComposerMenu core={core} session={target} sessions={sessions} t={t} />
           <ComposerStash session={target} name={name ?? ''} images={images} t={t} />
           {pin && <span className="chip pin">📌 <span className="chip-t">{pin}</span></span>}

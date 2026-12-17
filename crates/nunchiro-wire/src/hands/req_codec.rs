@@ -2,7 +2,7 @@
 use super::codec::{
     read_unique_map, reject_extra, serialize_unit_op, take_opt_string, take_opt_typed, take_typed,
 };
-use super::{HandsReq, live_codec};
+use super::{HandsReq, vault_codec};
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -283,7 +283,7 @@ fn serialize_steer_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S
             map.serialize_entry("caller_key", caller_key)?;
             map.end()
         }
-        other => live_codec::serialize_live_req(other, serializer),
+        other => vault_codec::serialize_vault_req(other, serializer),
     }
 }
 
@@ -555,7 +555,7 @@ fn decode_pane_req<E: de::Error>(
                 window_id,
             })
         }
-        other => live_codec::decode_live_req(other, fields),
+        other => vault_codec::decode_vault_req(other, fields),
     }
 }
 

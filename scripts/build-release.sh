@@ -189,8 +189,12 @@ if [ -z "$finish" ]; then
   cp -R "$built" "$app"
   cp "$CARGO_TARGET_DIR/release/nunchiro" "$app/Contents/MacOS/nunchiro"
   # Build nested Nunchiro Hands.app helper bundle (own bundle ID, LSUIElement, minimal entitlements).
+  # The helper gets the team of the one identity that signs below, so that it can tell this build from a copy that somebody
+  # else signed.
+  team=$(security find-identity -v -p codesigning | sed -n "s/.*\"$IDENTITY: .*(\([A-Z0-9]\{10\}\))\".*/\1/p" | sort -u)
+  case "$team" in ??????????) ;; *) die "the \"$IDENTITY\" identity is missing, or there is more than one team" ;; esac
   mkdir -p "$app/Contents/Helpers"
-  sh "$root/helper/build-helper.sh" --out "$app/Contents/Helpers" --channel release --version "$version" --build "$stamp" >&2 || die "could not build Nunchiro Hands.app"
+  sh "$root/helper/build-helper.sh" --out "$app/Contents/Helpers" --channel release --version "$version" --build "$stamp" --team "$team" >&2 || die "could not build Nunchiro Hands.app"
   # owner 11-21: a release ships its licence texts (tauri.conf.json bundle.resources puts them there); never signed without.
   for f in LICENSE THIRD_PARTY_NOTICES.md; do
     [ -s "$app/Contents/Resources/$f" ] || die "refused: $f is missing or empty in $app/Contents/Resources"

@@ -211,3 +211,30 @@ fn another_address_is_a_move_and_only_a_good_one_may_be_filled() {
         assert!(!at(Some(web)).may_fill());
     }
 }
+
+/// The helper reads the address first and the core reads it again. Both must come to the same origin, or a fill is refused
+/// for a page that is the right one, or allowed for one that is not.
+#[test]
+fn the_helper_and_the_core_read_the_same_origin() {
+    let rows = include_str!("../../../helper/Fixtures/origins.tsv");
+    let plain = |raw: &str| {
+        let mut parts = raw.split("\\u{");
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            let (hex, rest) = part.split_once('}').expect("a whole escape");
+            out.extend(u32::from_str_radix(hex, 16).ok().and_then(char::from_u32));
+            out.push_str(rest);
+        }
+        out
+    };
+    let rows: Vec<_> = rows.lines().filter(|l| !l.starts_with('#')).collect();
+    assert!(rows.len() > 30);
+    for row in rows {
+        let (url, origin) = row.split_once('\t').expect("an address and its origin");
+        let read = page(&plain(url)).site.map(|s| s.origin);
+        assert_eq!(read.as_deref().unwrap_or("-"), origin, "{url}");
+        if let Some(read) = read {
+            assert_eq!(site(&read).origin, read, "reading it again changes nothing");
+        }
+    }
+}

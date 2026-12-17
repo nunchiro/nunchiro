@@ -100,7 +100,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
           control={full.on !== null ? <Switch setting="allowFullAccess" label={t('approvals.full.label')} checked={full.on} onChange={full.set} /> : null}
         />
       </Sec>
-      <MacApps core={core} t={t} />
+      <MacApps core={core} t={t} sessions={sessions ?? []} />
       <Sec label={t('approvals.safety')}>
         <Row setting="mac-hold" label={t('approvals.hold.label')} desc={t('approvals.hold.desc')} control={<span className="chip tag">{t('approvals.hold.value')}</span>} />
         <PauseRow core={core} t={t} sessions={sessions ?? []} />

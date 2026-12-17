@@ -6,7 +6,7 @@ import { busyRetry, type CoreClient } from '../api';
 import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import type { Decision } from '../types';
 
-export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions'] as const;
+export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions', 'hands'] as const;
 /** Groups that can still switch between Card and Digest in Settings (receipt-kind groups always stay in Digest). */
 export const CONFIGURABLE_GROUPS = ['merged', 'reviews', 'suggestions'] as const;
 export type Group = (typeof GROUPS)[number];

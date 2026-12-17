@@ -1,6 +1,6 @@
 // The doors to Mac apps on screen: the request card (one click allows the app and starts its time), the line in the
-// head's chat that points to a waiting child, the same request seen from another device, the Mac apps list and the one
-// macOS permission. Who may ask and who may answer is the core's (crates/nunchiro-core/src/server/hands_door_tests.rs);
+// head's chat that points to a waiting child, the same request seen from another device, and the one macOS permission
+// (the Mac apps list: mac-apps.spec.ts). Who may ask and who may answer is the core's (crates/nunchiro-core/src/server/hands_door_tests.rs);
 // here the cards are put into the snapshot frames and every Hands call is caught on the socket.
 import type { Page } from '@playwright/test';
 import { openWindow } from './fixtures';
@@ -53,7 +53,7 @@ test('first_use_card_allows_the_app_and_starts_the_lease_in_one_click', async ({
   // Which app it is and who signed it, and that it holds personal data.
   await expect(card.locator('.hl-id > span')).toHaveText(['Verified', 'Apple', 'com.apple.Notes', 'macOS system app', 'holds personal data']);
   await expect(card).toContainText('The bot says: To move three meeting notes into the Meetings folder.');
-  await expect(card).toContainText('15 minutes or 40 steps, whichever comes first. It still asks before every change, and payments stay with you.');
+  await expect(card).toContainText('1 hour or 150 steps, whichever comes first. It still asks before every change, and payments stay with you.');
   await expect(card).toContainText('Local Mac only · never approved remotely');
   await expect(card).toContainText(/Counts as No in (29|30) min/);
   // The box starts as the core said, and the line under it says what leaves the Mac.
@@ -63,7 +63,7 @@ test('first_use_card_allows_the_app_and_starts_the_lease_in_one_click', async ({
   await read.uncheck();
   await expect(card).toContainText('Labels only. It sees button and field names, not the text in the window.');
   await read.check();
-  await card.getByRole('button', { name: 'Allow & start 15m lease' }).click();
+  await card.getByRole('button', { name: 'Allow & start 1h lease' }).click();
   await expect.poll(() => sent).toEqual([{ op: 'hands_lease_allow', card_id: 'hl1', read_text: true }]);
 });
 
@@ -77,7 +77,7 @@ test('read_text_box_starts_empty_after_the_web_or_mail', async ({ page, chatCore
   await expect(card.locator('.hl-id > span')).toHaveText(['Verified', 'Slack Technologies, Inc.', 'com.tinyspeck.slackmacgap', 'Team BQR82RBBHL']);
   await expect(card.getByRole('checkbox')).not.toBeChecked();
   await expect(card).toContainText('Labels only.');
-  await card.getByRole('button', { name: 'Allow & start 15m lease' }).click();
+  await card.getByRole('button', { name: 'Allow & start 1h lease' }).click();
   await expect.poll(() => sent).toEqual([{ op: 'hands_lease_allow', card_id: 'hl1', read_text: false }]);
 });
 
@@ -101,7 +101,7 @@ test('read_text_box_empties_when_the_chat_reads_the_web_while_the_card_waits', a
   chatCore.chat('Wake core');
   await expect(card).not.toContainText('The bot says:');
   await read.uncheck();
-  await card.getByRole('button', { name: 'Allow & start 15m lease' }).click();
+  await card.getByRole('button', { name: 'Allow & start 1h lease' }).click();
   await expect.poll(() => sent).toEqual([{ op: 'hands_lease_allow', card_id: 'hl1', read_text: false }]);
 });
 
@@ -115,7 +115,7 @@ test('a_long_note_stays_three_lines_so_the_box_and_the_buttons_stay_in_view', as
   const lines = await note.evaluate((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
   expect(Math.round(lines)).toBe(3);
   await expect(docked(page).getByRole('checkbox')).toBeInViewport();
-  await expect(docked(page).getByRole('button', { name: 'Allow & start 15m lease' })).toBeInViewport();
+  await expect(docked(page).getByRole('button', { name: 'Allow & start 1h lease' })).toBeInViewport();
 });
 
 test('a_refused_yes_says_why_and_deny_answers_no', async ({ page, chatCore }) => {
@@ -128,9 +128,9 @@ test('a_refused_yes_says_why_and_deny_answers_no', async ({ page, chatCore }) =>
   await openChat(page, s.id);
   await icon(page, 'right', 'Decisions').click();
   const card = sidebar(page, 'right').locator('[data-hands="com.apple.Notes"]'); // the same card, also in Decisions
-  await card.getByRole('button', { name: 'Allow & start 15m lease' }).click();
+  await card.getByRole('button', { name: 'Allow & start 1h lease' }).click();
   await expect(card.locator('.dc-hint.err')).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Allow & start 15m lease' })).toBeEnabled();
+  await expect(card.getByRole('button', { name: 'Allow & start 1h lease' })).toBeEnabled();
   await card.getByRole('button', { name: 'Deny' }).click();
   await expect.poll(() => sent.at(-1)).toMatchObject({ op: 'answer', item: 'hl1', answer: { type: 'deny' } });
 });
@@ -162,7 +162,7 @@ test('another_device_says_answer_on_the_mac_and_can_only_refuse', async ({ app, 
   await enable(app, core, port);
   const page = await (await browser.newContext()).newPage();
   const ask = {
-    v: 1, id: 'hl1', shape: 'confirm', tier: 'mac_only', title: 'use Notes for up to 15 minutes', says: 'To move three meeting notes.', bound: 'b',
+    v: 1, id: 'hl1', shape: 'confirm', tier: 'mac_only', title: 'use Notes for up to 1 hour', says: 'To move three meeting notes.', bound: 'b',
     actions: [{ type: 'no' }, { type: 'handle_on_mac' }], who: { session: s.id }, kind: 'lease', mac: 'Mac mini',
   };
   const sent = await wire(page, (m) => (m.asks = [ask]), answers);
@@ -179,28 +179,16 @@ test('another_device_says_answer_on_the_mac_and_can_only_refuse', async ({ app, 
   await expect.poll(() => sent).toMatchObject([{ op: 'answer', item: 'hl1', answer: { type: 'deny' } }]);
 });
 
-test('mac_apps_list_shows_the_allowed_apps_and_removes_one', async ({ app, core }) => {
-  let entries: object[] = [
-    { bundle_id: 'com.apple.Notes', team_id: 'APPLE', app_name: 'Notes', maker: 'Apple', added_at_ms: 1 },
-    { bundle_id: 'com.tinyspeck.slackmacgap', team_id: 'BQR82RBBHL', added_at_ms: 2 }, // allowed before names were kept
-    { bundle_id: 'com.example.old', team_id: 'ABCDE12345', app_name: 'Old', added_at_ms: 3, revoked: true },
-  ];
-  const sent = await wire(app, () => {}, (r) => {
-    if (r.op === 'hands_app_revoke') entries = entries.filter((e) => (e as { bundle_id: string }).bundle_id !== r.bundle_id);
-    return r.op === 'hands_app_revoke' ? { Ok: { type: 'hands_ack' } } : r.op === 'hands_app_allowlist' ? { Ok: { type: 'hands_app_allowlist', entries } } : undefined;
-  });
-  await openWindow(app, {}, core);
-  await openSettings(app);
-  await goPage(app, 'approvals');
-  const list = app.getByRole('region', { name: 'Mac apps' });
-  await expect(list).toContainText('Apps you let agents control on this Mac.');
-  await expect(list.locator('[data-row^="macApp."] .snm')).toHaveText(['Notes', 'com.tinyspeck.slackmacgap']);
-  await expect(list.locator('[data-row="macApp.com.apple.Notes"]')).toContainText('Apple · com.apple.Notes');
-  await expect(list.locator('input, select')).toHaveCount(0); // a plain list: nothing to set per app
-  await list.getByRole('button', { name: 'Remove Notes' }).click();
-  await list.getByRole('button', { name: 'Remove com.tinyspeck.slackmacgap' }).click();
-  await expect(list).toContainText('No apps yet. An agent’s first request adds one.');
-  expect(sent.filter((r) => r.op === 'hands_app_revoke').map((r) => r.bundle_id)).toEqual(['com.apple.Notes', 'com.tinyspeck.slackmacgap']);
+for (const [profile, limit, yes] of [
+  ['smooth', '2 hours or 300 steps, whichever comes first. It still asks before every change', 'Allow & start 2h lease'],
+  ['trusted_app', 'This chat or 500 steps, whichever ends first. Changes inside the app run without a card.', 'Allow for this chat'],
+] as const) test(`the_card_says_the_limits_of_the_apps_own_setting (${profile})`, async ({ page, chatCore }) => {
+  const s = chatCore.chat('Calendar Bot');
+  await wire(page, (m) => (m.owner_decisions = [lease(s.id, { ...NOTES, profile })]), answers);
+  await openChat(page, s.id);
+  await expect(docked(page)).toContainText(limit);
+  await expect(docked(page)).toContainText('payments stay with you');
+  await expect(docked(page).getByRole('button', { name: yes, exact: true })).toBeVisible();
 });
 
 test('accessibility_is_the_only_permission_hands_asks_for', async ({ app, core }) => {

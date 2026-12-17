@@ -293,6 +293,10 @@ export const KNOWN: [RegExp, Key, Key?][] = [
     'settings.scope.errLocalOnly',
   ],
   [/^role note must be at most \d+ characters$/, 'machines.roleNoteTooLong'],
+  // hands/policy.rs: a change on the Mac apps list that the core did not take.
+  [/^(?:hands_effect_blocked: )?Mac apps are stopped: resume them first$/, 'step.err.handsStopped'],
+  [/^(?:hands_effect_blocked: )?this (?:app is no longer on the list|bot is no longer in the team)$/, 'step.err.handsGone'],
+  [/^(?:hands_effect_blocked: )?this bot may not use Mac apps$/, 'step.err.handsBotMayNot'],
   // browser/step.rs: a refused answer on a Step, Lease or pay card, and the app's refusal of a yes the page outgrew.
   [/^a payment has no yes in Nunchiro: pay by hand on the page, then close this card$/, 'step.err.payNoYes'],
   [/^this card takes allow_once or deny$/, 'step.err.answer'],

@@ -65,6 +65,8 @@ declare module '../index' {
     'step.err.fillByHand': true;
     'step.err.vaultList': true;
     'step.err.vaultWindow': true;
+    'step.err.handsGone': true;
+    'step.err.handsBotMayNot': true;
   }
 }
 
@@ -132,6 +134,8 @@ export const en = {
   'step.err.fillByHand': 'Nunchiro does not fill a password here. Sign in by hand in the app.',
   'step.err.vaultList': 'Nunchiro Hands could not read the saved sign-ins. Try again.',
   'step.err.vaultWindow': 'Saved sign-ins work only in the Nunchiro window on this Mac, and not in a Nunchiro that an agent started.',
+  'step.err.handsGone': 'That app or bot is no longer there, so nothing changed.',
+  'step.err.handsBotMayNot': 'This bot may not use Mac apps, so nothing changed.',
 };
 
 export const ko = {

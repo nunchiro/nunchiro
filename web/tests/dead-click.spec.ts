@@ -13,6 +13,8 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { icon } from './d5b';
+import { mates } from './leader-990';
+import { macApps, macAppsCore, ROSTER } from './mac-apps-seed';
 import { goPage } from './settings-nav';
 
 const BASELINE = path.join(REPO, 'scripts/dead-click.baseline');
@@ -148,6 +150,8 @@ test('dead_click_gate: every state of the window passes against scripts/dead-cli
   const take = async (state: string) => void found.push(...(await scan(app, state)));
   const a = agent(core, 'alpha');
   core.shell(core.project('demo'), 'one');
+  mates(core, ROSTER);
+  await macAppsCore(app, macApps());
   await openWindow(app, {}, core);
   await app.locator('.tab').first().waitFor();
   await take('default');
@@ -181,6 +185,15 @@ test('dead_click_gate: every state of the window passes against scripts/dead-cli
     await goPage(app, page); // Phase 3: the page is a fold inside a section
     await take(`settings-${page.toLowerCase()}`);
   }
+  await goPage(app, 'approvals');
+  const apps = settings.getByRole('region', { name: 'Mac apps' });
+  await apps.getByRole('button', { name: '2 buttons, Notes' }).click();
+  await apps.getByRole('button', { name: 'Nova in Notes: Auto' }).click();
+  await expect(app.getByRole('menu')).toBeVisible();
+  await take('mac-apps');
+  await app.keyboard.press('Escape');
+  await apps.getByRole('radio', { name: 'By bot' }).check({ force: true });
+  await take('mac-apps-by-bot');
   await app.getByRole('button', { name: 'Close Settings' }).click(); // Settings is a modal: what sits behind it cannot be clicked
   await app.getByRole('button', { name: /^Board/ }).first().click();
   await expect(app.locator('.board')).toBeVisible();

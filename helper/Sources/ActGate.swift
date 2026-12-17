@@ -27,6 +27,8 @@ final class ActGate: @unchecked Sendable {
     private var stoppedThrough: UInt64 = 0
     /// Jobs of a caller asked in an epoch below this do not write.
     private var floors: [String: UInt64] = [:]
+    /// Callers the owner paused here before the core said which epoch that ends.
+    private var paused: Set<String> = []
     /// When the owner left an app they had just used, by pid, in system uptime.
     private var leftAt: [pid_t: TimeInterval] = [:]
 
@@ -46,7 +48,16 @@ final class ActGate: @unchecked Sendable {
 
     /// The core steered the caller on: what it asked before `epoch` does not write any more.
     func cancel(callerKey: String, below epoch: UInt64) {
-        lock.withLock { floors[callerKey] = max(floors[callerKey] ?? 0, epoch) }
+        lock.withLock {
+            floors[callerKey] = max(floors[callerKey] ?? 0, epoch)
+            paused.remove(callerKey)
+        }
+    }
+
+    /// Pause in the menu bar: nothing the caller asked or asks writes any more. Unlike Esc it names no job, so which
+    /// epoch it ends only the core can say, and its next `cancel` does.
+    func pause(callerKey: String) {
+        lock.withLock { _ = paused.insert(callerKey) }
     }
 
     /// Esc: the job that runs now does not write, and nothing the caller asks in the same epoch does either.
@@ -61,7 +72,7 @@ final class ActGate: @unchecked Sendable {
 
     func isStopped(_ job: Job) -> Bool {
         lock.withLock {
-            job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
+            job.serial <= stoppedThrough || paused.contains(job.callerKey) || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
         }
     }
 
@@ -211,6 +222,17 @@ final class ActGate: @unchecked Sendable {
         let old = job("c", 0)
         gate.stop(old)
         try check(wrote(old, free) == "step_superseded" && wrote(job("c", 0), free) == "wrote", "a core without epochs: Esc stops that one job")
+
+        // Pause in the menu bar names a caller and no job: what runs, what waits and what it asks next all stop, until
+        // the core has heard it and names the epoch that counts from then on.
+        let paused = job("e", 9)
+        gate.pause(callerKey: "e")
+        try check(wrote(paused, free) == "step_superseded", "Pause stops the running job at once")
+        try check(wrote(job("e", 10), free) == "step_superseded", "and a job that was on its way")
+        try check(wrote(job("b", 5), free) == "wrote", "another caller goes on")
+        gate.cancel(callerKey: "e", below: 11)
+        try check(wrote(job("e", 10), free) == "step_superseded", "the paused epochs stay over")
+        try check(wrote(job("e", 11), free) == "wrote", "the core's new epoch counts")
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

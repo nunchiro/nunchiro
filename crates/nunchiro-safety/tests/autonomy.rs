@@ -10,6 +10,7 @@ fn button(label: &str) -> HandsControlFacts<'_> {
         verb: HandsVerbKind::Press,
         role: "AXButton",
         label,
+        identifier: "the-button",
         scope: HandsScope::complete(),
         ..Default::default()
     }
@@ -94,14 +95,22 @@ fn a_remembered_button_runs_in_every_profile_until_outside_words_arrive() {
 
 #[test]
 fn what_may_never_be_remembered() {
-    assert!(may_remember(&button("Zorble")));
+    assert!(may_remember(&button("Zorble"), false));
     for label in ["Send", "Delete", "Pay $5", "Order", ""] {
-        assert!(!may_remember(&button(label)), "{label}");
+        assert!(!may_remember(&button(label), false), "{label}");
     }
     type Spoil = fn(&mut HandsControlFacts<'_>);
-    let spoils: [(&str, Spoil); 9] = [
+    let spoils: [(&str, Spoil); 13] = [
         ("default button", |f| f.is_default_button = true),
         ("sheet", |f| f.scope.role = "AXSheet"),
+        ("popover", |f| f.scope.role = "AXPopover"),
+        ("the window sends by default", |f| {
+            f.scope.has_outward_default = true
+        }),
+        ("the window deletes by default", |f| {
+            f.scope.has_destructive_default = true
+        }),
+        ("nothing names it but its word", |f| f.identifier = ""),
         ("web page", |f| f.scope.in_web_content = true),
         ("password field", |f| f.scope.secure_field = true),
         ("half read", |f| f.scope.rest_read = ScopeRead::Partial),
@@ -120,10 +129,32 @@ fn what_may_never_be_remembered() {
     for (what, spoil) in spoils {
         let mut f = button("Zorble");
         spoil(&mut f);
-        assert!(!may_remember(&f), "{what}");
+        assert!(!may_remember(&f, false), "{what}");
         assert!(
             !AutonomyFacts::default().runs_unasked(&f, true) || what == "typed text",
             "{what}"
         );
     }
+}
+
+#[test]
+fn a_remembered_button_never_runs_in_a_web_based_app() {
+    let web = AutonomyFacts {
+        web_app: true,
+        ..AutonomyFacts::default()
+    };
+    assert!(!web.runs_unasked(&button("Zorble"), true));
+    assert!(!may_remember(&button("Zorble"), true));
+}
+
+#[test]
+fn an_identifier_of_the_window_or_a_word_the_kernel_knows_names_a_button_too() {
+    let mut plain = button("Zorble");
+    plain.identifier = "";
+    assert!(!may_remember(&plain, false));
+    plain.scope.container_identified = true;
+    assert!(may_remember(&plain, false));
+    let mut save = button("Save");
+    save.identifier = "";
+    assert!(may_remember(&save, false));
 }

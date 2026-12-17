@@ -2,7 +2,8 @@
 //!
 //! `<home>/hands-stop.json` holds what the owner stopped, so a Stop outlives the helper's exit and a core restart.
 //! While it covers a chat or an app, nothing starts the helper's hotkey for that chat ahead of the owner's own Yes on
-//! a card. A Yes grants its one lease and clears the single stops of that chat and that app. A stop of everything stays
+//! a card. A Yes grants its one lease and clears the single stops of that chat and that app. Esc, and Pause in the menu
+//! bar, also end with the owner's next words to the chat. A stop of everything stays
 //! until "Resume Hands" in the window on this Mac, and blocks the Calendar, Notes, Reminders and Shortcuts bridges too.
 //! A latch file that cannot be read counts as "everything is stopped".
 //!
@@ -28,6 +29,8 @@ const SCOPES_MAX: usize = 256;
 pub enum LatchScope {
     All,
     Session(String),
+    /// Esc or Pause for this chat. A build that does not know it reads the file as `All`, so it fails closed there.
+    Paused(String),
     App(String),
 }
 
@@ -35,7 +38,7 @@ impl LatchScope {
     fn covers(&self, session_id: &str, bundle_id: &str) -> bool {
         match self {
             Self::All => true,
-            Self::Session(id) => id == session_id,
+            Self::Session(id) | Self::Paused(id) => id == session_id,
             Self::App(id) => id.eq_ignore_ascii_case(bundle_id.trim()),
         }
     }
@@ -186,9 +189,18 @@ pub fn take_marker(home: &Path) -> bool {
     true
 }
 
-/// A closed chat's own stop has nothing left to cover.
+/// The owner spoke to the chat they had paused.
+pub(super) fn unpause(home: &Path, session_id: &str) {
+    clear(home, &[LatchScope::Paused(session_id.to_string())]);
+}
+
+/// A closed chat's own stops have nothing left to cover.
 pub fn forget_session(home: &Path, session_id: &str) {
-    clear(home, &[LatchScope::Session(session_id.to_string())]);
+    let id = session_id.to_string();
+    clear(
+        home,
+        &[LatchScope::Session(id.clone()), LatchScope::Paused(id)],
+    );
 }
 
 /// The owner's Yes on a new lease: the single stops of that chat and that app are over.
@@ -197,6 +209,7 @@ pub fn allow_again(home: &Path, session_id: &str, bundle_id: &str) {
         home,
         &[
             LatchScope::Session(session_id.to_string()),
+            LatchScope::Paused(session_id.to_string()),
             LatchScope::App(bundle_id.to_string()),
         ],
     );

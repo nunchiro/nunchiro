@@ -132,8 +132,8 @@ function SealRow({ t, page, team, change }: Ctx) {
         <>
           <p>{t('hands.apps.fileSays')}</p>
           <ul>
-            {says.map((line) => (
-              <li key={line}>{line}</li>
+            {says.map((line, i) => (
+              <li key={`${i}:${line}`}>{line}</li>
             ))}
           </ul>
         </>
@@ -196,7 +196,7 @@ function Live({ t, team, sessions, stop, app, inBot }: Ctx & { app: MacApp; inBo
               <i className="ma-dot" aria-hidden />
               <span>
                 <b>{inBot ? t('hands.apps.workingIn', { app: plain(app.name) }) : t('hands.apps.working', { who })}</b>
-                <em> · {t('hands.apps.steps', { n: l.ops_total - l.ops_left, total: l.ops_total })}</em>
+                <em> · {t('hands.apps.steps', { n: Math.max(0, l.ops_total - l.ops_left), total: l.ops_total })}</em>
               </span>
               <button type="button" className="btn sm ma-stop" aria-label={t('hands.apps.stopIn', { who, app: plain(app.name) })} onClick={() => stop(app, l.lease_id, who)}>
                 <Icon name="square-fill" size={12} />
@@ -350,7 +350,8 @@ function BotRow({ bot, show, ...ctx }: Ctx & { bot: Bot; show: (bundle: string) 
           )}
         </div>
       </div>
-      {mine.map(({ app }) => <Live key={app.bundle_id} {...ctx} app={app} inBot={bot.id} />)}
+      {/* Every app: a yes on a card also lets it into one that has no setting for it. */}
+      {page.apps.map((a) => <Live key={a.bundle_id} {...ctx} app={a} inBot={bot.id} />)}
     </li>
   );
 }

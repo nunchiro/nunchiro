@@ -118,6 +118,17 @@ impl Core {
     }
 }
 
+/// An approved step, and the helper's answers, run on threads of their own.
+fn wait_for(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("timed out: {what}");
+}
+
 fn started(reply: Result<Value, String>) -> String {
     let reply = reply.unwrap();
     assert_eq!(reply["data"]["started"], true, "{reply}");
@@ -276,7 +287,7 @@ fn a_stop_blocks_every_start_without_a_card() {
                 core.window(json!({ "op": "hands_lease_revoke", "lease_id": lease }))
             }
             _ => {
-                core.steer("seat", Steer::OwnerStop);
+                core.esc("seat");
                 Ok(json!({}))
             }
         }
@@ -361,10 +372,9 @@ fn expired_unattended_step_shows_in_digest() {
 }
 
 #[test]
-fn an_unanswered_request_of_a_scheduled_bot_shows_in_the_digest() {
+fn an_unanswered_request_of_a_bot_shows_in_the_digest() {
     let (core, bot) = seated("smooth");
     core.change(json!({ "kind": "bot", "bundle_id": CALC, "bot": bot, "start": "ask" }));
-    core.fire("seat");
     asks(core.use_app("seat", CALC));
     let later = crate::queue::now_ms() + 31 * 60_000;
     crate::sessions::hands::expire_cards(&mut core.reg.lock().unwrap(), later);
@@ -449,14 +459,7 @@ fn a_remembered_button_runs_next_time_and_can_be_forgotten() {
     let rules = || {
         core.window(json!({ "op": "hands_mac_apps" })).unwrap()["data"]["apps"][0]["rules"].clone()
     };
-    // The approved step runs on its own thread.
-    for _ in 0..500 {
-        if rules()[0]["name"] == "Zorble" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(rules()[0]["name"], "Zorble");
+    wait_for("the rule", || rules()[0]["name"] == "Zorble");
     assert!(
         core.press("plain", CALC)["card"].is_null(),
         "it asks no more"
@@ -714,4 +717,360 @@ fn a_removed_bot_leaves_no_grant() {
         .teammate_removed(&bot, "Mira")
         .unwrap();
     assert_eq!(core.page()["apps"][0]["bots"], json!([]));
+}
+
+fn minutes(ms: u64) -> u64 {
+    ms / 60_000
+}
+
+impl Core {
+    fn done(&self, chat: &str) {
+        let done = json!({ "op": "hands_lease_done", "bundle_id": CALC });
+        self.ask(chat, done).unwrap();
+    }
+
+    /// Esc, or Pause in the menu bar, as the helper reports it for the chat.
+    fn esc(&self, chat: &str) {
+        let caller = HandsCaller {
+            owner: true,
+            owner_window: false,
+            under_holder: false,
+            core_under_holder: false,
+            session_id: None,
+            reach: None,
+            door: HandsDoor::Closed,
+            binding_epoch: 1,
+            outside_token: false,
+            peer_sig_ok: true,
+            peer_sig_err: None,
+            peer_pid: None,
+        };
+        let outbox = RegistryOutbox {
+            sessions: &self.reg,
+            caller_key: "owner".into(),
+        };
+        let stop = HandsReq::OwnerStop {
+            caller_key: self.id(chat),
+        };
+        crate::hands::handle_request(&self.home, &caller, stop, &outbox).unwrap();
+    }
+
+    fn armed(&self) -> bool {
+        lease::for_home(&self.home).is_kill_switch_ready()
+    }
+
+    /// How the work that ended is told in the Digest, oldest first.
+    fn ends(&self) -> Vec<HandsEnd> {
+        let end = |r: &Receipt| match r.effect {
+            Effect::HandsRun { end, .. } => end,
+            _ => unreachable!(),
+        };
+        self.digest().iter().map(end).collect()
+    }
+
+    /// The core's tick, a minute after the chat's turn ended.
+    fn turn_over(&self) {
+        let later = crate::queue::now_ms() + 60_000;
+        for (_, log) in lease::for_home(&self.home).settle_runs(later, |_| false) {
+            crate::sessions::hands::record_run(&mut self.reg.lock().unwrap(), log);
+        }
+    }
+
+    fn rules(&self) -> Value {
+        self.page()["apps"][0]["rules"].clone()
+    }
+}
+
+#[test]
+fn a_stricter_profile_also_caps_what_the_run_takes_again() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    core.spend_to("seat", 290);
+    core.done("seat");
+    core.change(json!({ "kind": "profile", "bundle_id": CALC, "profile": "careful" }));
+    let line = started(core.use_app("seat", CALC));
+    assert!(line.contains("150 of 150 actions"), "{line}");
+    let end = core.leases("seat")[0]["expires_at_ms"].as_u64().unwrap();
+    let left = end.saturating_sub(crate::queue::now_ms());
+    assert!(minutes(left) <= 60, "{} minutes", minutes(left));
+}
+
+#[test]
+fn a_lease_that_was_cut_short_is_not_taken_again_for_the_old_time() {
+    let (core, bot) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    core.change(json!({ "kind": "profile", "bundle_id": CALC, "profile": "careful" }));
+    core.done("seat");
+    let terms = lease::Terms {
+        profile: nunchiro_vocab::HandsProfile::Careful,
+        read_text: false,
+        auto: true,
+        bot: Some(bot),
+        who: Some("Mira".into()),
+        app_name: "Calculator".into(),
+    };
+    lease::ensure_kill_switch_armed(&core.home).unwrap();
+    let later = crate::queue::now_ms() + 70 * 60_000;
+    let again = lease::for_home(&core.home)
+        .grant_auto(&core.id("seat"), CALC, "APPLE", &terms, later)
+        .unwrap();
+    assert_eq!(again, lease::Auto::Spent, "the hour is over");
+}
+
+#[test]
+fn a_tripped_bot_starts_again_at_careful() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    let leases = lease::for_home(&core.home);
+    for _ in 0..3 {
+        leases.strike(&core.id("seat"), "window_gone", crate::queue::now_ms());
+    }
+    core.done("seat");
+    let line = started(core.use_app("seat", CALC));
+    assert!(line.contains("150 of 150 actions"), "{line}");
+    let lease = &core.leases("seat")[0];
+    assert_eq!(lease["profile"], "careful");
+    let left = lease["expires_at_ms"].as_u64().unwrap() - crate::queue::now_ms();
+    assert!(minutes(left) <= 60, "{} minutes", minutes(left));
+}
+
+#[test]
+fn esc_ends_what_started_without_a_card_and_says_so() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    assert!(core.armed());
+    core.esc("seat");
+    assert!(core.leases("seat").is_empty(), "the app is free");
+    assert!(!core.armed(), "nothing is left that the hotkey stops");
+    core.turn_over();
+    assert_eq!(core.ends(), [HandsEnd::Stopped]);
+}
+
+#[test]
+fn a_schedule_does_not_take_down_the_owners_esc_and_a_restart_does_not_either() {
+    for restart in [false, true] {
+        let (core, _) = seated("smooth");
+        core.esc("seat");
+        if restart {
+            crate::hands::steer::forget(&core.home, &core.id("seat"), crate::queue::now_ms());
+        }
+        core.fire("seat");
+        if let Ok(reply) = core.use_app("seat", CALC) {
+            assert!(reply["data"]["started"].is_null(), "{restart}: {reply}");
+        }
+        assert!(core.leases("seat").is_empty(), "restart: {restart}");
+        // The owner's own words do.
+        core.steer("seat", Steer::OwnerPrompt);
+        started(core.use_app("seat", CALC));
+    }
+}
+
+#[test]
+fn every_stop_of_everything_says_that_the_owner_stopped_it() {
+    for stop in [
+        json!({ "op": "hands_kill_switch", "reason": "owner" }),
+        json!({ "op": "hands_lease_revoke", "lease_id": null }),
+        json!({ "op": "hands_app_revoke", "bundle_id": CALC }),
+    ] {
+        let (core, _) = seated("smooth");
+        started(core.use_app("seat", CALC));
+        core.window(stop.clone()).unwrap();
+        core.turn_over();
+        assert_eq!(core.ends(), [HandsEnd::Stopped], "{stop}");
+    }
+}
+
+#[test]
+fn a_request_that_gives_nothing_leaves_the_helper_unarmed() {
+    let (core, _) = seated("smooth");
+    // The app may never be used.
+    core.use_app("seat", "com.apple.Terminal").unwrap_err();
+    assert!(!core.armed(), "after a refusal");
+    // The budget of a run nobody watches is gone.
+    core.fire("seat");
+    started(core.use_app("seat", CALC));
+    core.spend_to("seat", 0);
+    core.done("seat");
+    refused(core.use_app("seat", CALC), HandsRefusalCode::AppDenied);
+    assert!(!core.armed(), "after the last run");
+}
+
+#[test]
+fn a_run_nobody_watches_never_waits_on_a_lease_card() {
+    for case in ["ask", "new app", "no run", "stopped"] {
+        let (core, bot) = seated("smooth");
+        let (mut chat, mut app) = ("seat", CALC);
+        match case {
+            "ask" => {
+                core.change(
+                    json!({ "kind": "bot", "bundle_id": CALC, "bot": bot, "start": "ask" }),
+                );
+                core.fire("seat");
+            }
+            "new app" => {
+                core.fire("seat");
+                app = NOTES;
+            }
+            // The core started again in the middle of the run.
+            "no run" => {
+                chat = "night";
+                core.chat(chat, json!({ "teammate": bot, "schedule": "sch-1" }));
+            }
+            _ => {
+                core.esc("seat");
+                core.fire("seat");
+            }
+        }
+        refused(core.use_app(chat, app), HandsRefusalCode::AppDenied);
+        assert!(core.cards().is_empty(), "{case}: nothing waits");
+        assert!(!core.armed(), "{case}");
+        assert_eq!(core.ends(), [HandsEnd::NeedsYou], "{case}");
+        let row = core.digest().pop().unwrap();
+        assert!(row.text.contains("Mira"), "{case}: {}", row.text);
+        // The run is over for every app.
+        refused(core.use_app(chat, CALC), HandsRefusalCode::AppDenied);
+        assert_eq!(core.digest().len(), 1, "{case}: told once");
+    }
+}
+
+#[test]
+fn a_call_waits_once_the_owner_talks_to_a_scheduled_chat() {
+    let core = Core::new();
+    core.chat("night", json!({ "schedule": "sched-1" }));
+    core.steer("night", Steer::OwnerPrompt);
+    let card = core.card("night", NOTES);
+    let mut ask = super::door_tests::wait_for_card(&card, None);
+    ask["left_ms"] = json!(1_500);
+    let start = std::time::Instant::now();
+    let reply = core.ask("night", ask).unwrap();
+    assert_eq!(reply["data"]["answer"], "waiting");
+    let took = start.elapsed().as_millis();
+    assert!(took >= 1_400, "the owner is there, so it waits: {took} ms");
+}
+
+/// The chat reads the web while its card is open, or while the approved step already runs.
+#[test]
+fn a_button_is_not_remembered_once_the_chat_read_the_web() {
+    for when in ["card open", "step runs"] {
+        let core = trusted();
+        core.button("Zorble");
+        let card = core.press("plain", CALC)["card"].clone();
+        assert_eq!(core.cards()[0]["owner"]["hands"]["can_remember"], true);
+        let (home, id) = (core.home.clone(), core.id("plain"));
+        let read_web = move || mark_outside(&home, &id, Source::Web).unwrap();
+        if when == "card open" {
+            read_web();
+        } else {
+            *core.helper.hook.lock().unwrap() = Some(Box::new(move |op| {
+                if op == "hands_verb" {
+                    read_web();
+                }
+            }));
+        }
+        let before = core.helper.verbs.lock().unwrap().len();
+        core.window(json!({ "op": "hands_step_allow", "card_id": card, "remember": true }))
+            .unwrap();
+        wait_for("the step ran", || {
+            core.heard("plain")
+                .iter()
+                .any(|l| l.contains("ran it once"))
+        });
+        assert!(core.helper.verbs.lock().unwrap().len() > before, "{when}");
+        assert_eq!(core.rules(), json!([]), "{when}");
+    }
+}
+
+#[test]
+fn a_button_of_a_web_based_app_is_never_remembered() {
+    let core = Core::new();
+    crate::hands::allowlist::AllowlistStore::with_lock(&core.home, |s| {
+        s.allow(CALC, "APPLE", true, false, 1).map(drop)
+    })
+    .unwrap();
+    core.change(json!({ "kind": "profile", "bundle_id": CALC, "profile": "smooth" }));
+    core.chat("plain", json!({}));
+    core.steer("plain", Steer::OwnerPrompt);
+    let card = core.card("plain", CALC);
+    core.yes(&card, true).unwrap();
+    core.button("Zorble");
+    assert!(core.press("plain", CALC)["card"].is_string());
+    let hands = core.cards()[0]["owner"]["hands"].clone();
+    assert_ne!(hands["can_remember"], true, "{hands}");
+}
+
+#[test]
+fn resume_lets_a_schedule_start_again_and_a_yes_opens_one_app() {
+    let (core, _) = seated("smooth");
+    core.window(json!({ "op": "hands_kill_switch", "reason": "owner" }))
+        .unwrap();
+    core.fire("seat");
+    core.use_app("seat", CALC).unwrap_err();
+    core.window(json!({ "op": "hands_resume" })).unwrap();
+    core.fire("seat");
+    started(core.use_app("seat", CALC));
+
+    // After Esc only a card opens the app, and its Yes takes the pause back for it, also on disk.
+    let (core, _) = seated("smooth");
+    core.esc("seat");
+    let card = core.card("seat", CALC);
+    core.yes(&card, false).unwrap();
+    core.done("seat");
+    core.fire("seat");
+    started(core.use_app("seat", CALC));
+}
+
+#[test]
+fn the_helper_goes_to_rest_when_the_last_turn_is_over() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    assert!(core.armed());
+    let later = crate::queue::now_ms() + 60_000;
+    crate::sessions::hands::expire_cards(&mut core.reg.lock().unwrap(), later);
+    assert!(!core.armed());
+}
+
+#[test]
+fn the_menu_bar_names_a_step_that_outlives_its_lease() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    let (id, leases) = (core.id("seat"), lease::for_home(&core.home));
+    let now = crate::queue::now_ms();
+    let hold = leases.reserve_op(&id, CALC, "APPLE", now).unwrap();
+    assert!(leases.running_off_lease().is_empty(), "it waits for a yes");
+    leases.start_op(&hold, now).unwrap();
+    assert!(leases.running_off_lease().is_empty(), "its lease has a row");
+    let tick = |at| crate::sessions::hands::expire_cards(&mut core.reg.lock().unwrap(), at);
+    tick(now + 6_000);
+    assert!(core.leases("seat").is_empty());
+    let rows = || core.helper.menu.lock().unwrap().clone();
+    wait_for("the step has its row", || {
+        rows()[0]["caller_key"] == json!(id) && rows()[0]["paused"] == false
+    });
+    leases.settle_op(hold, lease::OpEnd::Ran);
+    tick(now + 7_000);
+    wait_for("the row goes", || rows() == json!([]));
+}
+
+#[test]
+fn a_budget_counts_for_the_app_however_its_name_is_written() {
+    let (core, bot) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    core.spend_to("seat", 100);
+    core.done("seat");
+    let terms = lease::Terms {
+        profile: nunchiro_vocab::HandsProfile::Smooth,
+        read_text: false,
+        auto: true,
+        bot: Some(bot),
+        who: Some("Mira".into()),
+        app_name: "Calculator".into(),
+    };
+    lease::ensure_kill_switch_armed(&core.home).unwrap();
+    let (id, app) = (core.id("seat"), CALC.to_uppercase());
+    let now = crate::queue::now_ms();
+    let again = lease::for_home(&core.home).grant_auto(&id, &app, "APPLE", &terms, now);
+    let lease::Auto::Given(view) = again.unwrap() else {
+        panic!("the budget is not spent")
+    };
+    assert_eq!(view.ops_left, 100);
 }

@@ -9,13 +9,14 @@
 //!
 //! The key is read once, at core start: after an app update the running core is no longer the program on disk, and the
 //! Keychain refuses it.
-use super::allowlist::{AllowedAppRecord, AllowlistStore};
+use super::allowlist::{AllowedAppRecord, AllowlistStore, verify_secure_home_dir};
 use crate::start_secrets::{self, Kept};
 use nunchiro_vocab::HandsProfile;
 use nunchiro_wire::{HandVerb, HandsRefusalCode};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -82,6 +83,10 @@ pub struct ControlId {
     pub labels: Vec<String>,
     pub menu_path: Vec<String>,
     pub container: Vec<(String, String)>,
+    /// The same word in another window or group is another button. A window whose title follows its document asks again
+    /// with each new one.
+    pub container_title: String,
+    pub parent_role: String,
 }
 
 impl ControlId {
@@ -113,6 +118,8 @@ impl ControlId {
             labels: labels.into_iter().cloned().collect(),
             menu_path,
             container,
+            container_title: live.container_title.clone(),
+            parent_role: live.parent_role.clone(),
         })
     }
 
@@ -322,12 +329,21 @@ fn mac_of(home: &Path, seal: &Seal, body: &Decisions) -> Result<String, String> 
     Ok(hex(&crate::schedule::hmac(seal.key.as_bytes(), &msg)))
 }
 
-/// The file's bytes; `None` when there is no file. A file that cannot be read safely reads as empty bytes, which
-/// verify as nothing.
+/// The file's bytes; `None` when there is no file. A file that cannot be read safely, that another user or a second
+/// name reaches, or whose home is a link, reads as empty bytes, which verify as nothing.
 fn read_file(home: &Path) -> Option<Vec<u8>> {
+    if verify_secure_home_dir(home).is_err() {
+        return Some(Vec::new());
+    }
     match crate::store::open_regular(&home.join(AUTHORITY_FILE)) {
         Ok(file) => {
-            Some(crate::store::read_capped(file, crate::store::READ_MAX).unwrap_or_default())
+            let private = file.metadata().is_ok_and(|meta| {
+                // SAFETY: geteuid has no preconditions.
+                let own = meta.uid() == unsafe { libc::geteuid() };
+                own && meta.nlink() == 1 && meta.mode() & 0o077 == 0
+            });
+            let bytes = private.then(|| crate::store::read_capped(file, crate::store::READ_MAX));
+            Some(bytes.and_then(Result::ok).unwrap_or_default())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => Some(Vec::new()),

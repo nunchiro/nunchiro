@@ -180,6 +180,8 @@ pub trait OutboxBridge {
     }
     /// Puts the work of a run that ended into the owner's Digest.
     fn record_run(&self, _session_id: &str, _log: lease::RunLog) {}
+    /// Who works in which app changed: the helper's menu bar item hears it now, not at the core's next tick.
+    fn show_in_menu_bar(&self) {}
     /// Too many misses in a minute set the session's Mac app work back to `Careful`: the owner hears it.
     fn breaker_tripped(&self, _session_id: &str, _bundle_id: &str) {}
     /// Retires open Hands owner cards for `(session_id, bundle_id)` (called on targeted `LeaseRevoke`).
@@ -729,12 +731,29 @@ fn handle_lease_request(
     lease::for_home(home).check_run(session_id)?;
     // The moment of the asking: a stop from here on ends the card.
     let stamp = steer::stamp(home, session_id);
+    let asked = request_lease(home, caller, session_id, &bundle_id, note, &stamp, outbox);
+    if asked.is_err() {
+        // The hotkey was armed for a request that gave nothing.
+        lease::disarm_if_idle(home);
+    }
+    asked
+}
+
+fn request_lease(
+    home: &Path,
+    caller: &HandsCaller,
+    session_id: &str,
+    bundle_id: &str,
+    note: Option<String>,
+    stamp: &steer::Stamp,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
     // Fail-closed "No kill-switch, no lease" gate before raising any lease request. After an owner Stop the helper is
     // not started for a request: the owner's Yes on the card arms it.
-    if !latch::covers(home, session_id, &bundle_id) {
+    if !latch::covers(home, session_id, bundle_id) {
         lease::ensure_kill_switch_armed(home)?;
     }
-    let target = first_use::lease_target(home, caller, session_id, &bundle_id)?;
+    let target = first_use::lease_target(home, caller, session_id, bundle_id)?;
     let verified_bundle = target.bundle_id.clone();
     if lease::for_home(home)
         .held_by_other(session_id, &verified_bundle, crate::queue::now_ms())
@@ -745,9 +764,12 @@ fn handle_lease_request(
     if let Some(started) = autonomy::start_unasked(home, caller, session_id, &target, outbox)? {
         return Ok(started);
     }
+    if autonomy::unattended(home, session_id, outbox) {
+        return Err(autonomy::keep_out(home, session_id, &target, outbox));
+    }
     let card = step::lease_card(session_id, target, note.as_deref());
     let card_id = outbox.ask_hands_card(card)?;
-    if !steer::note_lease_card(home, session_id, &card_id, &stamp) {
+    if !steer::note_lease_card(home, session_id, &card_id, stamp) {
         outbox.close_steps(&[card_id]);
         return Err(step::superseded());
     }
@@ -781,6 +803,7 @@ fn handle_lease_revoke(
         latch::set(home, &stops);
     }
     if lease_id.is_none() {
+        policy::note_stopped(home, &revoked);
         step::revoke_all(home);
         steer::stop_all(home);
         let _ = outbox.retire_all_hands_cards("lease_revoked");
@@ -873,7 +896,7 @@ fn handle_card_wait(
         true => reply("waiting", ""),
         false => reply(wait::How::Later.word(), ""),
     };
-    let asked = wait.unwrap_or(match outbox.unattended() {
+    let asked = wait.unwrap_or(match autonomy::unattended(home, session_id, outbox) {
         true => Duration::ZERO,
         false => wait::WAIT_DEFAULT,
     });
@@ -922,6 +945,11 @@ fn handle_app_revoke(
         eprintln!("hands: settings of {bundle_id} stay in the file: {e}");
     }
     outbox.retire_hands_cards_for_bundle(bundle_id);
+    let ended: Vec<_> = lost
+        .iter()
+        .map(|(sid, _)| (sid.clone(), bundle_id.to_string()))
+        .collect();
+    policy::note_stopped(home, &ended);
     for (sid, others) in lost {
         let why = format!("Access to {bundle_id} was revoked");
         close_others(outbox, &sid, &others, &why);
@@ -1102,7 +1130,13 @@ fn handle_steer_req(
     if let HandsReq::OwnerStop { caller_key } = &req {
         check_verified_helper(caller)?;
         if caller_key != OWNER_KEY {
-            outbox.close_steps(&steer::advance(home, caller_key, steer::Steer::OwnerStop));
+            // On disk first: neither a restart nor the chat's next schedule takes it down.
+            latch::set(home, &[latch::LatchScope::Paused(caller_key.clone())]);
+            let cards = steer::advance(home, caller_key, steer::Steer::OwnerStop);
+            lease::for_home(home).stop_run(caller_key);
+            outbox.close_steps(&cards);
+            lease::disarm_if_idle(home);
+            outbox.show_in_menu_bar();
         }
         return Ok(HandsReply::Ack);
     }
@@ -1126,7 +1160,10 @@ fn handle_steer_req(
             session_id,
             bundle_id,
         } => signin::hand_back(home, &session_id, &bundle_id, outbox)?,
-        _ => latch::resume(home)?,
+        _ => {
+            latch::resume(home)?;
+            steer::resume_all(home);
+        }
     }
     Ok(HandsReply::Ack)
 }
@@ -1385,7 +1422,9 @@ fn stop_all(
     // acquiring the Sessions registry lock.
     let leases = lease::for_home(home);
     leases.disarm_kill_switch();
-    let leases_ended = leases.revoke(None).len() as u32;
+    let revoked = leases.revoke(None);
+    policy::note_stopped(home, &revoked);
+    let leases_ended = revoked.len() as u32;
     latch::set(home, &[latch::LatchScope::All]);
     let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);

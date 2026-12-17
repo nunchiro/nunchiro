@@ -272,6 +272,9 @@ fn without_a_keychain_every_app_is_careful_and_nothing_is_saved() {
     restart(&home);
     assert_eq!(read(&home).standing, Standing::Unavailable);
     assert_eq!(profile(&home, NOTES), HandsProfile::Careful);
+    // What the owner reads when they add an app: its text is off. An app that is not on the list still has its card.
+    let offers = |app| crate::hands::autonomy::offers_text(&home, app);
+    assert!(!offers(NOTES) && offers("com.example.new"));
     assert!(change(&home, |_, _| Ok(())).is_err());
     assert!(confirm(&home, None).is_err());
 }
@@ -372,4 +375,64 @@ fn a_planted_keychain_item_is_refused_until_the_owner_confirms() {
     assert!(dump.contains("applications (1):"), "{dump}");
     assert!(!dump.contains(&planted), "{dump}");
     security(&["delete-keychain"]);
+}
+
+/// Another name or wider rights mean that something besides this core can change or read the file.
+#[test]
+fn a_file_others_can_reach_is_refused_until_the_owner_confirms() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |home: &Path, mode: u32| {
+        std::fs::set_permissions(file(home), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    type Spoil<'a> = &'a dyn Fn(&Path);
+    let spoils: [(&str, Spoil); 3] = [
+        ("hard link", &|h| {
+            std::fs::hard_link(file(h), h.join("second-name")).unwrap()
+        }),
+        ("group may read", &|h| mode(h, 0o640)),
+        ("everyone may read", &|h| mode(h, 0o644)),
+    ];
+    for (what, spoil) in spoils {
+        let home = home("reach");
+        set(&home, NOTES, HandsProfile::TrustedApp);
+        assert_eq!(profile(&home, NOTES), HandsProfile::TrustedApp);
+        spoil(&home);
+        assert_eq!(profile(&home, NOTES), HandsProfile::Careful, "{what}");
+        needs_confirm(&home);
+        // Starting over writes a file of its own.
+        confirm(&home, None).unwrap();
+        assert_eq!(read(&home).standing, Standing::Sealed, "{what}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[test]
+fn a_home_reached_through_a_link_gives_nothing() {
+    let home = home("linked");
+    set(&home, NOTES, HandsProfile::TrustedApp);
+    let link = home.with_extension("link");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    needs_confirm(&link);
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The same word in another window, or inside another group of controls, is another button.
+#[test]
+fn a_control_is_known_by_its_window_and_its_parent_too() {
+    let of = |window: &str, parent: &str| {
+        let live = LiveElementWitness {
+            role: "AXButton".into(),
+            title: "Apply".into(),
+            container_role: "AXWindow".into(),
+            container_title: window.into(),
+            parent_role: parent.into(),
+            ..Default::default()
+        };
+        ControlId::of(&press(), &live).unwrap()
+    };
+    let known = of("Colors", "AXGroup");
+    assert_eq!(known, of("Colors", "AXGroup"));
+    assert_ne!(known, of("Erase Disk", "AXGroup"));
+    assert_ne!(known, of("Colors", "AXToolbar"));
 }

@@ -280,6 +280,10 @@ test('hints_kbd_alphabet: keys toggle in the alphabet, the field checks what is 
   await field.fill('a!');
   await field.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing: true, bubbles: true, cancelable: true } as KeyboardEventInit)));
   await expect(field).toHaveValue('a!');
+  // WebKit sends the same Esc with isComposing false and keyCode 229: it must not close Settings either.
+  await field.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing: false, bubbles: true, cancelable: true } as KeyboardEventInit)));
+  await expect(field).toHaveValue('a!');
+  await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible();
   await field.evaluate((el) => (el as HTMLInputElement).blur());
   await expect(field).toHaveValue('ab');
   const reset = hints.getByRole('button', { name: 'Reset to defaults' });
@@ -324,4 +328,29 @@ test('hints_kbd_drawing_is_no_hint_target: the live layer labels the page around
   });
   expect(all).toBeGreaterThan(0);
   expect(inside, 'labels on a key of the drawing or in the mock window').toBe(0);
+});
+
+test('hints_kbd_kind_key_outside_click: a click anywhere outside the recording cap ends the recording', async ({ app, core }) => {
+  const hints = await openHints(app, core);
+  const cap = hints.locator('.kr[data-kind="tab"] .cap-k');
+  await cap.click();
+  await expect(cap).toHaveText('…');
+  // WebKit does not focus a button on click, so no blur ends the recording: the pointer must.
+  await hints.locator('.kg').first().click();
+  await expect(cap).toHaveText('⇧t');
+  await expect(cap).toHaveAttribute('aria-pressed', 'false');
+  // The next key is a key again, not a recording: it must not rebind the tab key.
+  await app.keyboard.press('KeyW');
+  await expect(cap).toHaveText('⇧t');
+});
+
+test('hints_kbd_prefix_change_clears_filter: Change on the prefix row clears a Shortcuts search that hides the prefix card', async ({ app, core }) => {
+  const hints = await openHints(app, core);
+  const search = app.getByRole('searchbox', { name: 'Search actions or keys' });
+  await search.fill('zzzz-no-such-action');
+  await expect(app.locator('[data-command="prefix"]')).toHaveCount(0);
+  await hints.getByRole('button', { name: 'Change', exact: true }).click();
+  await expect(search).toHaveValue('');
+  await expect(app.locator('[data-command="prefix"][data-recording]')).toBeVisible();
+  await expect(app.locator('[data-command="prefix"][data-recording]')).toBeInViewport();
 });

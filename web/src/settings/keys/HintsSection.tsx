@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { DEFAULT_HINT_KEYS, DRAWN, effectiveAlphabet, KINDS, letterOf, REGIONS, resetHintBindings, ROWS, typedKey, type Kind, type Region } from '../../hintLabels';
 import type { Settings } from '../../settings';
 import type { Key } from '../../i18n';
-import { composing, conflicts, captureKeys, imeKey, label, merge, type Bindings } from '../../keys';
+import { composing, conflicts, captureKeys, imeKey, isModifier, label, merge, type Bindings } from '../../keys';
 import { useHintAlphabet } from './HintAlphabet';
 import { HintLegend, HintPreview, IDLE, type PreviewView } from './HintPreview';
 import { Reset, Row, Sec, Seg } from '../shell/Row';
@@ -24,6 +24,7 @@ const isPrefixKind = (k: Kind) => k === 'project' || k === 'session';
 /** One key as a cap: the prefix chip's chord, then the key that follows it. */
 function Chords({ t, bindings, id }: { t: T; bindings: Bindings; id: string }) {
   const binding = bindings[id]?.[0] ?? '';
+  if (!binding) return <span className="cap-k">{t('settings.keys.none')}</span>;
   if (!binding.startsWith('prefix ')) return <span className="cap-k">{label(binding)}</span>;
   return (
     <span className="kt">
@@ -48,7 +49,9 @@ export function HintsSection({ t, settings, update }: { t: T; settings: Settings
   const [recording, setRecording] = useState<Kind | null>(null);
   // A message that is not an error: a swap of two kind keys, or a key that starts labels and cannot be a letter.
   const [note, setNote] = useState('');
-  const say = (text: string) => (setRefused(''), setNote(text));
+  // The prefix refusal shows in the prefix card, next to the choice that caused it.
+  const [prefixMsg, setPrefixMsg] = useState('');
+  const say = (text: string) => (setRefused(''), setPrefixMsg(''), setNote(text));
   const usable = effectiveAlphabet(hk);
   const regionOf = (code: string) => AREAS.find((r) => usable.includes(code) && (REGIONS[r] as readonly string[]).includes(code));
   // The default alphabet reads each region in the table's order; a custom one in the person's order (hintLabels.regionKeys).
@@ -63,6 +66,8 @@ export function HintsSection({ t, settings, update }: { t: T; settings: Settings
     const kind = recording;
     const onKey = (e: KeyboardEvent) => {
       if (composing(e) || ['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(e.key) || e.code.startsWith('Shift')) return;
+      // A chord such as ⌘W is no kind key: only a plain letter is.
+      if (e.metaKey || e.ctrlKey || e.altKey || isModifier(e.code)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key !== 'Escape') {
@@ -76,10 +81,16 @@ export function HintsSection({ t, settings, update }: { t: T; settings: Settings
       setRecording(null);
       document.querySelector<HTMLElement>(`[data-kind-key="${kind}"]`)?.focus();
     };
+    // WebKit does not focus a button on click, so the cap never blurs: a press outside the cap ends the recording.
+    const onPointer = (e: PointerEvent) => {
+      if (!(e.target as Element | null)?.closest(`[data-kind-key="${kind}"]`)) setRecording(null);
+    };
     window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
     return () => {
       end();
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
     };
   }, [recording, hk]);
 
@@ -102,7 +113,7 @@ export function HintsSection({ t, settings, update }: { t: T; settings: Settings
   const choice = (['dot', 'space', 'both'] as const).find((c) => PREFIX_CHOICES[c].join() === prefixes.join()) ?? 'own';
   const choose = (c: keyof typeof PREFIX_CHOICES) => {
     const taken = PREFIX_CHOICES[c].flatMap((b) => conflicts(bindings, b, 'prefix'));
-    if (taken.length) return say(t('settings.kbd.prefixTaken'));
+    if (taken.length) return setRefused(''), setNote(''), setPrefixMsg(t('settings.kbd.prefixTaken'));
     // Both is the default pair: it clears the override, so the prefix row does not read "changed".
     const { prefix: _was, ...rest } = settings.bindings;
     say('');
@@ -202,6 +213,11 @@ export function HintsSection({ t, settings, update }: { t: T; settings: Settings
               </span>
             }
           />
+          {prefixMsg && (
+            <p className="hk-msg err" role="alert">
+              {prefixMsg}
+            </p>
+          )}
           <Row label={t('settings.kbd.showHints')} desc={t('settings.kbd.showHintsDesc')} control={<Chords t={t} bindings={bindings} id="hints.show" />} />
           <Row label={t('settings.kbd.copyHints')} desc={t('settings.kbd.copyHintsDesc')} control={<Chords t={t} bindings={bindings} id="hints.copy" />} />
           <HintPreview t={t} keys={hk} view={view} onView={setView} />
@@ -267,7 +283,9 @@ export function HintsSection({ t, settings, update }: { t: T; settings: Settings
                 onChange={(e) => (setNote(''), alpha.type(e.target.value))}
                 onKeyDown={(e) => {
                   // Esc puts the saved letters back, but never ends an IME composition, whose own Esc cancels the syllable.
-                  if (e.key !== 'Escape' || imeKey(e) || draft === null) return;
+                  // WebKit sends that Esc with isComposing false and keyCode 229: it must not reach the Settings close either.
+                  if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
+                  if (e.key !== 'Escape' || draft === null) return;
                   e.stopPropagation();
                   setDraft(null);
                   setRefused('');

@@ -256,8 +256,11 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
   // The hints part's Change button on the prefix: the recorder of the prefix card above opens, and the card comes into view.
   useEffect(() => {
     const on = () => {
+      // A search or filter that hides the prefix card is cleared first, as a jump does, or the recorder would open unseen.
+      if (!prefixShown) clearFilters();
       start(prefixRow, 0, 'button');
-      requestAnimationFrame(() => document.querySelector('.keys-page [data-command="prefix"]')?.scrollIntoView({ block: 'center' }));
+      // Two frames: the first renders the card back after the filter clears, the second finds it.
+      requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('.keys-page [data-command="prefix"]')?.scrollIntoView({ block: 'center' })));
     };
     window.addEventListener(PREFIX_EVENT, on);
     return () => window.removeEventListener(PREFIX_EVENT, on);

@@ -49,7 +49,9 @@ import { agentOff } from '../settings/agents/newDefaults';
 import { openDiff } from '../diff/Diff';
 import { openPrList } from '../pr/PrView'; // ticket 373
 import { openPrQueue } from '../pr/queue';
-import { copyBuildInfo } from '../features/about';
+import { copyBuildInfo, copyDiagnosticsSummary, saveDiagnosticsBundle } from '../features/about';
+import { inApp } from '../settings/lifetime/tauri';
+import { tilde } from '../settings/shell/Row';
 import { openSetting } from '../settings/agents/open';
 import { pausedNote, pauseEverything } from './pauseAll';
 import type { OverlayKind } from './Overlay';
@@ -444,6 +446,37 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
       if (paneSession) showShell(core, paneSession, sessions, setPaneNote); // ticket 1130 C4
     } },
     { id: 'about.copy', title: t('about.copyBuild'), run: () => void copyBuildInfo() }, // ticket 262: the About page's support line
+    {
+      id: 'diagnostics.copy',
+      title: t('about.diag.cmdCopy'),
+      run: () =>
+        void copyDiagnosticsSummary().then((r) => {
+          if (r.ok) {
+            setPaneNote(t('about.copied'));
+            setTimeout(() => setPaneNote(''), 3000);
+          } else if (r.error) {
+            setPaneNote(errorNote(t('about.diag.copyError', { error: notePlain(t, r.error) }), r.error));
+          } else {
+            setPaneNote(t('about.copyFailed'));
+          }
+        }),
+    },
+    ...(inApp()
+      ? [
+          {
+            id: 'diagnostics.bundle',
+            title: t('about.diag.cmdBundle'),
+            run: () =>
+              void saveDiagnosticsBundle().then(
+                (dir) => {
+                  setPaneNote(t('about.diag.saved', { path: tilde(dir) }));
+                  setTimeout(() => setPaneNote(''), 5000);
+                },
+                (e) => setPaneNote(errorNote(t('about.diag.bundleFailed', { error: notePlain(t, e) }), e)),
+              ),
+          },
+        ]
+      : []),
     // G2: only in a build that updates itself. A newer build shows in the status bar; nothing newer or a failure (ticket 377) is a short note.
     ...(rcUpdates() ? [{ id: 'rc.update.check', title: t('rc.update.check'), run: () => {
       const note = (text: Note) => (setPaneNote(text), typeof text === 'string' && setTimeout(() => setPaneNote(''), 4000)); // a failure stays (476)

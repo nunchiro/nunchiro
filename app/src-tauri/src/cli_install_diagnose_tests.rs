@@ -1,0 +1,146 @@
+//! Tests for `diagnose_summary` and `diagnose_bundle` Tauri commands, path containment, and home-path scrubbing.
+use crate::cli_install::{scrub_home_paths, validate_bundle_path};
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new() -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../.scratch/cli-diagnose-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir.canonicalize().unwrap())
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[test]
+fn diagnose_commands_answer_only_the_main_window() {
+    use tauri::ipc::InvokeResponse;
+    use tauri::test::{INVOKE_KEY, mock_builder, mock_context, noop_assets};
+    use tauri::webview::InvokeRequest;
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::cli_install::diagnose_summary,
+            crate::cli_install::diagnose_bundle
+        ])
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let other = tauri::WebviewWindowBuilder::new(&app, "browser-1", Default::default())
+        .build()
+        .unwrap();
+    for cmd in ["diagnose_summary", "diagnose_bundle"] {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        AsRef::<tauri::Webview<_>>::as_ref(&other)
+            .clone()
+            .on_message(
+                InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: serde_json::json!({}).into(),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+                Box::new(move |_, _, response, _, _| {
+                    let _ = tx.send(match response {
+                        InvokeResponse::Err(e) => Some(e.0),
+                        InvokeResponse::Ok(_) => None,
+                    });
+                }),
+            );
+        assert_eq!(
+            rx.recv().unwrap(),
+            Some(serde_json::json!("not allowed")),
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn diagnose_bundle_path_validation_enforces_containment_and_no_symlinks() {
+    let d = Dir::new();
+    let home = d.0.join("home");
+    let root = home.join("diagnose");
+    let valid = root.join("20261218T000000Z");
+    std::fs::create_dir_all(&valid).unwrap();
+    let outside = d.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let got = validate_bundle_path(&home, &format!("{}\n", valid.display())).unwrap();
+    assert_eq!(got, valid.canonicalize().unwrap());
+
+    // Symlink bundle dir inside diagnose/ is rejected.
+    let link_bundle = root.join("20261218T000001Z");
+    symlink(&outside, &link_bundle).unwrap();
+    assert!(validate_bundle_path(&home, &link_bundle.display().to_string()).is_err());
+
+    // Root diagnose/ itself, a file, missing dir, parent traversal, and outside dir are rejected.
+    let file = root.join("not-a-dir");
+    std::fs::write(&file, b"x").unwrap();
+    for bad in [
+        root.display().to_string(),
+        file.display().to_string(),
+        root.join("missing").display().to_string(),
+        format!("{}/../outside", root.display()),
+        outside.display().to_string(),
+        String::new(),
+        "relative/path".to_string(),
+    ] {
+        assert!(validate_bundle_path(&home, &bad).is_err(), "{bad}");
+    }
+
+    // Symlinked diagnose/ root itself is rejected.
+    let h2 = d.0.join("home2");
+    std::fs::create_dir_all(&h2).unwrap();
+    symlink(&outside, h2.join("diagnose")).unwrap();
+    let nested = outside.join("20261218T000002Z");
+    std::fs::create_dir_all(&nested).unwrap();
+    assert!(
+        validate_bundle_path(
+            &h2,
+            &h2.join("diagnose/20261218T000002Z").display().to_string()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn diagnose_home_path_scrubbing_redacts_personal_paths() {
+    let d = Dir::new();
+    let user = d.0.join("alice");
+    let data = user.join(".nunchiro");
+    std::fs::create_dir_all(&data).unwrap();
+    let raw = format!(
+        "data={}/logs user={}/proj mac=/Users/alice/app linux=/home/user/src already=/Users/<redacted>/x",
+        data.display(),
+        user.display()
+    );
+    let scrubbed = scrub_home_paths(&raw, Some(&data), Some(&user));
+    assert!(scrubbed.contains("data=$NUNCHIRO_HOME/logs"), "{scrubbed}");
+    assert!(scrubbed.contains("user=~/proj"), "{scrubbed}");
+    assert!(scrubbed.contains("mac=/Users/<redacted>/app"), "{scrubbed}");
+    assert!(
+        scrubbed.contains("linux=/home/<redacted>/src"),
+        "{scrubbed}"
+    );
+    assert!(
+        scrubbed.contains("already=/Users/<redacted>/x"),
+        "{scrubbed}"
+    );
+    assert!(!scrubbed.contains("alice"), "{scrubbed}");
+    assert!(!scrubbed.contains("/home/user"), "{scrubbed}");
+}

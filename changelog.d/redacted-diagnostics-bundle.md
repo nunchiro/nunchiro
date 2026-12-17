@@ -1,0 +1,1 @@
+- Add 1-click redacted diagnostics in **Settings > About** and the `Cmd+K` command palette (**Copy diagnostics** and **Save diagnostics bundle** with **Show in Finder**), backed by a new read-only `nunchiro diagnose --summary` CLI flag that scrubs tokens, prompts, and personal home paths.

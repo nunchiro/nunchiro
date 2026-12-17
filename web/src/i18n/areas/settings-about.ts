@@ -47,6 +47,13 @@ declare module '../index' {
     'about.diag.desc': true;
     'about.diag.copy': true;
     'about.diag.copyLabel': true;
+    'about.diag.copyError': true;
+    'about.diag.bundle': true;
+    'about.diag.saving': true;
+    'about.diag.saved': true;
+    'about.diag.bundleFailed': true;
+    'about.diag.cmdCopy': true;
+    'about.diag.cmdBundle': true;
   }
 }
 
@@ -94,10 +101,17 @@ export const en = {
   'about.licences.reveal': 'Show in Finder',
   'about.licences.failed': 'Could not load open-source licences.',
   'about.licences.retry': 'Retry',
-  'about.diag.row': 'Diagnostic command',
-  'about.diag.desc': 'Copy the local {cmd} command to run in a terminal. Nothing is uploaded.',
-  'about.diag.copy': 'Copy command',
-  'about.diag.copyLabel': 'Copy diagnostic command',
+  'about.diag.row': 'Diagnostics',
+  'about.diag.desc': 'Diagnostics stay on this Mac and redact tokens, prompts, and personal paths.',
+  'about.diag.copy': 'Copy summary',
+  'about.diag.copyLabel': 'Copy diagnostics',
+  'about.diag.copyError': 'Could not collect diagnostics: {error}',
+  'about.diag.bundle': 'Save bundle',
+  'about.diag.saving': 'Saving…',
+  'about.diag.saved': 'Saved to {path}',
+  'about.diag.bundleFailed': 'Could not save diagnostics bundle: {error}',
+  'about.diag.cmdCopy': 'Copy diagnostics',
+  'about.diag.cmdBundle': 'Save diagnostics bundle',
 };
 
 export const ko = {
@@ -142,10 +156,6 @@ export const ko = {
   'about.licences.reveal': 'Finder에서 보기',
   'about.licences.failed': '오픈소스 라이선스를 불러오지 못했습니다.',
   'about.licences.retry': '다시 시도',
-  'about.diag.row': '진단 명령',
-  'about.diag.desc': '터미널에서 실행할 로컬 {cmd} 명령을 복사합니다. 외부로 전송되지 않습니다.',
-  'about.diag.copy': '명령 복사',
-  'about.diag.copyLabel': '진단 명령 복사',
   'about.updates.off': '이 빌드는 스스로 업데이트하지 않습니다: 설치된 Nunchiro.app만 업데이트합니다. 테스트 빌드는 자체 홈을 쓰며 업데이트하지 않습니다.',
 };
 
@@ -191,10 +201,6 @@ export const ja = {
   'about.licences.reveal': 'Finder で表示',
   'about.licences.failed': 'オープンソースライセンスを読み込めませんでした。',
   'about.licences.retry': '再試行',
-  'about.diag.row': '診断コマンド',
-  'about.diag.desc': 'ターミナルで実行するローカルの {cmd} コマンドをコピーします。外部に送信されません。',
-  'about.diag.copy': 'コマンドをコピー',
-  'about.diag.copyLabel': '診断コマンドをコピー',
   'about.updates.off': 'このビルドは自身をアップデートしません：アップデートするのはインストール済みの Nunchiro.app だけです。テストビルドは独自のホームを持ち、アップデートしません。',
 };
 
@@ -240,10 +246,6 @@ export const zhHans = {
   'about.licences.reveal': '在访达中显示',
   'about.licences.failed': '无法加载开源许可证。',
   'about.licences.retry': '重试',
-  'about.diag.row': '诊断命令',
-  'about.diag.desc': '复制可在终端中运行的本地 {cmd} 命令。不会上传任何数据。',
-  'about.diag.copy': '复制命令',
-  'about.diag.copyLabel': '复制诊断命令',
   'about.updates.off': '此版本不会自行更新：只有已安装的 Nunchiro.app 会。测试版本使用自己的数据文件夹，从不更新。',
 };
 
@@ -289,10 +291,6 @@ export const zhHant = {
   'about.licences.reveal': '在 Finder 中顯示',
   'about.licences.failed': '無法載入開源授權。',
   'about.licences.retry': '重試',
-  'about.diag.row': '診斷指令',
-  'about.diag.desc': '複製可在終端中執行的本機 {cmd} 指令。不會上傳任何資料。',
-  'about.diag.copy': '複製指令',
-  'about.diag.copyLabel': '複製診斷指令',
   'about.updates.off': '此版本不會自行更新：只有已安裝的 Nunchiro.app 會。測試版本使用自己的主資料夾，且從不更新。',
 };
 
@@ -338,10 +336,6 @@ export const es = {
   'about.licences.reveal': 'Mostrar en Finder',
   'about.licences.failed': 'No se pudieron cargar las licencias de código abierto.',
   'about.licences.retry': 'Reintentar',
-  'about.diag.row': 'Comando de diagnóstico',
-  'about.diag.desc': 'Copia el comando local {cmd} para ejecutarlo en un terminal. No se sube nada.',
-  'about.diag.copy': 'Copiar comando',
-  'about.diag.copyLabel': 'Copiar comando de diagnóstico',
   'about.updates.off': 'Esta compilación no se actualiza sola: solo lo hace el Nunchiro.app instalado. Una compilación de prueba conserva su propia carpeta de inicio y nunca se actualiza.',
 };
 
@@ -387,10 +381,6 @@ export const fr = {
   'about.licences.reveal': 'Afficher dans le Finder',
   'about.licences.failed': 'Impossible de charger les licences open source.',
   'about.licences.retry': 'Réessayer',
-  'about.diag.row': 'Commande de diagnostic',
-  'about.diag.desc': 'Copiez la commande locale {cmd} à exécuter dans un terminal. Rien n’est envoyé.',
-  'about.diag.copy': 'Copier la commande',
-  'about.diag.copyLabel': 'Copier la commande de diagnostic',
   'about.updates.off': 'Ce build ne se met pas à jour tout seul : seule l’app Nunchiro.app installée le fait. Un build de test garde son propre dossier et ne se met jamais à jour.',
 };
 
@@ -436,9 +426,5 @@ export const pt = {
   'about.licences.reveal': 'Mostrar no Finder',
   'about.licences.failed': 'Não foi possível carregar as licenças de código aberto.',
   'about.licences.retry': 'Tentar novamente',
-  'about.diag.row': 'Comando de diagnóstico',
-  'about.diag.desc': 'Copie o comando local {cmd} para executar em um terminal. Nada é enviado.',
-  'about.diag.copy': 'Copiar comando',
-  'about.diag.copyLabel': 'Copiar comando de diagnóstico',
   'about.updates.off': 'Esta build não se atualiza sozinha: só o Nunchiro.app instalado se atualiza. Uma build de teste mantém a própria pasta de dados e nunca se atualiza.',
 };

@@ -271,6 +271,251 @@ pub fn cli_install<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<Stat
     )
 }
 
+const DIAG_SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
+const DIAG_BUNDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const DIAG_STDOUT_CAP: usize = 64 * 1024;
+
+/// Runs `cmd` with null stdin/stderr, bounded stdout (`cap` bytes), and bounded wall-clock timeout.
+/// Excess stdout past `cap` is drained so the child never blocks on a full pipe; on timeout the child is killed.
+fn run_bounded(mut cmd: Command, timeout: Duration, cap: usize) -> Result<String, String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot run nunchiro CLI: {e}"))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "nunchiro CLI stdout unavailable".to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let _ = (&mut stdout).take(cap as u64).read_to_end(&mut kept);
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        let _ = tx.send(kept);
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => break None,
+        }
+    };
+    let Some(status) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("nunchiro diagnose timed out".into());
+    };
+    if !status.success() {
+        return Err(format!("nunchiro diagnose exited with {status}"));
+    }
+    let out = rx
+        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .map_err(|_| "nunchiro diagnose output timed out".to_string())?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn is_path_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '/' | '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '\\'
+        )
+}
+
+fn replace_path_prefix(text: &str, prefix: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(prefix) {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + prefix.len()..];
+        let at_boundary = after.chars().next().is_none_or(is_path_delimiter);
+        if at_boundary {
+            out.push_str(replacement);
+        } else {
+            out.push_str(prefix);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn scrub_home_segment(text: &str, marker: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(marker) {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + marker.len()..];
+        if let Some(tail) = after.strip_prefix("<redacted>") {
+            out.push_str(replacement);
+            rest = tail;
+            continue;
+        }
+        let seg_len = after.find(is_path_delimiter).unwrap_or(after.len());
+        if seg_len > 0 {
+            out.push_str(replacement);
+            rest = &after[seg_len..];
+        } else {
+            out.push_str(marker);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Replaces `$NUNCHIRO_HOME`, `$HOME`, and any `/Users/<segment>` or `/home/<segment>` prefixes so
+/// personal usernames and local paths never leak into a copied diagnostics summary.
+pub(crate) fn scrub_home_paths(
+    text: &str,
+    nunchiro_home: Option<&Path>,
+    user_home: Option<&Path>,
+) -> String {
+    let mut out = text.to_string();
+    let mut prefixes: Vec<(String, &'static str)> = Vec::new();
+    let mut push_path = |p: &Path, replacement: &'static str| {
+        for cand in [Some(p.to_path_buf()), p.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
+            let s = cand.to_string_lossy();
+            let trimmed = s.trim_end_matches('/');
+            if trimmed.len() > 1 && !prefixes.iter().any(|(existing, _)| existing == trimmed) {
+                prefixes.push((trimmed.to_string(), replacement));
+            }
+        }
+    };
+    if let Some(h) = nunchiro_home {
+        push_path(h, "$NUNCHIRO_HOME");
+    }
+    if let Some(h) = user_home {
+        push_path(h, "~");
+    }
+    prefixes.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
+    for (prefix, replacement) in prefixes {
+        out = replace_path_prefix(&out, &prefix, replacement);
+    }
+    for (marker, replacement) in [
+        ("/Users/", "/Users/<redacted>"),
+        ("/home/", "/home/<redacted>"),
+    ] {
+        out = scrub_home_segment(&out, marker, replacement);
+    }
+    out
+}
+
+/// Validates that the path printed by `nunchiro diagnose` is an existing non-symlink directory
+/// directly inside `$NUNCHIRO_HOME/diagnose/` (with `diagnose/` itself not a symlink).
+pub(crate) fn validate_bundle_path(home: &Path, raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err("invalid diagnostics bundle path".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("invalid diagnostics bundle path".into());
+    }
+    let root = home.join("diagnose");
+    let root_meta = std::fs::symlink_metadata(&root)
+        .map_err(|_| "diagnostics folder does not exist".to_string())?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err("diagnostics folder must not be a symlink".into());
+    }
+    let canon_root = root
+        .canonicalize()
+        .map_err(|e| format!("cannot resolve diagnostics folder: {e}"))?;
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| "diagnostics bundle folder does not exist".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("diagnostics bundle must be a regular directory".into());
+    }
+    let parent = path
+        .parent()
+        .and_then(|p| p.canonicalize().ok())
+        .ok_or_else(|| "cannot resolve diagnostics bundle parent".to_string())?;
+    if parent != canon_root {
+        return Err("diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".into());
+    }
+    let canon_path = path
+        .canonicalize()
+        .map_err(|e| format!("cannot resolve diagnostics bundle path: {e}"))?;
+    if !canon_path.starts_with(&canon_root) || canon_path == canon_root {
+        return Err("diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".into());
+    }
+    Ok(canon_path)
+}
+
+fn media_word(m: crate::permissions::Media) -> &'static str {
+    use crate::permissions::Media;
+    match m {
+        Media::Granted => "granted",
+        Media::NotGranted => "not_granted",
+        Media::NotAsked => "not_asked",
+        Media::Unknown => "unknown",
+    }
+}
+
+/// Read-only redacted diagnostics summary for the main window (never starts the core, never prompts TCC).
+#[tauri::command(async)]
+pub fn diagnose_summary<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+) -> Result<String, String> {
+    main_only(&webview)?;
+    let data_home = crate::home().ok();
+    let mut cmd = Command::new(crate::cli());
+    if let Some(ref home) = data_home {
+        cmd.env("NUNCHIRO_HOME", home);
+    }
+    cmd.args(["diagnose", "--summary"]);
+    let cli_out = run_bounded(cmd, DIAG_SUMMARY_TIMEOUT, DIAG_STDOUT_CAP)?;
+
+    let app_ver = app.package_info().version.to_string();
+    let macos = macos_version().unwrap_or_else(|| "unknown".into());
+    let full_disk = match crate::permissions::full_disk_access() {
+        Some(true) => "granted",
+        Some(false) => "not_granted",
+        None => "unknown",
+    };
+    let notifications = crate::permission();
+    let media = crate::permissions::media_snapshot();
+    let combined = format!(
+        "App: {app_ver} (macOS {macos})\nPermissions: full_disk={full_disk}, notifications={notifications}, camera={}, microphone={}\n{}",
+        media_word(media.camera),
+        media_word(media.microphone),
+        cli_out.trim_end_matches('\n')
+    );
+    let env_home = user_home().ok();
+    let pw_home = crate::passwd::passwd_home();
+    let scrubbed = scrub_home_paths(&combined, data_home.as_deref(), env_home.as_deref());
+    Ok(scrub_home_paths(
+        &scrubbed,
+        data_home.as_deref(),
+        pw_home.as_deref(),
+    ))
+}
+
+/// Writes a local redacted diagnostics bundle under `$NUNCHIRO_HOME/diagnose/` and returns its verified path.
+#[tauri::command(async)]
+pub fn diagnose_bundle<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<String, String> {
+    main_only(&webview)?;
+    let data_home = crate::home()?;
+    let mut cmd = Command::new(crate::cli());
+    cmd.env("NUNCHIRO_HOME", &data_home).arg("diagnose");
+    let raw = run_bounded(cmd, DIAG_BUNDLE_TIMEOUT, DIAG_STDOUT_CAP)?;
+    let validated = validate_bundle_path(&data_home, &raw)?;
+    Ok(validated.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

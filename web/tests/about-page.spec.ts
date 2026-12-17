@@ -21,12 +21,24 @@ const CLI: Cli = { state: 'not_installed', link: LINK, target: TARGET, current: 
 const SHA = buildSha(REPO, process.env);
 const LINE = `Nunchiro 0.1.0 · ${SHA} (core 0.1.0, macOS 15.1)`;
 
+const DIAG_SUMMARY = 'App: 0.1.0 (macOS 15.1)\nNunchiro diagnostics summary (2026-12-18T00:00:00Z)\nVersions:\n  nunchiro: 0.1.0';
+const DIAG_BUNDLE = '/Users/me/.nunchiro/diagnose/20261218T000000Z';
+
 /** The app shell: `about_info` answers INFO once (later calls never answer, so a Copy that waits on the app copies nothing),
- *  `cli_status` the given status, `cli_install` the given answer. Copies are recorded with whether they ran inside the click
- *  (WebKit drops a clipboard write once the user gesture is gone). */
-async function shell(app: Page, { info = INFO as Omit<typeof INFO, 'resources'> & { resources: string | null }, status = CLI, install = { ...CLI, state: 'installed', current: TARGET } as Cli } = {}) {
+ *  `cli_status` the given status, `cli_install` the given answer, `diagnose_summary` and `diagnose_bundle` their answers.
+ *  Copies are recorded with whether they ran inside the click (WebKit drops a clipboard write once the user gesture is gone). */
+async function shell(
+  app: Page,
+  {
+    info = INFO as Omit<typeof INFO, 'resources'> & { resources: string | null },
+    status = CLI,
+    install = { ...CLI, state: 'installed', current: TARGET } as Cli,
+    diagnoseSummary = DIAG_SUMMARY as string | null,
+    diagnoseBundle = DIAG_BUNDLE as string | null,
+  } = {},
+) {
   await app.addInitScript(
-    ({ info, status, install }) => {
+    ({ info, status, install, diagnoseSummary, diagnoseBundle }) => {
       const w = window as unknown as { __calls: Call[]; __copied: string[]; __inClick: boolean[]; __TAURI_INTERNALS__: unknown };
       w.__calls = [];
       w.__copied = [];
@@ -35,7 +47,13 @@ async function shell(app: Page, { info = INFO as Omit<typeof INFO, 'resources'> 
       let clicking = false;
       window.addEventListener('click', () => (clicking = true), true);
       window.addEventListener('click', () => (clicking = false));
-      const answers: Record<string, unknown> = { about_info: info, cli_status: status, cli_install: install };
+      const answers: Record<string, unknown> = {
+        about_info: info,
+        cli_status: status,
+        cli_install: install,
+        diagnose_summary: diagnoseSummary,
+        diagnose_bundle: diagnoseBundle,
+      };
       w.__TAURI_INTERNALS__ = {
         invoke: (cmd: string, args: unknown) => {
           const again = cmd === 'about_info' && w.__calls.some((c) => c.cmd === 'about_info');
@@ -45,9 +63,21 @@ async function shell(app: Page, { info = INFO as Omit<typeof INFO, 'resources'> 
         transformCallback: () => 0,
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
       };
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void (w.__copied.push(text), w.__inClick.push(clicking)) }, configurable: true });
+      const write = async (items: ClipboardItem[]) => {
+        const wasClicking = clicking;
+        const text = await (await items[0].getType('text/plain')).text();
+        w.__copied.push(text);
+        w.__inClick.push(wasClicking);
+      };
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          write,
+          writeText: async (text: string) => void (w.__copied.push(text), w.__inClick.push(clicking)),
+        },
+        configurable: true,
+      });
     },
-    { info, status, install },
+    { info, status, install, diagnoseSummary, diagnoseBundle },
   );
 }
 const copied = (app: Page) => app.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
@@ -344,16 +374,77 @@ test('about_install_old_copy_note_is_a_hint_line', async ({ app }) => {
   expect(await note.evaluate(type)).toEqual(await row.locator('.sds').first().evaluate(type));
 });
 
-test('about_copies_local_diagnostic_command_without_uploading', async ({ app }) => {
+test('about_diagnostics_copies_summary_and_saves_bundle_with_reveal', async ({ app }) => {
   await shell(app);
   await openWindow(app);
   await openAbout(app);
   const row = app.locator('[data-row="diagnostics"]');
-  await expect(row).toContainText('nunchiro diagnose');
-  await row.getByRole('button', { name: 'Copy diagnostic command' }).click();
-  await expect.poll(() => copied(app)).toEqual(['nunchiro diagnose']);
+  await expect(row.locator('.snm')).toHaveText('Diagnostics');
+  await expect(row.locator('.sds').first()).toContainText('redact');
+  await row.getByRole('button', { name: 'Copy diagnostics' }).click();
+  await expect.poll(() => copied(app)).toEqual([DIAG_SUMMARY]);
+  // ClipboardItem write begins synchronously inside the click so WKWebView keeps the user gesture.
+  expect(await inClick(app)).toEqual([true]);
+  expect(await calls(app)).toContain('diagnose_summary');
+  await expect(row.getByRole('status').first()).toHaveText('Copied');
+
+  await row.getByRole('button', { name: 'Save bundle' }).click();
+  await expect(row).toContainText('~/.nunchiro/diagnose/20261218T000000Z');
+  expect(await calls(app)).toContain('diagnose_bundle');
+  await row.getByRole('button', { name: 'Show in Finder' }).click();
+  await expect
+    .poll(async () =>
+      JSON.stringify(await app.evaluate(() => (window as unknown as { __calls: Call[] }).__calls.filter((c) => c.cmd.includes('reveal')))),
+    )
+    .toContain(DIAG_BUNDLE);
+});
+
+test('diagnostics_palette_actions_copy_summary_and_save_bundle', async ({ app }) => {
+  await shell(app);
+  await openWindow(app);
+  await app.getByRole('button', { name: 'Open command palette' }).click();
+  await app.getByRole('dialog').getByRole('combobox').fill('Copy diagnostics');
+  await expect(app.locator('#palette-list [data-command="diagnostics.copy"]')).toBeVisible();
+  await app.keyboard.press('Enter');
+  await expect.poll(() => copied(app)).toEqual([DIAG_SUMMARY]);
+  expect(await calls(app)).toContain('diagnose_summary');
+
+  await app.getByRole('button', { name: 'Open command palette' }).click();
+  await app.getByRole('dialog').getByRole('combobox').fill('Save diagnostics bundle');
+  await expect(app.locator('#palette-list [data-command="diagnostics.bundle"]')).toBeVisible();
+  await app.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(app)).includes('diagnose_bundle')).toBe(true);
+});
+
+test('about_diagnostics_outside_app_falls_back_to_support_line', async ({ app }) => {
+  await app.addInitScript(() => {
+    const w = window as unknown as { __copied: string[]; __inClick: boolean[] };
+    w.__copied = [];
+    w.__inClick = [];
+    let clicking = false;
+    window.addEventListener('click', () => (clicking = true), true);
+    window.addEventListener('click', () => (clicking = false));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => void (w.__copied.push(text), w.__inClick.push(clicking)) },
+      configurable: true,
+    });
+  });
+  await openWindow(app);
+  await openAbout(app);
+  const row = app.locator('[data-row="diagnostics"]');
+  await expect(row.getByRole('button', { name: 'Save bundle' })).toHaveCount(0);
+  await row.getByRole('button', { name: 'Copy diagnostics' }).click();
+  const fallback = `Nunchiro unknown · ${SHA} (core unknown, macOS unknown)`;
+  await expect.poll(() => copied(app)).toEqual([fallback]);
   expect(await inClick(app)).toEqual([true]);
   await expect(row.getByRole('status')).toHaveText('Copied');
+
+  // Outside the app, Command Palette still offers Copy diagnostics and hides Save diagnostics bundle.
+  await app.getByRole('button', { name: 'Close' }).click();
+  await app.getByRole('button', { name: 'Open command palette' }).click();
+  await app.getByRole('dialog').getByRole('combobox').fill('diagnostics');
+  await expect(app.locator('#palette-list [data-command="diagnostics.copy"]')).toBeVisible();
+  await expect(app.locator('#palette-list [data-command="diagnostics.bundle"]')).toHaveCount(0);
 });
 
 test('about_licences_load_failure_shows_error_and_retry', async ({ app }) => {

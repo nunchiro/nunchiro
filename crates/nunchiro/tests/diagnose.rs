@@ -57,9 +57,10 @@ impl Home {
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    fn run(&self) -> Output {
+    fn run_args(&self, args: &[&str]) -> Output {
         git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
             .arg("diagnose")
+            .args(args)
             .env_clear()
             .env("NUNCHIRO_TEST_OPENER", "record") // ticket 840: env_clear drops what `scrubbed` set
             .env("NUNCHIRO_HOME", &self.home)
@@ -68,6 +69,9 @@ impl Home {
             .env("SENTINEL_ENV", PLAIN[1])
             .output()
             .unwrap()
+    }
+    fn run(&self) -> Output {
+        self.run_args(&[])
     }
     fn bundle(&self) -> PathBuf {
         let out = self.run();
@@ -1034,4 +1038,148 @@ fn diagnose_judges_a_null_flag_as_the_save_does() {
         json!(["browser.agent_default has an unknown value"]),
         "{settings}"
     );
+}
+
+#[test]
+fn diagnose_summary_is_read_only_and_scrubs_secrets_and_personal_paths() {
+    let h = Home::new();
+    let user_home = h.home.join("user-home");
+    let data_home = user_home.join(".nunchiro");
+    fs::create_dir_all(&data_home).unwrap();
+    let write_data = |rel: &str, text: &str| {
+        let p = data_home.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    write_data(
+        "settings.json",
+        &json!({
+            "machines": {
+                "workstation-secret-alias": {"projects": {"/Users/alice/private-repo": "/srv/repo"}}
+            }
+        })
+        .to_string(),
+    );
+    let live = json!({
+        "s1": {
+            "token_sha256": "a".repeat(64),
+            "holder": {"socket": "/tmp/h.sock", "protocol": 1, "pid": std::process::id(), "started": 1}
+        }
+    });
+    let mut running = session_row("s1", "PRIVATE-SESSION-TITLE");
+    running["state"] = json!("running");
+    running["project"] = json!("/Users/alice/private-project");
+    running["cwd"] = json!("/Users/alice/private-project");
+    write_data(
+        "sessions.json",
+        &store(vec![running, session_row("s2", "SECOND-TITLE")], live),
+    );
+    let hex64 = "0123456789abcdef".repeat(4);
+    let hex32 = "fedcba9876543210".repeat(2);
+    let mut lines = Vec::new();
+    for i in 1..=35 {
+        lines.push(format!("log-entry-{i:02} ok"));
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "token {ANT} {GITHUB} NUNCHIRO_TOKEN={SESSION_TOKEN}"
+    ));
+    lines.push(format!("hex {hex64} {hex32}"));
+    lines.push(format!(
+        "paths {} {} /Users/alice/proj /home/user/work",
+        data_home.display(),
+        user_home.display()
+    ));
+    write_data("logs/core.log", &(lines.join("\n") + "\n"));
+    h.cli("claude", "echo 'claude 1.2.3'");
+    h.cli("codex", "echo 'codex 4.5.6'");
+
+    let before = h.tree();
+    let out = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["diagnose", "--summary"])
+        .env_clear()
+        .env("NUNCHIRO_TEST_OPENER", "record")
+        .env("NUNCHIRO_HOME", &data_home)
+        .env("HOME", &user_home)
+        .env("PATH", format!("{}/bin:/usr/bin:/bin", h.home.display()))
+        .env("SENTINEL_ENV", PLAIN[1])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(h.tree(), before, "--summary must write nothing to disk");
+    assert!(!data_home.join("diagnose").exists());
+    assert!(!data_home.join("core.sock").exists());
+
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Nunchiro diagnostics summary ("), "{text}");
+    assert!(text.contains("Z)"), "UTC timestamp expected: {text}");
+    assert!(text.contains("nunchiro:"), "{text}");
+    assert!(text.contains("claude: claude 1.2.3"), "{text}");
+    assert!(text.contains("codex: codex 4.5.6"), "{text}");
+    assert!(text.contains("os:"), "{text}");
+    assert!(text.contains("core_running: false"), "{text}");
+    assert!(
+        text.contains("sessions: 2 (running: 1, pending: 4)"),
+        "{text}"
+    );
+    assert!(text.contains("holders: 1 (alive: 1)"), "{text}");
+    assert!(text.contains("configured_machines: 1"), "{text}");
+    assert!(text.contains("$NUNCHIRO_HOME"), "{text}");
+    assert!(text.contains("~/") || text.contains(" ~ "), "{text}");
+    assert!(text.contains("/Users/<redacted>/proj"), "{text}");
+    assert!(text.contains("/home/<redacted>/work"), "{text}");
+    assert!(text.contains("[hex-redacted]"), "{text}");
+    assert!(text.contains("[redacted:"), "{text}");
+    // Only last 30 non-empty lines kept: earliest entries are dropped, newest stay.
+    assert!(!text.contains("log-entry-01"), "{text}");
+    assert!(!text.contains("log-entry-08"), "{text}");
+    assert!(text.contains("log-entry-09"), "{text}");
+    assert!(text.contains("log-entry-35"), "{text}");
+    // Zero sensitive data or personal paths leak.
+    for forbidden in [
+        ANT,
+        GITHUB,
+        SESSION_TOKEN,
+        hex64.as_str(),
+        hex32.as_str(),
+        PLAIN[1],
+        PLAIN[3],
+        PLAIN[4],
+        "PRIVATE-SESSION-TITLE",
+        "SECOND-TITLE",
+        "workstation-secret-alias",
+        "/Users/alice",
+        "/home/user",
+        &data_home.display().to_string(),
+        &user_home.display().to_string(),
+    ] {
+        assert!(
+            !text.contains(forbidden),
+            "{forbidden} leaked into:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn diagnose_rejects_unknown_flags() {
+    let h = Home::new();
+    let before = h.tree();
+    for args in [
+        &["--bogus"][..],
+        &["extra"][..],
+        &["--summary", "extra"][..],
+    ] {
+        let out = h.run_args(args);
+        assert!(!out.status.success(), "{args:?} unexpectedly succeeded");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("usage: nunchiro diagnose [--summary]"),
+            "{args:?}: {err}"
+        );
+    }
+    assert_eq!(h.tree(), before);
 }

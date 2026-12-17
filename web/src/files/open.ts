@@ -43,9 +43,9 @@ interface TestHooks {
 }
 const hooks = () => (window as { __NUNCHIRO_FILES__?: TestHooks }).__NUNCHIRO_FILES__;
 
-/** Shows the file in Finder; `cwd` is the session's folder. In a plain browser (tests) it only reports the path. */
-export async function reveal(cwd: string, path: string) {
-  const full = `${cwd.replace(/\/+$/, '')}/${path}`;
+/** Shows the file or folder in Finder. In a plain browser (tests) it only reports the path. */
+export async function reveal(cwd: string, path?: string) {
+  const full = path ? `${cwd.replace(/\/+$/, '')}/${path}` : cwd;
   if (!inApp()) return hooks()?.reveal?.(full);
   const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
   await revealItemInDir(full);

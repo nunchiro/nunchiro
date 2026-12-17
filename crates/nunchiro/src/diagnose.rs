@@ -19,6 +19,16 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 /// A state file or settings read stops here; the core's own files are far smaller.
 const READ_MAX: u64 = 16 * 1024 * 1024;
 const VERSION_MAX: usize = 200;
+const SUMMARY_LOG_LINES: usize = 30;
+const USAGE: &str = "usage: nunchiro diagnose [--summary]";
+
+pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
+    match args {
+        [] => run(home),
+        [flag] if flag == "--summary" => summary(home),
+        _ => Err(USAGE.into()),
+    }
+}
 
 pub fn run(home: &Path) -> Result<(), String> {
     let sessions = read_json(&home.join("sessions.json"));
@@ -40,6 +50,89 @@ pub fn run(home: &Path) -> Result<(), String> {
     }
     write(&dir.join("core.log.tail"), &mask_hex(&logs::tail(home)))?;
     println!("{}", dir.display());
+    Ok(())
+}
+
+/// Read-only compact redacted summary printed to stdout: writes nothing to disk, never starts the core,
+/// emits only allow-listed versions, counts/booleans, and up to the last 30 redacted log lines with personal
+/// home paths scrubbed.
+pub fn summary(home: &Path) -> Result<(), String> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    let user_home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from);
+    let vers = versions();
+    let sessions_val = read_json(&home.join("sessions.json"));
+    let settings_val = settings(home);
+    let snap = snapshot(sessions_val.as_ref());
+    let stat = status(home, sessions_val.as_ref());
+
+    let core_running = home.join("core.sock").exists()
+        && std::os::unix::net::UnixStream::connect(home.join("core.sock")).is_ok();
+    let session_rows = snap["sessions"].as_array();
+    let sessions_total = session_rows.map_or(0, Vec::len);
+    let sessions_running = session_rows.map_or(0, |rows| {
+        rows.iter().filter(|s| s["state"] == "running").count()
+    });
+    let sessions_pending: u64 = session_rows.map_or(0, |rows| {
+        rows.iter()
+            .map(|s| s["pending_count"].as_u64().unwrap_or(0))
+            .sum()
+    });
+    let holder_rows = stat["holders"].as_array();
+    let holders_total = holder_rows.map_or(0, Vec::len);
+    let holders_alive =
+        holder_rows.map_or(0, |rows| rows.iter().filter(|h| h["alive"] == true).count());
+    let state_files = stat["state_files"].as_array().map_or(0, Vec::len);
+    let configured_machines = settings_val["machines"].as_object().map_or(0, Map::len);
+
+    let raw_tail = mask_hex(&logs::tail(home));
+    let tail_text = scrub_paths(
+        &String::from_utf8_lossy(&raw_tail),
+        home,
+        user_home.as_deref(),
+    );
+    let non_empty: Vec<&str> = tail_text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let recent = &non_empty[non_empty.len().saturating_sub(SUMMARY_LOG_LINES)..];
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Nunchiro diagnostics summary ({})\n",
+        utc_iso(secs)
+    ));
+    out.push_str("Versions:\n");
+    for key in ["nunchiro", "claude", "codex", "os"] {
+        let val = scrub_paths(
+            vers[key].as_str().unwrap_or("unavailable"),
+            home,
+            user_home.as_deref(),
+        );
+        out.push_str(&format!("  {key}: {val}\n"));
+    }
+    out.push_str("State:\n");
+    out.push_str(&format!("  core_running: {core_running}\n"));
+    out.push_str(&format!(
+        "  sessions: {sessions_total} (running: {sessions_running}, pending: {sessions_pending})\n"
+    ));
+    out.push_str(&format!(
+        "  holders: {holders_total} (alive: {holders_alive})\n"
+    ));
+    out.push_str(&format!("  state_files: {state_files}\n"));
+    out.push_str(&format!("  configured_machines: {configured_machines}\n"));
+    if recent.is_empty() {
+        out.push_str("Recent core.log: (none)\n");
+    } else {
+        out.push_str(&format!("Recent core.log (last {} lines):\n", recent.len()));
+        for line in recent {
+            out.push_str("  ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    print!("{}", scrub_paths(&out, home, user_home.as_deref()));
     Ok(())
 }
 
@@ -75,7 +168,7 @@ fn new_dir(root: &Path) -> Result<PathBuf, String> {
     }
     Err("no free diagnose folder name".into())
 }
-fn utc_stamp(secs: u64) -> String {
+fn utc_parts(secs: u64) -> (i64, i64, i64, u64, u64, u64) {
     // Civil date from days since the epoch (Hinnant's algorithm).
     let (days, rem) = ((secs / 86400) as i64, secs % 86400);
     let z = days + 719468;
@@ -87,12 +180,100 @@ fn utc_stamp(secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
+    (y, m, d, rem / 3600, rem % 3600 / 60, rem % 60)
+}
+fn utc_stamp(secs: u64) -> String {
+    let (y, m, d, h, min, s) = utc_parts(secs);
+    format!("{y:04}{m:02}{d:02}T{h:02}{min:02}{s:02}Z")
+}
+fn utc_iso(secs: u64) -> String {
+    let (y, m, d, h, min, s) = utc_parts(secs);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z")
+}
+
+/// Replaces `$NUNCHIRO_HOME`, `$HOME`, and any `/Users/<segment>` or `/home/<segment>` prefixes so
+/// personal usernames and local directories never leak into a pasted summary.
+fn scrub_paths(text: &str, nunchiro_home: &Path, user_home: Option<&Path>) -> String {
+    let mut out = text.to_string();
+    let mut prefixes: Vec<(String, &'static str)> = Vec::new();
+    let mut push_path = |p: &Path, replacement: &'static str| {
+        for cand in [Some(p.to_path_buf()), p.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
+            let s = cand.to_string_lossy();
+            let trimmed = s.trim_end_matches('/');
+            if trimmed.len() > 1 && !prefixes.iter().any(|(existing, _)| existing == trimmed) {
+                prefixes.push((trimmed.to_string(), replacement));
+            }
+        }
+    };
+    push_path(nunchiro_home, "$NUNCHIRO_HOME");
+    if let Some(h) = user_home {
+        push_path(h, "~");
+    }
+    // Longest prefix first so `$NUNCHIRO_HOME` inside `$HOME` is replaced before `$HOME`.
+    prefixes.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
+    for (prefix, replacement) in prefixes {
+        out = replace_path_prefix(&out, &prefix, replacement);
+    }
+    for (marker, replacement) in [
+        ("/Users/", "/Users/<redacted>"),
+        ("/home/", "/home/<redacted>"),
+    ] {
+        out = scrub_home_segment(&out, marker, replacement);
+    }
+    out
+}
+
+fn is_path_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '/' | '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '\\'
+        )
+}
+
+fn replace_path_prefix(text: &str, prefix: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(prefix) {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + prefix.len()..];
+        let at_boundary = after.chars().next().is_none_or(is_path_delimiter);
+        if at_boundary {
+            out.push_str(replacement);
+        } else {
+            out.push_str(prefix);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn scrub_home_segment(text: &str, marker: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(marker) {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + marker.len()..];
+        if let Some(tail) = after.strip_prefix("<redacted>") {
+            out.push_str(replacement);
+            rest = tail;
+            continue;
+        }
+        let seg_len = after.find(is_path_delimiter).unwrap_or(after.len());
+        if seg_len > 0 {
+            out.push_str(replacement);
+            rest = &after[seg_len..];
+        } else {
+            out.push_str(marker);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn private_dir(path: &Path) -> Result<(), String> {

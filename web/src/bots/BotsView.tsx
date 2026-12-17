@@ -26,6 +26,7 @@ import { FaceCreator } from './FaceCreator';
 import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { BotDetails, BotRemove } from './BotDetails';
+import { BotMacApps } from './BotMacApps';
 import { MemoryRows, MemoryTab } from './BotMemory';
 import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
 import { BotPages } from '../pages/BotPages';
@@ -322,6 +323,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
             <TrackCard t={t} record={record} />
             {mate && <BotDetails core={core} t={t} bot={bot} mate={mate} projects={projects} home={home} />}
             <Soul core={core} t={t} bot={bot} />
+            <BotMacApps core={core} t={t} bot={bot} key={`mac-${bot.id}`} />
             <section className="bot-card" aria-label={t('bots.schedules')}>
               <header>
                 {t('bots.schedules')}

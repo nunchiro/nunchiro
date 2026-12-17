@@ -53,6 +53,15 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        MainActor.assumeIsolated {
+            KillSwitch.shared.onPause = { callers in
+                BotCursorOverlay.shared.hide()
+                for caller in callers {
+                    Self.reportOwnerStop(caller, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
+                }
+            }
+        }
+
         ActGate.shared.watchOwnerLeavingApps()
         EscapeWatch.shared.onStop = { job in
             DispatchQueue.main.async { BotCursorOverlay.shared.hide() }
@@ -147,8 +156,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         Darwin._exit(0)
     }
 
-    /// Tells the core that the owner pressed Esc. The job is stopped here already, so a core that cannot be reached
-    /// changes nothing for it.
+    /// Tells the core that the owner pressed Esc, or Pause in the menu bar. After Esc the job is stopped here already, so a core that cannot be
+    /// reached changes nothing for it.
     private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) {
         DispatchQueue.global(qos: .userInteractive).async {
             for _ in 0..<3 {
@@ -559,6 +568,10 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try ShortcutsBridge.run(args: args)
             case "app_identify":
                 result = try AppIdentify.run(args: args)
+            case "app_icon":
+                result = try await AppCatalog.icon(args: args)
+            case "apps_running":
+                result = await ["apps": AppCatalog.running()]
             case "hands_verb":
                 result = try await AXEngine.shared.execute(args: args)
             case "witness_pick":
@@ -653,6 +666,8 @@ if CommandLine.arguments.contains("--self-test") {
             try EscapeWatch.runSelfTest()
             try testJobIdRoundTrip()
             try AppIdentify.runSelfTest()
+            try AppCatalog.runSelfTest()
+            try MenuRow.runSelfTest()
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

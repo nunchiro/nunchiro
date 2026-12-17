@@ -60,6 +60,7 @@ swiftc -O \
   -lsqlite3 \
   "$root/helper/Sources/CoreClient.swift" \
   "$root/helper/Sources/HandsPolicy.swift" \
+  "$root/helper/Sources/AppCatalog.swift" \
   "$root/helper/Sources/AppIdentify.swift" \
   "$root/helper/Sources/KillSwitch.swift" \
   "$root/helper/Sources/StopMarker.swift" \

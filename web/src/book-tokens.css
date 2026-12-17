@@ -42,6 +42,7 @@
   --tide-300: #7fb0d6; /* working, focus (dark) */
   --tide-500: #5583a8; /* working dot (light) */
   --tide-550: #4f7fa8; /* focus ring (light) */
+  --tide-600: #4b79a0; /* accent fill (light): --on-primary reads on it at 4.5:1 */
   --tide-650: #355f86; /* legacy --run as words (light) */
   --ember-300: #f2a35a; /* needs you, every role (dark) */
   --ember-400: #e08a3c; /* needs-you glow (light) */
@@ -134,6 +135,7 @@
   --glass-float: rgb(255 255 255 / 0.82); /* menus, tooltips, popovers */
   --glass-hi: rgb(255 255 255 / 0.7); /* the glass rim */
   --accent: var(--tide-550); /* focus ring, 3:1 */
+  --accent-fill: var(--tide-600); /* checked switch, Settings primary button: --on-primary on it, 4.5:1 */
   --light-run: var(--tide-500); /* working mark and bar, 3:1 */
   --light-you: var(--ember-500); /* needs-you mark, bar and ring, 3:1 */
   --you-glow: var(--ember-400); /* needs-you glow and wash: decoration only */
@@ -181,6 +183,7 @@
     --glass-float: rgb(29 32 38 / 0.8);
     --glass-hi: rgb(255 255 255 / 0.07);
     --accent: var(--tide-300);
+    --accent-fill: var(--tide-300);
     --light-run: var(--tide-300);
     --light-you: var(--ember-300);
     --you-glow: var(--ember-300);
@@ -225,6 +228,7 @@
   --glass-float: rgb(29 32 38 / 0.8);
   --glass-hi: rgb(255 255 255 / 0.07);
   --accent: var(--tide-300);
+  --accent-fill: var(--tide-300);
   --light-run: var(--tide-300);
   --light-you: var(--ember-300);
   --you-glow: var(--ember-300);

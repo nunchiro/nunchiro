@@ -108,10 +108,11 @@
   box-shadow: var(--ring-knob);
 }
 .ps-switch i.on {
-  background: var(--ink);
+  background: var(--accent-fill);
 }
 .ps-switch i.on::after {
   left: 12px;
+  background: var(--on-primary);
 }
 .ps-acts {
   display: flex;

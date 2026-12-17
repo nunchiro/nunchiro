@@ -12,23 +12,14 @@
   --set-gap: 24px;
   --row-py: 12px;
   --row-px: 16px;
-  /* Ticket 1041 (A+B+C, owner 15.1 items 1 and 3, 11-22): Settings' controls are neutral. The kit's accent (switch on,
-     radio dot, primary action) is the ink control colour and every focus ring the neutral ring, so no control reads as
-     blue = working or orange = your turn. Data that means working keeps --run / --light-run by name. */
-  --accent: var(--control-bg);
-  /* :root resolves var(--accent) to tide blue where these are declared (tokens.css, book-tokens.css),
-     and descendants inherit that resolved value. Redeclare here so Settings focus rings stay neutral ink. */
-  --focus-ring: var(--accent);
-  --ring-focus: var(--accent);
-  --focus: var(--focus-ring);
-  --split-ring: inset 0 0 0 var(--focus-width) var(--focus-ring);
-  /* The one primary button of a Settings page is neutral ink. Ember is "needs you" and is never used
-     in Settings. Redeclare hover/press/foreground so .btn.p never flashes ember or loses contrast. */
-  --primary: var(--control-bg);
-  --primary-hover: color-mix(in srgb, var(--control-bg) 90%, var(--control-text));
-  --primary-press: color-mix(in srgb, var(--control-bg) 82%, var(--control-text));
-  --on-primary: var(--control-text);
-  accent-color: var(--accent); /* the root's accent-color is resolved there (blue); native checks here take the ink */
+  /* Settings takes the active theme's accent, as the rest of the window does: a checked switch, a radio, the one primary
+     button and every focus ring. The accent is a fill here (--accent-fill, --on-primary reads on it at 4.5:1). Ember stays
+     "needs you" (--light-you) and red stays an error (--bad); neither is a neutral primary. :root resolves
+     --primary-hover and --primary-press from the ember --primary where they are declared, so they are redeclared. */
+  --primary: var(--accent-fill);
+  --primary-hover: color-mix(in srgb, var(--accent-fill) 90%, var(--text));
+  --primary-press: color-mix(in srgb, var(--accent-fill) 82%, var(--text));
+  accent-color: var(--accent-fill); /* native checks and radios here take the theme accent; the root's is ink */
   background: var(--page);
   color: var(--text);
 }
@@ -807,7 +798,7 @@
 }
 /* Switch (final.html .tog): the checkbox drawn as a track and knob. Ticket 993: the Schedules widget (.schedv) draws the
    kit's switch, segments and select too. */
-/* Design book switch: a 30 x 18 track (--tint-3, a --faint hairline) with a 14 knob; on is ink. The input stays 24 high so
+/* Design book switch: a 30 x 18 track (--tint-3, a --faint hairline) with a 14 knob; on is the theme accent. The input stays 24 high so
    the hit target holds (hit_targets_24); the track and knob are drawn inside it. */
 :is(.settings[role='region'], .schedv, .bep) input.stog {
   appearance: none;
@@ -843,12 +834,12 @@
   transition: transform var(--dur-fade) var(--ease-out);
 }
 :is(.settings[role='region'], .schedv, .bep) input.stog:checked::before {
-  background: var(--text);
+  background: var(--accent-fill);
   box-shadow: none;
 }
 :is(.settings[role='region'], .schedv, .bep) input.stog:checked::after {
   transform: translateX(12px);
-  background: var(--panel);
+  background: var(--on-primary);
 }
 :is(.settings[role='region'], .schedv, .bep) input.stog:focus-visible {
   outline: var(--focus-width) solid var(--focus-ring);

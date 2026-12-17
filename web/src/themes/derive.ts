@@ -129,6 +129,9 @@ export function deriveTokens(c: ThemeColors): Record<string, string> {
   const mark = (start: string, on = marksOn) => readable(start, [ink], 3, on, 0, true);
   const faint = readable(mix(B, text, 0.42), [text], 3, base, 0, true);
   const accent = mark(p[4]);
+  // The accent as a fill: a checked switch, the Settings primary button. --on-primary reads on it at 4.5:1 (the label), and
+  // stepping toward the ink only widens its gap to the surfaces, so it also keeps the 3:1 the accent has there.
+  const accentFill = readable(accent, [ink], 4.5, [onPrimary], 0, true);
   const lightYou = mark(warm, youOn);
   const youText = word(warm, youOn);
   const lightBad = mark(p[1]);
@@ -162,6 +165,7 @@ export function deriveTokens(c: ThemeColors): Record<string, string> {
     '--glass-float': glassFloat,
     '--glass-hi': dark ? '#ffffff12' : '#ffffffb3',
     '--accent': accent,
+    '--accent-fill': accentFill,
     '--light-run': accent,
     '--light-you': lightYou,
     '--you-glow': warm,

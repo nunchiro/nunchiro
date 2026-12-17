@@ -317,7 +317,7 @@
 }
 /* A short queued line needs no more than its own width: the row's spare room stays the project name's, which the
    picker's large grow share would otherwise take. */
-.composer .pk:has(.pk-pend[data-pending-switch='queued']) {
+.composer .pk:has(.pk-pend) {
   flex-grow: 0;
 }
 .pk-x {
@@ -653,6 +653,9 @@
 @media (max-width: 560px) {
   .pk-body {
     grid-template-columns: 40px minmax(0, 1fr) 136px;
+  }
+  .pk-pop .pk-tab[aria-selected='true']::after {
+    right: -3px;
   }
   .pk-ft > span {
     display: none;

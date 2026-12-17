@@ -294,3 +294,56 @@ test('model_popover_commits_before_a_send: a message sent, or a click outside, w
   await expect(pop(app)).toHaveCount(0);
   await expect.poll(() => frames.filter((f) => f.includes('switch_model')).length).toBe(2);
 });
+
+test('model_popover_closes_once: an outside press and a repeated Escape in one tick send one switch', async ({ app, core }) => {
+  fakeAgents(core);
+  start(core, '--model', 'opus');
+  const sent = sentSwitches(app);
+  await openWindow(app);
+  await chip(app).click();
+  await row(app, 'Sonnet').click();
+  // Synchronous: React has not re-rendered between the events, so a stale close would send the draft twice.
+  await app.evaluate(() => {
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    for (const repeat of [false, true])
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', repeat, bubbles: true, cancelable: true }));
+  });
+  await expect(pop(app)).toHaveCount(0);
+  await expect.poll(() => sent.length).toBeGreaterThanOrEqual(1);
+  await app.waitForTimeout(500);
+  expect(sent).toHaveLength(1);
+});
+
+test('model_popover_shift_enter_newline: Shift+Enter in the composer keeps the popover open and the draft unsent', async ({ app, core }) => {
+  fakeAgents(core);
+  start(core, '--model', 'opus');
+  const sent = sentSwitches(app);
+  await openWindow(app);
+  const box = app.locator('.composer textarea');
+  await box.fill('hello');
+  await box.focus();
+  await chip(app).click();
+  await row(app, 'Sonnet').click();
+  await box.focus();
+  await app.keyboard.press('Shift+Enter');
+  await app.waitForTimeout(300);
+  await expect(pop(app)).toBeVisible();
+  expect(sent).toEqual([]);
+  await app.keyboard.press('Escape');
+  await expect(pop(app)).toHaveCount(0);
+  await expect.poll(() => sent.length).toBe(1);
+});
+
+test('model_popover_ime_arrow_down: ArrowDown while the search box composes keeps the focus there', async ({ app, core }) => {
+  fakeAgents(core);
+  start(core, '--model', 'opus');
+  await openWindow(app);
+  await chip(app).focus();
+  await app.keyboard.press('Enter');
+  await search(app).focus();
+  await search(app).fill('son');
+  await search(app).evaluate((e) => e.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', isComposing: true, bubbles: true, cancelable: true })));
+  await expect(search(app)).toBeFocused();
+  await search(app).press('ArrowDown');
+  await expect(search(app)).not.toBeFocused();
+});

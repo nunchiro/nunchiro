@@ -47,7 +47,14 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const [off] = useFeatureSetting(MODELS_OFF);
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null); // the picks made in the open popover, sent when it closes
+  const [draft, setDraftState] = useState<Draft | null>(null); // the picks made in the open popover, sent when it closes
+  // Mirrors `draft` for handlers that run twice before React renders (an outside press and a focus change): the first
+  // close takes the draft out, so the second finds none and cannot send it again.
+  const draftRef = useRef<Draft | null>(null);
+  const setDraft = (d: Draft | null) => {
+    draftRef.current = d;
+    setDraftState(d);
+  };
   const [confirmFast, setConfirmFast] = useState(false); // a fast toggle restarts Claude: asked once in the popover
   useEffect(() => {
     if (!open) setConfirmFast(false);
@@ -166,14 +173,17 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   };
   /** Closes the popover without the draft, then does what the row was for. */
   const act = (run: () => void) => () => {
+    draftRef.current = null;
     setOpen(null);
     setDraft(null);
     run();
   };
   const close = (refocus: boolean) => {
+    const pending = draftRef.current;
+    draftRef.current = null;
     setOpen(null);
     setDraft(null);
-    if (draft) void choose(draft);
+    if (pending) void choose(pending);
     if (refocus) trigger.current?.focus();
   };
   // ACP `acpEfforts` describes only the currently running model; when switching to a different ACP model,

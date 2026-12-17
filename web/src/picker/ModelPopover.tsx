@@ -95,7 +95,15 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
   const close = useRef(onClose);
   close.current = onClose;
   const holdsFocus = useRef(false);
-  const leave = () => close.current(!!box.current?.contains(document.activeElement));
+  // Every close path goes through here once: two events before the next render (an outside press, then a focus change)
+  // must not close twice.
+  const closed = useRef(false);
+  useEffect(() => () => void (closed.current = true), []);
+  const dismiss = (refocus: boolean) => {
+    if (closed.current) return;
+    closed.current = true;
+    close.current(refocus);
+  };
   const show = (id: string) => {
     setView(id);
     setQuery('');
@@ -125,7 +133,14 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
   });
   useEffect(() => {
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    // A composer that grows a line moves its chip without a window resize.
+    const watch = new ResizeObserver(place);
+    if (anchor.current) watch.observe(anchor.current);
+    if (anchor.current?.parentElement) watch.observe(anchor.current.parentElement);
+    return () => {
+      window.removeEventListener('resize', place);
+      watch.disconnect();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -134,19 +149,19 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
 
   useEffect(() => {
     const mine = (x: EventTarget | null) => !!x && (box.current?.contains(x as Node) || anchor.current?.contains(x as Node));
-    const away = (e: PointerEvent) => !mine(e.target) && close.current(false);
+    const away = (e: PointerEvent) => !mine(e.target) && dismiss(false);
     const keys = (e: KeyboardEvent) => {
       if (otherDialog(e.target, box.current, anchor.current)) return;
       // A composing Escape or Enter belongs to the input method.
       if (e.code === 'Escape' && !imeKey(e)) {
         e.preventDefault();
         e.stopPropagation(); // this Escape closes the popover only, not the turn or what is behind it
-        leave();
-      } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !imeKey(e) && !mine(e.target)) {
-        close.current(false); // a send from the composer goes after the picks made here
+        if (!e.repeat) dismiss(!!box.current?.contains(document.activeElement));
+      } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !imeKey(e) && !mine(e.target) && !(e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        dismiss(false); // a send from the composer goes after the picks made here; Shift+Enter is a newline, not a send
       }
     };
-    const focused = (e: FocusEvent) => otherDialog(e.target, box.current, anchor.current) && close.current(false);
+    const focused = (e: FocusEvent) => otherDialog(e.target, box.current, anchor.current) && dismiss(false);
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', keys, true);
     document.addEventListener('focusin', focused);
@@ -173,13 +188,14 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
   const drawn = needle || view === 'fav' ? listed.map((x) => x.row) : [...own, ...spared];
 
   useEffect(() => {
-    quick = (n, e) => {
+    const handler = (n: number, e: KeyboardEvent) => {
       if (otherDialog(e.target, box.current, anchor.current) || n > QUICK) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       drawn[n - 1]?.pick();
     };
-    return () => void (quick = null);
+    quick = handler;
+    return () => void (quick === handler && (quick = null));
   });
 
   const current = drawn.find((r) => r.checked) ?? drawn[0];
@@ -221,13 +237,14 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
     };
     const toList = () => go('.pk-list [role="menuitemradio"][tabindex="0"], .pk-list [role="menuitem"]');
     if (el.matches('.pk-q input')) {
-      if (e.code === 'ArrowDown') toList();
-      else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !imeKey(e)) (e.preventDefault(), drawn[0]?.pick());
+      // Arrow keys carry keyCode 229 on macOS, so only `isComposing` tells a composing ArrowDown from a plain one.
+      if (e.code === 'ArrowDown' && !composing(e.nativeEvent)) toList();
+      else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !imeKey(e)) (e.preventDefault(), (drawn[0]?.pick ?? actions[0]?.run)?.());
       return;
     }
     const column = el.closest<HTMLElement>('.pk-rail, .pk-list, .pk-levels');
     if (!column) return;
-    const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
+    const digit = e.shiftKey ? undefined : /^Digit([1-8])$/.exec(e.code)?.[1];
     if (digit && column.matches('.pk-list')) return (e.preventDefault(), void column.querySelector<HTMLElement>(`[data-digit="${digit}"]`)?.click());
     const items = [...column.querySelectorAll<HTMLElement>(column.matches('.pk-rail') ? '[role="tab"]' : column.matches('.pk-list') ? MODEL_ITEMS : LEVEL_ITEMS)];
     const star = el.matches('.pk-star');
@@ -245,7 +262,7 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
     } else if (e.code === 'ArrowLeft') {
       if (column.matches('.pk-levels')) toList();
       else if (star) (e.preventDefault(), (el.previousElementSibling as HTMLElement).focus());
-      else if (column.matches('.pk-list')) go('.pk-rail [aria-selected="true"]');
+      else if (column.matches('.pk-list')) go('.pk-rail [tabindex="0"]');
     }
   };
 

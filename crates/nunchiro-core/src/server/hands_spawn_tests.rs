@@ -61,7 +61,7 @@ fn a_yes_without_a_thread_gives_the_step_back() {
         bundle_id: app.into(),
         team_id: "APPLE".into(),
         snapshot_id: "snap-1".into(),
-        verb,
+        act: crate::hands::step::StepAct::Verb(verb),
         state_hash: hash,
         stamp: steer::stamp(&home, &sid),
     };

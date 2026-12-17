@@ -668,6 +668,7 @@ fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
             hands: None,
         },
         hands_handoff(),
+        hands_fill(),
         OwnerAsk::MachinePolicy {
             target: crate::machines::meta::MetaTarget::ThisMac,
             patch: crate::machines::policy::PolicyPatch::default(),
@@ -680,6 +681,21 @@ fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
     ];
     for ask in &post_v010 {
         assert!(!ask.known_in_v010(), "must be filtered for v0.1.0: {ask:?}");
+    }
+}
+
+fn hands_fill() -> OwnerAsk {
+    let OwnerAsk::HandsHandoff { space, place, .. } = hands_handoff() else {
+        unreachable!()
+    };
+    OwnerAsk::HandsFill {
+        space,
+        kind: nunchiro_vocab::FillKind::Code,
+        place,
+        field: Some("Code".into()),
+        plain: true,
+        state: "snap-1:2:hash".into(),
+        note: None,
     }
 }
 

@@ -36,12 +36,12 @@ pub const KINDS: &[&str] = &["sign_in", "code", "captcha", "other"];
 
 /// What the helper read. Every reply names the process it read.
 #[derive(Debug, Deserialize)]
-struct Seen {
+pub(super) struct Seen {
     bundle_id: String,
     team_id: String,
-    pid: i32,
-    start_sec: u64,
-    start_usec: u64,
+    pub(super) pid: i32,
+    pub(super) start_sec: u64,
+    pub(super) start_usec: u64,
     #[serde(default)]
     app_name: Option<String>,
     #[serde(default)]
@@ -63,7 +63,7 @@ struct Seen {
 }
 
 impl Seen {
-    fn lock(&self, now_ms: u64) -> taint::Lock {
+    pub(super) fn lock(&self, now_ms: u64) -> taint::Lock {
         let form = self.form.clone().zip(self.form_window);
         taint::Lock {
             bundle_id: self.bundle_id.clone(),
@@ -79,7 +79,7 @@ impl Seen {
         }
     }
 
-    fn place(&self) -> VerifiedPlace {
+    pub(super) fn place(&self) -> VerifiedPlace {
         let clean = |raw: &Option<String>| {
             let line = super::step::clean_line(raw.as_deref().unwrap_or(""), NAME_MAX);
             (!line.is_empty()).then_some(line)
@@ -97,12 +97,44 @@ impl Seen {
 }
 
 /// A Takeover that starts and a proof that ends a lock never cross: the proof would be of the time before.
-fn one_at_a_time() -> MutexGuard<'static, ()> {
+pub(super) fn one_at_a_time() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Asks the helper about an app on the owner's list. The process it names is checked here against the kernel.
+/// The arguments of a helper job for an app on the owner's list. While everything is stopped there is none.
+pub(super) fn spec(home: &Path, bundle_id: &str, extra: Value) -> Result<Value, String> {
+    latch::refuse_all_stopped(home)?;
+    let (permit, allow_browser) = verbs::mint_target_permit(home, bundle_id)?;
+    let mut args = json!({
+        "expected_bundle_id": permit.bundle_id(),
+        "expected_team_id": permit.team_id(),
+        "electron": permit.electron(),
+        "allow_browser": allow_browser,
+    });
+    if let (Value::Object(args), Value::Object(extra)) = (&mut args, extra) {
+        args.extend(extra);
+    }
+    Ok(args)
+}
+
+/// What the helper says of an app, once the process it names is checked here: against the owner's list and the kernel.
+pub(super) fn verified(home: &Path, bundle_id: &str, raw: Value) -> Result<Seen, String> {
+    let (permit, _) = verbs::mint_target_permit(home, bundle_id)?;
+    serde_json::from_value(raw)
+        .ok()
+        .filter(|seen: &Seen| {
+            seen.bundle_id.eq_ignore_ascii_case(permit.bundle_id())
+                && seen.team_id == permit.team_id()
+                && broker::process_start_stamp(seen.pid) == Some((seen.start_sec, seen.start_usec))
+        })
+        .ok_or_else(|| {
+            HandsRefusalCode::EffectBlocked
+                .format("Nunchiro could not verify which app this is, so nothing was changed")
+        })
+}
+
+/// Asks the helper about an app on the owner's list.
 fn ask(
     home: &Path,
     bundle_id: &str,
@@ -110,30 +142,10 @@ fn ask(
     extra: Value,
     wait: Duration,
 ) -> Result<Seen, String> {
-    latch::refuse_all_stopped(home)?;
-    let (permit, allow_browser) = verbs::mint_target_permit(home, bundle_id)?;
-    let (bundle, team) = (permit.bundle_id().to_string(), permit.team_id().to_string());
-    let mut args = json!({
-        "expected_bundle_id": bundle,
-        "expected_team_id": team,
-        "electron": permit.electron(),
-        "allow_browser": allow_browser,
-    });
-    drop(permit);
-    if let (Value::Object(args), Value::Object(extra)) = (&mut args, extra) {
-        args.extend(extra);
-    }
+    let args = spec(home, bundle_id, extra)?;
     stage::ensure_helper_running(home);
     let raw = broker::for_home(home).run_with_min_protocol(op, args, SIGN_IN_PROTOCOL, wait)?;
-    let unsure = || {
-        HandsRefusalCode::EffectBlocked
-            .format("Nunchiro could not verify which app this is, so nothing was changed")
-    };
-    let seen: Seen = serde_json::from_value(raw).map_err(|_| unsure())?;
-    let same = seen.bundle_id.eq_ignore_ascii_case(&bundle)
-        && seen.team_id == team
-        && broker::process_start_stamp(seen.pid) == Some((seen.start_sec, seen.start_usec));
-    if same { Ok(seen) } else { Err(unsure()) }
+    verified(home, bundle_id, raw)
 }
 
 fn look(home: &Path, bundle_id: &str) -> Result<Seen, String> {
@@ -141,7 +153,7 @@ fn look(home: &Path, bundle_id: &str) -> Result<Seen, String> {
 }
 
 /// Drops every picture, outline and live frame the core and the helper hold of the app.
-fn forget_views(home: &Path, bundle_id: &str) {
+pub(super) fn forget_views(home: &Path, bundle_id: &str) {
     super::witness::clear_bundle(home, bundle_id);
     super::live::for_home(home).clear_bundle(bundle_id);
     super::log::for_home(home).clear_outline_for_bundle(bundle_id);
@@ -152,7 +164,7 @@ fn forget_views(home: &Path, bundle_id: &str) {
 
 /// One line of the agent's own for the card: plain text, at most 200 characters, and nothing that reads as an address,
 /// since the only address on the card is the one Nunchiro read.
-fn note_line(raw: Option<&str>) -> Option<String> {
+pub(super) fn note_line(raw: Option<&str>) -> Option<String> {
     let raw: String = raw?.chars().take(NOTE_RAW_MAX).collect();
     let flat = super::step::clean_line(&raw, usize::MAX);
     let kept: Vec<&str> = flat.split(' ').filter(|w| !reads_as_address(w)).collect();
@@ -340,7 +352,7 @@ pub(super) fn take_over(
 
 /// Every picture that an earlier job asked for is out, and the live picture is off. Only the helper can say so: without
 /// its word, for the same process, nobody types.
-fn drain(home: &Path, lock: &taint::Lock) -> Result<(), String> {
+pub(super) fn drain(home: &Path, lock: &taint::Lock) -> Result<(), String> {
     let done = ask(
         home,
         &lock.bundle_id,

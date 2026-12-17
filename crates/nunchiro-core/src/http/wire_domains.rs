@@ -54,7 +54,7 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
 enum WindowFrame {
     /// Instant owner-window frame handled inline on the WebSocket serve loop.
     Inline(Value),
-    /// Blocking owner-window Hands frame (the window picker, a live stream, a lease Yes, a sign-in) that runs off-loop via `jobs.spawn_result`.
+    /// Blocking owner-window Hands frame (the window picker, a live stream, a lease or fill Yes, a sign-in, the vault) that runs off-loop via `jobs.spawn_result`.
     AsyncHands { id: u64, req: HandsReq },
 }
 
@@ -72,6 +72,12 @@ fn run_owner_window_hands(
         HandsReq::LeaseAllow { card_id, read_text } => {
             crate::server::hands::allow_lease(registry, stopping, card_id, read_text)
         }
+        HandsReq::FillAllow { card_id, item } => {
+            crate::server::hands::allow_fill(registry, stopping, &card_id, &item)
+        }
+        HandsReq::VaultList {
+            card_id: Some(card_id),
+        } => crate::server::hands::list_for_card(registry, home, &card_id),
         req => crate::server::hands::handle_owner_window_hands(registry, home, req),
     }
 }
@@ -137,6 +143,13 @@ fn try_route_window_frame(
                 HandsReq::WitnessPick { .. }
                     | HandsReq::LiveStreamStart { .. }
                     | HandsReq::LeaseAllow { .. }
+                    | HandsReq::FillAllow { .. }
+                    | HandsReq::SecretSheet { .. }
+                    | HandsReq::SecretSheetState { .. }
+                    | HandsReq::CodePanel { .. }
+                    | HandsReq::VaultList { .. }
+                    | HandsReq::VaultRemove { .. }
+                    | HandsReq::VaultWipe
                     | HandsReq::Takeover { .. }
                     | HandsReq::SignInPlace { .. }
                     | HandsReq::HandBack { .. }
@@ -197,37 +210,5 @@ pub(crate) fn try_handle_window_frame(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// These wait for a helper that can take 25 seconds, and the loop has to take the owner's stop meanwhile.
-    #[test]
-    fn a_hands_request_that_can_wait_for_the_helper_never_runs_on_the_serve_loop() {
-        let home = std::env::temp_dir().join(format!("wd-{}", crate::store::new_id().unwrap()));
-        std::fs::create_dir_all(&home).unwrap();
-        let registry: Registry = Arc::new(std::sync::Mutex::new(
-            crate::sessions::Sessions::open(&home).unwrap(),
-        ));
-        let off_loop = |request: Value| {
-            let frame = serde_json::json!({ "id": 1, "request": request }).to_string();
-            let route = try_route_window_frame(&frame, &registry, &AtomicBool::new(false), &home);
-            matches!(route.unwrap(), WindowFrame::AsyncHands { .. })
-        };
-        let app = "com.apple.TextEdit";
-        for request in [
-            serde_json::json!({ "op": "hands_takeover", "session_id": "s", "bundle_id": app }),
-            serde_json::json!({ "op": "hands_sign_in_place", "session_id": "s", "bundle_id": app }),
-            serde_json::json!({ "op": "hands_hand_back", "session_id": "s", "bundle_id": app }),
-            serde_json::json!({ "op": "hands_clear_sign_in_lock", "bundle_id": app }),
-            serde_json::json!({ "op": "hands_witness_pick", "bundle_id": app }),
-            serde_json::json!({ "op": "hands_live_stream_start", "bundle_id": app }),
-        ] {
-            assert!(off_loop(request.clone()), "{request}");
-        }
-        assert!(
-            !off_loop(serde_json::json!({ "op": "hands_kill_switch" })),
-            "the stop waits for nobody"
-        );
-        let _ = std::fs::remove_dir_all(&home);
-    }
-}
+#[path = "wire_domains_tests.rs"]
+mod tests;

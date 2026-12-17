@@ -7,7 +7,8 @@ use super::{mint_target_permit, permit_for, verb_act};
 use crate::hands::lease::{OpEnd, OpHold};
 use crate::hands::wait::{How, Outcome};
 use crate::hands::{
-    HandsCaller, OutboxBridge, broker, latch, lease, signin, stage, steer, step, taint, witness,
+    HandsCaller, OutboxBridge, broker, fill, latch, lease, signin, stage, steer, step, taint,
+    witness,
 };
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
@@ -671,7 +672,7 @@ impl Act<'_> {
                 bundle_id: self.bundle.clone(),
                 team_id: self.team.clone(),
                 snapshot_id: self.snapshot_id.to_string(),
-                verb: self.verb.clone(),
+                act: step::StepAct::Verb(self.verb.clone()),
                 state_hash: state.clone(),
                 stamp: self.stamp.clone(),
             },
@@ -689,7 +690,7 @@ fn ref_stale(detail: &str) -> Value {
     json!({ "handoff": true, "reason": "ref_stale", "detail": detail })
 }
 
-fn ensure_kill_switch_for_session_action(
+pub(in crate::hands) fn ensure_kill_switch_for_session_action(
     home: &Path,
     session_id: &str,
     verified_bundle: &str,
@@ -766,8 +767,12 @@ pub(crate) fn run_approved(
     outbox: &impl OutboxBridge,
 ) -> Outcome {
     let step::OpenStep { step: s, hold } = open;
+    let verb = match &s.act {
+        step::StepAct::Verb(verb) => verb,
+        step::StepAct::Fill(target) => return fill::run_approved(home, &s, target, hold),
+    };
     let caller = HandsCaller::for_session(&s.session_id);
-    let Some(kind) = verb_act(&s.verb) else {
+    let Some(kind) = verb_act(verb) else {
         lease::for_home(home).settle_op(hold, OpEnd::NotStarted);
         let line = format!("Your Hands Step ({summary}) in {app} is not an action. Nothing ran.");
         return Outcome { how: How::No, line };
@@ -780,13 +785,13 @@ pub(crate) fn run_approved(
         team: s.team_id.clone(),
         snapshot_id: &s.snapshot_id,
         kind,
-        verb: &s.verb,
+        verb,
         stamp: s.stamp.clone(),
         deadline: Deadline::start(),
     };
     let (end, res) = act.run_checked(hold, &s.state_hash, outbox);
     let reply = res.map(|data| act.reply(data));
-    super::record_verb_outcome(home, &caller, &s.bundle_id, &s.verb, &reply, None);
+    super::record_verb_outcome(home, &caller, &s.bundle_id, verb, &reply, None);
     let yes = format!("The owner said yes to your Hands Step ({summary}) in {app}");
     let why = || match &reply {
         Ok(HandsReply::VerbResult { data, .. }) => ["waiting", "detail", "reason"]

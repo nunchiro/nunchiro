@@ -322,6 +322,23 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// A session asks for a saved password or a one-time code in one field of a lent Mac app (`hands::fill`). `place` and
+    /// `field` are what Nunchiro read. It has no plain Yes: the window names the sign-in the owner picked.
+    HandsFill {
+        space: String,
+        kind: nunchiro_vocab::FillKind,
+        place: nunchiro_vocab::VerifiedPlace,
+        /// What the app calls the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
+        /// The field shows what is in it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plain: bool,
+        /// Names the one field this card is for.
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// A session proposes a machine policy change (`nunchiro machines propose`).
     /// Nothing is written until the owner approves this card; the reason is shown apart.
     MachinePolicy {
@@ -407,6 +424,7 @@ impl OwnerAsk {
             | OwnerAsk::Lease { .. }
             | OwnerAsk::Handoff { .. }
             | OwnerAsk::HandsHandoff { .. }
+            | OwnerAsk::HandsFill { .. }
             | OwnerAsk::MachinePolicy { .. }
             | OwnerAsk::Unknown => false,
         }
@@ -606,6 +624,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             None => format!("pay by hand on {host}: the bot reached a payment and pressed nothing"),
         },
         OwnerAsk::HandsHandoff { kind, place, .. } => card_text(kind, &place.app_name),
+        OwnerAsk::HandsFill { kind, place, .. } => crate::hands::fill::card_text(*kind, place),
         OwnerAsk::MachinePolicy { from, summary, .. } => {
             format!("{from} proposes a machine policy change: {summary}")
         }
@@ -646,6 +665,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "lease",
     "handoff",
     "hands_handoff",
+    "hands_fill",
     "machine_policy",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
@@ -791,6 +811,12 @@ fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
         (
             OwnerAsk::HandsHandoff { space, place, .. },
             OwnerAsk::HandsHandoff {
+                space: s, place: p, ..
+            },
+        )
+        | (
+            OwnerAsk::HandsFill { space, place, .. },
+            OwnerAsk::HandsFill {
                 space: s, place: p, ..
             },
         ) => space == s && place.bundle_id.eq_ignore_ascii_case(&p.bundle_id),

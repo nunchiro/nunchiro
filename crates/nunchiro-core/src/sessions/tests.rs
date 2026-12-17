@@ -11554,6 +11554,7 @@ mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Ente
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
+mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core
 mod hands_lifecycle_tests;
 mod hands_signin_tests; // the owner signs in by hand: the fence first, then the lock that outlives helper and core
 mod hands_steer_tests; // a Hands Yes runs at once; what a message, a stop, a takeover and a seat's end take away

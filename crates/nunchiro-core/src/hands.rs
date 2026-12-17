@@ -9,6 +9,7 @@
 pub mod allowlist;
 pub mod broker;
 mod door;
+pub mod fill;
 pub(crate) mod first_use;
 pub mod latch;
 pub mod lease;
@@ -21,6 +22,7 @@ pub mod stage;
 pub mod steer;
 pub mod step;
 pub mod taint;
+pub mod vault;
 pub mod verbs;
 pub mod wait;
 pub mod witness;
@@ -28,6 +30,7 @@ pub mod witness;
 use crate::caps::Reach;
 use crate::outbox::effect::{EffectStore, ReconcileOutcome};
 pub use door::HandsDoor;
+pub use nunchiro_vocab::FillKind;
 pub use nunchiro_wire::{
     HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply, HandsReq,
 };
@@ -184,6 +187,13 @@ pub(crate) fn is_owner_window_op(req: &HandsReq) -> bool {
             | HandsReq::AppAllow { .. }
             | HandsReq::AppRevoke { .. }
             | HandsReq::LeaseAllow { .. }
+            | HandsReq::FillAllow { .. }
+            | HandsReq::SecretSheet { .. }
+            | HandsReq::SecretSheetState { .. }
+            | HandsReq::CodePanel { .. }
+            | HandsReq::VaultList { .. }
+            | HandsReq::VaultRemove { .. }
+            | HandsReq::VaultWipe
     )
 }
 
@@ -913,30 +923,7 @@ fn handle_verb_or_allowlist(
             snapshot_id,
             verb,
         } => verbs::handle_verb(home, caller, target, snapshot_id, verb, outbox),
-        HandsReq::AppAllow {
-            bundle_id,
-            team_id,
-            electron,
-            allow_browser,
-        } => {
-            check_owner_not_under_holder(caller)?;
-            if !caller.owner_window {
-                return Err(HandsRefusalCode::PermissionDenied
-                    .format("a Mac app is allowed in the Nunchiro window on this Mac only"));
-            }
-            allowlist::AllowlistStore::with_lock(home, |store| {
-                store
-                    .allow(
-                        &bundle_id,
-                        &team_id,
-                        electron,
-                        allow_browser,
-                        crate::queue::now_ms(),
-                    )
-                    .map(|_| ())
-            })?;
-            Ok(HandsReply::Ack)
-        }
+        req @ HandsReq::AppAllow { .. } => handle_app_allow(home, caller, req),
         HandsReq::AppRevoke { bundle_id } => handle_app_revoke(home, caller, &bundle_id, outbox),
         HandsReq::AppAllowlist => {
             check_owner_not_under_holder(caller)?;
@@ -957,6 +944,13 @@ fn handle_verb_or_allowlist(
             reason,
             note,
         } => signin::request(home, caller, &bundle_id, &reason, note.as_deref(), outbox),
+        req @ (HandsReq::FillRequest { .. }
+        | HandsReq::SecretSheet { .. }
+        | HandsReq::SecretSheetState { .. }
+        | HandsReq::CodePanel { .. }
+        | HandsReq::VaultList { card_id: None }
+        | HandsReq::VaultRemove { .. }
+        | HandsReq::VaultWipe) => handle_sign_in_req(home, caller, req, outbox),
         HandsReq::LeaseList => {
             verbs::check_hands_caller(caller)?;
             lease::refresh_kill_switch_from_broker(home);
@@ -1004,6 +998,66 @@ fn handle_verb_or_allowlist(
         } => handle_witness_pick(home, caller, bundle_id, window_id),
         other => live::handle_live_req(home, caller, other),
     }
+}
+
+fn handle_app_allow(
+    home: &Path,
+    caller: &HandsCaller,
+    req: HandsReq,
+) -> Result<HandsReply, String> {
+    let HandsReq::AppAllow {
+        bundle_id,
+        team_id,
+        electron,
+        allow_browser,
+    } = req
+    else {
+        unreachable!("the caller sends only this request here")
+    };
+    check_owner_not_under_holder(caller)?;
+    if !caller.owner_window {
+        return Err(HandsRefusalCode::PermissionDenied
+            .format("a Mac app is allowed in the Nunchiro window on this Mac only"));
+    }
+    let now = crate::queue::now_ms();
+    allowlist::AllowlistStore::with_lock(home, |store| {
+        store
+            .allow(&bundle_id, &team_id, electron, allow_browser, now)
+            .map(|_| ())
+    })?;
+    Ok(HandsReply::Ack)
+}
+
+/// A session asks for a saved sign-in in one field, and the owner's window looks after the saved ones.
+fn handle_sign_in_req(
+    home: &Path,
+    caller: &HandsCaller,
+    req: HandsReq,
+    outbox: &impl OutboxBridge,
+) -> Result<HandsReply, String> {
+    if let HandsReq::FillRequest {
+        bundle_id,
+        snapshot_id,
+        index,
+        kind,
+        note,
+    } = &req
+    {
+        let asked = fill::Asked {
+            bundle_id,
+            snapshot_id,
+            index: *index,
+            kind: *kind,
+            note: note.as_deref(),
+        };
+        return fill::request(home, caller, &asked, outbox);
+    }
+    check_owner_not_under_holder(caller)?;
+    if !caller.owner_window {
+        return Err(HandsRefusalCode::PermissionDenied
+            .format("saved sign-ins are for the Nunchiro window on this Mac only"));
+    }
+    vault::handle(home, req)
 }
 
 /// The owner takes the wheel or gives it back: Resume, Takeover, HandBack and the sign-in lock from the window on this

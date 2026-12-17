@@ -1,5 +1,7 @@
 //! Unix socket routing for `nunchiro_wire::HandsReq` envelopes without adding legacy `Request`
 //! variants (R2 freeze).
+mod fill;
+
 use super::{Registry, inside_token, token_equal};
 use crate::caps::Reach;
 use crate::hands::{HandsCaller, HandsDoor, OutboxBridge, OutboxStageTx, StagedCard, peer_sig};
@@ -10,6 +12,8 @@ use serde_json::Value;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+
+pub(crate) use fill::{allow_fill, list_for_card};
 
 /// Returns `true` when `line` carries a JSON envelope whose `request.op` belongs to the `hands_*`
 /// domain, so it is deserialized as `WireEnvelope<HandsReq>` instead of legacy `api::Request`.
@@ -606,7 +610,9 @@ fn answer_with_origin(
             }
             return Err(e);
         }
-        let done = claim_armed(registry, &target, origin, read_text);
+        let done = claim_armed(registry, &target, |reg, now_ms| {
+            crate::sessions::hands::claim_hands_yes(reg, &target.item, origin, read_text, now_ms)
+        });
         crate::team::wake_goals(registry);
         if done.is_err() {
             // The hotkey was armed for a Yes that gave nothing.
@@ -621,8 +627,7 @@ fn answer_with_origin(
 fn claim_armed(
     registry: &Registry,
     target: &crate::sessions::hands::PendingYes,
-    origin: AnswerOrigin,
-    read_text: bool,
+    claim: impl FnOnce(&mut Sessions, u64) -> Result<Claimed, String>,
 ) -> crate::api::Response {
     let claimed = {
         let mut reg = registry
@@ -633,8 +638,7 @@ fn claim_armed(
         if crate::hands::latch::marker_waits(&target.home) {
             return Err(crate::hands::latch::stopped());
         }
-        let now_ms = crate::queue::now_ms();
-        crate::sessions::hands::claim_hands_yes(&mut reg, &target.item, origin, read_text, now_ms)?
+        claim(&mut reg, crate::queue::now_ms())?
     };
     match claimed {
         Claimed::Done(reply) => Ok(*reply),
@@ -729,7 +733,7 @@ fn start_approved_with(
 
 pub(crate) fn not_for_the_window() -> String {
     HandsRefusalCode::PermissionDenied.format(
-        "the window only sends hands pane, card, Mac app list, stop, resume, takeover, witness and live stream requests",
+        "the window only sends hands pane, card, Mac app list, saved sign-in, stop, resume, takeover, witness and live stream requests",
     )
 }
 

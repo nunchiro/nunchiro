@@ -747,7 +747,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
             bundle_id: "com.apple.TextEdit".into(),
             team_id: "APPLE".into(),
             snapshot_id: "snap-1".into(),
-            verb,
+            act: crate::hands::step::StepAct::Verb(verb),
             state_hash: "a".repeat(64),
             stamp: crate::hands::steer::stamp(&home, "sess-unarmed-rearm"),
         };
@@ -1197,7 +1197,7 @@ fn witness_pick_evicts_png_if_lease_ends_before_or_during_store() {
 }
 
 /// One open card of every kind that only this Mac's window may say Yes to.
-fn window_only_cards(sessions: &mut Sessions, seat: &str) -> [String; 3] {
+fn window_only_cards(sessions: &mut Sessions, seat: &str) -> [String; 4] {
     let lease =
         crate::hands::step::build_lease_card(seat, "com.apple.TextEdit", "APPLE", None, None);
     let witness = crate::hands::step::LiveElementWitness {
@@ -1218,19 +1218,29 @@ fn window_only_cards(sessions: &mut Sessions, seat: &str) -> [String; 3] {
         "a".repeat(64),
         None,
     );
+    let place = nunchiro_vocab::VerifiedPlace {
+        app_name: "TextEdit".into(),
+        bundle_id: "com.apple.TextEdit".into(),
+        team_id: "APPLE".into(),
+        signer: None,
+        web: None,
+    };
+    let fill = crate::queue::OwnerAsk::HandsFill {
+        space: seat.into(),
+        kind: nunchiro_vocab::FillKind::Password,
+        place: place.clone(),
+        field: None,
+        plain: false,
+        state: "s".into(),
+        note: None,
+    };
     let sign_in = crate::queue::OwnerAsk::HandsHandoff {
         space: seat.into(),
         kind: "sign_in".into(),
-        place: nunchiro_vocab::VerifiedPlace {
-            app_name: "TextEdit".into(),
-            bundle_id: "com.apple.TextEdit".into(),
-            team_id: "APPLE".into(),
-            signer: None,
-            web: None,
-        },
+        place,
         note: None,
     };
-    [lease, step, sign_in].map(|card| sessions.queue.ask_owner(seat, card).unwrap())
+    [lease, step, sign_in, fill].map(|card| sessions.queue.ask_owner(seat, card).unwrap())
 }
 
 /// Only the window on this Mac may approve a Hands card. The owner socket and a verified SSH relay are refused in

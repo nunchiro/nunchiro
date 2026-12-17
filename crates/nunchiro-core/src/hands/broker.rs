@@ -149,11 +149,12 @@ impl LateReply {
 /// Whether a helper job acts in an app. It asks `verbs::verb_act`, the same match that decides how a verb is
 /// dispatched, so a verb can never run as acting and be cancelled as a read. A verb this build cannot read acts.
 fn acts(op: &str, args: &Value) -> bool {
-    op == "hands_verb"
-        && args
-            .get("verb")
+    let verb_acts = || {
+        args.get("verb")
             .and_then(|v| nunchiro_wire::HandVerb::deserialize(v).ok())
             .is_none_or(|verb| super::verbs::verb_act(&verb).is_some())
+    };
+    op == super::fill::FILL_OP || (op == "hands_verb" && verb_acts())
 }
 
 /// The session an acting job runs for and the steering epoch it was asked under.
@@ -838,6 +839,12 @@ impl Broker {
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
         self.run_detailed("hands_verb", args, min_protocol, wait)
+    }
+
+    /// `run_verb` for the one job that puts a secret into a field.
+    pub fn run_fill(&self, args: Value, wait: Duration) -> (bool, Result<Value, String>) {
+        use super::{fill::FILL_OP, vault::VAULT_PROTOCOL};
+        self.run_detailed(FILL_OP, args, VAULT_PROTOCOL, wait)
     }
 
     pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {

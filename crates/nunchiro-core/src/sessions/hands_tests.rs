@@ -1724,7 +1724,7 @@ pub(crate) fn raise_send(
         bundle_id: bundle_id.into(),
         team_id: "APPLE".into(),
         snapshot_id: "snap-1".into(),
-        verb,
+        act: crate::hands::step::StepAct::Verb(verb),
         state_hash: hex_hash('a'),
         stamp: steer::stamp(&home, session_id),
     };

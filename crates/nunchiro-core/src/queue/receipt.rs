@@ -50,6 +50,7 @@ pub fn is_receipt_ask(ask: &OwnerAsk) -> bool {
         | OwnerAsk::Lease { .. }
         | OwnerAsk::Handoff { .. }
         | OwnerAsk::HandsHandoff { .. }
+        | OwnerAsk::HandsFill { .. }
         | OwnerAsk::MachinePolicy { .. }
         | OwnerAsk::Unknown => false,
     }
@@ -88,6 +89,7 @@ pub fn has_outward_effect(ask: &OwnerAsk) -> bool {
         | OwnerAsk::Lease { .. }
         | OwnerAsk::Handoff { .. }
         | OwnerAsk::HandsHandoff { .. }
+        | OwnerAsk::HandsFill { .. }
         | OwnerAsk::MachinePolicy { .. }
         | OwnerAsk::Unknown => true,
     }

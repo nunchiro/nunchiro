@@ -1,12 +1,15 @@
 // The status bar's two-row usage block (chrome/UsageBlock.tsx, chrome/UsageBar.tsx): which two windows an account
 // shows, the shared reset tail, Antigravity's grid and its collapsed chip, old records, and a narrow window. The core
-// reads its own kept records (claude-limits.json, antigravity-limits.json); a fake `agy` answers a Refresh.
+// reads its own kept records (claude-limits.json, antigravity-limits.json); a fake `agy` answers a Refresh. The last
+// test reads the same kept snapshot on the Usage page.
 import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agyGroups } from '../src/chrome/usageWindows';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 import { agyKept, bucket, codexRecord, GEMINI, now, THIRD, told, used } from './usage-seed';
 
 const HOUR = 3600;
@@ -222,6 +225,24 @@ test('usage_bar_nothing_used: 0 % draws no fill', async ({ app, core }) => {
   expect(await claude(app).locator('.mini b').evaluate((e) => (e as HTMLElement).style.width)).toBe('0%');
 });
 
+test('usage_bar_near_limit_no_week: the two most used of three windows, with no weekly one', async ({ app, core }) => {
+  told(core, { session: used(85, 4 * HOUR), extra: { seven_day_fable: used(98, 6 * DAY), seven_day_opus: used(95, 6 * DAY) } });
+  await open(app, core);
+  await expect(claude(app).locator('.usg-row .usg-tag')).toHaveText(['Fbl', 'Ops']);
+});
+
+test('usage_bar_compact_off_groups: Compact counts every group it draws no row for', async ({ app, core }) => {
+  const off = () => [bucket('5h', 0, 3 * HOUR, true), bucket('weekly', 0, 2 * DAY, true)];
+  agyKept(core, { [GEMINI]: [bucket('5h', 10, 4 * HOUR)], 'Image Models': off(), 'Search Models': off() });
+  await open(app, core);
+  await block(app).click();
+  await pop(app).getByRole('radio', { name: 'Compact' }).check();
+  const more = agy(app).locator('.usg-more');
+  await expect(agy(app).locator('.usg-row')).toHaveText([/^G\s*10%/]);
+  await expect(more.locator('[aria-hidden]')).toHaveText('+2');
+  await expect(more).toHaveAttribute('data-tip', 'Image Models, Search Models');
+});
+
 for (const scheme of ['light', 'dark'] as const) {
   test(`usage_bar_narrow_${scheme}: nothing is cut off in the smallest window, and it reads`, async ({ app, core }, info) => {
     await app.emulateMedia({ colorScheme: scheme });
@@ -253,3 +274,21 @@ for (const scheme of ['light', 'dark'] as const) {
     await shot(app, `popover-${scheme}`, info.project.name);
   });
 }
+
+test('usage_page_old_agy_snapshot: a passed window is not current, and an earlier day shows its date', async ({ app, core }) => {
+  const DAY_AGO = DAY + 60;
+  agyKept(core, { [GEMINI]: [bucket('5h', 100, -20 * HOUR), bucket('weekly', 1, 6 * DAY)] }, DAY_AGO);
+  await open(app, core);
+  await openSettings(app);
+  await goPage(app, 'usage');
+  const root = app.locator('#s-usage');
+  await expect(root.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 7d 99%');
+  await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
+  const card = root.locator('[data-limit="antigravity:local"]');
+  await expect(card.locator('[data-agy-bucket]')).toHaveCount(1);
+  await expect(card.locator('[data-agy-bucket="weekly"]')).toBeVisible();
+  await expect(card.locator('.u5-limit-head')).toContainText('Within pace');
+  await expect(card.locator('.u5-limit-head')).not.toContainText('Ahead of pace');
+  const day = await app.evaluate((s) => new Date(s * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), now() - DAY_AGO);
+  await expect(card.locator('[data-agy-updated]')).toContainText(day);
+});

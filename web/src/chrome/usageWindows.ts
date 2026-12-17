@@ -35,7 +35,7 @@ export function shortLeft(t: T, seconds: number) {
 }
 
 const usedOf = (left_pct: number) => Math.max(0, Math.min(100, 100 - left_pct));
-const passed = (resets_at: number | undefined, now: number) => !!resets_at && resets_at > 0 && resets_at <= now;
+export const passed = (resets_at: number | undefined, now: number) => !!resets_at && resets_at > 0 && resets_at <= now;
 
 export const most = (ws: Window[]) => ws.reduce<Window | undefined>((a, w) => (!a || w.used > a.used ? w : a), undefined);
 
@@ -71,16 +71,16 @@ export function accountWindows(t: T, row: AccountUsage | undefined, now: number)
 export const allWindows = ({ session, weekly, extras }: Limits) => [session, weekly, ...extras].filter((w): w is Window => !!w);
 
 /** The bar's two rows. Without a model window: 5 h over the week. With one: the week (or a lone 5 h window) over the
- *  most used model window. With all three and 5 h at 80 % or more: the two most used, so a near-limit 5 h window is
+ *  most used model window. With three or more and 5 h at 80 % or more: the two most used, so a near-limit 5 h window is
  *  never behind a less used one. */
 export function barRows(limits: Limits): Window[] {
   const { session, weekly, extras } = limits;
   const all = allWindows(limits);
-  if (!extras[0]) return all;
-  if (session && weekly && session.used >= 80) {
+  if (session && session.used >= 80 && all.length >= 3) {
     const top = [...all].sort((a, b) => b.used - a.used).slice(0, 2); // a tie keeps 5 h, the first
     return all.filter((w) => top.includes(w));
   }
+  if (!extras[0]) return all;
   const base = weekly ?? session;
   return base ? [base, extras[0]] : extras.slice(0, 2);
 }
@@ -121,9 +121,9 @@ export function agyGroups(t: T, limits: AgyLimits | null, now: number): AgyGroup
   return out.filter((g) => g.h5 || g.week).sort((a, b) => Number(b.gemini) - Number(a.gemini));
 }
 
-/** The bar has room for two groups: the most used ones, in their usual order. The others are counted beside them. */
+/** The bar has room for two groups: the most used ones, in their usual order. */
 export function barGroups(groups: AgyGroupView[]) {
   const peak = (g: AgyGroupView) => Math.max(-1, ...[g.h5, g.week].map((w) => (w && !w.off ? w.used : -1)));
   const top = [...groups].sort((a, b) => peak(b) - peak(a)).slice(0, 2);
-  return { shown: groups.filter((g) => top.includes(g)), hidden: groups.filter((g) => !top.includes(g)) };
+  return groups.filter((g) => top.includes(g));
 }

@@ -2,6 +2,7 @@
 // Every figure comes from local records via core `usage_detail` and `account_usage` (ADR 0001: zero vendor API calls).
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { AccountAgent, AccountUsage as CoreUsage, AgyLimits, CoreClient, ExtraUsageLimit } from '../api';
+import { passed } from '../chrome/usageWindows';
 import type { Key } from '../i18n';
 import type { Session } from '../types';
 import { AgentLogo } from '../tree/AgentLogo';
@@ -209,11 +210,17 @@ function shortAgyGroupLabel(name: string): string {
   return stripped || trimmed;
 }
 
+/** The groups and buckets that still say something at `now` (ms): a bucket whose reset has passed is dropped, as on the
+ *  status bar, because a kept snapshot can be a day old. */
+function liveAgyGroups(limits: AgyLimits, now: number) {
+  return limits.groups.map((g) => ({ ...g, buckets: g.buckets.filter((b) => !passed(b.resets_at, now / 1000)) })).filter((g) => g.buckets.length > 0);
+}
+
 /** Summarizes official Antigravity 5h and weekly remaining % per active group (never mixes groups or fabricates dollar cost). */
-export function summarizeAgyQuota(limits: AgyLimits | null | undefined): AgyGroupQuotaSummary[] {
+export function summarizeAgyQuota(limits: AgyLimits | null | undefined, now: number): AgyGroupQuotaSummary[] {
   if (!limits || !Array.isArray(limits.groups) || limits.groups.length === 0) return [];
   const out: AgyGroupQuotaSummary[] = [];
-  for (const g of limits.groups) {
+  for (const g of liveAgyGroups(limits, now)) {
     let h5: number | null = null;
     let weekly: number | null = null;
     for (const b of g.buckets) {
@@ -263,7 +270,7 @@ export function ProviderSpotlight({
   const total = values.claude + values.codex + values.antigravity;
   const sum = total || 1;
   const spottedName = PROVIDERS.find((p) => p.id === spot)?.name ?? '';
-  const agyQuotaGroups = summarizeAgyQuota(agyQuota?.limits).map((g) => ({
+  const agyQuotaGroups = summarizeAgyQuota(agyQuota?.limits, now).map((g) => ({
     ...g,
     text: formatAgyGroupQuota(g, t),
   }));
@@ -1014,9 +1021,13 @@ function AgyLimitsCard({
   }
 
   const lang = document.documentElement.lang || undefined;
-  const updatedTime = new Date(agyLimits.updated_at * 1000).toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' });
+  // A snapshot of an earlier day says its date: a time alone would read as today's.
+  const updated = new Date(agyLimits.updated_at * 1000);
+  const today = updated.toDateString() === new Date(now).toDateString();
+  const updatedTime = updated.toLocaleString(lang, { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
+  const groups = liveAgyGroups(agyLimits, now);
   const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showSource, machines);
-  const isAhead = agyLimits.groups.some((g) =>
+  const isAhead = groups.some((g) =>
     g.buckets.some((b) => {
       if (b.disabled || b.resets_at == null || b.resets_at <= 0) return false;
       const span = b.window === '5h' ? 5 * 3600 : 7 * 86_400;
@@ -1051,10 +1062,12 @@ function AgyLimitsCard({
             {t('usage.v4.updated', { time: updatedTime })}
           </span>
         </div>
-        <span className={`u5-chip${!isAhead ? ' ok' : ''}`}>{t(isAhead ? 'usage.v5.aheadChip' : 'usage.v5.withinPace')}</span>
+        <span className={`u5-chip${groups.length > 0 && !isAhead ? ' ok' : ''}`}>
+          {groups.length > 0 ? t(isAhead ? 'usage.v5.aheadChip' : 'usage.v5.withinPace') : t('usage.v4.noRecords')}
+        </span>
       </div>
 
-      {agyLimits.groups.map((group) => {
+      {groups.map((group) => {
         const ordered = [...group.buckets].sort((a, b) => (a.window === b.window ? 0 : a.window === '5h' ? -1 : 1));
         return (
           <div key={group.name} className="u5-agy-group" data-agy-group={group.name}>

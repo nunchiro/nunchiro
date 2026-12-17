@@ -830,7 +830,7 @@ export function UsagePage({
   const activeAgyQuota: ActiveAgyQuota | null = useMemo(() => {
     const snapshotUpdatedMs = (limits: AgyLimits) => (limits.updated_at > 0 ? limits.updated_at * 1000 : null);
     if (!isMultiMachine || machineScope === THIS_MAC) {
-      if (!agyLimits || summarizeAgyQuota(agyLimits).length === 0) return null;
+      if (!agyLimits || summarizeAgyQuota(agyLimits, now).length === 0) return null;
       const updatedMs = snapshotUpdatedMs(agyLimits);
       const stale = updatedMs !== null && now - updatedMs > AGY_SNAPSHOT_STALE_MS;
       return {
@@ -842,7 +842,7 @@ export function UsagePage({
         staleAt: stale ? updatedMs : null,
       };
     }
-    const cards = (fleetLimits.agyCards ?? []).filter((c) => summarizeAgyQuota(c.limits).length > 0);
+    const cards = (fleetLimits.agyCards ?? []).filter((c) => summarizeAgyQuota(c.limits, now).length > 0);
     if (cards.length === 0) return null;
     if (selectedPeer) {
       const peerCard = cards.find((c) => c.machineId === selectedPeer.id);

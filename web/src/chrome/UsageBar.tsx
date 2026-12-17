@@ -112,14 +112,17 @@ function Chip({ group, left }: { group: AgyGroupView; left: Left }) {
  *  never a chip. */
 export function AgyBar({ t, groups, compact, stale, now }: { t: T; groups: AgyGroupView[]; compact: boolean; stale: boolean; now: number }) {
   const left: Left = (w) => shortLeft(t, w.resets_at - now);
-  const { shown, hidden } = barGroups(groups);
+  const shown = barGroups(groups);
   const open = shown.length === 1 ? shown : shown.filter((g) => !g.collapsed);
   const chips = shown.filter((g) => !open.includes(g));
-  const more = hidden.map((g) => g.name).join(t('chrome.listSep'));
   const windows = (g: AgyGroupView) => [g.h5, g.week].filter((w): w is Window => !!w);
+  const usable = (g: AgyGroupView) => windows(g).filter((w) => !w.off);
+  // Every group without a place is counted, in Compact also one whose windows are all off: it has no row.
+  const hidden = groups.filter((g) => !shown.includes(g) || (compact && !usable(g).length));
+  const more = hidden.map((g) => g.name).join(t('chrome.listSep'));
   // Compact: one row per group, its most used window, named by the group.
   const short = shown.flatMap((g) => {
-    const on = windows(g).filter((w) => !w.off);
+    const on = usable(g);
     return on.length ? [{ ...on.reduce((a, w) => (w.used > a.used ? w : a)), tag: g.letter }] : [];
   });
   return (

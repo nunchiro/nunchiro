@@ -5,3 +5,5 @@
   reading Nunchiro kept; Refresh asks `agy` for a new one, and keeps the old one if that fails.
 - An old reading is dimmed on the bar instead of printing "as of" there; the popover says when it was made and lists
   every window.
+- The Usage page no longer counts an Antigravity window whose reset has passed, and a reading from an earlier day shows
+  its date.

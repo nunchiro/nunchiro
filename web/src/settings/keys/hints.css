@@ -252,9 +252,6 @@
   padding: 0 8px;
   border-radius: var(--r-8);
 }
-.hints-set .kr:hover {
-  background: var(--tint-1);
-}
 .hints-set .kr.on {
   background: var(--tint-2);
 }
@@ -262,12 +259,17 @@
   flex: 1;
   min-width: 0;
   height: 100%;
+  margin-left: -6px;
+  padding: 0 6px;
   overflow: hidden;
   border-radius: var(--r-6);
   color: var(--text);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.hints-set .kr .nm:hover {
+  background: var(--tint-1);
 }
 .hints-set .kr .ex {
   color: var(--muted);

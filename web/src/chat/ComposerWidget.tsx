@@ -41,6 +41,7 @@ import { FOLLOWUP } from '../features/followup-default';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import { DecisionCard, digitButton, focusCard } from './DecisionCard'; // ticket 1030
 import { childHandsAsks, HandsLeaseCard, HandsWaitRow, isHandsLease } from '../hands/LeaseCard';
+import { isSignIn, SignInCard } from '../hands/SignInCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { alsoInDecisions, asks as waitingAsks, rowPlan, type Item } from '../tree/decisions';
 import { answered, DENY_NOTE_MAX, takesText } from '../queue/answer';
@@ -286,7 +287,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const rawOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
   // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
   const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
-  const rawHands = inFront ? owner.filter((d) => isHandsLease(d) && d.session_id === target.id) : [];
+  const rawHands = inFront ? owner.filter((d) => (isHandsLease(d) || isSignIn(d)) && d.session_id === target.id) : [];
   const allDockIds = [...rawAsks, ...rawOut, ...rawNight, ...rawHands].map((d) => d.id);
   const activelyTyping = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing);
   const revealed = !!target && dockRevealedFor === target.id;
@@ -444,7 +445,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           ))}
           {dockHands.map((d) => (
             <div key={d.id} className="dock-out">
-              <HandsLeaseCard d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />
+              {((Card) => <Card d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />)(isSignIn(d) ? SignInCard : HandsLeaseCard)}
               <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
             </div>
           ))}

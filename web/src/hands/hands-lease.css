@@ -24,6 +24,9 @@
   line-height: 20px;
   white-space: nowrap;
 }
+.hl-card .hl-sign {
+  margin-top: 10px;
+}
 .hl-icon {
   display: grid;
   place-items: center;
@@ -102,6 +105,7 @@
 }
 .deccard .hl-btns {
   flex-wrap: wrap;
+  justify-content: flex-start;
   align-items: center;
   margin-top: 12px;
 }

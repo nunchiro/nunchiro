@@ -5,9 +5,11 @@ import type { T } from '../../../i18n';
 import { invoke, listen } from './bridge';
 import { inApp } from '../view/bridge';
 import { BIcon } from '../view/icons';
+import { VerifiedPlaceBanner, type WebPlace } from '../../../hands/VerifiedPlace';
 import './control.css';
 
-export type State = { space: string; user: boolean; reason: string | null };
+/** `place` and `moved`: the address the app read from the page while the owner has it, absent before its first page. */
+export type State = { space: string; user: boolean; reason: string | null; place?: WebPlace; moved?: boolean };
 
 /** Ticket 264 (A3): the site this space is signed in to, from the profile's jar. A line of its own: beside the control chip it
  *  leaves a narrow pane no room for the address bar. */
@@ -49,6 +51,22 @@ export function useControl(space: string): State {
     };
   }, [space]);
   return state;
+}
+
+/** The address the owner types into, read by the app, on a line of its own while they have the page. It moves the page down,
+ *  so it waits until the click that took the page has ended: WebKit drops a click whose page moved under it. */
+export function HeldPlace({ state, t }: { state: State; t: T }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!state.user) return setOn(false);
+    const timer = setTimeout(() => setOn(true), 300);
+    return () => clearTimeout(timer);
+  }, [state.user]);
+  return on && state.place ? (
+    <div className="bheld">
+      <VerifiedPlaceBanner web={state.place} moved={state.moved} t={t} />
+    </div>
+  ) : null;
 }
 
 /** Ticket 997 L7: while the owner has the space, one orange "You have control · Hand back" button in the toolbar row (the words

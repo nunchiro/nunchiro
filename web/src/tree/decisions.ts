@@ -70,7 +70,7 @@ export const hasCard = (d: Decision) => {
   if (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall') return false;
   if (o.type === 'schedule' && o.change === 'failed') return false;
   return (
-    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(o.type) ||
+    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'hands_handoff', 'machine_policy'].includes(o.type) ||
     isReply(d) ||
     isUnknownOwnerAsk(d)
   );

@@ -112,6 +112,7 @@ export const KNOWN_OWNER_TYPES = new Set([
   'step',
   'lease',
   'handoff',
+  'hands_handoff',
   'machine_policy',
   'item_ask',
 ]);

@@ -1,0 +1,61 @@
+/* The address banner (VerifiedPlace.tsx): on the sign-in card, and as a line under the in-app browser's toolbar. */
+.vp {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+.vp p {
+  margin: 0;
+}
+.vp-app {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  color: var(--muted);
+}
+.vp-app b {
+  color: var(--text);
+  font-weight: 600;
+}
+.vp-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok-text);
+}
+.vp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  color: var(--muted);
+}
+/* A long address wraps and is never cut: the end is the part that says who owns it. */
+.vp-site {
+  min-width: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.vp-site b {
+  color: var(--text);
+  font-size: var(--fs-135);
+  font-weight: 700;
+}
+.vp-badge {
+  padding: 0 8px;
+  border-radius: var(--r-16);
+  background: color-mix(in srgb, var(--light-warn) 14%, transparent);
+  color: var(--warn-text);
+  font-weight: 600;
+}
+.vp-warn {
+  color: var(--warn-text);
+}
+.vp-moved {
+  color: var(--bad-text);
+  font-weight: 600;
+}

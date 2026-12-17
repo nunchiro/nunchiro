@@ -57,10 +57,10 @@ pub use outward::{
 };
 pub use secret::{Confirm, FieldFacts, FillFacts, FillPermit, FillRefusal, decide_fill};
 pub use step::{
-    AskReason, CommitKind, FieldPaymentKind, HandsClass, HandsControlFacts, HandsScope,
-    HandsVerbKind, LinkFacts, PaymentEvidence, STEP_STALE, ScopeRead, ShortcutFacts, StepDecision,
-    StepWitnessFacts, classify_field_hint, classify_hands_action, decide_hands_step, decide_step,
-    has_commit_signal, has_money_amount, has_pay_signal, has_strong_pay_signal,
-    has_weak_pay_signal, host_matches_lease, is_wallet_button_text, record_field_hint,
-    url_query_acts,
+    AskReason, AutonomyFacts, CommitKind, FieldPaymentKind, HandsBudget, HandsClass,
+    HandsControlFacts, HandsScope, HandsVerbKind, LinkFacts, PaymentEvidence, STEP_STALE,
+    ScopeRead, ShortcutFacts, StepDecision, StepWitnessFacts, classify_field_hint,
+    classify_hands_action, decide_hands_step, decide_step, hands_budget, has_commit_signal,
+    has_money_amount, has_pay_signal, has_strong_pay_signal, has_weak_pay_signal,
+    host_matches_lease, is_wallet_button_text, may_remember, record_field_hint, url_query_acts,
 };

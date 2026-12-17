@@ -20,7 +20,7 @@ pub use host::{HOST_MAX, normalize_host};
 pub use place::{OriginState, Site, VerifiedPlace, WebPlace};
 pub use refusal::Refusal;
 pub use types::{
-    AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
-    PermissionChoice, RemoveStep, SeatClass, SessionState, SkipPermissions,
+    AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HandsProfile, HolderStatus, Lifetime,
+    NativeMcp, PermissionChoice, RemoveStep, SeatClass, SessionState, SkipPermissions,
 };
 pub use vault::{FillKind, VaultItem};

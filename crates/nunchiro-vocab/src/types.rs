@@ -49,6 +49,19 @@ pub enum SkipPermissions {
     Locked,
 }
 
+/// How much a chat does in one Mac app before it asks the owner. Ordered: a cap is the smaller of two.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HandsProfile {
+    #[default]
+    Careful,
+    Smooth,
+    TrustedApp,
+}
+
 /// The Canonical 5 permission modes shared across Claude, Codex, and Antigravity / ACP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

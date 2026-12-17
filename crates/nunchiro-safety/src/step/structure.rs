@@ -246,6 +246,8 @@ pub struct HandsScope<'a> {
     pub in_web_content: bool,
     pub has_outward_default: bool,
     pub has_destructive_default: bool,
+    /// A password field is in the container or elsewhere in the window.
+    pub secure_field: bool,
 }
 
 impl<'a> HandsScope<'a> {
@@ -279,6 +281,7 @@ impl<'a> HandsScope<'a> {
             in_web_content: false,
             has_outward_default: false,
             has_destructive_default: false,
+            secure_field: false,
         }
     }
 

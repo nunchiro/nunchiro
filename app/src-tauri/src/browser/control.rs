@@ -77,7 +77,32 @@ pub fn held(space: &str) -> bool {
 fn state(space: &str) -> Value {
     let k = owner();
     let held = k.iter().find(|(s, _)| s == space);
-    json!({"space": space, "user": held.is_some(), "reason": held.and_then(|(_, r)| r.clone())})
+    let mut state = json!({"space": space, "user": held.is_some(), "reason": held.and_then(|(_, r)| r.clone())});
+    if held.is_some() {
+        super::place::add_to(&mut state, space);
+    }
+    state
+}
+
+/// The last state each space's window was told, so an owner's key press that changes nothing sends nothing.
+static TOLD: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+fn tell(app: &AppHandle, space: &str, only_news: bool) {
+    let now = state(space);
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if only_news && told.iter().any(|(s, v)| s == space && *v == now) {
+        return;
+    }
+    told.retain(|(s, _)| s != space);
+    told.push((space.into(), now.clone()));
+    let _ = app.emit("browser-control", now);
+}
+
+/// The owner's page or tab changed while they have the space.
+pub(super) fn refresh(app: &AppHandle, space: &str) {
+    if held(space) {
+        tell(app, space, true);
+    }
 }
 
 /// The owner has the space. A handoff's reason is shown; a click or key while he already has it changes nothing.
@@ -86,15 +111,19 @@ pub fn take(app: &AppHandle, space: &str, reason: Option<String>) {
     {
         let mut k = owner();
         match k.iter_mut().find(|(s, _)| s == space) {
-            Some(_) if reason.is_none() => return, // already his: no event per keystroke
+            Some(_) if reason.is_none() => {
+                drop(k); // already his: no event per keystroke, only for another tab
+                return refresh(app, space);
+            }
             Some((_, r)) => *r = reason,
             None => {
                 k.push((space.into(), reason));
                 super::agent::taken(space); // a lease ends the moment the owner takes the page
+                super::place::begin(space);
             }
         }
     }
-    let _ = app.emit("browser-control", state(space));
+    tell(app, space, false);
 }
 
 pub fn hand_back(app: &AppHandle, space: &str) {
@@ -103,7 +132,7 @@ pub fn hand_back(app: &AppHandle, space: &str) {
     b.retain(|(s, _)| s != space);
     b.push((space.into(), now_micros()));
     drop(b);
-    let _ = app.emit("browser-control", state(space));
+    tell(app, space, false);
 }
 
 #[tauri::command]
@@ -126,7 +155,7 @@ pub fn browser_hand_back(
         if super::agent::end_lease(&space) {
             hand_back(&app, &space);
         } else {
-            let _ = app.emit("browser-control", state(&space));
+            tell(&app, &space, false);
         }
     });
     Ok(())
@@ -158,6 +187,10 @@ pub fn unwatch(space: &str) {
         v.retain(|(_, s, _)| s != space);
         gone
     };
+    super::place::forget(space);
+    TOLD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(s, _)| s != space);
     fails().retain(|(l, ..)| !gone.contains(l));
     list(&STARTS).retain(|(l, ..)| !gone.contains(l));
 }

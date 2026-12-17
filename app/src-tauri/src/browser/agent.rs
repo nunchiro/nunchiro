@@ -305,6 +305,13 @@ fn tabs_list(space: &str, read: impl Fn(&str) -> Option<Value>) -> Value {
     json!({"tabs": list, "current": current + 1})
 }
 
+/// The view of the tab the agent and the owner work in now.
+pub(super) fn current_label(space: &str) -> String {
+    peek(space, |s| s.tabs.get(s.current).cloned())
+        .flatten()
+        .unwrap_or_else(|| view::label(space))
+}
+
 /// Ticket 328 part 2: the owner acted on view `label` of `space` (a click, a key, the toolbar), so he holds the space and that tab
 /// is the agent's current one from now on: after Hand back its verbs act where he left the page, and its first page-changing
 /// verb is refused with the news (`moved_gate`). A label that is not one of the agent's tabs changes nothing.
@@ -1356,6 +1363,7 @@ fn create_in(
             // The side pane's URL bar follows tab 1, as for a view the owner opened; every tab's new page may ask again (A13).
             let (handle, id, pane) = (app.clone(), space.to_string(), label == view::label(space));
             builder = builder.on_page_load(move |wv, p| {
+                super::place::committed(&handle, &id, wv.label(), p.event(), p.url());
                 if pane {
                     super::moved(&handle, &id, &p);
                 } else {

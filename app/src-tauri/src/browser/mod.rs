@@ -7,6 +7,7 @@ mod annotate; // V2.5-22 (WP4)
 mod constructors;
 pub mod control; // V2.5-21 (WP3)
 pub mod keys; // ticket 535
+mod place;
 #[cfg(debug_assertions)]
 mod selftest;
 mod view;
@@ -393,6 +394,7 @@ pub fn show(
             .on_permission_request(permit(app, rules))
             .on_page_load(move |wv, p| {
                 committed(wv.label(), p.event(), p.url());
+                place::committed(&handle, &id, wv.label(), p.event(), p.url());
                 moved(&handle, &id, &p);
             });
         if let Some(ua) = prefs.user_agent {

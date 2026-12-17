@@ -1311,6 +1311,9 @@ final class AXEngine: @unchecked Sendable {
         case "snapshot_unpin":
             guard let card = args["card_id"] as? String else { return true }
             workerQueue.async { self.letGo(self.snapshotCache.unpin(cardId: card)) }
+        case "menu_status":
+            let rows = MenuRow.read(args)
+            DispatchQueue.main.async { KillSwitch.shared.show(rows: rows) }
         default:
             return false
         }

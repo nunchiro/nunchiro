@@ -307,6 +307,18 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],
   [/^step_superseded: /, 'step.err.handsSuperseded'],
   [/^the approved action did not start, so nothing ran: /, 'step.err.handsNotStarted'],
+  // hands/vault.rs, server/hands/fill.rs: the saved sign-ins. Nunchiro Hands sends the word, and the place it would fill.
+  [/^hands_vault_locked: keychain_locked: /, 'step.err.vaultKeychain'],
+  [/^hands_vault_locked: unsigned_build: /, 'step.err.vaultUnsigned'],
+  [/^hands_vault_locked: (?:owner_declined|not_confirmed): /, 'step.err.vaultTouch'],
+  [/^hands_vault_locked: (?:no_such_item|item_of_another_place): /, 'step.err.vaultItem'],
+  [/^hands_vault_locked: item_not_removed: /, 'step.err.vaultStuck'],
+  [/^(?:hands_\w+: )?code_not_ready: /, 'step.err.codeUsed'],
+  [/^(?:hands_\w+: )?(?:browser_by_hand|embedded_page_by_hand|address_not_encrypted|frame_origin_mismatch|address_unread)(?:: |$)/, 'step.err.fillByHand'],
+  [/^(?:hands_\w+: )?a code is shown only while you work in the app yourself$/, 'step.err.codeByHand'],
+  [/^(?:hands_\w+: )?the window for the password did not open$/, 'step.err.vaultSheet'],
+  [/^(?:hands_\w+: )?Nunchiro Hands sent a list of sign-ins that cannot be read$/, 'step.err.vaultList'],
+  [/^(?:hands_\w+: )?(?:a core started by an agent cannot use the saved sign-ins|pick the sign-in on this card in the Nunchiro window on this Mac|saved sign-ins are for the Nunchiro window on this Mac only)$/, 'step.err.vaultWindow'],
   // hands/taint.rs: Clear sign-in lock could not write the list of locks.
   [/^the sign-in lock stays: /, 'step.err.handsLockStays'],
   // Older remote cores return this wording when refusing a Side chat on an unsupported agent kind.

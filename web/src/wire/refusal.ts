@@ -72,6 +72,7 @@ export const HANDS_REFUSAL_CODES: readonly KnownHandsRefusalCode[] = [
   'hands_peer_untrusted',
   'hands_app_denied',
   'hands_handoff',
+  'hands_vault_locked',
 ];
 
 export const CORE_REFUSAL_CODES: readonly CoreRefusalCode[] = [

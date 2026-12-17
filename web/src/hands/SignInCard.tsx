@@ -13,6 +13,7 @@ import { age } from '../tree';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision } from '../types';
 import type { HandsOp, VerifiedPlace } from '../wire/hands.gen';
+import { itemName, useCardVault } from './secret';
 import { sendHands } from './send';
 import { VerifiedPlaceBanner } from './VerifiedPlace';
 import './hands-lease.css';
@@ -60,6 +61,15 @@ export function SignInCard({ d, core, who, onAnswer, t }: { d: Decision; core: C
     };
   }, [read, bundle, mac, held, doing]);
 
+  // While the owner has the app, Nunchiro Hands can show the code of a saved sign-in. Without one there is no button.
+  const codes = (useCardVault(core, d.id, held && !!ask && !mac, () => {}) ?? []).filter((i) => i.has_totp);
+  const [showing, setShowing] = useState(false);
+  const showCode = (item: string) => {
+    setRefused('');
+    setShowing(true);
+    sendHands(core, 'hands_code_panel', { ...target, item }).catch((e) => setRefused(rawError(e))).finally(() => setShowing(false));
+  };
+
   if (!ask) return null;
   const seen = now?.place ?? ask.place;
   // What cannot be read now is never shown as if it still stood, also an app that had no website.
@@ -100,9 +110,16 @@ export function SignInCard({ d, core, who, onAnswer, t }: { d: Decision; core: C
       <ErrorLine t={t} error={refused || err} className="dc-hint err" />
       <div className="dc-btns hl-btns">
         {held ? (
-          <button type="button" className="b y" data-act="done" disabled={off} onClick={() => run('hands_hand_back')}>
-            {t('hands.sign.done')}
-          </button>
+          <>
+            <button type="button" className="b y" data-act="done" disabled={off} onClick={() => run('hands_hand_back')}>
+              {t('hands.sign.done')}
+            </button>
+            {codes.map((i) => (
+              <button key={i.id} type="button" className="b" data-act="code" disabled={off || showing} onClick={() => showCode(i.id)}>
+                {codes.length > 1 ? t('hands.secret.showCodeOf', { name: itemName(i) }) : t('hands.secret.showCode')}
+              </button>
+            ))}
+          </>
         ) : (
           <>
             <button type="button" className="b y" data-act="takeover" disabled={off || !!mac} onClick={() => run('hands_takeover')}>

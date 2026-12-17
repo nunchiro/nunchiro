@@ -1,5 +1,5 @@
 // The Mac apps agents may ask to use (crates/nunchiro-core/src/hands/allowlist.rs): who signed each one, and Remove. A
-// chat's first request adds an app; nothing is added here.
+// chat's first request adds an app; nothing is added here. The sign-ins saved for such apps follow.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../../api';
 import { plain } from '../../chat/pending';
@@ -8,6 +8,7 @@ import { sendHands } from '../../hands/send';
 import { Icon } from '../../icons/Icon';
 import type { T } from '../../i18n';
 import { Row, Sec } from '../shell/Row';
+import { SavedSignIns } from './SavedSignIns';
 
 type MacApp = { bundle_id: string; app_name?: string; maker?: string; revoked?: boolean };
 
@@ -54,6 +55,7 @@ export function MacApps({ core, t }: { core: CoreClient; t: T }) {
           />
         );
       })}
+      <SavedSignIns core={core} t={t} />
     </Sec>
   );
 }

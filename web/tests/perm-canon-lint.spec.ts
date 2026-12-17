@@ -122,3 +122,28 @@ test('canonical_five_labels_subtitle_and_home_exception_are_locked', () => {
     'Full access still asks before shell commands unless the mode is Full access, shell included.',
   );
 });
+
+// The mode and its shell exception are not the chief's alone: the core gives them to every Claude session in the Home
+// folder (sessions/launch.rs). Copy that names only the chief's title would hide that another Claude bot there runs shell
+// commands without asking.
+const HOME_SCOPE = {
+  en: 'every other Claude session in the Home folder',
+  ko: '홈 폴더의 다른 모든 Claude 세션',
+  ja: 'ホームフォルダーのほかのすべての Claude セッション',
+  'zh-Hans': '主目录文件夹中的所有其他 Claude 会话',
+  'zh-Hant': '家目錄資料夾中的所有其他 Claude 工作階段',
+  es: 'todas las demás sesiones de Claude en la carpeta de Inicio',
+  fr: 'toutes les autres sessions Claude du dossier de l’accueil',
+  pt: 'todas as outras sessões do Claude na pasta do Início',
+} as const;
+
+test('home_mode_copy_names_the_home_folder_scope_in_every_language', () => {
+  for (const [lang, scope] of Object.entries(HOME_SCOPE)) {
+    const t = makeT(lang as keyof typeof HOME_SCOPE, lang);
+    for (const key of ['approvals.full.home', 'assistants.modeDesc'] as const) {
+      const text = t(key, { title: 'Partner' });
+      expect(text, `${lang} ${key}`).toContain('Partner');
+      expect(text, `${lang} ${key}`).toContain(scope);
+    }
+  }
+});

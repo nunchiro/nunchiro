@@ -1,5 +1,5 @@
 // The main bot's role title, the user's own word for it: "Chief" unless they chose another. It is this window's choice,
-// kept in browser storage (a store that throws keeps it for this run only). Empty is the default, in the window's
+// kept in browser storage (a title the store refuses is kept for this run only). Empty is the default, in the window's
 // language, so an untouched title follows a change of language.
 import { useSyncExternalStore } from 'react';
 import type { T } from '../i18n';
@@ -8,8 +8,13 @@ export const TITLE_MAX = 24;
 const KEY = 'nunchiro.chiefTitle';
 const EVENT = 'nunchiro:chief-title';
 let kept = '';
+// The store refused the last write (full or blocked) and may still read the older title: `kept` wins until a write lands,
+// here or in another window.
+let unsaved = false;
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => (e.key === KEY || e.key === null) && (unsaved = false));
 
 const read = () => {
+  if (unsaved) return kept;
   try {
     return (localStorage.getItem(KEY) ?? '').trim().slice(0, TITLE_MAX);
   } catch {
@@ -23,7 +28,7 @@ const watch = (f: () => void) => {
 };
 
 export const chiefTitle = (t: T) => read() || t('bots.seat.chief');
-export const useChiefTitle = (t: T) => useSyncExternalStore(watch, read) || t('bots.seat.chief');
+export const useChiefTitle = (t: T) => useSyncExternalStore(watch, read, () => '') || t('bots.seat.chief');
 
 /** Keeps `title`; empty, or the default word itself, goes back to the default. */
 export function setChiefTitle(t: T, title: string) {
@@ -32,8 +37,9 @@ export function setChiefTitle(t: T, title: string) {
   try {
     if (kept) localStorage.setItem(KEY, kept);
     else localStorage.removeItem(KEY);
+    unsaved = false;
   } catch {
-    /* this run only */
+    unsaved = true;
   }
   window.dispatchEvent(new Event(EVENT));
 }

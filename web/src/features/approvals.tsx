@@ -135,7 +135,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
           reset={claude && <Reset t={t} label={t('assistants.mode')} show={value !== 'ask'} run={() => void setMode(null)} />}
           desc={
             <>
-              {t('assistants.modeDesc')} {t('assistants.applies')}
+              {t('assistants.modeDesc', { title })} {t('assistants.applies')}
               {!allowFull && (
                 <span className="warn" role="note">
                   {' '}

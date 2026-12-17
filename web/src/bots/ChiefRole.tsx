@@ -40,7 +40,7 @@ function TitleField({ t, title, className, autoFocus, done }: { t: T; title: str
       autoFocus={autoFocus}
       onFocus={(e) => ((ended.current = false), e.currentTarget.select())}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => !ended.current && text !== title && end(true, false)}
+      onBlur={() => !ended.current && end(text !== title, false)}
       onKeyDown={key}
     />
   );

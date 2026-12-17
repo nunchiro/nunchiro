@@ -52,6 +52,8 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
   const [face, setFace] = useState<BotFace>(() => freeFace(taken, Math.floor(Math.random() * 36)));
   const [name, setName] = useState('');
   const [job, setJob] = useState(() => (chief ? t('bots.tpl.chief.job') : ''));
+  // The seat the picked notes ask for. It stays while those notes are edited; only picking other notes replaces it.
+  const [seat, setSeat] = useState<'lead' | 'chief' | undefined>(chief ? 'chief' : undefined);
   const [picks, setPicks] = useState<Picks>({ kind: 'claude', agent: '', model: '', effort: '' });
   // A bot works where it is made: the project in front, or Home when none is. The main bot works across all of them: Home.
   const [picked, setPlace] = useState(chief ? '' : (front ?? ''));
@@ -86,7 +88,7 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
         ...(picks.effort ? { effort: picks.effort } : {}),
         ...(place ? { project: place } : {}),
         face,
-        ...(on && 'seat' in on ? { seat: on.seat } : {}),
+        ...(seat ? { seat } : {}),
       })) as Team & { made?: string };
       setTeam(got);
       made = got.made;
@@ -140,7 +142,7 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
         </div>
         <div className="nb-tpl" role="group" aria-labelledby="nb-from">
           {TEMPLATES.map((tp) => (
-            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => setJob(t(`bots.tpl.${tp.key}.job`))}>
+            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => (setJob(t(`bots.tpl.${tp.key}.job`)), setSeat('seat' in tp ? tp.seat : undefined))}>
               {t(`bots.tpl.${tp.key}.set`)}
             </button>
           ))}

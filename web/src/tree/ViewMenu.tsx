@@ -39,7 +39,8 @@ export function useTreeView(): [TreeView, (next: Partial<TreeView>) => void] {
 
 /** A small menu, drawn on <body> so a narrow sidebar never cuts it, and kept inside the window: under its button (above
  *  with no room), its `align` edge on the button's. It closes on Escape and on a Tab out of it (focus back to its button),
- *  on a press outside, and when a scroll or a resize would move its button; arrows move between items. */
+ *  on a press or a focus outside, when its button goes inert, and when a scroll or a resize would move that button; arrows
+ *  move between items. */
 function Menu({ label, align, button, children }: { label: string; align: 'start' | 'end'; button: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
@@ -59,14 +60,18 @@ function Menu({ label, align, button, children }: { label: string; align: 'start
   useEffect(() => {
     if (!open) return;
     pop.current?.querySelector<HTMLElement>('button')?.focus();
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && !pop.current?.contains(e.target as Node) && setOpen(false);
+    const away = (e: Event) => !box.current?.contains(e.target as Node) && !pop.current?.contains(e.target as Node) && setOpen(false);
+    // A modal makes the sidebar inert, and <body>, where the menu is, is not: closing keeps it from staying usable above.
+    const behind = new MutationObserver(() => box.current?.closest('[inert]') && setOpen(false));
+    behind.observe(document.body, { attributes: true, attributeFilter: ['inert'], subtree: true });
     // Only a scroll of something that holds the button moves it: a terminal that scrolls with its output leaves the menu.
     const moved = (e: Event) => (e.target as Node).contains(box.current) && setOpen(false);
     const resized = () => setOpen(false);
     document.addEventListener('pointerdown', away, true);
+    document.addEventListener('focusin', away);
     document.addEventListener('scroll', moved, true);
     window.addEventListener('resize', resized);
-    return () => (document.removeEventListener('pointerdown', away, true), document.removeEventListener('scroll', moved, true), window.removeEventListener('resize', resized));
+    return () => (behind.disconnect(), document.removeEventListener('pointerdown', away, true), document.removeEventListener('focusin', away), document.removeEventListener('scroll', moved, true), window.removeEventListener('resize', resized));
   }, [open]);
   const keys = (e: React.KeyboardEvent) => {
     const items = [...(pop.current?.querySelectorAll<HTMLElement>('button') ?? [])];

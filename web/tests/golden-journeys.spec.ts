@@ -122,6 +122,11 @@ test('chief_title: the main bot is Chief until the user says otherwise, on its B
   await field.press('Escape');
   await expect(chip).toHaveText('Partner');
   await expect(bots(app)).toBeVisible();
+  // Tab out of an unchanged field ends the edit.
+  await chip.click();
+  await field.press('Tab');
+  await expect(field).toHaveCount(0);
+  await expect(chip).toHaveText('Partner');
   // Leaving the field saves; an empty field is the default again; no more than 24 characters are taken.
   await chip.click();
   await expect(field).toHaveAttribute('maxlength', '24');
@@ -242,4 +247,93 @@ test('settings_search_bots: "bots" in the Settings search offers Open Bots', asy
     await expect(bots(app)).toBeVisible();
     await closeModal(app);
   }
+});
+
+/** What the window sends the core as `bot_new`, kept in order. */
+async function botsAsked(app: Page) {
+  const asked: Record<string, unknown>[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => ws.send(m));
+    ws.onMessage((m) => {
+      const r = typeof m === 'string' ? (JSON.parse(m) as { request?: Record<string, unknown> }).request : undefined;
+      if (r?.op === 'bot_new') asked.push(r);
+      server.send(m);
+    });
+  });
+  return asked;
+}
+
+test('menus_close_under_settings: a sidebar menu closes when Settings opens over it, and does not float above', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  await twoMachines(app);
+  await openWindow(app, {}, core);
+  const settings = app.getByRole('dialog', { name: 'Settings' });
+  for (const [button, name] of [[app.getByRole('button', { name: 'View options' }), 'View options'], [app.locator('.mfilter'), 'Machines']] as const) {
+    await button.click();
+    const menu = app.getByRole('menu', { name });
+    await expect(menu.locator('button').first()).toBeFocused();
+    await app.keyboard.press('Meta+Comma');
+    await expect(settings).toBeVisible();
+    await expect(menu, name).toHaveCount(0);
+    await closeModal(app);
+  }
+});
+
+test('chief_title_store_full: a title the browser cannot keep is still the title in this window', async ({ app, core }) => {
+  chief(core);
+  await app.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    set.call(localStorage, 'nunchiro.chiefTitle', 'Partner');
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === 'nunchiro.chiefTitle') throw new DOMException('full', 'QuotaExceededError');
+      set.call(this, key, value);
+    };
+    (window as unknown as { otherWindowSets: (v: string) => void }).otherWindowSets = (v) => {
+      set.call(localStorage, 'nunchiro.chiefTitle', v);
+      window.dispatchEvent(new StorageEvent('storage', { key: 'nunchiro.chiefTitle' }));
+    };
+  });
+  await openWindow(app, {}, core);
+  const tag = chiefRow(app).locator('.lead-tag');
+  await expect(tag).toHaveText('Partner');
+  await group(app).locator('.row.head').hover();
+  await group(app).getByRole('button', { name: 'Open Bots', exact: true }).click();
+  await bots(app).locator('.bot-row[data-bot="mate-chief"]').click();
+  const chip = bots(app).locator('[data-chief-title]');
+  await chip.click();
+  const field = bots(app).getByRole('textbox', { name: 'Role title' });
+  await field.fill('Manager');
+  await field.press('Enter');
+  await expect(chip).toHaveText('Manager');
+  await expect(tag).toHaveText('Manager');
+  // Another window's saved choice is newer than the one this window could not keep.
+  await app.evaluate(() => (window as unknown as { otherWindowSets: (v: string) => void }).otherWindowSets('Lead'));
+  await expect(chip).toHaveText('Lead');
+  await expect(tag).toHaveText('Lead');
+});
+
+test('set_up_keeps_the_chief_seat: edited starting notes still ask for the chief seat; another template drops it', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  const asked = await botsAsked(app);
+  await openWindow(app, {}, core);
+  const made = app.getByRole('dialog', { name: 'New bot' });
+  const notes = made.locator('textarea');
+  await group(app).locator('[data-home-setup]').click();
+  await made.getByRole('textbox', { name: 'Name', exact: true }).fill('Kuvis');
+  await notes.fill(`${await notes.inputValue()} Include Friday planning.`);
+  await made.locator('[data-new-create]').click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toMatchObject({ name: 'Kuvis', seat: 'chief' });
+
+  await expect(made).toHaveCount(0);
+  await group(app).locator('.row.head').hover();
+  await group(app).getByRole('button', { name: 'New bot', exact: true }).click();
+  await made.locator('[data-template="chief"]').click();
+  await made.locator('[data-template="docs"]').click();
+  await made.getByRole('textbox', { name: 'Name', exact: true }).fill('Dori');
+  await notes.fill(`${await notes.inputValue()} Weekly.`);
+  await made.locator('[data-new-create]').click();
+  await expect.poll(() => asked.length).toBe(2);
+  expect(asked[1]).not.toHaveProperty('seat');
 });

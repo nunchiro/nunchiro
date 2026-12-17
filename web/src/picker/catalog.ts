@@ -167,6 +167,15 @@ export function reportedLabel(kind: AgentKind, id: string): string {
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}` : '';
 }
 
+/** An ACP agent's model id while no listed name is known, written out: "models/gemini-2.5-pro" → "Gemini 2.5 Pro". */
+export function idName(id: string): string {
+  return (id.split('/').pop() || id)
+    .split(/[-_:]+/)
+    .filter(Boolean)
+    .map((w) => (/^(gpt|ai)$/i.test(w) ? w.toUpperCase() : `${w[0].toUpperCase()}${w.slice(1)}`))
+    .join(' ');
+}
+
 /** The model chip's words: "<agent> · <model>", the agent alone when there is no name to show. A Default session names the
  *  model the agent reported (B15). */
 export function modelText(agent: string, kind: AgentKind, model: Pick, list?: Option[], reported?: string): string {

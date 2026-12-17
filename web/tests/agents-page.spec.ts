@@ -57,17 +57,18 @@ test('picker_lists_approved_acp_agents', async ({ app, core }) => {
   await expect.poll(() => core.read(from.id)).toContain('❯');
   await app.locator('[data-picker="model"]').click();
   const menu = app.locator('[data-menu="model"]');
-  await menu.locator('[data-item="more"]').click(); // W35: the hand-off group is under More models ›
+  const pop = app.locator('.pk-pop');
+  await expect(pop.getByRole('tab', { name: 'bad', exact: true })).toHaveCount(0);
+  await pop.getByRole('tab', { name: 'good', exact: true }).click(); // another agent's hand-off is in its own tab
   await expect(menu.locator('[data-item="handoff-acp:good"]')).toHaveText('good · ACP');
-  await expect(menu.locator('[data-item="handoff-acp:bad"]')).toHaveCount(0);
   // "Add or manage agents…" opens Settings > Agents.
-  await menu.locator('[data-item="manage"]').click();
+  await pop.locator('[data-item="manage"]').click();
   await expect(app.getByRole('heading', { level: 2, name: 'Providers', exact: true })).toBeVisible();
   // Choosing the agent stages the hand-off (nothing starts); Enter in the composer sends it.
   await app.keyboard.press('Escape'); // v25f: Settings is a modal over the tabs
   await app.locator(`.tab[data-tab="${from.id}"]`).click();
   await app.locator('[data-picker="model"]').click();
-  await app.locator('[data-menu="model"] [data-item="more"]').click();
+  await app.locator('.pk-pop').getByRole('tab', { name: 'good', exact: true }).click();
   await app.locator('[data-menu="model"] [data-item="handoff-acp:good"]').click();
   await expect(app.getByText('Switching to good (ACP) · handoff')).toBeVisible();
   // Staged is not sendable: Enter before handoff_preview replies is dropped (useComposerSend: `ho && !ho.preview`), and the chip reads
@@ -262,6 +263,7 @@ test('composer_chip_overrides_default_for_one_session: the chip changes that ses
   await expect.poll(() => core.read(s.id)).toContain('❯');
   await chip.click();
   await app.locator('[data-menu="model"]').getByRole('menuitemradio', { name: 'Sonnet' }).click();
+  await app.keyboard.press('Escape'); // the pick goes as the popover closes
   await expect(chip).toHaveText('Claude · Sonnet');
   expect(frames.filter((f) => f.op === 'switch_model').map((f) => f.model)).toEqual(['sonnet']);
   await startClaude(app, demo);

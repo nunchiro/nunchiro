@@ -53,9 +53,9 @@ test('acp_models: the list shows with switches, an off model stays off after a r
   await expect(modelChip(app)).toContainText('Fast');
   await modelChip(app).click();
   const menu = app.locator('[data-menu="model"]');
-  await expect(menu.getByRole('menuitemradio')).toHaveText(['Fast✓1']) // W35: name, tick, digit;
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['Fast✓']); // name and tick; the digit sits beside the row
   // W35 mockup 2 (ticket 994): an ACP agent that listed thought levels has the effort chip, with its level.
-  await expect(app.locator('[data-picker="effort"]')).toContainText('High');
+  await expect(app.locator('[data-picker="model"]')).toContainText('High');
   expect(sent(core)).toEqual([]);
 });
 
@@ -66,6 +66,7 @@ test('acp_models: picking a model sends the value the agent reported', async ({ 
   await openTab(app);
   await modelChip(app).click();
   await app.locator('[data-menu="model"]').getByRole('menuitemradio', { name: 'Smart' }).click();
+  await app.keyboard.press('Escape'); // the pick goes as the popover closes
   await expect(modelChip(app)).toContainText('Smart');
   expect(sent(core)).toEqual([expect.objectContaining({ configId: 'model', value: 'smart' })]);
 });
@@ -114,9 +115,9 @@ test('acp_models: the chip shows the running model when the agent listing fails'
   });
   await openWindow(app);
   await openTab(app);
-  await expect(modelChip(app)).toContainText('fast');
+  await expect(modelChip(app)).toContainText('Fast'); // the id is written out, never shown raw
   await modelChip(app).click();
-  await expect(app.locator('[data-menu="model"]').getByRole('menuitemradio')).toHaveText(['fast✓1']);
+  await expect(app.locator('[data-menu="model"]').getByRole('menuitemradio')).toHaveText(['Fast✓']);
   await expect(app.locator('.pk-msg')).toContainText('listing refused');
   expect(sent(core)).toEqual([]);
 });

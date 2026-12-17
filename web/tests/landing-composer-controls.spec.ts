@@ -62,8 +62,15 @@ const projectChip = (app: Page) => composer(app).locator('.lc-project');
 const agentChip = (app: Page) => composer(app).locator('.lc-agent');
 const modeChip = (app: Page) => composer(app).locator('.lc-mode');
 const worktreeChip = (app: Page) => composer(app).locator('.lc-worktree');
-const agentMenu = (app: Page) => app.getByRole('menu', { name: 'Agent, model and effort' });
-const pickIn = (app: Page, group: string, name: string) => agentMenu(app).getByRole('group', { name: group }).getByRole('menuitemradio', { name, exact: true }).click();
+const agentMenu = (app: Page) => app.getByRole('dialog', { name: 'Agent, model and effort' });
+const agentTab = (app: Page, name: string | RegExp) => agentMenu(app).getByRole('tab', { name, exact: typeof name === 'string' });
+const column = { Model: 'model', Effort: 'effort' } as const;
+const pickIn = (app: Page, group: keyof typeof column, name: string) => agentMenu(app).locator(`[data-menu="${column[group]}"]`).getByRole('menuitemradio', { name, exact: true }).click();
+/** Another agent starts with its first model row, Default. */
+const pickAgent = async (app: Page, name: string | RegExp) => {
+  await agentTab(app, name).click();
+  await pickIn(app, 'Model', 'Default');
+};
 
 /** The start screen: the window's one tab, a shell of `project`, is closed. */
 async function startScreen(app: Page, core: Core, project = gitRepo(core, 'repo')) {
@@ -134,10 +141,10 @@ test('landing_controls_model_effort_mode_and_worktree_go_to_the_start', async ({
   await expect(worktreeChip(app)).toHaveAttribute('aria-pressed', 'false');
   await agentChip(app).click();
   await pickIn(app, 'Model', 'Opus');
-  await pickIn(app, 'Effort', 'high'); // the list stays open for the next choice
+  await pickIn(app, 'Effort', 'High'); // the popover stays open for the next choice
   await app.keyboard.press('Escape');
   await expect(agentChip(app)).toContainText('Claude · Opus');
-  await expect(agentChip(app)).toContainText('high');
+  await expect(agentChip(app)).toContainText('High');
   await modeChip(app).click();
   await app.getByRole('menu', { name: 'Permission modes' }).getByRole('menuitemradio', { name: /^Plan/ }).click();
   await expect(modeChip(app)).toContainText('Plan');
@@ -224,8 +231,8 @@ test('landing_controls_codex_and_acp_have_no_mode_chip_and_get_their_picks', asy
   await box(app).fill('keep these words');
 
   await agentChip(app).click();
-  await pickIn(app, 'Agent', 'Codex');
-  await pickIn(app, 'Effort', 'low');
+  await pickAgent(app, 'Codex');
+  await pickIn(app, 'Effort', 'Low');
   await app.keyboard.press('Escape');
   await expect(modeChip(app)).toHaveCount(0);
   await box(app).press('Enter');
@@ -236,7 +243,7 @@ test('landing_controls_codex_and_acp_have_no_mode_chip_and_get_their_picks', asy
   await expect(box(app)).toHaveValue('keep these words');
 
   await agentChip(app).click();
-  await agentMenu(app).getByRole('group', { name: 'Agent' }).getByRole('menuitemradio', { name: /antigravity/i }).click();
+  await pickAgent(app, /antigravity/i);
   await app.keyboard.press('Escape');
   await expect(modeChip(app)).toHaveCount(0);
   await box(app).press('Enter');
@@ -253,9 +260,8 @@ test('landing_controls_agent_turned_off_is_not_offered', async ({ app, core }) =
   });
   await startScreen(app, core);
   await agentChip(app).click();
-  const agents = agentMenu(app).getByRole('group', { name: 'Agent' });
-  await expect(agents.getByRole('menuitemradio', { name: 'Claude' })).toHaveAttribute('aria-checked', 'true');
-  await expect(agents.getByRole('menuitemradio', { name: 'Codex' })).toHaveCount(0);
+  await expect(agentTab(app, 'Claude')).toHaveAttribute('aria-selected', 'true');
+  await expect(agentTab(app, 'Codex')).toHaveCount(0);
 });
 
 test('landing_controls_a_refused_start_keeps_the_words_and_reuses_its_worktree', async ({ app, core }) => {
@@ -281,8 +287,8 @@ test('landing_controls_a_level_picked_for_an_agent_since_turned_off_is_not_anoth
   const seen = await starts(app);
   await startScreen(app, core);
   await agentChip(app).click();
-  await pickIn(app, 'Agent', 'Codex');
-  await pickIn(app, 'Effort', 'low');
+  await pickAgent(app, 'Codex');
+  await pickIn(app, 'Effort', 'Low');
   await app.keyboard.press('Escape');
   await openSettings(app);
   await goPage(app, 'providers');
@@ -408,7 +414,7 @@ test('landing_controls_a_level_alone_does_not_pin_the_agent', async ({ app, core
   const seen = await starts(app, true); // refused here: no real Codex process
   await startScreen(app, core);
   await agentChip(app).click();
-  await pickIn(app, 'Effort', 'high');
+  await pickIn(app, 'Effort', 'High');
   await app.keyboard.press('Escape');
   await openSettings(app);
   await goPage(app, 'providers');

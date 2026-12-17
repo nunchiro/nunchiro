@@ -157,13 +157,13 @@ const snap = (pop: ReturnType<Page['locator']>) =>
 
 test('picker_group_label_present', async ({ app, core }) => {
   const pop = await openPicker(app, core);
-  const labels = await pop.locator('.pk-group').allTextContents();
-  // W35 mockup 2: the hand-off group moved under More models ›; Fast mode is the menu's second group.
-  expect(labels).toEqual(['Claude · this conversation only', 'Fast mode']);
-  // The scope label sits above the first model row; the Fast mode label sits under the models and a rule.
+  await expect(pop.locator('.pk-group')).toHaveText(['Claude · this conversation only']);
+  // Fast mode's label sits with the levels, under a rule.
+  const levels = app.locator('[data-menu="effort"]');
+  await expect(levels.locator('.pk-group')).toHaveText(['Fast mode']);
+  // The scope label sits above the first model row.
   const order = await pop.locator('li').evaluateAll((els) => els.map((e) => (e.className === 'pk-group' ? 'label' : e.getAttribute('role'))));
-  expect(order.slice(0, 2)).toEqual(['label', 'menuitemradio']);
-  expect(order.indexOf('separator')).toBeLessThan(order.lastIndexOf('label'));
+  expect(order.slice(0, 2)).toEqual(['label', 'none']);
   // End the fake agent before the core's home is removed under it.
   core.cli('session', 'close', pop.sessionId);
 });

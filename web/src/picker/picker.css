@@ -15,8 +15,7 @@
   flex: 100000 1 calc(2 * (7ch + 24px) + 6px);
   max-width: max-content;
 }
-/* Narrow composer (needs 121): the picker gives way before the permission chip, the effort chip before the model chip; the
-   menu (absolute, outside the button) is never clipped, only the chip's own text is. */
+/* Narrow composer: the picker gives way before the permission chip; only the chip's own text is cut. */
 .pk-anchor {
   position: relative;
   display: inline-flex;
@@ -37,9 +36,6 @@
 }
 .composer .pk-chip {
   min-width: 0;
-}
-.pk-anchor:last-child {
-  flex-shrink: 3;
 }
 .pk-chip {
   font: inherit;
@@ -102,7 +98,13 @@
 .pk-fast.cooling {
   color: var(--muted); /* ticket 1010: Claude dims it while fast mode cools down */
 }
-.pk-ultra {
+.pk-words {
+  display: flex;
+  flex-flow: row wrap;
+  column-gap: 4px;
+  height: 1lh;
+  min-width: 0;
+  overflow: hidden;
   white-space: pre;
 }
 .composer .pk-chip:not([aria-disabled='true']):hover,
@@ -255,22 +257,6 @@
 .pk-tg.dis {
   opacity: 0.45;
 }
-/* More models opens to the menu's right (mockup B2); `.left` when the window has no room there (Picker's flip). */
-.pk-menu.pk-sub {
-  right: auto;
-  left: calc(100% + 10px);
-  bottom: -5px;
-  cursor: default;
-}
-.pk-menu.pk-sub.left {
-  left: auto;
-  right: calc(100% + 10px);
-}
-.pk-menu.pk-sub.over {
-  left: auto;
-  right: 0;
-  bottom: calc(100% + 4px);
-}
 .pk-msg {
   /* B8 (ticket 991): a popover above the chip row, never a flex item that squeezes the chips */
   position: absolute;
@@ -329,14 +315,19 @@
   min-width: 0;
   max-width: 100%;
 }
+/* A short queued line needs no more than its own width: the row's spare room stays the project name's, which the
+   picker's large grow share would otherwise take. */
+.composer .pk:has(.pk-pend) {
+  flex-grow: 0;
+}
 .pk-x {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 18px;
-  height: 18px;
-  padding: 0;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--r-8);
   background: transparent;
@@ -345,7 +336,7 @@
   cursor: pointer;
 }
 .pk-x:hover:not(:disabled) {
-  background: var(--panel);
+  background: var(--tint-1);
   color: var(--text);
 }
 .pk-x:disabled {
@@ -368,11 +359,329 @@
   color: var(--muted);
   white-space: nowrap;
 }
+/* The level after the model's name, a step lighter. */
+.pk-level {
+  color: var(--muted);
+}
+
+/* The shared popover (ModelPopover.tsx): a rail of agents, the models with their search box, the levels, a line of keys.
+   It is drawn on <body> at a place set from the chip, never taller than the room there (--pk-room). */
+.pk-menu.pk-pop {
+  position: fixed;
+  right: auto;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: none;
+  min-height: min(360px, var(--pk-room));
+  max-height: var(--pk-room);
+  padding: 0;
+  overflow: hidden;
+  isolation: isolate;
+  font-size: var(--fs-13);
+}
+/* The glass alone lets a busy transcript through the small words. */
+.pk-pop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--raised);
+  opacity: 0.72;
+}
+.pk-pop button {
+  font: inherit;
+  cursor: pointer;
+}
+.pk-body {
+  display: grid;
+  grid-template: minmax(0, 1fr) / 44px minmax(0, 1fr) 196px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.pk-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  overflow-y: auto;
+  background: var(--tint-1);
+}
+.pk-pop .pk-tab {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-8);
+  background: transparent;
+  color: var(--muted);
+}
+.pk-pop .pk-tab:hover {
+  background: var(--tint-2);
+  color: var(--text);
+}
+.pk-pop .pk-tab[aria-selected='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+.pk-pop .pk-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  right: -5px;
+  width: 3px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+.pk-pop .pk-tab[data-rail='fav'] {
+  margin-bottom: 9px;
+}
+.pk-pop .pk-tab[data-rail='fav']::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: -7px;
+  height: 1px;
+  background: var(--line);
+}
+.pk-mid,
+.pk-eff {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.pk-q,
+.pk-eh {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 40px;
+  margin: 0 10px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.pk-q:focus-within::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.pk-q input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  /* The field look is the wrapper's: its underline shows the focus. */
+  box-shadow: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: 0;
+}
+.pk-q input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.pk-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+.pk-list,
+.pk-list ul,
+.pk-levels {
+  margin: 0;
+  padding: 5px 6px;
+  list-style: none;
+}
+.pk-list ul {
+  padding: 0;
+}
+.pk-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pk-pop .pk-list [role='menuitemradio'],
+.pk-pop .pk-list [role='menuitem'],
+.pk-pop .pk-levels [role='menuitemradio'],
+.pk-pop .pk-levels [role='menuitem'],
+.pk-pop .pk-levels [role='menuitemcheckbox'] {
+  flex: 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.pk-pop [role='menuitemradio'][aria-checked='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+.pk-pop .pk-list [role='menuitemradio']:hover,
+.pk-pop .pk-levels [role='menuitemradio']:hover,
+.pk-pop [data-item]:not(.pk-manage):hover,
+.pk-pop [data-toggle]:not(.pk-dim):hover {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+.pk-pop [role^='menuitem'] svg,
+.pk-pop [role^='menuitem'] .agent-logo {
+  flex: none;
+}
+.pk-pop .pk-star {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+}
+.pk-pop .pk-row:hover .pk-star,
+.pk-pop .pk-row:focus-within .pk-star {
+  opacity: 1;
+}
+.pk-pop .pk-star[aria-checked='true'] {
+  color: var(--accent);
+  opacity: 1;
+}
+@media (hover: none) {
+  .pk-pop .pk-star {
+    opacity: 1;
+  }
+}
+.pk-pop .pk-star:focus-visible,
+.pk-pop .pk-tab:focus-visible,
+.pk-pop .pk-manage:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.pk-kbd {
+  flex: none;
+  width: 24px;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  text-align: right;
+}
+.pk-empty {
+  margin: 0;
+  padding: 20px 14px;
+  color: var(--muted);
+  text-align: center;
+}
+.pk-pop p.pk-help {
+  margin: 0;
+}
+.pk-eff {
+  overflow: hidden auto;
+  border-left: 1px solid var(--line);
+}
+.pk-eh {
+  justify-content: space-between;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.pk-eh b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 500;
+}
+/* The column is narrow: a switch's words wrap, and a pill takes a line of its own, never the name's room. */
+.pk-pop .pk-levels [role='menuitemradio'],
+.pk-pop .pk-levels [role='menuitemcheckbox'] {
+  flex-wrap: wrap;
+  padding-block: 4px;
+  white-space: normal;
+}
+.pk-pop .pk-levels .pk-pill {
+  order: 1;
+}
+.pk-pop .pk-levels [role='menuitemradio'] .pk-lab {
+  min-width: max-content;
+}
+.pk-ft {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 8px 0 14px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.pk-ft > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pk-ft kbd {
+  font: inherit;
+  color: var(--text);
+}
+.pk-pop .pk-manage {
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--text);
+}
+.pk-pop .pk-manage:hover {
+  background: var(--tint-1);
+}
+@media (max-width: 560px) {
+  .pk-body {
+    grid-template-columns: 40px minmax(0, 1fr) 136px;
+  }
+  .pk-pop .pk-tab[aria-selected='true']::after {
+    right: -3px;
+  }
+  .pk-ft > span {
+    display: none;
+  }
+}
+
 /* Look 1117 v11 C-NC14: an agent word that gave way still held its width (a wrapped line keeps its box), so with a side
    widget open at a 1280 pt window the folder and effort chips were cut beside that empty room. Below the width the whole
    row needs, the agent words go and give their room back; the chip's name and tooltip still say what it is. */
 @container cbox (max-width: 680px) {
   .composer .pk-agent {
+    display: none;
+  }
+}
+/* A narrow composer gives the agent's mark's room to the model's name. */
+@container cbox (max-width: 520px) {
+  .composer .pk-chip > .agent-logo {
     display: none;
   }
 }

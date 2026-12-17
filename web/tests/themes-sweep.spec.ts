@@ -650,9 +650,9 @@ test('552 composer menus: model, effort, permission mode, slash, file mention', 
   await openWindow(app);
   const composer = app.locator('.composer').first();
   const box = app.locator('.cbox textarea').first();
-  for (const [name, trigger] of [['model', composer.locator('[data-picker="model"]')], ['effort', composer.locator('[data-picker="effort"]')], ['permission', composer.locator('.ch.perm')]] as const) {
+  for (const [name, trigger] of [['model', composer.locator('[data-picker="model"]')], ['permission', composer.locator('.ch.perm')]] as const) {
     await trigger.click();
-    await expect(app.getByRole('menu').last()).toBeVisible();
+    await expect(app.getByRole('menu').last()).toBeVisible(); // the popover's levels column, or the permission list
     await both(app, `composer-menu-${name}`);
     await app.keyboard.press('Escape');
     await expect(app.getByRole('menu')).toHaveCount(0);

@@ -27,7 +27,6 @@ const footer = (page: Page) => {
   const row = page.locator('.composer .chips');
   return {
     model: row.locator('[data-picker="model"]'),
-    effort: row.locator('[data-picker="effort"]'),
     perm: row.getByRole('button', { name: 'Permission mode' }),
     ring: row.locator('.context-ring'),
     send: row.locator('.send'),
@@ -69,14 +68,14 @@ for (const width of [null, 760, 480, 320] as const) {
     if (width) await settled(page);
     const host = await box(page.locator('.sview'));
     if (width) expect(Math.round(host.width)).toBe(width);
-    const boxes = { model: await box(f.model), effort: await box(f.effort), perm: await box(f.perm), ring: await box(f.ring), send: await box(f.send) };
+    const boxes = { model: await box(f.model), perm: await box(f.perm), ring: await box(f.ring), send: await box(f.send) };
     const names = Object.keys(boxes) as (keyof typeof boxes)[];
     for (const [i, a] of names.entries())
       for (const b of names.slice(i + 1)) expect(meet(boxes[a], boxes[b]), `${a} ${JSON.stringify(boxes[a])} meets ${b} ${JSON.stringify(boxes[b])}`).toBe(false);
     expect([boxes.ring.width, boxes.ring.height]).toEqual([ring0.width, ring0.height]);
     expect([boxes.send.width, boxes.send.height]).toEqual([send0.width, send0.height]);
     // Nothing paints outside its own box: a label wider than its chip is clipped, not drawn over the next control.
-    for (const l of [f.model, f.effort, f.perm]) expect(await l.evaluate((e) => getComputedStyle(e).overflow)).toBe('hidden');
+    for (const l of [f.model, f.perm]) expect(await l.evaluate((e) => getComputedStyle(e).overflow)).toBe('hidden');
   });
 }
 
@@ -102,7 +101,7 @@ test('composer_chip_words_never_change_the_row_at_any_width', async ({ page, cha
       const [a, b] = [at('Auto'), at('Full access')];
       if (a !== b) out.push(`${w}px: ${a} vs ${b}`);
     }
-    // A wide composer has room for the whole label. Look 1117 v3: at 700 px the model and effort chips keep their words (B8),
+    // A wide composer has room for the whole label. At 700 px the model chip keeps its words,
     // so the longest mode may be cut there (its full text is the tooltip); the row still holds one line.
     cbox.style.cssText = 'width:760px;max-width:760px';
     words.textContent = 'Full access';
@@ -115,12 +114,11 @@ test('composer_chip_words_never_change_the_row_at_any_width', async ({ page, cha
 test('composer_footer_tooltips: the picker chips and the permission chip carry their full text in the tooltip', async ({ page, chatCore }) => {
   const f = await open(page, chatCore);
   await expect(f.model).toHaveAttribute('title', /Claude · Opus/);
-  await expect(f.effort).toHaveAttribute('title', /effort xHigh/);
+  await expect(f.model).toHaveAttribute('title', /effort Extra/);
   await expect(f.perm).toHaveAttribute('title', /Accept edits/);
   await expect(f.perm).toHaveAccessibleName('Permission mode · Accept edits'); // look 1117 v4 B S3-4: the name says the mode, as the model chip's does
   // The visible text stays as the approved draft has it (needs 121).
-  await expect(f.model).toHaveText('Claude · Opus');
-  await expect(f.effort).toHaveText('effort xHigh');
+  await expect(f.model).toHaveText('Claude · Opus Extra'); // the model and the level are one chip
   await expect(f.perm).toHaveText(/Accept edits/);
 });
 
@@ -172,7 +170,7 @@ test('composer_chips_one_line_when_they_fit', async ({ page, chatCore }) => {
   await expect(footer(page).perm).toHaveText(/Auto/);
   await page.locator('.cbox').evaluate((e) => (e.style.cssText = 'width:700px;max-width:700px'));
   const f = footer(page);
-  const ys = await Promise.all([f.model, f.effort, f.perm, f.send].map(async (l) => Math.round((await box(l)).y + (await box(l)).height / 2)));
+  const ys = await Promise.all([f.model, f.perm, f.send].map(async (l) => Math.round((await box(l)).y + (await box(l)).height / 2)));
   expect(new Set(ys.map((y) => Math.round(y / 6))).size, JSON.stringify(ys)).toBe(1);
 });
 

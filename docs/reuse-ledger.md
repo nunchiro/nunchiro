@@ -47,6 +47,7 @@ written). Shipped bundle notices stay in `THIRD_PARTY_NOTICES.md` and `licenses/
 | `web/src/files/sprite.ts` | code | Octicons | `icons/*-16.svg` | `9a274e212ee25c400ff666ce25a57866b7eacc25` | MIT |
 | `web/src/files/sprite.ts` | code | Seti-UI | `icons/*.svg` | `2d6c5e68b4ded73c92dac291845ee44e1182d511` | MIT |
 | `web/src/icons/Icon.tsx` | code | Octicons | `icons/*-16.svg` | `9a274e212ee25c400ff666ce25a57866b7eacc25` | MIT |
+| `web/src/picker/ModelPopover.tsx` | code | Octicons | `icons/star-16.svg`, `icons/star-fill-16.svg` | `9a274e212ee25c400ff666ce25a57866b7eacc25` | MIT |
 | `web/src/chrome/icons.tsx` | code | Octicons | `icons/*-16.svg` | `9a274e212ee25c400ff666ce25a57866b7eacc25` | MIT |
 | `web/src/pane/browser/annotate/output.ts` | code | Orca | `src/renderer/src/components/browser-pane/annotate/browser-annotation-output.ts` | `2eb0bb63` | MIT |
 | `app/src-tauri/src/browser/snapshot.js` | code | jev-ultrafast | `jev_ultrafast/snapshot.js` | `1231850a` | MIT |

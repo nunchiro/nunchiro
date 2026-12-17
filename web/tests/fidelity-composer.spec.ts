@@ -368,7 +368,6 @@ test('picker_hint_does_not_squeeze_chips: the not-idle hint leaves the chips rea
   await openWindow(app);
   await tab(app, s.id).click();
   const model = composer(app).locator('.pk-chip[data-picker="model"]');
-  const effort = composer(app).locator('.pk-chip[data-picker="effort"]');
   const before = (await model.boundingBox())!.width;
   stale = true;
   replays.forEach((go) => go());
@@ -379,7 +378,6 @@ test('picker_hint_does_not_squeeze_chips: the not-idle hint leaves the chips rea
   const [m, h] = [(await model.boundingBox())!, (await hint.boundingBox())!];
   expect(Math.abs(m.width - before)).toBeLessThan(2); // the chip keeps its width
   expect(h.y + h.height).toBeLessThanOrEqual(m.y + 1); // the hint sits above the row, not in it
-  expect((await effort.boundingBox())!.width).toBeGreaterThanOrEqual(63);
   stale = false;
   replays.forEach((go) => go());
   await expect(hint).toHaveCount(0);
@@ -440,12 +438,12 @@ test('composer_type_and_target_size: the input reads at the mockup\'s 14.5px and
 });
 
 // 9. The mockup's `.ch`: model, effort and mode are flat text with a caret, not pills.
-test('chips_flat: model, effort and mode read as flat text with a caret, and hover gives a quiet background', async ({ app, core }) => {
+test('chips_flat: model and mode read as flat text with a caret, and hover gives a quiet background', async ({ app, core }) => {
   fakeClaude(core);
   const s = core.agent(core.project('p'), 'alpha', 'opus');
   await openWindow(app);
   await tab(app, s.id).click();
-  const chips = [app.locator('.composer .pk-chip[data-picker="model"]'), app.locator('.composer .pk-chip[data-picker="effort"]'), app.locator('.composer .ch.perm')];
+  const chips = [app.locator('.composer .pk-chip[data-picker="model"]'), app.locator('.composer .ch.perm')];
   for (const chip of chips) {
     await expect(chip).toBeVisible();
     const look = await chip.evaluate((el) => {

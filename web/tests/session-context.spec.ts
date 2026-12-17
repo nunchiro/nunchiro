@@ -133,8 +133,8 @@ test('effort_chip_keeps_a_known_effort_over_an_unknown_read (v11-A-S3-5)', async
   append(s.file, rec.user('first'), rec.assistant('answer'));
   const f = await fake(page, { used: 1000, window: 200000, model: 'claude-sonnet-5-5', effort: 'medium' });
   await openChat(page, s.id);
-  const chip = page.locator('.composer [data-picker="effort"]');
-  await expect(chip).toHaveText('effort medium');
+  const chip = page.locator('.composer [data-picker="model"] .pk-level');
+  await expect(chip).toHaveText('Medium');
   f.unknown();
   await page.clock.install(); await page.clock.fastForward(31000);
   const attention = (working: boolean) => ({ working, waiting: false, stale: false, failed: false, last_activity: 1 });
@@ -142,7 +142,7 @@ test('effort_chip_keeps_a_known_effort_over_an_unknown_read (v11-A-S3-5)', async
   await expect(page.locator('.composer button.send.stop')).toBeVisible();
   f.state(s.id, { attention: attention(false) }); await page.clock.runFor(100);
   await expect.poll(() => f.requests.filter((id) => id === s.id).length).toBe(2);
-  await expect(chip).toHaveText('effort medium');
+  await expect(chip).toHaveText('Medium');
 });
 const english = (s: string) => {
   const code = s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');

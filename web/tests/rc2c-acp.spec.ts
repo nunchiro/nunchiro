@@ -66,7 +66,7 @@ test.describe('acp_list_survives_busy_core', () => {
     await expect.poll(() => core.read(s.id)).toContain('❯');
     busy.armed = true;
     await app.locator('[data-picker="model"]').click();
-    await app.locator('[data-menu="model"] [data-item="more"]').click(); // W35: the hand-off group is under More models ›
+    await app.locator('.pk-pop').getByRole('tab', { name: /Gemini/ }).click(); // another agent's hand-off is in its own tab
     await expect(app.locator('[data-menu="model"] [data-item="handoff-acp:gemini"]')).toBeVisible();
     expect(busy.refused).toBe(1);
   });

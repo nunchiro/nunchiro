@@ -260,7 +260,7 @@ for (const scheme of SCHEMES)
     await openWindow(app);
     const want = await settingsPages(app, []);
     await app.locator('[data-picker="model"]').click();
-    await app.locator('[data-item="more"]').click(); // W35: the hand-off group is under More models ›
+    await app.locator('.pk-pop').getByRole('tab', { name: 'Codex', exact: true }).click(); // another agent's hand-off is in its own tab
     await app.locator('[data-item="handoff-codex"]').click();
     await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
     await app.getByRole('button', { name: 'View/Edit' }).click();

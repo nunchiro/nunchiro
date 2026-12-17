@@ -1143,6 +1143,14 @@ final class AXEngine: @unchecked Sendable {
         }
     }
 
+    /// Runs `body` as the job that the last checks before a write look at.
+    func asJob<T>(_ job: ActGate.Job, _ body: () throws -> T) rethrows -> T {
+        currentJob = job
+        cursor = nil
+        defer { currentJob = nil }
+        return try body()
+    }
+
     func parseTargetSpec(args: [String: Any]) throws -> AllowlistSpec {
         guard let bundleId = args["expected_bundle_id"] as? String, !bundleId.isEmpty else {
             throw HelperError.message("hands_app_not_allowed: missing expected_bundle_id")

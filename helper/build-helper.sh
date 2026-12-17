@@ -50,6 +50,7 @@ swiftc -O \
   -framework ApplicationServices \
   -framework Security \
   -framework CryptoKit \
+  -framework LocalAuthentication \
   -framework Carbon \
   -framework ScreenCaptureKit \
   -framework CoreGraphics \
@@ -73,6 +74,10 @@ swiftc -O \
   "$root/helper/Sources/AXFacts.swift" \
   "$root/helper/Sources/AXAct.swift" \
   "$root/helper/Sources/SignIn.swift" \
+  "$root/helper/Sources/OneTimeCode.swift" \
+  "$root/helper/Sources/Vault.swift" \
+  "$root/helper/Sources/VaultSheet.swift" \
+  "$root/helper/Sources/SecretFill.swift" \
   "$root/helper/Sources/CalendarBridge.swift" \
   "$root/helper/Sources/RemindersBridge.swift" \
   "$root/helper/Sources/NotesBridge.swift" \

@@ -33,7 +33,7 @@ extension AXEngine {
 
     /// The chain from `node` to its window. Nil when it breaks off before one: an outer frame could be missing. A web page
     /// lives in a process of its own, so a node of another process is read too.
-    private func chainToWindow(_ node: any AXNode) -> [(node: any AXNode, attrs: BatchedNodeAttrs)]? {
+    func chainToWindow(_ node: any AXNode) -> [(node: any AXNode, attrs: BatchedNodeAttrs)]? {
         var chain: [(node: any AXNode, attrs: BatchedNodeAttrs)] = []
         var cur: (any AXNode)? = node
         while let n = cur, chain.count < maxTreeDepth * 2 {
@@ -53,7 +53,7 @@ extension AXEngine {
     }
 
     /// Looks through all of `window` from the top, so a page comes before the frames in it.
-    private func scan(_ window: any AXNode) -> PageScan {
+    func scan(_ window: any AXNode) -> PageScan {
         let deadline = Date().addingTimeInterval(Self.signInSeconds)
         var queue: [(node: any AXNode, inTabGroup: Bool)] = [(window, false)]
         var at = 0
@@ -82,7 +82,7 @@ extension AXEngine {
     }
 
     /// The frame `node` is in and the page around it. Nil origins when they cannot be read, nil when it is in no page.
-    private func framesAround(_ node: any AXNode) -> (near: String?, out: String?)? {
+    func framesAround(_ node: any AXNode) -> (near: String?, out: String?)? {
         guard let chain = chainToWindow(node) else { return (nil, nil) }
         let origins = chain.filter { $0.attrs.role.value == "AXWebArea" }
             .map { $0.attrs.url.value.flatMap(Self.originKey(from:)) }
@@ -218,7 +218,7 @@ extension AXEngine {
         }
     }
 
-    private static func identity(_ proc: VerifiedTargetProcess) -> [String: Any] {
+    static func identity(_ proc: VerifiedTargetProcess) -> [String: Any] {
         [
             "bundle_id": proc.bundleId,
             "team_id": proc.teamId,
@@ -228,7 +228,22 @@ extension AXEngine {
         ]
     }
 
-    private static func processKey(_ proc: VerifiedTargetProcess) -> String {
+    /// The identity with the names the owner reads, and what decides whether anything may be filled there.
+    static func namedIdentity(_ proc: VerifiedTargetProcess) -> [String: Any] {
+        var out = identity(proc)
+        out["app_name"] = proc.localizedName.isEmpty ? proc.executableName : proc.localizedName
+        if proc.isApplePlatform {
+            out["maker"] = "Apple"
+        } else if let maker = AppIdentify.makerName(certificateName: proc.certificateName, teamId: proc.teamId) {
+            out["maker"] = maker
+        }
+        out["electron"] = proc.isElectron
+        out["browser"] = HandsPolicy.isPersonalBrowser(
+            bundleId: proc.bundleId, names: [proc.localizedName, proc.executableName])
+        return out
+    }
+
+    static func processKey(_ proc: VerifiedTargetProcess) -> String {
         "\(proc.pid).\(proc.startStamp.sec).\(proc.startStamp.usec)"
     }
 
@@ -243,15 +258,8 @@ extension AXEngine {
     }
 
     private func runSignInPlace(proc: VerifiedTargetProcess) -> [String: Any] {
-        var out = Self.identity(proc)
-        out["app_name"] = proc.localizedName.isEmpty ? proc.executableName : proc.localizedName
-        if proc.isApplePlatform {
-            out["maker"] = "Apple"
-        } else if let maker = AppIdentify.makerName(certificateName: proc.certificateName, teamId: proc.teamId) {
-            out["maker"] = maker
-        }
-        let browser = HandsPolicy.isPersonalBrowser(
-            bundleId: proc.bundleId, names: [proc.localizedName, proc.executableName])
+        var out = Self.namedIdentity(proc)
+        let browser = out["browser"] as? Bool ?? true
         guard AXIsProcessTrusted() else {
             out["web"] = true
             return out

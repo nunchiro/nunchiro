@@ -33,7 +33,7 @@ extension AXEngine {
     }
 
     /// The one door of a verb's AX write: the job's last checks, then the cursor over its target, then the write.
-    private func writeOnce(in pid: pid_t, _ write: () -> AXError) throws -> ActGate.WriteResult {
+    func writeOnce(in pid: pid_t, _ write: () -> AXError) throws -> ActGate.WriteResult {
         try ensureNotKilled()
         return ActGate.shared.writeOnce(currentJob, owner: { checkOwnerActivityYield(targetPid: pid) }) {
             if let cursor, let job = currentJob {
@@ -105,7 +105,7 @@ extension AXEngine {
 
     /// Finds where the cursor goes. Before the last look at the target and not at its write, so that asking the app
     /// for a place on the screen puts no time between the two.
-    private func aimCursor(at target: AXUIElement, in window: AXUIElement, pid: pid_t) {
+    func aimCursor(at target: AXUIElement, in window: AXUIElement, pid: pid_t) {
         guard currentJob?.badge == true,
               let frame = axFrame(target),
               let (windowID, _) = resolveWindowID(
@@ -122,7 +122,8 @@ extension AXEngine {
         stored: StoredSnapshot,
         item: IndexedElement,
         expectedWitnessHash: String? = nil,
-        optionSpec: String = ""
+        optionSpec: String = "",
+        secureAllowed: Bool = false
     ) -> PreconditionCheckResult {
         if !elementBelongsToPid(item.element, stored.pid)
             || !elementBelongsToPid(stored.windowElement, stored.pid) {
@@ -169,7 +170,7 @@ extension AXEngine {
                 "index": Int(item.index),
             ])
         }
-        if item.isSecure || isSecureElementOrDescendant(item.element, expectedPid: stored.pid) {
+        if !secureAllowed, item.isSecure || isSecureElementOrDescendant(item.element, expectedPid: stored.pid) {
             return .refusal([
                 "handoff": true,
                 "reason": "secure_text_field_blocked",

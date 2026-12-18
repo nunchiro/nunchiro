@@ -437,7 +437,8 @@ fn every_write_needs_the_helper_with_the_gate() {
 
 /// The helper's half of the rule: a write that does not ask its gate right before it happens could start after the
 /// owner's stop. This scans the helper's sources (ignoring comments and strings, tracking lexical brace scopes), so a
-/// new write call cannot be added without enclosing it in `ActGate.shared.write(` or `writeOnce(`.
+/// new write call cannot be added without enclosing it in `ActGate.shared.write(` or `writeOnce(`. A keychain or
+/// clipboard write needs `ActGate.shared.writeLocked(`: a stop, and Esc for its job, wait for it or come first.
 #[test]
 fn every_write_call_of_the_helper_asks_its_gate() {
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helper/Sources");
@@ -466,6 +467,8 @@ fn every_write_call_of_the_helper_asks_its_gate() {
 enum SwiftGate {
     Other,
     ActGate,
+    /// `ActGate.shared.writeLocked`: the gate's lock is held across the write.
+    Locked,
     WriteOnce,
 }
 
@@ -482,6 +485,12 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
         ".writeObjects(",
         ".setString(",
         ".setData(",
+    ];
+    // Writes that a stop, or Esc for their job, must never overlap: these ask the gate under its lock.
+    const LOCKED: [&str; 3] = [
+        "SecItemAdd(",
+        "SecKeychainItemModifyAttributesAndData(",
+        ".writeObjects(",
     ];
     let bytes = text.as_bytes();
     let (mut i, mut line) = (0usize, 1usize);
@@ -534,7 +543,12 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
         let rest = &text[i..];
         if let Some(call) = PLAIN.iter().find(|c| rest.starts_with(**c)) {
             *seen += 1;
-            if !stack.contains(&SwiftGate::ActGate) {
+            let locked = stack.contains(&SwiftGate::Locked);
+            if LOCKED.contains(call) && !locked {
+                bare.push(format!(
+                    "{file}:{line}: {call} outside ActGate.shared.writeLocked"
+                ));
+            } else if !locked && !stack.contains(&SwiftGate::ActGate) {
                 bare.push(format!("{file}:{line}: {call}"));
             }
             i += call.len();
@@ -580,8 +594,12 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
 
 /// Classifies an opening `{` using only the call it directly attaches to (either as a trailing
 /// closure immediately following `callee(...)` or as an inline closure argument inside an unclosed
-/// `callee(...`). An unrelated gate on a prior statement or inside a condition never qualifies.
+/// `callee(...`). An unrelated gate on a prior statement or inside a condition never qualifies, and
+/// neither does a gate in the header of the control-flow statement whose body the `{` opens.
 fn gate_for_open_brace(prefix: &str) -> SwiftGate {
+    if opens_control_flow_body(prefix) {
+        return SwiftGate::Other;
+    }
     let trimmed = prefix.trim_end();
     let bytes = trimmed.as_bytes();
     let open_paren = if bytes.last() == Some(&b')') {
@@ -627,16 +645,45 @@ fn gate_for_open_brace(prefix: &str) -> SwiftGate {
         .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
         .next()
         .unwrap_or("");
-    if matches!(
-        callee,
-        "ActGate.shared.write" | "ActGate.shared.writeLocked"
-    ) {
+    if callee == "ActGate.shared.writeLocked" {
+        SwiftGate::Locked
+    } else if callee == "ActGate.shared.write" {
         SwiftGate::ActGate
     } else if callee == "writeOnce" || callee.ends_with(".writeOnce") {
         SwiftGate::WriteOnce
     } else {
         SwiftGate::Other
     }
+}
+
+/// Whether the `{` after `prefix` opens the body of a control-flow statement. Swift takes no trailing closure in the
+/// header of one, so a gate call there gates nothing in that body. A `{` inside a `(` that opened after the keyword is
+/// still an argument of a call in the header, and is judged as any other closure.
+fn opens_control_flow_body(prefix: &str) -> bool {
+    const KEYWORDS: [&str; 10] = [
+        "if", "else", "while", "guard", "switch", "for", "case", "catch", "repeat", "defer",
+    ];
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // The depth of `(` at each keyword that stands alone, and at the end.
+    let (mut depth, mut at_keyword, mut start) = (0usize, Vec::new(), None);
+    for (idx, c) in prefix.char_indices().chain([(prefix.len(), ' ')]) {
+        if word(c) {
+            start.get_or_insert(idx);
+            continue;
+        }
+        if let Some(from) = start.take() {
+            let member = prefix[..from].ends_with('.');
+            if !member && KEYWORDS.contains(&&prefix[from..idx]) {
+                at_keyword.push(depth);
+            }
+        }
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    at_keyword.contains(&depth)
 }
 
 fn swift_call_end(rest: &str) -> usize {
@@ -1000,6 +1047,120 @@ fn refused_asks_arm_preserves_pending_disarm() {
     );
 }
 
+/// Two arms wait behind the one disarm that the idle helper is owed, and neither starts. The disarm still goes out:
+/// no arm takes it along when it ends, whichever of them ends first.
+#[test]
+fn two_arms_that_never_start_keep_the_pending_disarm() {
+    let desk = Desk::new("two-arms-disarm");
+    lease::for_home(&desk.home).revoke(None);
+    lease::disarm_if_idle(&desk.home);
+    let asks = |session: &str, bundle: &str| Authority::Asks {
+        session_id: session.into(),
+        bundle_id: bundle.into(),
+    };
+    let (first, second) = (asks("one", APP), asks("two", "com.apple.Preview"));
+    let arm = |under: &Authority| {
+        desk.b
+            .run("kill_switch_arm", json!({}), under, Duration::from_secs(5))
+    };
+    let queued = |jobs| {
+        desk.b
+            .wait_for_queued_job_for_test(jobs, Duration::from_secs(5))
+    };
+    let control = || {
+        let wait = Duration::from_millis(50);
+        desk.b
+            .next_with_options(None, vec![], Some(NEWEST), true, wait)
+    };
+    let last_poll = std::thread::scope(|s| {
+        let a = s.spawn(|| arm(&first));
+        assert!(queued(1));
+        let b = s.spawn(|| arm(&second));
+        assert!(queued(2));
+        // A helper too old for the hotkey polls: the arm of the stopped chat ends at that poll, the other one waits on.
+        let ends =
+            |session: &str, sent: std::thread::ScopedJoinHandle<'_, Result<Value, String>>| {
+                latch::set(&desk.home, &[latch::LatchScope::Session(session.into())]).unwrap();
+                let polled = desk.poll(HANDS_ACT_PROTOCOL - 1, 50);
+                assert!(sent.join().unwrap().is_err(), "the arm of {session} ran");
+                polled
+            };
+        assert_eq!(
+            ends("one", a),
+            None,
+            "a disarm went out while an arm waited"
+        );
+        assert!(queued(1), "the second arm must still wait");
+        assert_eq!(control(), None, "a disarm went out while an arm waited");
+        // No arm is on its way after this one: the poll that ended it may bring the disarm already.
+        ends("two", b)
+    });
+    let ctrl = last_poll.or_else(control);
+    assert_eq!(
+        ctrl.as_ref().map(|j| j.op.as_str()),
+        Some("kill_switch_disarm"),
+        "two arms that never started took the pending kill_switch_disarm with them: {ctrl:?}"
+    );
+}
+
+/// A disarm the helper is owed waits for an arm that is on its way. It is answered when that arm leaves the core
+/// armed. An arm the helper took and that brought no answer asks for one itself, unless a lease still needs the hotkey.
+#[test]
+fn a_disarm_waits_for_the_arm_and_an_arm_without_answer_asks_for_one() {
+    let desk = Desk::new("disarm-waits");
+    let under = desk.under(Who::Asks);
+    let leases = lease::for_home(&desk.home);
+    leases.revoke(None);
+    lease::disarm_if_idle(&desk.home);
+    let control = || {
+        let wait = Duration::from_millis(20);
+        let job = desk
+            .b
+            .next_with_options(None, vec![], Some(NEWEST), true, wait);
+        job.map(|j| j.op)
+    };
+    // The helper takes the arm and answers it with `answer`; the disarm from before it stays in the core meanwhile.
+    let arm = |answer: Result<Value, String>| {
+        std::thread::scope(|s| {
+            let sent = s.spawn(|| lease::ensure_kill_switch_armed(&desk.home, &under));
+            assert!(
+                desk.b
+                    .wait_for_queued_job_for_test(1, Duration::from_secs(5))
+            );
+            assert_eq!(
+                control(),
+                None,
+                "a disarm went out ahead of an arm on its way"
+            );
+            let job = desk.poll(NEWEST, 1_000).expect("the arm");
+            assert_eq!(job.op, "kill_switch_arm");
+            desk.b.done(job.id, answer).unwrap();
+            sent.join().unwrap()
+        })
+    };
+    arm(Ok(json!({ "armed": true }))).unwrap();
+    assert!(leases.is_kill_switch_ready());
+    assert_eq!(
+        control(),
+        None,
+        "an old disarm reached a helper the core had armed"
+    );
+
+    // No disarm is owed now. The helper takes an arm and its answer is an error: its hotkey may be registered.
+    leases.disarm_kill_switch();
+    arm(Err("lost".into())).unwrap_err();
+    assert_eq!(control().as_deref(), Some("kill_switch_disarm"));
+
+    // A lease that still needs the hotkey: the same arm asks for no disarm, the lease's next action arms again.
+    leases.set_kill_switch_ready(true);
+    leases
+        .grant("one", APP, "APPLE", crate::queue::now_ms())
+        .unwrap();
+    leases.disarm_kill_switch();
+    arm(Err("lost".into())).unwrap_err();
+    assert_eq!(control(), None);
+}
+
 /// Scanner self-test: an unrelated `ActGate.shared.write(...)` on a previous line or in a condition
 /// must never authorize a subsequent block, and ungated `.setString(` / `.setData(` must be caught.
 #[test]
@@ -1039,6 +1200,65 @@ if (try? ActGate.shared.write("noop", work)) != nil { board.writeObjects([item])
         let (seen, bare) = check(ungated);
         assert_eq!(seen, 1, "expected sink to be counted: {ungated}");
         assert!(!bare.is_empty(), "expected ungated sink to fail: {ungated}");
+    }
+
+    // The `{` after the header of a control-flow statement opens its body, never a closure of a gate in that header.
+    // With the gate that holds its lock, and with a write that needs no lock, so that nothing else refuses them.
+    for body in [
+        r#"if try GATE("probe", predicate) { SINK }"#,
+        r#"while try GATE("probe", predicate) { SINK }"#,
+        r#"guard try GATE("probe", predicate) else { SINK; return }"#,
+        r#"switch try GATE("probe", predicate) { default: SINK }"#,
+        r#"for item in try GATE("probe", list) { SINK }"#,
+        r#"items.forEach { item in if try GATE("probe", predicate) { SINK } }"#,
+        r#"if ok { } else if try GATE("probe", predicate) { SINK }"#,
+    ] {
+        for (gate, sink) in [
+            ("ActGate.shared.write", "board.writeObjects([item])"),
+            ("ActGate.shared.writeLocked", "board.writeObjects([item])"),
+            ("ActGate.shared.write", "try store.save(item)"),
+        ] {
+            let body = body.replace("GATE", gate).replace("SINK", sink);
+            let (seen, bare) = check(&body);
+            assert_eq!(seen, 1, "expected sink to be counted: {body}");
+            assert!(
+                !bare.is_empty(),
+                "scanner took the body of a control-flow statement for a gated closure: {body}"
+            );
+        }
+    }
+    // A closure that is an argument of the gate inside such a header is still gated.
+    for gated in [
+        r#"if try ActGate.shared.write("probe", { try store.save(item); return true }) { done() }"#,
+        r#"if (try ActGate.shared.write("probe") { try store.save(item); return true }) { done() }"#,
+        r#"if try ActGate.shared.writeLocked("probe", { board.writeObjects([item]); return true }) { done() }"#,
+        r#"let wrote = try ActGate.shared.writeLocked("probe") { board.writeObjects([item]) }"#,
+    ] {
+        let (seen, bare) = check(gated);
+        assert_eq!(seen, 1, "expected sink to be counted: {gated}");
+        assert!(
+            bare.is_empty(),
+            "a gated write must pass: {gated}: {bare:?}"
+        );
+    }
+
+    // A keychain or clipboard write under the gate, and not under its lock, could overlap a stop or an Esc.
+    for unlocked in [
+        r#"try ActGate.shared.write("vault_save", job: job) { SecItemAdd(item as CFDictionary, nil) }"#,
+        r#"try ActGate.shared.write("vault_save", job: job) { SecKeychainItemModifyAttributesAndData(item, &list, n, raw) }"#,
+        r#"try ActGate.shared.write("code_copy") { board.writeObjects([item]) }"#,
+    ] {
+        let (seen, bare) = check(unlocked);
+        assert_eq!(seen, 1, "expected sink to be counted: {unlocked}");
+        assert!(
+            !bare.is_empty(),
+            "a write that needs the gate's lock passed without it: {unlocked}"
+        );
+        let (_, bare) = check(&unlocked.replace("shared.write(", "shared.writeLocked("));
+        assert!(
+            bare.is_empty(),
+            "under the gate's lock it must pass: {bare:?}"
+        );
     }
 
     let (seen, bare) = check(

@@ -6,8 +6,11 @@
 //! until "Resume Hands" in the window on this Mac, and blocks the Calendar, Notes, Reminders and Shortcuts bridges too.
 //! A latch file that cannot be read counts as "everything is stopped".
 //!
-//! The helper leaves `<home>/hands-stop.marker` right before it exits on the hotkey or its menu bar Stop, for the case
-//! where the core never hears it. `take_marker` turns that file into the latch.
+//! The helper leaves `<home>/hands-stop.<nonce>.marker` right before it exits on the hotkey or its menu bar Stop, for
+//! the case where the core never hears it: one file for each stop, under a name that is written once and never again.
+//! `take_marker` turns the markers that wait into the latch. Whoever answers markers (`take_marker`, `resume`, the
+//! core's `absorb_helper_stop`) first lists them by name and later removes exactly those names, so a stop that comes
+//! in between, under a name of its own, is never removed with them.
 //!
 //! A stop is in force in memory before it is written, so no job passes between the two. A stop that could not be
 //! written is told as not saved and shuts all of Hands (`Standing::Shut`) until a save works or the owner resumes: it
@@ -16,14 +19,20 @@
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub const LATCH_FILE: &str = "hands-stop.json";
-/// Written by the helper (`StopMarker.swift`); its name and place are shared with it.
+/// The one name an older helper knew for its marker. It can come back at any moment, so it is never removed under
+/// this name: `claim_markers` first gives the file a name of its own.
 pub const MARKER_FILE: &str = "hands-stop.marker";
+/// How the name of every marker starts and ends: `hands-stop.<nonce>.marker` from the helper (`StopMarker.swift`,
+/// which shares the names and the place), and `MARKER_FILE`.
+const MARKER_START: &str = "hands-stop.";
+const MARKER_END: &str = ".marker";
 const LATCH_VERSION: u64 = 1;
 /// Past this many single stops the file means "everything": it never grows without bound and never drops a stop.
 const SCOPES_MAX: usize = 256;
@@ -139,65 +148,85 @@ fn write(home: &Path, scopes: &[LatchScope]) -> Result<(), String> {
     crate::store::write_capped(&home.join(LATCH_FILE), &bytes, crate::store::READ_MAX)
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct MarkerId {
-    dev: u64,
-    ino: u64,
-    mode: u32,
-    len: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-    ctime: i64,
-    ctime_nsec: i64,
-    bytes: Option<Vec<u8>>,
-}
-
-enum MarkerSnapshot {
-    Absent,
-    Present(MarkerId),
-    Unreadable(String),
-}
-
-fn marker_snapshot(home: &Path) -> MarkerSnapshot {
-    let path = home.join(MARKER_FILE);
-    let meta = match std::fs::symlink_metadata(&path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return MarkerSnapshot::Absent,
-        Err(e) => return MarkerSnapshot::Unreadable(e.to_string()),
+/// The names of the markers that wait. Any such name counts, a link or a folder too: a marker that cannot be judged
+/// is still a Stop. `Err`: the home cannot be read, which is a Stop as well.
+fn marker_names(home: &Path) -> Result<Vec<OsString>, String> {
+    let entries = match std::fs::read_dir(home) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
     };
-    let bytes = crate::store::open_regular(&path)
-        .ok()
-        .and_then(|f| crate::store::read_capped(f, 256).ok());
-    MarkerSnapshot::Present(MarkerId {
-        dev: meta.dev(),
-        ino: meta.ino(),
-        mode: meta.mode(),
-        len: meta.len(),
-        mtime: meta.mtime(),
-        mtime_nsec: meta.mtime_nsec(),
-        ctime: meta.ctime(),
-        ctime_nsec: meta.ctime_nsec(),
-        bytes,
-    })
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let bytes = name.as_encoded_bytes();
+        if bytes.starts_with(MARKER_START.as_bytes()) && bytes.ends_with(MARKER_END.as_bytes()) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
-/// Returns `None` when no marker waits, `Some(Some(id))` when a marker's identity was captured,
-/// or `Some(None)` when the marker exists/errored in an unreadable way.
-pub(crate) fn snapshot_marker_if_waiting(home: &Path) -> Option<Option<MarkerId>> {
-    match marker_snapshot(home) {
-        MarkerSnapshot::Absent => None,
-        MarkerSnapshot::Present(id) => Some(Some(id)),
-        MarkerSnapshot::Unreadable(_) => Some(None),
+/// Lists the markers that wait, for a caller that answers them and then removes exactly these names. The helper writes
+/// a name once and never again, so removing it takes no other stop along. Only the name of an older helper can come
+/// back: its file gets a name of its own first, in one step, and whatever is under the old name after that is a newer
+/// stop and not in the list.
+fn claim_markers(home: &Path) -> Result<Vec<OsString>, String> {
+    let own = format!(
+        "{MARKER_START}{}{MARKER_END}",
+        crate::store::new_id().map_err(|e| e.to_string())?
+    );
+    match std::fs::rename(home.join(MARKER_FILE), home.join(own)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut names = marker_names(home)?;
+    names.retain(|name| name != MARKER_FILE);
+    Ok(names)
+}
+
+/// Removes exactly these markers. One that is gone was answered by someone else.
+fn remove_markers(home: &Path, names: &[OsString]) -> Result<(), String> {
+    let mut first = Ok(());
+    for name in names {
+        match std::fs::remove_file(home.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => first = first.and(Err(e.to_string())),
+        }
+    }
+    first
+}
+
+/// The markers a caller saw waiting and will answer.
+pub(crate) struct Markers(Vec<OsString>);
+
+impl Markers {
+    /// Removes them once the stop they stand for is in the latch. A marker that came since stays.
+    pub(crate) fn remove_best_effort(&self, home: &Path) {
+        if let Err(e) = remove_markers(home, &self.0) {
+            eprintln!("hands stop: the helper's marker stays: {e}");
+        }
+    }
+}
+
+/// `None` when no marker waits. A home that cannot be read is a Stop with no marker to remove.
+pub(crate) fn markers_if_waiting(home: &Path) -> Option<Markers> {
+    match claim_markers(home) {
+        Ok(names) if names.is_empty() && !marker_waits(home) => None,
+        Ok(names) => Some(Markers(names)),
+        Err(_) => Some(Markers(Vec::new())),
     }
 }
 
 pub(crate) fn marker_waits(home: &Path) -> bool {
-    // Any file there counts, a link or a folder too: a marker that cannot be judged is still a Stop. So is an error
-    // other than "not there".
-    !matches!(
-        std::fs::symlink_metadata(home.join(MARKER_FILE)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound
-    )
+    // The old name first and by itself: `claim_markers` moves that file to a name of its own, and a listing that runs
+    // during the move could miss both names. Once the old name is gone the move is over, so the listing that starts
+    // after this look has the new name.
+    let old_name = std::fs::symlink_metadata(home.join(MARKER_FILE));
+    !matches!(old_name, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        || !matches!(marker_names(home), Ok(names) if names.is_empty())
 }
 
 #[cfg(test)]
@@ -413,10 +442,8 @@ pub fn resume(home: &Path) -> Result<(), String> {
     let _one = writer();
     let k = key(home);
     let failed = |e: String| format!("Hands stays stopped: {e}");
-    let snap_marker = marker_snapshot(home);
-    if let MarkerSnapshot::Unreadable(e) = snap_marker {
-        return Err(failed(e));
-    }
+    // The markers this resume answers, before anything else: a stop that comes from here on has another name.
+    let seen = claim_markers(home).map_err(failed)?;
     let snap_gen = held().get(&k).map_or(0, |h| h.epoch);
     write(home, &[]).map_err(failed)?;
     #[cfg(test)]
@@ -425,18 +452,7 @@ pub fn resume(home: &Path) -> Result<(), String> {
             f();
         }
     });
-    let newer_marker = match &snap_marker {
-        MarkerSnapshot::Absent => marker_waits(home),
-        MarkerSnapshot::Present(expected) => match marker_snapshot(home) {
-            MarkerSnapshot::Absent => false,
-            MarkerSnapshot::Present(ref cur) if cur == expected => {
-                remove_marker(home).map_err(failed)?;
-                false
-            }
-            MarkerSnapshot::Present(_) | MarkerSnapshot::Unreadable(_) => true,
-        },
-        MarkerSnapshot::Unreadable(_) => unreachable!(),
-    };
+    remove_markers(home, &seen).map_err(failed)?;
     #[cfg(test)]
     TEST_AFTER_RESUME_WRITE.with(|hook| {
         if let Some(f) = hook.borrow_mut().as_mut() {
@@ -460,8 +476,8 @@ pub fn resume(home: &Path) -> Result<(), String> {
             false
         }
     };
-    if newer_marker {
-        // Never unlink a helper marker that appeared or changed after snapshot; keep Hands stopped.
+    if marker_waits(home) {
+        // A marker that is there now came after this resume began: it was not removed, and Hands stays stopped.
         let _ = write(home, &[LatchScope::All]);
         return Err(failed("a newer Stop arrived".into()));
     }
@@ -472,33 +488,14 @@ pub fn resume(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn remove_marker(home: &Path) -> Result<(), String> {
-    match std::fs::remove_file(home.join(MARKER_FILE)) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-pub(crate) fn remove_marker_if_unchanged_best_effort(home: &Path, expected: Option<&MarkerId>) {
-    let Some(expected) = expected else { return };
-    let _one = writer();
-    if let MarkerSnapshot::Present(ref cur) = marker_snapshot(home)
-        && cur == expected
-        && let Err(e) = remove_marker(home)
-    {
-        eprintln!("hands stop: the helper's marker stays: {e}");
-    }
-}
-
-/// Turns a waiting helper marker into the latch. `Some` when there was one: the caller then ends every lease too.
-/// The marker goes only once the latch is on disk, so a crash between the two loses nothing. `Some(Err)`: the stop is
-/// in force and not saved, and the marker stays.
+/// Turns the waiting helper markers into the latch. `Some` when there was one: the caller then ends every lease too.
+/// A marker goes only once the latch is on disk, so a crash between the two loses nothing. `Some(Err)`: the stop is
+/// in force and not saved, and the markers stay.
 pub fn take_marker(home: &Path) -> Option<Result<(), String>> {
-    let expected = snapshot_marker_if_waiting(home)?;
+    let seen = markers_if_waiting(home)?;
     let saved = set(home, &[LatchScope::All]);
     if saved.is_ok() {
-        remove_marker_if_unchanged_best_effort(home, expected.as_ref());
+        seen.remove_best_effort(home);
     }
     Some(saved)
 }

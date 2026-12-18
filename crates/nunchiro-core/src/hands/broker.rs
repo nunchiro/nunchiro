@@ -31,6 +31,9 @@ const TAKEN_DEFAULT_TTL: Duration = Duration::from_secs(65);
 /// How long a late reply to a job whose caller gave up is still passed on to its session.
 const LATE_TTL: Duration = Duration::from_secs(120);
 
+/// The job that registers the helper's hotkey. It runs only through `Broker::arm_kill_switch`.
+const ARM_OP: &str = "kill_switch_arm";
+
 pub const NOT_STARTED: &str = "Nunchiro Hands did not pick up this job in time; nothing ran";
 pub const MAY_HAVE_RUN: &str =
     "Nunchiro Hands took this job but did not reply in time; outcome is unknown";
@@ -213,7 +216,11 @@ struct State {
     saw_helper: bool,
     kill_switch_exit_pending: Option<Instant>,
     kill_switch_exit_target: Option<HelperProcIdentity>,
+    /// The helper is owed a `kill_switch_disarm`. No arm takes it away: it waits while one is on its way (`arming`)
+    /// and goes out after that, unless the core is armed by then.
     kill_switch_disarm_pending: bool,
+    /// Arms on their way, each from its job to what the core made of the answer (`Broker::arm_kill_switch`).
+    arming: usize,
     witness_evict_bundles: VecDeque<String>,
     live_stream_stop_bundles: VecDeque<String>,
     /// `hands_cancel`, `snapshot_pin` and `snapshot_unpin`, in the order they were asked (`push_control`).
@@ -256,6 +263,18 @@ pub struct Broker {
     home: PathBuf,
     state: Mutex<State>,
     wake: Condvar,
+}
+
+/// One arm on its way. While any is, the helper gets no `kill_switch_disarm`.
+struct Arming<'a>(&'a Broker);
+
+impl Drop for Arming<'_> {
+    fn drop(&mut self) {
+        let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.arming = s.arming.saturating_sub(1);
+        // A poll that waits may hand out the disarm now.
+        self.0.wake.notify_all();
+    }
 }
 
 /// What the one check says of a job at this moment.
@@ -461,14 +480,8 @@ impl Broker {
         s.helper_proc = Some(incoming);
     }
 
-    /// Cancels any stale pending `kill_switch_disarm` so a queued disarm can never preempt an
-    /// incoming `kill_switch_arm`.
-    pub fn cancel_pending_disarm(&self) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.kill_switch_disarm_pending = false;
-    }
-
-    /// Signals an attached helper to disarm its global hotkey cleanly (e.g. when the last lease ends).
+    /// Signals an attached helper to disarm its global hotkey cleanly (e.g. when the last lease ends). `owed_disarm`
+    /// says when it goes out.
     pub fn request_disarm(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
@@ -689,6 +702,26 @@ impl Broker {
         }
     }
 
+    /// The `kill_switch_disarm` the helper is owed, when it may go out now. It waits while an arm is on its way: it
+    /// must not reach the helper after that arm, and it must not be lost with an arm that never starts. Once no arm is
+    /// on its way, the core's own state decides: armed, and the disarm is answered (the hotkey is needed again); not
+    /// armed, and it goes out. The core arms only inside `arm_kill_switch`, so it cannot arm between this look and the
+    /// helper's next poll.
+    fn owed_disarm(&self, s: &mut State) -> Option<HandsJob> {
+        if !s.kill_switch_disarm_pending || s.arming > 0 {
+            return None;
+        }
+        s.kill_switch_disarm_pending = false;
+        if super::lease::for_home(&self.home).is_kill_switch_ready() {
+            return None;
+        }
+        Some(HandsJob {
+            id: 0,
+            op: "kill_switch_disarm".into(),
+            args: serde_json::json!({}),
+        })
+    }
+
     /// Helper long-poll recording the helper's wire `protocol_version` (`None` defaults to v1).
     /// Only dequeues queued jobs whose per-job `min_protocol <= poller_protocol_version`.
     pub fn next_with_protocol(
@@ -753,13 +786,8 @@ impl Broker {
                     args: serde_json::json!({}),
                 });
             }
-            if s.kill_switch_disarm_pending {
-                s.kill_switch_disarm_pending = false;
-                return Some(HandsJob {
-                    id: 0,
-                    op: "kill_switch_disarm".into(),
-                    args: serde_json::json!({}),
-                });
+            if let Some(disarm) = self.owed_disarm(&mut s) {
+                return Some(disarm);
             }
             if let Some(bundle_id) = s.witness_evict_bundles.pop_front() {
                 return Some(HandsJob {
@@ -864,25 +892,12 @@ impl Broker {
         Ok(None)
     }
 
-    fn restore_pending_disarm_if_idle(&self, s: &mut State, cleared_disarm: bool) {
-        if cleared_disarm
-            && s.kill_switch_exit_pending.is_none()
-            && s.polled.is_some_and(|t| t.elapsed() < ATTACHED)
-            && !s.queue.iter().any(|q| q.job.op == "kill_switch_arm")
-            && !super::lease::for_home(&self.home).is_kill_switch_ready()
-        {
-            s.kill_switch_disarm_pending = true;
-            self.wake.notify_all();
-        }
-    }
-
     fn finish_timed_out(
         &self,
         s: &mut State,
         id: u64,
         steered: Option<(String, u64)>,
         precheck: bool,
-        cleared_disarm: bool,
     ) -> (bool, Result<Value, String>) {
         s.waiting.remove(&id);
         let still_queued = s.queue.iter().any(|q| q.job.id == id);
@@ -891,7 +906,6 @@ impl Broker {
         s.taken.remove(&id);
         s.done.remove(&id);
         if still_queued {
-            self.restore_pending_disarm_if_idle(s, cleared_disarm);
             return (false, Err(NOT_STARTED.into()));
         }
         let Some((caller, _)) = steered.filter(|_| !precheck) else {
@@ -969,8 +983,6 @@ impl Broker {
                 Err(HandsRefusalCode::EffectBlocked.format("Nunchiro Hands queue is busy")),
             );
         }
-        let cleared_disarm =
-            op == "kill_switch_arm" && std::mem::replace(&mut s.kill_switch_disarm_pending, false);
         let steered = steered_by(op, &queued.job.args);
         // A check reads only: its lost reply is no lost action.
         let precheck = queued.job.args.get("precheck").and_then(Value::as_bool) == Some(true);
@@ -982,9 +994,6 @@ impl Broker {
         loop {
             if let Some(done) = s.done.remove(&id) {
                 s.waiting.remove(&id);
-                if !done.started {
-                    self.restore_pending_disarm_if_idle(&mut s, cleared_disarm);
-                }
                 // What a read saw after its lease ended, or under a stop, goes to nobody.
                 if done.started
                     && class.reads
@@ -997,7 +1006,7 @@ impl Broker {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return self.finish_timed_out(&mut s, id, steered, precheck, cleared_disarm);
+                return self.finish_timed_out(&mut s, id, steered, precheck);
             }
             s = self
                 .wake
@@ -1041,6 +1050,22 @@ impl Broker {
         self.run_detailed(super::fill::FILL_OP, args, None, under, wait)
     }
 
+    /// Runs `kill_switch_arm` and lets `settle` turn the helper's answer into the core's own state; `settle` also
+    /// hears whether the helper ever took the job. From the first line until `settle` is back the arm is on its way,
+    /// and the helper gets no `kill_switch_disarm` (`owed_disarm`).
+    pub fn arm_kill_switch<T>(
+        &self,
+        args: Value,
+        under: &Authority,
+        wait: Duration,
+        settle: impl FnOnce(bool, Result<Value, String>) -> T,
+    ) -> T {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).arming += 1;
+        let _on_its_way = Arming(self);
+        let (started, reply) = self.run_detailed(ARM_OP, args, None, under, wait);
+        settle(started, reply)
+    }
+
     /// Runs one job that is no approved Calendar, Reminders or Shortcuts write.
     pub fn run(
         &self,
@@ -1053,6 +1078,9 @@ impl Broker {
             return Err(HandsRefusalCode::EffectBlocked.format(&format!(
                 "Layer 1 write op {op:?} requires an owner-approved OutwardPermit via run_outbox_with_permit"
             )));
+        }
+        if op == ARM_OP {
+            return self.arm_kill_switch(args, under, wait, |_, reply| reply);
         }
         self.run_detailed(op, args, None, under, wait).1
     }

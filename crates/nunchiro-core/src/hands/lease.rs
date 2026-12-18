@@ -897,8 +897,10 @@ std::thread_local! {
 
 /// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):
 /// - Syncs disconnect/expiry state WITHOUT queuing `kill_switch_disarm` (never sabotages arming).
-/// - Cancels any stale pending `kill_switch_disarm` only inside the broker when `kill_switch_arm`
-///   is accepted (and restores it if arm fails to start while idle).
+/// - A `kill_switch_disarm` the helper is still owed waits in the broker while the arm is on its way
+///   (`Broker::arm_kill_switch`). It goes out afterwards unless the core is armed by then, so no arm
+///   that fails takes it along. An arm the helper took and that still left the core unarmed asks for
+///   one itself when nothing else needs the hotkey (`arm_failed`).
 /// - Launches the staged helper if offline or too old (`stage::ensure_helper_running`). A helper that is still too old
 ///   arms nothing: it would not stop an act at the owner's word.
 /// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
@@ -928,19 +930,27 @@ pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), St
         ));
     }
     let epoch_before = leases.arm_epoch();
-    let reply = broker
-        .run(
-            "kill_switch_arm",
-            serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY }),
-            under,
-            KILL_SWITCH_ARM_WAIT,
-        )
-        .map_err(|e| {
-            leases.disarm_kill_switch();
-            HandsRefusalCode::AppDenied.format(&format!(
-                "kill_switch_unavailable: failed to arm global hotkey ({e})"
-            ))
-        })?;
+    let hotkey = serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY });
+    broker.arm_kill_switch(hotkey, under, KILL_SWITCH_ARM_WAIT, |started, reply| {
+        settle_arm(home, epoch_before, started, reply)
+    })
+}
+
+/// What the core makes of the helper's answer to `kill_switch_arm`. It sets `kill_switch_ready = true` only when
+/// the helper armed and `arm_epoch` is still `epoch_before`.
+fn settle_arm(
+    home: &Path,
+    epoch_before: u64,
+    started: bool,
+    reply: Result<Value, String>,
+) -> Result<(), String> {
+    let leases = for_home(home);
+    let reply = reply.map_err(|e| {
+        arm_failed(home, started);
+        HandsRefusalCode::AppDenied.format(&format!(
+            "kill_switch_unavailable: failed to arm global hotkey ({e})"
+        ))
+    })?;
     let armed = reply
         .get("armed")
         .and_then(serde_json::Value::as_bool)
@@ -949,7 +959,7 @@ pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), St
         if leases.try_arm_kill_switch_at_epoch(epoch_before) {
             Ok(())
         } else {
-            broker.request_disarm();
+            super::broker::for_home(home).request_disarm();
             Err(HandsRefusalCode::AppDenied.format(
                 "kill_switch_unavailable: kill-switch state changed while arming; lease refused fail-closed",
             ))
@@ -963,6 +973,17 @@ pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), St
         Err(HandsRefusalCode::AppDenied.format(&format!(
             "kill_switch_unavailable: Carbon hotkey {KILL_SWITCH_HOTKEY} registration failed ({detail}); lease refused fail-closed"
         )))
+    }
+}
+
+/// An arm that brought no answer: the core is not armed. When the helper took the job (`started`), its hotkey may be
+/// registered all the same, so it is told to disarm, unless a lease or a running op still needs the hotkey: those arm
+/// again at their next action, and the end of the last lease disarms.
+fn arm_failed(home: &Path, started: bool) {
+    let leases = for_home(home);
+    leases.disarm_kill_switch();
+    if started && !leases.op_running() && leases.list(None, crate::queue::now_ms()).is_empty() {
+        super::broker::for_home(home).request_disarm();
     }
 }
 

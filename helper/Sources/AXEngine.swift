@@ -393,7 +393,8 @@ final class AXEngine: @unchecked Sendable {
     }
 
     func markKilled() {
-        ActGate.shared.close()
+        // The flag only: the clean-up that calls this must not wait for a write that holds the gate.
+        ActGate.shared.shut()
     }
 
     func ensureNotKilled() throws {

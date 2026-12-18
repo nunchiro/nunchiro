@@ -281,7 +281,8 @@ struct KeychainVaultStore: VaultStore {
             kSecAttrAccess as String: try Self.onlyThisApp(service),
             kSecValueData as String: sealed.withBytes { Data($0) },
         ]
-        let status = try ActGate.shared.write("vault_save", job: job) { SecItemAdd(item as CFDictionary, nil) }
+        // Under the gate's lock, as every write of a record: Esc (`ActGate.stop(job)`) waits for it or comes first.
+        let status = try ActGate.shared.writeLocked("vault_save", job: job) { SecItemAdd(item as CFDictionary, nil) }
         guard status == errSecSuccess else { throw Self.refusal(status) }
     }
 
@@ -296,7 +297,7 @@ struct KeychainVaultStore: VaultStore {
             return try withUnsafeMutablePointer(to: &attribute) { one in
                 var list = SecKeychainAttributeList(count: 1, attr: one)
                 return try sealed.withBytes { raw in
-                    try ActGate.shared.write("vault_save", job: job) {
+                    try ActGate.shared.writeLocked("vault_save", job: job) {
                         SecKeychainItemModifyAttributesAndData(item, &list, UInt32(raw.count), raw.baseAddress)
                     }
                 }
@@ -482,6 +483,7 @@ final class Vault: @unchecked Sendable {
     private func store(_ record: VaultRecord, job: ActGate.Job? = nil) throws {
         let header = try JSONEncoder().encode(record.header)
         let sealed = try record.sealed()
+        // A first no, before the store looks anything up. The store asks again, under the gate's lock, at its write.
         try ActGate.shared.write("vault_save", job: job) {
             try store.write(record.header.id, header: header, sealed: sealed, job: job)
         }
@@ -585,9 +587,10 @@ final class Vault: @unchecked Sendable {
             } else {
                 try requireOpen()
             }
-            // Burn the in-memory step only AFTER the gate check and keychain write succeed.
+            // The step counts as used only after the gate check and the keychain write, and under the gate's lock:
+            // a job that Esc stopped uses up no step once that stop is back.
             if let step {
-                steps[id] = step
+                try ActGate.shared.writeLocked("code_step", job: job) { steps[id] = step }
             }
             return .ready(Ready(value: value, once: isOnce ? (id, wantsCode) : nil))
         }
@@ -666,6 +669,8 @@ private final class MemoryVaultStore: VaultStore {
     var writes = 0
     /// Hook fired right before persisting a record (simulates Esc / cancellation during sealing or Keychain lookup).
     var onBeforePersist: (() -> Void)?
+    /// Hook fired while a record is being written, after the gate let the write through.
+    var onPersisting: (() -> Void)?
 
     func ids() throws -> [String] { try open(items.keys.sorted()) }
     func headers() throws -> [(id: String, header: Data?)] { try open(items.map { ($0.key, $0.value.header) }) }
@@ -676,7 +681,8 @@ private final class MemoryVaultStore: VaultStore {
     }
     func write(_ id: String, header: Data, sealed: SecretBytes, job: ActGate.Job?) throws {
         onBeforePersist?()
-        try ActGate.shared.write("vault_save", job: job) {
+        try ActGate.shared.writeLocked("vault_save", job: job) {
+            onPersisting?()
             items[id] = try open((header, sealed))
             writes += 1
         }
@@ -946,6 +952,46 @@ extension Vault {
         guard case .ready = taken else {
             throw HelperError.message("Vault cancelled-job self-test failed: cancelled job consumed in-memory TOTP step")
         }
+    }
+
+    /// Proves that Esc and the write of a record come one after the other, never mixed: while the record of a job is
+    /// being written, `ActGate.stop(job)` does not come back. So once a stop is back, its job writes no step any more.
+    static func runStopSerializesSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("Vault stop-serializes self-test failed: \(what)") }
+        }
+        let store = MemoryVaultStore()
+        var now = 86_400.0
+        let vault = Vault(store: store, askOwner: { _ in true }, clock: { now })
+        try wait { try await vault.unlock(item: nil, reason: "") }
+        let here = VaultPlace(bundleId: "com.example.App", teamId: "TEAM", origin: "https://a.com")
+        let code = try OneTimeCode(parsing: "GEZDGNBVGY3TQOJQ")
+        let saved = try vault.add(
+            place: here, label: "SerialTest", password: SecretBytes("pw".utf8), code: code, onlyFor: nil
+        )["id"] as? String ?? ""
+        let job = ActGate.shared.open(
+            verb: "fill",
+            args: ["caller_key": "vault-serial-self-test", "steering_epoch": NSNumber(value: 1)]
+        )
+        let stopBack = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var backDuringWrite = false
+        store.onPersisting = {
+            DispatchQueue.global(qos: .userInteractive).async {
+                ActGate.shared.stop(job)
+                stopBack.signal()
+            }
+            backDuringWrite = stopBack.wait(timeout: .now() + 0.2) == .success
+        }
+        let writesBefore = store.writes
+        _ = try? vault.take(saved, code: true, place: here, session: "s", job: job) { now += $0 }
+        store.onPersisting = nil
+        try check(
+            backDuringWrite || stopBack.wait(timeout: .now() + 2.0) == .success,
+            "the stop must come back once the write is done"
+        )
+        try check(!backDuringWrite, "ActGate.stop(job) came back while the record of its job was being written")
+        try check(store.writes == writesBefore + 1, "the write that was in flight ends before the stop is back")
+        try check(ActGate.shared.isStopped(job), "the job is stopped after it")
     }
 
     /// Runs last in `--self-test` because closing `ActGate.shared` is permanent for the process.

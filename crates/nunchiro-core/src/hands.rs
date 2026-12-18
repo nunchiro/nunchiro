@@ -1407,13 +1407,13 @@ fn stop_all(
 
 /// A helper that stopped and exited without reaching the core left a marker: the stop it stands for happens now.
 pub fn absorb_helper_stop(home: &Path, outbox: &impl OutboxBridge) {
-    let Some(expected) = latch::snapshot_marker_if_waiting(home) else {
+    let Some(seen) = latch::markers_if_waiting(home) else {
         return;
     };
-    // Keep the marker on disk (and Standing::Shut in memory) until pre-stop leases/ops/steps are revoked and the
-    // durable latch is written, then unlink it only if its identity is unchanged.
+    // Keep the markers on disk (and Standing::Shut in memory) until pre-stop leases/ops/steps are revoked and the
+    // durable latch is written, then remove exactly the ones seen here: one that came since is another stop.
     if stop_all(home, true, "helper_stop", outbox).is_ok() {
-        latch::remove_marker_if_unchanged_best_effort(home, expected.as_ref());
+        seen.remove_best_effort(home);
     }
 }
 

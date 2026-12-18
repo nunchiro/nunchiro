@@ -271,7 +271,8 @@ fn resume_does_not_erase_newer_helper_stop_marker() {
     let m2 = marker2.clone();
     TEST_BEFORE_RESUME_UNLINK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
-            std::fs::remove_file(&m2).unwrap();
+            // An older helper stops again and leaves its marker under the one name it knows.
+            let _ = std::fs::remove_file(&m2);
             std::fs::write(&m2, b"hotkey\n").unwrap();
         }));
     });
@@ -286,4 +287,67 @@ fn resume_does_not_erase_newer_helper_stop_marker() {
         "Hands must remain stopped when a newer helper marker replaced the snapshotted one"
     );
     assert_eq!(std::fs::read(&marker2).unwrap(), b"hotkey\n");
+}
+
+/// A stop of the helper that comes while a resume runs has a name of its own. The resume removes the markers it saw
+/// when it began, by their names, at the last moment before it is done: the new one stays, and Hands stays stopped.
+#[test]
+fn resume_never_removes_a_marker_it_did_not_see() {
+    let h = Home::new("resume-unique-marker");
+    set(&h.0, &[LatchScope::All]).unwrap();
+    let old = h.0.join("hands-stop.0a1b.marker");
+    let new = h.0.join("hands-stop.2c3d.marker");
+    std::fs::write(&old, b"hotkey\n").unwrap();
+    assert!(
+        marker_waits(&h.0),
+        "a marker with a name of its own is a waiting stop"
+    );
+    let arrives = new.clone();
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            std::fs::write(&arrives, b"menu_bar\n").unwrap();
+        }));
+    });
+    let res = resume(&h.0);
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| *hook.borrow_mut() = None);
+    assert!(
+        res.is_err(),
+        "a resume that a newer stop overtook must say so"
+    );
+    assert!(!old.exists(), "the marker the resume saw is answered");
+    assert!(
+        new.exists(),
+        "resume removed the marker of a stop that came after it began"
+    );
+    assert!(all_stopped(&h.0));
+    assert!(matches!(standing(&h.0), Standing::Shut(_)));
+    // The stop it stands for is taken in as any other, and only then is its marker gone.
+    assert_eq!(take_marker(&h.0), Some(Ok(())));
+    assert!(!new.exists() && all_stopped(&h.0));
+    resume(&h.0).unwrap();
+    assert!(!all_stopped(&h.0));
+}
+
+/// Only a marker's name counts. A file the helper is still writing has another name; a marker that is no plain file
+/// is a stop all the same, and a resume that cannot remove it leaves Hands stopped.
+#[test]
+fn only_marker_names_count_and_one_that_cannot_be_removed_stays_a_stop() {
+    let h = Home::new("marker-names");
+    for other in [
+        ".hands-stop.0a1b.tmp",
+        "hands-stop.json.tmp",
+        "hands-stop.0a1b.marker.bak",
+        "other.marker",
+    ] {
+        std::fs::write(h.0.join(other), b"hotkey\n").unwrap();
+    }
+    assert!(!marker_waits(&h.0) && take_marker(&h.0).is_none());
+    let folder = h.0.join("hands-stop.0a1b.marker");
+    std::fs::create_dir(&folder).unwrap();
+    assert!(marker_waits(&h.0) && all_stopped(&h.0));
+    assert!(resume(&h.0).is_err());
+    assert!(folder.exists() && all_stopped(&h.0));
+    std::fs::remove_dir(&folder).unwrap();
+    resume(&h.0).unwrap();
+    assert!(!all_stopped(&h.0));
 }

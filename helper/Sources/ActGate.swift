@@ -30,7 +30,8 @@ final class ActGate: @unchecked Sendable {
     /// The one order of the locks: `Vault`'s or `CopiedCode`'s own lock first, then this one, then `closedLock`.
     /// Nothing that runs under this lock asks for one of the first two.
     private let lock = NSLock()
-    /// For `closed` alone, and held across nothing: a stop sets the flag also while a write that hangs holds `lock`.
+    /// Protects only `closed` and `leftAt`. Never hold across I/O or take `lock` inside it: the main thread
+    /// records an app departure and shuts the gate even when a hung write holds `lock`.
     private let closedLock = NSLock()
     /// The owner stopped Hands. It never opens again: the process ends.
     private var closed = false
@@ -98,8 +99,16 @@ final class ActGate: @unchecked Sendable {
         gate.shut()
         marker?()
         rest(deadline)
-        gate.close()
-        exit()
+        // A hotkey or menu stop must leave the main thread free while a writer drains.
+        let finish: @Sendable () -> Void = {
+            gate.close()
+            exit()
+        }
+        if Thread.isMainThread {
+            DispatchQueue.global(qos: .userInteractive).async(execute: finish)
+        } else {
+            finish()
+        }
     }
 
     /// Runs a write that is no AX write of a verb, unless the owner stopped Hands (or cancelled `job`). Ask it right before the write.
@@ -230,7 +239,7 @@ final class ActGate: @unchecked Sendable {
     ) -> [String: Any]? {
         let left = approved
             ? nil
-            : lock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
+            : closedLock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
         guard let ms = Self.retryAfterMs(appIsFront: isFront(pid), idle: idle(), sinceLeft: left) else {
             return nil
         }
@@ -256,7 +265,7 @@ final class ActGate: @unchecked Sendable {
 
     private func ownerLeft(_ pid: pid_t, idle: Double) {
         let now = ProcessInfo.processInfo.systemUptime
-        lock.withLock {
+        closedLock.withLock {
             leftAt = leftAt.filter { now - $0.value < Self.quietSeconds }
             if idle < Self.quietSeconds { leftAt[pid] = now }
         }
@@ -351,6 +360,12 @@ final class ActGate: @unchecked Sendable {
             }
         }
         try check(entered.wait(timeout: .now() + 2.0) == .success, "writeLocked entered")
+        // The main thread must be free to receive the hotkey even while a write holds the gate.
+        let leftBegan = ProcessInfo.processInfo.systemUptime
+        serialGate.ownerLeft(77, idle: 1)
+        try check(ProcessInfo.processInfo.systemUptime - leftBegan < 0.5, "ownerLeft waited for writeLocked")
+        let quiet = serialGate.ownerActive(in: 77, approved: false, isFront: { _ in false }, idle: { 60 })
+        try check(quiet != nil && writeThread.wait(timeout: .now()) == .timedOut, "departure must be visible during the write")
         DispatchQueue.global(qos: .userInteractive).async {
             serialGate.close()
             closeDone.signal()

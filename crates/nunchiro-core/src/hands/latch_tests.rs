@@ -328,8 +328,7 @@ fn resume_never_removes_a_marker_it_did_not_see() {
     assert!(!all_stopped(&h.0));
 }
 
-/// Only a marker's name counts. A file the helper is still writing has another name; a marker that is no plain file
-/// is a stop all the same, and a resume that cannot remove it leaves Hands stopped.
+/// Only a marker's name counts. Even an empty marker is a stop, and a resume that cannot remove it leaves Hands stopped.
 #[test]
 fn only_marker_names_count_and_one_that_cannot_be_removed_stays_a_stop() {
     let h = Home::new("marker-names");
@@ -342,6 +341,10 @@ fn only_marker_names_count_and_one_that_cannot_be_removed_stays_a_stop() {
         std::fs::write(h.0.join(other), b"hotkey\n").unwrap();
     }
     assert!(!marker_waits(&h.0) && take_marker(&h.0).is_none());
+    std::fs::write(h.0.join("hands-stop.2c3d.marker"), b"").unwrap();
+    assert_eq!(take_marker(&h.0), Some(Ok(())));
+    assert!(all_stopped(&h.0));
+    resume(&h.0).unwrap();
     let folder = h.0.join("hands-stop.0a1b.marker");
     std::fs::create_dir(&folder).unwrap();
     assert!(marker_waits(&h.0) && all_stopped(&h.0));

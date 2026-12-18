@@ -331,10 +331,15 @@ impl LeaseManager {
 
     /// Disarms the kill-switch fail-closed and bumps `arm_epoch`.
     pub fn disarm_kill_switch(&self) -> u64 {
+        self.disarm_and_take_readiness().0
+    }
+
+    /// Read and clear readiness under the same lock so a concurrent arm cannot slip between them.
+    fn disarm_and_take_readiness(&self) -> (u64, bool) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.kill_switch_ready = false;
+        let was_ready = std::mem::take(&mut s.kill_switch_ready);
         s.arm_epoch = s.arm_epoch.saturating_add(1);
-        s.arm_epoch
+        (s.arm_epoch, was_ready)
     }
 
     /// Handles a passive unarmed helper poll (`HelperNext { kill_switch_ready: Some(false) }`).
@@ -976,13 +981,15 @@ fn settle_arm(
     }
 }
 
-/// An arm that brought no answer: the core is not armed. When the helper took the job (`started`), its hotkey may be
-/// registered all the same, so it is told to disarm, unless a lease or a running op still needs the hotkey: those arm
-/// again at their next action, and the end of the last lease disarms.
+/// The helper may have registered the hotkey for this arm, or for another arm that succeeded while this one
+/// was still queued. Tell it to disarm unless a lease or a running op still needs the hotkey.
 fn arm_failed(home: &Path, started: bool) {
     let leases = for_home(home);
-    leases.disarm_kill_switch();
-    if started && !leases.op_running() && leases.list(None, crate::queue::now_ms()).is_empty() {
+    let (_, was_ready) = leases.disarm_and_take_readiness();
+    if (was_ready || started)
+        && !leases.op_running()
+        && leases.list(None, crate::queue::now_ms()).is_empty()
+    {
         super::broker::for_home(home).request_disarm();
     }
 }

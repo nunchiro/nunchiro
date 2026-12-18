@@ -497,10 +497,13 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
     let mut stack: Vec<SwiftGate> = Vec::new();
     let mut prefix = String::new();
     let mut paren_depth = 0usize;
+    let mut in_control_flow_header = false;
     while i < bytes.len() {
         if bytes[i] == b'\n' {
             line += 1;
             if paren_depth == 0 {
+                // A condition may continue on the next line, even with the gate as its last call.
+                in_control_flow_header |= opens_control_flow_body(&prefix);
                 prefix.clear();
             }
             i += 1;
@@ -574,15 +577,22 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
                 prefix.push(')');
             }
             b'{' => {
-                stack.push(gate_for_open_brace(&prefix));
+                stack.push(if in_control_flow_header && paren_depth == 0 {
+                    SwiftGate::Other
+                } else {
+                    gate_for_open_brace(&prefix)
+                });
+                in_control_flow_header = false;
                 prefix.clear();
             }
             b'}' => {
                 stack.pop();
+                in_control_flow_header = false;
                 prefix.clear();
             }
             b';' => {
                 if paren_depth == 0 {
+                    in_control_flow_header = false;
                     prefix.clear();
                 }
             }
@@ -1103,6 +1113,40 @@ fn two_arms_that_never_start_keep_the_pending_disarm() {
     );
 }
 
+#[test]
+fn queued_arm_timeout_after_another_arm_succeeds_owes_disarm() {
+    let desk = Desk::new("queued-arm-timeout");
+    let leases = lease::for_home(&desk.home);
+    leases.revoke(None);
+    leases.disarm_kill_switch();
+    assert_eq!(desk.poll(NEWEST, 1), None);
+    let under = desk.under(Who::Asks);
+    let arm = || lease::ensure_kill_switch_armed(&desk.home, &under);
+    let queued = |n| {
+        desk.b
+            .wait_for_queued_job_for_test(n, Duration::from_secs(2))
+    };
+    std::thread::scope(|s| {
+        let a = s.spawn(arm);
+        assert!(queued(1));
+        let b = s.spawn(arm);
+        assert!(queued(2));
+        let job = desk.poll(NEWEST, 100).unwrap();
+        assert_eq!(job.op, "kill_switch_arm");
+        desk.b.done(job.id, Ok(json!({ "armed": true }))).unwrap();
+        a.join().unwrap().unwrap();
+        assert!(leases.is_kill_switch_ready());
+        let err = b.join().unwrap().unwrap_err();
+        assert!(err.contains(broker::NOT_STARTED), "{err}");
+    });
+    assert!(!leases.is_kill_switch_ready());
+    assert!(!leases.op_running() && leases.list(None, crate::queue::now_ms()).is_empty());
+    assert_eq!(
+        desk.poll(NEWEST, 50).map(|job| job.op).as_deref(),
+        Some("kill_switch_disarm")
+    );
+}
+
 /// A disarm the helper is owed waits for an arm that is on its way. It is answered when that arm leaves the core
 /// armed. An arm the helper took and that brought no answer asks for one itself, unless a lease still needs the hotkey.
 #[test]
@@ -1159,6 +1203,24 @@ fn a_disarm_waits_for_the_arm_and_an_arm_without_answer_asks_for_one() {
     leases.disarm_kill_switch();
     arm(Err("lost".into())).unwrap_err();
     assert_eq!(control(), None);
+}
+
+#[test]
+fn multiline_control_flow_does_not_gate_the_body() {
+    for src in [
+        r#"if enabled,
+   try ActGate.shared.writeLocked("probe", predicate) {
+    board.writeObjects([item])
+}"#,
+        r#"while enabled &&
+   ActGate.shared.writeLocked("probe", predicate) { board.writeObjects([item]) }"#,
+        r#"guard enabled ||
+   ActGate.shared.writeLocked("probe", predicate) else { board.writeObjects([item]); return }"#,
+    ] {
+        let (mut seen, mut bare) = (0, Vec::new());
+        scan_swift_write_gates("Synthetic.swift", src, &mut seen, &mut bare);
+        assert_eq!((seen, bare.len()), (1, 1), "{src}");
+    }
 }
 
 /// Scanner self-test: an unrelated `ActGate.shared.write(...)` on a previous line or in a condition

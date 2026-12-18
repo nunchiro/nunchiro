@@ -39,8 +39,9 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
   // The turn last jumped to stays the active one while it is in view: near the end of the transcript it cannot reach
-  // the top, and the position alone would name a later turn. The user's own scrolling lets it go.
-  const pin = useRef<{ key: number; at: number } | null>(null);
+  // the top, and the position alone would name a later turn. The user's own scrolling lets it go, and so does a new
+  // turn (`last` was the newest at the jump) while the view is at the end. `start` is where the turn's row lay.
+  const pin = useRef<{ key: number; at: number; last: number; start?: number } | null>(null);
   const now = useRef({ turns, measured });
   now.current = { turns, measured };
 
@@ -49,15 +50,23 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
     const { turns, measured } = now.current;
     if (!el || !turns.length) return;
     const rows = measured();
-    const held = turns.find((x) => x.key === pin.current?.key);
+    const jumped = pin.current;
+    const held = turns.find((x) => x.key === jumped?.key);
     const row = held && rows[held.index];
-    // While a jump settles, rows above are measured and the target can be out of view for a moment: a quick second press
-    // of an arrow then counted from a neighbour and skipped a turn.
-    const settling = performance.now() - (pin.current?.at ?? 0) < SETTLE;
-    if (row && (settling || (row.end > el.scrollTop && row.start < el.scrollTop + el.clientHeight))) return setActive(held.key);
+    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+    if (jumped && row && !(atEnd && jumped.last !== turns[turns.length - 1].key)) {
+      // While a jump settles, rows above are measured and the target can be out of view for a moment: a quick second
+      // press of an arrow then counted from a neighbour and skipped a turn. An older page moves it the same way, long
+      // after the jump, so every move of the row starts the wait again (the scroll position catches up later).
+      if (row.start !== jumped.start) {
+        jumped.start = row.start;
+        jumped.at = performance.now();
+      }
+      if (performance.now() - jumped.at < SETTLE || (row.end > el.scrollTop && row.start < el.scrollTop + el.clientHeight)) return setActive(held.key);
+    }
     pin.current = null;
     let i = turns.length - 1;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight >= 8) {
+    if (!atEnd) {
       const line = el.scrollTop < 8 ? 0 : el.scrollTop + Math.min(120, el.clientHeight / 3);
       i = Math.max(0, turns.findLastIndex((x) => (rows[x.index]?.start ?? Infinity) <= line));
     }
@@ -109,6 +118,8 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
   const start = kept < 0 ? windowStart(turns.length, size, at) : Math.max(0, Math.min(kept, turns.length - size));
   const drawn = turns.slice(start, start + size);
   const hovered = drawn.findIndex((x) => x.key === preview);
+  // The one tick that takes Tab: the active one, or the first drawn one while a held slice does not hold it.
+  const stop = drawn[at - start] ? at - start : 0;
   const shown = turns.length >= 2 && pane.width > NARROW && pane.height >= SHORT;
 
   // A rail that goes away sends no leave or blur event.
@@ -128,7 +139,7 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
 
   if (!shown) return null;
   const go = (turn: Turn) => {
-    pin.current = { key: turn.key, at: performance.now() };
+    pin.current = { key: turn.key, at: performance.now(), last: turns[turns.length - 1].key };
     setActive(turn.key);
     onJump(turn);
   };
@@ -178,7 +189,7 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
               data-active={start + i === at ? '' : undefined}
               data-you={turn.needsYou ? '' : undefined}
               data-near={hovered >= 0 && Math.abs(i - hovered) <= 2 ? Math.abs(i - hovered) : undefined}
-              tabIndex={start + i === at ? 0 : -1}
+              tabIndex={i === stop ? 0 : -1}
               aria-label={t('turnRail.turn', { n: start + i + 1 })}
               aria-describedby={turn.key === preview ? id : undefined}
               onMouseEnter={() => setPreview(turn.key)}

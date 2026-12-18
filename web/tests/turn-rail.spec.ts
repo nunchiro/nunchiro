@@ -169,6 +169,19 @@ test('new output does not pull the view off a turn the rail jumped to', async ({
   expect(await offset(view, 'question 2')).toBe(at);
 });
 
+test('a new message while following the end takes the active tick from a jumped-to turn', async ({ page, chatCore }) => {
+  // Short turns at the end: the jump cannot bring one to the top, so the view stays at the end and the row in view.
+  const short = [rec.user('short a'), rec.assistant('ok'), rec.user('short b'), rec.assistant('ok')];
+  const { s, view } = await open(page, chatCore, [...turns(3), ...short]);
+  await expect(ticks(view)).toHaveCount(5);
+  await ticks(view).nth(3).click();
+  await expect(active(view)).toHaveAttribute('aria-label', 'Turn 4');
+  append(s.file, [rec.user('newest question'), rec.assistant('newest answer')]);
+  await expect(ticks(view)).toHaveCount(6);
+  await expect(view.getByText('newest answer')).toBeInViewport();
+  await expect(active(view)).toHaveAttribute('aria-label', 'Turn 6');
+});
+
 test('arrow keys move along the ticks, and one tick takes Tab', async ({ page, chatCore }) => {
   const { view } = await open(page, chatCore, turns(3));
   await expect(ticks(view)).toHaveCount(3);
@@ -267,6 +280,16 @@ test('a long chat\'s slice stays still while the pointer is over the rail or a t
   await first().toHaveAttribute('aria-label', 'Turn 8');
   await view.locator('.cscroll').hover({ position: { x: 300, y: 40 } });
   await first().toHaveAttribute('aria-label', 'Turn 1');
+});
+
+test('a held slice that the active turn has left still has one tick that takes Tab', async ({ page, chatCore }) => {
+  const { view } = await open(page, chatCore, turns(45));
+  await expect(ticks(view)).toHaveCount(28);
+  await rail(view).hover();
+  await view.locator('.cscroll').evaluate((sc) => (sc.scrollTop = 0));
+  await expect(active(view)).toHaveCount(0);
+  await expect(view.locator('.trail .trtick[tabindex="0"]')).toHaveCount(1);
+  await expect(ticks(view).first()).toHaveAttribute('tabindex', '0');
 });
 
 test('a turn that waits for your answer has an orange tick', async ({ page, chatCore }) => {

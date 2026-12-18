@@ -222,6 +222,71 @@ fn diagnose_run_bounded_does_not_hang_when_setsid_grandchild_holds_stdout() {
 }
 
 #[test]
+fn diagnose_run_bounded_times_out_on_continuous_stdout() {
+    let mut cmd = std::process::Command::new("/bin/sh");
+    // Continuously flood stdout with `yes` (capped at 2.5s as a safety net) with a 250ms timeout.
+    cmd.args([
+        "-c",
+        "/usr/bin/yes & p=$!; (sleep 2.5; kill -KILL $p 2>/dev/null) >/dev/null 2>&1 & wait $p",
+    ]);
+    let started = std::time::Instant::now();
+    let res = crate::cli_install::run_bounded(cmd, std::time::Duration::from_millis(250), 4096);
+    assert!(
+        res.is_err(),
+        "expected timeout error on continuous stdout, got {res:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "run_bounded outlived timeout while draining continuous stdout: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn diagnose_drain_nonblocking_stops_at_deadline_on_continuous_bytes_and_eintr() {
+    struct FloodReader {
+        calls: usize,
+        interrupt: bool,
+    }
+    impl std::io::Read for FloodReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            if self.calls > 50 {
+                return Err(std::io::Error::other("drain_nonblocking ignored deadline"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            if self.interrupt {
+                return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+            }
+            buf.fill(b'x');
+            Ok(buf.len())
+        }
+    }
+
+    let mut continuous = FloodReader {
+        calls: 0,
+        interrupt: false,
+    };
+    let mut kept = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
+    let eof = crate::cli_install::drain_nonblocking(&mut continuous, &mut kept, 64, deadline)
+        .expect("continuous reader should stop cleanly at deadline");
+    assert!(!eof, "deadline stop must not report EOF");
+    assert_eq!(kept.len(), 64, "kept buffer must respect cap");
+
+    let mut eintr = FloodReader {
+        calls: 0,
+        interrupt: true,
+    };
+    let mut kept_eintr = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
+    let eof = crate::cli_install::drain_nonblocking(&mut eintr, &mut kept_eintr, 64, deadline)
+        .expect("repeated EINTR should stop cleanly at deadline");
+    assert!(!eof, "deadline stop on EINTR must not report EOF");
+    assert!(kept_eintr.is_empty());
+}
+
+#[test]
 fn diagnose_summary_uses_passive_permissions_without_safari_probe() {
     let src =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli_install.rs"))

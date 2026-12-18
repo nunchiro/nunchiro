@@ -311,13 +311,17 @@ fn set_nonblocking(fd: libc::c_int) -> Result<(), String> {
     Ok(())
 }
 
-fn drain_nonblocking(
-    stdout: &mut std::process::ChildStdout,
+pub(crate) fn drain_nonblocking<R: Read>(
+    stdout: &mut R,
     kept: &mut Vec<u8>,
     cap: usize,
+    deadline: std::time::Instant,
 ) -> Result<bool, String> {
     let mut chunk = [0u8; 4096];
     loop {
+        if std::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
         match stdout.read(&mut chunk) {
             Ok(0) => return Ok(true),
             Ok(n) => {
@@ -380,14 +384,21 @@ pub(crate) fn run_bounded(
     let mut exit_status: Option<std::process::ExitStatus> = None;
 
     loop {
-        if exit_status.is_none()
-            && let Ok(Some(st)) = child.try_wait()
-        {
-            if !st.success() {
-                kill_process_group(&mut child, pid, true);
-                return Err(format!("nunchiro diagnose exited with {st}"));
+        if exit_status.is_none() {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    if !st.success() {
+                        kill_process_group(&mut child, pid, true);
+                        return Err(format!("nunchiro diagnose exited with {st}"));
+                    }
+                    exit_status = Some(st);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    kill_process_group(&mut child, pid, false);
+                    return Err(format!("waiting for nunchiro diagnose failed: {e}"));
+                }
             }
-            exit_status = Some(st);
         }
         if eof && exit_status.is_some() {
             return Ok(String::from_utf8_lossy(&kept).into_owned());
@@ -410,7 +421,7 @@ pub(crate) fn run_bounded(
             // SAFETY: `pfd` points to one valid `pollfd` struct with an open descriptor.
             let rc = unsafe { libc::poll(&mut pfd, 1, slice_ms) };
             if rc > 0 {
-                match drain_nonblocking(&mut stdout, &mut kept, cap) {
+                match drain_nonblocking(&mut stdout, &mut kept, cap, deadline) {
                     Ok(done) => eof = done,
                     Err(e) => {
                         kill_process_group(&mut child, pid, exit_status.is_some());

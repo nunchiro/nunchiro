@@ -1,0 +1,4 @@
+{
+  "template routine.inputs is only allowed in built-in templates": "cli: only custom template folders loaded via CLI can declare routine.inputs outside the built-in catalog",
+  "too many alongside routines (limit {})": "guard: fail-closed cap when installing built-in templates with alongside routines would exceed the maximum"
+}

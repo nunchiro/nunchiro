@@ -540,6 +540,8 @@ fn all_93_migrated_requests() -> Vec<(&'static str, Request)> {
                 to: AgentKind::Claude,
                 text: "hi".into(),
                 acp_agent: None,
+                model: None,
+                effort: None,
             }
             .into(),
         ),

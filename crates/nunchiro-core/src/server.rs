@@ -642,22 +642,9 @@ fn connection(
             drop(sessions);
             return crate::http::read_handoff(registry, id, through.as_deref(), *last_five);
         }
-        if let Request::Chat(ChatReq::HandoffSend {
-            from,
-            to,
-            text,
-            acp_agent,
-        }) = &env.request
-        {
+        if let Request::Chat(send @ ChatReq::HandoffSend { .. }) = &env.request {
             drop(sessions);
-            return crate::sessions::handoff_send(
-                registry,
-                Some(stopping),
-                from,
-                *to,
-                acp_agent.as_deref(),
-                text,
-            );
+            return crate::sessions::handoff_send(registry, Some(stopping), send);
         }
         // V2-4b: the setup requests are the owner's alone (`check_agent` refuses session callers): the list runs
         // `--version` probes, the check runs the typed command for up to 5 s, the login starts a tab; all off the lock.

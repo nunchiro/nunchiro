@@ -793,6 +793,8 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 to: AgentKind::Claude,
                 text: "continue".into(),
                 acp_agent: None,
+                model: None,
+                effort: None,
             }),
         ),
         ("Health", Request::Machine(crate::api::MachineReq::Health)),

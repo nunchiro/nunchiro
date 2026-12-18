@@ -7,11 +7,22 @@ use super::*;
 pub(crate) fn handoff_send(
     registry: &std::sync::Mutex<Sessions>,
     stopping: Option<&std::sync::atomic::AtomicBool>,
-    from: &str,
-    to: AgentKind,
-    acp_agent: Option<&str>,
-    text: &str,
+    request: &ChatReq,
 ) -> Response {
+    let ChatReq::HandoffSend {
+        from,
+        to,
+        text,
+        acp_agent,
+        model,
+        effort,
+    } = request
+    else {
+        return Err("not a hand-off".into());
+    };
+    let (to, acp_agent) = (*to, acp_agent.as_deref());
+    // OD28-01i: the model and effort the target starts on (`handoff_target` checks them).
+    let pick = (model.as_deref(), effort.as_deref());
     let text = crate::chat::handoff::outgoing(text);
     if text.trim().is_empty() {
         return Err("nothing to send".into());
@@ -24,7 +35,7 @@ pub(crate) fn handoff_send(
     }
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     // Bound first: a guard taken in a `match` scrutinee would live through `prepare` (version probe, worktree).
-    let target = lock()?.handoff_target(from, to, acp_agent)?.1;
+    let target = lock()?.handoff_target(from, to, acp_agent, pick)?.1;
     let prepared = match target {
         Ok(_) => None,
         Err(launch) => {
@@ -44,7 +55,7 @@ pub(crate) fn handoff_send(
     }
     // Decided again under the lock that starts and sends: a handoff that ran meanwhile may have started or resumed
     // the target (then the prepared launch is dropped and rolled back), or given `from` its conversation.
-    let (conversation, target) = sessions.handoff_target(from, to, acp_agent)?;
+    let (conversation, target) = sessions.handoff_target(from, to, acp_agent, pick)?;
     let target = match (target, prepared) {
         (Ok(id), _) => id,
         // The prepared launch must be the one decided now (a new session, or a resume of the same conversation).

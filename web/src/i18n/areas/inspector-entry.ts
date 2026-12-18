@@ -1,5 +1,5 @@
 // OD28-01e: the Inspector's target bar (the session shown, its pin, the wide-window switch) and a split pane's ⓘ.
-// English only until the one translation pass (#281).
+// English only until the one translation pass (ticket 281).
 declare module '../index' {
   interface AreaKeys {
     'inspector.target.label': true;

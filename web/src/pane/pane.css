@@ -133,7 +133,7 @@
   background: var(--select-bg);
   color: var(--select-text);
   /* OD28-01e: the shown tab has an edge of its own, so it reads apart from its neighbours in light and dark themes. */
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: var(--ring-line);
 }
 /* OD28-01e: a hairline between tabs (shell tabs sit in a .pt with their ✕). */
 .spane .ptabs > * + * {

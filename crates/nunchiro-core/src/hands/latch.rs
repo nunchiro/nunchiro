@@ -139,6 +139,58 @@ fn write(home: &Path, scopes: &[LatchScope]) -> Result<(), String> {
     crate::store::write_capped(&home.join(LATCH_FILE), &bytes, crate::store::READ_MAX)
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct MarkerId {
+    dev: u64,
+    ino: u64,
+    mode: u32,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+    bytes: Option<Vec<u8>>,
+}
+
+enum MarkerSnapshot {
+    Absent,
+    Present(MarkerId),
+    Unreadable(String),
+}
+
+fn marker_snapshot(home: &Path) -> MarkerSnapshot {
+    let path = home.join(MARKER_FILE);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return MarkerSnapshot::Absent,
+        Err(e) => return MarkerSnapshot::Unreadable(e.to_string()),
+    };
+    let bytes = crate::store::open_regular(&path)
+        .ok()
+        .and_then(|f| crate::store::read_capped(f, 256).ok());
+    MarkerSnapshot::Present(MarkerId {
+        dev: meta.dev(),
+        ino: meta.ino(),
+        mode: meta.mode(),
+        len: meta.len(),
+        mtime: meta.mtime(),
+        mtime_nsec: meta.mtime_nsec(),
+        ctime: meta.ctime(),
+        ctime_nsec: meta.ctime_nsec(),
+        bytes,
+    })
+}
+
+/// Returns `None` when no marker waits, `Some(Some(id))` when a marker's identity was captured,
+/// or `Some(None)` when the marker exists/errored in an unreadable way.
+pub(crate) fn snapshot_marker_if_waiting(home: &Path) -> Option<Option<MarkerId>> {
+    match marker_snapshot(home) {
+        MarkerSnapshot::Absent => None,
+        MarkerSnapshot::Present(id) => Some(Some(id)),
+        MarkerSnapshot::Unreadable(_) => Some(None),
+    }
+}
+
 pub(crate) fn marker_waits(home: &Path) -> bool {
     // Any file there counts, a link or a folder too: a marker that cannot be judged is still a Stop. So is an error
     // other than "not there".
@@ -151,6 +203,8 @@ pub(crate) fn marker_waits(home: &Path) -> bool {
 #[cfg(test)]
 std::thread_local! {
     static TEST_AFTER_SCOPES_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_BEFORE_RESUME_UNLINK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
     static TEST_AFTER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
@@ -358,10 +412,31 @@ fn save_locked(home: &Path) -> Result<(), String> {
 pub fn resume(home: &Path) -> Result<(), String> {
     let _one = writer();
     let k = key(home);
-    let snap_gen = held().get(&k).map_or(0, |h| h.epoch);
     let failed = |e: String| format!("Hands stays stopped: {e}");
+    let snap_marker = marker_snapshot(home);
+    if let MarkerSnapshot::Unreadable(e) = snap_marker {
+        return Err(failed(e));
+    }
+    let snap_gen = held().get(&k).map_or(0, |h| h.epoch);
     write(home, &[]).map_err(failed)?;
-    remove_marker(home).map_err(failed)?;
+    #[cfg(test)]
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f();
+        }
+    });
+    let newer_marker = match &snap_marker {
+        MarkerSnapshot::Absent => marker_waits(home),
+        MarkerSnapshot::Present(expected) => match marker_snapshot(home) {
+            MarkerSnapshot::Absent => false,
+            MarkerSnapshot::Present(ref cur) if cur == expected => {
+                remove_marker(home).map_err(failed)?;
+                false
+            }
+            MarkerSnapshot::Present(_) | MarkerSnapshot::Unreadable(_) => true,
+        },
+        MarkerSnapshot::Unreadable(_) => unreachable!(),
+    };
     #[cfg(test)]
     TEST_AFTER_RESUME_WRITE.with(|hook| {
         if let Some(f) = hook.borrow_mut().as_mut() {
@@ -385,6 +460,11 @@ pub fn resume(home: &Path) -> Result<(), String> {
             false
         }
     };
+    if newer_marker {
+        // Never unlink a helper marker that appeared or changed after snapshot; keep Hands stopped.
+        let _ = write(home, &[LatchScope::All]);
+        return Err(failed("a newer Stop arrived".into()));
+    }
     if newer_stop {
         // Re-persist the newer stop immediately while holding `writer()` so disk never stays empty.
         let _ = save_locked(home);
@@ -400,8 +480,13 @@ fn remove_marker(home: &Path) -> Result<(), String> {
     }
 }
 
-pub(crate) fn remove_marker_best_effort(home: &Path) {
-    if let Err(e) = remove_marker(home) {
+pub(crate) fn remove_marker_if_unchanged_best_effort(home: &Path, expected: Option<&MarkerId>) {
+    let Some(expected) = expected else { return };
+    let _one = writer();
+    if let MarkerSnapshot::Present(ref cur) = marker_snapshot(home)
+        && cur == expected
+        && let Err(e) = remove_marker(home)
+    {
         eprintln!("hands stop: the helper's marker stays: {e}");
     }
 }
@@ -410,12 +495,10 @@ pub(crate) fn remove_marker_best_effort(home: &Path) {
 /// The marker goes only once the latch is on disk, so a crash between the two loses nothing. `Some(Err)`: the stop is
 /// in force and not saved, and the marker stays.
 pub fn take_marker(home: &Path) -> Option<Result<(), String>> {
-    if !marker_waits(home) {
-        return None;
-    }
+    let expected = snapshot_marker_if_waiting(home)?;
     let saved = set(home, &[LatchScope::All]);
     if saved.is_ok() {
-        remove_marker_best_effort(home);
+        remove_marker_if_unchanged_best_effort(home, expected.as_ref());
     }
     Some(saved)
 }

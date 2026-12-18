@@ -471,7 +471,7 @@ enum SwiftGate {
 
 fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut Vec<String>) {
     const AX: [&str; 2] = ["AXUIElementPerformAction(", "AXUIElementSetAttributeValue("];
-    const PLAIN: [&str; 8] = [
+    const PLAIN: [&str; 10] = [
         "store.save(",
         "store.delete(",
         "store.write(",
@@ -480,14 +480,20 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
         "SecKeychainItemModifyAttributesAndData(",
         "SecKeychainItemDelete(",
         ".writeObjects(",
+        ".setString(",
+        ".setData(",
     ];
     let bytes = text.as_bytes();
     let (mut i, mut line) = (0usize, 1usize);
     let mut stack: Vec<SwiftGate> = Vec::new();
     let mut prefix = String::new();
+    let mut paren_depth = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'\n' {
             line += 1;
+            if paren_depth == 0 {
+                prefix.clear();
+            }
             i += 1;
             continue;
         }
@@ -545,25 +551,91 @@ fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut V
             continue;
         }
         match bytes[i] {
+            b'(' => {
+                paren_depth += 1;
+                prefix.push('(');
+            }
+            b')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                prefix.push(')');
+            }
             b'{' => {
-                let kind = if prefix.contains("ActGate.shared.write(") {
-                    SwiftGate::ActGate
-                } else if prefix.contains("writeOnce(") {
-                    SwiftGate::WriteOnce
-                } else {
-                    SwiftGate::Other
-                };
-                stack.push(kind);
+                stack.push(gate_for_open_brace(&prefix));
                 prefix.clear();
             }
             b'}' => {
                 stack.pop();
                 prefix.clear();
             }
-            b';' => prefix.clear(),
+            b';' => {
+                if paren_depth == 0 {
+                    prefix.clear();
+                }
+            }
             ch => prefix.push(ch as char),
         }
         i += 1;
+    }
+}
+
+/// Classifies an opening `{` using only the call it directly attaches to (either as a trailing
+/// closure immediately following `callee(...)` or as an inline closure argument inside an unclosed
+/// `callee(...`). An unrelated gate on a prior statement or inside a condition never qualifies.
+fn gate_for_open_brace(prefix: &str) -> SwiftGate {
+    let trimmed = prefix.trim_end();
+    let bytes = trimmed.as_bytes();
+    let open_paren = if bytes.last() == Some(&b')') {
+        let mut depth = 0usize;
+        let mut found = None;
+        for (idx, &b) in bytes.iter().enumerate().rev() {
+            match b {
+                b')' => depth += 1,
+                b'(' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        found = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    } else {
+        let mut depth = 0usize;
+        let mut found = None;
+        for (idx, &b) in bytes.iter().enumerate().rev() {
+            match b {
+                b')' => depth += 1,
+                b'(' => {
+                    if depth == 0 {
+                        found = Some(idx);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        found
+    };
+    let Some(open_idx) = open_paren else {
+        return SwiftGate::Other;
+    };
+    let before = trimmed[..open_idx].trim_end();
+    let callee = before
+        .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .next()
+        .unwrap_or("");
+    if matches!(
+        callee,
+        "ActGate.shared.write" | "ActGate.shared.writeLocked"
+    ) {
+        SwiftGate::ActGate
+    } else if callee == "writeOnce" || callee.ends_with(".writeOnce") {
+        SwiftGate::WriteOnce
+    } else {
+        SwiftGate::Other
     }
 }
 
@@ -846,5 +918,139 @@ fn outdated_v6_helper_is_refused_window_reads_vault_ops_and_cannot_hold_kill_swi
     assert!(
         leases.list(None, crate::queue::now_ms()).is_empty(),
         "v6 helper poll must revoke pre-existing leases"
+    );
+}
+
+/// When the last lease is revoked (setting `kill_switch_disarm_pending`) and a concurrent or queued
+/// `Asks` arm is refused by a scope stop, `kill_switch_disarm_pending` must stay set so the helper
+/// still disarms.
+#[test]
+fn refused_asks_arm_preserves_pending_disarm() {
+    // 1. Last lease revoked + scope stopped between `no_start` and arm submission.
+    let desk = Desk::new("asks-disarm-race");
+    let under = desk.under(Who::Asks);
+    let home = desk.home.clone();
+    lease::TEST_AFTER_ARM_PRECHECK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            lease::for_home(&home).revoke(None);
+            lease::disarm_if_idle(&home);
+            latch::set(&home, &[latch::LatchScope::Session("one".into())]).unwrap();
+        }));
+    });
+    let err = lease::ensure_kill_switch_armed(&desk.home, &under);
+    lease::TEST_AFTER_ARM_PRECHECK.with(|hook| *hook.borrow_mut() = None);
+    assert!(
+        err.is_err(),
+        "stopped Asks scope must refuse arming: {err:?}"
+    );
+    let ctrl =
+        desk.b
+            .next_with_options(None, vec![], Some(NEWEST), true, Duration::from_millis(50));
+    assert_eq!(
+        ctrl.as_ref().map(|j| j.op.as_str()),
+        Some("kill_switch_disarm"),
+        "refused Asks arm must not clear pending kill_switch_disarm: {ctrl:?}"
+    );
+
+    // 2. Queued `kill_switch_arm` refused at hand-over by a per-scope stop must also preserve disarm.
+    let desk2 = Desk::new("asks-queued-disarm");
+    let under2 = desk2.under(Who::Asks);
+    lease::for_home(&desk2.home).revoke(None);
+    lease::disarm_if_idle(&desk2.home);
+    let (err2, saw_arm, saw_disarm) = std::thread::scope(|s| {
+        let arm = s.spawn(|| lease::ensure_kill_switch_armed(&desk2.home, &under2));
+        assert!(
+            desk2
+                .b
+                .wait_for_queued_job_for_test(1, Duration::from_secs(5))
+        );
+        latch::set(&desk2.home, &[latch::LatchScope::Session("one".into())]).unwrap();
+        let mut saw_arm = false;
+        let mut saw_disarm = false;
+        while let Some(job) = desk2.poll(NEWEST, 50) {
+            if job.op == "kill_switch_disarm" {
+                saw_disarm = true;
+            } else if job.id != 0 {
+                saw_arm = true;
+                let _ = desk2.b.done(job.id, Ok(json!({ "armed": true })));
+            }
+        }
+        let err = arm.join().unwrap();
+        if !saw_disarm
+            && let Some(ctrl) = desk2.b.next_with_options(
+                None,
+                vec![],
+                Some(NEWEST),
+                true,
+                Duration::from_millis(50),
+            )
+            && ctrl.op == "kill_switch_disarm"
+        {
+            saw_disarm = true;
+        }
+        (err, saw_arm, saw_disarm)
+    });
+    assert!(
+        err2.is_err() && !saw_arm,
+        "queued Asks arm under stopped scope must fail without reaching helper: err={err2:?}, saw_arm={saw_arm}"
+    );
+    assert!(
+        saw_disarm,
+        "hand-over refused kill_switch_arm must deliver pending kill_switch_disarm to helper"
+    );
+}
+
+/// Scanner self-test: an unrelated `ActGate.shared.write(...)` on a previous line or in a condition
+/// must never authorize a subsequent block, and ungated `.setString(` / `.setData(` must be caught.
+#[test]
+fn swift_write_gate_scanner_rejects_unrelated_gates_and_pasteboard_sinks() {
+    let check = |src: &str| {
+        let (mut seen, mut bare) = (0, Vec::new());
+        scan_swift_write_gates("Synthetic.swift", src, &mut seen, &mut bare);
+        (seen, bare)
+    };
+    let (seen, bare) = check(
+        r#"
+try ActGate.shared.write("noop", work)
+if ok { board.writeObjects([item]) }
+"#,
+    );
+    assert_eq!(seen, 1);
+    assert!(
+        !bare.is_empty(),
+        "scanner accepted an unrelated gate from a prior line"
+    );
+
+    let (seen, bare) = check(
+        r#"
+if (try? ActGate.shared.write("noop", work)) != nil { board.writeObjects([item]) }
+"#,
+    );
+    assert_eq!(seen, 1);
+    assert!(
+        !bare.is_empty(),
+        "scanner accepted an unrelated gate inside a condition expression"
+    );
+
+    for ungated in [
+        r#"board.setString("123456", forType: .string)"#,
+        r#"board.setData(raw, forType: .string)"#,
+    ] {
+        let (seen, bare) = check(ungated);
+        assert_eq!(seen, 1, "expected sink to be counted: {ungated}");
+        assert!(!bare.is_empty(), "expected ungated sink to fail: {ungated}");
+    }
+
+    let (seen, bare) = check(
+        r#"
+try ActGate.shared.write("code_copy") { board.setString("ok", forType: .string) }
+try ActGate.shared.writeLocked("code_copy") { board.writeObjects([item]) }
+try writeOnce(in: pid) { AXUIElementPerformAction(el, act) }
+"#,
+    );
+    assert_eq!(seen, 3);
+    assert!(
+        bare.is_empty(),
+        "real gated writes must pass scanner: {bare:?}"
     );
 }

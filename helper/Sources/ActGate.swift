@@ -67,12 +67,31 @@ final class ActGate: @unchecked Sendable {
         rest()
     }
 
-    /// Runs a write that is no AX write of a verb, unless the owner stopped Hands. Ask it right before the write.
-    func write<T>(_ what: String, _ run: () throws -> T) throws -> T {
-        if isClosed {
-            throw HelperError.message("hands_handoff: kill-switch active: \(what) did not start; nothing ran")
+    /// Runs a write that is no AX write of a verb, unless the owner stopped Hands (or cancelled `job`). Ask it right before the write.
+    func write<T>(_ what: String, job: Job? = nil, _ run: () throws -> T) throws -> T {
+        try lock.withLock {
+            if closed {
+                throw HelperError.message("hands_handoff: kill-switch active: \(what) did not start; nothing ran")
+            }
+            if let job, isStoppedLocked(job) {
+                throw HelperError.message("hands_handoff: step_superseded: the owner stopped it")
+            }
         }
         return try run()
+    }
+
+    /// Holds the gate lock across a fast, non-blocking write so `close()` strictly serializes with
+    /// it and no write can start after `close()` returns.
+    func writeLocked<T>(_ what: String, job: Job? = nil, _ run: () throws -> T) throws -> T {
+        try lock.withLock {
+            if closed {
+                throw HelperError.message("hands_handoff: kill-switch active: \(what) did not start; nothing ran")
+            }
+            if let job, isStoppedLocked(job) {
+                throw HelperError.message("hands_handoff: step_superseded: the owner stopped it")
+            }
+            return try run()
+        }
     }
 
     private static let stopped: [String: Any] = [
@@ -97,9 +116,11 @@ final class ActGate: @unchecked Sendable {
     }
 
     func isStopped(_ job: Job) -> Bool {
-        lock.withLock {
-            job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
-        }
+        lock.withLock { isStoppedLocked(job) }
+    }
+
+    private func isStoppedLocked(_ job: Job) -> Bool {
+        job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
     }
 
     /// Runs `write` only when nothing speaks against it at this moment. `screen` and `owner` (`ownerActive` for the
@@ -275,6 +296,36 @@ final class ActGate: @unchecked Sendable {
         try check(lateWrites == 0, "a stop of everything during the checks must stop the write")
         stop(gate: closing, marker: nil, rest: {})
         try check(closing.isClosed, "a stop without a marker closes the gate too")
+
+        // writeLocked strictly serializes with close(): close() waits for an in-flight writeLocked
+        // to complete and refuses any subsequent writeLocked.
+        let serialGate = ActGate()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let closeDone = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var closedBeforeWriteFinished = false
+        let writeThread = DispatchGroup()
+        writeThread.enter()
+        DispatchQueue.global(qos: .userInteractive).async {
+            defer { writeThread.leave() }
+            _ = try? serialGate.writeLocked("serial_probe") {
+                entered.signal()
+                _ = release.wait(timeout: .now() + 2.0)
+                closedBeforeWriteFinished = closeDone.wait(timeout: .now()) == .success
+            }
+        }
+        try check(entered.wait(timeout: .now() + 2.0) == .success, "writeLocked entered")
+        DispatchQueue.global(qos: .userInteractive).async {
+            serialGate.close()
+            closeDone.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.02)
+        release.signal()
+        try check(writeThread.wait(timeout: .now() + 2.0) == .success, "writeLocked finished")
+        try check(closeDone.wait(timeout: .now() + 2.0) == .success, "close finished after writeLocked")
+        try check(!closedBeforeWriteFinished, "close() must not complete while writeLocked holds the gate lock")
+        let afterClose = (try? serialGate.writeLocked("after_close") { true }) ?? false
+        try check(!afterClose, "writeLocked must refuse after close()")
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

@@ -687,6 +687,7 @@ if CommandLine.arguments.contains("--self-test") {
             try AXEngine.runSignInSelfTest(fixturesDir: fixturesDir)
             try OneTimeCode.runSelfTest()
             try Vault.runSelfTest()
+            try Vault.runCancelledJobSelfTest()
             try VaultSheet.runSelfTest()
             try AXEngine.runFillSelfTest(fixturesDir: fixturesDir)
             try LiveStream.runSelfTest()
@@ -707,7 +708,9 @@ if CommandLine.arguments.contains("--self-test") {
         }
         try AXEngine.runSelfTest(fixturesDir: fixturesDir)
         try MainActor.assumeIsolated {
-            try Vault.runClosedGateSelfTest()
+            try Vault.runClosedGateSelfTest {
+                try VaultSheet.runPasteboardStopRaceSelfTest()
+            }
             try VaultSheet.runClosedGateSelfTest()
         }
         print("nunchiro-hands self-test: ok")

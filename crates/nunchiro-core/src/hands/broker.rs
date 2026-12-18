@@ -864,6 +864,49 @@ impl Broker {
         Ok(None)
     }
 
+    fn restore_pending_disarm_if_idle(&self, s: &mut State, cleared_disarm: bool) {
+        if cleared_disarm
+            && s.kill_switch_exit_pending.is_none()
+            && s.polled.is_some_and(|t| t.elapsed() < ATTACHED)
+            && !s.queue.iter().any(|q| q.job.op == "kill_switch_arm")
+            && !super::lease::for_home(&self.home).is_kill_switch_ready()
+        {
+            s.kill_switch_disarm_pending = true;
+            self.wake.notify_all();
+        }
+    }
+
+    fn finish_timed_out(
+        &self,
+        s: &mut State,
+        id: u64,
+        steered: Option<(String, u64)>,
+        precheck: bool,
+        cleared_disarm: bool,
+    ) -> (bool, Result<Value, String>) {
+        s.waiting.remove(&id);
+        let still_queued = s.queue.iter().any(|q| q.job.id == id);
+        s.queue.retain(|q| q.job.id != id);
+        // Reap the timed-out slot immediately so QUEUE_MAX can never permanently wedge.
+        s.taken.remove(&id);
+        s.done.remove(&id);
+        if still_queued {
+            self.restore_pending_disarm_if_idle(s, cleared_disarm);
+            return (false, Err(NOT_STARTED.into()));
+        }
+        let Some((caller, _)) = steered.filter(|_| !precheck) else {
+            return (true, Err(MAY_HAVE_RUN.into()));
+        };
+        s.late.insert(id, (Instant::now(), caller));
+        (
+            true,
+            Err(format!(
+                "may_have_run: {MAY_HAVE_RUN}. Do not repeat it: look first. If the app still answers, the result comes as a message with the id {}",
+                result_id(id)
+            )),
+        )
+    }
+
     /// Queues a job and waits up to `wait` for the helper's reply. `under` says who it is for and what must still
     /// stand when the helper takes it; the protocol it needs comes from `gate::class`, never from the caller.
     /// Returns `(started, Result)` so callers (Effect State Machine) can distinguish
@@ -926,10 +969,8 @@ impl Broker {
                 Err(HandsRefusalCode::EffectBlocked.format("Nunchiro Hands queue is busy")),
             );
         }
-        if op == "kill_switch_arm" {
-            // Atomically cancel any stale pending disarm so it can never preempt this incoming arm.
-            s.kill_switch_disarm_pending = false;
-        }
+        let cleared_disarm =
+            op == "kill_switch_arm" && std::mem::replace(&mut s.kill_switch_disarm_pending, false);
         let steered = steered_by(op, &queued.job.args);
         // A check reads only: its lost reply is no lost action.
         let precheck = queued.job.args.get("precheck").and_then(Value::as_bool) == Some(true);
@@ -941,6 +982,9 @@ impl Broker {
         loop {
             if let Some(done) = s.done.remove(&id) {
                 s.waiting.remove(&id);
+                if !done.started {
+                    self.restore_pending_disarm_if_idle(&mut s, cleared_disarm);
+                }
                 // What a read saw after its lease ended, or under a stop, goes to nobody.
                 if done.started
                     && class.reads
@@ -953,26 +997,7 @@ impl Broker {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                s.waiting.remove(&id);
-                let still_queued = s.queue.iter().any(|q| q.job.id == id);
-                s.queue.retain(|q| q.job.id != id);
-                // Reap the timed-out slot immediately so QUEUE_MAX can never permanently wedge.
-                s.taken.remove(&id);
-                s.done.remove(&id);
-                if still_queued {
-                    return (false, Err(NOT_STARTED.into()));
-                }
-                let Some((caller, _)) = steered.filter(|_| !precheck) else {
-                    return (true, Err(MAY_HAVE_RUN.into()));
-                };
-                s.late.insert(id, (Instant::now(), caller));
-                return (
-                    true,
-                    Err(format!(
-                        "may_have_run: {MAY_HAVE_RUN}. Do not repeat it: look first. If the app still answers, the result comes as a message with the id {}",
-                        result_id(id)
-                    )),
-                );
+                return self.finish_timed_out(&mut s, id, steered, precheck, cleared_disarm);
             }
             s = self
                 .wake

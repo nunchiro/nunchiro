@@ -236,3 +236,54 @@ fn scopes_snapshot_does_not_miss_stop_moving_from_memory_to_disk() {
         "scopes() saw a torn memory-to-disk snapshot and missed the Stop: {got:?}"
     );
 }
+
+/// A helper `hands-stop.marker` written or replaced after `resume` takes its snapshot must NOT be
+/// unlinked by `resume` and must keep Hands stopped.
+#[test]
+fn resume_does_not_erase_newer_helper_stop_marker() {
+    // 1. Marker appears after `resume` snapshots (no marker existed when `resume` started).
+    let h1 = Home::new("resume-new-marker");
+    set(&h1.0, &[LatchScope::All]).unwrap();
+    let marker1 = h1.0.join(MARKER_FILE);
+    let m1 = marker1.clone();
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            std::fs::write(&m1, b"hotkey\n").unwrap();
+        }));
+    });
+    let _ = resume(&h1.0);
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| *hook.borrow_mut() = None);
+    assert!(
+        marker_waits(&h1.0),
+        "resume erased a newer helper Stop marker written after its snapshot"
+    );
+    assert!(
+        all_stopped(&h1.0),
+        "Hands must remain stopped after a newer helper Stop marker arrives during resume"
+    );
+    assert!(matches!(standing(&h1.0), Standing::Shut(_)));
+
+    // 2. Pre-existing marker is replaced by a newer marker after `resume` snapshots.
+    let h2 = Home::new("resume-replaced-marker");
+    set(&h2.0, &[LatchScope::All]).unwrap();
+    let marker2 = h2.0.join(MARKER_FILE);
+    std::fs::write(&marker2, b"menu_bar\n").unwrap();
+    let m2 = marker2.clone();
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            std::fs::remove_file(&m2).unwrap();
+            std::fs::write(&m2, b"hotkey\n").unwrap();
+        }));
+    });
+    let _ = resume(&h2.0);
+    TEST_BEFORE_RESUME_UNLINK.with(|hook| *hook.borrow_mut() = None);
+    assert!(
+        marker_waits(&h2.0),
+        "resume erased a newer helper Stop marker that replaced a pre-existing marker"
+    );
+    assert!(
+        all_stopped(&h2.0),
+        "Hands must remain stopped when a newer helper marker replaced the snapshotted one"
+    );
+    assert_eq!(std::fs::read(&marker2).unwrap(), b"hotkey\n");
+}

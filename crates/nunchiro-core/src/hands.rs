@@ -1382,8 +1382,8 @@ fn stop_all(
     live::for_home(home).clear_all();
     let step_log = log::for_home(home);
     step_log.clear_all();
-    let cards_retired = outbox.retire_all_hands_cards("kill_switch");
     let saved = latch::persist(home);
+    let cards_retired = outbox.retire_all_hands_cards("kill_switch");
     drop(stopping);
     let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
     step_log.record(log::NewStepLog {
@@ -1407,13 +1407,13 @@ fn stop_all(
 
 /// A helper that stopped and exited without reaching the core left a marker: the stop it stands for happens now.
 pub fn absorb_helper_stop(home: &Path, outbox: &impl OutboxBridge) {
-    if !latch::marker_waits(home) {
+    let Some(expected) = latch::snapshot_marker_if_waiting(home) else {
         return;
-    }
+    };
     // Keep the marker on disk (and Standing::Shut in memory) until pre-stop leases/ops/steps are revoked and the
-    // durable latch is written, then unlink it.
+    // durable latch is written, then unlink it only if its identity is unchanged.
     if stop_all(home, true, "helper_stop", outbox).is_ok() {
-        latch::remove_marker_best_effort(home);
+        latch::remove_marker_if_unchanged_best_effort(home, expected.as_ref());
     }
 }
 

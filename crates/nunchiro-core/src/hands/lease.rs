@@ -889,9 +889,16 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static TEST_AFTER_ARM_PRECHECK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):
 /// - Syncs disconnect/expiry state WITHOUT queuing `kill_switch_disarm` (never sabotages arming).
-/// - Cancels any stale pending `kill_switch_disarm` in the broker before queueing `kill_switch_arm`.
+/// - Cancels any stale pending `kill_switch_disarm` only inside the broker when `kill_switch_arm`
+///   is accepted (and restores it if arm fails to start while idle).
 /// - Launches the staged helper if offline or too old (`stage::ensure_helper_running`). A helper that is still too old
 ///   arms nothing: it would not stop an act at the owner's word.
 /// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
@@ -902,10 +909,15 @@ pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), St
     if let Some(why) = super::gate::no_start(home, under) {
         return Err(why);
     }
+    #[cfg(test)]
+    TEST_AFTER_ARM_PRECHECK.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f();
+        }
+    });
     refresh_kill_switch_inner(home, crate::queue::now_ms(), false);
     let leases = for_home(home);
     let broker = super::broker::for_home(home);
-    broker.cancel_pending_disarm();
     if leases.is_kill_switch_ready() {
         return Ok(());
     }

@@ -260,18 +260,25 @@ final class CopiedCode: @unchecked Sendable {
 
     /// Copies for this Mac only, marked so that clipboard history tools leave it out. Returns the state to clear.
     @discardableResult
-    func put(_ code: SecretBytes, on board: NSPasteboard) throws -> Int {
-        try lock.withLock {
-            try ActGate.shared.write("code_copy") {
+    func put(_ code: SecretBytes, on board: NSPasteboard, beforeWrite: () -> Void = {}) throws -> Int {
+        // Construct the item before taking CopiedCode.lock / ActGate.lock so ActGate.lock is held
+        // only across the fast non-blocking pasteboard write + changeCount recording.
+        let item: NSPasteboardItem = try ActGate.shared.write("code_copy") {
+            let item = NSPasteboardItem()
+            item.setString(code.withBytes { String(decoding: $0, as: UTF8.self) }, forType: .string)
+            for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                item.setString("", forType: NSPasteboard.PasteboardType(mark))
+            }
+            return item
+        }
+        beforeWrite()
+        return try lock.withLock {
+            try ActGate.shared.writeLocked("code_copy") {
                 board.prepareForNewContents(with: .currentHostOnly)
-                let item = NSPasteboardItem()
-                item.setString(code.withBytes { String(decoding: $0, as: UTF8.self) }, forType: .string)
-                for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
-                    item.setString("", forType: NSPasteboard.PasteboardType(mark))
-                }
                 board.writeObjects([item])
-                mine = (board, board.changeCount)
-                return board.changeCount
+                let change = board.changeCount
+                mine = (board, change)
+                return change
             }
         }
     }
@@ -529,9 +536,37 @@ extension VaultSheet {
         try check(board.string(forType: .string) == nil, "an app that ends before the 30 seconds clears it too")
         try copied.put(code, on: board)
         board.clearContents()
-        board.setString("mine", forType: .string)
+        _ = try ActGate.shared.write("self_test") { board.setString("mine", forType: .string) }
         HandsAppDelegate.leaveNothing()
         try check(board.string(forType: .string) == "mine", "what the owner copied since stays")
+    }
+
+    /// Proves that closing `ActGate.shared` during pasteboard item preparation prevents
+    /// `CopiedCode.put` from publishing to the pasteboard and serializes cleanly with
+    /// `CopiedCode.clear()` without deadlock.
+    static func runPasteboardStopRaceSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("VaultSheet pasteboard-stop-race self-test failed: \(what)") }
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clearGroup = DispatchGroup()
+        var putFailed = false
+        do {
+            _ = try CopiedCode.shared.put(SecretBytes("654321".utf8), on: board) {
+                ActGate.shared.close()
+                clearGroup.enter()
+                DispatchQueue.global(qos: .userInteractive).async {
+                    defer { clearGroup.leave() }
+                    CopiedCode.shared.clear()
+                }
+            }
+        } catch {
+            putFailed = true
+        }
+        try check(clearGroup.wait(timeout: .now() + 2.0) == .success, "CopiedCode.clear must not deadlock with ActGate.close + put")
+        try check(putFailed, "CopiedCode.put must refuse once ActGate.shared closes before writeObjects")
+        try check(board.string(forType: .string) == nil, "pasteboard must remain empty after mid-put ActGate.close")
     }
 
     static func runClosedGateSelfTest() throws {

@@ -71,7 +71,6 @@ declare module '../index' {
     "composer.cmd.claude.compact": true;
     "composer.cmd.claude.config": true;
     "composer.cmd.claude.context": true;
-    "composer.cmd.claude.cost": true;
     "composer.cmd.claude.doctor": true;
     "composer.cmd.claude.help": true;
     "composer.cmd.claude.hooks": true;
@@ -79,7 +78,6 @@ declare module '../index' {
     "composer.cmd.claude.mcp": true;
     "composer.cmd.claude.memory": true;
     "composer.cmd.claude.model": true;
-    "composer.cmd.claude.new": true;
     "composer.cmd.claude.permissions": true;
     "composer.cmd.claude.reload-plugins": true;
     "composer.cmd.claude.resume": true;
@@ -87,7 +85,6 @@ declare module '../index' {
     "composer.cmd.claude.rewind": true;
     "composer.cmd.claude.security-review": true;
     "composer.cmd.claude.status": true;
-    "composer.cmd.codex.approvals": true;
     "composer.cmd.codex.compact": true;
     "composer.cmd.codex.diff": true;
     "composer.cmd.codex.fork": true;
@@ -98,7 +95,6 @@ declare module '../index' {
     "composer.cmd.codex.new": true;
     "composer.cmd.codex.review": true;
     "composer.cmd.codex.status": true;
-    "composer.cmd.codex.undo": true;
     // Ticket 1130 B-L4 (C6): the offer row for a pasted `claude mcp add` line (English only until ticket 1035).
     "composer.mcp.offer": true;
     "composer.folder.given": true;
@@ -207,14 +203,12 @@ export const en = {
   "composer.cmd.claude.compact": "Compact the conversation",
   "composer.cmd.claude.config": "Settings",
   "composer.cmd.claude.context": "Context usage",
-  "composer.cmd.claude.cost": "Token cost",
   "composer.cmd.claude.doctor": "Check the install",
   "composer.cmd.claude.help": "Help",
   "composer.cmd.claude.hooks": "Hooks",
   "composer.cmd.claude.init": "Create CLAUDE.md",
   "composer.cmd.claude.mcp": "MCP servers",
   "composer.cmd.claude.memory": "Edit memory files",
-  "composer.cmd.claude.new": "Start a new conversation (same as /clear)",
   "composer.cmd.claude.model": "Switch model",
   "composer.cmd.claude.permissions": "Permission rules",
   "composer.cmd.claude.reload-plugins": "Load plugin changes",
@@ -223,7 +217,6 @@ export const en = {
   "composer.cmd.claude.rewind": "Rewind the conversation",
   "composer.cmd.claude.security-review": "Security review of changes",
   "composer.cmd.claude.status": "Status",
-  "composer.cmd.codex.approvals": "Approval mode",
   "composer.cmd.codex.compact": "Summarize the conversation",
   "composer.cmd.codex.diff": "Show the git diff",
   "composer.cmd.codex.fork": "Fork the conversation",
@@ -234,7 +227,6 @@ export const en = {
   "composer.cmd.codex.new": "New conversation",
   "composer.cmd.codex.review": "Review changes",
   "composer.cmd.codex.status": "Status",
-  "composer.cmd.codex.undo": "Undo the last turn",
   // Ticket 1130 B-L4 (C6).
   "composer.mcp.offer": "Add MCP server \"{name}\"",
   "composer.folder.given": "{folder} · read and write for this conversation",
@@ -333,7 +325,6 @@ export const ko = {
   "composer.cmd.claude.compact": "대화 압축",
   "composer.cmd.claude.config": "설정",
   "composer.cmd.claude.context": "컨텍스트 사용량",
-  "composer.cmd.claude.cost": "토큰 비용",
   "composer.cmd.claude.doctor": "설치 확인",
   "composer.cmd.claude.help": "도움말",
   "composer.cmd.claude.hooks": "훅",
@@ -348,7 +339,6 @@ export const ko = {
   "composer.cmd.claude.rewind": "대화 되감기",
   "composer.cmd.claude.security-review": "변경 사항 보안 검토",
   "composer.cmd.claude.status": "상태",
-  "composer.cmd.codex.approvals": "승인 모드",
   "composer.cmd.codex.compact": "대화 요약",
   "composer.cmd.codex.diff": "git diff 표시",
   "composer.cmd.codex.fork": "대화 포크",
@@ -359,7 +349,6 @@ export const ko = {
   "composer.cmd.codex.new": "새 대화",
   "composer.cmd.codex.review": "변경 사항 검토",
   "composer.cmd.codex.status": "상태",
-  "composer.cmd.codex.undo": "마지막 턴 되돌리기",
   "composer.steerNowTitleClaude": "지금 보내기. 메시지는 에이전트의 다음 단계에 들어가고 턴은 계속됩니다.",
   "composer.queue.sentWaiting": "보냈습니다. 에이전트가 받기를 기다리는 중입니다.",
   "composer.shell": "셸",
@@ -368,7 +357,6 @@ export const ko = {
   "composer.answersCard": "보내는 내용은 질문에 \"{option}\"(으)로 답합니다.",
   "composer.digitsCard": "또는 선택지 번호를 누르세요.",
   "composer.imageN": "이미지 #{n}",
-  "composer.cmd.claude.new": "새 대화 시작(/clear와 같음)",
   "composer.mcp.offer": "MCP 서버 \"{name}\" 추가",
   "composer.folder.given": "{folder} · 이 대화에서 읽기와 쓰기",
   "composer.folder.remove": "제거",
@@ -466,7 +454,6 @@ export const ja = {
   "composer.cmd.claude.compact": "会話をコンパクトにする",
   "composer.cmd.claude.config": "設定",
   "composer.cmd.claude.context": "コンテキスト使用量",
-  "composer.cmd.claude.cost": "トークンコスト",
   "composer.cmd.claude.doctor": "インストールを確認",
   "composer.cmd.claude.help": "ヘルプ",
   "composer.cmd.claude.hooks": "フック",
@@ -481,7 +468,6 @@ export const ja = {
   "composer.cmd.claude.rewind": "会話を巻き戻す",
   "composer.cmd.claude.security-review": "変更のセキュリティレビュー",
   "composer.cmd.claude.status": "状態",
-  "composer.cmd.codex.approvals": "承認モード",
   "composer.cmd.codex.compact": "会話を要約",
   "composer.cmd.codex.diff": "git の差分を表示",
   "composer.cmd.codex.fork": "会話を分岐",
@@ -492,7 +478,6 @@ export const ja = {
   "composer.cmd.codex.new": "新しい会話",
   "composer.cmd.codex.review": "変更を確認",
   "composer.cmd.codex.status": "状態",
-  "composer.cmd.codex.undo": "最後のターンを元に戻す",
   "composer.steerNowTitleClaude": "今すぐ送信。メッセージはエージェントの次のステップで入り、ターンは続きます。",
   "composer.queue.sentWaiting": "送信しました。エージェントが受け取るのを待っています。",
   "composer.shell": "シェル",
@@ -501,7 +486,6 @@ export const ja = {
   "composer.answersCard": "送信した内容はその質問に「{option}」として回答します。",
   "composer.digitsCard": "または選択肢の番号を押します。",
   "composer.imageN": "画像 #{n}",
-  "composer.cmd.claude.new": "新しい会話を開始（/clear と同じ）",
   "composer.mcp.offer": "MCP サーバー「{name}」を追加",
   "composer.folder.given": "{folder} · この会話で読み書き可能",
   "composer.folder.remove": "削除",
@@ -599,7 +583,6 @@ export const zhHans = {
   "composer.cmd.claude.compact": "压缩对话",
   "composer.cmd.claude.config": "设置",
   "composer.cmd.claude.context": "上下文用量",
-  "composer.cmd.claude.cost": "token 费用",
   "composer.cmd.claude.doctor": "检查安装情况",
   "composer.cmd.claude.help": "帮助",
   "composer.cmd.claude.hooks": "钩子",
@@ -614,7 +597,6 @@ export const zhHans = {
   "composer.cmd.claude.rewind": "回退对话",
   "composer.cmd.claude.security-review": "更改的安全审查",
   "composer.cmd.claude.status": "状态",
-  "composer.cmd.codex.approvals": "审批方式",
   "composer.cmd.codex.compact": "总结对话",
   "composer.cmd.codex.diff": "显示 git 差异",
   "composer.cmd.codex.fork": "分叉对话",
@@ -625,7 +607,6 @@ export const zhHans = {
   "composer.cmd.codex.new": "新对话",
   "composer.cmd.codex.review": "审查更改",
   "composer.cmd.codex.status": "状态",
-  "composer.cmd.codex.undo": "撤销上一轮",
   "composer.steerNowTitleClaude": "立即发送。消息会在代理的下一步送入；这一轮继续进行。",
   "composer.queue.sentWaiting": "已发送。等待代理接收。",
   "composer.shell": "Shell",
@@ -634,7 +615,6 @@ export const zhHans = {
   "composer.answersCard": "你发送的内容将以“{option}”回答它的问题。",
   "composer.digitsCard": "或按选项的数字。",
   "composer.imageN": "图片 #{n}",
-  "composer.cmd.claude.new": "开始新对话（同 /clear）",
   "composer.mcp.offer": "添加 MCP 服务器“{name}”",
   "composer.folder.given": "{folder} · 本次对话可读写",
   "composer.folder.remove": "移除",
@@ -732,7 +712,6 @@ export const zhHant = {
   "composer.cmd.claude.compact": "壓縮對話",
   "composer.cmd.claude.config": "設定",
   "composer.cmd.claude.context": "上下文用量",
-  "composer.cmd.claude.cost": "token 費用",
   "composer.cmd.claude.doctor": "檢查安裝狀況",
   "composer.cmd.claude.help": "說明",
   "composer.cmd.claude.hooks": "掛鉤",
@@ -747,7 +726,6 @@ export const zhHant = {
   "composer.cmd.claude.rewind": "倒回對話",
   "composer.cmd.claude.security-review": "變更的安全審查",
   "composer.cmd.claude.status": "狀態",
-  "composer.cmd.codex.approvals": "核准模式",
   "composer.cmd.codex.compact": "摘要對話",
   "composer.cmd.codex.diff": "顯示 git diff",
   "composer.cmd.codex.fork": "分叉對話",
@@ -758,7 +736,6 @@ export const zhHant = {
   "composer.cmd.codex.new": "新增對話",
   "composer.cmd.codex.review": "審查變更",
   "composer.cmd.codex.status": "狀態",
-  "composer.cmd.codex.undo": "復原上一輪",
   "composer.steerNowTitleClaude": "立即傳送。訊息會在代理的下一步送入；這一輪繼續進行。",
   "composer.queue.sentWaiting": "已傳送。正在等代理接收。",
   "composer.shell": "shell",
@@ -767,7 +744,6 @@ export const zhHant = {
   "composer.answersCard": "你傳送的內容會以「{option}」回答它的問題。",
   "composer.digitsCard": "或按下選項的編號。",
   "composer.imageN": "圖片 #{n}",
-  "composer.cmd.claude.new": "開始新對話（等同 /clear）",
   "composer.mcp.offer": "新增 MCP 伺服器「{name}」",
   "composer.folder.given": "{folder} · 此對話可讀寫",
   "composer.folder.remove": "移除",
@@ -865,7 +841,6 @@ export const es = {
   "composer.cmd.claude.compact": "Compactar la conversación",
   "composer.cmd.claude.config": "Ajustes",
   "composer.cmd.claude.context": "Uso del contexto",
-  "composer.cmd.claude.cost": "Costo en tokens",
   "composer.cmd.claude.doctor": "Comprobar la instalación",
   "composer.cmd.claude.help": "Ayuda",
   "composer.cmd.claude.hooks": "Hooks",
@@ -880,7 +855,6 @@ export const es = {
   "composer.cmd.claude.rewind": "Rebobinar la conversación",
   "composer.cmd.claude.security-review": "Revisión de seguridad de los cambios",
   "composer.cmd.claude.status": "Estado",
-  "composer.cmd.codex.approvals": "Modo de aprobación",
   "composer.cmd.codex.compact": "Resumir la conversación",
   "composer.cmd.codex.diff": "Mostrar el diff de git",
   "composer.cmd.codex.fork": "Bifurcar la conversación",
@@ -891,7 +865,6 @@ export const es = {
   "composer.cmd.codex.new": "Nueva conversación",
   "composer.cmd.codex.review": "Revisar cambios",
   "composer.cmd.codex.status": "Estado",
-  "composer.cmd.codex.undo": "Deshacer el último turno",
   "composer.steerNowTitleClaude": "Enviar ahora. El mensaje entra en el siguiente paso del agente; el turno continúa.",
   "composer.queue.sentWaiting": "Enviado. Esperando a que el agente lo tome.",
   "composer.shell": "Shell",
@@ -900,7 +873,6 @@ export const es = {
   "composer.answersCard": "Lo que envíes responde a su pregunta como “{option}”.",
   "composer.digitsCard": "O pulsa el número de una opción.",
   "composer.imageN": "Imagen n.º {n}",
-  "composer.cmd.claude.new": "Iniciar una conversación nueva (igual que /clear)",
   "composer.mcp.offer": "Añadir el servidor MCP “{name}”",
   "composer.folder.given": "{folder} · lectura y escritura para esta conversación",
   "composer.folder.remove": "Quitar",
@@ -998,7 +970,6 @@ export const fr = {
   "composer.cmd.claude.compact": "Compacter la conversation",
   "composer.cmd.claude.config": "Réglages",
   "composer.cmd.claude.context": "Utilisation du contexte",
-  "composer.cmd.claude.cost": "Coût en jetons",
   "composer.cmd.claude.doctor": "Vérifier l’installation",
   "composer.cmd.claude.help": "Aide",
   "composer.cmd.claude.hooks": "Hooks",
@@ -1013,7 +984,6 @@ export const fr = {
   "composer.cmd.claude.rewind": "Rembobiner la conversation",
   "composer.cmd.claude.security-review": "Examen de sécurité des modifications",
   "composer.cmd.claude.status": "Statut",
-  "composer.cmd.codex.approvals": "Mode d’approbation",
   "composer.cmd.codex.compact": "Résumer la conversation",
   "composer.cmd.codex.diff": "Afficher le diff git",
   "composer.cmd.codex.fork": "Bifurquer la conversation",
@@ -1024,7 +994,6 @@ export const fr = {
   "composer.cmd.codex.new": "Nouvelle conversation",
   "composer.cmd.codex.review": "Examiner les modifications",
   "composer.cmd.codex.status": "Statut",
-  "composer.cmd.codex.undo": "Annuler le dernier tour",
   "composer.steerNowTitleClaude": "Envoyer maintenant. Le message entre à la prochaine étape de l’agent ; le tour continue.",
   "composer.queue.sentWaiting": "Envoyé. En attente que l’agent le prenne.",
   "composer.shell": "Shell",
@@ -1033,7 +1002,6 @@ export const fr = {
   "composer.answersCard": "Ce que vous envoyez répond à sa question par « {option} ».",
   "composer.digitsCard": "Ou appuyez sur le numéro d’une option.",
   "composer.imageN": "Image n° {n}",
-  "composer.cmd.claude.new": "Démarrer une nouvelle conversation (comme /clear)",
   "composer.mcp.offer": "Ajouter le serveur MCP « {name} »",
   "composer.folder.given": "{folder} · lecture et écriture pour cette conversation",
   "composer.folder.remove": "Retirer",
@@ -1131,7 +1099,6 @@ export const pt = {
   "composer.cmd.claude.compact": "Compactar a conversa",
   "composer.cmd.claude.config": "Configurações",
   "composer.cmd.claude.context": "Uso de contexto",
-  "composer.cmd.claude.cost": "Custo de tokens",
   "composer.cmd.claude.doctor": "Verificar a instalação",
   "composer.cmd.claude.help": "Ajuda",
   "composer.cmd.claude.hooks": "Hooks",
@@ -1146,7 +1113,6 @@ export const pt = {
   "composer.cmd.claude.rewind": "Rebobinar a conversa",
   "composer.cmd.claude.security-review": "Revisão de segurança das alterações",
   "composer.cmd.claude.status": "Status",
-  "composer.cmd.codex.approvals": "Modo de aprovação",
   "composer.cmd.codex.compact": "Resumir a conversa",
   "composer.cmd.codex.diff": "Mostrar o diff do git",
   "composer.cmd.codex.fork": "Bifurcar a conversa",
@@ -1157,7 +1123,6 @@ export const pt = {
   "composer.cmd.codex.new": "Nova conversa",
   "composer.cmd.codex.review": "Revisar as alterações",
   "composer.cmd.codex.status": "Status",
-  "composer.cmd.codex.undo": "Desfazer o último turno",
   "composer.steerNowTitleClaude": "Enviar agora. A mensagem entra no próximo passo do agente; o turno continua.",
   "composer.queue.sentWaiting": "Enviada. Esperando o agente recebê-la.",
   "composer.shell": "Shell",
@@ -1166,7 +1131,6 @@ export const pt = {
   "composer.answersCard": "O que você enviar responde à pergunta como “{option}”.",
   "composer.digitsCard": "Ou pressione o número de uma opção.",
   "composer.imageN": "Imagem #{n}",
-  "composer.cmd.claude.new": "Iniciar uma nova conversa (igual a /clear)",
   "composer.mcp.offer": "Adicionar servidor MCP “{name}”",
   "composer.folder.given": "{folder} · leitura e gravação nesta conversa",
   "composer.folder.remove": "Remover",

@@ -21,6 +21,8 @@ import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
 import { panelCommand } from './panelCommands';
+import { ownCommand } from './ComposerMenu';
+import { nativeCommand, openNative } from './slashCommands';
 import type { T } from '../i18n';
 
 type Deps = {
@@ -339,6 +341,16 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     if (ho && !ho.preview) return;
     // Ticket 533: to an agent a box with only spaces is an empty box; a shell or a TUI prompt may want the spaces.
     if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;
+    // OD28-01f: a typed `/config` or `/usage` (or an alias) sent with Enter opens Nunchiro's own view, as its menu row does,
+    // and nothing reaches the agent, also while a first message waits; a project or user command or skill of that name
+    // goes to the agent as typed.
+    const native = !ho && !row && !released && !retry && !chips.length && !refsOf(target.id).length ? nativeCommand(target.kind, boxText(el)) : null;
+    if (native && !ownCommand(target, native.name)) {
+      el.value = '';
+      el.style.height = '';
+      noDraft(target.id);
+      return openNative(native.view);
+    }
     // Look 1117 v13 N13-S2-3: while a permission waits, Send no longer denies it (Q7 point 3's redirect rejected the
     // Write by itself): the core holds the text until the card is answered, as behind a question.
     // One message waits at a time; a second stays in the box and the composer says why.

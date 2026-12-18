@@ -151,7 +151,7 @@ test('menus_per_agent_kind', async ({ app, core }) => {
   await expect(slash(app)).toBeVisible();
   await expect(opt(slash(app), /^\/btw/)).toHaveCount(0); // Claude's list is not Codex's
   await expect(opt(slash(app), /^\/ship/)).toHaveCount(0);
-  await expect(opt(slash(app), /^\/approvals/)).toBeVisible();
+  await expect(opt(slash(app), /^\/permissions/)).toBeVisible(); // OD28-01f: Codex 0.178 replaced /approvals
   await ta(app).fill('');
   await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).click();
   await showComposer(app); // V2.5-34: a shell's composer is asked for
